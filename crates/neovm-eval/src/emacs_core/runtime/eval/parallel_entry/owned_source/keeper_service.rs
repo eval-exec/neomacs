@@ -213,6 +213,7 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
             Err(
                 err @ (NmjitRegistryError::Compile(_)
                 | NmjitRegistryError::Entry(_)
+                | NmjitRegistryError::Rendezvous(_)
                 | NmjitRegistryError::WrongHeap
                 | NmjitRegistryError::RetiredOrMissing
                 | NmjitRegistryError::Exhausted),

@@ -4630,7 +4630,7 @@ pub(crate) fn dump_coding_system_manager(
             .map(|attrs| DumpCodingAttrs {
                 base_name_sym: dump_sym_id(attrs.base_name),
                 coding_type_sym: dump_sym_id(attrs.coding_type),
-                mnemonic: attrs.mnemonic,
+                mnemonic: attrs.mnemonic.code(),
                 ascii_compatible_p: attrs.ascii_compatible_p,
                 charset_list_syms: attrs
                     .charset_list
@@ -7243,7 +7243,13 @@ pub(crate) fn load_coding_system_manager(
             Ok(coding::CodingAttrsSnapshot {
                 base_name: load_sym_id(&attrs.base_name_sym),
                 coding_type: load_sym_id(&attrs.coding_type_sym),
-                mnemonic: attrs.mnemonic,
+                mnemonic: neovm_value::emacs_char::EmacsChar::from_code(attrs.mnemonic)
+                    .ok_or_else(|| {
+                        DumpError::ImageFormatError(format!(
+                            "coding mnemonic {} is outside Emacs character range",
+                            attrs.mnemonic,
+                        ))
+                    })?,
                 ascii_compatible_p: attrs.ascii_compatible_p,
                 charset_list: attrs.charset_list_syms.iter().map(load_sym_id).collect(),
                 post_read_conversion: attrs.post_read_conversion_sym.as_ref().map(load_sym_id),

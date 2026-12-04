@@ -166,7 +166,7 @@ pub(crate) fn modify_syntax_entry_in_buffers_with_symbols(
     let descriptor = syntax_runtime_string(&args[1])?;
     let entry =
         string_to_syntax(&descriptor).map_err(|msg| signal("error", vec![Value::string(&msg)]))?;
-    let target_table = if let Some(table) = args.get(2) {
+    let target_table = if let Some(table) = args.get(2).filter(|table| !table.is_nil()) {
         if builtin_syntax_table_p_with_symbols(vec![*table], mode)?.is_nil() {
             return Err(signal(
                 LispCondition::WrongTypeArgument,

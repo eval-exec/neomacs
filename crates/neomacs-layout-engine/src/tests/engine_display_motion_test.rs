@@ -1404,7 +1404,9 @@ fn small_vertical_motion_measures_only_the_needed_rows() {
     let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
         if let WindowLayoutQueryScope::Rows { count, .. }
-        | WindowLayoutQueryScope::RowsUntil { count, .. } = &scope
+        | WindowLayoutQueryScope::RowsUntil { count, .. }
+        | WindowLayoutQueryScope::RowGeometry { count, .. }
+        | WindowLayoutQueryScope::RowGeometryUntil { count, .. } = &scope
         {
             observed.borrow_mut().push(count.get());
         }
@@ -1452,7 +1454,9 @@ fn small_backward_pixel_measurement_starts_with_bounded_rows() {
     let mut query = WindowLayoutQueryEngine::new_without_font_metrics();
     eval.install_window_layout_query(move |eval, frame, window, scope| {
         if let WindowLayoutQueryScope::Rows { count, .. }
-        | WindowLayoutQueryScope::RowsUntil { count, .. } = &scope
+        | WindowLayoutQueryScope::RowsUntil { count, .. }
+        | WindowLayoutQueryScope::RowGeometry { count, .. }
+        | WindowLayoutQueryScope::RowGeometryUntil { count, .. } = &scope
         {
             observed.borrow_mut().push(count.get());
         }
@@ -6284,7 +6288,10 @@ fn scroll_down_tty_reuses_backward_walk_for_screen_line_viewport() {
             .filter(|s| {
                 matches!(
                     s,
-                    WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowsUntil { .. }
+                    WindowLayoutQueryScope::Rows { .. }
+                        | WindowLayoutQueryScope::RowsUntil { .. }
+                        | WindowLayoutQueryScope::RowGeometry { .. }
+                        | WindowLayoutQueryScope::RowGeometryUntil { .. }
                 )
             })
             .count();
@@ -6765,7 +6772,13 @@ fn scroll_down_tty_wrapped_lines_avoids_doubling_retry_via_rows_until() {
         let calls = recorded.borrow().clone();
         let backward_calls: Vec<_> = calls
             .iter()
-            .filter(|(scope, _)| matches!(scope, WindowLayoutQueryScope::RowsUntil { .. }))
+            .filter(|(scope, _)| {
+                matches!(
+                    scope,
+                    WindowLayoutQueryScope::RowsUntil { .. }
+                        | WindowLayoutQueryScope::RowGeometryUntil { .. }
+                )
+            })
             .collect();
         let backward_rows: usize = backward_calls.iter().map(|(_, n)| *n).sum();
         assert_eq!(
@@ -7108,4 +7121,284 @@ fn hscroll_keeps_a_split_control_characters_first_owned_query_position() {
             // row's cursor/paint candidate, while GNU's query coordinate is -8.
         }
     }
+}
+
+#[test]
+fn tty_row_geometry_only_query_matches_full_presentation_rows_and_omits_points() {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::{SnapshotContentKind, WindowLayoutQueryScope};
+    use std::num::NonZeroUsize;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("tty-row-geom-only", 40, 24, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = None;
+        f.char_width = 1.0;
+        f.char_height = 1.0;
+    }
+    eval.frame_manager_mut().select_frame(frame);
+    let window = eval.frame_manager().get(frame).unwrap().selected_window;
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil
+                   display-line-numbers t
+                   buffer-invisibility-spec '((fold . t) t))
+             (insert "plain ascii line one\n")
+             (insert "this line is deliberately longer than forty columns so it wraps across two terminal rows cleanly\n")
+             (insert "wide CJK 中文测试 and\ttab\texpansion\n")
+             (insert (propertize "replaced-token" 'display "DISP") " after display\n")
+             (insert "before-fold " (propertize "hidden\nmultiline\nfold" 'invisible 'fold) " after-fold\n")
+             (let ((p (point)))
+               (insert "overlay anchored line\n")
+               (let ((ov (make-overlay (+ p 8) (+ p 16))))
+                 (overlay-put ov 'before-string "[PRE]")
+                 (overlay-put ov 'after-string "[POST]")
+                 (overlay-put ov 'face 'bold)))
+             (insert (propertize "prefixed line body text\n" 'line-prefix ">> "))
+             (goto-char (point-min))
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup rich tty buffer");
+
+    let mut engine = LayoutEngine::new_without_font_metrics();
+    let full = engine
+        .query_window_layout(&mut eval, frame, window, WindowLayoutQueryScope::Viewport)
+        .expect("viewport query")
+        .into_geometry()
+        .expect("viewport geometry");
+    assert_eq!(full.content_kind, SnapshotContentKind::FullPresentation);
+    assert!(full.point_count() > 0);
+
+    let count = NonZeroUsize::new(full.rows.len()).expect("nonzero rows");
+    let geom_only = engine
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::RowGeometry {
+                start: LispCharPos1::ONE,
+                count,
+            },
+        )
+        .expect("row geometry only query")
+        .into_geometry()
+        .expect("row geometry only snapshot");
+    assert_eq!(
+        geom_only.content_kind,
+        SnapshotContentKind::TtyRowGeometryOnly,
+        "monospace TTY RowGeometry query must produce TtyRowGeometryOnly"
+    );
+    assert_eq!(
+        geom_only.point_count(),
+        0,
+        "TtyRowGeometryOnly must omit per-character DisplayPointSnapshot entries"
+    );
+    assert_eq!(geom_only.line_number_cols, full.line_number_cols);
+    assert_eq!(geom_only.rows.len(), full.rows.len());
+    for (idx, (got, want)) in geom_only.rows.iter().zip(full.rows.iter()).enumerate() {
+        assert_eq!(
+            (
+                got.row,
+                got.y,
+                got.height,
+                got.start_buffer_pos,
+                got.end_buffer_pos,
+                got.end_source,
+            ),
+            (
+                want.row,
+                want.y,
+                want.height,
+                want.start_buffer_pos,
+                want.end_buffer_pos,
+                want.end_source,
+            ),
+            "row {idx} geometry mismatch between TtyRowGeometryOnly and FullPresentation"
+        );
+    }
+
+    // `Rows` with points must produce `TtyGeometryWithPoints` and match
+    // FullPresentation's rows AND points.
+    let mut points_engine = LayoutEngine::new_without_font_metrics();
+    let with_points = points_engine
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::Rows {
+                start: LispCharPos1::ONE,
+                count,
+            },
+        )
+        .expect("rows with points query")
+        .into_geometry()
+        .expect("rows with points snapshot");
+    assert_eq!(
+        with_points.content_kind,
+        SnapshotContentKind::TtyGeometryWithPoints,
+        "monospace TTY Rows query must produce TtyGeometryWithPoints"
+    );
+    assert_eq!(with_points.rows.len(), full.rows.len());
+    assert_eq!(
+        with_points.iter_points().collect::<Vec<_>>(),
+        full.iter_points().collect::<Vec<_>>(),
+        "TtyGeometryWithPoints points must match FullPresentation"
+    );
+
+    // GUI frame must ALWAYS remain FullPresentation even for RowGeometry.
+    let gui_frame = eval
+        .frame_manager_mut()
+        .create_frame("gui-row-geom-check", 320, 240, buffer);
+    eval.frame_manager_mut().select_frame(gui_frame);
+    let gui_window = eval.frame_manager().get(gui_frame).unwrap().selected_window;
+    let mut gui_engine = crate::font::metrics::test_catalog::query_engine();
+    let gui_snap = gui_engine
+        .query_window_layout(
+            &mut eval,
+            gui_frame,
+            gui_window,
+            WindowLayoutQueryScope::RowGeometry {
+                start: LispCharPos1::ONE,
+                count,
+            },
+        )
+        .expect("gui row geometry query")
+        .into_geometry()
+        .expect("gui snapshot");
+    assert_eq!(
+        gui_snap.content_kind,
+        SnapshotContentKind::FullPresentation,
+        "GUI frames must always produce FullPresentation"
+    );
+    assert!(gui_snap.point_count() > 0);
+}
+
+#[test]
+fn tty_row_geometry_only_consumer_and_query_cache_guards() {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::{SnapshotContentKind, WindowLayoutQueryScope};
+    use std::num::NonZeroUsize;
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let buffer = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("tty-row-geom-guard", 60, 20, buffer);
+    {
+        let f = eval.frame_manager_mut().get_mut(frame).unwrap();
+        f.window_system = None;
+        f.char_width = 1.0;
+        f.char_height = 1.0;
+    }
+    eval.frame_manager_mut().select_frame(frame);
+    let window = eval.frame_manager().get(frame).unwrap().selected_window;
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (setq mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   truncate-lines nil)
+             (let ((i 0))
+               (while (< i 80)
+                 (insert (format "row-%02d: abcdefghijklmnopqrstuvwxyz 0123456789\n" i))
+                 (setq i (+ i 1))))
+             (goto-char (point-min))
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"#,
+    )
+    .expect("setup guard buffer");
+
+    // 1. QueryCache must NEVER serve a cached TtyRowGeometryOnly entry to a
+    //    points-bearing Rows caller.
+    let mut engine = LayoutEngine::new_without_font_metrics();
+    let count = NonZeroUsize::new(10).unwrap();
+    let geom_only = engine
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::RowGeometry {
+                start: LispCharPos1::ONE,
+                count,
+            },
+        )
+        .expect("row geometry query")
+        .into_geometry()
+        .expect("row geometry snapshot");
+    assert_eq!(
+        geom_only.content_kind,
+        SnapshotContentKind::TtyRowGeometryOnly
+    );
+    assert_eq!(geom_only.point_count(), 0);
+
+    let with_points = engine
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::Rows {
+                start: LispCharPos1::ONE,
+                count,
+            },
+        )
+        .expect("rows query after row geometry")
+        .into_geometry()
+        .expect("rows snapshot");
+    assert!(
+        with_points.content_kind.has_points(),
+        "Rows query must not receive a cached TtyRowGeometryOnly snapshot"
+    );
+    assert!(with_points.point_count() > 0);
+
+    // 2. A carried TtyRowGeometryOnly snapshot from scroll-down (spliced from
+    //    the RowGeometryUntil backward walk) must still settle column-targeted
+    //    `vertical-motion '(10 . 1)` accurately by rejecting the point-free
+    //    snapshot and querying with points.
+    let mut display = LayoutEngine::new_without_font_metrics();
+    let mut query_engine = LayoutEngine::new_without_font_metrics();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install tty layout query");
+
+    eval.eval_str("(let ((noninteractive nil)) (scroll-up nil) (scroll-up nil))")
+        .expect("scroll-up twice");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+        .expect("scroll-down");
+    let carried = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .shared_scroll_carried_snapshot(window)
+        .expect("scroll-down carried snapshot");
+    assert_eq!(
+        carried.content_kind,
+        SnapshotContentKind::TtyRowGeometryOnly,
+        "TTY scroll-down splicing a RowGeometryUntil walk should carry TtyRowGeometryOnly"
+    );
+    assert_eq!(carried.point_count(), 0);
+    let col_after = eval
+        .eval_str("(let ((noninteractive nil)) (vertical-motion '(10 . 1)) (current-column))")
+        .expect("vertical-motion with goal column")
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        col_after, 10,
+        "goal-column vertical-motion after TtyRowGeometryOnly carried scroll must land on column 10"
+    );
 }

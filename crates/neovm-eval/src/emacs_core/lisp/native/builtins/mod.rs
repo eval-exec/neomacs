@@ -800,7 +800,11 @@ pub fn coding_system_aliases(eval: &mut super::eval::Context, args: Vec<Value>) 
 #[doc(hidden)]
 pub fn coding_system_plist(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     let mode = eval.symbol_mode();
-    neovm_text::emacs_core::coding::builtin_coding_system_plist(&eval.coding_systems, args, mode)
+    neovm_text::emacs_core::coding::builtin_coding_system_plist(
+        &mut eval.coding_systems,
+        args,
+        mode,
+    )
 }
 #[doc(hidden)]
 pub fn coding_system_put(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
@@ -1228,16 +1232,27 @@ pub(crate) fn vm_profile_reset(_eval: &mut super::eval::Context, _args: Vec<Valu
 /// Diagnostics-only (feature `vm-profile`): dump the VM profiler histograms to
 /// stderr with an optional LABEL (string). Returns nil. Pairs with
 /// `neovm--vm-profile-reset` for a reset → workload → dump batch session.
+/// Omitted or NIL LABEL uses the default `batch` label, following the fixed
+/// native calling convention shared by finite GNU and Neo entrypoints.
 #[cfg(feature = "vm-profile")]
 pub(crate) fn vm_profile_dump(_eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    let label = args
-        .first()
-        .map(|v| format!("{v}").trim_matches('"').to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "batch".to_string());
+    let label = vm_profile_label(&args);
     crate::emacs_core::bytecode::vm::vm_profile::dump(&label);
     Ok(Value::NIL)
 }
+
+#[cfg(feature = "vm-profile")]
+fn vm_profile_label(args: &[Value]) -> String {
+    args.first()
+        .filter(|value| !value.is_nil())
+        .map(|v| format!("{v}").trim_matches('"').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "batch".to_string())
+}
+
+#[cfg(all(test, feature = "vm-profile"))]
+#[path = "tests/vm_profile_test.rs"]
+mod vm_profile_test;
 
 /// Internal test hook: panic with the optional MESSAGE argument. Exists so
 /// panic-containment tests (the module ABI today, JIT shims next) can

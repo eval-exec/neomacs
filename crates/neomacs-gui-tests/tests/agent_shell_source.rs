@@ -213,7 +213,7 @@ fn run_editor(
         serde_json::from_slice(&fs::read(owned.join("samples.json")).unwrap()).unwrap();
     let settled: Vec<_> = samples
         .iter()
-        .filter(|s| matches!(s["label"].as_str(), Some("1.5" | "3" | "3.0")))
+        .filter(|s| matches!(s["label"].as_str(), Some("settled-1" | "settled-2")))
         .collect();
     assert_eq!(settled.len(), 2, "{editor}: {samples:?}");
     for sample in &settled {

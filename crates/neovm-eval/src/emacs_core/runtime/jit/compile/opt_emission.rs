@@ -1380,6 +1380,9 @@ pub(super) fn emit(mut ctx: EmitContext<'_, '_>) -> Result<(), CompileError> {
                         },
                     ))
                 }
+                ir::Opcode::ItuGuard(_) => {
+                    return Err(CompileError::UnsupportedOp("opt-emit:itu-guard"));
+                }
                 ir::Opcode::InlineEntry(region) => {
                     let fused = inline::active_fused()
                         .ok_or(CompileError::UnsupportedOp("opt-emit:inline-metadata"))?;

@@ -5,9 +5,8 @@
 use super::*;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 
-/// Fixed subrs evaluate every GNU slot while Rust adapters receive only
-/// source-provided optionals. Backtraces expose the original raw count;
-/// MANY instead exposes the number actually visited.
+/// Fixed subrs evaluate and dispatch every physical GNU slot. Backtraces
+/// expose the original raw count; MANY instead exposes the number visited.
 #[derive(Clone, Copy)]
 enum SubrArgEvaluation {
     FixedSubr { max_args: usize },
@@ -775,8 +774,8 @@ impl Context {
         }
     }
 
-    // Omitted one-slot optionals and other fixed arities keep the existing
-    // source traversal and supplied-prefix rules, without a policy argument.
+    // Omitted slots are evaluated as NIL, but a live CDR splice made by an
+    // earlier argument can supply a later physical slot (GNU eval.c:2686-2689).
     #[inline(never)]
     fn eval_fixed_subr_call_args_onto_stack(
         &mut self,
@@ -789,13 +788,11 @@ impl Context {
         self.bc_buf.push(original_args);
         let first_arg = cursor_slot + 1;
         let mut cursor = original_args;
-        // Rust adapters distinguish omitted optionals from explicit
-        // nil. Evaluate all GNU slots but dispatch only the supplied
-        // prefix, including slots added during earlier argument eval.
-        let mut provided_nargs = numargs;
-        for index in 0..max_args {
+        // The resolved entry fixes physical width before argument zero.
+        // Its callee receives every slot, including NIL suffixes and any
+        // live argument forms spliced in during earlier evaluation.
+        for _ in 0..max_args {
             let arg_form = if cursor.is_cons() {
-                provided_nargs = provided_nargs.max(index + 1);
                 cursor.cons_car()
             } else if cursor.is_nil() {
                 Value::NIL
@@ -817,7 +814,7 @@ impl Context {
         // Errors leave the cursor for the owning caller's frame retirement.
         self.bc_buf[cursor_slot] = Value::NIL;
         self.set_backtrace_args_evalled_bc_span(outer_bt_count, first_arg, numargs);
-        Ok(provided_nargs)
+        Ok(max_args)
     }
 
     // MANY uses its actual visited count for both dispatch and backtrace.
@@ -1114,8 +1111,8 @@ impl Context {
         };
         let (first_arg, nargs) = match direct_subr_entry {
             Some((_, entry, _)) => {
-                // Fixed adapters evaluate max_args slots but dispatch only
-                // the provided prefix. Their start cannot be len - nargs.
+                // The helper dispatches full physical width while retaining
+                // the original numargs in this call's backtrace frame.
                 let first_arg = self.bc_buf.len() + 1;
                 let nargs = self.eval_subr_call_args_onto_stack_counted(
                     original_args,

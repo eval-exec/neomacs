@@ -1,0 +1,213 @@
+//! GNU fixed-subr physical width is independent of visible frame arguments.
+//! Reference: GNU Emacs 31.1 a360712c9d272d950d8d8255ef74570f7e90b7d9:
+//! eval.c:2638-2693 freezes the subr, evaluates all fixed slots, and publishes
+//! original numargs; eval.c:3254-3311 pads funcall_subr without changing its
+//! caller's frame; bytecode.c:795-823 publishes call_nargs before that seam.
+//! lread.c:5150-5167 invokes mapatoms callbacks with the primitive still active.
+//! lisp/subr.el:6867-6957 defines called-interactively-p by reading Lisp frames.
+//! Byte-code construction is asserted; these rows do not claim a JIT fast hit.
+use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
+
+fn check(form: &str, expected: expect_test::Expect) {
+    crate::common::assert_oracle_parity_under_envs_expect(
+        form,
+        &[
+            &[("NEOVM_ITU", "off"), ("NEOVM_JIT", "off")],
+            &[("NEOVM_ITU", "off"), ("NEOVM_JIT", "on")],
+        ],
+        expected,
+    );
+}
+
+// An omitted optional obarray is physical NIL, but must remain absent from
+// the intern frame; explicit NIL is present on all four public routes.
+#[test]
+fn fixed_dispatch_error_frames_keep_supplied_count() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r##"(progn
+  (require 'bytecomp)
+  (let* ((compiled-one (byte-compile '(lambda (x) (intern x))))
+         (compiled-two (byte-compile '(lambda (x) (intern x nil))))
+         (thunks (list (lambda () (intern 'bad))
+                  (lambda () (intern 'bad nil))
+                  (lambda () (funcall 'intern 'bad))
+                  (lambda () (funcall 'intern 'bad nil))
+                  (lambda () (apply 'intern '(bad)))
+                  (lambda () (apply 'intern '(bad nil)))
+                  (lambda () (funcall compiled-one 'bad))
+                  (lambda () (funcall compiled-two 'bad))))
+         out seen)
+    (unless (and (byte-code-function-p compiled-one)
+                 (byte-code-function-p compiled-two))
+      (error "Expected byte-code intern callers"))
+    (dolist (thunk thunks)
+      (setq seen nil)
+      (let ((signal-hook-function
+             (lambda (kind data)
+               (when (eq kind 'wrong-type-argument)
+                 (setq seen (backtrace-frame 0 'intern))))))
+        (condition-case err (funcall thunk) (error (push (list err seen) out)))))
+    (nreverse out)))"##,
+        expect_test::expect![[
+            r#""OK (((wrong-type-argument stringp bad) (t intern bad)) ((wrong-type-argument stringp bad) (t intern bad nil)) ((wrong-type-argument stringp bad) (t intern bad)) ((wrong-type-argument stringp bad) (t intern bad nil)) ((wrong-type-argument stringp bad) (t intern bad)) ((wrong-type-argument stringp bad) (t intern bad nil)) ((wrong-type-argument stringp bad) (t intern bad)) ((wrong-type-argument stringp bad) (t intern bad nil)))""#
+        ]],
+    );
+}
+
+// The same distinction must survive an ordinary Rust-to-Lisp callback while
+// a finite native entry is active.  The callback itself is not interactive.
+#[test]
+fn fixed_dispatch_callback_frames_keep_supplied_count() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r##"(progn
+  (require 'bytecomp)
+  (let* ((compiled-one (byte-compile '(lambda (fn) (mapatoms fn))))
+         (compiled-two (byte-compile '(lambda (fn) (mapatoms fn nil))))
+         (obarray (make-vector 7 0))
+         (target (intern "neovm--fd-target" obarray))
+         callback seen out thunks)
+    (setq callback
+          (lambda (sym)
+            (when (eq sym target)
+              (let ((frame (backtrace-frame 0 'mapatoms)))
+                (setq seen (list (car frame)
+                                 (eq (nth 1 frame) 'mapatoms)
+                                 (length (cddr frame))
+                                 (called-interactively-p 'any)))))))
+    (setq thunks
+          (list (lambda () (mapatoms callback))
+                (lambda () (mapatoms callback nil))
+                (lambda () (funcall 'mapatoms callback))
+                (lambda () (funcall 'mapatoms callback nil))
+                (lambda () (apply 'mapatoms (list callback)))
+                (lambda () (apply 'mapatoms (list callback nil)))
+                (lambda () (funcall compiled-one callback))
+                (lambda () (funcall compiled-two callback))))
+    (dolist (thunk thunks)
+      (setq seen nil)
+      (funcall thunk)
+      (push seen out))
+    (nreverse out)))"##,
+        expect_test::expect![[
+            r#""OK ((t t 1 nil) (t t 2 nil) (t t 1 nil) (t t 2 nil) (t t 1 nil) (t t 2 nil) (t t 1 nil) (t t 2 nil))""#
+        ]],
+    );
+}
+
+// An argument appends a live second slot and redefines the symbol to MANY.
+// The in-flight call still uses intern, physical width two, and frame count one.
+#[test]
+fn fixed_dispatch_frozen_entry_width_and_original_frame_count() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r##"(progn
+  (defvar neovm--fd-form nil)
+  (defvar neovm--fd-extra nil)
+  (defvar neovm--fd-seen nil)
+  (fset 'neovm--fd-frozen (symbol-function 'intern))
+  (unwind-protect
+      (let ((signal-hook-function
+             (lambda (kind data)
+               (when (eq kind 'wrong-type-argument)
+                 (setq neovm--fd-seen
+                       (backtrace-frame 0 'neovm--fd-frozen))))))
+        (setq neovm--fd-extra nil neovm--fd-seen nil
+              neovm--fd-form
+              '(neovm--fd-frozen
+                (progn
+                  (fset 'neovm--fd-frozen (symbol-function 'list))
+                  (setcdr (cdr neovm--fd-form)
+                          '((progn (setq neovm--fd-extra t) 'bad-obarray)))
+                  "neovm--fd-name")))
+        (list
+         (condition-case err (eval neovm--fd-form) (error err))
+         neovm--fd-extra
+         neovm--fd-seen
+         (eq (symbol-function 'neovm--fd-frozen) (symbol-function 'list))))
+    (fmakunbound 'neovm--fd-frozen)))"##,
+        expect_test::expect![[
+            r#""OK ((wrong-type-argument obarrayp bad-obarray) t (t neovm--fd-frozen \"neovm--fd-name\") t)""#
+        ]],
+    );
+}
+
+// Exercise the real Lisp frame reader, ordinary and interactive calls, omitted
+// and explicit NIL arguments, and the batch/dynamic interactive gates.
+#[test]
+fn fixed_dispatch_real_called_interactively_frame_controls() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r##"(progn
+  (require 'bytecomp)
+  (defun neovm--fd-command (&optional value)
+    (interactive)
+    (let ((frame (backtrace-frame 0 'neovm--fd-command)))
+      (list (length (cddr frame)) value
+            (called-interactively-p)
+            (called-interactively-p 'any)
+            (called-interactively-p 'interactive)
+            (let ((noninteractive nil))
+              (called-interactively-p 'interactive)))))
+  (unwind-protect
+      (let* ((compiled (byte-compile '(lambda (fn args) (apply fn args))))
+             (thunks
+              (list (lambda () (neovm--fd-command))
+                    (lambda () (neovm--fd-command nil))
+                    (lambda () (funcall 'neovm--fd-command))
+                    (lambda () (apply 'neovm--fd-command '(nil)))
+                    (lambda () (funcall compiled 'neovm--fd-command nil))
+                    (lambda () (call-interactively 'neovm--fd-command))
+                    (lambda () (funcall-interactively 'neovm--fd-command))
+                    (lambda () (funcall-interactively 'neovm--fd-command nil))))
+             out)
+        (unless (byte-code-function-p compiled)
+          (error "Expected byte-code apply caller"))
+        (dolist (thunk thunks)
+          (push (funcall thunk) out))
+        (list (not (subrp (symbol-function 'called-interactively-p)))
+              (nreverse out)))
+    (fmakunbound 'neovm--fd-command)))"##,
+        expect_test::expect![[
+            r#""OK (t ((0 nil nil nil nil nil) (1 nil nil nil nil nil) (0 nil nil nil nil nil) (1 nil nil nil nil nil) (0 nil nil nil nil nil) (0 nil t t nil t) (0 nil t t nil t) (1 nil t t nil t)))""#
+        ]],
+    );
+}
+
+// The three lifecycle-sensitive entries keep their healthy-session defaults.
+// GNU exits while deleting its last terminal; post-deletion Neo observations
+// belong to the separate lifecycle investigation, not a fabricated GNU value.
+#[test]
+fn fixed_dispatch_held_entries_keep_healthy_nil_defaults() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(let* ((frame (selected-frame))
+                 (terminal (frame-terminal frame))
+                 (before (length (frame-list))))
+          (list
+           (list 'healthy (not (null (frame-live-p frame)))
+                 (not (null (terminal-live-p terminal))))
+           (list 'tty-no-underline
+                 (tty-no-underline) (tty-no-underline nil)
+                 (tty-no-underline frame) (tty-no-underline terminal))
+           (list 'lower-frame (lower-frame) (lower-frame nil) (lower-frame frame))
+           (if (fboundp 'frame-font-cache)
+               (let ((omitted (frame-font-cache)))
+                 (list 'frame-font-cache (equal omitted (frame-font-cache nil))
+                       (equal omitted (frame-font-cache frame))))
+             '(frame-font-cache unbound))
+           (list 'sole-frame-refusal
+                 (condition-case err (delete-frame frame t) (error (car err)))
+                 (= before (length (frame-list))) (eq frame (selected-frame)))
+           (list 'sole-terminal-refusal
+                 (condition-case err (delete-terminal terminal nil) (error (car err)))
+                 (= before (length (frame-list))) (eq frame (selected-frame)))
+           (list 'state-preserved (= before (length (frame-list)))
+                 (eq frame (selected-frame))
+                 (eq terminal (frame-terminal frame)))))"#,
+        expect_test::expect![[
+            r#""OK ((healthy t t) (tty-no-underline nil nil nil nil) (lower-frame nil nil nil) (frame-font-cache t t) (sole-frame-refusal error t t) (sole-terminal-refusal error t t) (state-preserved t t t))""#
+        ]],
+    );
+}

@@ -6,6 +6,7 @@ use malachite::base::num::logic::traits::SignificantBits;
 use malachite::base::rounding_modes::RoundingMode;
 use malachite::integer::Integer;
 use malachite::natural::Natural;
+use neovm_value::args::LispArgsExt;
 use neovm_value::error::{expect_args, expect_max_args, expect_min_args};
 use neovm_value::forward::LispIntFwd;
 use neovm_value::intern::{SymId, intern};
@@ -2516,12 +2517,11 @@ pub fn builtin_acos_1(_eval: &mut super::eval::Context, arg: Value) -> EvalResul
 #[doc(hidden)]
 pub fn builtin_atan(args: Vec<Value>) -> EvalResult {
     expect_min_args("atan", &args, 1)?;
-    if args.len() == 2 {
-        let y = expect_number(&args[0])?;
-        let x = expect_number(&args[1])?;
-        Ok(Value::make_float(y.atan2(x)))
-    } else {
-        Ok(Value::make_float(expect_number(&args[0])?.atan()))
+    // GNU floatfns.c:110-122 validates Y before inspecting optional X.
+    let y = expect_number(&args[0])?;
+    match args.optional(1) {
+        Some(x) => Ok(Value::make_float(y.atan2(expect_number(&x)?))),
+        None => Ok(Value::make_float(y.atan())),
     }
 }
 
@@ -2535,8 +2535,9 @@ pub fn builtin_exp_1(_eval: &mut super::eval::Context, arg: Value) -> EvalResult
 pub fn builtin_log(args: Vec<Value>) -> EvalResult {
     expect_min_args("log", &args, 1)?;
     let val = expect_number(&args[0])?;
-    if args.len() == 2 {
-        let base = expect_number(&args[1])?;
+    // GNU floatfns.c:239-256 treats nil BASE as the unary form, after ARG.
+    if let Some(base) = args.optional(1) {
+        let base = expect_number(&base)?;
         let result = if base == 10.0 {
             val.log10()
         } else if base == 2.0 {

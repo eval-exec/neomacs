@@ -2920,7 +2920,7 @@ fn optional_charset_lisp_pos_to_byte(
     buf: &neovm_edit::buffer::Buffer,
     pos: Option<&Value>,
 ) -> Result<Option<EmacsBytePos>, Flow> {
-    let Some(pos) = pos else {
+    let Some(pos) = pos.filter(|pos| !pos.is_nil()) else {
         return Ok(Some(buf.point_emacs_byte_pos()));
     };
     let pos = LispCharPos1::new(expect_int_or_marker(pos)?);
@@ -4485,7 +4485,7 @@ pub fn builtin_clear_charset_maps(args: Vec<Value>) -> EvalResult {
 /// Context-aware variant of `(charset-after &optional POS)`.
 ///
 /// Returns the charset of the character at POS (1-based), or the character
-/// after point when POS is omitted. Returns nil at end-of-buffer or for
+/// after point when POS is omitted or nil. Returns nil at end-of-buffer or for
 /// out-of-range numeric positions.
 #[doc(hidden)]
 pub fn builtin_charset_after<H: TextHost>(h: &mut H, args: Vec<Value>) -> EvalResult {

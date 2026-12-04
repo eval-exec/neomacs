@@ -3704,7 +3704,15 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_spec(
         let res = if inline_kind == crate::emacs_core::eval::InlineSubrKind::Direct {
             Vm::call_fixed_builtin_direct(ctx, Some(function), sym_id, args_start, nargs)
         } else {
-            unsafe { Vm::call_inline_builtin_from_stack(ctx, function, args_start, nargs) }
+            unsafe {
+                Vm::call_inline_builtin_from_stack(
+                    ctx,
+                    function,
+                    inline.max_args,
+                    args_start,
+                    nargs,
+                )
+            }
         };
         ctx.bc_buf.truncate(args_start);
         let status = match res {

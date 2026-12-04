@@ -102,11 +102,17 @@ pub(super) fn resolve_window_display_source_params_legacy(
                 params.force_start = true;
                 Some(start)
             }
-            WindowLayoutQueryScope::Rows { start, count } => {
+            WindowLayoutQueryScope::Rows { start, count }
+            | WindowLayoutQueryScope::RowGeometry { start, count } => {
                 params.measurement_rows = Some(count);
                 Some(start)
             }
             WindowLayoutQueryScope::RowsUntil {
+                start,
+                count,
+                stop_after,
+            }
+            | WindowLayoutQueryScope::RowGeometryUntil {
                 start,
                 count,
                 stop_after,
@@ -151,6 +157,9 @@ pub(super) fn resolve_window_display_source_params_legacy(
                 .clamp(params.buffer_begv, params.walk_end_charpos().get());
             params.vscroll = 0;
             params.previous_visible_end = None;
+        }
+        if !params.window_system {
+            params.snapshot_content_kind = scope.tty_content_kind();
         }
     }
     params.space_image_catalog = evaluator
@@ -270,11 +279,17 @@ pub(super) fn resolve_window_display_source_params(
                 params.force_start = true;
                 Some(start)
             }
-            WindowLayoutQueryScope::Rows { start, count } => {
+            WindowLayoutQueryScope::Rows { start, count }
+            | WindowLayoutQueryScope::RowGeometry { start, count } => {
                 params.measurement_rows = Some(count);
                 Some(start)
             }
             WindowLayoutQueryScope::RowsUntil {
+                start,
+                count,
+                stop_after,
+            }
+            | WindowLayoutQueryScope::RowGeometryUntil {
                 start,
                 count,
                 stop_after,
@@ -319,6 +334,9 @@ pub(super) fn resolve_window_display_source_params(
                 .clamp(params.buffer_begv, params.walk_end_charpos().get());
             params.vscroll = 0;
             params.previous_visible_end = None;
+        }
+        if !params.window_system {
+            params.snapshot_content_kind = scope.tty_content_kind();
         }
     }
     params.space_image_catalog = evaluator

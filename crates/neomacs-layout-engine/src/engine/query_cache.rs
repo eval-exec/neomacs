@@ -93,7 +93,10 @@ impl QueryCache {
         window: WindowId,
         scope: WindowLayoutQueryScope,
     ) -> Option<CertifiedRowsHit> {
-        if !matches!(scope, WindowLayoutQueryScope::Rows { .. }) {
+        if !matches!(
+            scope,
+            WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowGeometry { .. }
+        ) {
             return None;
         }
         // This is prospective evidence only. A subscriber may invalidate any
@@ -176,11 +179,13 @@ impl QueryCache {
         scope: WindowLayoutQueryScope,
         partition: PartitionRequest,
     ) -> Option<WindowLayoutQuery> {
-        let buffer = evaluator
-            .frame_manager()
-            .get(frame)?
-            .find_window(window)?
-            .buffer_id()?;
+        let frame_owner = evaluator.frame_manager().get(frame)?;
+        let required_content_kind = if frame_owner.effective_window_system().is_none() {
+            scope.tty_content_kind()
+        } else {
+            neovm_core::window::SnapshotContentKind::FullPresentation
+        };
+        let buffer = frame_owner.find_window(window)?.buffer_id()?;
         // Scalar symbol values are not captured collection reads. A hook
         // installed after a callback-free prefix must run the full viewport,
         // even when all of that prefix's geometry inputs still match.
@@ -256,6 +261,15 @@ impl QueryCache {
                     WindowLayoutQueryScope::Rows { start: cached_start, count: cached_count },
                     WindowLayoutQueryScope::Rows { start, count }
                         | WindowLayoutQueryScope::RowsUntil { start, count, .. }
+                        | WindowLayoutQueryScope::RowGeometry { start, count }
+                        | WindowLayoutQueryScope::RowGeometryUntil { start, count, .. }
+                ) if cached_start == start && cached_count >= count
+            ) || matches!(
+                (entry.scope, scope),
+                (
+                    WindowLayoutQueryScope::RowGeometry { start: cached_start, count: cached_count },
+                    WindowLayoutQueryScope::RowGeometry { start, count }
+                        | WindowLayoutQueryScope::RowGeometryUntil { start, count, .. }
                 ) if cached_start == start && cached_count >= count
             ) || matches!(
                 (entry.scope, scope),
@@ -279,6 +293,9 @@ impl QueryCache {
                 && entry.window == window
                 && covers_scope
                 && entry.source_point == source_point
+                && query
+                    .geometry()
+                    .is_some_and(|g| g.content_kind.satisfies(required_content_kind))
                 && collections.unchanged_and_observe())
             {
                 return None;
@@ -336,6 +353,8 @@ impl QueryCache {
                 scope,
                 WindowLayoutQueryScope::Rows { .. }
                     | WindowLayoutQueryScope::RowsUntil { .. }
+                    | WindowLayoutQueryScope::RowGeometry { .. }
+                    | WindowLayoutQueryScope::RowGeometryUntil { .. }
                     | WindowLayoutQueryScope::Pixels { .. }
                     | WindowLayoutQueryScope::PixelsUntil { .. }
             ) {

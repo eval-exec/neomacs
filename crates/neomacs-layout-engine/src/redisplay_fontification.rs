@@ -59,6 +59,19 @@ impl VisibleFontificationPlan {
         self.spans.iter().copied()
     }
 
+    fn push_range(&mut self, start: CharPos0, end: CharPos0) {
+        if end <= start {
+            return;
+        }
+        if let Some(last) = self.spans.last_mut()
+            && start <= last.end
+        {
+            last.end = last.end.max(end);
+            return;
+        }
+        self.spans.push(VisibleFontificationSpan { start, end });
+    }
+
     fn push(&mut self, charpos: CharPos0) {
         if self
             .spans
@@ -179,25 +192,57 @@ impl VisibleFontificationCoverage {
         crate::incremental_layout::edit_sync::fontify_coverage_test_support::note_iterator(
             admitted_edit_sync_attempt,
         );
-        for point in snapshot.iter_points() {
-            #[cfg(test)]
-            crate::incremental_layout::edit_sync::fontify_coverage_test_support::note_point(
-                admitted_edit_sync_attempt,
-            );
-            let charpos = CharPos0::new(point.buffer_pos.as_i64().saturating_sub(1) as usize);
-            if charpos < contiguous_prepass_end || charpos >= accessible_end {
-                continue;
+        if !snapshot.content_kind.has_points() {
+            for row in &snapshot.rows {
+                let (Some(start), Some(end)) = (row.start_buffer_pos, row.end_buffer_pos) else {
+                    continue;
+                };
+                let row_start = CharPos0::new(start.as_i64().saturating_sub(1) as usize)
+                    .max(contiguous_prepass_end);
+                let row_end = CharPos0::new(end.as_i64().saturating_sub(1) as usize);
+                if row_start >= accessible_end || row_end < row_start {
+                    continue;
+                }
+                let stop_char = row_end.min(CharPos0::new(accessible_end.get().saturating_sub(1)));
+                let mut pos = row_start;
+                while pos <= stop_char {
+                    let bytepos = buffer.layout_char_pos_to_emacs_byte_pos(pos);
+                    let already_fontified = buffer
+                        .layout_text_prop_at_emacs_byte_pos(bytepos, fontified)
+                        .is_some_and(|value| !value.is_nil());
+                    let next_char = buffer
+                        .layout_next_text_prop_change_after_emacs_byte_pos(bytepos)
+                        .map(|b| buffer.layout_emacs_byte_pos_to_char_pos(b))
+                        .unwrap_or(accessible_end)
+                        .min(CharPos0::new(stop_char.get().saturating_add(1)));
+                    let run_end = next_char.max(CharPos0::new(pos.get().saturating_add(1)));
+                    if !already_fontified {
+                        plan.push_range(pos, run_end);
+                    }
+                    pos = run_end;
+                }
             }
-            #[cfg(test)]
-            crate::incremental_layout::edit_sync::fontify_coverage_test_support::note_query(
-                admitted_edit_sync_attempt,
-            );
-            let bytepos = buffer.layout_char_pos_to_emacs_byte_pos(charpos);
-            let already_fontified = buffer
-                .layout_text_prop_at_emacs_byte_pos(bytepos, fontified)
-                .is_some_and(|value| !value.is_nil());
-            if !already_fontified {
-                plan.push(charpos);
+        } else {
+            for point in snapshot.iter_points() {
+                #[cfg(test)]
+                crate::incremental_layout::edit_sync::fontify_coverage_test_support::note_point(
+                    admitted_edit_sync_attempt,
+                );
+                let charpos = CharPos0::new(point.buffer_pos.as_i64().saturating_sub(1) as usize);
+                if charpos < contiguous_prepass_end || charpos >= accessible_end {
+                    continue;
+                }
+                #[cfg(test)]
+                crate::incremental_layout::edit_sync::fontify_coverage_test_support::note_query(
+                    admitted_edit_sync_attempt,
+                );
+                let bytepos = buffer.layout_char_pos_to_emacs_byte_pos(charpos);
+                let already_fontified = buffer
+                    .layout_text_prop_at_emacs_byte_pos(bytepos, fontified)
+                    .is_some_and(|value| !value.is_nil());
+                if !already_fontified {
+                    plan.push(charpos);
+                }
             }
         }
 

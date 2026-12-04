@@ -234,6 +234,19 @@ impl<S: OwnerSerial> VmPoll for OwnerPoll<S> {
         }
         Ok(NmjitPollStatus::Continue)
     }
+
+    fn nmjit_run_outside_run_access(
+        &mut self,
+        arena: &FrameArena,
+        body: &mut dyn FnMut(),
+    ) -> Result<(), RendezvousError> {
+        let mut section = self.section.borrow_mut();
+        let heap = section.heap();
+        let roots = arena_roots(arena, heap)?;
+        let _ret = section
+            .with_running_mutator(|mutator| mutator.with_native_extent(&roots, |_| body()))??;
+        Ok(())
+    }
 }
 
 /// The owner's serial side of an escape: one ticket per escape.
@@ -637,6 +650,38 @@ pub(crate) const fn admits_owner_primitive(slot: DispatchSlot) -> bool {
 /// escapes to the serial `funcall` instead of pushing a frame. A callee that
 /// is a subr whose catalog arm [`admits_owner_primitive`] runs owner-locally
 /// through its production `SubrFn` ([`CallClass::Primitive`]).
+/// Object-safe bridge combining safepoint polling and outside-`RunAccess`
+/// compilation for [`OwnerNmjitDispatch`].
+pub(crate) trait OwnerNmjitPoll {
+    fn safepoint(
+        &mut self,
+        build_roots: &mut dyn FnMut(HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError>,
+    ) -> Result<NmjitPollStatus, RendezvousError>;
+
+    fn run_outside_run_access(
+        &mut self,
+        arena: &FrameArena,
+        body: &mut dyn FnMut(),
+    ) -> Result<(), RendezvousError>;
+}
+
+impl<P: VmPoll> OwnerNmjitPoll for P {
+    fn safepoint(
+        &mut self,
+        build_roots: &mut dyn FnMut(HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError>,
+    ) -> Result<NmjitPollStatus, RendezvousError> {
+        self.nmjit_safepoint(build_roots)
+    }
+
+    fn run_outside_run_access(
+        &mut self,
+        arena: &FrameArena,
+        body: &mut dyn FnMut(),
+    ) -> Result<(), RendezvousError> {
+        self.nmjit_run_outside_run_access(arena, body)
+    }
+}
+
 /// Optional Slice 3.1 `nmjit` loop execution hook attached to [`OwnerCode`] so
 /// `owner_ports.rs` remains `#![forbid(unsafe_code)]`.
 pub(crate) trait OwnerNmjitDispatch {
@@ -645,9 +690,7 @@ pub(crate) trait OwnerNmjitDispatch {
         callee_code: Value,
         args: &[Value],
         arena: &FrameArena,
-        safepoint: &mut dyn FnMut(
-            &mut dyn FnMut(HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError>,
-        ) -> Result<NmjitPollStatus, RendezvousError>,
+        poll: &mut dyn OwnerNmjitPoll,
     ) -> Option<Result<Value, RendezvousError>>;
 }
 
@@ -817,10 +860,12 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
                     subr.as_bare_symbol_id()
                         .and_then(ResolvedBuiltinCallee::from_static_symbol)
                 })?;
-                let (_sym, function, _min, _max) = callee.dispatch_parts();
+                let (_sym, function, _min, max_args) = callee.dispatch_parts();
                 // The owner's serial VM is not running (the owner is between
                 // tickets), so its `bc_buf` is idle for the staging.
-                Some(Vm::call_builtin_subr_on_context(ctx, function?, args))
+                Some(Vm::call_builtin_subr_on_context(
+                    ctx, function?, max_args, args,
+                ))
             }
         }
     }
@@ -833,12 +878,6 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
         poll: &mut P,
     ) -> Option<Result<Value, RendezvousError>> {
         let runner = self.nmjit.as_ref()?;
-        let mut safepoint = |build_roots: &mut dyn FnMut(
-            HeapIdentity,
-        ) -> Result<
-            Vec<SharedRoot>,
-            RendezvousError,
-        >| { poll.nmjit_safepoint(build_roots) };
-        runner.try_run_loop(code, args, arena, &mut safepoint)
+        runner.try_run_loop(code, args, arena, poll)
     }
 }

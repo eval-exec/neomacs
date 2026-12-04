@@ -57,7 +57,7 @@ use crate::emacs_core::eval::world::poll::PollOutcome;
 use crate::emacs_core::subr::effect_schema::{
     ArithOperands, ParallelArm, PlainVarAccess, ReturnDisposition, SealedAuthority, WorldSplit,
 };
-use neovm_value::error::{EvalResult, Flow, signal};
+use neovm_value::error::{EvalResult, Flow};
 use neovm_value::intern::{NIL_SYM_ID, SymId};
 use neovm_value::tagged::gc::{RegistrationError, RendezvousError};
 use neovm_value::value::Value;
@@ -228,6 +228,20 @@ pub(crate) trait VmPoll {
             RendezvousError,
         >,
     ) -> Result<crate::emacs_core::jit::parallel::NmjitPollStatus, RendezvousError> {
+        Err(RendezvousError::Busy)
+    }
+
+    /// Execute pointer-free work (e.g., `nmjit` Cranelift compilation) outside
+    /// `RunAccess` (`Mode::NativeStopped`, publishing `arena`'s roots) so
+    /// concurrent GC STW never blocks on compilation (`R6`).
+    ///
+    /// Fails closed by default so a future `VmPoll` implementation cannot
+    /// silently compile inline under `RunAccess`.
+    fn nmjit_run_outside_run_access(
+        &mut self,
+        _arena: &FrameArena,
+        _body: &mut dyn FnMut(),
+    ) -> Result<(), RendezvousError> {
         Err(RendezvousError::Busy)
     }
 }

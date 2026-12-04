@@ -2761,6 +2761,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         measurement_pixels: None,
         measurement_end_charpos: None,
         measurement_stop_after_charpos: None,
+        snapshot_content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         query_target: None,
         force_start,
         // GNU stores this as an offset from Z; recover the Lisp position and

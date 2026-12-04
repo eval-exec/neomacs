@@ -97,7 +97,7 @@ is there, and recording it shows which way to widen next.
 |---|---:|---|
 | Tier A1 — Direct latency / cadence / clock-uncertainty assertions | **3** | Calibrated / hardware-only measurements; equality-pinned |
 | Tier A2 — Direct promptness / exit-within-budget assertions | **0** | Shrink-only (`0`); never reintroduce |
-| Tier B — Indirect load-sensitive / capture-latency / rate-coupled rows | **4** | Documented debt; shrink as rows convert, explicit reviewed diff to grow |
+| Tier B — Indirect load-sensitive / capture-latency / rate-coupled rows | **3** | Documented debt; shrink as rows convert, explicit reviewed diff to grow |
 
 ---
 
@@ -121,14 +121,14 @@ is there, and recording it shows which way to widen next.
 
 ---
 
-## Tier B — Indirect Load-Sensitive / Capture-Latency / Rate-Coupled Rows (`4` open rows)
+## Tier B — Indirect Load-Sensitive / Capture-Latency / Rate-Coupled Rows (`3` open rows)
 
 These rows do not assert an elapsed duration directly, but can fail purely from host CPU load or compositor capture latency. They are kept visible and pinned by `timing_assertion_ratchet.rs` rather than silently forgotten:
 
 | Row | File & Lines | Disposition | Why Load-Sensitive & Future State Conversion |
 |---|---|---|---|
 | `child_frame_animation::child_frame_fades_progress_across_presented_frames` | `tests/child_frame_animation.rs:185, 269-275, 393-403, 433-442, 603-683` + `fixtures/child-frame-animation.el:102-168` | `open-tier-b` (runs in default CI) | Races fixed `sleep(500/800/1200ms)` `grim` captures against fixed `3.5s..35.5s` Elisp timers and asserts strict mid-ramp pixel inequalities (`opening_strip`, `fading`, `fading_strip`, `resized_strip`); convert by driving phase transitions via explicit file-ack barriers and keeping ramp monotonicity on the capture-latency-independent render-thread alpha/scale/x/mix logs (`:494-597, :690-795`) plus state-polled endpoint captures. |
-| `agent_shell_source::melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu` | `tests/agent_shell_source.rs:57, 219-231` + `fixtures/agent-shell-source-observation.el:172-175` | `open-tier-b` (oracle-gated) | Requires the fixed `t = 1.5s` wall-clock timer sample (`label == "1.5"`) to already observe `initialized == true` and `body_seen == true`, implicitly asserting Python ACP startup + resume completes within `1.5s`; convert by triggering the first settled sample on the state transition (`:init-finished` + body present) and taking a second post-redisplay stability sample. |
+| `agent_shell_source::melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu` | `tests/agent_shell_source.rs:57, 214-237` + `fixtures/agent-shell-source-observation.el:87-125, 208-212` | `converted-by-guard` (oracle-gated) | Previously required the fixed `t = 1.5s` wall-clock timer sample (`label == "1.5"`) to already observe `initialized == true` and `body_seen == true`, failing under CI load when ACP Python startup + resume took >1.5s; converted to poll deterministically (`dispgh832-settled-p`) until `:init-finished`, `:session :id`, resumed body text, and cached `window-end > 1` are observed (`settled-1`), followed by a post-redisplay stability sample (`settled-2`) under the same `8s` hang cap. |
 | `real_gui_smoke::line_navigation::timer_line_navigation_reuses_scene_during_cursor_motion` | `tests/real_gui_smoke/line_navigation.rs:5, 120-131` + `fixtures/line-navigation.el:8-17` | `open-tier-b` (hardware GPU `quality_mode=Full`, opt-in via `NEOMACS_GUI_TEST_BACKEND`) | While `root_glyph_passes <= commits * 3` is a pure work-per-commit ratio, `motion > 100` and `composite_only_frames > commits` over `0.1s` timer ticks require `> 10 fps` on a hardware GPU; convert or isolate as an explicit `gpu_only_` row driven by presentation receipts rather than a fixed `0.1s` wall-clock timer. |
 | `presentation_pacing_receipts::wayland_gpu_only_cursor_motion_presents_paced_receipts_without_unpaced_storm` | `tests/presentation_pacing_receipts.rs:476, 518-534` + `fixtures/presentation-pacing-receipts.el:93` | `open-tier-b` (hardware GPU `quality_mode=Full`, excluded on pixman CI via `not test(~gpu_only_)`; landed in `2b08b5dbca`) | While `p2_platform_redraw == 0` and `(1..=2).contains(&p2_cursor_anim)` are pure scheduling invariants, `phase2_receipts.len() >= 2`, `p2_composite_only >= 3`, and `p2_cursor_motion >= 3` over a `0.35s` animation require `>= ~9 fps` on a hardware GPU; convert by scaling animation duration via deterministic render-thread step control if a software-clocked test harness is ever added. |
 

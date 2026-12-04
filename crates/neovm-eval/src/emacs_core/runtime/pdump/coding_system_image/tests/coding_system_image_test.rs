@@ -5,7 +5,7 @@ fn attrs(base: u32) -> DumpCodingAttrs {
     DumpCodingAttrs {
         base_name_sym: DumpSymId(base),
         coding_type_sym: DumpSymId(2),
-        mnemonic: 'U',
+        mnemonic: u32::from('U'),
         ascii_compatible_p: true,
         charset_list_syms: Vec::new(),
         post_read_conversion_sym: None,
@@ -120,15 +120,15 @@ fn coding_system_section_round_trips_empty_graph_and_unaligned_input() {
 }
 
 #[test]
-fn coding_system_section_rejects_v2_and_future_versions() {
-    for version in [2u32, 4] {
+fn coding_system_section_rejects_old_and_future_versions() {
+    for version in [2u32, 3, 4, 6] {
         let mut bytes = coding_system_section_bytes(&empty_coding_system_manager()).unwrap();
         bytes[16..20].copy_from_slice(&version.to_ne_bytes());
         assert!(
             matches!(load_coding_system_section(&bytes), Err(DumpError::UnsupportedVersion(v)) if v == version)
         );
     }
-    // Even a legacy prefix too short for the v3 header reports the cutover,
+    // Even a legacy prefix too short for the v5 header reports the cutover,
     // rather than trying to interpret v2 fields as graph counts.
     let mut legacy = CODING_MAGIC.to_vec();
     legacy.extend_from_slice(&2u32.to_ne_bytes());
@@ -227,10 +227,10 @@ fn coding_system_section_rejects_duplicate_map_rows_but_not_alias_names() {
 }
 
 #[test]
-fn coding_system_section_rejects_invalid_scalars_bools_and_alias_tags() {
+fn coding_system_section_rejects_invalid_mnemonics_bools_and_alias_tags() {
     let original = coding_system_section_bytes(&one_spec_manager()).unwrap();
     let mut bytes = original.clone();
-    bytes[HEADER_SIZE + 8..HEADER_SIZE + 12].copy_from_slice(&0xd800u32.to_ne_bytes());
+    bytes[HEADER_SIZE + 8..HEADER_SIZE + 12].copy_from_slice(&0x400000u32.to_ne_bytes());
     assert!(load_coding_system_section(&bytes).is_err());
     let mut bytes = original.clone();
     bytes[HEADER_SIZE + 12] = 2;
@@ -318,5 +318,36 @@ fn coding_system_section_rejects_empty_alias_heads_on_write_and_read() {
         drop(bytes.splice(alias_start..alias_end, replacement));
         update_header(&mut bytes, |header| header.payload_len -= removed as u64);
         assert!(load_coding_system_section(&bytes).is_err());
+    }
+}
+
+#[test]
+fn coding_system_section_preserves_full_emacs_mnemonic_domain() {
+    for code in [0, 0xd800, 0x110000, 0x3fff80, 0x3fffff] {
+        let mut manager = one_spec_manager();
+        manager.attrs[0].mnemonic = code;
+        let bytes = coding_system_section_bytes(&manager).expect("full Emacs mnemonic encodes");
+        let decoded = load_coding_system_section(&bytes).expect("full Emacs mnemonic decodes");
+        assert_eq!(decoded.attrs[0].mnemonic, code);
+        assert_eq!(coding_system_section_bytes(&decoded).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn coding_system_section_rejects_out_of_range_mnemonics_on_read_and_write() {
+    for code in [0x400000, u32::MAX] {
+        let mut manager = one_spec_manager();
+        manager.attrs[0].mnemonic = code;
+        assert!(matches!(
+            coding_system_section_bytes(&manager),
+            Err(DumpError::ImageFormatError(_))
+        ));
+        let mut bytes = coding_system_section_bytes(&one_spec_manager()).unwrap();
+        // Fixed base/type IDs precede the unchanged four-byte mnemonic slot.
+        bytes[HEADER_SIZE + 8..HEADER_SIZE + 12].copy_from_slice(&code.to_ne_bytes());
+        assert!(matches!(
+            load_coding_system_section(&bytes),
+            Err(DumpError::ImageFormatError(_))
+        ));
     }
 }

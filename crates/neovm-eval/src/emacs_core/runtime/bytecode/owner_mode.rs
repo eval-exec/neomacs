@@ -8,8 +8,9 @@
 //! [`OwnerVmPort`] the owner thread installs on its `Vm`:
 //!
 //! 1. **Poll edges.** Every backward branch and every `Call` loads the two
-//!    words of [`OwnerPollWords`] (the era registry's phase word, the
-//!    owner's signal hint) and the Context's attention word. Inadmissible
+//!    words of [`OwnerPollWords`] (the owner's own registry poll word, the
+//!    one `Mutator::poll`'s fast path reads, and the owner's signal hint)
+//!    and the Context's attention word. Inadmissible
 //!    means the slow path: the cursor is written back to `bc_buf` and the
 //!    frame record (INTERPRETER-r0 §2: the frame is readable at the poll
 //!    because the poll site writes it back), the owner's roots are
@@ -29,7 +30,7 @@
 //!    and no ticket; everything else is the serial call under a ticket.
 //!
 //! What runs without a ticket in owner mode touches, outside the frame: the
-//! phase word and the hint (atomic loads by design), the attention word, a
+//! poll word and the hint (atomic loads by design), the attention word, a
 //! `Call` designator's function cell and the function epoch (World reads
 //! resting on the standing stop until 1b), `debug-on-next-call` through the
 //! port's snapshot taken under the last ticket (never the World's forwarded
@@ -45,39 +46,43 @@ use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
 use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
 use neovm_value::error::Flow;
 use neovm_value::intern::SymId;
-use neovm_value::tagged::gc::Mutator;
+use neovm_value::tagged::gc::MutatorEntry;
 use neovm_value::value::Value;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// The two shared words an owner's dispatch loop loads at every poll edge.
-/// Both are read-mostly lines written only by another thread's slow path (a
-/// stop request, a `thread-signal`), so the loads cost one cache hit each
-/// between events.
+/// The two words an owner's dispatch loop loads at every poll edge. Both
+/// are owner-private lines written only by another thread's slow path (the
+/// keeper raising a stop, a `thread-signal`), so the loads cost one cache
+/// hit each between events.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OwnerPollWords {
-    phase: *const AtomicU64,
+    stop: *const u64,
     hint: *const AtomicBool,
 }
 
 impl OwnerPollWords {
     /// # Safety
-    /// `phase` is the owner registration's phase word
-    /// (`PhasePollWord::as_atomic` of `Mutator::phase_poll_word`; the era
-    /// registry outlives every registered owner) and `hint` is the owner's
-    /// `SignalHint` pending flag, which the installing port keeps alive for
-    /// as long as the `Vm` holding these words runs. The borrow is erased
-    /// here because the words outlive the port's `RefCell` borrow that
-    /// produced them.
-    pub(crate) unsafe fn new(phase: *const AtomicU64, hint: *const AtomicBool) -> Self {
-        Self { phase, hint }
+    /// `stop` is this owner's registry poll word (`Mutator::poll_word_ptr`)
+    /// and `hint` is the owner's `SignalHint` pending flag; the installing
+    /// port keeps both alive (it owns the registry entry and the section)
+    /// for as long as the `Vm` holding these words runs. The borrows are
+    /// erased here because the words outlive the port's `RefCell` borrow
+    /// that produced them.
+    pub(crate) unsafe fn new(stop: *const u64, hint: *const AtomicBool) -> Self {
+        Self { stop, hint }
     }
 
-    /// The fast path: a stop is requested or a signal is pending.
+    /// The fast path: a stop is requested or a signal is pending. The stop
+    /// test is `Mutator::poll`'s own fast path (the same word, the same
+    /// bit, `Acquire`), so the inline poll takes the slow path exactly when
+    /// `Mutator::poll` would act.
     #[inline(always)]
     pub(crate) fn pending(&self) -> bool {
-        // SAFETY: the pointees are live for the run (see `new`).
-        let phase = unsafe { (*self.phase).load(Ordering::Acquire) };
-        if !Mutator::phase_word_admissible(phase) {
+        // SAFETY: the word is live for the run (see `new`), 8-aligned inside
+        // the entry, and written only atomically; `AtomicU64::from_ptr` is
+        // the reader `Mutator::poll_word_ptr` documents for Rust callers.
+        let stop = unsafe { AtomicU64::from_ptr(self.stop.cast_mut()) }.load(Ordering::Acquire);
+        if stop & MutatorEntry::POLL_STOP_REQUESTED != 0 {
             return true;
         }
         // SAFETY: as above.

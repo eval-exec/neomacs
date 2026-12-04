@@ -38,7 +38,7 @@ struct TimingAssertionPin {
 const TIMING_ASSERTION_PINS: TimingAssertionPin = TimingAssertionPin {
     tier_a_latency_and_cadence: 3,
     tier_a_promptness_budget: 0,
-    tier_b_load_sensitive: 4,
+    tier_b_load_sensitive: 3,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,12 +100,6 @@ const TIER_B_LOAD_SENSITIVE_ROWS: &[AuditedRow] = &[
         coupling_marker: Some("fading_strip[0] > full_strip + 0.05"),
     },
     AuditedRow {
-        file: "tests/agent_shell_source.rs",
-        test_fn: "melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu",
-        disposition: Disposition::OpenTierB,
-        coupling_marker: Some("Some(\"1.5\" | \"3\" | \"3.0\")"),
-    },
-    AuditedRow {
         file: "tests/real_gui_smoke/line_navigation.rs",
         test_fn: "timer_line_navigation_reuses_scene_during_cursor_motion",
         disposition: Disposition::OpenTierB,
@@ -118,6 +112,15 @@ const TIER_B_LOAD_SENSITIVE_ROWS: &[AuditedRow] = &[
         coupling_marker: Some("p2_composite_only >= 3"),
     },
 ];
+
+/// Tier B rows already converted to deterministic settle conditions; retained
+/// in the audit doc and verified to exist.
+const TIER_B_CONVERTED_ROWS: &[AuditedRow] = &[AuditedRow {
+    file: "tests/agent_shell_source.rs",
+    test_fn: "melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu",
+    disposition: Disposition::ConvertedByGuard,
+    coupling_marker: None,
+}];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct AssertionAllowance {
@@ -534,6 +537,7 @@ fn gui_timing_assertions_match_pinned_inventory_and_audit_doc() {
         .iter()
         .chain(TIER_A_CONVERTED_ROWS)
         .chain(TIER_B_LOAD_SENSITIVE_ROWS)
+        .chain(TIER_B_CONVERTED_ROWS)
     {
         let found = test_fns_by_file
             .get(row.file)
@@ -634,10 +638,10 @@ fn ratchet_rejects_unlisted_latency_or_uncertainty_assertion() {
 
 #[test]
 fn ratchet_rejects_pin_drift_in_either_direction() {
-    assert!(verify_pins(TIMING_ASSERTION_PINS, 3, 0, 4).is_ok());
-    assert!(verify_pins(TIMING_ASSERTION_PINS, 4, 0, 4).is_err());
-    assert!(verify_pins(TIMING_ASSERTION_PINS, 2, 0, 4).is_err());
-    assert!(verify_pins(TIMING_ASSERTION_PINS, 3, 1, 4).is_err());
-    assert!(verify_pins(TIMING_ASSERTION_PINS, 3, 0, 5).is_err());
-    assert!(verify_pins(TIMING_ASSERTION_PINS, 3, 0, 3).is_err());
+    assert!(verify_pins(TIMING_ASSERTION_PINS, 3, 0, 3).is_ok());
+    assert!(verify_pins(TIMING_ASSERTION_PINS, 4, 0, 3).is_err());
+    assert!(verify_pins(TIMING_ASSERTION_PINS, 2, 0, 3).is_err());
+    assert!(verify_pins(TIMING_ASSERTION_PINS, 3, 1, 3).is_err());
+    assert!(verify_pins(TIMING_ASSERTION_PINS, 3, 0, 4).is_err());
+    assert!(verify_pins(TIMING_ASSERTION_PINS, 3, 0, 2).is_err());
 }

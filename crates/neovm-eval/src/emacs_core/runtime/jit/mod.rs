@@ -1227,6 +1227,11 @@ impl RuntimeStateTieringExt for RuntimeState {
             // The caller evicts the cached verdict for this id; forget ours
             // too, so the next dispatch re-consults the cache like before.
             self.native_rejected_epoch_ref().store(0, Ordering::Relaxed);
+            // Also invalidate any `nmjit` loop slot compiled under the narrower
+            // dynamic prefix so the next dispatch recompiles with the widened
+            // `EnvConst` prefix (`R7`).
+            #[cfg(feature = "jit")]
+            self.invalidate_nmjit_loop_slot();
             self.compiled_id()
         } else {
             None

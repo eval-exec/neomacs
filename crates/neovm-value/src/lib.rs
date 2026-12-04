@@ -5,6 +5,7 @@
 //! facades.
 
 pub mod alloc;
+pub mod args;
 pub mod boolvec;
 pub mod builtin_frontend;
 pub mod chartab;

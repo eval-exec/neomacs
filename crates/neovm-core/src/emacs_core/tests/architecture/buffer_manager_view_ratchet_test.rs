@@ -211,6 +211,8 @@ const ALLOWED_SCANNED_TEST_FACADE_PATHS: &[(&str, &str)] = &[(
 
 /// Shrink-only production call-site budget for
 /// `BufferManagerMut::with_buffer_mut_no_swap`.
+// This cap is 0: equality is equivalent to the usize growth-ceiling check.
+// Revisit the comparison if the cap is raised above 0.
 const MAX_BUFFER_MUT_NO_SWAP_PRODUCTION_CALLS: usize = 0;
 
 /// Strict shrink-only allowlist of legacy production functions, trait items,
@@ -2546,7 +2548,7 @@ fn buffer_manager_view_surface_and_escape_ratchet() {
 
     let actual_calls = scanner.escape_call_sites.len();
     assert!(
-        actual_calls <= MAX_BUFFER_MUT_NO_SWAP_PRODUCTION_CALLS,
+        actual_calls == MAX_BUFFER_MUT_NO_SWAP_PRODUCTION_CALLS,
         "{ALLOWED_ELEMENT_ESCAPE} production call count increased: found {actual_calls} > budget {MAX_BUFFER_MUT_NO_SWAP_PRODUCTION_CALLS}.\nSites:\n{}",
         scanner
             .escape_call_sites

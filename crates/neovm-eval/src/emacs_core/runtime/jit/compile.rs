@@ -1812,26 +1812,14 @@ pub(crate) struct SpecSite {
     kind: SpecCalleeKind,
 }
 
-/// R2 phase 2 — the NAME ALLOWLIST of `SubrFn::Many` builtins that an
-/// `Op::Call(n)` site is permitted to speculate on (classified as
-/// [`SpecCalleeKind::SubrGeneral`], reusing the round-1 subr shim). Chosen from
-/// the real interactive-session profile's `Op::Call` HOT group (re-search-forward
-/// 3.4%, parse-partial-sexp 4.65%, looking-at 1.78%, intern-soft 2.57%,
-/// put-text-property 1.92%, match-data/set-match-data, scan-sexps, ...) — all
-/// registered `SubrFn::Many`, which round-1's fixed-arity gate
-/// (`subr_entry_uses_fixed_value_call`) excludes by construction.
+/// Names eligible for the legacy vector-entry speculation arm at an
+/// `Op::Call(n)` site. Entries already migrated to typed `A0..A8` use the
+/// fixed-value arm instead; membership alone does not select a convention.
 ///
-/// `Op::Call(n)` carries the EXACT nargs, and the armed path passes that exact
-/// slice to the Many subr (`call_spec_subr_stack` ->
-/// `dispatch_builtin_subr_from_stack_args_unchecked`'s `Many` arm, exact-length
-/// `.to_vec()` — NO nil-pad), so it is byte-identical to the generic/interpreter
-/// dispatch of the same site.
-///
-/// Membership is `SubrFn::Many` ONLY, never `ManySlice`: the `ManySlice`
-/// variadics (`+`/`logand`/`logior`/`logxor`/`list`/`vector`/`append`/`nconc`/
-/// `string-match`, all `max=None`) are rejected by the `SubrFn::Many` match in
-/// `subr_spec_kind`, independent of this list (asserted by
-/// `subr_spec_kind_rejects_registered_manyslice`).
+/// The armed stack path and the generic interpreter path share the same
+/// frozen entry metadata: finite widths through eight receive physical NIL
+/// slots, and genuine MANY entries retain the exact supplied prefix.
+/// `ManySlice` entries do not enter this legacy `SubrFn::Many` branch.
 const SUBR_MANY_ALLOWLIST: &[&str] = &[
     "re-search-forward",
     "looking-at",
@@ -1844,14 +1832,6 @@ const SUBR_MANY_ALLOWLIST: &[&str] = &[
     "syntax-table",
     "set-syntax-table",
     "put-text-property",
-    // Residual-coverage audit (task A PART 2): the font-lock SUBR-MIX
-    // (`vm_subr_mix_fontlock`) ranks `get-text-property` at 11.0% — the 6th
-    // hottest builtin and the READ sibling of the already-allowlisted
-    // `put-text-property` (11.6%), which #1 shipped WITHOUT its read pair. It is
-    // a plain `SubrFn::Many` read (registered `min=2`, `max=Some(3)`, so the
-    // Many arm caps `nargs<=3`), no writeback, no SWP-flag — so the exact-slice
-    // Many dispatch is byte-identical to generic exactly as `put-text-property`'s
-    // is (strictly SIMPLER, being a pure interval-tree read).
     "get-text-property",
 ];
 
@@ -1876,18 +1856,12 @@ const SUBR_MANY_ALLOWLIST: &[&str] = &[
 ///   `builtin_vectorp_1` distinguishes semantically — an inline tag test would
 ///   return `t` where the builtin returns `nil`. `keywordp`/`symbolp` stay
 ///   General because their builtins consult `symbols-with-pos-enabled`.
-/// * ALLOWLISTED `SubrFn::Many` (R2 phase 2, [`SUBR_MANY_ALLOWLIST`]) — the
-///   armed path dispatches the EXACT-length arg slice to the Many subr (no
-///   nil-pad, so byte-identical to generic). `nargs >= min_args` always; when
-///   `max_args` is `Some`, also `nargs <= max_args` (an over-arity call stays
-///   generic for the identical signal). When `max_args` is `None`
-///   (`put-text-property`, declared with arity `0..unbounded` and its real 4..5
-///   range body-enforced in `textprop.rs`), permit any `nargs >= min_args`: the
-///   body self-checks and spec ≡ generic both reach that same body check.
-///   The site is CELL-DISPATCHED, so the round-1 guards (per-site epoch,
-///   `compiler_function_overrides_active`, fresh-entry re-read in
-///   `call_spec_subr_stack`) still deopt on advice/defalias/fset — unlike the
-///   name-canonical `Op::CallBuiltinSym` path, which is override-immune.
+/// * ALLOWLISTED legacy `SubrFn::Many` ([`SUBR_MANY_ALLOWLIST`]):
+///   validate the original supplied count against the resolved entry, then
+///   use the same finite padding or MANY convention as generic dispatch.
+///   The site is cell-dispatched, so epoch and expected-value guards still
+///   deopt on advice/defalias/fset; GNU's name-canonical inline opcodes have
+///   their separate override-immune path.
 fn subr_spec_kind(binding: Value, site_sym: SymId, nargs: usize) -> Option<SpecCalleeKind> {
     let (subr_sym, entry) = subr_entry_from_value(binding)?;
     if entry.dispatch_kind != SubrDispatchKind::Builtin {

@@ -53,13 +53,13 @@ use crate::emacs_core::jit::parallel::{
 };
 #[cfg(feature = "jit")]
 use crate::emacs_core::jit::parallel::{
-    NmjitDeoptOut, NmjitLoopExit, NmjitPollContext, OwnerRuntimeV2, WorldBases,
+    NmjitDeoptOut, NmjitPollContext, NmjitRunOutcome, OwnerRuntimeV2, WorldBases,
     itu_invalidation_seq,
 };
-use neovm_value::error::{EvalResult, Flow, FlowRef, signal};
+use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::intern::SymId;
 use neovm_value::symbol::Obarray;
-use neovm_value::tagged::gc::{HeapIdentity, Mutator, RendezvousError};
+use neovm_value::tagged::gc::{HeapIdentity, Mutator, MutatorEntry, RendezvousError};
 use neovm_value::tagged::transport::SharedRoot;
 use neovm_value::value::Value;
 use std::cell::RefCell;
@@ -524,8 +524,13 @@ pub(super) fn vmexec_knob() -> bool {
 /// ticket bracket around a World arm, the `Call` admission, the counters.
 struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     section: Rc<RefCell<OwnerLocalSection<'f, 'g, 'p, 'era, A>>>,
+    /// The owner's registry entry, owned so the poll word inside it
+    /// outlives every `Vm` the port is installed on (`poll_words`).
+    entry: Arc<MutatorEntry>,
+    /// The section's `SignalHint` pending flag (the section outlives the
+    /// port, which holds it).
+    hint: *const std::sync::atomic::AtomicBool,
     code: OwnerCode<ObarrayCells>,
-    words: OwnerPollWords,
     /// The section's [`DetachedSnapshot`], copied after every port call that
     /// can detach, so the driver's per-`Call` read borrows nothing.
     detached: DetachedSnapshot,
@@ -542,24 +547,17 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
         obarray: *const Obarray,
         stats: Option<Arc<TurnStats>>,
     ) -> Option<Self> {
-        let words = {
+        let (entry, hint) = {
             let mut guard = section.borrow_mut();
-            let phase = guard
-                .with_running_mutator(|mutator| {
-                    mutator.phase_poll_word().as_atomic() as *const std::sync::atomic::AtomicU64
-                })
-                .ok()?;
-            let hint = guard.hint.pending_word();
-            // SAFETY: the phase word is the era registry's, which outlives
-            // every registered owner; the hint is the section's `SignalHint`,
-            // alive for as long as this port (which holds the section) is.
-            unsafe { OwnerPollWords::new(phase, hint) }
+            let entry = guard.with_running_mutator(|mutator| mutator.entry()).ok()?;
+            (entry, guard.hint.pending_word())
         };
         let detached = section.borrow().detached;
         Some(Self {
             section,
+            entry,
+            hint,
             code: OwnerCode::new(ObarrayCells(obarray)),
-            words,
             detached,
             stats,
             #[cfg(test)]
@@ -574,7 +572,11 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
 
 impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
     fn poll_words(&self) -> OwnerPollWords {
-        self.words
+        // SAFETY: the poll word lives inside `self.entry`, owned by this
+        // port; the hint is the section's `SignalHint`, and this port holds
+        // the section. A `Vm` holds these words only while this port is
+        // installed on it (`Vm::for_owner` borrows the port mutably).
+        unsafe { OwnerPollWords::new(self.entry.poll_word_ptr(), self.hint) }
     }
 
     fn stop_or_interrupt(&mut self, ctx: &mut Context, cause: OwnerPollCause) -> Result<(), Flow> {
@@ -786,22 +788,44 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         callee_code: Value,
         args: &[Value],
         arena: &FrameArena,
-        safepoint: &mut dyn FnMut(
-            &mut dyn FnMut(HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError>,
-        ) -> Result<NmjitPollStatus, RendezvousError>,
+        poll: &mut dyn super::super::parallel_exec::owner_ports::OwnerNmjitPoll,
     ) -> Option<Result<Value, RendezvousError>> {
         if !nmjit_enabled() {
             return None;
         }
         let bc = callee_code.bytecode_data_if_materialized()?;
-        // Lock-free per-template fast path (`S2` / `D2` / `Q6`):
+        // Lock-free per-template fast path (`S2` / `D2` / `Q6` / `R6` / `S1`):
         // - ineligible functions return `None` in 1 Acquire load (zero mutex);
-        // - compiled loops return a dispatch handle in 3 Acquire loads (zero mutex).
-        let dispatch = self
+        // - compiled loops return a dispatch handle in 3 Acquire loads (zero mutex);
+        // - if another thread is already compiling this source, returns `None`
+        //   immediately without waiting so this call runs the bytecode VM;
+        // - on tier-up compile, runs Cranelift inside `Mode::NativeStopped`
+        //   (`with_native_extent`) so concurrent GC STW never blocks on it,
+        //   publishes the leaf, and executes the newly compiled kernel directly
+        //   once `Mode::Running` is restored (failing closed with `Some(Err(e))`
+        //   if `enter_native`/`leave_native` returns a `RendezvousError` so the
+        //   owner NEVER interprets bytecode while `NativeStopped`).
+        let dispatch = match self
             .registry
-            .lookup_or_compile_loop_fast(bc)
-            .ok()
-            .flatten()?;
+            .lookup_or_compile_loop_fast_outside_run_access(bc, |compile_work| {
+                let mut result = None;
+                let mut body = || {
+                    result = Some(compile_work());
+                };
+                poll.run_outside_run_access(arena, &mut body)?;
+                Ok(result.expect("compile body ran inside native extent"))
+            }) {
+            Ok(Some(dispatch)) => dispatch,
+            Ok(None) => return None,
+            Err(crate::emacs_core::jit::parallel::NmjitRegistryError::Rendezvous(err)) => {
+                return Some(Err(err));
+            }
+            Err(_) => return None,
+        };
+        // Re-read `bc` after returning to `Mode::Running` (objects are
+        // non-moving while rooted in `arena`, and this avoids carrying any
+        // borrow across `with_native_extent`).
+        let bc = callee_code.bytecode_data_if_materialized()?;
 
         let world_bases = WorldBases::new(self.function_epoch_ptr, itu_invalidation_seq());
         let mut deopt_out = NmjitDeoptOut::empty();
@@ -827,7 +851,7 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
                 }
                 Ok(out)
             };
-            match safepoint(&mut build_roots) {
+            match poll.safepoint(&mut build_roots) {
                 Ok(status) => status,
                 Err(err) => {
                     poll_error = Some(err);
@@ -841,28 +865,45 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
 
-        let mut result = Value::NIL;
         // SAFETY: `dispatch` came from `self.registry` in the live open era,
         // the parallel owner holds active `RunAccess`, `rt` + `poll_ctx` +
         // `world_bases` + `self.mutator_entry` stay pinned for the entire call,
         // and `callee_code`/`args` are valid tagged `Value` words rooted in
         // `FrameArena`.
-        let exit = unsafe {
-            self.registry.run_loop_dispatch(
+        let outcome = unsafe {
+            self.registry.run_loop_dispatch_outcome(
                 dispatch,
                 &mut rt,
                 callee_code,
                 bc.constants().as_slice(),
                 args,
-                &mut result,
             )
         };
-        rt.poll_ctx = std::ptr::null_mut();
+        drop(rt);
+        drop(poll_ctx);
+        drop(on_poll);
 
-        match exit {
-            Ok(NmjitLoopExit::Returned) => Some(Ok(result)),
-            Ok(NmjitLoopExit::Deopt) => None,
-            Ok(NmjitLoopExit::Error) => {
+        match outcome {
+            Ok(NmjitRunOutcome::Returned(result)) => Some(Ok(result)),
+            // Parallel owners do not allocate on the World heap turn-free:
+            // unboxed f64 returns fall back to the VM WITHOUT counting toward
+            // the era-wide deopt cap (Main boxes `ReturnedF64` on the fast path;
+            // `S4`). Only real runtime deopts (excluding `InterruptOrClosing`
+            // and `Fallback`) count toward per-source retirement.
+            Ok(NmjitRunOutcome::ReturnedF64(_)) => None,
+            Ok(NmjitRunOutcome::Deopt) => {
+                if deopt_out.reason
+                    != crate::emacs_core::jit::parallel::DeoptReason::InterruptOrClosing as u32
+                    && deopt_out.reason
+                        != crate::emacs_core::jit::parallel::DeoptReason::Fallback as u32
+                {
+                    let _ = self
+                        .registry
+                        .record_deopt_and_maybe_retire(dispatch.id(), bc);
+                }
+                None
+            }
+            Ok(NmjitRunOutcome::Error) => {
                 Some(Err(poll_error.unwrap_or(RendezvousError::Publication)))
             }
             Err(_) => None,

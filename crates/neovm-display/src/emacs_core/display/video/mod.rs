@@ -23,6 +23,7 @@ use neomacs_video_model::{
     VideoSurfacePoolDiagnostics, VideoSurfacePoolRole, VideoTransferCharacteristic,
 };
 use neovm_eval::emacs_core::eval::{Context, VideoResolveRequest, VideoResolveSource};
+use neovm_value::args::LispArgsExt;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::value::Value;
 use std::path::PathBuf;
@@ -648,11 +649,12 @@ fn diagnostics_to_lisp(snapshot: VideoDiagnostics, filter: Option<VideoId>) -> V
 
 /// `(neomacs-video-diagnostics &optional VIDEO)`.
 ///
-/// Return a coherent renderer snapshot. With VIDEO, retain only that stable
-/// Lisp session in `:sessions`; shared surface-pool and GPU-memory accounting
-/// remain global because attributing them to one session would double-count.
+/// Return a coherent renderer snapshot. Omitted or NIL VIDEO returns every
+/// session. With a non-NIL VIDEO, retain only that stable Lisp session in
+/// `:sessions`; shared surface-pool and GPU-memory accounting remain global
+/// because attributing them to one session would double-count.
 fn diagnostics(eval: &mut Context, args: Vec<Value>) -> EvalResult {
-    let filter = args.first().copied().map(video_id).transpose()?;
+    let filter = args.optional(0).map(video_id).transpose()?;
     let snapshot = display_host(eval, "neomacs-video-diagnostics")?
         .video_diagnostics()
         .map_err(video_error)?;

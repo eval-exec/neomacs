@@ -45,9 +45,9 @@ fn coding_defvar_lisp_variables_are_special_like_gnu() {
 #[test]
 fn coding_system_plist_keyword_keys_work_with_builtin_plist_get() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let plist = builtin_coding_system_plist(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )

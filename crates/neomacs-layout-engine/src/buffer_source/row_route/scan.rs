@@ -679,6 +679,210 @@ impl RoutedRowOverlayStrings {
     }
 }
 
+/// Single-pass overlay classification for one candidate line, produced by
+/// [`routed_row_line_overlay_scan`] so the classifier walks the overlay
+/// interval tree and each overlay's plist ONCE per row instead of twice.
+pub(super) struct RoutedLineOverlayEntry {
+    ov_start: usize,
+    ov_end: usize,
+    affects_face: bool,
+    has_string_anchor: bool,
+    refused: bool,
+}
+
+pub(super) struct RoutedLineOverlayScan {
+    pub(super) strings: RoutedRowOverlayStringScan,
+    entries: Vec<RoutedLineOverlayEntry>,
+}
+
+impl RoutedLineOverlayScan {
+    /// Finalize the overlay classification against the actual routed coverage
+    /// `[start_byte, coverage_end_byte]` without a second interval-tree walk
+    /// or plist scan.
+    pub(super) fn finish_for_coverage<B: LayoutBufferView + ?Sized>(
+        &self,
+        buffer: &B,
+        row_charpos: i64,
+        start_byte: usize,
+        coverage_end_byte: usize,
+    ) -> Option<RoutedRowOverlayScan> {
+        let mut scan = RoutedRowOverlayScan {
+            has_overlay: false,
+            boundaries: Vec::new(),
+        };
+        for entry in &self.entries {
+            if entry.ov_start > coverage_end_byte || entry.ov_end < start_byte {
+                continue;
+            }
+            if entry.refused {
+                return None;
+            }
+            if entry.affects_face {
+                scan.has_overlay = true;
+            }
+            if entry.affects_face || entry.has_string_anchor {
+                for boundary in [entry.ov_start, entry.ov_end] {
+                    if boundary > start_byte && boundary < coverage_end_byte {
+                        let char_offset = buffer
+                            .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(boundary))
+                            .get()
+                            .checked_sub(row_charpos.max(0) as usize)?;
+                        scan.boundaries.push(char_offset);
+                    }
+                }
+            }
+        }
+        Some(scan)
+    }
+}
+
+/// Fused single-pass overlay scan over `[start_byte, line_end_byte]`: queries
+/// the overlay interval tree ONCE, walks each intersecting overlay's plist
+/// ONCE to classify face/string/category/refused properties, and collects
+/// overlay-string anchors only for overlays that actually carry a non-nil
+/// `before-string`/`after-string`.
+pub(super) fn routed_row_line_overlay_scan<B: LayoutBufferView>(
+    buffer: &B,
+    window_id: Option<u64>,
+    row_charpos: i64,
+    start_byte: usize,
+    line_end_byte: usize,
+) -> Result<RoutedLineOverlayScan, RouteRefusal> {
+    let overlays = buffer.layout_overlays();
+    let mut strings = RoutedRowOverlayStringScan::default();
+    if overlays.is_empty() {
+        return Ok(RoutedLineOverlayScan {
+            strings,
+            entries: Vec::new(),
+        });
+    }
+    let aliases = OverlayAliasPolicy::from_buffer(buffer);
+    let mut entries = Vec::new();
+    let mut anchor_bytes: Vec<usize> = Vec::new();
+    for overlay in overlays_possibly_intersecting(overlays, start_byte, line_end_byte) {
+        let (Some(ov_start), Some(ov_end)) = (
+            overlays.overlay_start_emacs_byte_pos(overlay),
+            overlays.overlay_end_emacs_byte_pos(overlay),
+        ) else {
+            continue;
+        };
+        let (ov_start, ov_end) = (ov_start.get(), ov_end.get());
+        if ov_start > line_end_byte || ov_end < start_byte {
+            continue;
+        }
+        let Some(plist) = overlays.overlay_plist(overlay) else {
+            entries.push(RoutedLineOverlayEntry {
+                ov_start,
+                ov_end,
+                affects_face: false,
+                has_string_anchor: false,
+                refused: true,
+            });
+            continue;
+        };
+        let mut tail = plist;
+        let mut pairs = 0usize;
+        let mut affects_face = false;
+        let mut has_string_anchor = false;
+        let mut has_non_nil_string = false;
+        let mut refused = false;
+        while !tail.is_nil() {
+            if pairs >= MAX_OVERLAY_PLIST_PAIRS || !tail.is_cons() {
+                refused = true;
+                break;
+            }
+            pairs += 1;
+            let prop = tail.cons_car();
+            let rest = tail.cons_cdr();
+            if !rest.is_cons() {
+                refused = true;
+                break;
+            }
+            let val = rest.cons_car();
+            match aliases.classify(prop) {
+                Some(OverlayPropEffect::Face) => affects_face = true,
+                Some(OverlayPropEffect::OverlayString) => {
+                    has_string_anchor = true;
+                    if !val.is_nil() {
+                        has_non_nil_string = true;
+                    }
+                }
+                Some(OverlayPropEffect::Category) => {
+                    match inspect_category_symbol_plist(buffer, val, &aliases) {
+                        Some(cat_face) => affects_face |= cat_face,
+                        None => {
+                            refused = true;
+                            break;
+                        }
+                    }
+                }
+                Some(OverlayPropEffect::Metadata) => {}
+                Some(OverlayPropEffect::Refuse) | None => {
+                    refused = true;
+                    break;
+                }
+            }
+            tail = rest.cons_cdr();
+        }
+        if has_non_nil_string && window_id.is_some() {
+            anchor_bytes.push(ov_start);
+            anchor_bytes.push(ov_end);
+        }
+        entries.push(RoutedLineOverlayEntry {
+            ov_start,
+            ov_end,
+            affects_face,
+            has_string_anchor,
+            refused,
+        });
+    }
+    if let Some(window_id) = window_id
+        && !anchor_bytes.is_empty()
+    {
+        anchor_bytes.sort_unstable();
+        anchor_bytes.dedup();
+        let props = crate::neovm_bridge::RustTextPropAccess::new_for_window(buffer, window_id);
+        for anchor_byte in anchor_bytes {
+            if anchor_byte < start_byte || anchor_byte > line_end_byte {
+                continue;
+            }
+            let anchor_charpos = buffer
+                .layout_emacs_byte_pos_to_char_pos(EmacsBytePos::new(anchor_byte))
+                .get();
+            let collected = props.overlay_strings_at(anchor_charpos as i64);
+            if collected.is_empty() {
+                continue;
+            }
+            if anchor_byte == start_byte {
+                return Err(RouteRefusal::Overlay);
+            }
+            let at = anchor_charpos
+                .checked_sub(row_charpos.max(0) as usize)
+                .ok_or(RouteRefusal::Boundary)?;
+            let mut advance_cols = 0usize;
+            let routable = collected.iter().all(|string| {
+                match routed_lisp_string_advance_cols(string.string) {
+                    Some(cols) => {
+                        advance_cols += cols;
+                        true
+                    }
+                    None => false,
+                }
+            });
+            if !routable {
+                strings.hazards.push(at);
+                continue;
+            }
+            strings.anchors.push(RoutedRowOverlayStrings {
+                at,
+                strings: collected,
+                advance_cols,
+            });
+        }
+    }
+    Ok(RoutedLineOverlayScan { strings, entries })
+}
+
 /// Scan the overlays intersecting `[start_byte, coverage_end_byte]` (touching
 /// endpoints included: an overlay ending at the row start or starting at the
 /// coverage end can anchor strings there). Returns `None` — refusing the

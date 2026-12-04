@@ -271,6 +271,10 @@ pub(crate) fn builtin_hof_entry_for_test(
 #[path = "subr_abi/tests/subr_abi_test.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "subr_abi/tests/fixed_dispatch_test.rs"]
+mod fixed_dispatch_test;
+
 /// Authoritative builtin registration entry.  The Lisp-visible static
 /// [`SubrObj`] mirrors its directly observable GNU object metadata; the table
 /// retains Rust-only dispatch data and the complete interactive spec.
@@ -290,4 +294,32 @@ pub(crate) struct SubrEntry {
     pub(crate) dispatch_kind: neovm_value::tagged::header::SubrDispatchKind,
     pub(crate) interactive_spec:
         Option<crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec>,
+}
+
+/// GNU eval.c `funcall_subr`: finite widths through eight use fixed slots;
+/// MANY and larger n-adic entrypoints retain their supplied slice.
+#[inline]
+pub(crate) fn fixed_subr_width(max_args: Option<u16>) -> Option<usize> {
+    max_args.filter(|&max| max <= 8).map(usize::from)
+}
+
+/// The legacy Vec carrier for a resolved entry. Allocate its physical width
+/// once; `to_vec` followed by `resize` would reallocate omitted optionals.
+/// The caller already roots every supplied value. Padding adds only NIL and
+/// does not change that caller's original argument count or frame metadata.
+#[inline]
+pub(crate) fn padded_fixed_subr_args(
+    args: &[TaggedValue],
+    max_args: Option<u16>,
+) -> Vec<TaggedValue> {
+    if let Some(width) = fixed_subr_width(max_args)
+        && args.len() < width
+    {
+        let mut padded = Vec::with_capacity(width);
+        padded.extend_from_slice(args);
+        padded.resize(width, TaggedValue::NIL);
+        padded
+    } else {
+        args.to_vec()
+    }
 }

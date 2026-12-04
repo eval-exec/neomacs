@@ -27,6 +27,8 @@ pub(crate) struct OutputWindowBeginRequest {
     pub(crate) bidi_paragraph_directions: crate::bidi::ParagraphDirections,
     /// Terminal cells or graphical pixels for cursor geometry.
     pub(crate) text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
+    /// Output detail level (`FullPresentation` vs monospace TTY geometry-only).
+    pub(crate) content_kind: neovm_core::window::SnapshotContentKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +59,7 @@ impl OutputWindowBeginRequest {
             bidi_paragraph_directions: crate::bidi::ParagraphDirections::default(),
             text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits::default(
             ),
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
 
@@ -122,6 +125,19 @@ impl OutputWindowLifecycleRequest {
         match self {
             Self::Begin(mut request) => {
                 request.row_capacity = capacity;
+                Self::Begin(request)
+            }
+            Self::End => Self::End,
+        }
+    }
+
+    pub(crate) fn with_content_kind(
+        self,
+        content_kind: neovm_core::window::SnapshotContentKind,
+    ) -> Self {
+        match self {
+            Self::Begin(mut request) => {
+                request.content_kind = content_kind;
                 Self::Begin(request)
             }
             Self::End => Self::End,

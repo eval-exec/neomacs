@@ -6000,6 +6000,7 @@ impl LayoutEngine {
                 rows_query_policy::RowsQueryEnvironment::Terminal(_),
                 RowsQueryAdmission::ExactProven,
                 neovm_core::window::WindowLayoutQueryScope::Rows { .. }
+                    | neovm_core::window::WindowLayoutQueryScope::RowGeometry { .. }
             )
         );
         if certified_rows {
@@ -6047,6 +6048,7 @@ impl LayoutEngine {
         let mut lifetime = matches!(
             scope,
             neovm_core::window::WindowLayoutQueryScope::Rows { .. }
+                | neovm_core::window::WindowLayoutQueryScope::RowGeometry { .. }
         )
         .then(|| {
             (match policy.environment() {
@@ -6084,6 +6086,7 @@ impl LayoutEngine {
             } else if matches!(
                 scope,
                 neovm_core::window::WindowLayoutQueryScope::Rows { .. }
+                    | neovm_core::window::WindowLayoutQueryScope::RowGeometry { .. }
             ) {
                 let face_services = rows_face_services::RowsFaceServiceFactory::new();
                 let captured = neovm_core::tagged::collection_reads::capture_normalized(
@@ -7093,16 +7096,24 @@ impl LayoutEngine {
             ViewportResolutionPhase::Commit(window_start) => *window_start,
         };
         let resolved_params;
-        let params = if resolved_window_start.get() == params.window_start {
-            params
-        } else {
-            resolved_params = {
-                let mut resolved = params.clone();
-                resolved.window_start = resolved_window_start.get();
-                resolved
+        let force_full_presentation = self.font_metrics.is_some()
+            && params.snapshot_content_kind
+                != neovm_core::window::SnapshotContentKind::FullPresentation;
+        let params =
+            if resolved_window_start.get() == params.window_start && !force_full_presentation {
+                params
+            } else {
+                resolved_params = {
+                    let mut resolved = params.clone();
+                    resolved.window_start = resolved_window_start.get();
+                    if force_full_presentation {
+                        resolved.snapshot_content_kind =
+                            neovm_core::window::SnapshotContentKind::FullPresentation;
+                    }
+                    resolved
+                };
+                &resolved_params
             };
-            &resolved_params
-        };
         let scroll_hook_site = WindowScrollHookSite::new(window_id, resolved_window_start);
         let site_publication = if attempt_mode == FrameAttemptMode::ExhaustionSnapshot
             && matches!(position_publication, WindowPositionPublication::Redisplay)

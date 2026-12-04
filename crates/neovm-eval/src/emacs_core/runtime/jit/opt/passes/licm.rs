@@ -287,6 +287,7 @@ fn movable(func: &Func, inst: &InstData, args: &[Value]) -> Option<bool> {
         | Opcode::Opaque(..)
         | Opcode::OpaqueBool(..)
         | Opcode::InlineEntry(..)
+        | Opcode::ItuGuard(..)
         | Opcode::Poll
         | Opcode::PublishRoot
         | Opcode::FixAdd { checked: true }

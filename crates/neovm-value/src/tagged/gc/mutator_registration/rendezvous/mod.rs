@@ -3,7 +3,6 @@
 pub(super) mod control;
 mod keeper;
 mod owner;
-pub use owner::PhasePollWord;
 mod resume;
 mod run_admission;
 mod sync;

@@ -453,7 +453,7 @@ fn coding_graph(aliases: types::DumpAliasList) -> types::DumpCodingSystemManager
         attrs: vec![types::DumpCodingAttrs {
             base_name_sym: DUMP_SYMBOL,
             coding_type_sym: DUMP_SYMBOL,
-            mnemonic: 'U',
+            mnemonic: u32::from('U'),
             ascii_compatible_p: true,
             charset_list_syms: Vec::new(),
             post_read_conversion_sym: None,

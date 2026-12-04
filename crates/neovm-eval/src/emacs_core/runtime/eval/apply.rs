@@ -118,7 +118,20 @@ fn restore_failed_callback_roots(saved_len: usize) {
     restore_scratch_gc_roots(saved_len);
 }
 
+#[cfg(all(test, feature = "jit"))]
+static TEST_NMJIT_POLL_RELOC_FUNC: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(test, feature = "jit"))]
+static TEST_NMJIT_POLL_RELOC_ARG0: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 impl Context {
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn arm_nmjit_poll_relocate_and_deopt_for_test(new_func: Value, new_arg0: Value) {
+        TEST_NMJIT_POLL_RELOC_FUNC.store(new_func.bits(), std::sync::atomic::Ordering::Release);
+        TEST_NMJIT_POLL_RELOC_ARG0.store(new_arg0.bits(), std::sync::atomic::Ordering::Release);
+    }
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
     pub fn make_interpreted_closure_with_expr_runtime_hook(
@@ -2740,13 +2753,14 @@ impl Context {
         &mut self,
         dispatch: crate::emacs_core::jit::parallel::NmjitLoopDispatch,
         bc_data: &super::super::bytecode::ByteCodeFunction,
-        args: &[Value],
-        func_value: Value,
+        args: &mut [Value],
+        func_value: &mut Value,
     ) -> Option<EvalResult> {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
-            NativeFrameAnchor, NmjitDeoptOut, NmjitExecutionWitness, NmjitLoopExit,
-            NmjitPollContext, NmjitPollStatus, OwnerRuntimeV2, WorldBases, itu_invalidation_seq,
+            DeoptReason, NativeFrameAnchor, NmjitDeoptOut, NmjitExecutionWitness, NmjitPollContext,
+            NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, WorldBases, itu_invalidation_seq,
+            resolve_deopt_frames_with_float_box,
         };
         /// RAII root guard pushing Main's active [`NativeFrameAnchor`] into
         /// `NmjitMainEraCache::active_native_anchors` for the duration of
@@ -2820,6 +2834,17 @@ impl Context {
         {
             return Some(Err(flow));
         }
+        // Charge the bytecode frame stack budget identically to `Vm::execute`
+        // so deep recursion hits GNU's `"Bytecode stack overflow"` before
+        // entering native code or resuming mid-body (`R7`).
+        let Some(saved_bc_stack_pos) =
+            super::super::bytecode::vm::charge_bytecode_frame(self, bc_data.max_stack().get())
+        else {
+            return Some(Err(signal(
+                "error",
+                vec![Value::string("Bytecode stack overflow")],
+            )));
+        };
         let _witness = NmjitExecutionWitness::BatonWorldTurn;
         let poll_word_ptr = if self.throw_on_input_bound() {
             std::ptr::from_ref(&ALWAYS_POLL_ONE)
@@ -2843,9 +2868,9 @@ impl Context {
 
         // Root `func_value` and `args` in `Context::bc_buf` for the duration of
         // the native call so any GC triggered during `on_poll` keeps caller
-        // operands alive.
+        // operands alive AND updates them in place on moving GC (`R5`).
         let saved_bc_buf = self.bc_buf.len();
-        self.bc_buf.push(func_value);
+        self.bc_buf.push(*func_value);
         self.bc_buf.extend_from_slice(args);
 
         let registry_ref = &*registry;
@@ -2917,6 +2942,25 @@ impl Context {
                     }
                 }
             }
+            #[cfg(test)]
+            {
+                let reloc_fn =
+                    TEST_NMJIT_POLL_RELOC_FUNC.swap(0, std::sync::atomic::Ordering::AcqRel);
+                let reloc_arg0 =
+                    TEST_NMJIT_POLL_RELOC_ARG0.swap(0, std::sync::atomic::Ordering::AcqRel);
+                if reloc_fn != 0 || reloc_arg0 != 0 {
+                    ctx.gc_collect_exact();
+                    if reloc_fn != 0 {
+                        // SAFETY: test passes a valid live `Value` bit pattern.
+                        ctx.bc_buf[saved_bc_buf] = unsafe { Value::from_bits(reloc_fn) };
+                    }
+                    if reloc_arg0 != 0 && saved_bc_buf + 1 < ctx.bc_buf.len() {
+                        // SAFETY: test passes a valid live `Value` bit pattern.
+                        ctx.bc_buf[saved_bc_buf + 1] = unsafe { Value::from_bits(reloc_arg0) };
+                    }
+                    return NmjitPollStatus::Deopt;
+                }
+            }
             NmjitPollStatus::Continue
         };
         let mut poll_ctx = NmjitPollContext {
@@ -2925,40 +2969,115 @@ impl Context {
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
 
-        let mut result = Value::NIL;
         // SAFETY: `dispatch` came from `registry` in the live open era, Main
         // holds `BatonWorldTurn`, `rt` + `poll_ctx` + `world_bases` + `waiter`
         // stay pinned for the entire call, and `func_value`/`args` are rooted
         // in `bc_buf`.
-        let exit = unsafe {
-            registry.run_loop_dispatch(
+        let outcome = unsafe {
+            registry.run_loop_dispatch_outcome(
                 dispatch,
                 &mut rt,
-                func_value,
+                *func_value,
                 bc_data.constants().as_slice(),
                 args,
-                &mut result,
             )
         };
-        rt.poll_ctx = std::ptr::null_mut();
+        drop(rt);
         drop(poll_ctx);
         drop(on_poll);
+        // Write back GC-traced (potentially relocated) copies of `func_value`
+        // and `args` BEFORE truncating `bc_buf` so any pc-0 fallback rerun or
+        // mid-body resume after a moving GC during `on_poll` sees live post-GC
+        // words (`R5` / `S5`). Re-derive `bc_data` from the written-back
+        // `func_value` for all post-call uses.
+        *func_value = self.bc_buf[saved_bc_buf];
+        args.copy_from_slice(&self.bc_buf[saved_bc_buf + 1..saved_bc_buf + 1 + args.len()]);
         self.bc_buf.truncate(saved_bc_buf);
+        let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
 
-        if matches!(exit, Ok(NmjitLoopExit::Returned)) || local_poll_hits > 0 {
+        if matches!(
+            outcome,
+            Ok(NmjitRunOutcome::Returned(_) | NmjitRunOutcome::ReturnedF64(_))
+        ) || local_poll_hits > 0
+        {
             turn_stats
                 .nmjit_dispatches
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(flow) = poll_flow {
+            self.bytecode_stack_position = saved_bc_stack_pos;
             return Some(Err(flow));
         }
-        match exit {
-            Ok(NmjitLoopExit::Returned) => Some(Ok(result)),
-            // Side-effect-free before every deopt point (`N3` — asserted by
-            // `NmjitLoopPlan::is_pure_before_deopt` in `CompiledLoopCode::compile`):
-            // returning `None` cleanly re-runs the call from bytecode pc 0.
-            Ok(NmjitLoopExit::Deopt | NmjitLoopExit::Error) | Err(_) => None,
+        match outcome {
+            Ok(NmjitRunOutcome::Returned(result)) => {
+                self.bytecode_stack_position = saved_bc_stack_pos;
+                Some(Ok(result))
+            }
+            Ok(NmjitRunOutcome::ReturnedF64(f)) => {
+                self.bytecode_stack_position = saved_bc_stack_pos;
+                Some(Ok(Value::make_float(f)))
+            }
+            Ok(NmjitRunOutcome::Deopt) => {
+                // Count only real runtime deopts (excluding `InterruptOrClosing`
+                // and `Fallback`/arity fallbacks) toward per-source retirement
+                // and negative caching (`R6` / `S4`).
+                if deopt_out.reason != DeoptReason::InterruptOrClosing as u32
+                    && deopt_out.reason != DeoptReason::Fallback as u32
+                {
+                    let _ = registry.record_deopt_and_maybe_retire(dispatch.id(), bc_data);
+                }
+                // Positive mid-body `DeoptDesc` resumption gate (`Slice 3.2a` / `R1`):
+                // resume ONLY when the descriptor explicitly carries a real
+                // verified mid-body frame (`desc.resumable && !desc.frames.is_empty()`).
+                if dispatch.supports_mid_body_deopt()
+                    && deopt_out.deopt_id != 0
+                    && deopt_out.reason != DeoptReason::Fallback as u32
+                    && let Some(desc) =
+                        registry.deopt_desc_for_leaf(dispatch.id(), deopt_out.deopt_id)
+                    && desc.resumable
+                    && !desc.frames.is_empty()
+                {
+                    // SAFETY: `deopt_out` was populated by the just-returned
+                    // `nmjit` frame; Main holds BatonWorldTurn and may box any
+                    // `UnboxedF64SpillSlot` via `Value::make_float`.
+                    if let Ok(frames) = unsafe {
+                        resolve_deopt_frames_with_float_box(
+                            &desc,
+                            0,
+                            &deopt_out,
+                            *func_value,
+                            |f| Ok(Value::make_float(f)),
+                        )
+                    } && frames.len() == 1
+                    {
+                        let frame = &frames[0];
+                        let specpdl_base = self.specpdl.len();
+                        let condition_stack_base = self.condition_stack.len();
+                        let mut vm = super::super::bytecode::Vm::from_context(self);
+                        let resumed = vm.run_resumed_frame_latched(
+                            bc_data,
+                            *func_value,
+                            frame.bytecode_pc,
+                            &frame.operands,
+                            frame.handler_depth as usize,
+                            &[],
+                            specpdl_base,
+                            condition_stack_base,
+                            true,
+                        );
+                        self.bytecode_stack_position = saved_bc_stack_pos;
+                        return Some(resumed);
+                    }
+                }
+                // Pure pc-0 deopt (Slice 3.1 `N3`, prologue arity fallback, or
+                // frameless fallback): restore stack charge and re-run from pc 0.
+                self.bytecode_stack_position = saved_bc_stack_pos;
+                None
+            }
+            Ok(NmjitRunOutcome::Error) | Err(_) => {
+                self.bytecode_stack_position = saved_bc_stack_pos;
+                None
+            }
         }
     }
 
@@ -2972,12 +3091,20 @@ impl Context {
     ) -> EvalResult {
         #[cfg(feature = "jit")]
         {
+            let mut args = args;
+            let mut func_value = func_value;
             if self.legacy_jit_withdrawn() {
-                if let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
-                    && let Some(res) =
-                        self.run_nmjit_dispatch_on_main(dispatch, bc_data, &args, func_value)
-                {
-                    return res;
+                let mut bc_data = bc_data;
+                if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
+                    if let Some(res) = self.run_nmjit_dispatch_on_main(
+                        dispatch,
+                        bc_data,
+                        &mut args,
+                        &mut func_value,
+                    ) {
+                        return res;
+                    }
+                    bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
                 }
                 let mut vm = super::super::bytecode::Vm::from_context(self);
                 return vm.execute_with_func_value(bc_data, args, func_value);
@@ -3080,15 +3207,18 @@ impl Context {
     pub fn execute_bytecode_call_dispatched(
         &mut self,
         bc_data: &super::super::bytecode::ByteCodeFunction,
-        args: LispArgVec,
-        func_value: Value,
+        mut args: LispArgVec,
+        mut func_value: Value,
     ) -> EvalResult {
         if self.legacy_jit_withdrawn() {
-            if let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
-                && let Some(res) =
-                    self.run_nmjit_dispatch_on_main(dispatch, bc_data, &args, func_value)
-            {
-                return res;
+            let mut bc_data = bc_data;
+            if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
+                if let Some(res) =
+                    self.run_nmjit_dispatch_on_main(dispatch, bc_data, &mut args, &mut func_value)
+                {
+                    return res;
+                }
+                bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
             }
             let mut vm = super::super::bytecode::Vm::from_context(self);
             return vm.execute_with_func_value(bc_data, args, func_value);
@@ -3486,15 +3616,20 @@ impl Context {
     pub fn execute_bytecode_call_1(
         &mut self,
         bc_data: &super::super::bytecode::ByteCodeFunction,
-        arg0: Value,
-        func_value: Value,
+        mut arg0: Value,
+        mut func_value: Value,
     ) -> EvalResult {
         if self.legacy_jit_withdrawn() {
-            if let Some(dispatch) = self.probe_nmjit_on_main(bc_data)
-                && let Some(res) =
-                    self.run_nmjit_dispatch_on_main(dispatch, bc_data, &[arg0], func_value)
-            {
-                return res;
+            let mut bc_data = bc_data;
+            if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
+                let mut one = [arg0];
+                if let Some(res) =
+                    self.run_nmjit_dispatch_on_main(dispatch, bc_data, &mut one, &mut func_value)
+                {
+                    return res;
+                }
+                arg0 = one[0];
+                bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
             }
             let mut args = LispArgVec::new();
             args.push(arg0);
@@ -3748,10 +3883,15 @@ impl Context {
         bc_data: &super::super::bytecode::ByteCodeFunction,
         args_start: usize,
         nargs: usize,
-        func_value: Value,
+        mut func_value: Value,
     ) -> EvalResult {
-        match self.dispatch_bytecode_call_from_stack(bc_data, args_start, nargs, func_value) {
+        match self.dispatch_bytecode_call_from_stack(bc_data, args_start, nargs, &mut func_value) {
             BytecodeStackCallDispatch::Interpret => {
+                let mut vm = super::super::bytecode::Vm::from_context(self);
+                vm.execute_from_stack_args(bc_data, args_start, nargs, func_value)
+            }
+            BytecodeStackCallDispatch::InterpretRelocated => {
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
                 let mut vm = super::super::bytecode::Vm::from_context(self);
                 vm.execute_from_stack_args(bc_data, args_start, nargs, func_value)
             }
@@ -3763,7 +3903,8 @@ impl Context {
     ///
     /// This is the typed seam used by the bytecode interpreter's iterative
     /// `Bcall` transition.  `Interpret` means the caller must install a Tier-0
-    /// frame; `Complete` means native code either returned or raised a flow.
+    /// frame (using the GC-updated `*func_value`); `Complete` means native code
+    /// either returned or raised a flow.
     #[inline(never)]
     #[doc(hidden)]
     pub fn dispatch_bytecode_call_from_stack(
@@ -3771,7 +3912,7 @@ impl Context {
         bc_data: &super::super::bytecode::ByteCodeFunction,
         args_start: usize,
         nargs: usize,
-        func_value: Value,
+        func_value: &mut Value,
     ) -> BytecodeStackCallDispatch {
         #[cfg(feature = "jit")]
         {
@@ -3781,17 +3922,21 @@ impl Context {
                 {
                     let mut staged = [Value::NIL; 4];
                     staged[..nargs].copy_from_slice(&self.bc_buf[args_start..args_start + nargs]);
-                    if let Some(res) = self.run_nmjit_dispatch_on_main(
+                    let res = self.run_nmjit_dispatch_on_main(
                         dispatch,
                         bc_data,
-                        &staged[..nargs],
+                        &mut staged[..nargs],
                         func_value,
-                    ) {
+                    );
+                    if let Some(res) = res {
                         return BytecodeStackCallDispatch::Complete(res);
                     }
+                    self.bc_buf[args_start..args_start + nargs].copy_from_slice(&staged[..nargs]);
+                    return BytecodeStackCallDispatch::InterpretRelocated;
                 }
                 return BytecodeStackCallDispatch::Interpret;
             }
+            let func_value = *func_value;
             use crate::emacs_core::jit::{Plan, cache};
             let ctx_ptr = self as *mut Context;
             // Direct entry first (slice C1): an armed slot means this function
@@ -4233,7 +4378,7 @@ impl Context {
                 vec![wrong_arity_callee, Value::fixnum(nargs as i64)],
             )));
         }
-        Some(self.dispatch_subr_func_unchecked(func, args))
+        Some(self.dispatch_subr_func_unchecked(func, entry.max_args, args))
     }
 
     #[inline]
@@ -4244,7 +4389,7 @@ impl Context {
         args: &[Value],
     ) -> Option<EvalResult> {
         let func = entry.function?;
-        Some(self.dispatch_subr_func_unchecked(func, args))
+        Some(self.dispatch_subr_func_unchecked(func, entry.max_args, args))
     }
 
     #[inline]
@@ -4436,12 +4581,25 @@ impl Context {
     pub fn dispatch_subr_func_unchecked(
         &mut self,
         func: crate::emacs_core::eval::subr_abi::SubrFn,
+        max_args: Option<u16>,
         args: &[Value],
     ) -> EvalResult {
         match func {
-            crate::emacs_core::eval::subr_abi::SubrFn::Many(func) => func(self, args.to_vec()),
-            crate::emacs_core::eval::subr_abi::SubrFn::ManyNoContext(func) => func(args.to_vec()),
-            crate::emacs_core::eval::subr_abi::SubrFn::ManySlice(func) => func(self, args),
+            SubrFn::Many(func) => func(self, subr_abi::padded_fixed_subr_args(args, max_args)),
+            SubrFn::ManyNoContext(func) => func(subr_abi::padded_fixed_subr_args(args, max_args)),
+            SubrFn::ManySlice(func) => {
+                if let Some(width) = subr_abi::fixed_subr_width(max_args)
+                    && args.len() < width
+                {
+                    // Original operands remain rooted by the owning call.
+                    // The extra physical slots contain only NIL.
+                    let mut padded = [Value::NIL; 8];
+                    padded[..args.len()].copy_from_slice(args);
+                    func(self, &padded[..width])
+                } else {
+                    func(self, args)
+                }
+            }
             crate::emacs_core::eval::subr_abi::SubrFn::A0(func) => func(self),
             crate::emacs_core::eval::subr_abi::SubrFn::A1(func) => {
                 func(self, args.first().copied().unwrap_or(Value::NIL))

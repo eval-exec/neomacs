@@ -146,7 +146,10 @@ impl Producer {
         window: WindowId,
         scope: WindowLayoutQueryScope,
     ) -> Result<Self, Refusal> {
-        if !matches!(scope, WindowLayoutQueryScope::Rows { .. }) {
+        if !matches!(
+            scope,
+            WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowGeometry { .. }
+        ) {
             return Err(Refusal::Scope);
         }
         if engine.font_metrics.is_some() {
@@ -166,7 +169,10 @@ impl Producer {
         scope: WindowLayoutQueryScope,
         host: Option<&neovm_core::emacs_core::display_host::InertRowsHostAuthority>,
     ) -> Result<Self, Refusal> {
-        if !matches!(scope, WindowLayoutQueryScope::Rows { .. }) {
+        if !matches!(
+            scope,
+            WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowGeometry { .. }
+        ) {
             return Err(Refusal::Scope);
         }
         if engine.font_metrics.is_some() {
@@ -347,7 +353,7 @@ impl Producer {
         let geometry = query.geometry().ok_or(Refusal::Geometry)?;
         if geometry.window_id != self.window
             || geometry.rows.is_empty()
-            || geometry.point_count() == 0
+            || (geometry.content_kind.has_points() && geometry.point_count() == 0)
             || !geometry.chrome_strings.is_empty()
         {
             return Err(Refusal::Geometry);
@@ -355,7 +361,10 @@ impl Producer {
         if self.admission.is_some() && !super::query_cache::geometry_fits(query) {
             return Err(Refusal::Geometry);
         }
-        if !matches!(self.scope, WindowLayoutQueryScope::Rows { .. }) {
+        if !matches!(
+            self.scope,
+            WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowGeometry { .. }
+        ) {
             return Err(Refusal::Scope);
         }
         // Numeric origin membership used the pre-read allocation domain,

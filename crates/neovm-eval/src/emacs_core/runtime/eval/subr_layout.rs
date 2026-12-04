@@ -28,9 +28,10 @@ const _: () = {
     assert!(align_of::<InlineSubr>() == 8);
     assert!(offset_of!(InlineSubr, function) == 0);
     assert!(offset_of!(InlineSubr, kind) == 16);
-    // The registration-time reentry policy rides in the tail padding the
-    // size-24 shape already had; the frozen serial layout is unchanged.
+    // Reentry policy and frozen maximum use the existing tail padding;
+    // the size-24 serial shape and its older offsets stay unchanged.
     assert!(offset_of!(InlineSubr, reentry) == 17);
+    assert!(offset_of!(InlineSubr, max_args) == 18);
     assert!(slot_size(&super::GLOBAL_SUBR_TABLE) == 32);
     assert!(slot_align(&super::GLOBAL_SUBR_TABLE) == 8);
     assert!(slot_size(&super::INLINE_SUBR_TABLE) == 32);

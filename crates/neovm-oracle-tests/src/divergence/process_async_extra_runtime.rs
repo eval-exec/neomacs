@@ -281,3 +281,77 @@ crate::common::platform_twin_test!(TwinHost::Macos, local_seqpacket_unsupported_
     ]];
     crate::common::assert_oracle_parity_with_case_workdir_expect(form, expect);
 });
+
+#[test]
+fn proc_filter_t_suspend_resume_and_exit_parity() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // GNU Emacs 31.1 (`src/process.c:1391-1397, 7897-7930`):
+    // - While `filter == t` on a live pipe child, output stays unread in the
+    //   kernel pipe until `(set-process-filter p nil)` re-adds the read fd.
+    // - If the child exits and `status_notify` runs while `filter == t`, GNU
+    //   skips `read_process_output` and closes `p->infd`, so a later
+    //   `set-process-filter` delivers no held bytes.
+    let form = r##"
+(let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
+       (flag (expand-file-name "neo-pft-ready" dir)))
+  (when (file-exists-p flag) (delete-file flag))
+  (let ((live-res
+         (let* ((buf (generate-new-buffer " neo-pft-live"))
+                (p (make-process
+                    :name "neo-pft-live"
+                    :buffer buf
+                    :connection-type 'pipe
+                    :noquery t
+                    :filter t
+                    :command (list "sh" "-c"
+                                   "printf held; : > \"$1\"; IFS= read -r _go; printf later"
+                                   "sh" flag))))
+           (unwind-protect
+               (progn
+                 (let ((deadline (+ (float-time) 10.0)))
+                   (while (and (not (file-exists-p flag)) (< (float-time) deadline))
+                     (sleep-for 0.01)))
+                 (accept-process-output p 0.05)
+                 (let ((st-before (process-status p))
+                       (buf-before (with-current-buffer buf (buffer-string))))
+                   (set-process-filter p nil)
+                   (process-send-string p "\n")
+                   (let ((deadline (+ (float-time) 10.0)))
+                     (while (and (eq (process-status p) 'run) (< (float-time) deadline))
+                       (accept-process-output p 0.1)))
+                   (accept-process-output p 0.05)
+                   (list st-before buf-before (process-status p)
+                         (with-current-buffer buf (buffer-string)))))
+             (when (process-live-p p) (delete-process p))
+             (when (file-exists-p flag) (delete-file flag))
+             (kill-buffer buf))))
+        (exited-res
+         (let* ((buf (generate-new-buffer " neo-pft-exited"))
+                (p (make-process
+                    :name "neo-pft-exited"
+                    :buffer buf
+                    :connection-type 'pipe
+                    :noquery t
+                    :filter t
+                    :command (list "sh" "-c" "printf held; printf later"))))
+           (unwind-protect
+               (progn
+                 (let ((deadline (+ (float-time) 10.0)))
+                   (while (and (eq (process-status p) 'run) (< (float-time) deadline))
+                     (accept-process-output p 0.1)))
+                 (let ((st-before (process-status p))
+                       (buf-before (with-current-buffer buf (buffer-string))))
+                   (set-process-filter p nil)
+                   (accept-process-output p 0.05)
+                   (list st-before buf-before (process-status p)
+                         (with-current-buffer buf (buffer-string)))))
+             (when (process-live-p p) (delete-process p))
+             (kill-buffer buf)))))
+    (list live-res exited-res)))
+"##;
+    let expect = expect_test::expect![[
+        r#""OK ((run \"\" exit \"heldlater\\nProcess neo-pft-live finished\\n\") (exit \"\\nProcess neo-pft-exited finished\\n\" exit \"\\nProcess neo-pft-exited finished\\n\"))""#
+    ]];
+    crate::common::assert_oracle_parity_with_case_workdir_expect(form, expect);
+}

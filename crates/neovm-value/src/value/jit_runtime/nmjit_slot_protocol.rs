@@ -104,6 +104,28 @@ impl NmjitLoopSlot {
         }
     }
 
+    /// Permanently mark a retired/chronically-deopting template ineligible
+    /// (absorbing) from ANY state using the seqlock write protocol (`R6`).
+    pub fn force_mark_ineligible_with_lock(&self, lock: &Mutex<()>) {
+        if self.meta.load(Ordering::Acquire) == Self::META_INELIGIBLE {
+            return;
+        }
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let cur = self.meta.load(Ordering::Acquire);
+        if cur == Self::META_INELIGIBLE {
+            return;
+        }
+        let cur_seq = ((cur & Self::SEQ_MASK) >> 1) as u32;
+        let next_seq = (cur_seq.wrapping_add(1) & 0x7FFF_FFFF).max(1);
+        let cur_epoch = (cur >> 32) as u32;
+        self.meta.store(
+            Self::pack_meta(cur_epoch, next_seq, true),
+            Ordering::Release,
+        );
+        self.slot.store(Self::META_INELIGIBLE, Ordering::Release);
+        self.meta.store(Self::META_INELIGIBLE, Ordering::Release);
+    }
+
     /// Publish `(ptr, epoch)` into this template's dispatch slot under `lock`.
     ///
     /// Returns `false` without mutating the slot if the template is already
@@ -156,6 +178,29 @@ impl NmjitLoopSlot {
         // Commit `epoch = 0` with the advanced sequence number so every
         // `probe(expected_epoch != 0)` observes `Stale` and no future publish
         // can reuse the retired `meta` value.
+        self.meta
+            .store(Self::pack_meta(0, next_seq, false), Ordering::Release);
+        true
+    }
+
+    /// Invalidate any published dispatch slot (e.g., when `note_patched_prefix`
+    /// widens the per-closure constant prefix after an `nmjit` leaf was
+    /// compiled under a narrower prefix). Never clears [`Self::META_INELIGIBLE`]
+    /// so permanent negative caching stays absorbing (`S2`).
+    pub fn invalidate_any_with_lock(&self, lock: &Mutex<()>) -> bool {
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let cur = self.meta.load(Ordering::Acquire);
+        if cur == Self::META_UNCLASSIFIED || cur == Self::META_INELIGIBLE {
+            return false;
+        }
+        let cur_seq = ((cur & Self::SEQ_MASK) >> 1) as u32;
+        let next_seq = (cur_seq.wrapping_add(1) & 0x7FFF_FFFF).max(1);
+        let cur_epoch = (cur >> 32) as u32;
+        self.meta.store(
+            Self::pack_meta(cur_epoch, next_seq, true),
+            Ordering::Release,
+        );
+        self.slot.store(0, Ordering::Release);
         self.meta
             .store(Self::pack_meta(0, next_seq, false), Ordering::Release);
         true

@@ -38,12 +38,6 @@ pub(crate) fn bump_itu_invalidation_seq() -> u64 {
     ITU_INVALIDATION_SEQ.fetch_add(1, Ordering::Release) + 1
 }
 
-/// Read the current `ITU_INVALIDATION_SEQ` with `Acquire` ordering.
-#[inline(always)]
-pub(crate) fn current_itu_invalidation_seq() -> u64 {
-    ITU_INVALIDATION_SEQ.load(Ordering::Acquire)
-}
-
 /// Runtime call classification (`JIT-MODERN-r1` D5 / `#17866`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NmjitCallKind {
@@ -213,7 +207,7 @@ impl NmjitPollStatus {
     }
 }
 
-/// Status returned by a compiled Slice 3.1 looping `nmjit` kernel to its Rust caller.
+/// Status returned by a compiled `nmjit` kernel to its Rust caller.
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NmjitLoopExit {
@@ -225,6 +219,10 @@ pub(crate) enum NmjitLoopExit {
     Deopt = 1,
     /// Fatal rendezvous/protocol error captured inside `NmjitPollContext`.
     Error = 2,
+    /// Completed normally with an unboxed IEEE-754 `f64` payload (`f64::to_bits()`
+    /// written to `out_result`), boxed by the Rust caller without allocating in
+    /// native code (`Slice 3.2a`).
+    ReturnedF64 = 3,
 }
 
 impl NmjitLoopExit {
@@ -234,9 +232,20 @@ impl NmjitLoopExit {
             0 => Some(Self::Returned),
             1 => Some(Self::Deopt),
             2 => Some(Self::Error),
+            3 => Some(Self::ReturnedF64),
             _ => None,
         }
     }
+}
+
+/// Typed outcome returned by [`NmjitCodeRegistry::run_loop_dispatch_outcome`],
+/// preventing raw unboxed `f64` bits from ever being stored in a tagged [`Value`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum NmjitRunOutcome {
+    Returned(Value),
+    ReturnedF64(f64),
+    Deopt,
+    Error,
 }
 
 /// Why a compiled frame requested deoptimization.
@@ -259,8 +268,11 @@ pub(crate) enum DeoptReason {
 pub(crate) enum DeoptValueLoc {
     /// Value sits in the compiled native frame at `caller_sp + byte_offset` (8-byte tagged `Value`).
     NativeSpOffset(u32),
-    /// Value sits in `NmjitDeoptOut::spill_words[index]`.
+    /// Value sits in `NmjitDeoptOut::spill_words[index]` as a tagged `Value` word.
     SpillSlot(u16),
+    /// Value sits in `NmjitDeoptOut::spill_words[index]` as raw IEEE-754 `f64::to_bits()`,
+    /// boxed into a heap `FloatObj` back in Rust when resolving the deopt frame (`Slice 3.2a`).
+    UnboxedF64SpillSlot(u16),
     /// Constant tagged `Value` bits (e.g., immediate or rooted function constant).
     ConstantBits(usize),
 }
@@ -306,6 +318,11 @@ pub(crate) struct DeoptFrameDesc {
 pub(crate) struct DeoptDesc {
     pub(crate) id: u32,
     pub(crate) reason: DeoptReason,
+    /// True ONLY when this descriptor was built from a verified mid-body
+    /// bytecode `FrameState` and may safely resume via
+    /// `Vm::run_resumed_frame_latched`. Frameless / prologue fallback deopts
+    /// keep `resumable == false` and must re-run from pc 0.
+    pub(crate) resumable: bool,
     /// Logical frames in **caller-first order** (outermost caller at index 0,
     /// innermost inlined frame last).
     pub(crate) frames: Vec<DeoptFrameDesc>,
@@ -328,6 +345,9 @@ pub(crate) struct SafepointEntry {
     pub(crate) deopt: Option<DeoptDesc>,
 }
 
+/// Maximum number of spilled operand words in [`NmjitDeoptOut`].
+pub(crate) const MAX_DEOPT_SPILL_WORDS: usize = 64;
+
 /// Fixed-size deopt transfer buffer populated by a cold deopt exit before
 /// returning [`NmjitLoopExit::Deopt`] to the Rust caller.
 #[repr(C)]
@@ -337,8 +357,9 @@ pub(crate) struct NmjitDeoptOut {
     pub(crate) reason: u32,
     pub(crate) spill_len: u32,
     pub(crate) _pad: u32,
-    /// Up to 16 spilled tagged `Value` words from the deopting frame.
-    pub(crate) spill_words: [usize; 16],
+    /// Up to [`MAX_DEOPT_SPILL_WORDS`] spilled tagged `Value` or raw `f64::to_bits()`
+    /// words from the deopting frame.
+    pub(crate) spill_words: [usize; MAX_DEOPT_SPILL_WORDS],
 }
 
 impl NmjitDeoptOut {
@@ -350,10 +371,10 @@ impl NmjitDeoptOut {
     pub(crate) const fn empty() -> Self {
         Self {
             deopt_id: 0,
-            reason: 0,
+            reason: DeoptReason::Fallback as u32,
             spill_len: 0,
             _pad: 0,
-            spill_words: [0; 16],
+            spill_words: [0; MAX_DEOPT_SPILL_WORDS],
         }
     }
 }
@@ -413,8 +434,8 @@ pub(crate) struct OwnerRuntimeV2 {
     pub(crate) callee_func: u64,
     /// Offset 80: raw pointer to the active callee's constants vector
     /// (`bc.constants().as_ptr().cast::<u64>()`), loaded once in the kernel
-    /// prologue so `make-closure` instances and live `aset` mutations always
-    /// observe exact per-callee constant values.
+    /// prologue so `make-closure` instances share one compiled template and
+    /// read per-closure captured constants without baking heap pointers.
     pub(crate) callee_constants_ptr: *const u64,
 }
 
@@ -622,46 +643,95 @@ pub(crate) struct MaterializedDeoptFrame {
 }
 
 /// Resolve all operand values of a [`DeoptDesc`] in **caller-first order**
-/// (`peer #17985 #8`).
+/// (`peer #17985 #8`), failing closed if an [`DeoptValueLoc::UnboxedF64SpillSlot`]
+/// is encountered without a float boxer.
 ///
 /// # Safety
 ///
-/// Any [`DeoptValueLoc::NativeSpOffset`] must point to an initialized 8-byte
-/// tagged `Value` slot relative to `sp`, and all `SpillSlot` / `ConstantBits`
-/// / `FixedBits` words must hold valid tagged `Value` bit patterns.
+/// Same preconditions as [`resolve_deopt_frames_with_float_box`].
 pub(crate) unsafe fn resolve_deopt_frames(
     desc: &DeoptDesc,
     sp: usize,
     deopt_out: &NmjitDeoptOut,
     callee_func: Value,
 ) -> Result<Vec<MaterializedDeoptFrame>, RendezvousError> {
+    // SAFETY: forwarded from caller.
+    unsafe {
+        resolve_deopt_frames_with_float_box(desc, sp, deopt_out, callee_func, |_| {
+            Err(RendezvousError::Publication)
+        })
+    }
+}
+
+/// Resolve all operand values of a [`DeoptDesc`] in **caller-first order**
+/// (`peer #17985 #8`), boxing any [`DeoptValueLoc::UnboxedF64SpillSlot`] via
+/// `box_float` (typically `|f| Ok(Value::make_float(f))` under Main's turn).
+///
+/// # Safety
+///
+/// Any [`DeoptValueLoc::NativeSpOffset`] must point to an initialized 8-byte
+/// tagged `Value` slot relative to `sp`, and all `SpillSlot` / `ConstantBits`
+/// / `FixedBits` words must hold valid tagged `Value` bit patterns.
+pub(crate) unsafe fn resolve_deopt_frames_with_float_box<F>(
+    desc: &DeoptDesc,
+    sp: usize,
+    deopt_out: &NmjitDeoptOut,
+    callee_func: Value,
+    mut box_float: F,
+) -> Result<Vec<MaterializedDeoptFrame>, RendezvousError>
+where
+    F: FnMut(f64) -> Result<Value, RendezvousError>,
+{
     let mut frames = Vec::new();
     frames
         .try_reserve_exact(desc.frames.len())
         .map_err(|_| RendezvousError::Capacity)?;
+    // Deduplicate boxed floats per `UnboxedF64SpillSlot(idx)` so multiple stack
+    // slots carrying the same canonical SSA `RawF64` value materialize ONE
+    // `FloatObj` and preserve GNU `(eq y z)` identity across deopt.
+    let mut boxed_f64_slots: [Option<Value>; MAX_DEOPT_SPILL_WORDS] = [None; MAX_DEOPT_SPILL_WORDS];
     for f in &desc.frames {
         let mut operands = Vec::new();
         operands
             .try_reserve_exact(f.operands.len())
             .map_err(|_| RendezvousError::Capacity)?;
         for loc in &f.operands {
-            let bits = match *loc {
+            let val = match *loc {
                 DeoptValueLoc::NativeSpOffset(off) => {
                     let ptr = (sp + off as usize) as *const usize;
                     // SAFETY: caller guarantees valid initialized stack slot.
-                    unsafe { std::ptr::read(ptr) }
+                    let bits = unsafe { std::ptr::read(ptr) };
+                    // SAFETY: caller guarantees valid tagged Value word.
+                    unsafe { Value::from_bits(bits) }
                 }
                 DeoptValueLoc::SpillSlot(idx) => {
                     let i = idx as usize;
                     if i >= deopt_out.spill_len as usize || i >= deopt_out.spill_words.len() {
                         return Err(RendezvousError::Publication);
                     }
-                    deopt_out.spill_words[i]
+                    // SAFETY: caller guarantees valid tagged Value word.
+                    unsafe { Value::from_bits(deopt_out.spill_words[i]) }
                 }
-                DeoptValueLoc::ConstantBits(b) => b,
+                DeoptValueLoc::UnboxedF64SpillSlot(idx) => {
+                    let i = idx as usize;
+                    if i >= deopt_out.spill_len as usize || i >= deopt_out.spill_words.len() {
+                        return Err(RendezvousError::Publication);
+                    }
+                    if let Some(existing) = boxed_f64_slots[i] {
+                        existing
+                    } else {
+                        let f = f64::from_bits(deopt_out.spill_words[i] as u64);
+                        let boxed = box_float(f)?;
+                        boxed_f64_slots[i] = Some(boxed);
+                        boxed
+                    }
+                }
+                DeoptValueLoc::ConstantBits(b) => {
+                    // SAFETY: caller guarantees valid tagged Value word.
+                    unsafe { Value::from_bits(b) }
+                }
             };
-            // SAFETY: caller guarantees valid tagged Value word.
-            operands.push(unsafe { Value::from_bits(bits) });
+            operands.push(val);
         }
         let fun = match f.func_source {
             DeoptFuncSource::CalleeFunc => callee_func,

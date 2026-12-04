@@ -781,10 +781,10 @@ fn nil_coding_queries_keep_operation_specific_rules_after_no_conversion_rebind()
         ]
     );
 
-    let nil_plist = builtin_coding_system_plist(&manager, vec![Value::NIL], SymbolMode::Bare)
+    let nil_plist = builtin_coding_system_plist(&mut manager, vec![Value::NIL], SymbolMode::Bare)
         .expect("NIL plist follows current attrs");
     let symbol_plist = builtin_coding_system_plist(
-        &manager,
+        &mut manager,
         vec![Value::from_sym_id(no_conversion)],
         SymbolMode::Bare,
     )
@@ -846,9 +846,9 @@ fn coding_system_aliases_string_is_type_error() {
 #[test]
 fn coding_system_get_name() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_get(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8"), Value::symbol(":name")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -859,9 +859,9 @@ fn coding_system_get_name() {
 #[test]
 fn coding_system_get_type() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_get(
-        &m,
+        &mut m,
         vec![Value::symbol("latin-1"), Value::symbol(":coding-type")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -872,9 +872,9 @@ fn coding_system_get_type() {
 #[test]
 fn coding_system_get_mnemonic() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_get(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8"), Value::symbol(":mnemonic")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -885,9 +885,9 @@ fn coding_system_get_mnemonic() {
 #[test]
 fn coding_system_get_eol_type() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_get(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8-unix"), Value::symbol(":eol-type")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -898,9 +898,9 @@ fn coding_system_get_eol_type() {
 #[test]
 fn coding_system_get_unknown_prop() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_get(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8"), Value::symbol(":nonexistent")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -911,9 +911,9 @@ fn coding_system_get_unknown_prop() {
 #[test]
 fn coding_system_get_unknown_system() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_get(
-        &m,
+        &mut m,
         vec![Value::symbol("bogus"), Value::symbol(":name")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
@@ -923,9 +923,9 @@ fn coding_system_get_unknown_system() {
 #[test]
 fn coding_system_plist_utf8_core_fields() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let plist = builtin_coding_system_plist(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -944,9 +944,9 @@ fn coding_system_plist_utf8_core_fields() {
 #[test]
 fn coding_system_plist_normalizes_alias_and_eol_variant_name() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let latin = builtin_coding_system_plist(
-        &m,
+        &mut m,
         vec![Value::symbol("latin-1")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -957,7 +957,7 @@ fn coding_system_plist_normalizes_alias_and_eol_variant_name() {
     );
 
     let utf8_unix = builtin_coding_system_plist(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8-unix")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -968,9 +968,9 @@ fn coding_system_plist_normalizes_alias_and_eol_variant_name() {
 #[test]
 fn coding_system_plist_nil_maps_to_no_conversion() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let plist = builtin_coding_system_plist(
-        &m,
+        &mut m,
         vec![Value::NIL],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -988,16 +988,16 @@ fn coding_system_plist_nil_maps_to_no_conversion() {
 #[test]
 fn coding_system_plist_type_and_unknown_errors() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let type_err = builtin_coding_system_plist(
-        &m,
+        &mut m,
         vec![Value::string("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
     assert!(type_err.is_err());
 
     let unknown = builtin_coding_system_plist(
-        &m,
+        &mut m,
         vec![Value::symbol("bogus")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
@@ -1020,7 +1020,7 @@ fn coding_system_plist_includes_custom_properties_from_put() {
     .unwrap();
 
     let plist = builtin_coding_system_plist(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -1044,12 +1044,18 @@ fn coding_system_put_custom_prop() {
     .unwrap();
     assert_eq!(result, Value::list(vec![Value::symbol("unicode")]));
 
-    let info = m.get("utf-8").expect("utf-8 coding system should exist");
-    assert!(info.properties.contains_key(&intern(":charset-list")));
+    // The actual Lisp plist is authoritative for user properties.
+    let plist = builtin_coding_system_plist(&mut m, vec![Value::symbol("utf-8")], SymbolMode::Bare)
+        .expect("public charset-list property");
+    let charsets = plist_get(&plist, ":charset-list").expect("stored charset-list");
+    assert_eq!(
+        list_to_vec(&charsets).unwrap(),
+        vec![Value::symbol("unicode")]
+    );
 
     // Verify it was stored
     let get_result = builtin_coding_system_get(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8"), Value::symbol(":charset-list")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -1073,7 +1079,7 @@ fn coding_system_put_mnemonic() {
     .unwrap();
 
     let result = builtin_coding_system_get(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8"), Value::symbol(":mnemonic")],
         neovm_value::tagged::value::SymbolMode::Bare,
     )
@@ -1141,7 +1147,15 @@ fn define_coding_system_internal_keeps_symbol_metadata() {
         info.pre_write_conversion.map(resolve_sym),
         Some("pre-write-fn")
     );
-    assert!(info.properties.contains_key(&intern(":foo")));
+    // GNU coding.c:11102 retains args[11], then 11444-11450 prepends the
+    // native metadata. Inspect the public list rather than a duplicate map.
+    let plist = builtin_coding_system_plist(
+        &mut m,
+        vec![Value::symbol("vm-charset-coding")],
+        SymbolMode::Bare,
+    )
+    .expect("defined public plist");
+    assert_eq!(plist_get(&plist, ":foo"), Some(Value::fixnum(7)));
 }
 
 #[test]
@@ -1176,7 +1190,7 @@ fn define_coding_system_internal_nil_conversion_slots_match_gnu() {
     assert_eq!(info.pre_write_conversion, None);
     assert_eq!(
         builtin_coding_system_get(
-            &m,
+            &mut m,
             vec![
                 Value::symbol("vm-nil-conversion-coding"),
                 Value::keyword(":post-read-conversion"),
@@ -1188,7 +1202,7 @@ fn define_coding_system_internal_nil_conversion_slots_match_gnu() {
     );
     assert_eq!(
         builtin_coding_system_get(
-            &m,
+            &mut m,
             vec![
                 Value::symbol("vm-nil-conversion-coding"),
                 Value::keyword(":pre-write-conversion"),
@@ -2656,9 +2670,9 @@ fn strip_eol_suffix_works() {
 #[test]
 fn coding_system_get_wrong_arg_count() {
     crate::test_utils::init_test_tracing();
-    let m = mgr();
+    let mut m = mgr();
     let result = builtin_coding_system_get(
-        &m,
+        &mut m,
         vec![Value::symbol("utf-8")],
         neovm_value::tagged::value::SymbolMode::Bare,
     );
@@ -3537,22 +3551,26 @@ fn eol_resolution_requires_being_told_about_inhibit_eol_conversion() {
     }
 }
 
-/// The accessors memoize per coding-system symbol, and every registry
-/// writer drops the memo: an alias re-pointed at another system answers for
-/// the new target, and a property written through `get_mut` shows up in the
-/// next plist. Memoized plists are the same object call to call, as GNU's
-/// `CODING_ATTR_PLIST` is.
+/// Scalar accessor memos follow alias rebindings. The actual public plist
+/// remains the same object across a property write, and a held head observes
+/// that write immediately, matching GNU's `CODING_ATTR_PLIST`.
 #[test]
 fn accessor_memo_follows_every_registry_change() {
     crate::test_utils::init_test_tracing();
     let mut m = mgr();
     let utf8 = Value::symbol("utf-8");
-    let first =
-        builtin_coding_system_plist(&m, vec![utf8], neovm_value::tagged::value::SymbolMode::Bare)
-            .expect("plist");
-    let second =
-        builtin_coding_system_plist(&m, vec![utf8], neovm_value::tagged::value::SymbolMode::Bare)
-            .expect("plist");
+    let first = builtin_coding_system_plist(
+        &mut m,
+        vec![utf8],
+        neovm_value::tagged::value::SymbolMode::Bare,
+    )
+    .expect("plist");
+    let second = builtin_coding_system_plist(
+        &mut m,
+        vec![utf8],
+        neovm_value::tagged::value::SymbolMode::Bare,
+    )
+    .expect("plist");
     assert_eq!(first.bits(), second.bits(), "memoized: one object");
     assert_eq!(
         builtin_coding_system_base(
@@ -3603,10 +3621,22 @@ fn accessor_memo_follows_every_registry_change() {
         neovm_value::tagged::value::SymbolMode::Bare,
     )
     .expect("put");
-    let third =
-        builtin_coding_system_plist(&m, vec![utf8], neovm_value::tagged::value::SymbolMode::Bare)
-            .expect("plist");
-    assert_ne!(first.bits(), third.bits(), "a new plist after the write");
+    let third = builtin_coding_system_plist(
+        &mut m,
+        vec![utf8],
+        neovm_value::tagged::value::SymbolMode::Bare,
+    )
+    .expect("plist");
+    assert_eq!(
+        first.bits(),
+        third.bits(),
+        "the actual plist survives the write"
+    );
+    assert_eq!(
+        plist_get(&first, ":memo-test-prop"),
+        Some(Value::symbol("memo-test-value")),
+        "the already held head observes the Lisp property write",
+    );
     let items = neovm_value::value::list_to_vec(&third).expect("list");
     let at = items
         .iter()
@@ -4212,4 +4242,206 @@ fn translation_table_attrs_survive_nil_plist_and_alias_put() {
         manager.utf16_spec("unit-tt-utf16", SymbolMode::Bare),
         Some((true, false, false))
     );
+}
+
+#[test]
+fn coding_metadata_cache_hits_validate_arity_before_returning() {
+    crate::test_utils::init_test_tracing();
+    type Query = fn(&mut CodingSystemManager, Vec<Value>, SymbolMode) -> EvalResult;
+    let queries: [(&str, Query); 4] = [
+        ("coding-system-plist", builtin_coding_system_plist),
+        ("coding-system-base", |manager, args, mode| {
+            builtin_coding_system_base(manager, args, mode)
+        }),
+        ("coding-system-type", |manager, args, mode| {
+            builtin_coding_system_type(manager, args, mode)
+        }),
+        ("coding-system-eol-type", |manager, args, mode| {
+            builtin_coding_system_eol_type(manager, &args, mode)
+        }),
+    ];
+    let mut manager = mgr();
+    let operand = Value::symbol("utf-8-unix");
+    for (name, query) in queries {
+        for mode in [SymbolMode::Bare, SymbolMode::Positioned] {
+            for warm in [false, true] {
+                manager.invalidate_lookup_cache();
+                if warm {
+                    query(&mut manager, vec![operand], mode).expect("warm valid coding query");
+                }
+                let failure = query(&mut manager, vec![operand, Value::NIL], mode)
+                    .expect_err("extra arguments must fail even after warming the cache");
+                match failure.into_kind() {
+                    FlowKind::Signal(signal) => {
+                        assert_eq!(signal.symbol_name(), "wrong-number-of-arguments");
+                        assert_eq!(signal.data, vec![Value::symbol(name), Value::fixnum(2)]);
+                    }
+                    other => panic!("unexpected arity failure: {other:?}"),
+                }
+            }
+        }
+    }
+}
+
+fn define_plist_identity_fixture(manager: &mut CodingSystemManager, name: &str, tail: Value) {
+    assert_eq!(
+        builtin_define_coding_system_internal(
+            manager,
+            vec![
+                Value::from_sym_id(intern(name)),
+                Value::char('P'),
+                Value::symbol("utf-8"),
+                Value::list(vec![Value::symbol("unicode")]),
+                Value::T,
+                Value::NIL,
+                Value::NIL,
+                Value::NIL,
+                Value::NIL,
+                Value::fixnum(32),
+                Value::NIL,
+                tail,
+                Value::NIL,
+                Value::NIL,
+            ],
+            SymbolMode::Bare,
+        )
+        .expect("define live-plist fixture"),
+        Value::NIL,
+    );
+}
+
+fn plist_definition_tail(mut plist: Value) -> Value {
+    // GNU coding.c:11444-11450 prepends two key/value pairs with four conses.
+    for _ in 0..4 {
+        assert!(plist.is_cons(), "definition plist has four prefix cells");
+        plist = plist.cons_cdr();
+    }
+    plist
+}
+
+#[test]
+fn coding_public_plist_preserves_original_args11_tail() {
+    crate::test_utils::init_test_tracing();
+    let _heap = neovm_value::tagged::gc::TestHeap::new();
+    let mut manager = mgr();
+    let tail = Value::list(vec![
+        Value::symbol(":shared-user-property"),
+        Value::fixnum(7),
+    ]);
+    define_plist_identity_fixture(&mut manager, "unit-plist-original-tail", tail);
+    let held = builtin_coding_system_plist(
+        &mut manager,
+        vec![Value::symbol("unit-plist-original-tail")],
+        SymbolMode::Bare,
+    )
+    .expect("defined plist");
+    assert_eq!(
+        plist_definition_tail(held).bits(),
+        tail.bits(),
+        "GNU attaches the actual args[11] list, not a copy of its cells",
+    );
+    tail.cons_cdr().set_car(Value::fixnum(41));
+    assert_eq!(
+        plist_get(&held, ":shared-user-property"),
+        Some(Value::fixnum(41)),
+        "mutating the original tail must immediately affect the held public plist",
+    );
+}
+
+#[test]
+fn coding_public_plist_alias_and_eol_queries_share_actual_head() {
+    crate::test_utils::init_test_tracing();
+    let _heap = neovm_value::tagged::gc::TestHeap::new();
+    let mut manager = mgr();
+    let tail = Value::list(vec![
+        Value::symbol(":shared-user-property"),
+        Value::fixnum(7),
+    ]);
+    define_plist_identity_fixture(&mut manager, "unit-plist-shared-head", tail);
+    let held = builtin_coding_system_plist(
+        &mut manager,
+        vec![Value::symbol("unit-plist-shared-head")],
+        SymbolMode::Bare,
+    )
+    .expect("base public plist");
+    builtin_define_coding_system_alias(
+        &mut manager,
+        vec![
+            Value::symbol("unit-plist-shared-alias"),
+            Value::symbol("unit-plist-shared-head"),
+        ],
+        SymbolMode::Bare,
+    )
+    .expect("alias and EOL subsidiary bindings");
+    for name in [
+        "unit-plist-shared-head",
+        "unit-plist-shared-head-unix",
+        "unit-plist-shared-head-dos",
+        "unit-plist-shared-head-mac",
+        "unit-plist-shared-alias",
+        "unit-plist-shared-alias-unix",
+        "unit-plist-shared-alias-dos",
+        "unit-plist-shared-alias-mac",
+    ] {
+        let observed =
+            builtin_coding_system_plist(&mut manager, vec![Value::symbol(name)], SymbolMode::Bare)
+                .expect("shared attrs plist");
+        assert_eq!(
+            observed.bits(),
+            held.bits(),
+            "same actual plist through {name}"
+        );
+        assert_eq!(plist_definition_tail(observed).bits(), tail.bits());
+    }
+}
+
+#[test]
+fn coding_public_plist_survives_gc_from_manager_roots_after_cache_invalidation() {
+    crate::test_utils::init_test_tracing();
+    let mut heap = neovm_value::tagged::gc::TestHeap::new();
+    let mut manager = mgr();
+    define_plist_identity_fixture(&mut manager, "unit-plist-manager-root", Value::NIL);
+    let held = builtin_coding_system_plist(
+        &mut manager,
+        vec![Value::symbol("unit-plist-manager-root")],
+        SymbolMode::Bare,
+    )
+    .expect("public plist to mutate");
+    let payload = Value::cons(Value::fixnum(73), Value::fixnum(91));
+    let extension = Value::list(vec![Value::symbol(":head-only-payload"), payload]);
+    let mut last = held;
+    while last.cons_cdr().is_cons() {
+        last = last.cons_cdr();
+    }
+    assert!(last.cons_cdr().is_nil());
+    last.set_cdr(extension);
+    let unrooted_control = Value::cons(Value::fixnum(17), Value::NIL);
+
+    manager.invalidate_lookup_cache();
+    let mut roots = Vec::new();
+    manager.trace_roots(&mut roots);
+    let collections_before = heap.gc_collections();
+    // Deliberately no held/payload/extension/args roots: only manager state
+    // can retain the externally mutated public head after cache invalidation.
+    heap.collect_rooted(roots.into_iter());
+    assert!(heap.gc_collections() > collections_before);
+    assert!(!heap.owns_heap_value_for_test(unrooted_control));
+    // The ownership checks do not dereference reclaimed cons payloads. Stop
+    // before any held-list read if its manager root was missing.
+    assert!(
+        heap.owns_heap_value_for_test(held),
+        "manager must retain its public plist head"
+    );
+    assert!(heap.owns_heap_value_for_test(extension));
+    assert!(heap.owns_heap_value_for_test(payload));
+    let after = builtin_coding_system_plist(
+        &mut manager,
+        vec![Value::symbol("unit-plist-manager-root")],
+        SymbolMode::Bare,
+    )
+    .expect("public plist after collection");
+    assert_eq!(after.bits(), held.bits());
+    assert_eq!(plist_get(&after, ":head-only-payload"), Some(payload));
+    assert_eq!(payload.cons_car(), Value::fixnum(73));
+    assert_eq!(payload.cons_cdr(), Value::fixnum(91));
 }

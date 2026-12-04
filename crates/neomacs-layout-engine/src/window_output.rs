@@ -253,6 +253,8 @@ pub(crate) struct TextWindowBegin {
     /// Whether this window's advances are terminal cells or graphical pixels
     /// (cursor geometry inside an RTL run differs between them).
     pub(crate) text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
+    /// Output detail level (`FullPresentation` vs monospace TTY geometry-only).
+    pub(crate) content_kind: neovm_core::window::SnapshotContentKind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -270,6 +272,8 @@ pub(crate) struct TextWindowOutputBegin {
     pub(crate) bidi_paragraph_directions: crate::bidi::ParagraphDirections,
     /// Whether this window's advances are terminal cells or graphical pixels.
     pub(crate) text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
+    /// Output detail level (`FullPresentation` vs monospace TTY geometry-only).
+    pub(crate) content_kind: neovm_core::window::SnapshotContentKind,
 }
 
 impl From<TextWindowBegin> for TextWindowOutputBegin {
@@ -285,6 +289,7 @@ impl From<TextWindowBegin> for TextWindowOutputBegin {
             row_capacity: request.row_capacity,
             bidi_paragraph_directions: request.bidi_paragraph_directions,
             text_geometry_units: request.text_geometry_units,
+            content_kind: request.content_kind,
         }
     }
 }
@@ -301,6 +306,7 @@ impl TextWindowOutputBegin {
             self.selected,
         )
         .with_row_capacity(self.row_capacity)
+        .with_content_kind(self.content_kind)
         .with_bidi_paragraph_directions(self.bidi_paragraph_directions)
         .with_text_geometry_units(self.text_geometry_units)
     }
@@ -2983,6 +2989,10 @@ impl WindowOutputEmitter {
         self.geometry.source_extent = extent;
     }
 
+    pub(crate) fn set_content_kind(&mut self, kind: neovm_core::window::SnapshotContentKind) {
+        self.geometry.set_content_kind(kind);
+    }
+
     pub(crate) fn begin_update(&self, evaluator: &mut Context) {
         let _ = self.with_live_update(evaluator, |update| update.begin_update());
     }
@@ -3137,6 +3147,7 @@ impl WindowOutputEmitter {
             .unwrap_or_default();
         let phys_cursor = self.phys_cursor.take();
         let mut eob_overlay_motion = self.eob_overlay_motion;
+        let content_kind = self.geometry.content_kind();
         let prepared_rows = self
             .geometry
             .finish((regions.text_body.y - regions.outer.y).round() as i64);
@@ -3183,6 +3194,7 @@ impl WindowOutputEmitter {
             ),
             posn_matrix: None,
             window_id,
+            content_kind,
             cell_origin,
             regions,
             regions_materialized: true,

@@ -33,7 +33,9 @@ fn integer_motion_expands_a_query_that_covers_source_eob_but_not_its_overlay_tai
     let calls = Arc::new(AtomicUsize::new(0));
     let query_calls = Arc::clone(&calls);
     eval.install_window_layout_query(move |_, _, _, scope| {
-        let crate::window::WindowLayoutQueryScope::Rows { count, .. } = scope else {
+        let (crate::window::WindowLayoutQueryScope::Rows { count, .. }
+        | crate::window::WindowLayoutQueryScope::RowGeometry { count, .. }) = scope
+        else {
             panic!("motion requests rows");
         };
         let mut snapshot = if query_calls.fetch_add(1, Ordering::Relaxed) == 0 {

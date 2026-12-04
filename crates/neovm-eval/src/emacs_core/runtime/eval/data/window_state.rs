@@ -3181,11 +3181,73 @@ pub enum ForcedBodyRedisplay {
 
 // --- E5-FM-3a window display snapshot (stage-4 W2/E5) ---
 
+/// Describes which data a [`WindowDisplaySnapshot`] populated.
+///
+/// Production redisplay and GUI queries populate [`Self::FullPresentation`].
+/// Synchronous monospace TTY row-measurement queries (`!FRAME_WINDOW_P`, GNU
+/// `it->glyph_row == NULL`, `src/xdisp.c:10134`, `src/term.c:1631`) omit
+/// presentation-only glyph rows and bidi/pointer-run finalization:
+/// - [`Self::TtyGeometryWithPoints`] retains per-character `points`/`point_rows`
+///   for column-targeted queries (`goal_column.is_some()` or scroll goal capture).
+/// - [`Self::TtyRowGeometryOnly`] omits per-character `points`/`point_rows` as
+///   well, retaining exact row boundaries, heights, `line_number_cols`,
+///   `eob_overlay_motion`, and `layout_freshness`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SnapshotContentKind {
+    #[default]
+    FullPresentation,
+    TtyGeometryWithPoints,
+    TtyRowGeometryOnly,
+}
+
+impl SnapshotContentKind {
+    /// Whether this snapshot populated per-character `points`/`point_rows`.
+    pub const fn has_points(self) -> bool {
+        !matches!(self, Self::TtyRowGeometryOnly)
+    }
+
+    /// Whether this snapshot omits presentation-only `GlyphRow` cells and
+    /// bidi/pointer-run finalization (monospace TTY measurement walk).
+    pub const fn omits_glyph_rows(self) -> bool {
+        !matches!(self, Self::FullPresentation)
+    }
+
+    /// Whether `self` provides at least the level of detail required by
+    /// `required`. A stronger snapshot (`FullPresentation`) satisfies weaker
+    /// requirements, while `TtyRowGeometryOnly` only satisfies itself.
+    pub const fn satisfies(self, required: Self) -> bool {
+        match (self, required) {
+            (Self::FullPresentation, _) => true,
+            (
+                Self::TtyGeometryWithPoints,
+                Self::TtyGeometryWithPoints | Self::TtyRowGeometryOnly,
+            ) => true,
+            (Self::TtyRowGeometryOnly, Self::TtyRowGeometryOnly) => true,
+            _ => false,
+        }
+    }
+
+    /// Weakest common content kind when splicing two snapshots together.
+    pub const fn combine_for_splice(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::TtyRowGeometryOnly, _) | (_, Self::TtyRowGeometryOnly) => {
+                Self::TtyRowGeometryOnly
+            }
+            (Self::TtyGeometryWithPoints, _) | (_, Self::TtyGeometryWithPoints) => {
+                Self::TtyGeometryWithPoints
+            }
+            (Self::FullPresentation, Self::FullPresentation) => Self::FullPresentation,
+        }
+    }
+}
+
 /// Last authoritative redisplay geometry for a live leaf window.
 #[derive(Clone, Debug)]
 pub struct WindowDisplaySnapshot {
     /// Window identifier this snapshot belongs to.
     pub window_id: WindowId,
+    /// Which data this snapshot populated (presentation vs TTY geometry-only).
+    pub content_kind: SnapshotContentKind,
     /// Character-grid origin stored independently from pixel geometry.
     pub cell_origin: CellOrigin,
     /// Immutable regions produced by the same completed redisplay.
@@ -5020,6 +5082,7 @@ impl PartialEq for WindowDisplaySnapshot {
             && self.buffer_modiff == other.buffer_modiff
             && self.layout_freshness == other.layout_freshness
             && self.window_end_record == other.window_end_record
+            && self.content_kind == other.content_kind
             && self.posn_matrix == other.posn_matrix
             && self.iter_points().eq(other.iter_points())
     }
@@ -5029,6 +5092,7 @@ impl Default for WindowDisplaySnapshot {
     fn default() -> Self {
         Self {
             window_id: WindowId(0),
+            content_kind: SnapshotContentKind::FullPresentation,
             cell_origin: CellOrigin::default(),
             regions: PresentedWindowRegions::default(),
             regions_materialized: false,

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use neovm_value::emacs_char::EmacsChar;
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::intern::SymId;
 use neovm_value::value::Value;
@@ -70,7 +71,7 @@ pub enum BootstrapCodecRecipe {
 pub(crate) struct CodingAttrs {
     pub(crate) base_name: SymId,
     pub(crate) coding_type: SymId,
-    pub(crate) mnemonic: char,
+    pub(crate) mnemonic: EmacsChar,
     pub(crate) ascii_compatible_p: bool,
     pub(crate) charset_list: Vec<SymId>,
     pub(crate) post_read_conversion: Option<SymId>,
@@ -128,8 +129,8 @@ impl CodingAttrs {
 
     pub(crate) fn effective_default_char(&self) -> Option<u32> {
         if let Some(code) = self
-            .properties
-            .get(&neovm_value::intern::intern(":default-char"))
+            .int_properties
+            .get(&super::COMPILED_DEFAULT_CHAR_KEY)
             .and_then(|value| value.as_int())
             .filter(|code| (0..=0x3f_ffff).contains(code))
         {
@@ -138,40 +139,15 @@ impl CodingAttrs {
         self.default_char.map(|character| character as u32)
     }
 
-    pub(crate) fn definition_plist(&self) -> Option<Value> {
-        self.internal_property(super::PLIST_VERBATIM_KEY)
-    }
-
     pub(crate) fn internal_property(&self, key: i64) -> Option<Value> {
         self.int_properties.get(&key).copied()
-    }
-
-    pub(crate) fn property(&self, key: SymId) -> Option<Value> {
-        self.properties.get(&key).copied()
-    }
-
-    pub(crate) fn definition_property(&self, key: SymId) -> Option<Value> {
-        let mut plist = self.definition_plist()?;
-        while plist.is_cons() {
-            let rest = plist.cons_cdr();
-            if !rest.is_cons() {
-                return None;
-            }
-            if plist.cons_car() == Value::from_sym_id(key) {
-                return Some(rest.cons_car());
-            }
-            plist = rest.cons_cdr();
-        }
-        None
     }
 
     pub(crate) fn bom(&self) -> CodecBom {
         if self.int_properties.contains_key(&super::UTF_BOM_KEY_SECOND) {
             return CodecBom::Auto;
         }
-        let compiled = self
-            .internal_property(super::UTF_BOM_KEY_FIRST)
-            .or_else(|| self.definition_property(neovm_value::intern::intern(":bom")));
+        let compiled = self.internal_property(super::UTF_BOM_KEY_FIRST);
         match compiled {
             Some(value) if value.is_cons() => CodecBom::Auto,
             Some(value) if value.is_t() => CodecBom::Declared,
@@ -186,9 +162,7 @@ impl CodingAttrs {
     }
 
     pub(crate) fn bom_targets(&self) -> Option<(Value, Value)> {
-        let first = self
-            .internal_property(super::UTF_BOM_KEY_FIRST)
-            .or_else(|| self.definition_property(neovm_value::intern::intern(":bom")))?;
+        let first = self.internal_property(super::UTF_BOM_KEY_FIRST)?;
         if first.is_cons() {
             Some((first.cons_car(), first.cons_cdr()))
         } else {
@@ -197,9 +171,7 @@ impl CodingAttrs {
     }
 
     pub(crate) fn utf16_endian(&self) -> CodecEndian {
-        let endian = self
-            .internal_property(super::UTF16_ENDIAN_KEY)
-            .or_else(|| self.definition_property(neovm_value::intern::intern(":endian")));
+        let endian = self.internal_property(super::UTF16_ENDIAN_KEY);
         if let Some(endian) = endian {
             if endian.as_bare_symbol_id() == Some(neovm_value::intern::intern("little")) {
                 CodecEndian::Little
@@ -217,25 +189,14 @@ impl CodingAttrs {
         if self.coding_type != neovm_value::intern::intern("undecided") {
             return None;
         }
-        let policy =
-            if let Some(value) = self.int_properties.get(&super::UNDECIDED_KEY_INHIBIT_NULL) {
-                super::NullByteInhibition::from_stored(Some(value))
-            } else if self.definition_plist().is_some() {
-                super::NullByteInhibition::from_definition(
-                    self.definition_property(neovm_value::intern::intern(
-                        ":inhibit-null-byte-detection",
-                    ))
-                    .unwrap_or(Value::NIL),
-                )
-            } else {
-                super::NullByteInhibition::Inherit
-            };
+        let policy = super::NullByteInhibition::from_stored(
+            self.int_properties.get(&super::UNDECIDED_KEY_INHIBIT_NULL),
+        );
         Some(policy.resolve(global))
     }
 
     pub(crate) fn prefers_utf8(&self) -> bool {
         self.internal_property(super::UNDECIDED_KEY_PREFER_UTF8)
-            .or_else(|| self.definition_property(neovm_value::intern::intern(":prefer-utf-8")))
             .is_some_and(|value| value.is_truthy())
     }
 
@@ -336,9 +297,16 @@ impl<'registry> RegisteredCodingView<'registry> {
     pub(crate) fn ascii_compatible_p(self) -> bool {
         if let Some(value) = self
             .attrs
-            .property(neovm_value::intern::intern(":ascii-compatible-p"))
+            .internal_property(super::COMPILED_ASCII_COMPAT_KEY)
         {
             return value.is_truthy();
+        }
+        if self
+            .attrs
+            .int_properties
+            .contains_key(&super::COMPILED_CATEGORY_KEY)
+        {
+            return self.attrs.ascii_compatible_p;
         }
         if self.attrs.coding_type == neovm_value::intern::intern("utf-8") {
             return self.attrs.bom() == CodecBom::Without;

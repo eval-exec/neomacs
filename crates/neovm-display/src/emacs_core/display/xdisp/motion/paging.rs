@@ -1264,6 +1264,7 @@ pub(super) fn build_spliced_carried_snapshot<'a>(
     let mut spliced_rows = Vec::new();
     let mut spliced_points = Vec::new();
     let mut last_eob_motion = base.eob_overlay_motion;
+    let mut content_kind = base.content_kind;
     for (idx, (source_snap, row, top)) in rows.into_iter().enumerate() {
         let new_row_idx = idx as i64;
         let dy = top.saturating_sub(row.y);
@@ -1271,16 +1272,24 @@ pub(super) fn build_spliced_carried_snapshot<'a>(
         cloned_row.row = new_row_idx;
         cloned_row.y = top;
         spliced_rows.push(cloned_row);
-        for mut pt in source_snap.iter_row_points(row.row) {
-            pt.row = new_row_idx;
-            pt.y = pt.y.saturating_add(dy);
-            spliced_points.push(pt);
+        content_kind = content_kind.combine_for_splice(source_snap.content_kind);
+        if content_kind.has_points() {
+            for mut pt in source_snap.iter_row_points(row.row) {
+                pt.row = new_row_idx;
+                pt.y = pt.y.saturating_add(dy);
+                spliced_points.push(pt);
+            }
         }
         last_eob_motion = source_snap.eob_overlay_motion;
     }
-    spliced_points.sort_by_key(|pt| pt.buffer_pos);
+    if content_kind.has_points() {
+        spliced_points.sort_by_key(|pt| pt.buffer_pos);
+    } else {
+        spliced_points.clear();
+    }
     WindowDisplaySnapshot {
         window_id,
+        content_kind,
         text_area_left_offset: base.text_area_left_offset,
         points: spliced_points,
         rows: spliced_rows,

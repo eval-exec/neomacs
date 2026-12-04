@@ -4,6 +4,7 @@
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::eval::VariableView;
 use crate::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
+use neovm_value::args::LispArgsExt;
 use neovm_value::error::LispCondition;
 use neovm_value::error::expect_min_args;
 use neovm_value::error::{EvalResult, Flow, signal};
@@ -836,42 +837,36 @@ pub fn read_from_string_impl_inner(
 
     let start_arg = args.get(1).cloned().unwrap_or(Value::NIL);
     let end_arg = args.get(2).cloned().unwrap_or(Value::NIL);
-    let to_char_index = |value: &Value| -> Result<usize, Flow> {
+    let to_char_index = |value: &Value| -> Result<i64, Flow> {
         match value.kind() {
-            ValueKind::Nil => Ok(0),
-            ValueKind::Fixnum(n) => {
-                let idx = if n < 0 { (char_count as i64) + n } else { n };
-                if idx < 0 || idx > char_count as i64 {
-                    return Err(signal(
-                        LispCondition::ArgsOutOfRange,
-                        vec![args[0], start_arg, end_arg],
-                    ));
-                }
-                Ok(idx as usize)
-            }
+            ValueKind::Fixnum(n) => Ok(if n < 0 { (char_count as i64) + n } else { n }),
             _ => Err(signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("integerp"), *value],
             )),
         }
     };
-    let start_char = if args.len() > 1 {
-        to_char_index(&start_arg)?
-    } else {
-        0
+    // GNU lread.c:2555-2556 delegates to validate_subarray, whose nil
+    // defaults are START=0 and END=SCHARS (fns.c:1543-1574). Validate both
+    // index types before checking their combined bounds, retaining signed
+    // values until then. Keep raw arguments for args-out-of-range error data.
+    let start_char = match args.optional(1) {
+        Some(start) => to_char_index(&start)?,
+        None => 0,
     };
-    let end_char = if args.len() > 2 {
-        to_char_index(&end_arg)?
-    } else {
-        char_count
+    let end_char = match args.optional(2) {
+        Some(end) => to_char_index(&end)?,
+        None => char_count as i64,
     };
 
-    if start_char > end_char {
+    if !(0 <= start_char && start_char <= end_char && end_char <= char_count as i64) {
         return Err(signal(
             LispCondition::ArgsOutOfRange,
             vec![args[0], start_arg, end_arg],
         ));
     }
+    let start_char = start_char as usize;
+    let end_char = end_char as usize;
 
     let range = neovm_edit::buffer::CharRange::from_start_len(
         neovm_edit::buffer::CharPos0::new(start_char),

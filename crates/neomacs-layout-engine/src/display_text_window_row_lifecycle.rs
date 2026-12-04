@@ -269,6 +269,7 @@ pub(crate) struct TextWindowBeginRequest {
     source_extent: crate::types::WindowSourceExtent,
     bidi_paragraph_directions: crate::bidi::ParagraphDirections,
     text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
+    content_kind: neovm_core::window::SnapshotContentKind,
 }
 
 pub(crate) struct TextWindowTailFinalizeRequest<'a> {
@@ -593,6 +594,7 @@ impl TextWindowBeginRequest {
             bidi_paragraph_directions: crate::bidi::ParagraphDirections::default(),
             text_geometry_units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits::default(
             ),
+            content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
         }
     }
 
@@ -617,6 +619,14 @@ impl TextWindowBeginRequest {
         self
     }
 
+    pub(crate) fn with_content_kind(
+        mut self,
+        content_kind: neovm_core::window::SnapshotContentKind,
+    ) -> Self {
+        self.content_kind = content_kind;
+        self
+    }
+
     pub(crate) fn begin_and_apply(
         self,
         output: TextWindowOutputTarget<'_>,
@@ -636,6 +646,7 @@ impl TextWindowBeginRequest {
                 .posn_object_extent_mode(self.frame_id),
         );
         output_emitter.set_source_extent(self.source_extent);
+        output_emitter.set_content_kind(self.content_kind);
         output_emitter.begin_update(evaluator);
         begin_text_window_output_and_row(
             output,
@@ -652,6 +663,7 @@ impl TextWindowBeginRequest {
                 first_row: self.first_row,
                 bidi_paragraph_directions: self.bidi_paragraph_directions,
                 text_geometry_units: self.text_geometry_units,
+                content_kind: self.content_kind,
                 row_capacity: match self.source_extent {
                     crate::types::WindowSourceExtent::Viewport => {
                         crate::output::window_request::OutputWindowRowCapacity::Fixed

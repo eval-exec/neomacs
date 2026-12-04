@@ -105,7 +105,7 @@ fn gdl_format__gdl_decimal_float() {
 #[test]
 fn gdl_format__gdl_zero_string_precision() {
     assert_case(
-        r#"(list (format "%.0s|" "​") (format "%.0s|" "\n") (format "%.0s|" "abc") (format "%3.0s|" (propertize "​" 'face 'bold)) (format "%.1s|" "​a") (format "%.0s|" (unibyte-string 10 255)) (text-properties-at 0 (format "%.0s|" (propertize "​" 'face 'bold))))"#,
+        r#"(list (format "%.0s|" "\u200B") (format "%.0s|" "\n") (format "%.0s|" "abc") (format "%3.0s|" (propertize "\u200B" 'face 'bold)) (format "%.1s|" "\u200Ba") (format "%.0s|" (unibyte-string 10 255)) (text-properties-at 0 (format "%.0s|" (propertize "\u200B" 'face 'bold))))"#,
         include_str!("gdl_format_revival/gdl_format--gdl_zero_string_precision.expect"),
     );
 }
@@ -353,15 +353,15 @@ fn gdl_integer_oracle__gdl_zero_string_precision() {
     assert_case(
         r#"
 (progn (require 'bytecomp) (list
-(list (format "%.0s|" "​") (format "%.0s|" "\n") (format "%.0s|" "abc") (format "%3.0s|" (propertize "​" 'face 'bold)) (format "%.1s|" "​a") (format "%.0s|" (unibyte-string 10 255)) (text-properties-at 0 (format "%.0s|" (propertize "​" 'face 'bold))))
+(list (format "%.0s|" "\u200B") (format "%.0s|" "\n") (format "%.0s|" "abc") (format "%3.0s|" (propertize "\u200B" 'face 'bold)) (format "%.1s|" "\u200Ba") (format "%.0s|" (unibyte-string 10 255)) (text-properties-at 0 (format "%.0s|" (propertize "\u200B" 'face 'bold))))
 (let ((f (byte-compile (lambda (control value) (format control value)))))
-                          (list (funcall f "%.0s|" "​") (funcall f "%.0s|" "\n")
+                          (list (funcall f "%.0s|" "\u200B") (funcall f "%.0s|" "\n")
                                 (funcall f "%.0s|" (unibyte-string 10 255))
-                                (funcall f "%3.0s|" (propertize "​" 'face 'bold))
-                                (funcall f "%.1s|" "​a")
+                                (funcall f "%3.0s|" (propertize "\u200B" 'face 'bold))
+                                (funcall f "%.1s|" "\u200Ba")
                                 (funcall f (propertize "é%.0s界" 'face 'italic)
-                                           (propertize "​" 'face 'bold))
-                                (text-properties-at 0 (funcall f "%.0s|" (propertize "​" 'face 'bold)))))))
+                                           (propertize "\u200B" 'face 'bold))
+                                (text-properties-at 0 (funcall f "%.0s|" (propertize "\u200B" 'face 'bold)))))))
 "#,
         include_str!("gdl_format_revival/gdl_integer_oracle--gdl_zero_string_precision.expect"),
     );

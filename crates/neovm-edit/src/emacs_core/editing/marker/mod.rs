@@ -498,7 +498,6 @@ pub fn builtin_set_marker_in_view(
     args: &[Value],
 ) -> EvalResult {
     expect_args_range("set-marker", args, 2, 3)?;
-    expect_marker("set-marker", &args[0])?;
 
     let buffer_id: Option<BufferId> = if args.len() > 2 && args[2].is_truthy() {
         match args[2].kind() {
@@ -516,10 +515,13 @@ pub fn builtin_set_marker_in_view(
         buffers.current_buffer().map(|b| b.id)
     };
 
-    let position: Option<LispCharPos1> = match args[1].kind() {
-        ValueKind::Nil => None,
-        ValueKind::Fixnum(n) => Some(LispCharPos1::new(n)),
-        ValueKind::Veclike(VecLikeType::Marker) => {
+    // GNU set_marker_internal decodes BUFFER before checking MARKER, then
+    // detaches immediately for a dead target without validating POSITION.
+    expect_marker("set-marker", &args[0])?;
+    let position: Option<LispCharPos1> = match (buffer_id, args[1].kind()) {
+        (None, _) | (_, ValueKind::Nil) => None,
+        (_, ValueKind::Fixnum(n)) => Some(LispCharPos1::new(n)),
+        (_, ValueKind::Veclike(VecLikeType::Marker)) => {
             marker_position_as_int_with_buffers(buffers, &args[1])
                 .ok()
                 .map(LispCharPos1::new)

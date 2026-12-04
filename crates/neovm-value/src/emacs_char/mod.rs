@@ -64,6 +64,12 @@ pub const MAX_MULTIBYTE_LENGTH: usize = 5;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EmacsChar(u32);
 
+impl From<char> for EmacsChar {
+    fn from(character: char) -> Self {
+        Self::from_char(character)
+    }
+}
+
 impl EmacsChar {
     /// Largest valid code (`MAX_CHAR`, 22-bit).
     pub const MAX: u32 = MAX_CHAR;
@@ -913,7 +919,6 @@ pub struct MultibyteParseMetrics {
     pub nbytes: usize,
 }
 
-#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn parse_str_as_multibyte(src: &[u8]) -> MultibyteParseMetrics {
     let mut chars = 0usize;

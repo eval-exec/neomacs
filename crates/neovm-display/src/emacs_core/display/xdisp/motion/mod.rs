@@ -42,13 +42,17 @@ enum RowMotion {
     Complete(MeasuredMotion),
     AccessibleBoundary(MeasuredMotion),
     NeedsMoreRows,
+    /// Snapshot omitted per-character display points (`TtyRowGeometryOnly`),
+    /// and this motion requires points (e.g. `goal_column.is_some()` or a
+    /// mixed display-string row).
+    NeedsPoints,
 }
 
 impl RowMotion {
     fn settled(self) -> Option<MeasuredMotion> {
         match self {
             Self::Complete(motion) | Self::AccessibleBoundary(motion) => Some(motion),
-            Self::NeedsMoreRows => None,
+            Self::NeedsMoreRows | Self::NeedsPoints => None,
         }
     }
 }
@@ -180,6 +184,12 @@ pub(crate) fn screen_line_height_at(
     }
 }
 
+enum StopAfterAnchor {
+    Found(usize, LispCharPos1),
+    NeedsMoreRows,
+    NeedsPoints,
+}
+
 /// Leave pushed replacement text without discarding the physical rows crossed.
 /// GNU's move_it_by_lines advances out of a replacing string before returning
 /// a buffer point. Its vpos still counts those rows.
@@ -188,26 +198,36 @@ fn stop_after_source_anchor(
     rows: &[&DisplayRowSnapshot],
     from: usize,
     anchor: LispCharPos1,
-) -> Option<(usize, LispCharPos1)> {
+) -> StopAfterAnchor {
     for (index, row) in rows.iter().enumerate().skip(from) {
-        let start = row.start_buffer_pos?;
-        let end = row.end_buffer_pos?;
+        let Some(start) = row.start_buffer_pos else {
+            return StopAfterAnchor::NeedsMoreRows;
+        };
+        let Some(end) = row.end_buffer_pos else {
+            return StopAfterAnchor::NeedsMoreRows;
+        };
         if start > anchor {
-            return Some((index, start));
+            return StopAfterAnchor::Found(index, start);
         }
         if end > anchor {
+            if !snapshot.content_kind.has_points() {
+                return StopAfterAnchor::NeedsPoints;
+            }
             // Only the final mixed row needs a glyph scan. String-only rows
             // are skipped in O(1), keeping the entire walk O(rows + points).
-            let target = snapshot
+            let Some(target) = snapshot
                 .iter_row_points(row.row)
                 .filter(|point| point.buffer_pos > anchor)
                 .map(|point| point.buffer_pos)
                 .chain(std::iter::once(end))
-                .min()?;
-            return Some((index, target));
+                .min()
+            else {
+                return StopAfterAnchor::NeedsMoreRows;
+            };
+            return StopAfterAnchor::Found(index, target);
         }
     }
-    None
+    StopAfterAnchor::NeedsMoreRows
 }
 
 /// One place on a screen row where GNU's goal-column walk can come to rest.
@@ -665,6 +685,10 @@ fn vertical_motion_on_rows(
 ) -> RowMotion {
     use crate::window::DisplayRowEndSource;
 
+    if request.goal_column.is_some() && !snapshot.content_kind.has_points() {
+        return RowMotion::NeedsPoints;
+    }
+
     let mut rows = snapshot_text_rows(snapshot);
     // Further EOB overlay rows carry the same anchor, so they are not distinct
     // source landings. Keep their physical distance in the producer's extent
@@ -756,11 +780,12 @@ fn vertical_motion_on_rows(
         && current.end_source.is_display_string()
         && current.end_buffer_pos == Some(request.origin)
     {
-        let Some((after_idx, after_pos)) =
-            stop_after_source_anchor(snapshot, &rows, current_idx + 1, request.origin)
-        else {
-            return RowMotion::NeedsMoreRows;
-        };
+        let (after_idx, after_pos) =
+            match stop_after_source_anchor(snapshot, &rows, current_idx + 1, request.origin) {
+                StopAfterAnchor::Found(idx, pos) => (idx, pos),
+                StopAfterAnchor::NeedsMoreRows => return RowMotion::NeedsMoreRows,
+                StopAfterAnchor::NeedsPoints => return RowMotion::NeedsPoints,
+            };
         let steps = if request.rows == 0 {
             // GNU move_it_vertically_backward(dy=0) probes until the source
             // cursor is valid, or until an explicit newline in a pushed
@@ -843,11 +868,12 @@ fn vertical_motion_on_rows(
             && previous.end_buffer_pos == rows[target_idx].start_buffer_pos
         {
             let anchor = previous.end_buffer_pos.expect("source row");
-            let Some((after_idx, after_pos)) =
-                stop_after_source_anchor(snapshot, &rows, target_idx, anchor)
-            else {
-                return RowMotion::NeedsMoreRows;
-            };
+            let (after_idx, after_pos) =
+                match stop_after_source_anchor(snapshot, &rows, target_idx, anchor) {
+                    StopAfterAnchor::Found(idx, pos) => (idx, pos),
+                    StopAfterAnchor::NeedsMoreRows => return RowMotion::NeedsMoreRows,
+                    StopAfterAnchor::NeedsPoints => return RowMotion::NeedsPoints,
+                };
             target_idx = after_idx;
             source_floor = Some((after_idx, after_pos));
         }

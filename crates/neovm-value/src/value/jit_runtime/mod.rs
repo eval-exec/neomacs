@@ -358,6 +358,15 @@ impl RuntimeState {
             .mark_ineligible_with_lock(&NMJIT_SLOT_PUBLISH_LOCK);
     }
 
+    /// Permanently mark a retired/chronically-deopting template ineligible (`R6`).
+    #[cfg(feature = "jit")]
+    #[inline]
+    #[doc(hidden)]
+    pub fn force_mark_nmjit_loop_ineligible(&self) {
+        self.nmjit_loop_slot
+            .force_mark_ineligible_with_lock(&NMJIT_SLOT_PUBLISH_LOCK);
+    }
+
     /// Clear a retired publication back to `Unclassified` when the slot still
     /// points at `expected_ptr` (e.g. on `fset`/`defalias` or LRU eviction).
     #[cfg(feature = "jit")]
@@ -366,6 +375,16 @@ impl RuntimeState {
     pub fn clear_nmjit_loop_slot_for_retire(&self, expected_ptr: u64) -> bool {
         self.nmjit_loop_slot
             .clear_for_retire_with_lock(&NMJIT_SLOT_PUBLISH_LOCK, expected_ptr)
+    }
+
+    /// Unconditionally invalidate any cached `nmjit` loop slot (e.g. when
+    /// `note_patched_prefix` widens the per-closure dynamic constant prefix).
+    #[cfg(feature = "jit")]
+    #[inline]
+    #[doc(hidden)]
+    pub fn invalidate_nmjit_loop_slot(&self) -> bool {
+        self.nmjit_loop_slot
+            .invalidate_any_with_lock(&NMJIT_SLOT_PUBLISH_LOCK)
     }
 }
 

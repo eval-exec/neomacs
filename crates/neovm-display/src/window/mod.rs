@@ -517,7 +517,7 @@ pub use neovm_eval::emacs_core::eval::data::window_state::{
     CompletedEobOverlayMotionExtent, DisplayPointSnapshot, DisplayRowEndSource, DisplayRowSnapshot,
     EobOverlayMotionCoverage, FringeBitmapIndex, PresentedBodyRowSnapshot,
     PresentedDisplayStringGlyph, PresentedWindowChromeString, PresentedWindowChromeStrings,
-    PresentedWindowDisplayStrings, RowFringeBitmaps, RowOverlayArrowBitmap,
+    PresentedWindowDisplayStrings, RowFringeBitmaps, RowOverlayArrowBitmap, SnapshotContentKind,
 };
 
 pub use neovm_eval::emacs_core::eval::data::window_state::WindowSnapshotRowAtY;
