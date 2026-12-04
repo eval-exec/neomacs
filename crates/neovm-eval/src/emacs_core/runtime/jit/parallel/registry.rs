@@ -18,7 +18,9 @@
 use super::loop_compiler::{
     CompiledLoopCode, NmjitLoopClassification, NmjitLoopEntry, NmjitLoopPlan, classify_nmjit_loop,
 };
-use super::runtime_v2::{DeoptDesc, NmjitLoopExit, NmjitRunOutcome, OwnerRuntimeV2};
+use super::runtime_v2::{
+    DeoptDesc, DirectCallSpec, NmjitLoopExit, NmjitRunOutcome, OwnerRuntimeV2,
+};
 #[cfg(feature = "jit")]
 use super::ssa_compiler::SsaBuildSnapshot;
 #[cfg(all(test, feature = "jit"))]
@@ -35,8 +37,98 @@ use neovm_value::value::Value;
 use neovm_value::value::jit_runtime::{NmjitLoopSlotProbe, set_nmjit_loop_slot_word};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroU64;
+#[cfg(feature = "jit")]
+use std::sync::atomic::AtomicBool;
+#[cfg(all(test, feature = "jit"))]
+use std::sync::atomic::AtomicU8;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+#[cfg(feature = "jit")]
+use std::sync::{Condvar, OnceLock};
+
+/// Bounded non-blocking capacity of the per-era `nmjit` background compile
+/// queue (`Slice 3.2c`).
+#[cfg(feature = "jit")]
+pub(crate) const NMJIT_BG_QUEUE_CAP: usize = 64;
+
+/// How hot `nmjit` compiles execute (`NEOVM_NMJIT_BG`, `Slice 3.2c`).
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NmjitBgMode {
+    /// Compile inline on the calling thread (outside `RunAccess` on parallel
+    /// owners). Default under `cfg(test)` so deterministic single-thread tests
+    /// do not race a worker thread.
+    Sync,
+    /// Snapshot under `RunAccess`, enqueue non-blocking to the era's background
+    /// compiler worker, and let the mutator continue interpreting until the
+    /// worker publishes the compiled leaf. Default in production builds.
+    Background,
+}
+
+#[cfg(feature = "jit")]
+pub(crate) fn nmjit_bg_mode() -> NmjitBgMode {
+    static MODE: OnceLock<NmjitBgMode> = OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("NEOVM_NMJIT_BG").ok().as_deref() {
+        Some("sync" | "0" | "off" | "false") => NmjitBgMode::Sync,
+        Some("on" | "1" | "bg" | "background" | "true") => NmjitBgMode::Background,
+        _ => {
+            #[cfg(test)]
+            {
+                NmjitBgMode::Sync
+            }
+            #[cfg(not(test))]
+            {
+                NmjitBgMode::Background
+            }
+        }
+    })
+}
+
+/// Snapshot of per-era `nmjit` background queue counters (`Slice 3.2c`).
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NmjitBgStats {
+    pub(crate) pending: usize,
+    pub(crate) completed: usize,
+    pub(crate) dropped: usize,
+}
+
+#[cfg(feature = "jit")]
+enum NmjitBgPayload {
+    LoopPlan {
+        plan: NmjitLoopPlan,
+        patched_prefix: usize,
+    },
+    Ssa(SsaBuildSnapshot),
+}
+
+#[cfg(feature = "jit")]
+struct NmjitBgJob {
+    source_id: u64,
+    rt_arc: Option<neovm_value::value::jit_runtime::Runtime>,
+    /// Optional `(function_epoch_word_ptr, enqueued_function_epoch)` snapshot
+    /// (`N1`): before installing a background-compiled leaf, the worker checks
+    /// that the era's `Obarray::function_epoch` has not advanced (e.g. due to
+    /// `fset` while the job was queued), avoiding wasting a `MAX_COMPILED_LOOPS`
+    /// slot on superseded bytecode.
+    enqueued_function_epoch: Option<(usize, u64)>,
+    payload: NmjitBgPayload,
+}
+
+// SAFETY: `NmjitBgPayload::Ssa` is 100% pointer-free (`ir::Func` holds only
+// `ValueBits(usize)` and integers, never dereferencing Lisp heap pointers).
+// `NmjitBgPayload::LoopPlan` is enqueued ONLY after verifying
+// `plan.collect_reloc_roots().is_empty()` (only `Slot`/`Fixnum`/immediate
+// `NIL`/`T`, zero GC heap pointers), and `Runtime` is `Arc<RuntimeState>`
+// (`Send + Sync`, non-GC).
+#[cfg(feature = "jit")]
+unsafe impl Send for NmjitBgJob {}
+
+#[cfg(feature = "jit")]
+struct NmjitBgWorker {
+    tx: Option<crossbeam_channel::Sender<NmjitBgJob>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
 
 /// Explicit per-era upper bound on active compiled looping `nmjit` kernels
 /// (`JIT-MODERN-r1` Item 3(c) memory-bound policy). When full, the oldest
@@ -77,11 +169,34 @@ pub(crate) struct NmjitLoopDispatch {
     is_cons_listlen: bool,
     supports_mid_body_deopt: bool,
     inlines_sqrt: bool,
+    is_direct_call_leaf: bool,
+    direct_call_specs_addr: usize,
+    direct_call_specs_len: usize,
     id: NmjitLeafId,
 }
 
 #[cfg(feature = "jit")]
 impl NmjitLoopDispatch {
+    #[inline(always)]
+    pub(crate) fn entry_addr(self) -> usize {
+        self.entry as usize
+    }
+
+    #[inline(always)]
+    pub(crate) fn nargs(self) -> usize {
+        self.nargs
+    }
+
+    #[inline(always)]
+    pub(crate) fn max_args(self) -> usize {
+        self.nargs.saturating_add(self.optional_nargs)
+    }
+
+    #[inline(always)]
+    pub(crate) fn min_constants_len(self) -> usize {
+        self.min_constants_len
+    }
+
     #[inline(always)]
     pub(crate) fn is_cons_listlen(self) -> bool {
         self.is_cons_listlen
@@ -95,6 +210,39 @@ impl NmjitLoopDispatch {
     #[inline(always)]
     pub(crate) fn inlines_sqrt(self) -> bool {
         self.inlines_sqrt
+    }
+
+    #[inline(always)]
+    pub(crate) fn is_direct_call_leaf(self) -> bool {
+        self.is_direct_call_leaf
+    }
+
+    #[inline(always)]
+    pub(crate) fn has_direct_calls(self) -> bool {
+        self.direct_call_specs_len > 0 && self.direct_call_specs_addr != 0
+    }
+
+    /// Borrow the pinned [`DirectCallSpec`] slice owned by this compiled code
+    /// object (`Slice 3.2c`).
+    ///
+    /// # Safety
+    /// Caller must hold a live execution authority keeping this `dispatch`'s
+    /// owning `NmjitCodeRegistry` alive (identical lifetime to `self.entry`).
+    #[inline(always)]
+    pub(crate) unsafe fn direct_call_specs<'a>(self) -> &'a [DirectCallSpec] {
+        if self.direct_call_specs_len == 0 || self.direct_call_specs_addr == 0 {
+            &[]
+        } else {
+            // SAFETY: `CompiledLoopCode::direct_call_specs` is a pinned boxed
+            // slice kept alive until stop-bound grace reclamation under
+            // `AllStopped`.
+            unsafe {
+                std::slice::from_raw_parts(
+                    self.direct_call_specs_addr as *const DirectCallSpec,
+                    self.direct_call_specs_len,
+                )
+            }
+        }
     }
 
     #[inline(always)]
@@ -129,6 +277,11 @@ pub(crate) enum NmjitBcallProbe {
 pub(crate) struct NmjitLeafId(NonZeroU64);
 
 impl NmjitLeafId {
+    #[inline]
+    pub(crate) const fn from_non_zero(id: NonZeroU64) -> Self {
+        Self(id)
+    }
+
     #[inline]
     pub(crate) const fn get(self) -> u64 {
         self.0.get()
@@ -218,17 +371,6 @@ struct RegistryState {
     /// current stop epoch (`D2` stop-time stack-scan liveness). Cleared after
     /// each `reclaim_with_grace` pass.
     live_on_stopped_stacks: HashSet<NmjitLeafId>,
-    /// Active native frame anchors pinned by mutators currently stopped or
-    /// running nested Lisp inside `on_poll` (e.g., Main during `green_yield` or
-    /// `maybe_quit_slow`). On EVERY `reclaim_with_grace(&mut EraGraceReceipt)`
-    /// (`AllStopped`), the keeper walks every pinned anchor chain through the
-    /// exact same `find_loop_by_pc` lookup used for parallel owners (`F1`).
-    ///
-    /// Stored as `(token, anchor_ptr_as_usize)` so `RegistryState` remains
-    /// `Send`; [`PinnedNativeAnchorGuard`] removes the token under `self.state`
-    /// before the mutator's stack frame holding `NativeFrameAnchor` unwinds.
-    pinned_anchors: Vec<(u64, usize)>,
-    next_anchor_token: u64,
     /// Test-only stack-liveness pin scope (proves retired entries live on a
     /// stopped stack defer reclamation cleanly without poisoning).
     #[cfg(test)]
@@ -297,16 +439,19 @@ impl RegistryState {
     }
 }
 
-/// Era-scoped owner of compiled `nmjit` code mappings.
+/// Shared interior owned via `Arc` by [`NmjitCodeRegistry`] and its optional
+/// background compiler worker thread (`Slice 3.2c`).
 ///
-/// Automatically `Send + Sync`: all `Send` executable owners reside inside
-/// `RwLock<RegistryState>`. Readers copy finalized immutable entry pointers
-/// under a shared read lock (zero shared atomic RMW `active_calls` counter);
-/// retired mappings stay alive until stop-bound [`EraGraceReceipt`] AND
-/// stop-time stack-scan liveness prove zero frames remain on any stopped stack.
-pub(crate) struct NmjitCodeRegistry {
-    heap: HeapIdentity,
+/// The background worker holds ONLY `Arc<NmjitRegistryCore>` (never
+/// `Arc<NmjitCodeRegistry>`), so dropping [`NmjitCodeRegistry`] always runs on
+/// the era teardown thread, sets `bg_closing`, closes the queue channel, and
+/// joins the worker without any `Arc` cycle or self-join risk.
+struct NmjitRegistryCore {
     state: Mutex<RegistryState>,
+    /// Dedicated lock for live pinned native anchors (`(next_token, entries)`)
+    /// so `CallGeneral` / `on_poll` transitions never contend with `state`
+    /// (`S4`). Walked at `AllStopped` by `reclaim_with_grace` (`F1`).
+    pinned_anchors: Mutex<(u64, Vec<(u64, usize)>)>,
     retired_count: AtomicUsize,
     /// Globally unique monotonic `u32` generation word gating lock-free
     /// per-function `RuntimeState::nmjit_loop_slot` dispatch (`S2` / `F3`).
@@ -314,18 +459,314 @@ pub(crate) struct NmjitCodeRegistry {
     /// per-function caches; `0` means exhausted (fail-closed, never matches).
     dispatch_epoch: AtomicU32,
     /// Deduplicates concurrent compiles of the same `source_id` across
-    /// parallel owners and Main (`R6` / `S1`): ONLY the winner compiles and
-    /// publishes; any concurrent caller seeing `source_id` already in flight
-    /// immediately returns `Ok(None)` and runs the bytecode VM for that call
-    /// (zero waiting, zero deadlock with Main/keeper stops).
+    /// parallel owners, Main, and the background compiler worker (`R6` / `S1` /
+    /// `Slice 3.2c`).
     #[cfg(feature = "jit")]
     compiling_sources: Mutex<HashSet<u64>>,
+    /// Set `true` during era teardown before joining the background worker.
+    #[cfg(feature = "jit")]
+    bg_closing: AtomicBool,
+    #[cfg(feature = "jit")]
+    bg_pending: AtomicUsize,
+    #[cfg(feature = "jit")]
+    bg_completed: AtomicUsize,
+    #[cfg(feature = "jit")]
+    bg_dropped: AtomicUsize,
+    #[cfg(feature = "jit")]
+    bg_idle_lock: Mutex<()>,
+    #[cfg(feature = "jit")]
+    bg_idle_cv: Condvar,
     /// Test-only hook invoked inside the compile closure (outside `RunAccess`
-    /// on parallel owners) to test deterministic races: prefix widening during
-    /// compile (`S3`), keeper stop during owner compile (`S1`), and
-    /// Main-as-loser non-blocking fallback (`S1`).
+    /// on parallel owners, or on the background worker thread) for deterministic
+    /// concurrency tests.
     #[cfg(all(test, feature = "jit"))]
     test_compile_hook: Mutex<Option<Box<dyn FnMut(u64) + Send>>>,
+}
+
+impl NmjitRegistryCore {
+    #[cfg(all(test, feature = "jit"))]
+    fn invoke_test_compile_hook(&self, source_id: u64) {
+        let hook = self
+            .test_compile_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(mut f) = hook {
+            f(source_id);
+        }
+    }
+
+    /// Install a compiled loop leaf under `self.state` lock, enforcing S2/S3/S4
+    /// ineligibility + prefix re-checks and bounded FIFO eviction. Shared
+    /// identically by inline sync compilation and the background worker.
+    #[cfg(feature = "jit")]
+    fn install_compiled_loop(
+        &self,
+        source_id: u64,
+        rt_arc: Option<&neovm_value::value::jit_runtime::RuntimeState>,
+        compiled: CompiledLoopCode,
+        compiled_prefix: usize,
+        from_bg_worker: bool,
+    ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| NmjitRegistryError::Poisoned)?;
+        if from_bg_worker && self.bg_closing.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let mut epoch = self.dispatch_epoch.load(Ordering::Acquire);
+        // Re-check permanent ineligibility and dynamic prefix width under the
+        // state lock (`S3`/`S4`): discard the compiled leaf if another thread
+        // force-marked this source ineligible OR widened `patched_prefix` while
+        // we were compiling outside `RunAccess`.
+        if let Some(rt) = rt_arc {
+            if matches!(
+                rt.probe_nmjit_loop_slot(epoch),
+                NmjitLoopSlotProbe::Ineligible
+            ) {
+                return Ok(None);
+            }
+            if rt.patched_prefix() > compiled_prefix {
+                return Ok(None);
+            }
+        }
+        if let Some(&(existing_id, handle_ptr, existing_prefix)) =
+            state.by_source_id.get(&source_id)
+            && state.active.contains_key(&existing_id)
+        {
+            if existing_prefix >= compiled_prefix {
+                if epoch != 0
+                    && let Some(rt) = rt_arc
+                {
+                    // SAFETY: pinned `Box<NmjitLoopDispatch>` owned by `self`.
+                    let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
+                }
+                // SAFETY: `self.state` write lock is held (`state`), preventing
+                // `reclaim_with_grace` from freeing any entry in
+                // `state.dispatch_handles`, so `handle_ptr` points to a live
+                // pinned `Box<NmjitLoopDispatch>`.
+                let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
+                return Ok(Some(dispatch));
+            }
+            // `note_patched_prefix` widened the dynamic constant prefix (`R7`):
+            // retire the stale leaf for stop-bound grace reclamation before
+            // installing the freshly compiled leaf.
+            state.by_source_id.remove(&source_id);
+            if let Some(old_leaf) = state.active.remove(&existing_id) {
+                state.loop_order.retain(|&(_, id)| id != existing_id);
+                let old_handle_idx = state.active_handle_idx.remove(&existing_id);
+                state.retired.push(RetiredEntry {
+                    id: existing_id,
+                    leaf: old_leaf,
+                    handle_idx: old_handle_idx,
+                });
+                let fresh_epoch = alloc_nmjit_dispatch_epoch();
+                self.dispatch_epoch.store(fresh_epoch, Ordering::Release);
+                epoch = fresh_epoch;
+                self.retired_count
+                    .store(state.retired.len(), Ordering::Release);
+            }
+        }
+        // Bounded-memory FIFO eviction (Item 3(c)): retire oldest compiled loop
+        // when at capacity so executable code memory stays bounded per era.
+        let mut evicted_any = false;
+        while state.loop_order.len() >= state.max_compiled_loops {
+            let Some((old_source_id, old_id)) = state.loop_order.pop_front() else {
+                break;
+            };
+            if let Some(old_leaf) = state.active.remove(&old_id) {
+                state.by_source_id.retain(|&sid, (existing_id, _, _)| {
+                    !(sid == old_source_id && *existing_id == old_id)
+                });
+                let old_handle_idx = state.active_handle_idx.remove(&old_id);
+                state.retired.push(RetiredEntry {
+                    id: old_id,
+                    leaf: old_leaf,
+                    handle_idx: old_handle_idx,
+                });
+                evicted_any = true;
+            }
+        }
+        if evicted_any {
+            let fresh_epoch = alloc_nmjit_dispatch_epoch();
+            self.dispatch_epoch.store(fresh_epoch, Ordering::Release);
+            epoch = fresh_epoch;
+            self.retired_count
+                .store(state.retired.len(), Ordering::Release);
+        }
+
+        let id = NonZeroU64::new(state.next_id).ok_or(NmjitRegistryError::Exhausted)?;
+        state.next_id = state
+            .next_id
+            .checked_add(1)
+            .ok_or(NmjitRegistryError::Exhausted)?;
+        let leaf_id = NmjitLeafId(id);
+        // SAFETY: `compiled` is being inserted into `state.active` below and
+        // stays alive until stop-bound grace reclamation proves zero live frames.
+        let (direct_call_specs_addr, direct_call_specs_len) = compiled.direct_call_specs_raw();
+        let dispatch = NmjitLoopDispatch {
+            entry: unsafe { compiled.raw_entry() },
+            nargs: compiled.nargs(),
+            optional_nargs: compiled.optional_nargs(),
+            min_constants_len: compiled.min_constants_len(),
+            is_cons_listlen: compiled.is_cons_listlen(),
+            supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
+            inlines_sqrt: compiled.inlines_sqrt(),
+            is_direct_call_leaf: compiled.is_direct_call_leaf(),
+            direct_call_specs_addr,
+            direct_call_specs_len,
+            id: leaf_id,
+        };
+        let boxed = Box::new(dispatch);
+        let handle_ptr = std::ptr::from_ref(boxed.as_ref()) as u64;
+        let handle_idx = if let Some(idx) = state.free_dispatch_handles.pop() {
+            state.dispatch_handles[idx] = Some(boxed);
+            idx
+        } else {
+            let idx = state.dispatch_handles.len();
+            state.dispatch_handles.push(Some(boxed));
+            idx
+        };
+        state.active_handle_idx.insert(leaf_id, handle_idx);
+        state.active.insert(leaf_id, RegisteredLeaf::Loop(compiled));
+        state
+            .by_source_id
+            .insert(source_id, (leaf_id, handle_ptr, compiled_prefix));
+        state.loop_order.push_back((source_id, leaf_id));
+        if epoch != 0
+            && let Some(rt) = rt_arc
+        {
+            // SAFETY: `handle_ptr >= 2` points to `boxed` owned by `state.dispatch_handles`
+            // for the lifetime of `self`; `set_nmjit_loop_slot_word` serializes
+            // cross-registry publications internally.
+            let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
+        }
+        Ok(Some(dispatch))
+    }
+
+    #[cfg(feature = "jit")]
+    fn run_bg_worker_loop(
+        core: Arc<NmjitRegistryCore>,
+        rx: crossbeam_channel::Receiver<NmjitBgJob>,
+    ) {
+        struct BgJobFinishGuard<'a> {
+            core: &'a NmjitRegistryCore,
+            source_id: u64,
+        }
+        impl Drop for BgJobFinishGuard<'_> {
+            fn drop(&mut self) {
+                self.core
+                    .compiling_sources
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&self.source_id);
+                let prev = self.core.bg_pending.fetch_sub(1, Ordering::AcqRel);
+                if prev <= 1 {
+                    let _lock = self
+                        .core
+                        .bg_idle_lock
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    self.core.bg_idle_cv.notify_all();
+                }
+            }
+        }
+
+        while let Ok(job) = rx.recv() {
+            let _guard = BgJobFinishGuard {
+                core: &core,
+                source_id: job.source_id,
+            };
+            if core.bg_closing.load(Ordering::Acquire) {
+                continue;
+            }
+            #[cfg(test)]
+            core.invoke_test_compile_hook(job.source_id);
+            if core.bg_closing.load(Ordering::Acquire) {
+                continue;
+            }
+            let result = match job.payload {
+                NmjitBgPayload::LoopPlan {
+                    plan,
+                    patched_prefix,
+                } => CompiledLoopCode::compile(&plan).map(|code| (code, patched_prefix, false)),
+                NmjitBgPayload::Ssa(snap) => {
+                    let prefix = snap.dynamic_prefix;
+                    snap.compile().map(|code| (code, prefix, true))
+                }
+            };
+            match result {
+                Ok((code, prefix, mark_feedback_consumed)) => {
+                    if core.bg_closing.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    // `N1`: if `fset` / `defalias` bumped `Obarray::function_epoch`
+                    // while this compile was queued, discard the stale leaf
+                    // without installing it into a `MAX_COMPILED_LOOPS` slot.
+                    if let Some((epoch_ptr, enqueued_epoch)) = job.enqueued_function_epoch {
+                        // SAFETY: `epoch_ptr` points to `World`'s pinned
+                        // `CanonicalDispatchCells::function_epoch` (`AtomicU64`),
+                        // which stays alive until `shutdown_bg_worker()` joins
+                        // this thread before `Context`/`Obarray` drops.
+                        let current_epoch = unsafe {
+                            std::sync::atomic::AtomicU64::from_ptr(epoch_ptr as *mut u64)
+                        }
+                        .load(Ordering::Acquire);
+                        if current_epoch != enqueued_epoch {
+                            continue;
+                        }
+                    }
+                    if mark_feedback_consumed && let Some(rt) = job.rt_arc.as_deref() {
+                        rt.note_numeric_feedback_consumed();
+                    }
+                    if core
+                        .install_compiled_loop(
+                            job.source_id,
+                            job.rt_arc.as_deref(),
+                            code,
+                            prefix,
+                            true,
+                        )
+                        .is_ok_and(|opt| opt.is_some())
+                    {
+                        core.bg_completed.fetch_add(1, Ordering::Release);
+                    }
+                }
+                Err(_) => {
+                    if let Some(rt) = job.rt_arc.as_deref() {
+                        rt.mark_nmjit_loop_ineligible();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Era-scoped owner of compiled `nmjit` code mappings.
+///
+/// Automatically `Send + Sync`: all `Send` executable owners reside inside
+/// `Mutex<RegistryState>`. Readers copy finalized immutable entry pointers
+/// under a lock-free seqlock (zero shared atomic RMW `active_calls` counter);
+/// retired mappings stay alive until stop-bound [`EraGraceReceipt`] AND
+/// stop-time stack-scan liveness prove zero frames remain on any stopped stack.
+pub(crate) struct NmjitCodeRegistry {
+    heap: HeapIdentity,
+    core: Arc<NmjitRegistryCore>,
+    /// Lazily spawned per-era background compiler worker (`Slice 3.2c`).
+    #[cfg(feature = "jit")]
+    bg_worker: Mutex<Option<NmjitBgWorker>>,
+    /// Test-only per-registry background mode override (`0 = default`, `1 = Sync`,
+    /// `2 = Background`) so parallel unit tests never race a process-global knob.
+    #[cfg(all(test, feature = "jit"))]
+    bg_mode_override: AtomicU8,
+}
+
+impl Drop for NmjitCodeRegistry {
+    fn drop(&mut self) {
+        #[cfg(feature = "jit")]
+        self.shutdown_bg_worker();
+    }
 }
 
 static_assertions::assert_impl_all!(NmjitCodeRegistry: Send, Sync);
@@ -343,31 +784,169 @@ impl NmjitCodeRegistry {
         let initial_epoch = alloc_nmjit_dispatch_epoch();
         Self {
             heap,
-            state: Mutex::new(RegistryState {
-                next_id: 1,
-                active: HashMap::new(),
-                retired: Vec::new(),
-                by_source_id: HashMap::new(),
-                loop_order: VecDeque::new(),
-                max_compiled_loops: MAX_COMPILED_LOOPS,
+            core: Arc::new(NmjitRegistryCore {
+                state: Mutex::new(RegistryState {
+                    next_id: 1,
+                    active: HashMap::new(),
+                    retired: Vec::new(),
+                    by_source_id: HashMap::new(),
+                    loop_order: VecDeque::new(),
+                    max_compiled_loops: MAX_COMPILED_LOOPS,
+                    #[cfg(feature = "jit")]
+                    dispatch_handles: Vec::new(),
+                    #[cfg(feature = "jit")]
+                    free_dispatch_handles: Vec::new(),
+                    #[cfg(feature = "jit")]
+                    active_handle_idx: HashMap::new(),
+                    live_on_stopped_stacks: HashSet::new(),
+                    #[cfg(test)]
+                    test_stack_pins: HashMap::new(),
+                }),
+                pinned_anchors: Mutex::new((1, Vec::new())),
+                retired_count: AtomicUsize::new(0),
+                dispatch_epoch: AtomicU32::new(initial_epoch),
                 #[cfg(feature = "jit")]
-                dispatch_handles: Vec::new(),
+                compiling_sources: Mutex::new(HashSet::new()),
                 #[cfg(feature = "jit")]
-                free_dispatch_handles: Vec::new(),
+                bg_closing: AtomicBool::new(false),
                 #[cfg(feature = "jit")]
-                active_handle_idx: HashMap::new(),
-                live_on_stopped_stacks: HashSet::new(),
-                pinned_anchors: Vec::new(),
-                next_anchor_token: 1,
-                #[cfg(test)]
-                test_stack_pins: HashMap::new(),
+                bg_pending: AtomicUsize::new(0),
+                #[cfg(feature = "jit")]
+                bg_completed: AtomicUsize::new(0),
+                #[cfg(feature = "jit")]
+                bg_dropped: AtomicUsize::new(0),
+                #[cfg(feature = "jit")]
+                bg_idle_lock: Mutex::new(()),
+                #[cfg(feature = "jit")]
+                bg_idle_cv: Condvar::new(),
+                #[cfg(all(test, feature = "jit"))]
+                test_compile_hook: Mutex::new(None),
             }),
-            retired_count: AtomicUsize::new(0),
-            dispatch_epoch: AtomicU32::new(initial_epoch),
             #[cfg(feature = "jit")]
-            compiling_sources: Mutex::new(HashSet::new()),
+            bg_worker: Mutex::new(None),
             #[cfg(all(test, feature = "jit"))]
-            test_compile_hook: Mutex::new(None),
+            bg_mode_override: AtomicU8::new(0),
+        }
+    }
+
+    #[cfg(feature = "jit")]
+    #[inline]
+    pub(crate) fn effective_bg_mode(&self) -> NmjitBgMode {
+        #[cfg(test)]
+        match self.bg_mode_override.load(Ordering::Acquire) {
+            1 => return NmjitBgMode::Sync,
+            2 => return NmjitBgMode::Background,
+            _ => {}
+        }
+        nmjit_bg_mode()
+    }
+
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn set_bg_mode_for_test(&self, mode: NmjitBgMode) {
+        let code = match mode {
+            NmjitBgMode::Sync => 1,
+            NmjitBgMode::Background => 2,
+        };
+        self.bg_mode_override.store(code, Ordering::Release);
+    }
+
+    #[cfg(feature = "jit")]
+    pub(crate) fn bg_stats(&self) -> NmjitBgStats {
+        NmjitBgStats {
+            pending: self.core.bg_pending.load(Ordering::Acquire),
+            completed: self.core.bg_completed.load(Ordering::Acquire),
+            dropped: self.core.bg_dropped.load(Ordering::Acquire),
+        }
+    }
+
+    /// Wait until all currently queued background compile jobs finish (used by
+    /// tests and diagnostics; never called on hot mutator paths).
+    #[cfg(feature = "jit")]
+    pub(crate) fn drain_bg_queue(&self) {
+        let mut guard = self
+            .core
+            .bg_idle_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        while self.core.bg_pending.load(Ordering::Acquire) > 0 {
+            guard = self
+                .core
+                .bg_idle_cv
+                .wait(guard)
+                .unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// Shut down and join the era's background compiler worker thread (called
+    /// automatically on [`Drop`] and safe to invoke idempotently on era close).
+    #[cfg(feature = "jit")]
+    pub(crate) fn shutdown_bg_worker(&self) {
+        self.core.bg_closing.store(true, Ordering::Release);
+        let worker = self
+            .bg_worker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(mut worker) = worker {
+            drop(worker.tx.take());
+            if let Some(handle) = worker.handle.take()
+                && handle.thread().id() != std::thread::current().id()
+            {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    #[cfg(feature = "jit")]
+    fn submit_bg_job(&self, job: NmjitBgJob) -> bool {
+        if self.core.bg_closing.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut slot = self.bg_worker.lock().unwrap_or_else(|e| e.into_inner());
+        if self.core.bg_closing.load(Ordering::Acquire) {
+            return false;
+        }
+        if slot.is_none() {
+            let (tx, rx) = crossbeam_channel::bounded::<NmjitBgJob>(NMJIT_BG_QUEUE_CAP);
+            let core = Arc::clone(&self.core);
+            match std::thread::Builder::new()
+                .name("neomacs-nmjit-bg".into())
+                .spawn(move || NmjitRegistryCore::run_bg_worker_loop(core, rx))
+            {
+                Ok(handle) => {
+                    *slot = Some(NmjitBgWorker {
+                        tx: Some(tx),
+                        handle: Some(handle),
+                    });
+                }
+                Err(_) => {
+                    self.core.bg_dropped.fetch_add(1, Ordering::Relaxed);
+                    return false;
+                }
+            }
+        }
+        let Some(tx) = slot.as_ref().and_then(|w| w.tx.as_ref()) else {
+            self.core.bg_dropped.fetch_add(1, Ordering::Relaxed);
+            return false;
+        };
+        // Increment `bg_pending` BEFORE `try_send` so `drain_bg_queue` never
+        // observes `0` while a submitted job is still queued or running.
+        self.core.bg_pending.fetch_add(1, Ordering::AcqRel);
+        match tx.try_send(job) {
+            Ok(()) => true,
+            Err(_) => {
+                let prev = self.core.bg_pending.fetch_sub(1, Ordering::AcqRel);
+                if prev <= 1 {
+                    let _lock = self
+                        .core
+                        .bg_idle_lock
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    self.core.bg_idle_cv.notify_all();
+                }
+                self.core.bg_dropped.fetch_add(1, Ordering::Relaxed);
+                false
+            }
         }
     }
 
@@ -375,14 +954,14 @@ impl NmjitCodeRegistry {
     /// lookups (`S2`).
     #[inline(always)]
     pub(crate) fn dispatch_epoch(&self) -> u32 {
-        self.dispatch_epoch.load(Ordering::Acquire)
+        self.core.dispatch_epoch.load(Ordering::Acquire)
     }
 
     /// Lock-free check for whether any retired `nmjit` code awaits stop-bound
     /// grace reclamation (`B18`).
     #[inline]
     pub(crate) fn has_retired(&self) -> bool {
-        self.retired_count.load(Ordering::Acquire) > 0
+        self.core.retired_count.load(Ordering::Acquire) > 0
     }
 
     #[inline]
@@ -391,7 +970,7 @@ impl NmjitCodeRegistry {
     }
 
     fn try_read_state(&self) -> Result<MutexGuard<'_, RegistryState>, NmjitRegistryError> {
-        match self.state.try_lock() {
+        match self.core.state.try_lock() {
             Ok(guard) => Ok(guard),
             Err(TryLockError::WouldBlock) => Err(NmjitRegistryError::Busy),
             Err(TryLockError::Poisoned(_)) => Err(NmjitRegistryError::Poisoned),
@@ -403,11 +982,17 @@ impl NmjitCodeRegistry {
     }
 
     fn read_state_blocking(&self) -> Result<MutexGuard<'_, RegistryState>, NmjitRegistryError> {
-        self.state.lock().map_err(|_| NmjitRegistryError::Poisoned)
+        self.core
+            .state
+            .lock()
+            .map_err(|_| NmjitRegistryError::Poisoned)
     }
 
     fn write_state_blocking(&self) -> Result<MutexGuard<'_, RegistryState>, NmjitRegistryError> {
-        self.state.lock().map_err(|_| NmjitRegistryError::Poisoned)
+        self.core
+            .state
+            .lock()
+            .map_err(|_| NmjitRegistryError::Poisoned)
     }
 
     fn insert_leaf(&self, leaf: RegisteredLeaf) -> Result<NmjitLeafId, NmjitRegistryError> {
@@ -499,7 +1084,7 @@ impl NmjitCodeRegistry {
         &self,
         bc: &ByteCodeFunction,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
-        self.lookup_or_compile_loop_fast_with_decode(bc, false, |f| Ok(f()))
+        self.lookup_or_compile_loop_fast_with_decode(bc, false, None, |f| Ok(f()))
     }
 
     /// Parallel-owner variant of [`Self::lookup_or_compile_loop_fast`]: on the
@@ -520,23 +1105,25 @@ impl NmjitCodeRegistry {
         )
             -> Result<Result<CompiledLoopCode, ParallelCompileError>, RendezvousError>,
     {
-        self.lookup_or_compile_loop_fast_with_decode(bc, false, run_compile)
+        self.lookup_or_compile_loop_fast_with_decode(bc, false, None, run_compile)
     }
 
     /// Main-thread entry point allowing lazy `.elc` opcode decoding on the cold
-    /// compile slow path.
+    /// compile slow path, plus an optional `(function_epoch_word_ptr, epoch)`
+    /// guard (`N1`) for background publication.
     #[cfg(feature = "jit")]
     #[inline(always)]
     pub(crate) fn lookup_or_compile_loop_fast_on_main(
         &self,
         bc: &ByteCodeFunction,
+        enqueued_function_epoch: Option<(usize, u64)>,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
-        self.lookup_or_compile_loop_fast_with_decode(bc, true, |f| Ok(f()))
+        self.lookup_or_compile_loop_fast_with_decode(bc, true, enqueued_function_epoch, |f| Ok(f()))
     }
 
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn swap_dispatch_epoch_for_test(&self, new_epoch: u32) -> u32 {
-        self.dispatch_epoch.swap(new_epoch, Ordering::AcqRel)
+        self.core.dispatch_epoch.swap(new_epoch, Ordering::AcqRel)
     }
 
     /// Cold open-era Bcall probe (`S4`): classifies non-candidates as
@@ -556,7 +1143,7 @@ impl NmjitCodeRegistry {
             bc.mark_nmjit_ssa_ineligible_memo();
             return NmjitBcallProbe::Ineligible;
         }
-        let epoch = self.dispatch_epoch.load(Ordering::Acquire);
+        let epoch = self.core.dispatch_epoch.load(Ordering::Acquire);
         if epoch != 0 {
             match rt.probe_nmjit_loop_slot(epoch) {
                 NmjitLoopSlotProbe::Ineligible => {
@@ -612,6 +1199,7 @@ impl NmjitCodeRegistry {
         &self,
         bc: &ByteCodeFunction,
         allow_decode: bool,
+        enqueued_function_epoch: Option<(usize, u64)>,
         run_compile: F,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError>
     where
@@ -626,7 +1214,7 @@ impl NmjitCodeRegistry {
             bc.mark_nmjit_ssa_ineligible_memo();
             return Ok(None);
         }
-        let epoch = self.dispatch_epoch.load(Ordering::Acquire);
+        let epoch = self.core.dispatch_epoch.load(Ordering::Acquire);
         if epoch != 0
             && let Some(rt) = bc.runtime().as_deref()
         {
@@ -675,7 +1263,7 @@ impl NmjitCodeRegistry {
                 NmjitLoopSlotProbe::Stale => {}
             }
         }
-        self.compile_or_publish_loop_slow(bc, allow_decode, run_compile)
+        self.compile_or_publish_loop_slow(bc, allow_decode, enqueued_function_epoch, run_compile)
     }
 
     #[cfg(feature = "jit")]
@@ -685,6 +1273,7 @@ impl NmjitCodeRegistry {
         &self,
         bc: &ByteCodeFunction,
         allow_decode: bool,
+        enqueued_function_epoch: Option<(usize, u64)>,
         run_compile: F,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError>
     where
@@ -714,6 +1303,22 @@ impl NmjitCodeRegistry {
             if cur_heat < crate::emacs_core::jit::hot_threshold() {
                 return Ok(None);
             }
+            // `S4`: If a background compile is already in flight for this
+            // template, bail out BEFORE re-running `classify_nmjit_loop`,
+            // `bytecode_ssa_candidate_quick`, or locking `state`.
+            if self.core.bg_pending.load(Ordering::Relaxed) > 0 {
+                let sid = rt.compiled_id_word();
+                if sid != 0
+                    && self
+                        .core
+                        .compiling_sources
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .contains(&sid)
+                {
+                    return Ok(None);
+                }
+            }
         }
         let (plan_opt, try_ssa) = match classify_nmjit_loop(bc) {
             NmjitLoopClassification::Eligible(plan) => (Some(plan), false),
@@ -725,10 +1330,10 @@ impl NmjitCodeRegistry {
                 match classify_nmjit_loop(bc) {
                     NmjitLoopClassification::Eligible(plan) => (Some(plan), false),
                     NmjitLoopClassification::NotYetDecoded => return Ok(None),
-                    NmjitLoopClassification::Ineligible => (None, bytecode_ssa_eligible(bc)),
+                    NmjitLoopClassification::Ineligible => (None, bytecode_ssa_candidate_quick(bc)),
                 }
             }
-            NmjitLoopClassification::Ineligible => (None, bytecode_ssa_eligible(bc)),
+            NmjitLoopClassification::Ineligible => (None, bytecode_ssa_candidate_quick(bc)),
         };
         if plan_opt.is_none() && !try_ssa {
             bc.mark_nmjit_ssa_ineligible_memo();
@@ -756,7 +1361,7 @@ impl NmjitCodeRegistry {
                 && state.active.contains_key(&existing_id)
                 && compiled_prefix >= cur_patched_prefix
             {
-                let epoch = self.dispatch_epoch.load(Ordering::Acquire);
+                let epoch = self.core.dispatch_epoch.load(Ordering::Acquire);
                 if epoch != 0
                     && let Some(rt) = rt_arc.as_deref()
                 {
@@ -765,7 +1370,7 @@ impl NmjitCodeRegistry {
                     // cross-registry publications internally.
                     let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
                 }
-                // SAFETY: `self.state` lock is held (`state`), preventing
+                // SAFETY: `self.core.state` lock is held (`state`), preventing
                 // `reclaim_with_grace` from freeing any entry in
                 // `state.dispatch_handles`, so `handle_ptr` points to a live
                 // pinned `Box<NmjitLoopDispatch>`.
@@ -779,6 +1384,7 @@ impl NmjitCodeRegistry {
         // while the single winner compiles and publishes.
         {
             let mut in_flight = self
+                .core
                 .compiling_sources
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
@@ -786,16 +1392,67 @@ impl NmjitCodeRegistry {
                 return Ok(None);
             }
         }
-        let _in_flight_guard = InFlightGuard {
-            set: &self.compiling_sources,
+        let in_flight_guard = InFlightGuard {
+            set: &self.core.compiling_sources,
             source_id,
         };
+
+        // Heat-gated non-blocking background compile queue (`Slice 3.2c`):
+        // capture the GC-independent payload synchronously under `RunAccess`
+        // (zero Cranelift work on the mutator), submit non-blocking to the
+        // era's background compiler worker, and immediately return `Ok(None)`
+        // so the mutator interprets with zero compile pause until published.
+        if self.effective_bg_mode() == NmjitBgMode::Background
+            && !self.core.bg_closing.load(Ordering::Acquire)
+            && plan_opt
+                .as_ref()
+                .is_none_or(|p| p.collect_reloc_roots().is_empty())
+        {
+            let payload = if let Some(plan) = plan_opt {
+                NmjitBgPayload::LoopPlan {
+                    plan,
+                    patched_prefix: cur_patched_prefix,
+                }
+            } else {
+                let ops_len = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+                    .map_or(0, |ops| ops.len());
+                let feedback: Vec<crate::emacs_core::jit::NumericFeedback> = (0..ops_len)
+                    .map(|pc| bc.jit_runtime().numeric_feedback(pc))
+                    .collect();
+                match SsaBuildSnapshot::capture(bc, &feedback) {
+                    Ok(snap) => NmjitBgPayload::Ssa(snap),
+                    Err(_) => {
+                        if let Some(rt) = rt_arc.as_deref() {
+                            rt.mark_nmjit_loop_ineligible();
+                        }
+                        return Ok(None);
+                    }
+                }
+            };
+            let job = NmjitBgJob {
+                source_id,
+                rt_arc: rt_arc.clone(),
+                enqueued_function_epoch,
+                payload,
+            };
+            if self.submit_bg_job(job) {
+                // Ownership of the `compiling_sources` slot transfers to
+                // `BgJobFinishGuard` on the background worker.
+                std::mem::forget(in_flight_guard);
+            } else if let Some(rt) = rt_arc.as_deref() {
+                // `S4` queue-full backoff: reset heat to 0 so Main does not
+                // re-capture `SsaBuildSnapshot` on every subsequent call while
+                // the 64-slot background queue drains.
+                rt.heat_ref().store(0, Ordering::Relaxed);
+            }
+            return Ok(None);
+        }
 
         let (compiled, compiled_prefix) = if let Some(plan) = plan_opt {
             let mut plan_cell = Some(plan);
             let mut work = || {
                 #[cfg(test)]
-                self.invoke_test_compile_hook(source_id);
+                self.core.invoke_test_compile_hook(source_id);
                 let p = plan_cell.take().expect("compile work invoked once");
                 CompiledLoopCode::compile(&p)
             };
@@ -836,7 +1493,7 @@ impl NmjitCodeRegistry {
             let mut snap_cell = Some(snapshot);
             let mut work = || {
                 #[cfg(test)]
-                self.invoke_test_compile_hook(source_id);
+                self.core.invoke_test_compile_hook(source_id);
                 let snap = snap_cell.take().expect("ssa compile work invoked once");
                 snap.compile()
             };
@@ -864,131 +1521,14 @@ impl NmjitCodeRegistry {
             };
             (code, snap_prefix)
         };
-        let mut state = self.write_state_blocking()?;
-        let mut epoch = self.dispatch_epoch.load(Ordering::Acquire);
-        // Re-check permanent ineligibility and dynamic prefix width under the
-        // state lock (`S3`/`S4`): discard the compiled leaf if another thread
-        // force-marked this source ineligible OR widened `patched_prefix` while
-        // we were compiling outside `RunAccess`.
-        if let Some(rt) = rt_arc.as_deref() {
-            if matches!(
-                rt.probe_nmjit_loop_slot(epoch),
-                NmjitLoopSlotProbe::Ineligible
-            ) {
-                return Ok(None);
-            }
-            if rt.patched_prefix() > compiled_prefix {
-                return Ok(None);
-            }
-        }
-        if let Some(&(existing_id, handle_ptr, existing_prefix)) =
-            state.by_source_id.get(&source_id)
-            && state.active.contains_key(&existing_id)
-        {
-            if existing_prefix >= compiled_prefix {
-                if epoch != 0
-                    && let Some(rt) = rt_arc.as_deref()
-                {
-                    // SAFETY: pinned `Box<NmjitLoopDispatch>` owned by `self`.
-                    let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
-                }
-                // SAFETY: `self.state` write lock is held (`state`), preventing
-                // `reclaim_with_grace` from freeing any entry in
-                // `state.dispatch_handles`, so `handle_ptr` points to a live
-                // pinned `Box<NmjitLoopDispatch>`.
-                let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
-                return Ok(Some(dispatch));
-            }
-            // `note_patched_prefix` widened the dynamic constant prefix (`R7`):
-            // retire the stale leaf for stop-bound grace reclamation before
-            // installing the freshly compiled leaf.
-            state.by_source_id.remove(&source_id);
-            if let Some(old_leaf) = state.active.remove(&existing_id) {
-                state.loop_order.retain(|&(_, id)| id != existing_id);
-                let old_handle_idx = state.active_handle_idx.remove(&existing_id);
-                state.retired.push(RetiredEntry {
-                    id: existing_id,
-                    leaf: old_leaf,
-                    handle_idx: old_handle_idx,
-                });
-                let fresh_epoch = alloc_nmjit_dispatch_epoch();
-                self.dispatch_epoch.store(fresh_epoch, Ordering::Release);
-                epoch = fresh_epoch;
-                self.retired_count
-                    .store(state.retired.len(), Ordering::Release);
-            }
-        }
-        // Bounded-memory FIFO eviction (Item 3(c)): retire oldest compiled loop
-        // when at capacity so executable code memory stays bounded per era.
-        let mut evicted_any = false;
-        while state.loop_order.len() >= state.max_compiled_loops {
-            let Some((old_source_id, old_id)) = state.loop_order.pop_front() else {
-                break;
-            };
-            if let Some(old_leaf) = state.active.remove(&old_id) {
-                state.by_source_id.retain(|&sid, (existing_id, _, _)| {
-                    !(sid == old_source_id && *existing_id == old_id)
-                });
-                let old_handle_idx = state.active_handle_idx.remove(&old_id);
-                state.retired.push(RetiredEntry {
-                    id: old_id,
-                    leaf: old_leaf,
-                    handle_idx: old_handle_idx,
-                });
-                evicted_any = true;
-            }
-        }
-        if evicted_any {
-            let fresh_epoch = alloc_nmjit_dispatch_epoch();
-            self.dispatch_epoch.store(fresh_epoch, Ordering::Release);
-            epoch = fresh_epoch;
-            self.retired_count
-                .store(state.retired.len(), Ordering::Release);
-        }
-
-        let id = NonZeroU64::new(state.next_id).ok_or(NmjitRegistryError::Exhausted)?;
-        state.next_id = state
-            .next_id
-            .checked_add(1)
-            .ok_or(NmjitRegistryError::Exhausted)?;
-        let leaf_id = NmjitLeafId(id);
-        // SAFETY: `compiled` is being inserted into `state.active` below and
-        // stays alive until stop-bound grace reclamation proves zero live frames.
-        let dispatch = NmjitLoopDispatch {
-            entry: unsafe { compiled.raw_entry() },
-            nargs: compiled.nargs(),
-            optional_nargs: compiled.optional_nargs(),
-            min_constants_len: compiled.min_constants_len(),
-            is_cons_listlen: compiled.is_cons_listlen(),
-            supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
-            inlines_sqrt: compiled.inlines_sqrt(),
-            id: leaf_id,
-        };
-        let boxed = Box::new(dispatch);
-        let handle_ptr = std::ptr::from_ref(boxed.as_ref()) as u64;
-        let handle_idx = if let Some(idx) = state.free_dispatch_handles.pop() {
-            state.dispatch_handles[idx] = Some(boxed);
-            idx
-        } else {
-            let idx = state.dispatch_handles.len();
-            state.dispatch_handles.push(Some(boxed));
-            idx
-        };
-        state.active_handle_idx.insert(leaf_id, handle_idx);
-        state.active.insert(leaf_id, RegisteredLeaf::Loop(compiled));
-        state
-            .by_source_id
-            .insert(source_id, (leaf_id, handle_ptr, compiled_prefix));
-        state.loop_order.push_back((source_id, leaf_id));
-        if epoch != 0
-            && let Some(rt) = rt_arc.as_deref()
-        {
-            // SAFETY: `handle_ptr >= 2` points to `boxed` owned by `state.dispatch_handles`
-            // for the lifetime of `self`; `set_nmjit_loop_slot_word` serializes
-            // cross-registry publications internally.
-            let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
-        }
-        Ok(Some(dispatch))
+        let _keep_in_flight = in_flight_guard;
+        self.core.install_compiled_loop(
+            source_id,
+            rt_arc.as_deref(),
+            compiled,
+            compiled_prefix,
+            false,
+        )
     }
 
     /// Retire any compiled `nmjit` loop entry associated with `bc` (called on
@@ -1014,7 +1554,8 @@ impl NmjitCodeRegistry {
         if let Some(rt) = bc.runtime().as_deref() {
             rt.clear_nmjit_loop_slot_for_retire(handle_ptr);
         }
-        self.dispatch_epoch
+        self.core
+            .dispatch_epoch
             .store(alloc_nmjit_dispatch_epoch(), Ordering::Release);
         let handle_idx = state.active_handle_idx.remove(&leaf_id);
         state.retired.push(RetiredEntry {
@@ -1022,7 +1563,8 @@ impl NmjitCodeRegistry {
             leaf,
             handle_idx,
         });
-        self.retired_count
+        self.core
+            .retired_count
             .store(state.retired.len(), Ordering::Release);
         true
     }
@@ -1079,7 +1621,8 @@ impl NmjitCodeRegistry {
                 leaf,
                 handle_idx,
             });
-            self.retired_count
+            self.core
+                .retired_count
                 .store(state.retired.len(), Ordering::Release);
             return true;
         }
@@ -1091,28 +1634,18 @@ impl NmjitCodeRegistry {
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn set_test_compile_hook(&self, hook: Option<Box<dyn FnMut(u64) + Send>>) {
         *self
+            .core
             .test_compile_hook
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = hook;
-    }
-
-    #[cfg(all(test, feature = "jit"))]
-    fn invoke_test_compile_hook(&self, source_id: u64) {
-        let hook = self
-            .test_compile_hook
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(mut f) = hook {
-            f(source_id);
-        }
     }
 
     /// Test-only: hold `source_id` in `compiling_sources` to simulate another
     /// thread mid-compile for non-blocking loser tests (`S1`).
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn insert_in_flight_for_test(&self, source_id: u64) {
-        self.compiling_sources
+        self.core
+            .compiling_sources
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(source_id);
@@ -1121,7 +1654,8 @@ impl NmjitCodeRegistry {
     /// Test-only: release `source_id` from `compiling_sources`.
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn remove_in_flight_for_test(&self, source_id: u64) {
-        self.compiling_sources
+        self.core
+            .compiling_sources
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&source_id);
@@ -1223,6 +1757,30 @@ impl NmjitCodeRegistry {
     ///   (when non-null) `poll_ctx`.
     /// - `func_value`, `constants`, and `args` must remain live and rooted for
     ///   the duration of the native call.
+    /// Lock-free probe of `bc`'s per-template dispatch slot without triggering
+    /// heat bumps or compilation (used to populate `DirectCall` entries on
+    /// `run_nmjit_dispatch_on_main` entry, `Slice 3.2c`).
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    pub(crate) fn probe_compiled_dispatch_lockfree(
+        &self,
+        bc: &ByteCodeFunction,
+    ) -> Option<NmjitLoopDispatch> {
+        let epoch = self.core.dispatch_epoch.load(Ordering::Acquire);
+        if epoch == 0 {
+            return None;
+        }
+        let rt = bc.runtime().as_deref()?;
+        match rt.probe_nmjit_loop_slot(epoch) {
+            NmjitLoopSlotProbe::Compiled(ptr) => {
+                // SAFETY: seqlock verified `epoch` before & after reading `ptr`;
+                // caller holds a live execution authority blocking `AllStopped`.
+                Some(unsafe { *(ptr as *const NmjitLoopDispatch) })
+            }
+            _ => None,
+        }
+    }
+
     #[cfg(feature = "jit")]
     #[inline]
     pub(crate) unsafe fn run_loop_dispatch_outcome(
@@ -1265,6 +1823,7 @@ impl NmjitCodeRegistry {
             }
             NmjitLoopExit::Deopt => NmjitRunOutcome::Deopt,
             NmjitLoopExit::Error => NmjitRunOutcome::Error,
+            NmjitLoopExit::Signal => NmjitRunOutcome::Signal,
         })
     }
 
@@ -1284,20 +1843,27 @@ impl NmjitCodeRegistry {
         let dispatch = {
             let state = self.read_state_blocking()?;
             match state.active.get(&id) {
-                Some(RegisteredLeaf::Loop(code)) => NmjitLoopDispatch {
-                    // SAFETY: `self` never frees a mapping on `retire`:
-                    // reclamation requires `&mut EraGraceReceipt` (`AllStopped`)
-                    // AND stop-time stack-scan liveness proving no stopped
-                    // stack contains a frame inside this code span.
-                    entry: unsafe { code.raw_entry() },
-                    nargs: code.nargs(),
-                    optional_nargs: code.optional_nargs(),
-                    min_constants_len: code.min_constants_len(),
-                    is_cons_listlen: code.is_cons_listlen(),
-                    supports_mid_body_deopt: code.supports_mid_body_deopt(),
-                    inlines_sqrt: code.inlines_sqrt(),
-                    id,
-                },
+                Some(RegisteredLeaf::Loop(code)) => {
+                    let (direct_call_specs_addr, direct_call_specs_len) =
+                        code.direct_call_specs_raw();
+                    NmjitLoopDispatch {
+                        // SAFETY: `self` never frees a mapping on `retire`:
+                        // reclamation requires `&mut EraGraceReceipt` (`AllStopped`)
+                        // AND stop-time stack-scan liveness proving no stopped
+                        // stack contains a frame inside this code span.
+                        entry: unsafe { code.raw_entry() },
+                        nargs: code.nargs(),
+                        optional_nargs: code.optional_nargs(),
+                        min_constants_len: code.min_constants_len(),
+                        is_cons_listlen: code.is_cons_listlen(),
+                        supports_mid_body_deopt: code.supports_mid_body_deopt(),
+                        inlines_sqrt: code.inlines_sqrt(),
+                        is_direct_call_leaf: code.is_direct_call_leaf(),
+                        direct_call_specs_addr,
+                        direct_call_specs_len,
+                        id,
+                    }
+                }
                 Some(_) => {
                     return Err(NmjitRegistryError::Entry(
                         ParallelEntryError::UnexpectedEntryKind,
@@ -1357,6 +1923,7 @@ impl NmjitCodeRegistry {
             }
             NmjitRunOutcome::Deopt => Ok(NmjitLoopExit::Deopt),
             NmjitRunOutcome::Error => Ok(NmjitLoopExit::Error),
+            NmjitRunOutcome::Signal => Ok(NmjitLoopExit::Signal),
         }
     }
 
@@ -1369,7 +1936,11 @@ impl NmjitCodeRegistry {
         if code_ids.is_empty() {
             return Ok(());
         }
-        let mut state = self.state.lock().map_err(|_| RendezvousError::Poisoned)?;
+        let mut state = self
+            .core
+            .state
+            .lock()
+            .map_err(|_| RendezvousError::Poisoned)?;
         for &id in code_ids {
             state.live_on_stopped_stacks.insert(id);
         }
@@ -1381,7 +1952,11 @@ impl NmjitCodeRegistry {
     pub(crate) fn safepoint_root_count_for_pc(&self, pc: usize) -> Result<usize, RendezvousError> {
         #[cfg(feature = "jit")]
         {
-            let state = self.state.lock().map_err(|_| RendezvousError::Poisoned)?;
+            let state = self
+                .core
+                .state
+                .lock()
+                .map_err(|_| RendezvousError::Poisoned)?;
             let (_id, code) = state
                 .find_loop_by_pc(pc)
                 .ok_or(RendezvousError::Publication)?;
@@ -1407,7 +1982,11 @@ impl NmjitCodeRegistry {
     ) -> Result<(NmjitLeafId, Vec<u32>), RendezvousError> {
         #[cfg(feature = "jit")]
         {
-            let state = self.state.lock().map_err(|_| RendezvousError::Poisoned)?;
+            let state = self
+                .core
+                .state
+                .lock()
+                .map_err(|_| RendezvousError::Poisoned)?;
             let (id, code) = state
                 .find_loop_by_pc(pc)
                 .ok_or(RendezvousError::Publication)?;
@@ -1459,7 +2038,11 @@ impl NmjitCodeRegistry {
     ) -> Result<(), RendezvousError> {
         #[cfg(feature = "jit")]
         {
-            let state = self.state.lock().map_err(|_| RendezvousError::Poisoned)?;
+            let state = self
+                .core
+                .state
+                .lock()
+                .map_err(|_| RendezvousError::Poisoned)?;
             for leaf in state.active.values() {
                 if let RegisteredLeaf::Loop(code) = leaf {
                     out.extend(code.reloc_roots().iter().copied());
@@ -1642,7 +2225,8 @@ impl NmjitCodeRegistry {
         // Re-mint `dispatch_epoch` before releasing `state` so per-function
         // `RuntimeState::nmjit_loop_slot` readers immediately treat retired
         // entries as stale (`S2` / `F3`).
-        self.dispatch_epoch
+        self.core
+            .dispatch_epoch
             .store(alloc_nmjit_dispatch_epoch(), Ordering::Release);
         #[cfg(feature = "jit")]
         let handle_idx = state.active_handle_idx.remove(&id);
@@ -1652,7 +2236,8 @@ impl NmjitCodeRegistry {
             #[cfg(feature = "jit")]
             handle_idx,
         });
-        self.retired_count
+        self.core
+            .retired_count
             .store(state.retired.len(), Ordering::Release);
         Ok(())
     }
@@ -1674,16 +2259,25 @@ impl NmjitCodeRegistry {
         &self,
         anchor: *const super::runtime_v2::NativeFrameAnchor,
     ) -> Result<PinnedNativeAnchorGuard<'_>, NmjitRegistryError> {
-        let mut state = self.write_state_blocking()?;
-        let token = state.next_anchor_token;
-        state.next_anchor_token = token.wrapping_add(1).max(1);
-        if !anchor.is_null() {
-            state.pinned_anchors.push((token, anchor as usize));
+        if anchor.is_null() {
+            return Ok(PinnedNativeAnchorGuard {
+                registry: self,
+                token: 0,
+                registered: false,
+            });
         }
+        let mut guard = self
+            .core
+            .pinned_anchors
+            .lock()
+            .map_err(|_| NmjitRegistryError::Poisoned)?;
+        let token = guard.0;
+        guard.0 = token.wrapping_add(1).max(1);
+        guard.1.push((token, anchor as usize));
         Ok(PinnedNativeAnchorGuard {
             registry: self,
             token,
-            registered: !anchor.is_null(),
+            registered: true,
         })
     }
 
@@ -1709,8 +2303,13 @@ impl NmjitCodeRegistry {
         // reclaiming retired code.
         #[cfg(feature = "jit")]
         {
+            let pinned_guard = self
+                .core
+                .pinned_anchors
+                .lock()
+                .map_err(|_| NmjitRegistryError::Poisoned)?;
             let mut pinned_live = Vec::new();
-            for &(_, anchor_addr) in &state.pinned_anchors {
+            for &(_, anchor_addr) in &pinned_guard.1 {
                 let mut cur = anchor_addr as *const super::runtime_v2::NativeFrameAnchor;
                 let mut depth = 0usize;
                 while !cur.is_null() && depth < 1024 {
@@ -1757,7 +2356,8 @@ impl NmjitCodeRegistry {
         state.retired = kept;
         state.retired.shrink_to_fit();
         state.live_on_stopped_stacks.clear();
-        self.retired_count
+        self.core
+            .retired_count
             .store(state.retired.len(), Ordering::Release);
         if reclaimed == 0 && deferred > 0 {
             return Err(NmjitRegistryError::Busy);
@@ -1771,25 +2371,32 @@ impl NmjitCodeRegistry {
 
     pub(crate) fn stats(&self) -> Result<NmjitRegistryStats, NmjitRegistryError> {
         let state = self.try_read_state()?;
+        let pinned_anchors = self
+            .core
+            .pinned_anchors
+            .lock()
+            .map_err(|_| NmjitRegistryError::Poisoned)?
+            .1
+            .len();
         Ok(NmjitRegistryStats {
             active: state.active.len(),
             retired: state.retired.len(),
             live_on_stack: state.live_stack_count(),
-            pinned_anchors: state.pinned_anchors.len(),
+            pinned_anchors,
         })
     }
 
     #[cfg(test)]
     pub(crate) fn poison_for_test(&self) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = self.state.lock().unwrap();
+            let _guard = self.core.state.lock().unwrap();
             panic!("intentional registry poison");
         }));
     }
 
     #[cfg(test)]
     pub(super) fn hold_state_lock_for_test<R>(&self, f: impl FnOnce() -> R) -> R {
-        let _guard = self.state.lock().unwrap();
+        let _guard = self.core.state.lock().unwrap();
         f()
     }
 
@@ -1802,7 +2409,7 @@ impl NmjitCodeRegistry {
         body: impl FnOnce() -> R,
     ) -> R {
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.core.state.lock().unwrap();
             *state.test_stack_pins.entry(id).or_insert(0) += 1;
         }
         struct Unpin<'a> {
@@ -1811,7 +2418,7 @@ impl NmjitCodeRegistry {
         }
         impl Drop for Unpin<'_> {
             fn drop(&mut self) {
-                if let Ok(mut state) = self.registry.state.lock() {
+                if let Ok(mut state) = self.registry.core.state.lock() {
                     if let Some(count) = state.test_stack_pins.get_mut(&self.id) {
                         *count = count.saturating_sub(1);
                         if *count == 0 {
@@ -1827,7 +2434,7 @@ impl NmjitCodeRegistry {
 
     #[cfg(test)]
     pub(crate) fn retained_counts_ignoring_poison_for_test(&self) -> (usize, usize) {
-        let state = match self.state.lock() {
+        let state = match self.core.state.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         };
@@ -1838,8 +2445,8 @@ impl NmjitCodeRegistry {
 /// RAII pin keeping a live [`super::runtime_v2::NativeFrameAnchor`] chain
 /// registered with [`NmjitCodeRegistry`] across arbitrary keeper stops (`F1`).
 ///
-/// Unregisters the anchor under `registry.state` on `Drop` BEFORE the owning
-/// trampoline frame unlinks `NativeFrameAnchor`.
+/// Unregisters the anchor under `registry.core.state` on `Drop` BEFORE the
+/// owning trampoline frame unlinks `NativeFrameAnchor`.
 #[must_use = "hold PinnedNativeAnchorGuard across the entire safepoint"]
 pub(crate) struct PinnedNativeAnchorGuard<'a> {
     registry: &'a NmjitCodeRegistry,
@@ -1852,13 +2459,10 @@ impl Drop for PinnedNativeAnchorGuard<'_> {
         if !self.registered {
             return;
         }
-        if let Ok(mut state) = self.registry.state.lock()
-            && let Some(pos) = state
-                .pinned_anchors
-                .iter()
-                .rposition(|&(tok, _)| tok == self.token)
+        if let Ok(mut guard) = self.registry.core.pinned_anchors.lock()
+            && let Some(pos) = guard.1.iter().rposition(|&(tok, _)| tok == self.token)
         {
-            state.pinned_anchors.swap_remove(pos);
+            guard.1.swap_remove(pos);
         }
     }
 }
@@ -1899,55 +2503,157 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
     if !bytecode_ssa_eligible(bc) {
         return false;
     }
-    let has_sqrt_const = bc.constants().as_slice().contains(&Value::symbol("sqrt"));
-    ops.iter().all(|op| match *op {
-        Op::Constant(_)
-        | Op::Nil
-        | Op::True
-        | Op::Pop
-        | Op::Dup
-        | Op::StackRef(_)
-        | Op::StackSet(_)
-        | Op::DiscardN(_)
-        | Op::Goto(_)
-        | Op::GotoIfNil(_)
-        | Op::GotoIfNotNil(_)
-        | Op::GotoIfNilElsePop(_)
-        | Op::GotoIfNotNilElsePop(_)
-        | Op::Return
-        | Op::Null
-        | Op::Not
-        | Op::Consp
-        | Op::Listp
-        | Op::Symbolp
-        | Op::Integerp
-        | Op::Numberp
-        | Op::Stringp
-        | Op::Eq
-        | Op::Car
-        | Op::Cdr
-        | Op::CarSafe
-        | Op::CdrSafe
-        | Op::Add
-        | Op::Sub
-        | Op::Mul
-        | Op::Div
-        | Op::Rem
-        | Op::Add1
-        | Op::Sub1
-        | Op::Negate
-        | Op::Eqlsign
-        | Op::Lss
-        | Op::Gtr
-        | Op::Leq
-        | Op::Geq
-        | Op::Max
-        | Op::Min
-        | Op::Aref
-        | Op::Aset => true,
-        Op::Call(1) => has_sqrt_const,
-        _ => false,
-    })
+    let mut has_call = false;
+    let mut has_heavy_compute = false;
+    let mut has_sqrt_call = false;
+    let consts = bc.constants();
+    // Exact zero-allocation basic-block stack simulation (`true` iff that slot
+    // holds literal `'sqrt`) to detect `'sqrt` strictly in `Op::Call(1)` callee
+    // position without false positives when `'sqrt` merely appears in constants
+    // or as a non-callee argument (`S4`).
+    let mut sqrt_stack = [false; 64];
+    let mut sp: usize = 0;
+    let push = |stack: &mut [bool; 64], sp: &mut usize, val: bool| {
+        if *sp < stack.len() {
+            stack[*sp] = val;
+        }
+        *sp += 1;
+    };
+    let pop = |stack: &[bool; 64], sp: &mut usize| -> bool {
+        if *sp == 0 {
+            return false;
+        }
+        *sp -= 1;
+        if *sp < stack.len() { stack[*sp] } else { false }
+    };
+    for op in ops {
+        match *op {
+            Op::Constant(idx) => {
+                let is_sqrt = consts.get(idx as usize).is_some_and(|c| {
+                    c.as_symbol_id(neovm_value::tagged::SymbolMode::Bare)
+                        .is_some_and(|id| neovm_value::intern::resolve_sym(id) == "sqrt")
+                });
+                push(&mut sqrt_stack, &mut sp, is_sqrt);
+            }
+            Op::Nil | Op::True => push(&mut sqrt_stack, &mut sp, false),
+            Op::Dup => {
+                let top = if sp > 0 && sp - 1 < sqrt_stack.len() {
+                    sqrt_stack[sp - 1]
+                } else {
+                    false
+                };
+                push(&mut sqrt_stack, &mut sp, top);
+            }
+            Op::StackRef(n) => {
+                let depth = usize::from(n);
+                let val = if depth < sp && sp - 1 - depth < sqrt_stack.len() {
+                    sqrt_stack[sp - 1 - depth]
+                } else {
+                    false
+                };
+                push(&mut sqrt_stack, &mut sp, val);
+            }
+            Op::Pop => {
+                let _ = pop(&sqrt_stack, &mut sp);
+            }
+            Op::StackSet(n) => {
+                let val = pop(&sqrt_stack, &mut sp);
+                let depth = usize::from(n);
+                if depth > 0 && depth <= sp && sp - depth < sqrt_stack.len() {
+                    sqrt_stack[sp - depth] = val;
+                }
+            }
+            Op::DiscardN(n) => {
+                let keep_tos = (n & 0x80) != 0;
+                let count = usize::from(n & 0x7f);
+                let tos = if keep_tos {
+                    pop(&sqrt_stack, &mut sp)
+                } else {
+                    false
+                };
+                sp = sp.saturating_sub(count);
+                if keep_tos {
+                    push(&mut sqrt_stack, &mut sp, tos);
+                }
+            }
+            Op::Goto(_)
+            | Op::GotoIfNil(_)
+            | Op::GotoIfNotNil(_)
+            | Op::GotoIfNilElsePop(_)
+            | Op::GotoIfNotNilElsePop(_)
+            | Op::Return => {
+                sp = 0;
+            }
+            Op::Null
+            | Op::Not
+            | Op::Consp
+            | Op::Listp
+            | Op::Symbolp
+            | Op::Integerp
+            | Op::Numberp
+            | Op::Stringp
+            | Op::Car
+            | Op::Cdr
+            | Op::CarSafe
+            | Op::CdrSafe
+            | Op::Add1
+            | Op::Sub1
+            | Op::Negate => {
+                let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::Eq
+            | Op::Add
+            | Op::Sub
+            | Op::Eqlsign
+            | Op::Lss
+            | Op::Gtr
+            | Op::Leq
+            | Op::Geq
+            | Op::Max
+            | Op::Min => {
+                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::Mul | Op::Div | Op::Rem | Op::Aref => {
+                has_heavy_compute = true;
+                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::Aset => {
+                has_heavy_compute = true;
+                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::Call(n) if n <= 8 => {
+                has_call = true;
+                for _ in 0..n {
+                    let _ = pop(&sqrt_stack, &mut sp);
+                }
+                let callee_is_sqrt = pop(&sqrt_stack, &mut sp);
+                if n == 1 && callee_is_sqrt {
+                    has_sqrt_call = true;
+                }
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            _ => return false,
+        }
+    }
+    // `S4`: Counted loops that merely dispatch `Op::Call` (with `1+`/`<`
+    // loop counters or cons/predicate walkers like Magit helpers) cannot
+    // amortize `CallGeneral` against `run_loop`'s iterative `Bcall`; require
+    // real numeric (`*`, `/`, `%`, or call-position `sqrt`) or vector (`aref`,
+    // `aset`) compute alongside `Op::Call` (e.g. `elb-advance` / `elb-applyforces`).
+    !has_call || has_heavy_compute || has_sqrt_call
+}
+
+#[cfg(all(test, feature = "jit"))]
+pub(crate) fn bytecode_ssa_candidate_quick_for_test(bc: &ByteCodeFunction) -> bool {
+    bytecode_ssa_candidate_quick(bc)
 }
 
 #[cfg(feature = "jit")]

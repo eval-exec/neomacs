@@ -126,11 +126,36 @@ static TEST_NMJIT_POLL_RELOC_FUNC: std::sync::atomic::AtomicUsize =
 static TEST_NMJIT_POLL_RELOC_ARG0: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+#[cfg(all(test, feature = "jit"))]
+static TEST_NMJIT_FORCE_CALL_ERROR_AFTER: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(test, feature = "jit"))]
+static TEST_NMJIT_FORCE_GC_BEFORE_CALL: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 impl Context {
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn arm_nmjit_poll_relocate_and_deopt_for_test(new_func: Value, new_arg0: Value) {
         TEST_NMJIT_POLL_RELOC_FUNC.store(new_func.bits(), std::sync::atomic::Ordering::Release);
         TEST_NMJIT_POLL_RELOC_ARG0.store(new_arg0.bits(), std::sync::atomic::Ordering::Release);
+    }
+
+    /// Arm a one-shot test fault that makes the `nth` `on_call` transition
+    /// return `NmjitCallStatus::Error` without setting `poll_flow` (`S3`
+    /// fail-closed regression test: verifies side effects never re-run).
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn arm_nmjit_force_call_error_after_for_test(calls_before_error: usize) {
+        TEST_NMJIT_FORCE_CALL_ERROR_AFTER
+            .store(calls_before_error, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Arm `count` full GC cycles inside `on_call`'s `maybe_quit()`-before-callee
+    /// window (after staging `callee`/`args` onto `bc_buf`, before `ctx.apply`),
+    /// testing `S2` rooting in the exact pre-`push_backtrace_frame` window.
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn arm_nmjit_force_gc_before_call_for_test(count: usize) {
+        TEST_NMJIT_FORCE_GC_BEFORE_CALL.store(count, std::sync::atomic::Ordering::Release);
     }
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
@@ -2769,12 +2794,18 @@ impl Context {
         &self,
         bc_data: &super::super::bytecode::ByteCodeFunction,
     ) -> Option<crate::emacs_core::jit::parallel::NmjitLoopDispatch> {
-        if !super::parallel_entry::owner_local::nmjit_enabled() {
+        if !super::parallel_entry::owner_local::nmjit_enabled()
+            || bc_data.is_nmjit_ssa_ineligible_fast()
+        {
             return None;
         }
         let registry = &self.cached_nmjit_era.as_deref()?.registry;
+        let fn_epoch_guard = Some((
+            self.obarray.function_epoch_word_ptr() as usize,
+            self.obarray.function_epoch(),
+        ));
         registry
-            .lookup_or_compile_loop_fast_on_main(bc_data)
+            .lookup_or_compile_loop_fast_on_main(bc_data, fn_epoch_guard)
             .ok()
             .flatten()
     }
@@ -2799,9 +2830,10 @@ impl Context {
     ) -> Option<EvalResult> {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
-            DeoptReason, NativeFrameAnchor, NmjitDeoptOut, NmjitExecutionWitness, NmjitPollContext,
-            NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, WorldBases, itu_invalidation_seq,
-            resolve_deopt_frames_with_float_box,
+            DeoptReason, DirectCallSpec, MAX_DIRECT_CALL_SLOTS, NativeFrameAnchor, NmjitCallStatus,
+            NmjitCodeRegistry, NmjitDeoptOut, NmjitDirectCallEntry, NmjitExecutionWitness,
+            NmjitLeafId, NmjitPollContext, NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2,
+            WorldBases, itu_invalidation_seq, resolve_deopt_frames_with_float_box,
         };
         /// RAII root guard pushing Main's active [`NativeFrameAnchor`] into
         /// `NmjitMainEraCache::active_native_anchors` for the duration of
@@ -2898,7 +2930,7 @@ impl Context {
             )));
         };
         let _witness = NmjitExecutionWitness::BatonWorldTurn;
-        let poll_word_ptr = if self.throw_on_input_bound() {
+        let poll_word_ptr = if self.throw_on_input_bound() || !self.maybe_quit_hot_ok() {
             std::ptr::from_ref(&ALWAYS_POLL_ONE)
         } else {
             neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
@@ -2918,12 +2950,130 @@ impl Context {
         );
         rt.native_depth = 1;
 
-        // Root `func_value` and `args` in `Context::bc_buf` for the duration of
-        // the native call so any GC triggered during `on_poll` keeps caller
-        // operands alive AND updates them in place on moving GC (`R5`).
+        // Root `func_value`, `args`, and any `DirectCall` callee functions in
+        // `Context::bc_buf` for the duration of the native call so any GC
+        // triggered during `on_poll` / `on_call` keeps them alive AND updates
+        // them in place on moving GC (`R5` / `Slice 3.2c`).
         let saved_bc_buf = self.bc_buf.len();
         self.bc_buf.push(*func_value);
         self.bc_buf.extend_from_slice(args);
+
+        // SAFETY: `dispatch` came from `registry` in this live era, keeping its
+        // pinned `DirectCallSpec` slice valid for the entire native call.
+        let direct_specs: &[DirectCallSpec] = if dispatch.has_direct_calls() {
+            unsafe { dispatch.direct_call_specs() }
+        } else {
+            &[]
+        };
+        let direct_roots_base = self.bc_buf.len();
+        if !direct_specs.is_empty() {
+            self.bc_buf
+                .resize(direct_roots_base + direct_specs.len(), Value::NIL);
+        }
+        // Skip 256-byte zero-initialization on kernels without `DirectCall`
+        // slots (`S4`): initialize only `&mut direct_entries[..direct_specs.len()]`
+        // when `direct_specs` is non-empty.
+        let mut direct_entries =
+            std::mem::MaybeUninit::<[NmjitDirectCallEntry; MAX_DIRECT_CALL_SLOTS]>::uninit();
+
+        let populate_direct_calls =
+            |ctx: &mut Context,
+             reg: &NmjitCodeRegistry,
+             specs: &[DirectCallSpec],
+             entries: &mut [std::mem::MaybeUninit<NmjitDirectCallEntry>]| {
+                if specs.is_empty() {
+                    return;
+                }
+                if ctx.compiler_function_overrides_active()
+                    || ctx.obarray.debug_on_next_call_armed_fast()
+                    || !ctx.maybe_quit_hot_ok()
+                    || ctx.depth.saturating_add(2) > ctx.max_depth
+                {
+                    for (i, entry) in entries[..specs.len()].iter_mut().enumerate() {
+                        entry.write(NmjitDirectCallEntry::EMPTY);
+                        ctx.bc_buf[direct_roots_base + i] = Value::NIL;
+                    }
+                    return;
+                }
+                for (i, spec) in specs.iter().enumerate() {
+                    let mut resolved = NmjitDirectCallEntry::EMPTY;
+                    let mut rooted = Value::NIL;
+                    if let neovm_value::symbol::FunctionCellSnapshot::Bound(callee_val) =
+                        ctx.obarray.function_cell_snapshot(spec.sym_id)
+                        && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
+                        && let Some(callee_bc) = callee_val.get_bytecode_data()
+                        && let Some(cd) = reg.probe_compiled_dispatch_lockfree(callee_bc)
+                        && cd.is_direct_call_leaf()
+                        && (!cd.inlines_sqrt() || ctx.sqrt_primitive_active())
+                        && (spec.nargs as usize) >= cd.nargs()
+                        && (spec.nargs as usize) <= cd.max_args()
+                        && callee_bc.constants().len() >= cd.min_constants_len()
+                        && super::super::bytecode::vm::charge_frame_position(
+                            ctx.bytecode_stack_position,
+                            callee_bc.max_stack().get(),
+                        )
+                        .is_some()
+                    {
+                        rooted = callee_val;
+                        resolved = NmjitDirectCallEntry {
+                            entry: cd.entry_addr(),
+                            func_bits: callee_val.bits() as u64,
+                            consts_ptr: callee_bc.constants().as_ptr().cast::<u64>(),
+                            leaf_id: cd.id().get(),
+                        };
+                    }
+                    ctx.bc_buf[direct_roots_base + i] = rooted;
+                    entries[i].write(resolved);
+                }
+            };
+
+        let direct_entries_uninit_ptr: *mut std::mem::MaybeUninit<NmjitDirectCallEntry> =
+            direct_entries.as_mut_ptr().cast();
+        let direct_entries_ptr: *mut NmjitDirectCallEntry = direct_entries.as_mut_ptr().cast();
+        if !direct_specs.is_empty() {
+            // SAFETY: `direct_specs.len() <= MAX_DIRECT_CALL_SLOTS`; `populate_direct_calls`
+            // initializes every slot in `0..direct_specs.len()`.
+            let uninit_slice = unsafe {
+                std::slice::from_raw_parts_mut(direct_entries_uninit_ptr, direct_specs.len())
+            };
+            populate_direct_calls(self, &registry, direct_specs, uninit_slice);
+            // SAFETY: `direct_entries[..direct_specs.len()]` was just initialized
+            // and stays pinned on this stack frame for the entire native call.
+            let init_slice =
+                unsafe { std::slice::from_raw_parts(direct_entries_ptr, direct_specs.len()) };
+            unsafe { rt.set_direct_calls(init_slice) };
+        }
+
+        let refresh_after_transition =
+            |ctx: &mut Context, reg: &NmjitCodeRegistry, rt_ref: &mut OwnerRuntimeV2| {
+                // Refresh caller's constants pointer from GC-rooted `bc_buf[saved_bc_buf]`
+                // so moving GC never leaves a stale `callee_constants_ptr` in native code.
+                if let Some(cur_bc) = ctx.bc_buf[saved_bc_buf].get_bytecode_data() {
+                    rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+                }
+                // `B1`: If Lisp set `quit-flag` or bound `throw-on-input` inside
+                // a callee, `ctx.attention` is armed while `ASYNC_ATTENTION` is
+                // still 0. Force the next native poll slow AND clear direct-call
+                // slots so the very next call/back-edge honors `maybe_quit()`.
+                rt_ref.poll_word_ptr = if ctx.throw_on_input_bound() || !ctx.maybe_quit_hot_ok() {
+                    std::ptr::from_ref(&ALWAYS_POLL_ONE)
+                } else {
+                    neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
+                };
+                if !direct_specs.is_empty() {
+                    // SAFETY: native code is suspended inside this synchronous
+                    // callback on Main, so `direct_entries` has exclusive access.
+                    let entries = unsafe {
+                        std::slice::from_raw_parts_mut(
+                            direct_entries_uninit_ptr,
+                            direct_specs.len(),
+                        )
+                    };
+                    populate_direct_calls(ctx, reg, direct_specs, entries);
+                }
+                // SAFETY: Main exclusively holds `BatonWorldTurn`.
+                unsafe { rt_ref.set_world_heap(std::ptr::from_mut(&mut *ctx.tagged_heap)) };
+            };
 
         let registry_ref = &*registry;
         let waiter_ref = waiter.as_deref();
@@ -2934,10 +3084,13 @@ impl Context {
         // sole provenance for `Context` across the native call; cleared before
         // `bc_buf.truncate` below.
         unsafe { rt.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap)) };
-        let mut poll_flow: Option<Flow> = None;
-        let mut local_poll_hits: u64 = 0;
+        let transition_state: std::cell::RefCell<(Option<Flow>, u64, bool)> =
+            std::cell::RefCell::new((None, 0, false));
         let mut on_poll = |rt_ref: &mut OwnerRuntimeV2, _ret_pc: usize| -> NmjitPollStatus {
-            local_poll_hits = local_poll_hits.saturating_add(1);
+            {
+                let mut st = transition_state.borrow_mut();
+                st.1 = st.1.saturating_add(1);
+            }
             turn_stats_ref
                 .nmjit_poll_hits
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2962,12 +3115,14 @@ impl Context {
             // `run_nmjit_dispatch_on_main` holds exclusive `&mut self` and no
             // other reference to `Context` exists during the native call.
             let ctx = unsafe { &mut *ctx_ptr };
+            rt_ref.clear_world_heap();
             // 1. Honor C-g / triple-C-g / `ProfilerTick` / handled `OsSignal` /
             //    `SIGTERM` (`kill-emacs`) / `throw-on-input` via canonical
             //    `maybe_quit()` (GNU `src/bytecode.c:864`). Continues natively
             //    on `Ok(())` (e.g., profiler sample tick or inhibited C-g).
             if let Err(flow) = ctx.maybe_quit() {
-                poll_flow = Some(flow);
+                transition_state.borrow_mut().0 = Some(flow);
+                refresh_after_transition(ctx, registry_ref, rt_ref);
                 return NmjitPollStatus::Deopt;
             }
             // If `maybe_quit_slow -> drain_pending_os_signals` (e.g. `SIGUSR1`
@@ -2978,12 +3133,14 @@ impl Context {
             if !ctx.maybe_quit_hot_ok()
                 && let Err(flow) = ctx.maybe_quit()
             {
-                poll_flow = Some(flow);
+                transition_state.borrow_mut().0 = Some(flow);
+                refresh_after_transition(ctx, registry_ref, rt_ref);
                 return NmjitPollStatus::Deopt;
             }
             if let Some(w) = waiter_ref {
                 let bits = w.load_bits();
                 if bits & RingWaiter::CLOSING_BIT != 0 {
+                    refresh_after_transition(ctx, registry_ref, rt_ref);
                     return NmjitPollStatus::Deopt;
                 }
                 if bits & RingWaiter::RING_WAITER_BIT != 0 {
@@ -2993,7 +3150,8 @@ impl Context {
                     // Main's compiled code and native `UserStackMap` roots live
                     // across ALL stops while Main is parked (`F1`).
                     if let Err(flow) = ctx.green_yield() {
-                        poll_flow = Some(flow);
+                        transition_state.borrow_mut().0 = Some(flow);
+                        refresh_after_transition(ctx, registry_ref, rt_ref);
                         return NmjitPollStatus::Deopt;
                     }
                 }
@@ -3004,6 +3162,7 @@ impl Context {
             if dispatch.inlines_sqrt()
                 && (!ctx.sqrt_primitive_active() || ctx.depth >= ctx.max_depth)
             {
+                refresh_after_transition(ctx, registry_ref, rt_ref);
                 return NmjitPollStatus::Deopt;
             }
             #[cfg(test)]
@@ -3022,13 +3181,229 @@ impl Context {
                         // SAFETY: test passes a valid live `Value` bit pattern.
                         ctx.bc_buf[saved_bc_buf + 1] = unsafe { Value::from_bits(reloc_arg0) };
                     }
+                    refresh_after_transition(ctx, registry_ref, rt_ref);
                     return NmjitPollStatus::Deopt;
                 }
             }
+            refresh_after_transition(ctx, registry_ref, rt_ref);
             NmjitPollStatus::Continue
+        };
+        let mut on_call = |rt_ref: &mut OwnerRuntimeV2,
+                           _ret_pc: usize,
+                           callee: Value,
+                           call_args_slice: &[Value],
+                           out_result: &mut Value|
+         -> NmjitCallStatus {
+            transition_state.borrow_mut().2 = true;
+            #[cfg(test)]
+            {
+                let rem =
+                    TEST_NMJIT_FORCE_CALL_ERROR_AFTER.load(std::sync::atomic::Ordering::Acquire);
+                if rem > 0 {
+                    if rem == 1 {
+                        TEST_NMJIT_FORCE_CALL_ERROR_AFTER
+                            .store(0, std::sync::atomic::Ordering::Release);
+                        return NmjitCallStatus::Error;
+                    }
+                    let _ = TEST_NMJIT_FORCE_CALL_ERROR_AFTER.compare_exchange(
+                        rem,
+                        rem - 1,
+                        std::sync::atomic::Ordering::AcqRel,
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                }
+            }
+            let anchor = rt_ref.last_anchor();
+            // SAFETY: `anchor` was linked by `nmjit_call_general_rust` on Main.
+            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
+                transition_state.borrow_mut().0 = Some(signal(
+                    "error",
+                    vec![Value::string("nmjit: failed to pin native anchor for call")],
+                ));
+                return NmjitCallStatus::Error;
+            };
+            // SAFETY: `anchor` stays pinned until `_root_pin` drops.
+            let _root_pin =
+                unsafe { MainNativeAnchorRootGuard::push(active_native_anchors_ref, anchor) };
+            // SAFETY: synchronous Main callback; exclusive `&mut Context`.
+            let ctx = unsafe { &mut *ctx_ptr };
+            rt_ref.clear_world_heap();
+            // `S2`: Root `callee` and `call_args_slice` in `ctx.bc_buf` BEFORE
+            // `maybe_quit()` / depth / `ctx.apply` (which can trigger GC before
+            // `push_backtrace_frame` runs).
+            let call_roots_base = ctx.bc_buf.len();
+            ctx.bc_buf.push(callee);
+            ctx.bc_buf.extend_from_slice(call_args_slice);
+            // `B1`: GNU `src/bytecode.c:781` runs `maybe_quit()` before EVERY
+            // `Bcall`.
+            if !ctx.maybe_quit_hot_ok()
+                && let Err(flow) = ctx.maybe_quit()
+            {
+                ctx.bc_buf.truncate(call_roots_base);
+                transition_state.borrow_mut().0 = Some(flow);
+                refresh_after_transition(ctx, registry_ref, rt_ref);
+                return NmjitCallStatus::Signal;
+            }
+            #[cfg(test)]
+            if TEST_NMJIT_FORCE_GC_BEFORE_CALL
+                .fetch_update(
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Acquire,
+                    |n| n.checked_sub(1),
+                )
+                .is_ok()
+            {
+                ctx.gc_collect();
+            }
+            // `S1`: GNU `src/bytecode.c:783-788` signals
+            // `(error "Lisp nesting exceeds ‘max-lisp-eval-depth’")` on Bcall
+            // depth overflow (NOT `(excessive-lisp-nesting N)` from
+            // `enter_interpreted_eval_depth`).
+            if ctx.depth + 1 > ctx.max_depth {
+                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                if let Err(flow) = vm.enter_published_bytecode_call_depth() {
+                    ctx.bc_buf.truncate(call_roots_base);
+                    transition_state.borrow_mut().0 = Some(flow);
+                    refresh_after_transition(ctx, registry_ref, rt_ref);
+                    return NmjitCallStatus::Signal;
+                }
+                vm.leave_bytecode_call_depth();
+            }
+            // Re-read GC-rooted (potentially moved during `maybe_quit`) callee
+            // and arguments from `ctx.bc_buf`.
+            let rooted_callee = ctx.bc_buf[call_roots_base];
+            let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
+            let res = ctx.apply(rooted_callee, call_args);
+            ctx.bc_buf.truncate(call_roots_base);
+            refresh_after_transition(ctx, registry_ref, rt_ref);
+            match res {
+                Ok(val) => {
+                    *out_result = val;
+                    NmjitCallStatus::Ok
+                }
+                Err(flow) => {
+                    transition_state.borrow_mut().0 = Some(flow);
+                    NmjitCallStatus::Signal
+                }
+            }
+        };
+        let mut on_resume_callee_deopt = |rt_ref: &mut OwnerRuntimeV2,
+                                          _ret_pc: usize,
+                                          slot_idx: usize,
+                                          call_args_slice: &[Value],
+                                          callee_deopt_out: &NmjitDeoptOut,
+                                          out_result: &mut Value|
+         -> NmjitCallStatus {
+            transition_state.borrow_mut().2 = true;
+            let anchor = rt_ref.last_anchor();
+            // SAFETY: `anchor` was linked by `nmjit_resume_callee_deopt_rust` on Main.
+            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
+                transition_state.borrow_mut().0 = Some(signal(
+                    "error",
+                    vec![Value::string(
+                        "nmjit: failed to pin native anchor for callee deopt resume",
+                    )],
+                ));
+                return NmjitCallStatus::Error;
+            };
+            // SAFETY: `anchor` stays pinned until `_root_pin` drops.
+            let _root_pin =
+                unsafe { MainNativeAnchorRootGuard::push(active_native_anchors_ref, anchor) };
+            // SAFETY: synchronous Main callback; exclusive `&mut Context`.
+            let ctx = unsafe { &mut *ctx_ptr };
+            rt_ref.clear_world_heap();
+            if slot_idx >= direct_specs.len() {
+                transition_state.borrow_mut().0 = Some(signal(
+                    "error",
+                    vec![Value::string(
+                        "nmjit: direct-call slot out of bounds on callee deopt resume",
+                    )],
+                ));
+                refresh_after_transition(ctx, registry_ref, rt_ref);
+                return NmjitCallStatus::Error;
+            }
+            // `S2`: Root `call_args_slice` in `ctx.bc_buf` BEFORE
+            // `resolve_deopt_frames_with_float_box` (which may allocate/GC).
+            let resume_roots_base = ctx.bc_buf.len();
+            ctx.bc_buf.extend_from_slice(call_args_slice);
+            // SAFETY: native code is suspended, reading `direct_entries[slot_idx]`.
+            let leaf_id_raw = unsafe { (*direct_entries_ptr.add(slot_idx)).leaf_id };
+            let callee_func_val = ctx.bc_buf[direct_roots_base + slot_idx];
+            let res = if let Some(nz) = std::num::NonZeroU64::new(leaf_id_raw)
+                && let Some(callee_bc) = callee_func_val.get_bytecode_data()
+                && let Some(desc) = registry_ref
+                    .deopt_desc_for_leaf(NmjitLeafId::from_non_zero(nz), callee_deopt_out.deopt_id)
+                && desc.resumable
+                && !desc.frames.is_empty()
+                && let Ok(frames) = unsafe {
+                    resolve_deopt_frames_with_float_box(
+                        &desc,
+                        0,
+                        callee_deopt_out,
+                        callee_func_val,
+                        |f| Ok(Value::make_float(f)),
+                    )
+                }
+                && frames.len() == 1
+            {
+                // Re-read post-GC rooted callee + args after float boxing.
+                let callee_func_val = ctx.bc_buf[direct_roots_base + slot_idx];
+                let callee_bc = callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
+                let _ = registry_ref
+                    .record_deopt_and_maybe_retire(NmjitLeafId::from_non_zero(nz), callee_bc);
+                let frame = &frames[0];
+                let bt_count = ctx.specpdl.len();
+                let callee_sym = Value::from_sym_id(direct_specs[slot_idx].sym_id);
+                let rooted_args = LispArgVec::from_slice(&ctx.bc_buf[resume_roots_base..]);
+                ctx.push_backtrace_frame(callee_sym, &rooted_args);
+                ctx.depth += 1;
+                let specpdl_base = ctx.specpdl.len();
+                let condition_stack_base = ctx.condition_stack.len();
+                let resumed = {
+                    let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                    vm.run_resumed_frame_latched(
+                        callee_bc,
+                        callee_func_val,
+                        frame.bytecode_pc,
+                        &frame.operands,
+                        frame.handler_depth as usize,
+                        &[],
+                        specpdl_base,
+                        condition_stack_base,
+                        true,
+                    )
+                };
+                ctx.depth -= 1;
+                ctx.finish_traced_call(bt_count, resumed)
+            } else {
+                // `S3`: `on_resume_callee_deopt` runs ONLY after a mid-body
+                // callee deopt (`deopt_id != 0 && reason != Fallback`) where
+                // the callee may already have mutated Lisp state. NEVER re-run
+                // the callee from pc 0 via `ctx.apply`; fail closed instead.
+                Err(signal(
+                    "error",
+                    vec![Value::string(
+                        "nmjit: mid-body callee deopt resume unavailable",
+                    )],
+                ))
+            };
+            ctx.bc_buf.truncate(resume_roots_base);
+            refresh_after_transition(ctx, registry_ref, rt_ref);
+            match res {
+                Ok(val) => {
+                    *out_result = val;
+                    NmjitCallStatus::Ok
+                }
+                Err(flow) => {
+                    transition_state.borrow_mut().0 = Some(flow);
+                    NmjitCallStatus::Signal
+                }
+            }
         };
         let mut poll_ctx = NmjitPollContext {
             on_poll: &mut on_poll,
+            on_call: Some(&mut on_call),
+            on_resume_callee_deopt: Some(&mut on_resume_callee_deopt),
             last_error: None,
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
@@ -3047,9 +3422,12 @@ impl Context {
             )
         };
         rt.clear_world_heap();
+        let direct_call_executed = rt.direct_call_executed != 0;
         drop(rt);
         drop(poll_ctx);
-        drop(on_poll);
+        let _ = (on_resume_callee_deopt, on_call, on_poll);
+        let (poll_flow, local_poll_hits, transition_call_occurred) = transition_state.into_inner();
+        let any_call_occurred = transition_call_occurred || direct_call_executed;
         // Write back GC-traced (potentially relocated) copies of `func_value`
         // and `args` BEFORE truncating `bc_buf` so any pc-0 fallback rerun or
         // mid-body resume after a moving GC during `on_poll` sees live post-GC
@@ -3134,14 +3512,32 @@ impl Context {
                         return Some(resumed);
                     }
                 }
+                // `S3`: If any Lisp call already ran during this native frame,
+                // never fall back to pc 0 and re-execute side effects; fail
+                // closed if mid-body resume could not reconstruct the frame.
+                if any_call_occurred {
+                    self.bytecode_stack_position = saved_bc_stack_pos;
+                    return Some(Err(signal(
+                        "error",
+                        vec![Value::string(
+                            "nmjit: mid-body deopt resume unavailable after call",
+                        )],
+                    )));
+                }
                 // Pure pc-0 deopt (Slice 3.1 `N3`, prologue arity fallback, or
                 // frameless fallback): restore stack charge and re-run from pc 0.
                 self.bytecode_stack_position = saved_bc_stack_pos;
                 None
             }
-            Ok(NmjitRunOutcome::Error) | Err(_) => {
+            Ok(NmjitRunOutcome::Error | NmjitRunOutcome::Signal) | Err(_) => {
+                // `S3`: Never map an `Error`/`Signal` native exit to `None`
+                // (which would silently re-run from pc 0 after side effects);
+                // always fail closed.
                 self.bytecode_stack_position = saved_bc_stack_pos;
-                None
+                Some(Err(signal(
+                    "error",
+                    vec![Value::string("nmjit: unrecoverable native execution error")],
+                )))
             }
         }
     }

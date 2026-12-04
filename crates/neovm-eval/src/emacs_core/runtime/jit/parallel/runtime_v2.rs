@@ -223,6 +223,10 @@ pub(crate) enum NmjitLoopExit {
     /// written to `out_result`), boxed by the Rust caller without allocating in
     /// native code (`Slice 3.2a`).
     ReturnedF64 = 3,
+    /// A Lisp signal or throw escaped from a `CallGeneral` / `ResumeCalleeDeopt`
+    /// transition inside native code; the pending `Flow` is stored in the
+    /// caller's transition state (`Slice 3.2c`).
+    Signal = 4,
 }
 
 impl NmjitLoopExit {
@@ -233,6 +237,7 @@ impl NmjitLoopExit {
             1 => Some(Self::Deopt),
             2 => Some(Self::Error),
             3 => Some(Self::ReturnedF64),
+            4 => Some(Self::Signal),
             _ => None,
         }
     }
@@ -246,6 +251,70 @@ pub(crate) enum NmjitRunOutcome {
     ReturnedF64(f64),
     Deopt,
     Error,
+    Signal,
+}
+
+/// Maximum number of per-function direct-call cache slots (`Slice 3.2c`).
+pub(crate) const MAX_DIRECT_CALL_SLOTS: usize = 8;
+
+/// Maximum argument count supported by `nmjit` `Op::Call(n)` lowering (`Slice 3.2c`).
+pub(crate) const MAX_NMJIT_CALL_ARGS: usize = 8;
+
+/// Pointer-free compile-time descriptor of a constant-symbol `Op::Call(n)` site
+/// eligible for direct native `nmjit -> nmjit` dispatch (`Slice 3.2c`).
+///
+/// Stores ONLY `(sym_id, nargs)` — zero GC heap pointers and zero raw code
+/// addresses are baked into compiled code or metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DirectCallSpec {
+    pub(crate) sym_id: neovm_value::intern::SymId,
+    pub(crate) nargs: u16,
+}
+
+/// Per-activation resolved direct-call table entry passed on the stack via
+/// [`OwnerRuntimeV2::direct_calls_ptr`] (`Slice 3.2c`).
+///
+/// Populated at entry to `run_nmjit_dispatch_on_main` and refreshed after every
+/// safepoint transition (`on_poll`, `on_call`, `on_resume_callee_deopt`).
+/// `entry == 0` forces the site onto the general `CallGeneral` slow path.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NmjitDirectCallEntry {
+    /// Offset 0: finalized `NmjitLoopEntry` address (`0` = unresolved).
+    pub(crate) entry: usize,
+    /// Offset 8: live callee `ByteCodeFunction` tagged `Value` bits (GC-rooted in `bc_buf`).
+    pub(crate) func_bits: u64,
+    /// Offset 16: live callee constants slice pointer.
+    pub(crate) consts_ptr: *const u64,
+    /// Offset 24: active `NmjitLeafId::get()` for mid-body callee deopt lookup.
+    pub(crate) leaf_id: u64,
+}
+
+impl NmjitDirectCallEntry {
+    pub(crate) const EMPTY: Self = Self {
+        entry: 0,
+        func_bits: 0,
+        consts_ptr: std::ptr::null(),
+        leaf_id: 0,
+    };
+    pub(crate) const SIZE: usize = std::mem::size_of::<Self>();
+    pub(crate) const OFF_ENTRY: i32 = offset_of!(Self, entry) as i32;
+    pub(crate) const OFF_FUNC_BITS: i32 = offset_of!(Self, func_bits) as i32;
+    pub(crate) const OFF_CONSTS_PTR: i32 = offset_of!(Self, consts_ptr) as i32;
+    pub(crate) const OFF_LEAF_ID: i32 = offset_of!(Self, leaf_id) as i32;
+}
+
+/// Status returned from `nmjit_call_general_trampoline` and
+/// `nmjit_resume_callee_deopt_trampoline` into native code (`Slice 3.2c`).
+#[repr(i64)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NmjitCallStatus {
+    /// Call completed normally; result tagged `Value` written to `out_result`.
+    Ok = 0,
+    /// Lisp signal or throw escaped; pending `Flow` stashed in caller state.
+    Signal = 1,
+    /// Protocol error or unavailable transition context (e.g. parallel owner).
+    Error = -1,
 }
 
 /// Why a compiled frame requested deoptimization.
@@ -385,14 +454,33 @@ impl NmjitDeoptOut {
     }
 }
 
-/// Type-erased callback context invoked by `nmjit_poll_slow_rust` when a cold
-/// safepoint poll triggers.
+/// Type-erased callback context invoked by `nmjit_poll_slow_rust` and
+/// Slice 3.2c call/callee-deopt trampolines.
 ///
-/// The callback receives `(&mut OwnerRuntimeV2, caller_ret_pc)` after the
+/// Each callback receives `&mut OwnerRuntimeV2` and `caller_ret_pc` after the
 /// [`NativeFrameAnchor`] for the current compiled frame has ALREADY been linked
 /// into `rt.last_native_frame`.
 pub(crate) struct NmjitPollContext<'a> {
     pub(crate) on_poll: &'a mut dyn FnMut(&mut OwnerRuntimeV2, usize) -> NmjitPollStatus,
+    pub(crate) on_call: Option<
+        &'a mut dyn FnMut(
+            &mut OwnerRuntimeV2,
+            usize,
+            Value,
+            &[Value],
+            &mut Value,
+        ) -> NmjitCallStatus,
+    >,
+    pub(crate) on_resume_callee_deopt: Option<
+        &'a mut dyn FnMut(
+            &mut OwnerRuntimeV2,
+            usize,
+            usize,
+            &[Value],
+            &NmjitDeoptOut,
+            &mut Value,
+        ) -> NmjitCallStatus,
+    >,
     pub(crate) last_error: Option<RendezvousError>,
 }
 
@@ -447,6 +535,17 @@ pub(crate) struct OwnerRuntimeV2 {
     /// holds `BatonWorldTurn` (null on turn-free parallel owner threads so
     /// heap-allocating or vector-mutating kernels cleanly deopt in prologue).
     pub(crate) world_heap: *mut neovm_value::tagged::gc::TaggedHeap,
+    /// Offset 96: pointer to the per-activation resolved [`NmjitDirectCallEntry`]
+    /// table (`Slice 3.2c`; null when this function has no direct-call slots or
+    /// runs on a parallel owner).
+    pub(crate) direct_calls_ptr: *const NmjitDirectCallEntry,
+    /// Offset 104: number of entries in `direct_calls_ptr`.
+    pub(crate) direct_calls_len: usize,
+    /// Offset 112: set to `1` by native code before every `DirectCall`
+    /// indirect call (`S3'`). Read on exit so a caller whose only calls were
+    /// native `DirectCall`s never silently falls back to pc 0 after a
+    /// non-resumable or frameless deopt.
+    pub(crate) direct_call_executed: u64,
 }
 
 impl OwnerRuntimeV2 {
@@ -460,6 +559,9 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_CALLEE_FUNC: i32 = offset_of!(Self, callee_func) as i32;
     pub(crate) const OFF_CALLEE_CONSTANTS_PTR: i32 = offset_of!(Self, callee_constants_ptr) as i32;
     pub(crate) const OFF_WORLD_HEAP: i32 = offset_of!(Self, world_heap) as i32;
+    pub(crate) const OFF_DIRECT_CALLS_PTR: i32 = offset_of!(Self, direct_calls_ptr) as i32;
+    pub(crate) const OFF_DIRECT_CALLS_LEN: i32 = offset_of!(Self, direct_calls_len) as i32;
+    pub(crate) const OFF_DIRECT_CALL_EXECUTED: i32 = offset_of!(Self, direct_call_executed) as i32;
 
     /// Construct a pinned runtime header for one `nmjit` activation.
     ///
@@ -489,7 +591,20 @@ impl OwnerRuntimeV2 {
             callee_func: Value::NIL.bits() as u64,
             callee_constants_ptr: std::ptr::null(),
             world_heap: std::ptr::null_mut(),
+            direct_calls_ptr: std::ptr::null(),
+            direct_calls_len: 0,
+            direct_call_executed: 0,
         }
+    }
+
+    /// Install the per-activation resolved direct-call table (`Slice 3.2c`).
+    ///
+    /// # Safety
+    /// `entries` must stay valid and pinned for the duration of the native call.
+    #[inline(always)]
+    pub(crate) unsafe fn set_direct_calls(&mut self, entries: &[NmjitDirectCallEntry]) {
+        self.direct_calls_ptr = entries.as_ptr();
+        self.direct_calls_len = entries.len();
     }
 
     /// Populate per-call callee metadata before invoking a shared template
@@ -533,6 +648,13 @@ const _: () = {
     assert!(OwnerRuntimeV2::OFF_CALLEE_FUNC == 72);
     assert!(OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR == 80);
     assert!(OwnerRuntimeV2::OFF_WORLD_HEAP == 88);
+    assert!(OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR == 96);
+    assert!(OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN == 104);
+    assert!(NmjitDirectCallEntry::SIZE == 32);
+    assert!(NmjitDirectCallEntry::OFF_ENTRY == 0);
+    assert!(NmjitDirectCallEntry::OFF_FUNC_BITS == 8);
+    assert!(NmjitDirectCallEntry::OFF_CONSTS_PTR == 16);
+    assert!(NmjitDirectCallEntry::OFF_LEAF_ID == 24);
     assert!(WorldBases::OFF_FUNCTION_EPOCH_PTR == 0);
     assert!(WorldBases::OFF_ITU_INVALIDATION_SEQ_PTR == 8);
 };

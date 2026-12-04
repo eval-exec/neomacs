@@ -1787,7 +1787,9 @@ impl Context {
         else {
             #[cfg(feature = "jit")]
             {
-                self.cached_nmjit_era = None;
+                if let Some(cache) = self.cached_nmjit_era.take() {
+                    cache.registry.shutdown_bg_worker();
+                }
             }
             self.reset_parallel_activation_on_teardown();
             return;
@@ -1913,7 +1915,9 @@ impl Context {
         // 0 B retained on teardown (`N-b`).
         #[cfg(feature = "jit")]
         {
-            self.cached_nmjit_era = None;
+            if let Some(cache) = self.cached_nmjit_era.take() {
+                cache.registry.shutdown_bg_worker();
+            }
         }
         // Session-lifetime withdrawal contract (P2): `World::legacy_jit_withdrawn`
         // remains `true` after `teardown_live_parallel_era()` because

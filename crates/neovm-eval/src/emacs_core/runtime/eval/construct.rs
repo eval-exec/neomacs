@@ -2888,6 +2888,10 @@ impl Drop for Context {
             self.green_teardown();
             self.green_release_seat();
         }
+        #[cfg(feature = "jit")]
+        if let Some(cache) = self.cached_nmjit_era.take() {
+            cache.registry.shutdown_bg_worker();
+        }
         super::data::dynamic_module_registry::retire_dynamic_module_registry(
             &self.dynamic_module_registry,
         );

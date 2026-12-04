@@ -2460,6 +2460,10 @@ const _: () = {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BytecodeTierPolicy {
     InterpreterOnly,
+    /// Open live parallel era with `nmjit` enabled (legacy JIT withdrawn):
+    /// iterative interpreter preparation stays active, and only a single
+    /// per-source `nmjit_ssa_memo` byte check gates the cold `nmjit` probe.
+    OpenEraNmjit,
     Adaptive,
     /// [`Self::Adaptive`], and `Op::Call` records the targets of the
     /// body's non-constant call sites (`NEOVM_JIT_FEEDBACK`, P2.1 C3):
@@ -3027,9 +3031,11 @@ impl<'a> Vm<'a> {
         #[cfg(feature = "jit")]
         let tier_policy = if ctx.legacy_jit_withdrawn() {
             if ctx.cached_nmjit_era.is_some()
+                && !knobs.bcall_cache_forced
+                && knobs.tier_policy != BytecodeTierPolicy::InterpreterOnly
                 && super::super::eval::parallel_entry::owner_local::nmjit_enabled()
             {
-                knobs.tier_policy
+                BytecodeTierPolicy::OpenEraNmjit
             } else {
                 BytecodeTierPolicy::InterpreterOnly
             }
@@ -11229,12 +11235,15 @@ impl<'a> Vm<'a> {
         let ResolvedStackCallTarget::ByteCode { callee } = target else {
             return target;
         };
-        let interpreter_only = self.uses_interpreter_only_tier();
+        // Reject pre-era Adaptive VMs immediately (they use `dispatch_bytecode_tier`);
+        // `InterpreterOnly` and `OpenEraNmjit` both pass in a single byte compare.
         #[cfg(feature = "jit")]
-        let open_era_nmjit = !interpreter_only && self.ctx.cached_nmjit_era.is_some();
-        #[cfg(not(feature = "jit"))]
-        let open_era_nmjit = false;
-        if !interpreter_only && !open_era_nmjit {
+        if !matches!(
+            self.bytecode_tier_policy,
+            BytecodeTierPolicy::InterpreterOnly | BytecodeTierPolicy::OpenEraNmjit
+        ) && !self.uses_interpreter_only_tier()
+            && self.ctx.cached_nmjit_era.is_none()
+        {
             return target;
         }
         // Peek without passing the observed `get_bytecode_data` chokepoint (or
@@ -11248,27 +11257,64 @@ impl<'a> Vm<'a> {
         if !self.can_enter_interpreter_frame_iteratively(code, nargs) {
             return target;
         }
-        // In an open era (`S4`), non-`nmjit` callees memoize `INELIGIBLE` on
-        // their own `LazyGnuCode` cell (same cache line as `iterative_admission`),
-        // so polymorphic misses never re-probe the registry or bump heat;
-        // eligible candidates fall into the cold `probe_nmjit_bcall_tier` helper
-        // and stay uncached in `recent_interpreter_call`.
-        let mut cacheable = true;
+        // Single load of `code.lazy_gnu_code` shared between the open-era
+        // `nmjit_ssa_memo` byte check (`S4`) and `ActiveCodeView` construction:
+        // on polymorphic non-candidate `.elc` misses, `NEOVM_NMJIT=1` pays only
+        // one L1 byte compare on the already-loaded `LazyGnuCode` pointer.
         #[cfg(feature = "jit")]
-        if open_era_nmjit && !code.is_nmjit_ssa_ineligible_fast() {
-            use crate::emacs_core::jit::parallel::NmjitBcallProbe;
-            match self.ctx.probe_nmjit_bcall_tier(code) {
-                NmjitBcallProbe::Ineligible => {}
-                NmjitBcallProbe::Warming => {
-                    cacheable = false;
-                }
-                NmjitBcallProbe::DispatchNmjit => {
-                    return target;
+        let open_era_nmjit = match self.bytecode_tier_policy {
+            BytecodeTierPolicy::InterpreterOnly => false,
+            BytecodeTierPolicy::OpenEraNmjit => true,
+            BytecodeTierPolicy::Adaptive | BytecodeTierPolicy::AdaptiveRecording => {
+                !self.uses_interpreter_only_tier()
+            }
+        };
+        #[cfg_attr(not(feature = "jit"), allow(unused_mut))]
+        let mut cacheable = true;
+        let ops: &[Op] = if let Some(lazy) = code.lazy_gnu_code().as_deref() {
+            #[cfg(feature = "jit")]
+            if open_era_nmjit
+                && lazy.nmjit_ssa_memo() != super::chunk::LazyGnuCode::NMJIT_SSA_MEMO_INELIGIBLE
+            {
+                use crate::emacs_core::jit::parallel::NmjitBcallProbe;
+                match self.ctx.probe_nmjit_bcall_tier(code) {
+                    NmjitBcallProbe::Ineligible => {}
+                    NmjitBcallProbe::Warming => {
+                        cacheable = false;
+                    }
+                    NmjitBcallProbe::DispatchNmjit => {
+                        return target;
+                    }
                 }
             }
-        }
+            if let Some(decoded) = lazy.decoded_ready() {
+                decoded.ops()
+            } else {
+                code.executable_ops()
+            }
+        } else {
+            #[cfg(feature = "jit")]
+            if open_era_nmjit && !code.is_nmjit_ssa_ineligible_fast() {
+                use crate::emacs_core::jit::parallel::NmjitBcallProbe;
+                match self.ctx.probe_nmjit_bcall_tier(code) {
+                    NmjitBcallProbe::Ineligible => {}
+                    NmjitBcallProbe::Warming => {
+                        cacheable = false;
+                    }
+                    NmjitBcallProbe::DispatchNmjit => {
+                        return target;
+                    }
+                }
+            }
+            code.ops()
+        };
+        let call = PreparedInterpreterCall {
+            callee,
+            code: ActiveCodeView {
+                ops: std::ptr::NonNull::from(ops),
+            },
+        };
 
-        let call = PreparedInterpreterCall::new(callee, code);
         if cacheable && !compiler_overrides_active && func_val.as_bare_symbol_id().is_some() {
             self.recent_interpreter_call
                 .replace(func_val, nargs, function_epoch, call);

@@ -273,6 +273,8 @@ fn nmjit_preserve_all_trampoline_roundtrip_and_cfi_emission() {
     };
     let mut poll_ctx = NmjitPollContext {
         on_poll: &mut on_poll,
+        on_call: None,
+        on_resume_callee_deopt: None,
         last_error: None,
     };
     rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast();
@@ -420,6 +422,8 @@ fn nmjit_itu_guard_deopts_at_guard_pc_on_seq_bump() {
     };
     let mut poll_ctx = NmjitPollContext {
         on_poll: &mut on_poll,
+        on_call: None,
+        on_resume_callee_deopt: None,
         last_error: None,
     };
     rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast();
@@ -684,6 +688,8 @@ fn nmjit_uncounted_cons_listlen_exact_roots_capacity_and_liveness() {
     };
     let mut poll_ctx = NmjitPollContext {
         on_poll: &mut on_poll,
+        on_call: None,
+        on_resume_callee_deopt: None,
         last_error: None,
     };
     rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast();
@@ -869,6 +875,8 @@ fn nmjit_native_frame_only_root_survives_real_gc_sweep_and_reclaim() {
     };
     let mut poll_ctx = NmjitPollContext {
         on_poll: &mut on_poll,
+        on_call: None,
+        on_resume_callee_deopt: None,
         last_error: None,
     };
     rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast();
@@ -2378,6 +2386,8 @@ fn nmjit_poll_slow_rust_aborts_fail_closed_on_on_poll_panic() {
         };
         let mut poll_ctx = NmjitPollContext {
             on_poll: &mut on_poll,
+            on_call: None,
+            on_resume_callee_deopt: None,
             last_error: None,
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast();

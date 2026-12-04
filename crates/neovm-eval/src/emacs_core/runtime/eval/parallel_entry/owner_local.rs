@@ -861,6 +861,8 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         };
         let mut poll_ctx = NmjitPollContext {
             on_poll: &mut on_poll,
+            on_call: None,
+            on_resume_callee_deopt: None,
             last_error: None,
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
@@ -903,7 +905,7 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
                 }
                 None
             }
-            Ok(NmjitRunOutcome::Error) => {
+            Ok(NmjitRunOutcome::Error) | Ok(NmjitRunOutcome::Signal) => {
                 Some(Err(poll_error.unwrap_or(RendezvousError::Publication)))
             }
             Err(_) => None,

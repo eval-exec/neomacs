@@ -43,11 +43,12 @@ use super::loop_compiler::{
     CompiledLoopCode, FinalizedLoopEntry, LoopExecutableMemory, emit_deopt_return, emit_tag_fixnum,
 };
 use super::runtime_v2::{
-    DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, MAX_DEOPT_SPILL_WORDS,
-    NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases, itu_invalidation_seq,
-    nmjit_alloc_float, nmjit_aset_vector,
+    DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
+    MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, NmjitCallStatus,
+    NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
+    itu_invalidation_seq, nmjit_alloc_float, nmjit_aset_vector,
 };
-use super::trampoline::{append_perf_map_entry, poll_trampoline};
+use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, FunctionParams, Op};
 use crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops;
@@ -131,6 +132,57 @@ fn collect_sqrt_call_pcs(func: &ir::Func, constants: &[Value]) -> HashSet<u32> {
     pcs
 }
 
+/// Find every `Opcode::Opaque(Op::Call(n))` (`n <= 4`, not in `sqrt_sites`)
+/// whose callee operand resolves to a constant bare symbol, assigning up to
+/// [`MAX_DIRECT_CALL_SLOTS`] pointer-free [`DirectCallSpec`] slots (`Slice 3.2c`).
+fn collect_direct_call_sites(
+    func: &ir::Func,
+    constants: &[Value],
+    sqrt_sites: &HashSet<u32>,
+) -> (Vec<DirectCallSpec>, HashMap<u32, usize>) {
+    let mut specs: Vec<DirectCallSpec> = Vec::new();
+    let mut pc_to_slot: HashMap<u32, usize> = HashMap::new();
+    for inst in &func.insts {
+        let nargs = match inst.op {
+            ir::Opcode::Opaque(Op::Call(n)) | ir::Opcode::OpaqueBool(Op::Call(n)) => n,
+            _ => continue,
+        };
+        if (nargs as usize) > 4
+            || inst.args.len() != nargs as usize + 1
+            || sqrt_sites.contains(&inst.pc)
+        {
+            continue;
+        }
+        let Some(callee_val) = func.resolve(inst.args[0]) else {
+            continue;
+        };
+        let ir::ValueDef::Inst(def_id) = func.values[callee_val.index()].def else {
+            continue;
+        };
+        let ir::Opcode::Const(cidx) = func.insts[def_id.index()].op else {
+            continue;
+        };
+        let Some(const_val) = constants.get(cidx as usize).copied() else {
+            continue;
+        };
+        let Some(sym_id) = const_val.as_bare_symbol_id() else {
+            continue;
+        };
+        let spec = DirectCallSpec { sym_id, nargs };
+        let slot_idx = if let Some(existing) = specs.iter().position(|&s| s == spec) {
+            existing
+        } else if specs.len() < MAX_DIRECT_CALL_SLOTS {
+            let idx = specs.len();
+            specs.push(spec);
+            idx
+        } else {
+            continue;
+        };
+        pc_to_slot.insert(inst.pc, slot_idx);
+    }
+    (specs, pc_to_slot)
+}
+
 /// GC-independent SSA build snapshot captured from a [`ByteCodeFunction`]
 /// under `RunAccess` / `BatonWorldTurn` so the `opt` pass pipeline and
 /// Cranelift codegen can run completely outside `RunAccess` (e.g., inside
@@ -146,6 +198,8 @@ pub(crate) struct SsaBuildSnapshot {
     func: ir::Func,
     feedback: Vec<crate::emacs_core::jit::NumericFeedback>,
     sqrt_sites: HashSet<u32>,
+    direct_call_specs: Vec<DirectCallSpec>,
+    direct_call_by_pc: HashMap<u32, usize>,
     source_constants_len: usize,
     pub(crate) compile_itu_seq: u64,
     pub(crate) dynamic_prefix: usize,
@@ -206,10 +260,14 @@ impl SsaBuildSnapshot {
         })
         .map_err(|e| ParallelCompileError::Define(format!("opt build failed: {e:?}")))?;
         let sqrt_sites = collect_sqrt_call_pcs(&func, constants);
+        let (direct_call_specs, direct_call_by_pc) =
+            collect_direct_call_sites(&func, constants, &sqrt_sites);
         Ok(Self {
             func,
             feedback: feedback.to_vec(),
             sqrt_sites,
+            direct_call_specs,
+            direct_call_by_pc,
             source_constants_len: constants.len(),
             compile_itu_seq,
             dynamic_prefix,
@@ -233,7 +291,12 @@ impl SsaBuildSnapshot {
         let mut opts = SsaCompileOptions::for_source_constants(self.source_constants_len)
             .with_inlines_sqrt(used_sqrt);
         opts.compile_itu_seq = Some(self.compile_itu_seq);
-        compile_opt_ssa(&self.func, opts)
+        compile_opt_ssa_with_direct_calls(
+            &self.func,
+            opts,
+            self.direct_call_specs,
+            &self.direct_call_by_pc,
+        )
     }
 }
 
@@ -257,6 +320,15 @@ pub(crate) fn compile_opt_ssa(
     func: &ir::Func,
     options: SsaCompileOptions,
 ) -> Result<CompiledLoopCode, ParallelCompileError> {
+    compile_opt_ssa_with_direct_calls(func, options, Vec::new(), &HashMap::new())
+}
+
+fn compile_opt_ssa_with_direct_calls(
+    func: &ir::Func,
+    options: SsaCompileOptions,
+    direct_call_specs: Vec<DirectCallSpec>,
+    direct_call_by_pc: &HashMap<u32, usize>,
+) -> Result<CompiledLoopCode, ParallelCompileError> {
     func.verify()
         .map_err(|e| ParallelCompileError::Define(format!("opt IR verify failed: {e:?}")))?;
     if func.osr.is_some() {
@@ -275,7 +347,7 @@ pub(crate) fn compile_opt_ssa(
         ));
     }
 
-    let (min_constants_len, mut needs_world_heap) =
+    let (min_constants_len, mut needs_world_heap, has_polls, has_calls) =
         validate_ssa_func(func, options.source_constants_len)?;
     // If `sqrt` was inlined, require Main's `world_heap != null` (parallel
     // owners cannot validate `'sqrt`'s obarray cell outside a ticket and
@@ -297,6 +369,11 @@ pub(crate) fn compile_opt_ssa(
         };
 
     let tramp = poll_trampoline()?;
+    let call_tramps = if has_calls {
+        Some(call_transition_trampolines()?)
+    } else {
+        None
+    };
 
     let mut flag_builder = settings::builder();
     flag_builder
@@ -317,6 +394,16 @@ pub(crate) fn compile_opt_ssa(
     if needs_world_heap {
         jit_builder.symbol("nmjit_alloc_float", nmjit_alloc_float as *const u8);
         jit_builder.symbol("nmjit_aset_vector", nmjit_aset_vector as *const u8);
+    }
+    if let Some(ct) = call_tramps {
+        jit_builder.symbol(
+            "nmjit_call_general_trampoline",
+            ct.call_general_addr() as *const u8,
+        );
+        jit_builder.symbol(
+            "nmjit_resume_callee_deopt_trampoline",
+            ct.resume_callee_deopt_addr() as *const u8,
+        );
     }
     let mut memory = LoopExecutableMemory {
         module: ManuallyDrop::new(JITModule::new(jit_builder)),
@@ -356,6 +443,33 @@ pub(crate) fn compile_opt_ssa(
         (None, None)
     };
 
+    let (call_general_id, resume_callee_deopt_id) = if has_calls {
+        let mut cg_sig = Signature::new(c_conv);
+        for _ in 0..6 {
+            cg_sig.params.push(AbiParam::new(types::I64));
+        }
+        cg_sig.returns.push(AbiParam::new(types::I64));
+        let cg_id = module
+            .declare_function("nmjit_call_general_trampoline", Linkage::Import, &cg_sig)
+            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+
+        let mut rc_sig = Signature::new(c_conv);
+        for _ in 0..7 {
+            rc_sig.params.push(AbiParam::new(types::I64));
+        }
+        rc_sig.returns.push(AbiParam::new(types::I64));
+        let rc_id = module
+            .declare_function(
+                "nmjit_resume_callee_deopt_trampoline",
+                Linkage::Import,
+                &rc_sig,
+            )
+            .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
+        (Some(cg_id), Some(rc_id))
+    } else {
+        (None, None)
+    };
+
     let mut sig = Signature::new(c_conv);
     sig.params.push(AbiParam::new(types::I64));
     sig.params.push(AbiParam::new(types::I64));
@@ -367,12 +481,21 @@ pub(crate) fn compile_opt_ssa(
         .map_err(|e| ParallelCompileError::Module(e.to_string()))?;
 
     let mut context = module.make_context();
-    context.func.signature = sig;
+    context.func.signature = sig.clone();
     let poll_ref = module.declare_func_in_func(poll_id, &mut context.func);
     let alloc_float_ref =
         alloc_float_id.map(|id| module.declare_func_in_func(id, &mut context.func));
     let aset_vector_ref =
         aset_vector_id.map(|id| module.declare_func_in_func(id, &mut context.func));
+    let call_general_ref =
+        call_general_id.map(|id| module.declare_func_in_func(id, &mut context.func));
+    let resume_callee_deopt_ref =
+        resume_callee_deopt_id.map(|id| module.declare_func_in_func(id, &mut context.func));
+    let direct_call_sig_ref = if has_calls && !direct_call_specs.is_empty() {
+        Some(context.func.import_signature(sig))
+    } else {
+        None
+    };
 
     let target_config = module.target_config();
     let mut deopt_descs = Vec::new();
@@ -386,7 +509,12 @@ pub(crate) fn compile_opt_ssa(
             poll_ref,
             alloc_float_ref,
             aset_vector_ref,
+            call_general_ref,
+            resume_callee_deopt_ref,
+            direct_call_sig_ref,
+            direct_call_by_pc,
             needs_world_heap,
+            has_calls,
             &poll_roots,
             max_poll_roots,
             compile_itu_seq,
@@ -401,7 +529,7 @@ pub(crate) fn compile_opt_ssa(
 
     module
         .define_function(func_id, &mut context)
-        .map_err(|e| ParallelCompileError::Define(e.to_string()))?;
+        .map_err(|e| ParallelCompileError::Define(format!("{e:?}")))?;
     let compiled = context
         .compiled_code()
         .ok_or_else(|| ParallelCompileError::Finalize("missing compiled code".into()))?;
@@ -457,6 +585,13 @@ pub(crate) fn compile_opt_ssa(
         false,
         true,
         options.inlines_sqrt,
+        has_polls && options.emit_polls,
+        has_calls,
+        if has_calls {
+            direct_call_specs
+        } else {
+            Vec::new()
+        },
         safepoints,
         deopt_descs,
         Vec::new(),
@@ -482,7 +617,7 @@ fn clif_type_for_rep(rep: ir::Rep) -> Result<types::Type, ParallelCompileError> 
 fn validate_ssa_func(
     func: &ir::Func,
     source_constants_len: usize,
-) -> Result<(usize, bool), ParallelCompileError> {
+) -> Result<(usize, bool, bool, bool), ParallelCompileError> {
     for val in &func.values {
         if !matches!(val.def, ir::ValueDef::Alias(_)) {
             clif_type_for_rep(val.rep)?;
@@ -491,7 +626,7 @@ fn validate_ssa_func(
     for frame in &func.frames {
         if frame.handlers != 0 || frame.binds != 0 {
             return Err(ParallelCompileError::Define(
-                "frames with active handlers or dynamic binds are not supported in Slice 3.2b"
+                "frames with active handlers or dynamic binds are not supported in Slice 3.2c"
                     .into(),
             ));
         }
@@ -505,6 +640,8 @@ fn validate_ssa_func(
 
     let mut min_constants_len = 0usize;
     let mut needs_world_heap = false;
+    let mut has_polls = false;
+    let mut has_calls = false;
     let array_offsets_ok = jit_layout::heap::plain_array_offsets().is_some();
 
     for (b_idx, block) in func.blocks.iter().enumerate() {
@@ -636,8 +773,10 @@ fn validate_ssa_func(
                 | ir::Opcode::LoadCar
                 | ir::Opcode::LoadCdr
                 | ir::Opcode::ItuGuard(_)
-                | ir::Opcode::Poll
                 | ir::Opcode::PublishRoot => {}
+                ir::Opcode::Poll => {
+                    has_polls = true;
+                }
                 ir::Opcode::CheckEq(bits) => {
                     // SAFETY: inspecting immediate tag bits only, never dereferencing.
                     let is_heap = unsafe { Value::from_bits(bits.0 as usize).is_heap_object() };
@@ -658,22 +797,31 @@ fn validate_ssa_func(
                 ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => {
                     if !opaque_op_supported(op, array_offsets_ok) {
                         return Err(ParallelCompileError::Define(format!(
-                            "unsupported opaque op {op:?} in Slice 3.2b"
+                            "unsupported opaque op {op:?} in Slice 3.2c"
                         )));
                     }
-                    if matches!(op, Op::Aset) {
+                    if let Op::Call(n) = *op {
+                        if (n as usize) > MAX_NMJIT_CALL_ARGS || inst.args.len() != (n as usize) + 1
+                        {
+                            return Err(ParallelCompileError::Define(format!(
+                                "Op::Call({n}) exceeds MAX_NMJIT_CALL_ARGS ({MAX_NMJIT_CALL_ARGS})"
+                            )));
+                        }
+                        has_calls = true;
+                        needs_world_heap = true;
+                    } else if matches!(op, Op::Aset) {
                         needs_world_heap = true;
                     }
                 }
                 other => {
                     return Err(ParallelCompileError::Define(format!(
-                        "unsupported SSA opcode {other:?} in Slice 3.2b"
+                        "unsupported SSA opcode {other:?} in Slice 3.2c"
                     )));
                 }
             }
         }
     }
-    Ok((min_constants_len, needs_world_heap))
+    Ok((min_constants_len, needs_world_heap, has_polls, has_calls))
 }
 
 fn opaque_op_supported(op: &Op, array_offsets_ok: bool) -> bool {
@@ -707,6 +855,7 @@ fn opaque_op_supported(op: &Op, array_offsets_ok: bool) -> bool {
         | Op::Max
         | Op::Min
         | Op::Aset => true,
+        Op::Call(n) => (*n as usize) <= MAX_NMJIT_CALL_ARGS,
         Op::Aref => array_offsets_ok,
         _ => false,
     }
@@ -829,15 +978,29 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
     }
 
     // Second pass: walk each block backwards to record the exact rooted set at
-    // every `Opcode::Poll`.
+    // every safepoint (`Opcode::Poll` and `Opcode::Opaque(Op::Call(_))`).
     let mut poll_roots = HashMap::new();
     for (b_idx, block) in func.blocks.iter().enumerate() {
         let mut cur = live_out[b_idx].clone();
         for &inst_id in block.insts.iter().rev() {
             let inst = &func.insts[inst_id.index()];
-            if inst.op == ir::Opcode::Poll {
+            // Remove `inst.result` BEFORE capturing the safepoint's live-across
+            // set: a call produces its result AFTER the safepoint, so it is not
+            // defined or live before the call.
+            if let Some(res) = inst.result {
+                cur.remove(&resolve(res));
+            }
+            let is_safepoint = matches!(
+                inst.op,
+                ir::Opcode::Poll
+                    | ir::Opcode::Opaque(Op::Call(_))
+                    | ir::Opcode::OpaqueBool(Op::Call(_))
+            );
+            if is_safepoint {
                 let mut rooted_set = cur.clone();
-                add_frame(&mut rooted_set, inst.frame);
+                if inst.op == ir::Opcode::Poll {
+                    add_frame(&mut rooted_set, inst.frame);
+                }
                 let mut roots: Vec<ir::Value> = rooted_set
                     .into_iter()
                     .filter(|&v| {
@@ -847,9 +1010,6 @@ fn compute_poll_roots(func: &ir::Func) -> HashMap<ir::Inst, Vec<ir::Value>> {
                     .collect();
                 roots.sort_unstable();
                 poll_roots.insert(inst_id, roots);
-            }
-            if let Some(res) = inst.result {
-                cur.remove(&resolve(res));
             }
             for &arg in &inst.args {
                 cur.insert(resolve(arg));
@@ -867,11 +1027,18 @@ struct SsaLowerer<'a, 'b> {
     poll_ref: cranelift_codegen::ir::FuncRef,
     alloc_float_ref: Option<cranelift_codegen::ir::FuncRef>,
     aset_vector_ref: Option<cranelift_codegen::ir::FuncRef>,
+    call_general_ref: Option<cranelift_codegen::ir::FuncRef>,
+    resume_callee_deopt_ref: Option<cranelift_codegen::ir::FuncRef>,
+    direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
+    direct_call_by_pc: &'a HashMap<u32, usize>,
     needs_world_heap: bool,
     poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
     /// Pre-allocated `ExplicitSlot`s: slot 0 = `callee_func`, slots `1..=max_poll_roots`
-    /// = live heap roots across `Opcode::Poll`.
+    /// = live heap roots across `Opcode::Poll` and `Op::Call(_)`.
     root_slots: Vec<StackSlot>,
+    call_args_slot: Option<StackSlot>,
+    call_result_slot: Option<StackSlot>,
+    callee_deopt_slot: Option<StackSlot>,
     vars: Vec<Option<Variable>>,
     clif_blocks: Vec<ClifBlock>,
     deopt_descs: &'a mut Vec<DeoptDesc>,
@@ -886,7 +1053,16 @@ struct SsaLowerer<'a, 'b> {
     v_itu_ptr: Option<Variable>,
     compile_itu_seq: Option<u64>,
     err_blk: ClifBlock,
+    signal_blk: ClifBlock,
     arity_deopt_blk: ClifBlock,
+    /// True if this function contains any side-effecting opcode: native
+    /// mutation (`StoreVecElem`, `Opaque(Op::Aset | Op::Setcar | Op::Setcdr |
+    /// Op::VarSet(_))`) or any Lisp call (`CallGeneral`, `DirectCall`).
+    /// No frameless `DeoptReason::Fallback` may be emitted when true (even
+    /// across a loop back-edge) because `DirectCall` treats `Fallback` as
+    /// pre-mutation and retries the callee from pc 0, and a caller cannot
+    /// resume framelessly after a call (`S3'` / `N4`).
+    has_side_effect: bool,
 }
 
 impl<'a, 'b> SsaLowerer<'a, 'b> {
@@ -898,7 +1074,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         poll_ref: cranelift_codegen::ir::FuncRef,
         alloc_float_ref: Option<cranelift_codegen::ir::FuncRef>,
         aset_vector_ref: Option<cranelift_codegen::ir::FuncRef>,
+        call_general_ref: Option<cranelift_codegen::ir::FuncRef>,
+        resume_callee_deopt_ref: Option<cranelift_codegen::ir::FuncRef>,
+        direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
+        direct_call_by_pc: &'a HashMap<u32, usize>,
         needs_world_heap: bool,
+        has_calls: bool,
         poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
         max_poll_roots: usize,
         compile_itu_seq: Option<u64>,
@@ -910,6 +1091,23 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 fb.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3))
             })
             .collect();
+        let call_args_slot = has_calls.then(|| {
+            fb.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                (MAX_NMJIT_CALL_ARGS * 8) as u32,
+                3,
+            ))
+        });
+        let call_result_slot = has_calls.then(|| {
+            fb.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3))
+        });
+        let callee_deopt_slot = (has_calls && direct_call_sig_ref.is_some()).then(|| {
+            fb.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                std::mem::size_of::<NmjitDeoptOut>() as u32,
+                3,
+            ))
+        });
 
         let mut vars = vec![None; func.values.len()];
         for (i, vd) in func.values.iter().enumerate() {
@@ -945,6 +1143,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
         let err_blk = fb.create_block();
         fb.set_cold_block(err_blk);
+        let signal_blk = fb.create_block();
+        fb.set_cold_block(signal_blk);
         let arity_deopt_blk = fb.create_block();
         fb.set_cold_block(arity_deopt_blk);
 
@@ -955,9 +1155,16 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             poll_ref,
             alloc_float_ref,
             aset_vector_ref,
+            call_general_ref,
+            resume_callee_deopt_ref,
+            direct_call_sig_ref,
+            direct_call_by_pc,
             needs_world_heap,
             poll_roots,
             root_slots,
+            call_args_slot,
+            call_result_slot,
+            callee_deopt_slot,
             vars,
             clif_blocks,
             deopt_descs,
@@ -972,7 +1179,18 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             v_itu_ptr,
             compile_itu_seq,
             err_blk,
+            signal_blk,
             arity_deopt_blk,
+            has_side_effect: func.insts.iter().any(|inst| {
+                matches!(
+                    inst.op,
+                    ir::Opcode::StoreVecElem
+                        | ir::Opcode::Opaque(
+                            Op::Aset | Op::Setcar | Op::Setcdr | Op::VarSet(_) | Op::Call(_)
+                        )
+                        | ir::Opcode::OpaqueBool(Op::Call(_))
+                )
+            }),
         })
     }
 
@@ -1113,6 +1331,14 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .ins()
             .iconst(types::I32, NmjitLoopExit::Error as i64);
         self.fb.ins().return_(&[err_ret]);
+
+        // Shared signal/throw exit block (`Slice 3.2c`).
+        self.fb.switch_to_block(self.signal_blk);
+        let sig_ret = self
+            .fb
+            .ins()
+            .iconst(types::I32, NmjitLoopExit::Signal as i64);
+        self.fb.ins().return_(&[sig_ret]);
 
         // Prologue arity-mismatch deopt block (non-resumable pc-0 fallback).
         let arity_deopt_id = self.alloc_deopt_id();
@@ -1265,6 +1491,17 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             let deopt_id = self.alloc_deopt_id();
             self.emit_deopt_here_with_id(fid, reason, deopt_id)?;
         } else {
+            // `S3'` / `N4`: A frameless `DeoptReason::Fallback` MUST NEVER appear
+            // in a function with a natively-mutating op (`StoreVecElem`,
+            // `Opaque(Op::Aset | Setcar | Setcdr | VarSet)`) or any Lisp call
+            // (`CallGeneral` / `DirectCall`), because `DirectCall` treats
+            // `Fallback` as pre-mutation and a caller cannot resume framelessly
+            // after a call. Refuse compilation gracefully (never panic).
+            if self.has_side_effect {
+                return Err(ParallelCompileError::Define(
+                    "frameless Fallback deopt forbidden in side-effecting function".into(),
+                ));
+            }
             // R1: Frameless deopts MUST NEVER emit a resumable descriptor or
             // resume mid-body with an empty operand stack — emit a clean
             // `DeoptReason::Fallback` (`deopt_id = 0`) so Main re-runs from pc 0.
@@ -2272,6 +2509,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 None
             }
             ir::Opcode::PublishRoot => None,
+            ir::Opcode::Opaque(Op::Call(n)) | ir::Opcode::OpaqueBool(Op::Call(n)) => {
+                Some(self.emit_call_op(inst_id, inst.pc, *n as usize, &inst.args, out_rep)?)
+            }
             ir::Opcode::Opaque(op) => self.emit_opaque_op(op, &inst.args, out_rep, inst.frame)?,
             ir::Opcode::OpaqueBool(op) => {
                 self.emit_opaque_op(op, &inst.args, out_rep, inst.frame)?
@@ -2362,12 +2602,31 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             );
         }
 
-        // Reload `callee_func` and EVERY spilled root (write-back safe!).
+        // Reload `callee_func`, refreshed `callee_constants_ptr`, and EVERY
+        // spilled root (write-back safe across moving GC!).
         let reloaded_callee =
             self.fb
                 .ins()
                 .stack_load(types::I64, types::I64, self.root_slots[0], 0);
         self.fb.def_var(self.v_callee, reloaded_callee);
+        let reloaded_consts = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+        );
+        self.fb.def_var(self.v_consts_ptr, reloaded_consts);
+        // `B1'`: `on_poll` refreshes `rt.poll_word_ptr` via
+        // `refresh_after_transition`; reload `v_poll_ptr` so subsequent
+        // back-edge polls immediately observe `ALWAYS_POLL_ONE` or restored
+        // `ASYNC_ATTENTION`.
+        let reloaded_poll = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_POLL_WORD_PTR,
+        );
+        self.fb.def_var(self.v_poll_ptr, reloaded_poll);
         for (i, &rv) in roots.iter().enumerate() {
             let reloaded =
                 self.fb
@@ -2400,6 +2659,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         if let (Some(fid), Some(id)) = (frame, poll_deopt_id) {
             self.emit_deopt_here_with_id(fid, DeoptReason::InterruptOrClosing, id)?;
         } else {
+            if self.has_side_effect {
+                return Err(ParallelCompileError::Define(
+                    "frameless poll Fallback deopt forbidden in side-effecting function".into(),
+                ));
+            }
             let rt_val = self.fb.use_var(self.v_rt);
             emit_deopt_return(self.fb, rt_val, 0, DeoptReason::Fallback, &[]);
         }
@@ -2596,6 +2860,503 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
         };
         Ok(Some(val))
+    }
+
+    fn emit_as_tagged(&mut self, arg: ir::Value) -> Result<ClifValue, ParallelCompileError> {
+        let cv = self.use_val(arg);
+        match self.val_rep(arg) {
+            ir::Rep::Tagged | ir::Rep::TaggedFix => Ok(cv),
+            ir::Rep::RawInt => Ok(emit_tag_fixnum(self.fb, cv)),
+            ir::Rep::Bool => {
+                let t_val = self.fb.ins().iconst(types::I64, Value::T.bits() as i64);
+                let nil_val = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
+                Ok(self.fb.ins().select(cv, t_val, nil_val))
+            }
+            ir::Rep::RawF64 => {
+                let rt = self.fb.use_var(self.v_rt);
+                let af_ref = self
+                    .alloc_float_ref
+                    .expect("alloc_float_ref declared when needs_world_heap");
+                let call = self.fb.ins().call(af_ref, &[rt, cv]);
+                Ok(self.fb.inst_results(call)[0])
+            }
+            other => Err(ParallelCompileError::Define(format!(
+                "cannot box argument rep {other:?} for Op::Call"
+            ))),
+        }
+    }
+
+    /// Lower `Op::Call(nargs)` with:
+    /// - Fast path (`DirectCall`): when `direct_call_by_pc` assigned a slot and
+    ///   `rt.direct_calls_ptr[slot].entry != 0`, invokes the call-free,
+    ///   non-polling compiled leaf directly via `call_indirect` with ZERO
+    ///   `UserStackMap` spills and ZERO VM/backtrace transitions (~15 insns).
+    /// - Cold / general path (`CallGeneral` & `ResumeCalleeDeopt`): spills live
+    ///   heap roots into `root_slots`, invokes the Cranelift transition
+    ///   trampoline with a `UserStackMap` covering `root_slots[0..=roots.len()]`,
+    ///   reloads post-GC roots + `callee_constants_ptr`, and propagates any
+    ///   escaped Lisp signal via `signal_blk`.
+    fn emit_call_op(
+        &mut self,
+        inst_id: ir::Inst,
+        call_pc: u32,
+        nargs: usize,
+        args: &[ir::Value],
+        out_rep: Option<ir::Rep>,
+    ) -> Result<ClifValue, ParallelCompileError> {
+        let rt = self.fb.use_var(self.v_rt);
+        let call_args_slot = self
+            .call_args_slot
+            .expect("call_args_slot allocated when has_calls");
+        let call_result_slot = self
+            .call_result_slot
+            .expect("call_result_slot allocated when has_calls");
+        let call_general_ref = self
+            .call_general_ref
+            .expect("call_general_ref declared when has_calls");
+
+        // Stage callee and arguments as tagged `Value`s.
+        let callee_tagged = self.emit_as_tagged(args[0])?;
+        let mut staged_args = Vec::with_capacity(nargs);
+        for &a in &args[1..=nargs] {
+            staged_args.push(self.emit_as_tagged(a)?);
+        }
+        for (i, &av) in staged_args.iter().enumerate() {
+            self.fb
+                .ins()
+                .stack_store(types::I64, av, call_args_slot, (i as i32) * 8);
+        }
+        let call_args_ptr = self.fb.ins().stack_addr(types::I64, call_args_slot, 0);
+        let call_result_ptr = self.fb.ins().stack_addr(types::I64, call_result_slot, 0);
+        let nargs_val = self.fb.ins().iconst(types::I64, nargs as i64);
+
+        let roots: Vec<ir::Value> = self.poll_roots.get(&inst_id).cloned().unwrap_or_default();
+
+        let after_call = self.fb.create_block();
+        self.fb.append_block_param(after_call, types::I64);
+        let general_blk = self.fb.create_block();
+
+        let direct_slot = self.direct_call_by_pc.get(&call_pc).copied();
+        if let (Some(slot_idx), Some(sig_ref), Some(callee_deopt_slot), Some(resume_ref)) = (
+            direct_slot,
+            self.direct_call_sig_ref,
+            self.callee_deopt_slot,
+            self.resume_callee_deopt_ref,
+        ) {
+            self.fb.set_cold_block(general_blk);
+            let dc_ptr = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR,
+            );
+            let dc_len = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN,
+            );
+            let slot_ok =
+                self.fb
+                    .ins()
+                    .icmp_imm(IntCC::UnsignedGreaterThan, dc_len, slot_idx as i64);
+            let ptr_ok = self.fb.ins().icmp_imm(IntCC::NotEqual, dc_ptr, 0);
+            let table_ok = self.fb.ins().band(slot_ok, ptr_ok);
+            let check_entry_blk = self.fb.create_block();
+            self.fb
+                .ins()
+                .brif(table_ok, check_entry_blk, &[], general_blk, &[]);
+
+            self.fb.switch_to_block(check_entry_blk);
+            let entry_offset = (slot_idx * NmjitDirectCallEntry::SIZE) as i64;
+            let entry_base = self.fb.ins().iadd_imm(dc_ptr, entry_offset);
+            let callee_entry = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                entry_base,
+                NmjitDirectCallEntry::OFF_ENTRY,
+            );
+            let has_entry = self.fb.ins().icmp_imm(IntCC::NotEqual, callee_entry, 0);
+            let direct_blk = self.fb.create_block();
+            self.fb
+                .ins()
+                .brif(has_entry, direct_blk, &[], general_blk, &[]);
+
+            // Hot DirectCall path: invoke call-free, non-polling leaf directly!
+            //
+            // Async-`C-g` granularity note: because a `DirectCall` target is a
+            // bounded straight-line leaf (no backward edges, no internal calls)
+            // and `populate_direct_calls` clears all direct-call entries
+            // whenever `!ctx.maybe_quit_hot_ok()`, an asynchronous `C-g`
+            // arriving mid-leaf executes at most one straight-line leaf before
+            // the caller's next back-edge poll or call transition checks quit.
+            self.fb.switch_to_block(direct_blk);
+            // `S3'(a)`: Record that a native `DirectCall` executed before
+            // invoking the leaf so a subsequent frameless or unresumable deopt
+            // in the caller never falls back to pc 0 and re-runs side effects.
+            let one_i64 = self.fb.ins().iconst(types::I64, 1);
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                one_i64,
+                rt,
+                OwnerRuntimeV2::OFF_DIRECT_CALL_EXECUTED,
+            );
+            let callee_func_bits = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                entry_base,
+                NmjitDirectCallEntry::OFF_FUNC_BITS,
+            );
+            let callee_consts_ptr = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                entry_base,
+                NmjitDirectCallEntry::OFF_CONSTS_PTR,
+            );
+            let orig_callee = self.fb.use_var(self.v_callee);
+            let orig_consts = self.fb.use_var(self.v_consts_ptr);
+            let orig_deopt_out = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_DEOPT_OUT,
+            );
+            let callee_deopt_ptr = self.fb.ins().stack_addr(types::I64, callee_deopt_slot, 0);
+            // Reset `callee_deopt_slot.deopt_id = 0` and `.reason = Fallback (3)`.
+            let zero_i32 = self.fb.ins().iconst(types::I32, 0);
+            let fallback_i32 = self
+                .fb
+                .ins()
+                .iconst(types::I32, DeoptReason::Fallback as i64);
+            self.fb
+                .ins()
+                .stack_store(types::I64, zero_i32, callee_deopt_slot, 0);
+            self.fb
+                .ins()
+                .stack_store(types::I64, fallback_i32, callee_deopt_slot, 4);
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                callee_func_bits,
+                rt,
+                OwnerRuntimeV2::OFF_CALLEE_FUNC,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                callee_consts_ptr,
+                rt,
+                OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                callee_deopt_ptr,
+                rt,
+                OwnerRuntimeV2::OFF_DEOPT_OUT,
+            );
+            let call = self.fb.ins().call_indirect(
+                sig_ref,
+                callee_entry,
+                &[rt, call_args_ptr, nargs_val, call_result_ptr],
+            );
+            let exit_code = self.fb.inst_results(call)[0];
+            // Immediately restore caller's `rt` callee/constants/deopt_out.
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                orig_callee,
+                rt,
+                OwnerRuntimeV2::OFF_CALLEE_FUNC,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                orig_consts,
+                rt,
+                OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                orig_deopt_out,
+                rt,
+                OwnerRuntimeV2::OFF_DEOPT_OUT,
+            );
+
+            let is_ret =
+                self.fb
+                    .ins()
+                    .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::Returned as i64);
+            let direct_ok_blk = self.fb.create_block();
+            let direct_cold_blk = self.fb.create_block();
+            self.fb.set_cold_block(direct_cold_blk);
+            self.fb
+                .ins()
+                .brif(is_ret, direct_ok_blk, &[], direct_cold_blk, &[]);
+
+            self.fb.switch_to_block(direct_ok_blk);
+            let direct_res = self
+                .fb
+                .ins()
+                .stack_load(types::I64, types::I64, call_result_slot, 0);
+            self.fb
+                .ins()
+                .jump(after_call, &[BlockArg::Value(direct_res)]);
+
+            // Cold direct-call exit (`ReturnedF64` / `Deopt` / `Error`).
+            self.fb.switch_to_block(direct_cold_blk);
+            let is_f64 =
+                self.fb
+                    .ins()
+                    .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::ReturnedF64 as i64);
+            let box_f64_blk = self.fb.create_block();
+            self.fb.set_cold_block(box_f64_blk);
+            let check_deopt_blk = self.fb.create_block();
+            self.fb.set_cold_block(check_deopt_blk);
+            self.fb
+                .ins()
+                .brif(is_f64, box_f64_blk, &[], check_deopt_blk, &[]);
+
+            self.fb.switch_to_block(box_f64_blk);
+            let raw_f64 = self
+                .fb
+                .ins()
+                .stack_load(types::I64, types::F64, call_result_slot, 0);
+            let af_ref = self
+                .alloc_float_ref
+                .expect("alloc_float_ref declared when needs_world_heap");
+            let boxed_call = self.fb.ins().call(af_ref, &[rt, raw_f64]);
+            let boxed_val = self.fb.inst_results(boxed_call)[0];
+            let boxed_ok = self.fb.ins().icmp_imm(IntCC::NotEqual, boxed_val, 0);
+            self.fb.ins().brif(
+                boxed_ok,
+                after_call,
+                &[BlockArg::Value(boxed_val)],
+                self.err_blk,
+                &[],
+            );
+
+            self.fb.switch_to_block(check_deopt_blk);
+            let is_deopt =
+                self.fb
+                    .ins()
+                    .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::Deopt as i64);
+            let classify_deopt_blk = self.fb.create_block();
+            self.fb.set_cold_block(classify_deopt_blk);
+            self.fb
+                .ins()
+                .brif(is_deopt, classify_deopt_blk, &[], self.err_blk, &[]);
+
+            self.fb.switch_to_block(classify_deopt_blk);
+            let c_deopt_id = self
+                .fb
+                .ins()
+                .stack_load(types::I64, types::I32, callee_deopt_slot, 0);
+            let c_reason = self
+                .fb
+                .ins()
+                .stack_load(types::I64, types::I32, callee_deopt_slot, 4);
+            let id_zero = self.fb.ins().icmp_imm(IntCC::Equal, c_deopt_id, 0);
+            let is_fallback =
+                self.fb
+                    .ins()
+                    .icmp_imm(IntCC::Equal, c_reason, DeoptReason::Fallback as i64);
+            let pre_mutation = self.fb.ins().bor(id_zero, is_fallback);
+            let resume_callee_blk = self.fb.create_block();
+            self.fb.set_cold_block(resume_callee_blk);
+            self.fb
+                .ins()
+                .brif(pre_mutation, general_blk, &[], resume_callee_blk, &[]);
+
+            // Mid-body callee deopt (`deopt_id != 0 && reason != Fallback`):
+            // spill caller roots + UserStackMap and resume callee from exact PC!
+            self.fb.switch_to_block(resume_callee_blk);
+            let cur_callee = self.fb.use_var(self.v_callee);
+            self.fb
+                .ins()
+                .stack_store(types::I64, cur_callee, self.root_slots[0], 0);
+            for (i, &rv) in roots.iter().enumerate() {
+                let cv = self.use_val(rv);
+                self.fb
+                    .ins()
+                    .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
+            }
+            let sp = self.fb.ins().get_stack_pointer(types::I64);
+            let slot_val = self.fb.ins().iconst(types::I64, slot_idx as i64);
+            let rc_inst = self.fb.ins().call(
+                resume_ref,
+                &[
+                    rt,
+                    sp,
+                    slot_val,
+                    call_args_ptr,
+                    nargs_val,
+                    callee_deopt_ptr,
+                    call_result_ptr,
+                ],
+            );
+            for slot_i in 0..=roots.len() {
+                self.fb.func.dfg.append_user_stack_map_entry(
+                    rc_inst,
+                    UserStackMapEntry {
+                        ty: types::I64,
+                        slot: self.root_slots[slot_i],
+                        offset: 0,
+                    },
+                );
+            }
+            let rc_status = self.fb.inst_results(rc_inst)[0];
+            let rc_reloaded_callee =
+                self.fb
+                    .ins()
+                    .stack_load(types::I64, types::I64, self.root_slots[0], 0);
+            self.fb.def_var(self.v_callee, rc_reloaded_callee);
+            let rc_reloaded_consts = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+            );
+            self.fb.def_var(self.v_consts_ptr, rc_reloaded_consts);
+            // `B1'`: reload `v_poll_ptr` after `on_resume_callee_deopt` in case
+            // the resumed callee set `quit-flag` or bound `throw-on-input`.
+            let rc_reloaded_poll = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_POLL_WORD_PTR,
+            );
+            self.fb.def_var(self.v_poll_ptr, rc_reloaded_poll);
+            for (i, &rv) in roots.iter().enumerate() {
+                let reloaded =
+                    self.fb
+                        .ins()
+                        .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
+                self.def_val(rv, reloaded);
+            }
+            let rc_ok = self
+                .fb
+                .ins()
+                .icmp_imm(IntCC::Equal, rc_status, NmjitCallStatus::Ok as i64);
+            let rc_ok_blk = self.fb.create_block();
+            let rc_non_ok_blk = self.fb.create_block();
+            self.fb.set_cold_block(rc_non_ok_blk);
+            self.fb
+                .ins()
+                .brif(rc_ok, rc_ok_blk, &[], rc_non_ok_blk, &[]);
+            self.fb.switch_to_block(rc_ok_blk);
+            let rc_res = self
+                .fb
+                .ins()
+                .stack_load(types::I64, types::I64, call_result_slot, 0);
+            self.fb.ins().jump(after_call, &[BlockArg::Value(rc_res)]);
+            self.fb.switch_to_block(rc_non_ok_blk);
+            let rc_sig =
+                self.fb
+                    .ins()
+                    .icmp_imm(IntCC::Equal, rc_status, NmjitCallStatus::Signal as i64);
+            self.fb
+                .ins()
+                .brif(rc_sig, self.signal_blk, &[], self.err_blk, &[]);
+        } else {
+            self.fb.ins().jump(general_blk, &[]);
+        }
+
+        // General `Op::Call(nargs)` transition (`UserStackMap` safepoint).
+        self.fb.switch_to_block(general_blk);
+        let cur_callee = self.fb.use_var(self.v_callee);
+        self.fb
+            .ins()
+            .stack_store(types::I64, cur_callee, self.root_slots[0], 0);
+        for (i, &rv) in roots.iter().enumerate() {
+            let cv = self.use_val(rv);
+            self.fb
+                .ins()
+                .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
+        }
+        let sp = self.fb.ins().get_stack_pointer(types::I64);
+        let cg_inst = self.fb.ins().call(
+            call_general_ref,
+            &[
+                rt,
+                sp,
+                callee_tagged,
+                call_args_ptr,
+                nargs_val,
+                call_result_ptr,
+            ],
+        );
+        for slot_i in 0..=roots.len() {
+            self.fb.func.dfg.append_user_stack_map_entry(
+                cg_inst,
+                UserStackMapEntry {
+                    ty: types::I64,
+                    slot: self.root_slots[slot_i],
+                    offset: 0,
+                },
+            );
+        }
+        let cg_status = self.fb.inst_results(cg_inst)[0];
+        let cg_reloaded_callee =
+            self.fb
+                .ins()
+                .stack_load(types::I64, types::I64, self.root_slots[0], 0);
+        self.fb.def_var(self.v_callee, cg_reloaded_callee);
+        let cg_reloaded_consts = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+        );
+        self.fb.def_var(self.v_consts_ptr, cg_reloaded_consts);
+        // `B1'`: reload `v_poll_ptr` after `on_call` so if the callee set
+        // `quit-flag` (or bound `throw-on-input`), the caller's very next
+        // back-edge poll reads `&ALWAYS_POLL_ONE` and exits within 1 iteration
+        // (matching GNU `src/bytecode.c:861-866`).
+        let cg_reloaded_poll = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_POLL_WORD_PTR,
+        );
+        self.fb.def_var(self.v_poll_ptr, cg_reloaded_poll);
+        for (i, &rv) in roots.iter().enumerate() {
+            let reloaded =
+                self.fb
+                    .ins()
+                    .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
+            self.def_val(rv, reloaded);
+        }
+        let cg_ok = self
+            .fb
+            .ins()
+            .icmp_imm(IntCC::Equal, cg_status, NmjitCallStatus::Ok as i64);
+        let cg_ok_blk = self.fb.create_block();
+        let cg_non_ok_blk = self.fb.create_block();
+        self.fb.set_cold_block(cg_non_ok_blk);
+        self.fb
+            .ins()
+            .brif(cg_ok, cg_ok_blk, &[], cg_non_ok_blk, &[]);
+        self.fb.switch_to_block(cg_ok_blk);
+        let cg_res = self
+            .fb
+            .ins()
+            .stack_load(types::I64, types::I64, call_result_slot, 0);
+        self.fb.ins().jump(after_call, &[BlockArg::Value(cg_res)]);
+        self.fb.switch_to_block(cg_non_ok_blk);
+        let cg_sig =
+            self.fb
+                .ins()
+                .icmp_imm(IntCC::Equal, cg_status, NmjitCallStatus::Signal as i64);
+        self.fb
+            .ins()
+            .brif(cg_sig, self.signal_blk, &[], self.err_blk, &[]);
+
+        self.fb.switch_to_block(after_call);
+        let raw_res = self.fb.block_params(after_call)[0];
+        Ok(match out_rep {
+            Some(ir::Rep::Bool) => {
+                self.fb
+                    .ins()
+                    .icmp_imm(IntCC::NotEqual, raw_res, Value::NIL.bits() as i64)
+            }
+            _ => raw_res,
+        })
     }
 
     fn require_fixnum_raw(

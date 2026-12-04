@@ -39,6 +39,7 @@ fn assert_nmjit_oracle_row(form: &str, min_dispatches: u64, expected: expect_tes
     let arm: &[(&str, &str)] = &[
         ("NEOVM_THREADS", "green"),
         ("NEOVM_NMJIT_ERA", "1"),
+        ("NEOVM_NMJIT_BG", "off"),
         ("NEOVM_NMJIT_WITNESS", witness_path.as_str()),
     ];
     let wrapped = format!("(progn {NMJIT_ERA_PRELUDE} (prog1 {form} {NMJIT_WITNESS_EPILOGUE}))");
@@ -356,7 +357,11 @@ fn nmjit_oracle_while_no_input_on_circular_list() {
     let neo = run_live_signal_wni(
         "Neomacs(nmjit,SIGUSR1)",
         &neo_bin,
-        &[("NEOVM_THREADS", "green"), ("NEOVM_NMJIT_ERA", "1")],
+        &[
+            ("NEOVM_THREADS", "green"),
+            ("NEOVM_NMJIT_ERA", "1"),
+            ("NEOVM_NMJIT_BG", "off"),
+        ],
         libc::SIGUSR1,
         true,
         &form,
@@ -435,7 +440,11 @@ fn nmjit_oracle_while_no_input_sigusr2_arms_debugger_matching_gnu() {
     let neo = run_live_signal_wni(
         "Neomacs(nmjit,SIGUSR2)",
         &neo_bin,
-        &[("NEOVM_THREADS", "green"), ("NEOVM_NMJIT_ERA", "1")],
+        &[
+            ("NEOVM_THREADS", "green"),
+            ("NEOVM_NMJIT_ERA", "1"),
+            ("NEOVM_NMJIT_BG", "off"),
+        ],
         libc::SIGUSR2,
         true,
         &form,
@@ -488,5 +497,60 @@ fn nmjit_oracle_byte_compiled_rem_closure_factory_matches_gnu() {
 "##,
         2,
         expect_test::expect![[r#""OK (9 24 (wrong-type-argument integer-or-marker-p \"oops\"))""#]],
+    );
+}
+
+/// Slice 3.2c background-default (`NEOVM_NMJIT_BG` unset -> `Background`)
+/// oracle parity row: runs an open-era loop workload long enough for the
+/// off-thread `neomacs-nmjit-bg` worker to compile and publish, then checks
+/// exact GNU 31.1 parity AND `:nmjit-dispatches >= 1`.
+#[test]
+fn nmjit_oracle_background_default_compiles_and_matches_gnu() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let dir = tempfile::tempdir().expect("nmjit bg oracle witness tempdir");
+    let witness_path = dir
+        .path()
+        .join("witness.txt")
+        .to_string_lossy()
+        .into_owned();
+    let arm: &[(&str, &str)] = &[
+        ("NEOVM_THREADS", "green"),
+        ("NEOVM_NMJIT_ERA", "1"),
+        ("NEOVM_NMJIT_WITNESS", witness_path.as_str()),
+    ];
+    let form = r##"
+(let ((f (make-byte-code 257
+           (apply #'unibyte-string '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135))
+           [0 256] 6))
+      (total 0)
+      (k 0))
+  ;; Warm past hot_threshold, then keep calling long enough for the default
+  ;; background compiler thread to finish and publish native code.
+  (funcall f 40000)
+  (while (< k 500)
+    (setq total (+ total (funcall f 2000)))
+    (setq k (1+ k)))
+  (list total (funcall f 1000) (funcall f 3.5)))
+"##;
+    let wrapped = format!("(progn {NMJIT_ERA_PRELUDE} (prog1 {form} {NMJIT_WITNESS_EPILOGUE}))");
+    common::assert_oracle_parity_under_envs_expect(
+        &wrapped,
+        &[arm],
+        expect_test::expect![[r#""OK (125004000 124716 6)""#]],
+    );
+    if std::env::var("NEOVM_ORACLE_MODE").as_deref() == Ok("refresh") {
+        return;
+    }
+    let witness = std::fs::read_to_string(&witness_path).unwrap_or_else(|err| {
+        panic!("nmjit bg oracle arm left no witness at {witness_path} ({err})")
+    });
+    let dispatches: u64 = witness
+        .lines()
+        .find_map(|line| line.strip_prefix("nmjit_dispatches="))
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or_else(|| panic!("malformed nmjit bg witness: {witness:?}"));
+    assert!(
+        dispatches >= 1,
+        "expected default NEOVM_NMJIT_BG=on open-era arm to publish and execute >= 1 nmjit dispatch, got {dispatches} (witness={witness:?})"
     );
 }

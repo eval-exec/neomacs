@@ -35,8 +35,8 @@ use cranelift_module::{Linkage, Module, default_libcall_names};
 
 use super::ParallelCompileError;
 use super::runtime_v2::{
-    DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, NmjitDeoptOut,
-    NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
+    DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
+    NmjitDeoptOut, NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
 };
 use super::trampoline::{append_perf_map_entry, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -280,6 +280,9 @@ pub(crate) struct CompiledLoopCode {
     is_cons_listlen: bool,
     supports_mid_body_deopt: bool,
     inlines_sqrt: bool,
+    has_polls: bool,
+    has_calls: bool,
+    direct_call_specs: Box<[DirectCallSpec]>,
     deopt_count: std::sync::atomic::AtomicU32,
     safepoints: Vec<SafepointEntry>,
     deopt_descs: Vec<DeoptDesc>,
@@ -339,6 +342,26 @@ impl CompiledLoopCode {
         self.supports_mid_body_deopt
     }
 
+    /// True iff this compiled leaf has NO safepoint polls and NO calls, so
+    /// another `nmjit` kernel can invoke it via the zero-spill `DirectCall`
+    /// fast path (`Slice 3.2c`).
+    #[inline]
+    pub(crate) fn is_direct_call_leaf(&self) -> bool {
+        !self.has_polls && !self.has_calls
+    }
+
+    #[inline]
+    pub(crate) fn direct_call_specs_raw(&self) -> (usize, usize) {
+        if self.direct_call_specs.is_empty() {
+            (0, 0)
+        } else {
+            (
+                self.direct_call_specs.as_ptr() as usize,
+                self.direct_call_specs.len(),
+            )
+        }
+    }
+
     #[inline]
     pub(crate) fn inlines_sqrt(&self) -> bool {
         self.inlines_sqrt
@@ -362,6 +385,9 @@ impl CompiledLoopCode {
         is_cons_listlen: bool,
         supports_mid_body_deopt: bool,
         inlines_sqrt: bool,
+        has_polls: bool,
+        has_calls: bool,
+        direct_call_specs: Vec<DirectCallSpec>,
         safepoints: Vec<SafepointEntry>,
         deopt_descs: Vec<DeoptDesc>,
         reloc_roots: Vec<Value>,
@@ -378,6 +404,9 @@ impl CompiledLoopCode {
             is_cons_listlen,
             supports_mid_body_deopt,
             inlines_sqrt,
+            has_polls,
+            has_calls,
+            direct_call_specs: direct_call_specs.into_boxed_slice(),
             deopt_count: std::sync::atomic::AtomicU32::new(0),
             safepoints,
             deopt_descs,
@@ -396,6 +425,12 @@ impl CompiledLoopCode {
     #[inline]
     pub(crate) fn deopt_desc(&self, id: u32) -> Option<&DeoptDesc> {
         self.deopt_descs.iter().find(|d| d.id == id)
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn deopt_descs(&self) -> &[DeoptDesc] {
+        &self.deopt_descs
     }
 
     #[inline]
@@ -561,6 +596,9 @@ impl CompiledLoopCode {
             is_cons_listlen,
             supports_mid_body_deopt: false,
             inlines_sqrt: false,
+            has_polls: !safepoints.is_empty(),
+            has_calls: false,
+            direct_call_specs: Box::new([]),
             deopt_count: std::sync::atomic::AtomicU32::new(0),
             safepoints,
             deopt_descs,
