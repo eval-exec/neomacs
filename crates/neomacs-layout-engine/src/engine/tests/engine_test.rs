@@ -1970,7 +1970,6 @@ fn test_window_params() -> WindowParams {
         scroll_minibuffer_conservatively: true,
         make_cursor_line_fully_visible: true,
         scroll_margin: neovm_core::window::ScrollMargin::default(),
-        tab_stop_list: vec![],
         default_fg: 0xFFFFFF,
         frame_foreground: 0xFFFFFF,
         frame_background: 0x000000,
@@ -33273,14 +33272,14 @@ fn test_cursor_point_columns_wide_char() {
 }
 
 #[test]
-fn test_cursor_point_columns_tab_uses_tab_stop_list() {
+fn test_cursor_point_columns_tab_uses_tab_width() {
     let mut params = test_window_params();
-    params.tab_width = 8;
-    params.tab_stop_list = vec![4, 10];
+    params.tab_width = 4;
     let text = b"\t";
 
+    assert_eq!(cursor_point_columns(text, 0, 0, &params), 4);
     assert_eq!(cursor_point_columns(text, 0, 3, &params), 1);
-    assert_eq!(cursor_point_columns(text, 0, 4, &params), 6);
+    assert_eq!(cursor_point_columns(text, 0, 4, &params), 4);
 }
 
 #[test]

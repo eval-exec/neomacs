@@ -52,7 +52,6 @@ fn layout_variable_enum_covers_the_display_dirty_registry() {
     }
     // Pin the S1 layout-read variables that were previously missing from hand lists.
     for var in [
-        WindowLayoutVariable::TabStopList,
         WindowLayoutVariable::LargeHscrollThreshold,
         WindowLayoutVariable::FillColumn,
         WindowLayoutVariable::NeomacsVisualCursors,
@@ -63,6 +62,12 @@ fn layout_variable_enum_covers_the_display_dirty_registry() {
             "WindowLayoutVariable::{var:?} is read by layout and must invalidate display caches",
         );
     }
+    // GNU Emacs 31.1 (`src/xdisp.c:3411,33856-33886`, `lisp/indent.el:680-690`)
+    // never reads `tab-stop-list` during display; it is purely for editing
+    // commands (`tab-to-tab-stop`) and must not invalidate display caches.
+    let tab_stop_list_id = neovm_value::intern::intern("tab-stop-list");
+    assert!(!variable_affects_display_by_sym_id(tab_stop_list_id));
+    assert!(!eval.obarray().is_display_affecting_id(tab_stop_list_id));
 }
 
 #[test]

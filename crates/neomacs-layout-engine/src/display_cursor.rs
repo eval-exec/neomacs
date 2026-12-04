@@ -1935,26 +1935,7 @@ impl<'a> VisualTextWindowCursorPublishContext<'a> {
 }
 
 #[inline]
-pub(crate) fn next_tab_stop_col(
-    current_col: usize,
-    tab_width: i32,
-    tab_stop_list: &[i32],
-) -> usize {
-    if !tab_stop_list.is_empty() {
-        if let Some(&stop) = tab_stop_list
-            .iter()
-            .find(|&&stop| (stop as usize) > current_col)
-        {
-            return stop as usize;
-        }
-        let last = *tab_stop_list.last().unwrap() as usize;
-        let tab_w = tab_width.max(1) as usize;
-        if current_col >= last {
-            return last + ((current_col - last) / tab_w + 1) * tab_w;
-        }
-        return last;
-    }
-
+pub(crate) fn next_tab_stop_col(current_col: usize, tab_width: i32) -> usize {
     let tab_w = tab_width.max(1) as usize;
     ((current_col / tab_w) + 1) * tab_w
 }
@@ -1972,7 +1953,6 @@ pub(crate) struct CursorSlotWidthRequest<'a> {
     byte_idx: usize,
     col: i32,
     tab_width: i32,
-    tab_stop_list: &'a [i32],
     x_stretch_cursor: bool,
     frame_char_width: f32,
 }
@@ -1991,7 +1971,6 @@ impl<'a> CursorSlotWidthRequest<'a> {
             byte_idx,
             col,
             tab_width: params.tab_width,
-            tab_stop_list: &params.tab_stop_list,
             x_stretch_cursor: params.x_stretch_cursor,
             frame_char_width: params.char_width,
         }
@@ -2006,8 +1985,7 @@ impl<'a> CursorSlotWidthRequest<'a> {
         match ch {
             '\t' => {
                 let col_usize = self.col.max(0) as usize;
-                let next_tab = next_tab_stop_col(col_usize, self.tab_width, self.tab_stop_list)
-                    .max(col_usize + 1);
+                let next_tab = next_tab_stop_col(col_usize, self.tab_width).max(col_usize + 1);
                 next_tab - col_usize
             }
             '\n' | '\r' => 1,

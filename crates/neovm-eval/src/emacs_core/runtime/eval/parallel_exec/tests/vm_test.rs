@@ -11124,11 +11124,11 @@ fn vm_a_setq_of_a_call_env_variable_escapes() {
     assert!(
         plain_display_vars
             .iter()
-            .any(|v| v.name() == "tab-stop-list")
+            .any(|v| v.name() == "neomacs-cursor-effect")
             && plain_display_vars
                 .iter()
                 .any(|v| v.name() == "neomacs-visual-cursors"),
-        "expected plain display-affecting variables to include tab-stop-list and neomacs-visual-cursors, got {plain_display_vars:?}"
+        "expected plain display-affecting variables to include neomacs-cursor-effect and neomacs-visual-cursors, got {plain_display_vars:?}"
     );
 
     Context::with_test_mutator_era(|era| {

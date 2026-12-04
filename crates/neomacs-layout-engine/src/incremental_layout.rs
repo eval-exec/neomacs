@@ -229,8 +229,6 @@ pub struct RetainedWindowKey {
     // are read fresh from buffer-locals / window state each frame but do NOT
     // bump any of the four ticks below; a change must still force a full rebuild,
     // so they live in the key and the derived PartialEq compares them.
-    /// Per-line tab stops (`tab-stop-list`); changes tab glyph widths/columns.
-    pub tab_stop_list: Vec<i32>,
     /// `line-spacing` extra pixels per row; changes row height + window_end.
     pub extra_line_spacing: f32,
     /// `selective-display`; hides/shows lines past a column.
@@ -394,7 +392,6 @@ impl RetainedWindowKey {
             glyph_matrix_row_scale: p.glyph_matrix_row_scale,
             glyph_matrix_rows: p.glyph_matrix_rows,
             font_pixel_size: p.font_pixel_size,
-            tab_stop_list: p.tab_stop_list.clone(),
             extra_line_spacing: p.extra_line_spacing,
             selective_display: p.selective_display,
             selected: p.selected,
@@ -556,7 +553,6 @@ impl RetainedWindowKey {
             glyph_matrix_row_scale,
             glyph_matrix_rows,
             font_pixel_size,
-            tab_stop_list,
             extra_line_spacing,
             selective_display,
             selected,

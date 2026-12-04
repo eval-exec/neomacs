@@ -671,11 +671,7 @@ impl<'face, 'params> WindowChromeRowsRenderRequest<'face, 'params> {
         {
             status_line_symbol_values.insert("header-line-indent-width".to_string(), value);
         }
-        let chrome_tab_policy = DisplayTabPolicy::from_tab_width_and_stops(
-            0.0,
-            params.tab_width,
-            &params.tab_stop_list,
-        );
+        let chrome_tab_policy = DisplayTabPolicy::from_origin_and_tab_width(0.0, params.tab_width);
         let text_area_left_px = (params.text_bounds.x - params.bounds.x).max(0.0);
         let target_cols = self.target_cols();
         let mut measured = WindowChromeMetrics {

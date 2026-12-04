@@ -26,7 +26,7 @@ fn fingerprint(text: &str) -> ChromeRowFingerprint {
                 text_area_left_px: 0.0,
                 selected: true,
                 metrics: DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
-                tab_policy: DisplayTabPolicy::from_tab_width_and_stops(0.0, 8, &[]),
+                tab_policy: DisplayTabPolicy::from_origin_and_tab_width(0.0, 8),
                 base_face: ResolvedFace::default(),
                 image_scale_environment: ImageScaleEnvironment::default(),
                 glyphless_table_bits: None,

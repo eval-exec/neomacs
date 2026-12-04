@@ -235,11 +235,10 @@ impl DisplayRowLayout {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DisplayTabPolicy {
     pub(crate) origin_x_px: f32,
     pub(crate) width_cols: u16,
-    pub(crate) stop_cols: Vec<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -365,24 +364,13 @@ impl DisplayTabPolicy {
         Self {
             origin_x_px: 0.0,
             width_cols: width_cols.max(1),
-            stop_cols: Vec::new(),
         }
     }
 
-    pub(crate) fn from_tab_width_and_stops(
-        origin_x_px: f32,
-        tab_width: i32,
-        tab_stop_list: &[i32],
-    ) -> Self {
+    pub(crate) fn from_origin_and_tab_width(origin_x_px: f32, tab_width: i32) -> Self {
         Self {
             origin_x_px,
             width_cols: tab_width.max(1).min(i32::from(u16::MAX)) as u16,
-            stop_cols: tab_stop_list
-                .iter()
-                .copied()
-                .filter(|stop| *stop >= 0)
-                .map(|stop| stop as usize)
-                .collect(),
         }
     }
 
@@ -400,24 +388,7 @@ impl DisplayTabPolicy {
             relative_x.max(0.0)
         });
         let tab_x = row_x + position.tab_coordinates.offset();
-        let next_tab_x = if !self.stop_cols.is_empty() {
-            self.stop_cols
-                .iter()
-                .copied()
-                .map(|stop| char_width * i64::try_from(stop).unwrap_or(i64::MAX))
-                .find(|stop| *stop > tab_x)
-                .unwrap_or_else(|| {
-                    let last = char_width
-                        * i64::try_from(self.stop_cols.last().copied().unwrap_or_default())
-                            .unwrap_or(i64::MAX);
-                    if tab_x >= last && tab_width > TabGridPixel::ZERO {
-                        let repeated_stops = (tab_x - last).raw() / tab_width.raw() + 1;
-                        last + tab_width * repeated_stops
-                    } else {
-                        last
-                    }
-                })
-        } else if tab_width > TabGridPixel::ZERO {
+        let next_tab_x = if tab_width > TabGridPixel::ZERO {
             tab_width * (tab_x.raw() / tab_width.raw() + 1)
         } else {
             tab_x + char_width

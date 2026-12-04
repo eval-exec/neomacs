@@ -131,10 +131,9 @@ fn unseen_row_worker_glyphs_match_canonical_window_body() {
             )
             .unwrap(),
             metrics,
-            tabs: crate::display_row::builder::DisplayTabPolicy::from_tab_width_and_stops(
+            tabs: crate::display_row::builder::DisplayTabPolicy::from_origin_and_tab_width(
                 key.partition.text_body().x,
                 key.tab_width,
-                &key.tab_stop_list,
             ),
             base_face: base_id,
             background: neomacs_display_protocol::types::Color::BLACK,

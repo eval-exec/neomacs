@@ -78,7 +78,6 @@ fn window_params() -> WindowParams {
         scroll_minibuffer_conservatively: true,
         make_cursor_line_fully_visible: true,
         scroll_margin: neovm_core::window::ScrollMargin::default(),
-        tab_stop_list: Vec::new(),
         default_fg: 0,
         frame_foreground: 0,
         frame_background: 0,

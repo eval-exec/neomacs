@@ -1176,7 +1176,6 @@ pub enum WindowLayoutVariable {
     TabBarButtonMargin,
     TabBarButtonRelief,
     TabLineFormat,
-    TabStopList,
     TabWidth,
     ToolBarMap,
     TruncateLines,
@@ -1303,7 +1302,6 @@ impl WindowLayoutVariable {
             | Self::TabBarButtonMargin
             | Self::TabBarButtonRelief
             | Self::TabLineFormat
-            | Self::TabStopList
             | Self::TabWidth
             | Self::ToolBarMap
             | Self::TruncateLines

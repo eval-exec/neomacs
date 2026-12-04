@@ -106,21 +106,20 @@ impl TextWindowRightEdgeReservation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct TextWindowAppendSurfaceRequest<'a> {
+pub(crate) struct TextWindowAppendSurfaceRequest {
     content_x: f32,
     text_width: f32,
     line_number_width: f32,
     right_edge_reservation: TextWindowRightEdgeReservation,
     char_width: f32,
     tab_width: i32,
-    tab_stop_list: &'a [i32],
     /// GNU `it->line_wrap` for every row this window appends into the surface;
     /// see `DisplayRowLineWrap`.  Required, never defaulted: the glyph writer
     /// decides GNU's image-crop rule with it.
     line_wrap: DisplayRowLineWrap,
 }
 
-impl<'a> TextWindowAppendSurfaceRequest<'a> {
+impl TextWindowAppendSurfaceRequest {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         content_x: f32,
@@ -130,7 +129,6 @@ impl<'a> TextWindowAppendSurfaceRequest<'a> {
         reserve_right_special_col: bool,
         char_width: f32,
         tab_width: i32,
-        tab_stop_list: &'a [i32],
         line_wrap: DisplayRowLineWrap,
     ) -> Self {
         Self {
@@ -143,7 +141,6 @@ impl<'a> TextWindowAppendSurfaceRequest<'a> {
             ),
             char_width,
             tab_width,
-            tab_stop_list,
             line_wrap,
         }
     }
@@ -182,11 +179,7 @@ impl<'a> TextWindowAppendSurfaceRequest<'a> {
                 self.line_number_width,
                 line_end_border_width,
             ),
-            DisplayTabPolicy::from_tab_width_and_stops(
-                self.content_x,
-                self.tab_width,
-                self.tab_stop_list,
-            ),
+            DisplayTabPolicy::from_origin_and_tab_width(self.content_x, self.tab_width),
             self.line_wrap,
         )
         .with_right_edge_marker_column(right_edge_marker_column)

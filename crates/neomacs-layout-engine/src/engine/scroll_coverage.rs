@@ -1076,7 +1076,6 @@ impl LayoutEngine {
             || !key.wrap_prefix.is_empty()
             || key.indicate_empty_lines != 0
             || key.display_table != Default::default()
-            || key.tab_stop_list.len() > 32
         {
             return Err(RowProgramError::Unsupported);
         }
@@ -1594,10 +1593,9 @@ impl LayoutEngine {
             )
             .map_err(|_| RowProgramError::Unsupported)?,
             metrics,
-            tabs: crate::display_row::builder::DisplayTabPolicy::from_tab_width_and_stops(
+            tabs: crate::display_row::builder::DisplayTabPolicy::from_origin_and_tab_width(
                 key.partition.text_body().x,
                 key.tab_width,
-                &key.tab_stop_list,
             ),
             base_face: base_id,
             background: Color::from_pixel(bootstrap.background),

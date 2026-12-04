@@ -2,7 +2,6 @@ use super::*;
 
 #[test]
 fn text_window_append_surface_request_reserves_right_columns() {
-    let tab_stops = vec![4, 12];
     let surface = TextWindowAppendSurfaceRequest::new(
         20.0,
         200.0,
@@ -11,7 +10,6 @@ fn text_window_append_surface_request_reserves_right_columns() {
         true,
         8.0,
         6,
-        &tab_stops,
         DisplayRowLineWrap::Truncate,
     )
     .into_surface();

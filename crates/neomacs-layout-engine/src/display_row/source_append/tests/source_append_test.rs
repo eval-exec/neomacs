@@ -5861,7 +5861,7 @@ fn append_rendered_display_row_fragment_to_text_row_and_emit_appends_glyphs_and_
 
 #[test]
 fn display_row_append_surface_builds_positioned_source_requests() {
-    let tab_policy = DisplayTabPolicy::from_tab_width_and_stops(8.0, 4, &[6, 10]);
+    let tab_policy = DisplayTabPolicy::from_origin_and_tab_width(8.0, 4);
     let surface = DisplayRowAppendSurface::new(
         DisplayRowAppendArea::new(8.0, 120.0, 150.0, 10.0, 0.0),
         tab_policy.clone(),
@@ -5917,7 +5917,7 @@ fn display_row_append_surface_builds_positioned_source_requests() {
 
 #[test]
 fn display_row_append_frame_derives_layout_output_and_bounds() {
-    let tab_policy = DisplayTabPolicy::from_tab_width_and_stops(8.0, 4, &[6, 10]);
+    let tab_policy = DisplayTabPolicy::from_origin_and_tab_width(8.0, 4);
     let frame = test_append_frame_at(
         3,
         20.0,
@@ -10634,7 +10634,7 @@ fn append_lisp_string_to_text_row_resolves_image_display_property_through_displa
             8.0,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         ),
-        DisplayTabPolicy::from_tab_width_and_stops(text_bounds.x, 8, &[]),
+        DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let end = {
         let mut font_metrics = None;
@@ -11844,7 +11844,6 @@ fn test_display_space_window_params() -> WindowParams {
         scroll_minibuffer_conservatively: true,
         make_cursor_line_fully_visible: true,
         scroll_margin: neovm_core::window::ScrollMargin::default(),
-        tab_stop_list: vec![],
         default_fg: 0xFFFFFF,
         frame_foreground: 0xFFFFFF,
         frame_background: 0x000000,
@@ -12716,7 +12715,7 @@ fn display_replacement_append_context_installs_xwidget_replacements() {
     builder.begin_row(0, GlyphRowRole::Text);
     let surface = DisplayRowAppendSurface::new(
         DisplayRowAppendArea::new(text_bounds.x, 160.0, 160.0, 0.0, 0.0),
-        DisplayTabPolicy::from_tab_width_and_stops(text_bounds.x, 8, &[]),
+        DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
         DisplayRowLineWrap::Truncate,
     );
     let geometry = DisplayRowGeometryState::new(0, 4.0, 0.0, 16.0, 12.0);
@@ -12881,7 +12880,7 @@ fn display_replacement_append_context_installs_image_replacements() {
             8.0,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         ),
-        DisplayTabPolicy::from_tab_width_and_stops(text_bounds.x, 8, &[]),
+        DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let replacement_source = crate::display_item::BufferDisplayReplacementSource::new(
         buf_id,
@@ -13044,7 +13043,7 @@ fn display_replacement_append_context_crops_an_image_wider_than_the_text_area() 
             8.0,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         ),
-        DisplayTabPolicy::from_tab_width_and_stops(text_bounds.x, 8, &[]),
+        DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let replacement_source = crate::display_item::BufferDisplayReplacementSource::new(
         buf_id,
@@ -13393,7 +13392,7 @@ fn display_replacement_append_context_installs_video_replacements() {
             8.0,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         ),
-        DisplayTabPolicy::from_tab_width_and_stops(text_bounds.x, 8, &[]),
+        DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let replacement_source = crate::display_item::BufferDisplayReplacementSource::new(
         buf_id,

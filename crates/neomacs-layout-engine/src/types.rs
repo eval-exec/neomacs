@@ -344,9 +344,6 @@ pub struct WindowParams {
     pub bidi_paragraph_directions: crate::bidi::ParagraphDirections,
     /// Tab width in columns
     pub tab_width: i32,
-    /// Custom tab stop positions (column numbers), from tab-stop-list buffer-local.
-    /// Empty means use fixed-width tab_width stops only.
-    pub tab_stop_list: Vec<i32>,
 
     /// `scroll-conservatively` (buffer-local with global fallback). When point
     /// jumps more than this many lines off-screen, redisplay RECENTERS point to
