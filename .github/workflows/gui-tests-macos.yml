@@ -117,6 +117,9 @@ jobs:
           ioreg -n Root -d1 -a | grep -A1 -E 'IOConsoleLocked|CGSSessionScreenIsLocked' || true
           system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Display Asleep|Online' || true
 
+      - name: Set up pinned font fixtures
+        uses: ./.github/actions/setup-font-fixtures
+
       # Two tiers in one run: the snapshot/geometry scenarios need only the
       # scenario driver and pass on a locked console, while the paint canary
       # declares surface-present and reports `unsupported` (with the reason

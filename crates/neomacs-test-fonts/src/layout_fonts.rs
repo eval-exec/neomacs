@@ -26,8 +26,32 @@ fn prepare_zip_font_result(
     archive: &PinnedZip,
     font: &ArchivedFont,
 ) -> Result<PathBuf, FixtureError> {
-    let cache = font_fixture_cache_root();
-    create_dir_all(&cache)?;
+    prepare_zip_font_result_in(
+        &font_fixture_cache_root(),
+        archive,
+        font,
+        font_fixture_fetch_policy(),
+    )
+}
+
+fn prepare_zip_font_result_in(
+    cache: &Path,
+    archive: &PinnedZip,
+    font: &ArchivedFont,
+    policy: FontFixtureFetchPolicy,
+) -> Result<PathBuf, FixtureError> {
+    let destination = cache.join(format!("{}-{}", archive.name, font.name));
+    if destination.is_file() && verify_sha256(&destination, font.sha256).is_ok() {
+        return Ok(destination);
+    }
+    if policy == FontFixtureFetchPolicy::CacheOnly {
+        return Err(FixtureError::MissingCached {
+            name: format!("{}-{}", archive.name, font.name),
+            sha256: font.sha256,
+            path: destination,
+        });
+    }
+    create_dir_all(cache)?;
     let lock_path = cache.join(format!(".{}.lock", archive.name));
     let lock = open_lock(&lock_path)?;
     lock.lock().map_err(|source| FixtureError::Io {
@@ -35,7 +59,6 @@ fn prepare_zip_font_result(
         source,
     })?;
     let result = (|| {
-        let destination = cache.join(format!("{}-{}", archive.name, font.name));
         if destination.is_file() && verify_sha256(&destination, font.sha256).is_ok() {
             return Ok(destination);
         }

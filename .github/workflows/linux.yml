@@ -119,6 +119,9 @@ jobs:
           key: melpa-source-packages-${{ hashFiles('crates/neomacs-infra/src/packages/melpa-package-lock.tsv') }}
           restore-keys: |
             melpa-source-packages-
+      - name: Set up pinned font fixtures
+        uses: ./.github/actions/setup-font-fixtures
+
       - name: Run melpa package tests for neomacs
         run: cargo nextest run -p neomacs-melpa-tests --release --no-fail-fast
 

@@ -1260,6 +1260,10 @@ jobs:
       - name: Set up GNU Emacs oracle
         uses: ./.github/actions/setup-gnu-emacs
 
+      - name: Set up pinned font fixtures
+        if: ${{ matrix.suite == 'gui' }}
+        uses: ./.github/actions/setup-font-fixtures
+
       - name: Run deterministic package ecosystem compatibility tests
         run: |
           # Every batch test drives a real GNU Emacs and a real Neomacs (and
@@ -1300,7 +1304,6 @@ jobs:
       TMPDIR: ${{ github.workspace }}/tmp
       NEOMACS_BINARY_PATH: ${{ github.workspace }}/target/release/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
-      NEOMACS_FONT_FIXTURE_CACHE: ${{ github.workspace }}/tmp/font-fixtures
       NEXTEST_FILTER: "package(neomacs-display-protocol)|package(neomacs-display-runtime)|package(neomacs-layout-engine)|package(neomacs-renderer-wgpu)"
     steps:
       - *checkout
@@ -1348,25 +1351,13 @@ jobs:
       - name: Prepare pinned image fixtures
         run: python3 scripts/ci/prefetch-image-fixtures.py --workspace "$GITHUB_WORKSPACE"
 
-      # Nine files only: eight desktop faces plus Noto Sans Arabic. The
-      # cache key is the hash of those pins, not the full font-fixtures set.
-      # A restored directory is re-hashed by the provisioner; a partial
-      # desktop-fonts directory is not treated as a hit.
-      - name: Hash pinned display font fixtures
-        id: display-font-pins
-        run: |
-          set -euo pipefail
-          key=$(python3 scripts/ci/prefetch-display-font-fixtures.py --workspace "$GITHUB_WORKSPACE" --print-cache-key)
-          echo "key=${key}" >> "$GITHUB_OUTPUT"
+      # Restore, verify, and (on miss) materialize every pinned neomacs-test-fonts
+      # asset without compiling Rust, then lock tests to CacheOnly offline mode.
+      - name: Self-test font fixture provisioner
+        run: python3 -I -m unittest discover -s scripts/ci/tests -p 'test_prefetch_font_fixtures.py' -v
 
-      - name: Restore pinned display font fixtures
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: tmp/font-fixtures
-          key: display-font-fixtures-${{ steps.display-font-pins.outputs.key }}
-
-      - name: Prepare pinned display font fixtures
-        run: python3 scripts/ci/prefetch-display-font-fixtures.py --workspace "$GITHUB_WORKSPACE"
+      - name: Set up pinned font fixtures
+        uses: ./.github/actions/setup-font-fixtures
 
       - name: Install software OpenGL runtime
         run: sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
@@ -1489,6 +1480,9 @@ jobs:
 
       - name: Prepare pinned GUI package fixtures
         run: bash scripts/ci/setup-gui-test-packages.sh
+
+      - name: Set up pinned font fixtures
+        uses: ./.github/actions/setup-font-fixtures
 
       # Single parallel pass over the GUI test archive.  Every Linux GUI row
       # in this pass owns a private Xvfb/Sway compositor and asserts state
