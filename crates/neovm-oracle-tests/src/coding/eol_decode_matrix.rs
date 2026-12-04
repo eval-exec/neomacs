@@ -79,6 +79,8 @@ const GNU_31_TABLE_TSV: &str = include_str!("eol_decode_matrix_gnu31.tsv");
 
 // Tightened orthogonal ratchet ceilings: all 2,898 / 2,898 cases match GNU
 // Emacs 31.1 with zero divergences across all five classes (A–E).
+// All caps are 0: equality is equivalent to the ceiling check for usize.
+// Revisit the comparisons if any cap is raised above 0.
 const RATCHET_MAX_TOTAL: usize = 0;
 const RATCHET_MAX_CLASS_A_846: usize = 0;
 const RATCHET_MAX_CLASS_B_847: usize = 0;
@@ -1009,10 +1011,7 @@ fn coding_matrix_viqr_string_dst_fast_path_skips_hook() {
 /// Neomacs (and verifies `eol_decode_matrix_gnu31.tsv` against live attested
 /// GNU Emacs 31.1 under `NEOVM_ORACLE_MODE=verify|live`), asserting that:
 /// - zero unclassified divergences exist,
-/// - no tracked divergence class exceeds its ratchet ceiling
-///   (Class A #846 <= 324, Class B #847 <= 0, Class C #848 <= 0, Class D #849 <= 0,
-///    Class E #854 <= 18),
-/// - total divergences <= 342.
+/// - every tracked divergence class and the total remain at zero.
 #[test]
 fn coding_matrix_known_divergence_ratchet() {
     let (gnu_table, neo_live) = run_full_matrix();
@@ -1065,7 +1064,7 @@ fn coding_matrix_known_divergence_ratchet() {
             .join("\n")
     );
     assert!(
-        class_a.len() <= RATCHET_MAX_CLASS_A_846,
+        class_a.len() == RATCHET_MAX_CLASS_A_846,
         "Class A (#846, missing charset iso-8859-1) grew: {} > {}\n{}",
         class_a.len(),
         RATCHET_MAX_CLASS_A_846,
@@ -1077,7 +1076,7 @@ fn coding_matrix_known_divergence_ratchet() {
             .join("\n")
     );
     assert!(
-        class_b.len() <= RATCHET_MAX_CLASS_B_847,
+        class_b.len() == RATCHET_MAX_CLASS_B_847,
         "Class B (#847, source property leak into dst) grew: {} > {}\n{}",
         class_b.len(),
         RATCHET_MAX_CLASS_B_847,
@@ -1089,7 +1088,7 @@ fn coding_matrix_known_divergence_ratchet() {
             .join("\n")
     );
     assert!(
-        class_c.len() <= RATCHET_MAX_CLASS_C_848,
+        class_c.len() == RATCHET_MAX_CLASS_C_848,
         "Class C (#848, unibyte buffer truncation) grew: {} > {}\n{}",
         class_c.len(),
         RATCHET_MAX_CLASS_C_848,
@@ -1101,7 +1100,7 @@ fn coding_matrix_known_divergence_ratchet() {
             .join("\n")
     );
     assert!(
-        class_d.len() <= RATCHET_MAX_CLASS_D_849,
+        class_d.len() == RATCHET_MAX_CLASS_D_849,
         "Class D (#849, coding-system=nil dst semantics) grew: {} > {}\n{}",
         class_d.len(),
         RATCHET_MAX_CLASS_D_849,
@@ -1113,7 +1112,7 @@ fn coding_matrix_known_divergence_ratchet() {
             .join("\n")
     );
     assert!(
-        class_e.len() <= RATCHET_MAX_CLASS_E_854,
+        class_e.len() == RATCHET_MAX_CLASS_E_854,
         "Class E (#854, conversion-hook buffer-dst fast-path / unibyte hook multibyteness) grew: {} > {}\n{}",
         class_e.len(),
         RATCHET_MAX_CLASS_E_854,
@@ -1125,7 +1124,7 @@ fn coding_matrix_known_divergence_ratchet() {
             .join("\n")
     );
     assert!(
-        total <= RATCHET_MAX_TOTAL,
+        total == RATCHET_MAX_TOTAL,
         "Total coding/EOL divergences grew: {} > {} (A={}, B={}, C={}, D={}, E={})",
         total,
         RATCHET_MAX_TOTAL,
