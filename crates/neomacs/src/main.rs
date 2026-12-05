@@ -1529,6 +1529,8 @@ struct PrimaryWindowDisplayHost {
     requested_frame_shader: Mutex<Option<RequestedFrameShader>>,
     #[cfg(feature = "neo-term")]
     terminal_state: TerminalHostState,
+    #[cfg(target_os = "linux")]
+    x11_monitor_tracker: Option<neomacs_display_runtime::render_thread::X11MonitorTracker>,
 }
 
 /// The native primary can be assigned once, and a retired assignment cannot
@@ -1889,6 +1891,16 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             ));
         }
         Ok(Some(identity.clone()))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn refresh_monitor_workareas(
+        &mut self,
+        monitors: &mut [neovm_core::emacs_core::builtins::NeomacsMonitorInfo],
+    ) {
+        if let Some(tracker) = self.x11_monitor_tracker.as_mut() {
+            tracker.refresh_monitor_workareas(monitors);
+        }
     }
 
     fn fail_pending_gui_startup(&mut self, error: String) -> bool {
@@ -5019,6 +5031,13 @@ fn run_gui_evaluator_worker(
     let BootstrapDisplayKind::Gui { identity, .. } = &bootstrap_display.kind else {
         unreachable!("GUI evaluator requires graphical bootstrap configuration");
     };
+    #[cfg(target_os = "linux")]
+    let x11_monitor_tracker =
+        if identity.backend() == neomacs_display_protocol::GraphicalBackend::X11 {
+            neomacs_display_runtime::render_thread::X11MonitorTracker::connect(identity.x_display())
+        } else {
+            None
+        };
     if startup.daemon.is_none() {
         evaluator.initialize_graphical_terminal(identity.clone());
         // Seed after loading the image, on its Lisp owner thread. GNU's
@@ -5106,6 +5125,8 @@ fn run_gui_evaluator_worker(
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: TerminalHostState::new(shared_terminals),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker,
     }));
     let secondary_ttys = secondary_tty::SecondaryTtyRegistry::default();
     let display_input_rx = emacs_comms.input_rx;

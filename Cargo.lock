@@ -3956,6 +3956,7 @@ dependencies = [
  "winit",
  "winreg 0.56.0",
  "x11-dl",
+ "x11rb",
 ]
 
 [[package]]
@@ -4007,6 +4008,7 @@ dependencies = [
  "wgpu",
  "windows-sys 0.61.2",
  "winit",
+ "x11-dl",
 ]
 
 [[package]]

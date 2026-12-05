@@ -3528,6 +3528,8 @@ fn opening_gui_frame_adoption_does_not_push_stale_window_size() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     neovm_core::emacs_core::DisplayHost::realize_gui_frame(
@@ -3613,6 +3615,8 @@ fn opening_gui_frame_adoption_applies_fullscreen_mode() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     neovm_core::emacs_core::DisplayHost::realize_gui_frame(
@@ -3679,6 +3683,8 @@ fn primary_display_host_destroy_gui_frame_routes_primary_and_secondary_windows()
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     neovm_core::emacs_core::DisplayHost::destroy_gui_frame(&mut host, FrameId(0x100000002))
@@ -3733,6 +3739,8 @@ fn primary_display_host_popup_menu_routes_primary_and_secondary_frames() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let entry = PopupMenuEntry {
@@ -3821,6 +3829,8 @@ fn primary_image_catalog_lookup_returns_pending_without_waiting_for_render_threa
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let repo_root = neomacs_infra::workspace_root();
     let image_path = repo_root.join("test/data/image/blank-100x200.png");
@@ -4059,6 +4069,8 @@ fn primary_image_catalog_does_not_block_on_render_command_backpressure() {
             requested_frame_shader: Mutex::new(None),
             #[cfg(feature = "neo-term")]
             terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+            #[cfg(target_os = "linux")]
+            x11_monitor_tracker: None,
         };
         let lookup = unbounded_lookup(&host.image_catalog, request.clone());
         let duplicate_lookup = unbounded_lookup(&host.image_catalog, request);
@@ -4122,6 +4134,8 @@ fn primary_image_catalog_does_not_wait_for_renderer_metadata_lock() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
         spec: test_image_spec_identity("metadata-lock.png"),
@@ -4195,6 +4209,8 @@ fn primary_display_host_expands_tilde_in_image_file_before_render_command() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
         spec: test_image_spec_identity("~/Pictures/Pik.png"),
@@ -4304,6 +4320,8 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
         spec: test_image_spec_identity("failed-decode.png"),
@@ -4425,6 +4443,8 @@ fn primary_display_host_request_video_reuses_supported_handle_or_reports_unavail
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = VideoResolveRequest {
         source: VideoResolveSource::File(LispString::from_utf8("/tmp/demo.mp4")),
@@ -4525,6 +4545,8 @@ fn primary_display_host_request_video_uri_preserves_supported_source_or_reports_
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = VideoResolveRequest {
         source: VideoResolveSource::Uri(LispString::from_utf8("https://example.com/video.mp4")),
@@ -4588,6 +4610,8 @@ fn primary_display_host_video_session_lifecycle_respects_compiled_capability() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let open = VideoOpenRequest {
         source: VideoSource::File("movie.mp4".into()),
@@ -4684,6 +4708,8 @@ fn primary_display_host_request_webkit_queues_create_and_load_once_with_stable_i
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = WebKitResolveRequest {
         source: WebKitResolveSource::Uri(LispString::from_utf8("https://example.com")),
@@ -4742,6 +4768,8 @@ fn primary_display_host_preserves_file_navigation_as_a_typed_path() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let path = std::path::PathBuf::from("/tmp/neomacs web#view.html");
     let request = WebKitResolveRequest {
@@ -4790,6 +4818,8 @@ fn primary_display_host_xwidget_lifecycle_uses_explicit_xwidget_id() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let id = WebViewId::new(42);
@@ -4868,6 +4898,8 @@ fn bootstrap_gui_frame_adoption_routes_future_resizes_to_primary_window() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     }));
 
     adopt_existing_primary_gui_frame(&mut eval).expect("bootstrap GUI frame should adopt");
@@ -4940,6 +4972,8 @@ fn primary_window_resize_does_not_wait_for_host_acknowledgement() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let started = Instant::now();
@@ -5014,6 +5048,8 @@ fn primary_window_display_host_forwards_visual_config_to_renderer() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let mut config = neomacs_display_protocol::VisualConfig::default();
@@ -5060,6 +5096,8 @@ fn primary_window_display_host_forwards_chrome_controls_to_renderer() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     neovm_core::emacs_core::DisplayHost::set_scroll_indicators(&mut host, true)
@@ -5142,6 +5180,8 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     neovm_core::emacs_core::DisplayHost::set_clipboard_text(&mut host, Some("copied"))
@@ -5218,6 +5258,8 @@ fn redisplay_title_sync_formats_frame_title_format_for_primary_window() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     }));
 
     adopt_existing_primary_gui_frame(&mut eval).expect("bootstrap GUI frame should adopt");
@@ -5271,6 +5313,8 @@ fn frame_host_title_formats_the_restored_runtime_system_name() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     }));
     let expected_system_name: String = hostname::get()
         .expect("OS hostname")
@@ -7080,6 +7124,8 @@ fn macos_ns_panel_primitives_and_display_host_dispatch() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let expected_req = NsFilePanelRequest {
         kind: NsFilePanelKind::Save,
@@ -9165,6 +9211,8 @@ fn gnu_startup_next_line_moves_point_on_live_gui_frame() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     }));
 
     let result = eval
@@ -9799,6 +9847,8 @@ fn primary_display_host_reports_quality_policy_frame_shader_suppression() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let error = neovm_core::emacs_core::DisplayHost::set_frame_shader(
@@ -9881,6 +9931,8 @@ fn primary_display_host_routes_typed_terminal_requests_to_the_renderer() {
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         terminal_state: super::super::TerminalHostState::new(shared_terminals),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let id = neovm_core::emacs_core::DisplayHost::create_terminal(
@@ -10249,6 +10301,8 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let frame_id = FrameId(0x100000001);
     let hints_a = GuiFrameGeometryHints {

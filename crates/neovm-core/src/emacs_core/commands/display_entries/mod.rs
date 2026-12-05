@@ -686,10 +686,11 @@ pub(crate) fn builtin_neomacs_display_monitor_attributes_list(
 ) -> EvalResult {
     expect_args_range("neomacs-display-monitor-attributes-list", &args, 0, 1)?;
     let frame_ids = eval.frame_manager().frame_list();
-    let monitor_values = neomacs_monitor_info_snapshot();
+    let mut monitor_values = neomacs_monitor_info_snapshot();
     if monitor_values.is_empty() {
         return Ok(Value::NIL);
     }
+    eval.refresh_monitor_workareas(&mut monitor_values);
 
     // The monitor snapshot comes from the one graphical frontend, so its
     // backend decides, whichever frame is selected. Wayland is the PGTK case:

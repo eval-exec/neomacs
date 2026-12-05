@@ -79,6 +79,7 @@ rustix.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+x11-dl.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 neomacs-video = { workspace = true, optional = true, features = ["native-validation-fixtures"] }

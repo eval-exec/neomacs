@@ -626,6 +626,17 @@ impl Context {
         )
     }
 
+    /// Refresh platform-live monitor workareas from the active display host
+    /// (no-op when unhosted or on backends without live workarea queries).
+    pub fn refresh_monitor_workareas(
+        &mut self,
+        monitors: &mut [crate::emacs_core::builtins::NeomacsMonitorInfo],
+    ) {
+        if let Some(host) = self.display_host.as_deref_mut() {
+            host.refresh_monitor_workareas(monitors);
+        }
+    }
+
     /// Whether a frame host call from this owner reaches a native window
     /// (directly or routed). Callers that build a request only to discard
     /// it can skip the work when this is false.

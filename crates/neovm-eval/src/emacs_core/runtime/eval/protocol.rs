@@ -447,6 +447,14 @@ pub trait DisplayHost {
         Ok(None)
     }
 
+    /// Refresh platform-live monitor workareas (e.g. X11 EWMH `_NET_WORKAREA`
+    /// / `_GTK_WORKAREAS_D<n>`) from the host's persistent display connection.
+    fn refresh_monitor_workareas(
+        &mut self,
+        _monitors: &mut [crate::emacs_core::builtins::NeomacsMonitorInfo],
+    ) {
+    }
+
     fn gui_resource(&self, _query: &GuiResourceQuery) -> Option<String> {
         None
     }

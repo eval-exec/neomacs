@@ -206,6 +206,7 @@ tree-sitter-language = "0.1.7"
 fontconfig = "0.11.0"
 yeslogic-fontconfig-sys = "6.0.0"
 x11-dl = "2.21"
+x11rb = { version = "0.13.2", default-features = false, features = ["randr"] }
 core-foundation = "0.10.1"
 core-text = "22.0.0"
 dwrote = { version = "0.11.5", default-features = false }
