@@ -446,5 +446,9 @@ mod optional_scroll_bar_defaults_gui_oracle;
 mod font_get_glyphs_gui_oracle;
 
 #[cfg(target_os = "linux")]
+#[path = "font_get_glyphs_hidpi_gui_oracle.rs"]
+mod font_get_glyphs_hidpi_gui_oracle;
+
+#[cfg(target_os = "linux")]
 #[path = "image_first_property_gui_oracle.rs"]
 mod image_first_property_gui_oracle;

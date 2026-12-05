@@ -51,6 +51,54 @@ fn opened_font_metrics_and_layout_advances_agree_at_two_x_scale() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn opened_proportional_font_metrics_and_layout_share_advances_at_two_x_scale() {
+    let file = neomacs_test_fonts::noto_sans_variable();
+    let catalog = test_catalog::TestFontCatalog::from_files(&[file])
+        .expect("pinned proportional Noto Sans")
+        .to_native_fontconfig();
+    let mut service = catalog.metrics_service();
+    let selection = RealizedFaceFontSelection::new("Noto Sans", 400, false, 14.0);
+    let characters = ['x', 'M', 'α', ' '];
+    for scale in [1.0, 2.0] {
+        service
+            .set_device_scale(neomacs_display_protocol::geometry::DeviceScale::new(scale).unwrap());
+        let font = service
+            .materialized_font_for_realized_face_char('x', selection)
+            .expect("exact selected proportional face");
+        assert_eq!(font.font.identity.file_path.as_deref(), file.to_str());
+        assert_eq!(font.font.pixel_size, 14.0);
+        assert!(matches!(
+            font.font.glyph_advance,
+            ResolvedFontAdvance::PerGlyph
+        ));
+        let metrics = service
+            .font_glyph_metrics_in_identity(
+                &font.font.identity,
+                font.font.pixel_size,
+                &characters.map(u32::from),
+            )
+            .expect("opened proportional metrics");
+        for (ch, glyph) in characters.into_iter().zip(metrics) {
+            let advance = glyph
+                .expect("Noto Sans covers the control characters")
+                .extents
+                .advance_px;
+            assert_eq!(
+                service.char_width_for_realized_face(ch, selection),
+                advance,
+                "proportional layout uses the opened font's advance: {ch:?}, scale {scale}"
+            );
+            assert_eq!(
+                service.simple_copy_glyph_for_char(&font, ch).unwrap().1,
+                advance,
+                "proportional glyph positions use the same advance: {ch:?}, scale {scale}"
+            );
+        }
+    }
+}
+
 #[test]
 fn ordinary_unicode_and_ascii_use_the_same_selected_device_grid() {
     let file = neomacs_test_fonts::jetbrains_mono_nerd_regular_3_4_0();
