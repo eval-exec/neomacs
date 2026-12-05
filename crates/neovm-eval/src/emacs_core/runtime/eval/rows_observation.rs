@@ -123,7 +123,7 @@ impl Context {
     #[doc(hidden)]
     pub fn rows_environment_current(&self, frame: FrameId) -> Result<(), RowsObservationRefusal> {
         self.rows_mutator_current()?;
-        if self.display_host.is_some() {
+        if self.has_hosted_display_session() {
             return Err(RowsObservationRefusal::DisplayHostInstalled);
         }
         let owner = self
@@ -171,7 +171,10 @@ impl Context {
         authority: Option<&InertRowsHostAuthority>,
     ) -> Result<RowsObservationEpoch, RowsObservationRefusal> {
         self.rows_mutator_current()?;
-        let host = match (self.display_host.as_deref(), authority) {
+        if self.host_route_tier().is_routed() {
+            return Err(RowsObservationRefusal::DisplayHostInstalled);
+        }
+        let host = match (self.local_display_host_ref(), authority) {
             (None, Some(_) | None) => RowsHostIdentity::Absent,
             (Some(host), Some(authority)) if authority.accepts(host) => {
                 RowsHostIdentity::Inert(authority.host_type())
@@ -290,8 +293,7 @@ impl Context {
                 // only; no host-provided service, face normalization,
                 // collection or saved-key read.
                 let current_host = self
-                    .display_host
-                    .as_deref()
+                    .local_display_host_ref()
                     .map(|host| RowsHostIdentity::Inert(actual_rows_host_type(host)))
                     .unwrap_or(RowsHostIdentity::Absent);
                 if current_host != *host {

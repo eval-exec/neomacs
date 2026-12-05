@@ -3383,11 +3383,17 @@ impl Context {
     /// the double destroy is harmless.
     #[doc(hidden)]
     pub fn drain_pending_surface_destroys(&mut self) {
+        // PARALLEL-IN-HOSTED-r6 §2.3: check `LocalMain` BEFORE taking pending
+        // destroy IDs so off-Main workers / parallel owners never drop GPU
+        // destroy IDs on the floor while Main owns the renderer host.
+        if !matches!(self.host_route_tier(), super::HostRouteTier::LocalMain) {
+            return;
+        }
         let ids = self.tagged_heap.take_pending_surface_destroys();
         if ids.is_empty() {
             return;
         }
-        let Some(host) = self.display_host.as_ref() else {
+        let Some(host) = self.local_display_host_ref() else {
             return;
         };
         for id in ids {
@@ -3403,11 +3409,17 @@ impl Context {
     /// corresponding sessions.
     #[doc(hidden)]
     pub fn drain_pending_video_destroys(&mut self) {
+        // PARALLEL-IN-HOSTED-r6 §2.3: check `LocalMain` BEFORE taking pending
+        // destroy IDs so off-Main workers / parallel owners never drop GPU
+        // video destroy IDs on the floor while Main owns the renderer host.
+        if !matches!(self.host_route_tier(), super::HostRouteTier::LocalMain) {
+            return;
+        }
         let ids = self.tagged_heap.take_pending_video_destroys();
         if ids.is_empty() {
             return;
         }
-        let Some(host) = self.display_host.as_ref() else {
+        let Some(host) = self.local_display_host_ref() else {
             return;
         };
         for id in ids {

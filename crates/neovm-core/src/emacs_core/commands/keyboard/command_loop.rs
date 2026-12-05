@@ -372,9 +372,10 @@ impl CommandLoopHost for Context {
                 let rendered = crate::emacs_core::print::format_signal_data_with_eval(self, &sig);
                 tracing::warn!("command_loop_top_level_1: top-level SIGNALED: {}", rendered);
                 if self
-                    .display_host
-                    .as_mut()
-                    .is_some_and(|host| host.fail_pending_gui_startup(rendered.clone()))
+                    .with_local_display_host(|_ctx, host| {
+                        host.fail_pending_gui_startup(rendered.clone())
+                    })
+                    .unwrap_or(false)
                 {
                     eprintln!("Error during GUI startup: {rendered}");
                     return self.shutdown_with_hooks(ShutdownRequest {

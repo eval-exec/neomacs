@@ -1168,7 +1168,7 @@ impl<'face> WindowChromeDisplayRowRenderRequest<'face> {
             let (display_host, evaluator) = if resolver.has_tty_realization() {
                 (None, Some(&mut *state.evaluator))
             } else {
-                (state.evaluator.display_host.as_deref(), None)
+                (state.evaluator.local_display_host_ref(), None)
             };
             let evaluator = std::cell::RefCell::new(evaluator);
             let realize = |face: &mut ResolvedFace| {

@@ -6822,9 +6822,9 @@ impl<'a> FrameResizeHost<'a> {
     /// The display host as it is: direct or absent, never deferred (frame
     /// creation keeps its own split borrow; worker creation is class 3).
     pub(crate) fn from_display_host(
-        display_host: &'a mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+        display_host: Option<&'a mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
     ) -> Self {
-        match display_host.as_deref_mut() {
+        match display_host {
             Some(host) => Self::Direct(host),
             None => Self::Absent,
         }
@@ -6864,17 +6864,17 @@ pub(crate) fn with_frame_resize_host<R>(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     f: impl FnOnce(&mut FrameManager, &BufferManager, &mut FrameResizeHost<'_>) -> Result<R, Flow>,
 ) -> Result<R, Flow> {
-    let routed = eval.display_host.is_none() && eval.has_frame_host_route();
+    let routed = eval.host_route_tier().is_routed();
     let mut deferred = Vec::new();
-    let value = {
-        let (frames, buffers, display_host) = eval.frame_manager_buffer_view_and_display_host_mut();
-        let mut host = match display_host.as_deref_mut() {
+    let value = eval.with_local_display_host_opt(|eval, display_host| {
+        let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
+        let mut host = match display_host {
             Some(host) => FrameResizeHost::Direct(host),
             None if routed => FrameResizeHost::Deferred(&mut deferred),
             None => FrameResizeHost::Absent,
         };
-        f(frames, &buffers, &mut host)?
-    };
+        f(frames, &buffers, &mut host)
+    })?;
     send_deferred_gui_resizes(eval, deferred)?;
     Ok(value)
 }
@@ -9002,10 +9002,9 @@ fn current_gui_frame_metrics_in_state(frames: &FrameManager) -> GuiFrameMetrics 
 }
 
 fn current_primary_window_size(
-    display_host: &Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+    display_host: Option<&dyn neovm_eval::emacs_core::eval::DisplayHost>,
 ) -> Option<neovm_eval::emacs_core::eval::GuiFrameHostSize> {
     display_host
-        .as_ref()
         .and_then(|host| host.current_primary_window_size())
         .filter(|size| size.width > 0 && size.height > 0)
 }
@@ -9122,12 +9121,13 @@ pub fn builtin_x_create_frame(
             .frame_manager()
             .selected_frame()
             .is_some_and(|frame| frame.effective_window_system().is_none());
-    let result = if eval.display_host.is_none() && eval.has_frame_host_route() {
+    let result = if eval.host_route_tier().is_routed() {
         x_create_frame_routed(eval, args, opening_gui_frame)
     } else {
-        let (frames, mut buffers, display_host) =
-            eval.frame_manager_buffer_view_and_display_host_mut();
-        x_create_frame_impl(frames, &mut buffers, display_host, args)
+        eval.with_local_display_host_opt(|eval, display_host| {
+            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+            x_create_frame_impl(frames, &mut buffers, display_host, args)
+        })
     };
     eval.sync_keyboard_terminal_owner();
     if let Ok(value) = &result
@@ -9192,11 +9192,11 @@ pub fn builtin_x_create_frame(
                 (frame.parent_frame.is_nil() && frame.visibility.is_visible())
                     .then(|| neovm_eval::emacs_core::eval::GuiFrameHostRequest::for_frame(frame))
             });
-            if let Some(request) = request
-                && let Some(host) = eval.display_host.as_mut()
-            {
-                host.finish_gui_frame_creation(request)
-                    .map_err(|message| signal("error", vec![Value::string(message)]))?;
+            if let Some(request) = request {
+                let frame_value = *value;
+                eval.routed_host_hop(&frame_value, |eval| {
+                    eval.finish_gui_frame_creation_where_hosted(request)
+                })?;
             }
         }
     }
@@ -9253,7 +9253,7 @@ fn x_create_frame_routed(
     let frame = {
         let saved = neovm_eval::emacs_core::eval::save_scratch_gc_roots();
         neovm_eval::emacs_core::eval::push_scratch_gc_root(font_root);
-        let (frames, mut buffers, _) = eval.frame_manager_buffer_view_and_display_host_mut();
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
         let frame = x_create_frame_impl_with(
             frames,
             &mut buffers,
@@ -9294,7 +9294,7 @@ fn x_create_frame_routed(
 pub(crate) fn x_create_frame_impl(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-    display_host: &mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+    display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
     args: Vec<Value>,
 ) -> EvalResult {
     x_create_frame_impl_with(frames, buffers, CreationHost::Direct(display_host), args)
@@ -9305,7 +9305,7 @@ pub(crate) fn x_create_frame_impl(
 /// its queries are answered before it, and its native calls are deferred
 /// and sent over the frame hop after it.
 pub(crate) enum CreationHost<'a> {
-    Direct(&'a mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>),
+    Direct(Option<&'a mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>),
     Routed {
         answers: RoutedCreationAnswers,
         deferred: &'a mut DeferredCreation,
@@ -9369,7 +9369,7 @@ impl CreationHost<'_> {
 
     fn primary_size(&self) -> Option<neovm_eval::emacs_core::eval::GuiFrameHostSize> {
         match self {
-            Self::Direct(host) => current_primary_window_size(host),
+            Self::Direct(host) => current_primary_window_size(host.as_deref()),
             Self::Routed { answers, .. } => answers
                 .primary_size
                 .filter(|size| size.width > 0 && size.height > 0),
@@ -9378,9 +9378,12 @@ impl CreationHost<'_> {
 
     fn sync_explicit_font(&mut self, frames: &mut FrameManager, fid: FrameId, font_value: Value) {
         match self {
-            Self::Direct(host) => {
-                super::font::sync_live_frame_font_parameter_in_state(frames, host, fid, font_value)
-            }
+            Self::Direct(host) => super::font::sync_live_frame_font_parameter_in_state(
+                frames,
+                host.as_deref_mut(),
+                fid,
+                font_value,
+            ),
             Self::Routed { answers, deferred } => {
                 if let Some(resolution) = answers.explicit_font.as_ref()
                     && let Some(hints) = super::font::install_live_frame_font_in_state(
@@ -9398,7 +9401,7 @@ impl CreationHost<'_> {
 
     fn resize_host(&mut self) -> FrameResizeHost<'_> {
         match self {
-            Self::Direct(host) => FrameResizeHost::from_display_host(host),
+            Self::Direct(host) => FrameResizeHost::from_display_host(host.as_deref_mut()),
             Self::Routed { deferred, .. } => FrameResizeHost::Deferred(&mut deferred.resizes),
         }
     }

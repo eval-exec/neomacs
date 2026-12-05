@@ -30,13 +30,20 @@ fn publish_visual_config(
     function: &str,
     updated: VisualConfig,
 ) -> EvalResult {
-    if let Some(host) = eval.display_host.as_mut() {
-        host.set_visual_config(updated.clone())
-            .map_err(|error| effect_error(function, error))?;
-    } else if eval.has_frame_host_route() {
-        let request = neovm_eval::emacs_core::eval::frame_host::set_visual_config_request(&updated)
-            .map_err(|error| effect_error(function, error))?;
-        eval.frame_host_for_function(function, request)?;
+    match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            eval.with_local_display_host(|_eval, host| host.set_visual_config(updated.clone()))
+                .expect("LocalMain has host")
+                .map_err(|error| effect_error(function, error))?;
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {
+            let request =
+                neovm_eval::emacs_core::eval::frame_host::set_visual_config_request(&updated)
+                    .map_err(|error| effect_error(function, error))?;
+            eval.frame_host_for_function(function, request)?;
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => {}
     }
     eval.set_visual_config(updated);
     Ok(Value::NIL)

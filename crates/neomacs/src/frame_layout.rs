@@ -441,7 +441,7 @@ fn capture_display_debug_bundle_json(
     //    without sending a frame to the render thread).
     let selected_frame_id = eval.frame_manager().selected_frame().map(|f| f.id.0);
     let last_interaction_presentation = eval.last_interaction_presentation();
-    let (last_presented, render_capture_error) = match eval.display_host.as_deref() {
+    let (last_presented, render_capture_error) = match eval.local_display_host_ref() {
         Some(host) => match host.capture_display_debug_state() {
             Ok(raw_json) => match serde_json::from_str::<
                 Vec<neomacs_display_protocol::PresentedFrameDebugSnapshot>,
@@ -626,7 +626,7 @@ mod display_debug_tests {
             input_scroll_active: false,
             input_scroll_offset: 0.0,
         };
-        eval.display_host = Some(Box::new(MockDebugDisplayHost {
+        eval.set_display_host(Box::new(MockDebugDisplayHost {
             payload: serde_json::to_string(&vec![mock_frame]).expect("encode mock frame"),
         }));
 

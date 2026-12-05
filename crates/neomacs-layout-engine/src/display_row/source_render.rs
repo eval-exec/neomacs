@@ -589,7 +589,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         let (display_host, evaluator) = if self.face_resolver.resolver().has_tty_realization() {
             (None, Some(&mut *self.evaluator))
         } else {
-            (self.evaluator.display_host.as_deref(), None)
+            (self.evaluator.local_display_host_ref(), None)
         };
         let evaluator = std::cell::RefCell::new(evaluator);
         let realize = |face: &mut ResolvedFace| {
@@ -648,7 +648,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         let (display_host, evaluator) = if self.face_resolver.resolver().has_tty_realization() {
             (None, Some(&mut *self.evaluator))
         } else {
-            (self.evaluator.display_host.as_deref(), None)
+            (self.evaluator.local_display_host_ref(), None)
         };
         let evaluator = std::cell::RefCell::new(evaluator);
         let realize = |face: &mut ResolvedFace| {
@@ -729,7 +729,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         let (display_host, evaluator) = if self.face_resolver.resolver().has_tty_realization() {
             (None, Some(&mut *self.evaluator))
         } else {
-            (self.evaluator.display_host.as_deref(), None)
+            (self.evaluator.local_display_host_ref(), None)
         };
         let evaluator = std::cell::RefCell::new(evaluator);
         let realize = |face: &mut ResolvedFace| {
@@ -915,7 +915,7 @@ impl<'a> TextRowOutputRenderState<'a> {
     }
 
     fn display_host(&self) -> Option<&dyn DisplayHost> {
-        self.evaluator.display_host.as_deref()
+        self.evaluator.local_display_host_ref()
     }
 
     fn evaluator(&self) -> &Context {
@@ -1623,7 +1623,7 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         );
         let mut context = DisplayRowRenderContext::new(
             self.faces.pipeline_resolver(),
-            self.output_render.evaluator.display_host.as_deref(),
+            self.output_render.evaluator.local_display_host_ref(),
             face_ids,
             roots,
         );
@@ -2368,7 +2368,7 @@ impl<'a> TextRowSourceMeasureState<'a> {
             source_state: &mut source_state,
             context: DisplayRowRenderContext::new(
                 self.face_resolver,
-                self.evaluator.display_host.as_deref(),
+                self.evaluator.local_display_host_ref(),
                 face_ids,
                 crate::string_property_snapshot::StringSourceRootScope::Rooted(
                     self.evaluator.owned_root_retainer(),

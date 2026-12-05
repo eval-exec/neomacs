@@ -24,18 +24,6 @@ use std::fs;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-struct ImageCapableDisplayHost;
-
-impl DisplayHost for ImageCapableDisplayHost {
-    fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
-        Ok(())
-    }
-}
-
 struct ItalicCapableDisplayHost;
 
 impl DisplayHost for ItalicCapableDisplayHost {
@@ -4765,11 +4753,6 @@ fn eval_display_queries_accept_live_frame_designator() {
             .is_nil()
     );
     assert!(
-        builtin_display_images_p(&mut eval, vec![Value::make_frame(frame_id)])
-            .unwrap()
-            .is_nil()
-    );
-    assert!(
         builtin_display_supports_face_attributes_p(
             &mut eval,
             vec![Value::list(vec![
@@ -5262,10 +5245,6 @@ fn eval_display_queries_string_designator_reports_missing_display() {
         &mut eval,
         vec![Value::string("x")],
     ));
-    assert_missing_display(builtin_display_images_p(
-        &mut eval,
-        vec![Value::string("x")],
-    ));
 }
 
 #[test]
@@ -5317,43 +5296,6 @@ fn get_device_terminal_formatter_keeps_integer_literals() {
 
     let rendered_integer = format_get_device_terminal_arg_eval(&eval, &Value::fixnum(1));
     assert_eq!(rendered_integer, "1");
-}
-
-#[test]
-fn display_images_p_shapes_and_errors() {
-    crate::test_utils::init_test_tracing();
-    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    assert!(
-        builtin_display_images_p(&mut eval, vec![])
-            .unwrap()
-            .is_nil()
-    );
-    assert!(
-        builtin_display_images_p(&mut eval, vec![Value::NIL])
-            .unwrap()
-            .is_nil()
-    );
-    eval.set_display_host(Box::new(ImageCapableDisplayHost));
-    assert_eq!(
-        builtin_display_images_p(&mut eval, vec![]).unwrap(),
-        Value::T
-    );
-
-    match builtin_display_images_p(&mut eval, vec![Value::fixnum(1)]).kinded() {
-        Err(FlowKind::Signal(sig)) => {
-            assert_eq!(sig.symbol_name(), "error");
-            assert_eq!(
-                sig.data,
-                vec![Value::string("Invalid argument 1 in ‘get-device-terminal’")]
-            );
-        }
-        other => panic!("expected error signal, got {other:?}"),
-    }
-
-    match builtin_display_images_p(&mut eval, vec![Value::NIL, Value::NIL]).kinded() {
-        Err(FlowKind::Signal(sig)) => assert_eq!(sig.symbol_name(), "wrong-number-of-arguments"),
-        other => panic!("expected wrong-number-of-arguments, got {other:?}"),
-    }
 }
 
 #[test]

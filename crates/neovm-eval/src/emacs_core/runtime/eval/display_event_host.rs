@@ -131,11 +131,15 @@ impl Context {
         request: DisplayEventRequest,
         event: InputEvent,
     ) -> Result<DisplayEventHost, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(DisplayEventHost::Ran(perform_display_event(host, request)));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(DisplayEventHost::NoHost);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                let reply = self
+                    .with_local_display_host(|_ctx, host| perform_display_event(host, request))
+                    .expect("LocalMain has host");
+                return Ok(DisplayEventHost::Ran(reply));
+            }
+            super::HostRouteTier::NoHost => return Ok(DisplayEventHost::NoHost),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         match self.green_host_display_event(request) {
             Ok(reply) => Ok(DisplayEventHost::Ran(reply)),

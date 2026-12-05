@@ -360,13 +360,18 @@ impl Context {
         &mut self,
         request: FontHostRequest,
     ) -> Result<Option<FontHostReply>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(Some(perform_font_host(host, request)));
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                let reply = self
+                    .with_local_display_host(|_ctx, host| perform_font_host(host, request))
+                    .expect("LocalMain has host");
+                Ok(Some(reply))
+            }
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {
+                self.green_host_font(request).map(Some)
+            }
+            super::HostRouteTier::NoHost => Ok(None),
         }
-        if self.is_green_worker_owner() && self.in_hosted_green_session() {
-            return self.green_host_font(request).map(Some);
-        }
-        Ok(None)
     }
 
     /// Run one font catalog query where the display host is. A host
@@ -1093,11 +1098,14 @@ impl Context {
         &mut self,
         points: f64,
     ) -> Result<Result<Option<i64>, String>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(host.font_open_point_pixels(points));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(Ok(None));
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(self
+                    .with_local_display_host(|_ctx, host| host.font_open_point_pixels(points))
+                    .expect("LocalMain has host"));
+            }
+            super::HostRouteTier::NoHost => return Ok(Ok(None)),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         Ok(
             match self.green_host_font(FontHostRequest::PointPixels {
@@ -1117,11 +1125,14 @@ impl Context {
         &mut self,
         request: super::FontOpenEntityRequest,
     ) -> Result<Result<Option<super::OpenedFontEntity>, String>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(host.open_font_entity(request));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(Ok(None));
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(self
+                    .with_local_display_host(|_ctx, host| host.open_font_entity(request))
+                    .expect("LocalMain has host"));
+            }
+            super::HostRouteTier::NoHost => return Ok(Ok(None)),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         let reply = self.green_host_font(FontHostRequest::OpenEntity {
             frame: request.frame_id.0,

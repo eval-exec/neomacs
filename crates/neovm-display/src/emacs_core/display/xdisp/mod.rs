@@ -3138,7 +3138,7 @@ fn resolve_display_element(
         }))
     });
 
-    if may_hop_image && eval.display_host.is_none() {
+    if may_hop_image && eval.host_route_tier().is_routed() {
         prop_env.refresh(eval, buffer_id);
     }
     if let Some(scope) = root_scope {
@@ -13857,7 +13857,7 @@ pub fn builtin_neomacs_debug_lose_device(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     _args: Vec<Value>,
 ) -> EvalResult {
-    let Some(host) = eval.display_host.as_deref() else {
+    let Some(host) = eval.local_display_host_ref() else {
         return Ok(Value::NIL);
     };
     host.debug_lose_device();

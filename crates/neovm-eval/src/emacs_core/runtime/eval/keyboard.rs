@@ -2272,30 +2272,12 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     (applied_resize, size_changed)
 }
 
-fn sync_opening_gui_frame_size_from_host_in_keyboard_runtime(
+fn apply_opening_gui_frame_size_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
-    display_host: Option<&dyn crate::emacs_core::eval::DisplayHost>,
+    size: crate::emacs_core::eval::GuiFrameHostSize,
 ) -> Option<neovm_value::display_vocab::FrameId> {
     let trace_host_sync = diagnostic_knobs::trace_host_sync_enabled();
-    let Some(host) = display_host else {
-        if trace_host_sync {
-            tracing::debug!("sync_opening_gui_frame_size_from_host: no display host");
-        }
-        return None;
-    };
-    if !host.opening_gui_frame_pending() {
-        if trace_host_sync {
-            tracing::debug!("sync_opening_gui_frame_size_from_host: no opening gui frame pending");
-        }
-        return None;
-    }
-    let Some(size) = host.current_primary_window_size() else {
-        if trace_host_sync {
-            tracing::debug!("sync_opening_gui_frame_size_from_host: host size unavailable");
-        }
-        return None;
-    };
     if size.width == 0 || size.height == 0 {
         if trace_host_sync {
             tracing::debug!(
@@ -3638,10 +3620,39 @@ impl crate::emacs_core::eval::Context {
         !changed_frames.is_empty()
     }
 
+    fn sync_opening_gui_frame_size_from_host(
+        &mut self,
+    ) -> Option<neovm_value::display_vocab::FrameId> {
+        let trace_host_sync = diagnostic_knobs::trace_host_sync_enabled();
+        // Opening GUI frame adoption only happens on Main (workers cannot open
+        // the initial GUI frame, and `sync_pending_resize_events_inner` is an
+        // infallible non-rooted boundary that must never park or swallow Quit).
+        let Some(host) = self.local_display_host_ref() else {
+            if trace_host_sync {
+                tracing::debug!("sync_opening_gui_frame_size_from_host: no local display host");
+            }
+            return None;
+        };
+        if !host.opening_gui_frame_pending() {
+            if trace_host_sync {
+                tracing::debug!(
+                    "sync_opening_gui_frame_size_from_host: no opening gui frame pending"
+                );
+            }
+            return None;
+        }
+        let Some(size) = host.current_primary_window_size() else {
+            if trace_host_sync {
+                tracing::debug!("sync_opening_gui_frame_size_from_host: host size unavailable");
+            }
+            return None;
+        };
+        apply_opening_gui_frame_size_in_keyboard_runtime(&mut self.frames, &self.edit.buffers, size)
+    }
     fn sync_pending_resize_events_inner(&mut self) -> (bool, bool) {
         if self.command_loop.keyboard.pending_input_events.is_empty()
             && !self.has_host_input()
-            && self.display_host.is_none()
+            && self.local_display_host_ref().is_none()
         {
             return (false, false);
         }
@@ -3655,11 +3666,7 @@ impl crate::emacs_core::eval::Context {
             &mut self.command_loop.keyboard,
             &mut publications,
         );
-        if let Some(frame) = sync_opening_gui_frame_size_from_host_in_keyboard_runtime(
-            &mut self.frames,
-            &self.edit.buffers,
-            self.display_host.as_deref(),
-        ) {
+        if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
             size_changed = true;
             if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
                 publications.push(frame);
@@ -3689,11 +3696,7 @@ impl crate::emacs_core::eval::Context {
                 Instant::now() + timeout,
             )
             .unwrap_or(false);
-        if let Some(frame) = sync_opening_gui_frame_size_from_host_in_keyboard_runtime(
-            &mut self.frames,
-            &self.edit.buffers,
-            self.display_host.as_deref(),
-        ) {
+        if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
             super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
             self.gnu_mark_frame_redisplay(frame);
             self.gnu_mark_frame_window_change(frame);

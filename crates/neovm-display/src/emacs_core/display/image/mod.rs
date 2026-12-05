@@ -2086,8 +2086,7 @@ impl ImageContextExt for Context {
         // Collect first so the immutable borrow of the display host has ended
         // by the time `add_to_log` appends to *Messages*.
         let diagnostics = self
-            .display_host
-            .as_ref()
+            .local_display_host_ref()
             .and_then(|host| host.image_catalog())
             .map(|catalog| catalog.take_pending_diagnostics())
             .unwrap_or_default();

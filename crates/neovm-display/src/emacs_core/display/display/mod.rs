@@ -911,16 +911,6 @@ pub(crate) fn builtin_frame_edges(
     ]))
 }
 
-/// Context-aware variant of `display-images-p`.
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_display_images_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_optional_display_designator_eval(eval, "display-images-p", &args)?;
-    Ok(Value::bool_val(eval.display_host.is_some()))
-}
-
 /// GNU `tty_supports_face_attributes_p` (src/xfaces.c): can THIS terminal render
 /// the requested attributes, as a visible difference from the default face?
 ///
@@ -3721,10 +3711,12 @@ pub fn builtin_x_open_connection(
                 reason
             }
         })?;
-        if let Some(resources) = resources.as_deref()
-            && let Some(host) = eval.display_host.as_mut()
-        {
-            host.set_gui_resource_database(resources);
+        if let Some(resources) = resources {
+            eval.frame_host(
+                neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::SetResourceDatabase(
+                    resources,
+                ),
+            )?;
         }
         return Ok(Value::NIL);
     }
@@ -3801,11 +3793,11 @@ pub(crate) fn ensure_daemon_graphical_connection(
             )],
         )
     };
-    if eval.display_host.is_none() && eval.has_frame_host_route() {
-        // A hosted Green worker (S3b.1 class 3a) learns the admission over
-        // the frame hop. The connection's identity is shared native state
-        // that does not cross the hop, so only main initializes the
-        // graphical terminal; once it has, a worker needs nothing more.
+    if eval.host_route_tier().is_routed() {
+        // A hosted Green worker or parallel owner (S3b.1 class 3a) learns the
+        // admission over the frame hop. The connection's identity is shared
+        // native state that does not cross the hop, so only main initializes
+        // the graphical terminal; once it has, a worker needs nothing more.
         use neovm_eval::emacs_core::eval::frame_host::ConnectionAdmission;
         match eval.graphical_connection_admission(display.as_deref())? {
             ConnectionAdmission::Admitted { .. } => {}
@@ -3829,8 +3821,7 @@ pub(crate) fn ensure_daemon_graphical_connection(
         return Ok(());
     }
     let identity = eval
-        .display_host
-        .as_ref()
+        .local_display_host_ref()
         .map(|host| host.graphical_connection_identity(display.as_deref()))
         .transpose()
         .map_err(|message| signal("error", vec![Value::string(message)]))?

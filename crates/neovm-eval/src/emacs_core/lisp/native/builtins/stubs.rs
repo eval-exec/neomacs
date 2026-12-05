@@ -289,9 +289,11 @@ fn direct_neomacs_clipboard_set(
             .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
         _ => Some(format!("{}", args[0])),
     };
-    if let Some(host) = ctx.display_host.as_mut() {
+    if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
         host.set_clipboard_text(text.as_deref())
-            .map_err(|err| signal("error", vec![Value::string(err)]))?;
+            .map_err(|err| signal("error", vec![Value::string(err)]))
+    }) {
+        res?;
     } else {
         set_cached_clipboard_text(text);
     }
@@ -311,9 +313,11 @@ fn direct_neomacs_clipboard_get(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("neomacs-clipboard-get", &args, 0)?;
-    let text = if let Some(host) = ctx.display_host.as_mut() {
+    let text = if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
         host.clipboard_text()
-            .map_err(|err| signal("error", vec![Value::string(err)]))?
+            .map_err(|err| signal("error", vec![Value::string(err)]))
+    }) {
+        res?
     } else {
         cached_clipboard_text()
     };
@@ -340,9 +344,11 @@ fn direct_neomacs_primary_selection_set(
             .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
         _ => Some(format!("{}", args[0])),
     };
-    if let Some(host) = ctx.display_host.as_mut() {
+    if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
         host.set_primary_selection_text(text.as_deref())
-            .map_err(|err| signal("error", vec![Value::string(err)]))?;
+            .map_err(|err| signal("error", vec![Value::string(err)]))
+    }) {
+        res?;
     } else {
         set_cached_primary_selection_text(text);
     }
@@ -362,9 +368,11 @@ fn direct_neomacs_primary_selection_get(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("neomacs-primary-selection-get", &args, 0)?;
-    let text = if let Some(host) = ctx.display_host.as_mut() {
+    let text = if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
         host.primary_selection_text()
-            .map_err(|err| signal("error", vec![Value::string(err)]))?
+            .map_err(|err| signal("error", vec![Value::string(err)]))
+    }) {
+        res?
     } else {
         cached_primary_selection_text()
     };
@@ -384,9 +392,11 @@ fn direct_neomacs_primary_selection_owner(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("neomacs-primary-selection-owner", &args, 0)?;
-    let owner = if let Some(host) = ctx.display_host.as_mut() {
+    let owner = if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
         host.primary_selection_owner()
-            .map_err(|err| signal("error", vec![Value::string(err)]))?
+            .map_err(|err| signal("error", vec![Value::string(err)]))
+    }) {
+        res?
     } else if cached_primary_selection_text().is_some() {
         SelectionOwner::ThisProcess
     } else {

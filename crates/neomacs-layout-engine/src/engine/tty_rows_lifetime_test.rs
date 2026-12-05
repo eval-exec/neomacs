@@ -81,7 +81,7 @@ fn fixture() -> (Context, FrameId, WindowId, BufferId, RestoreTerminal) {
       (goto-char 1) (set-window-start nil 1 t)"#,
         )
         .unwrap();
-    context.display_host = Some(Box::new(InertTtyRowsHost));
+    context.set_display_host(Box::new(InertTtyRowsHost));
     context.sync_runtime_faces_for_frame(frame);
     context.setup_thread_locals();
     let policy = terminal_policy();
@@ -215,7 +215,7 @@ fn tty_rows_lifetime_default_disabled_entry_keeps_legacy_tty_refusal() {
     let (mut context, frame, window, _, _restore) = fixture();
     // Remove the inert host only to expose the legacy frame-class refusal;
     // otherwise legacy begin correctly refuses the host first.
-    context.display_host = None;
+    context.clear_display_host();
     let mut engine = LayoutEngine::new_without_font_metrics();
     let (_, reports) = query(
         &mut context,

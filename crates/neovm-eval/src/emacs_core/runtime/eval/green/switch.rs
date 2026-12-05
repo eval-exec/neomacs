@@ -640,8 +640,11 @@ impl Context {
     }
 
     /// The running thread's key, if this owner runs in a Green runtime.
-    pub(crate) fn green_key(&mut self) -> Option<ThreadKey> {
-        self.green_seat().map(|seat| seat.key)
+    pub(crate) fn green_key(&self) -> Option<ThreadKey> {
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .map(|seat| seat.key)
     }
 
     /// Whether this owner is a non-main Green worker. Read-only: no seat,

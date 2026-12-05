@@ -1161,7 +1161,7 @@ impl Context {
     /// host route.
     #[inline]
     pub(crate) fn hosts_native_session(&self) -> bool {
-        self.display_host.is_some() || self.has_host_input() || self.in_hosted_green_session()
+        self.has_hosted_display_session() || self.has_host_input() || self.in_hosted_green_session()
     }
 
     /// Phase 2 opt-in flag allowing a live parallel era in a hosted display/input

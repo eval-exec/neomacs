@@ -602,6 +602,12 @@ pub trait DisplayHost {
     fn finish_gui_frame_creation(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
         Ok(())
     }
+    /// True if `frame_id` was explicitly destroyed on this display host (used
+    /// to surface `HostFrameError::StaleFrame` when a frame is deleted between
+    /// routed request mint and Main-thread service).
+    fn is_gui_frame_destroyed(&self, _frame_id: FrameId) -> bool {
+        false
+    }
 
     /// Retire a display-free GUI startup after an uncaught top-level error.
     /// Recoverable errors inside Lisp must leave the pending startup intact.

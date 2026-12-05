@@ -163,8 +163,7 @@ pub(super) fn resolve_window_display_source_params_legacy(
         }
     }
     params.space_image_catalog = evaluator
-        .display_host
-        .as_ref()
+        .local_display_host_ref()
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
     params.resolve_images_sync = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_));
@@ -340,8 +339,7 @@ pub(super) fn resolve_window_display_source_params(
         }
     }
     params.space_image_catalog = evaluator
-        .display_host
-        .as_ref()
+        .local_display_host_ref()
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
     params.resolve_images_sync = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_));

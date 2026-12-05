@@ -325,6 +325,9 @@ pub enum FrameHostRequest {
     /// `x-create-frame`: realize a new top-level frame's native window
     /// (class 3b).
     Realize(GuiFrameResize),
+    /// `frame-after-make-frame` / `x-create-frame`: finish native GUI frame
+    /// creation on the display host (P1 M3/§2.3).
+    FinishGuiFrameCreation(GuiFrameResize),
     /// A frame's size hints after its font changed.
     GeometryHints {
         frame: u64,
@@ -369,6 +372,43 @@ pub enum FrameHostRequest {
 }
 
 impl FrameHostRequest {
+    /// Frame targeted by a mutation request, if any (excluding `Realize`,
+    /// `Destroy`, `RetireAlpha`, and `RemoveChild`, which either create or
+    /// tear down a frame). Used to detect frames deleted between mint and serve.
+    pub fn live_target_frame_id(&self) -> Option<u64> {
+        match self {
+            Self::Position { frame, .. }
+            | Self::Undecorated { frame, .. }
+            | Self::PointerVisible { frame, .. }
+            | Self::Fullscreen { frame, .. }
+            | Self::Visibility { frame, .. }
+            | Self::ShowChild { frame }
+            | Self::Focus { frame, .. }
+            | Self::Alpha { frame, .. }
+            | Self::SetTitle { frame, .. }
+            | Self::GeometryHints { frame, .. } => Some(*frame),
+            Self::Resize(resize) | Self::FinishGuiFrameCreation(resize) => Some(resize.frame),
+            Self::Realize(_)
+            | Self::Destroy { .. }
+            | Self::RetireAlpha { .. }
+            | Self::RemoveChild { .. }
+            | Self::FocusRedirects(_)
+            | Self::SetResourceDatabase(_)
+            | Self::SetWindowIdentity { .. }
+            | Self::ConnectionAdmitted { .. }
+            | Self::OpeningFramePending
+            | Self::WaitForInitialWindowReady
+            | Self::PrimaryWindowSize
+            | Self::SetVisualConfig(_)
+            | Self::SetScrollIndicators(_)
+            | Self::SetExtraSpacing { .. }
+            | Self::SetModifierPolicy(_)
+            | Self::CreateShaderSurface(_)
+            | Self::SetShaderSurfaceUniform { .. }
+            | Self::DestroyShaderSurface(_) => None,
+        }
+    }
+
     /// See [`OwnedNativeData::defers_cancellation`].
     pub fn defers_cancellation(&self) -> bool {
         matches!(
@@ -433,6 +473,9 @@ pub enum FrameHostReply {
     Size(Option<(u32, u32)>),
     /// The answer to `CreateShaderSurface`: allocated surface id.
     SurfaceId(u32),
+    /// The target frame was deleted between request mint and host service
+    /// (`PARALLEL-IN-HOSTED-r6` §2.5.2).
+    StaleFrame(u64),
     HostError(String),
 }
 

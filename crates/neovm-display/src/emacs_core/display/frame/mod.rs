@@ -1004,7 +1004,7 @@ pub fn note_linux_toolkit_tool_bar_allocation(
         // eats text rows. This is not a host request: the pixels already
         // match the window that omitted the bar.
         {
-            let (frames, mut buffers, _) = eval.frame_manager_buffer_view_and_display_host_mut();
+            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
             if let Some(frame) = frames.get_mut(fid) {
                 frame.resize_pixelwise_with_buffer_constraints(&buffers, outer_width, outer_height);
             }
@@ -1844,7 +1844,7 @@ pub fn builtin_make_terminal_frame(
                 vec![Value::string("Invalid terminal type")],
             ));
         }
-        let routed = eval.is_hosted_green_worker();
+        let routed = eval.host_route_tier().is_routed();
         let outcome = if routed {
             // S3b.3 case 3c: open and install the native TTY host on main's
             // restored Context via `MainJobRequest::OpenTty`. Root `parameters`

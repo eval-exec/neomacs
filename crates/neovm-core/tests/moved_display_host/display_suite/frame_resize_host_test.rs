@@ -52,10 +52,8 @@ fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
     let requests = host.resized.clone();
     eval.set_display_host(Box::new(host));
     let realize_req = GuiFrameHostRequest::for_frame(eval.frame_manager().get(fid).unwrap());
-    eval.display_host
-        .as_mut()
+    eval.with_local_display_host(|_ctx, host| host.realize_gui_frame(realize_req))
         .unwrap()
-        .realize_gui_frame(realize_req)
         .unwrap();
     // Use a generous finite timeout so the unexpired assertion below cannot
     // race against slow CI runners, then deterministically pass the deadline.
@@ -1103,20 +1101,20 @@ impl ChromeResizeFixture {
             )
         };
         self.eval
-            .display_host
-            .as_mut()
-            .unwrap()
-            .realize_gui_frame(GuiFrameHostRequest {
-                resize_request_id: None,
-                frame_id: self.frame_id,
-                width,
-                height,
-                title,
-                geometry_hints,
-                visibility,
-                decorated: true,
-                fullscreen: None,
+            .with_local_display_host(|_ctx, host| {
+                host.realize_gui_frame(GuiFrameHostRequest {
+                    resize_request_id: None,
+                    frame_id: self.frame_id,
+                    width,
+                    height,
+                    title,
+                    geometry_hints,
+                    visibility,
+                    decorated: true,
+                    fullscreen: None,
+                })
             })
+            .unwrap()
             .unwrap();
     }
 

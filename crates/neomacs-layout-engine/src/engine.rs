@@ -9505,7 +9505,7 @@ impl LayoutEngine {
             let (display_host, evaluator) = if face_resolver.has_tty_realization() {
                 (None, Some(&mut *evaluator))
             } else {
-                (evaluator.display_host.as_deref(), None)
+                (evaluator.local_display_host_ref(), None)
             };
             let evaluator = std::cell::RefCell::new(evaluator);
             let realize = |face: &mut super::neovm_bridge::ResolvedFace| {

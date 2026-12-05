@@ -41,10 +41,14 @@ pub(crate) use carried::{
     restore_current_thread_observations, stash_current_thread_observations,
 };
 pub(crate) use host_service::HostRequestKey;
+#[doc(hidden)]
+pub use host_service::{ParallelTarget, SerialTurnId};
 pub(crate) use root_registry::retire_transfer_publication_on_main;
+#[doc(hidden)]
+pub use scheduler::ThreadKey;
 pub(crate) use scheduler::{
     ConditionId, Control, EraCloseError, Lifecycle, MutexId, OwnerWake, ParallelWaitOutcome,
-    QuitClaim, SchedulerIndexInconsistency, SignalHint, ThreadKey, Wait,
+    QuitClaim, SchedulerIndexInconsistency, SignalHint, Wait,
 };
 #[doc(hidden)]
 pub use switch::{GreenSeat, SelectTurn};

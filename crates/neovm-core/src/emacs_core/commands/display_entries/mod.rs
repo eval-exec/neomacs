@@ -414,11 +414,10 @@ pub(crate) fn builtin_frame_after_make_frame(
                 && frame.parent_frame.as_frame_id().is_none())
             .then(|| crate::emacs_core::eval::GuiFrameHostRequest::for_frame(frame))
         });
-        if let Some(request) = request
-            && let Some(host) = eval.display_host.as_mut()
-        {
-            host.finish_gui_frame_creation(request)
-                .map_err(|message| signal("error", vec![Value::string(message)]))?;
+        if let Some(request) = request {
+            eval.routed_host_hop(&args[1], |eval| {
+                eval.finish_gui_frame_creation_where_hosted(request)
+            })?;
         }
     }
     Ok(args[1])

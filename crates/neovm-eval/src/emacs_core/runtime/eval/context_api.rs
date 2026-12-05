@@ -1115,15 +1115,6 @@ impl Context {
         (&mut self.processes, &self.threads)
     }
 
-    /// Split borrow: the frame manager and the display host, both mutably.
-    #[doc(hidden)]
-    #[inline]
-    pub fn frame_manager_and_display_host_mut(
-        &mut self,
-    ) -> (&mut FrameManager, &mut Option<Box<dyn DisplayHost>>) {
-        (&mut self.frames, &mut self.display_host)
-    }
-
     #[doc(hidden)]
     #[inline]
     pub fn minibuffer_selected_window(
@@ -1269,16 +1260,6 @@ impl Context {
                 super::set_runtime_binding(obarray, buffers, owner, specpdl, sym_id, value)
             })
         }
-    }
-
-    /// Split borrow: the frame manager by shared reference and the display
-    /// host mutably (font resolution reads frames, publishes through the host).
-    #[doc(hidden)]
-    #[inline]
-    pub fn frame_manager_read_and_display_host_mut(
-        &mut self,
-    ) -> (&FrameManager, &mut Option<Box<dyn DisplayHost>>) {
-        (&self.frames, &mut self.display_host)
     }
 
     /// Split borrow: the process manager and the coding-system manager, both
@@ -1491,24 +1472,6 @@ impl Context {
             &self.obarray,
             &self.owner,
             neovm_edit::buffer::BufferManagerMut::new(&mut self.edit.buffers),
-        )
-    }
-
-    /// Split borrow: the frame manager, non-swappable buffer view, and
-    /// display host, all mutably.
-    #[doc(hidden)]
-    #[inline]
-    pub fn frame_manager_buffer_view_and_display_host_mut(
-        &mut self,
-    ) -> (
-        &mut FrameManager,
-        neovm_edit::buffer::BufferManagerMut<'_>,
-        &mut Option<Box<dyn DisplayHost>>,
-    ) {
-        (
-            &mut self.frames,
-            neovm_edit::buffer::BufferManagerMut::new(&mut self.edit.buffers),
-            &mut self.display_host,
         )
     }
 
@@ -2127,7 +2090,9 @@ impl Context {
     /// where main holds the display host.
     #[doc(hidden)]
     #[inline]
+    /// True when host operations from this owner route across the host-service
+    /// hop to Main (Green Baton worker or parallel owner in a hosted session).
     pub fn is_hosted_green_worker(&self) -> bool {
-        self.is_green_worker_owner() && self.in_hosted_green_session()
+        self.host_route_tier().is_routed()
     }
 }

@@ -125,6 +125,10 @@ pub(crate) use self::lexenv_cache::LexenvAssqCache;
 pub(crate) use callback::{CheckedNativeCallback, native_callback_cache_enabled};
 pub(crate) mod parallel_entry;
 #[doc(hidden)]
+pub use frame_host::{HostFrameError, HostRouteTier};
+#[doc(hidden)]
+pub use green::{ParallelTarget, SerialTurnId, ThreadKey};
+#[doc(hidden)]
 pub use parallel_entry::source_entry::{
     SourceModuleObservation, install_source_module_scope_probe, source_module_observation,
 };
@@ -3845,8 +3849,12 @@ pub struct Context {
             ) -> Result<String, String>,
         >,
     >,
-    /// Host-display bridge for GUI frame realization.
-    pub display_host: Option<Box<dyn DisplayHost>>,
+    /// Host-display bridge for GUI frame realization. Private to `eval`'s
+    /// host-routing facade (`PARALLEL-IN-HOSTED-r6` §2.3): callers outside
+    /// `eval` MUST route through [`Context::host_route_tier`],
+    /// [`Context::with_local_display_host`], [`Context::local_display_host_ref`],
+    /// or [`Context::has_hosted_display_session`].
+    display_host: Option<Box<dyn DisplayHost>>,
     /// Frontend-owned opener for additional text terminals requested by
     /// `make-terminal-frame`. The VM owns identities; platform code owns the
     /// device, raw-mode, input, renderer, and lifecycle resources.
@@ -5319,8 +5327,10 @@ impl Context {
             // AppKit cannot read evaluator-owned Lisp. Publish only the
             // completed store's scalar truth value, including let/unlet;
             // pre-store watcher failures never reach this boundary.
-            if let Some(host) = self.display_host.as_mut() {
-                host.set_ns_confirm_quit(value.is_truthy());
+            if self.host_route_tier().is_local() {
+                let _ = self.with_local_display_host(|_ctx, host| {
+                    host.set_ns_confirm_quit(value.is_truthy());
+                });
             }
         } else if sym_id == max_lisp_eval_depth_symbol()
             && let Some(depth) = value.as_fixnum()

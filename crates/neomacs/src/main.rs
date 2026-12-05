@@ -4015,8 +4015,7 @@ fn frame_host_title(eval: &mut Context, frame_id: FrameId) -> LispString {
 #[cfg(test)]
 fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
     if eval
-        .display_host
-        .as_ref()
+        .local_display_host_ref()
         .is_none_or(|host| !host.opening_gui_frame_pending())
     {
         return Ok(());
@@ -4056,21 +4055,21 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
         eval.builtin_var_value_by_name("frame-alpha-lower-limit")
             .unwrap_or(Value::fixnum(20)),
     );
-    let Some(host) = eval.display_host.as_mut() else {
-        return Ok(());
-    };
-    host.set_gui_frame_alpha(frame_id, alpha, limit)?;
-    host.realize_gui_frame(GuiFrameHostRequest {
-        resize_request_id: None,
-        frame_id,
-        width,
-        height,
-        title,
-        geometry_hints,
-        visibility,
-        decorated,
-        fullscreen,
+    eval.with_local_display_host(|_ctx, host| {
+        host.set_gui_frame_alpha(frame_id, alpha, limit)?;
+        host.realize_gui_frame(GuiFrameHostRequest {
+            resize_request_id: None,
+            frame_id,
+            width,
+            height,
+            title,
+            geometry_hints,
+            visibility,
+            decorated,
+            fullscreen,
+        })
     })
+    .unwrap_or(Ok(()))
 }
 
 fn sync_gui_frame_title(eval: &mut Context, frame_id: FrameId) {
@@ -4084,9 +4083,9 @@ fn sync_gui_frame_title(eval: &mut Context, frame_id: FrameId) {
     if eval.has_mode_line_display_flow() {
         return;
     }
-    if let Some(host) = eval.display_host.as_mut() {
+    eval.with_local_display_host(|_ctx, host| {
         let _ = host.set_gui_frame_title(frame_id, title);
-    }
+    });
 }
 
 #[cfg(test)]
@@ -4335,9 +4334,9 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
             // chrome sync must not consume a pending unused-font opening.
             neovm_core::emacs_core::window_cmds::adjust_frame_glyph_matrices(eval, frame_id);
         }
-        if let Some(host) = eval.display_host.as_mut() {
+        eval.with_local_display_host(|_ctx, host| {
             let _ = host.set_gui_frame_geometry_hints(frame_id, hints);
-        }
+        });
     }
 }
 

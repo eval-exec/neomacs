@@ -57,8 +57,9 @@ pub(crate) enum ParallelWaitOutcome {
 }
 
 /// A Lisp thread's identity in the scheduler.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum ThreadKey {
+pub enum ThreadKey {
     /// The thread the World started on (GNU's `main-thread`).
     Main,
     Worker(NonZeroU64),
