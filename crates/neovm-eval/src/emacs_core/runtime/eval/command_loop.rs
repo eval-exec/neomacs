@@ -3796,6 +3796,94 @@ impl Context {
         }
     }
 
+    /// ONE unified quit save/suspend entry point shared by BOTH `UnwindQuitScope`
+    /// (`clear_raw = true`) AND `let` (`specbind_owner`, `clear_raw = false`)
+    /// (#18052 r8 R1+N1+N2).
+    ///
+    /// Saves BOTH raw `quit-flag` (when `clear_raw` is true) AND moves all owned
+    /// pending `C-g` presses out of `QuitPendingProtocol` into
+    /// `Context::quit_suspensions`, so `ASYNC_ATTENTION` drops to zero while
+    /// suspended (fast path for `maybe_quit` and `quit_pending`) and cleanups
+    /// observe `quit-flag == nil` even when raw `quit-flag` and a pending `C-g`
+    /// were simultaneously active (closing N1).
+    #[inline]
+    pub(crate) fn suspend_quit_state(
+        &mut self,
+        clear_raw: bool,
+        raw_was_nil: bool,
+    ) -> Option<super::QuitSuspensionId> {
+        let saved_raw = if clear_raw {
+            self.raw_quit_flag_value()
+        } else {
+            Value::NIL
+        };
+        let saved_presses = self.quit_requested.take_owned_pending();
+        if saved_raw.is_nil() && saved_presses == 0 {
+            return None;
+        }
+        let stack = self
+            .quit_suspensions
+            .get_or_insert_with(|| Box::new(super::QuitSuspensionStack::default()));
+        let id = stack.push(saved_raw, saved_presses, raw_was_nil);
+        if !saved_raw.is_nil() {
+            self.set_quit_flag_raw_value(Value::NIL);
+        }
+        Some(id)
+    }
+
+    /// Finish an `UnwindQuitScope` suspension entry following GNU `unbind_to`
+    /// (`src/eval.c:3940-3962`, #18052 r8 R1+N1):
+    /// - If `restore_if_clear` (`normal_cleanup`) AND the cleanup left
+    ///   `quit-flag` nil (no raw value and no new/re-exposed owned presses),
+    ///   restore BOTH `saved_raw` and `saved_presses`.
+    /// - Otherwise (nonlocal exit out of cleanup, explicit `setq quit-flag`,
+    ///   brand-new `C-g` during cleanup, or an outer `let` unbinding inside
+    ///   this scope), drop the saved state and advance `force_quit_count` for
+    ///   any dropped presses with GNU's press-time `raw_was_nil` rule.
+    #[inline]
+    pub(crate) fn restore_quit_suspension(
+        &mut self,
+        id: super::QuitSuspensionId,
+        restore_if_clear: bool,
+    ) {
+        let cleanup_has_quit =
+            !self.raw_quit_flag_value().is_nil() || self.quit_requested.owned_pending() != 0;
+        let Some(entry) = self
+            .quit_suspensions
+            .as_deref_mut()
+            .and_then(|stack| stack.remove(id))
+        else {
+            return;
+        };
+        if restore_if_clear && !cleanup_has_quit {
+            if !entry.saved_raw.is_nil() {
+                self.set_quit_flag_raw_value(entry.saved_raw);
+            }
+            if entry.saved_presses != 0 {
+                self.quit_requested.request_n(entry.saved_presses);
+            }
+        } else if entry.saved_presses != 0 {
+            self.quit_requested
+                .advance_force_quit_for_presses(entry.raw_was_nil, entry.saved_presses);
+        }
+    }
+
+    /// Unconditionally restore the suspended `C-g` presses owned by a `let`
+    /// binding of `quit-flag` when that `let` unbinds (#18052 r8 R1+N2).
+    #[inline]
+    pub(crate) fn restore_let_quit_suspension(&mut self, id: super::QuitSuspensionId) {
+        let Some(entry) = self
+            .quit_suspensions
+            .as_deref_mut()
+            .and_then(|stack| stack.remove(id))
+        else {
+            return;
+        };
+        if entry.saved_presses != 0 {
+            self.quit_requested.request_n(entry.saved_presses);
+        }
+    }
+
     /// True when this `Context` is Main (not a non-Main Green worker or
     /// parallel owner).
     #[doc(hidden)]

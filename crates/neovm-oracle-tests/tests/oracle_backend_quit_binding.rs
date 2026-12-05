@@ -33,3 +33,36 @@ fn ns_power_off_binding_and_non_key_mark_match_gnu_per_platform() {
         expect_test::expect![[r#""OK (t t t)""#]],
     );
 }
+
+/// #18052 SF1: GNU `unbind_to` (`src/eval.c:3940-3962`) saves `quitf = Vquit_flag`
+/// in a C local, clears `Vquit_flag = Qnil`, and restores `Vquit_flag = quitf`
+/// only after the unbind loop returns normally; a cleanup that exits by signal
+/// or `throw` longjmps past line 3960 and drops `quitf`.
+#[test]
+fn unwind_protect_nonlocal_cleanup_drops_quit_flag_like_gnu() {
+    common::assert_oracle_parity_expect(
+        r#"(list
+             (let ((inhibit-quit t))
+               (setq quit-flag t)
+               (condition-case nil
+                   (unwind-protect nil (error "x"))
+                 (error nil))
+               (prog1 quit-flag (setq quit-flag nil)))
+             (let ((inhibit-quit t))
+               (setq quit-flag t)
+               (catch 'tag
+                 (unwind-protect nil (throw 'tag 'escaped)))
+               (prog1 quit-flag (setq quit-flag nil)))
+             (let ((inhibit-quit t))
+               (setq quit-flag t)
+               (unwind-protect nil 123)
+               (prog1 quit-flag (setq quit-flag nil)))
+             (let ((inhibit-quit t))
+               (setq quit-flag t)
+               (condition-case nil
+                   (unwind-protect (error "body") 123)
+                 (error nil))
+               (prog1 quit-flag (setq quit-flag nil))))"#,
+        expect_test::expect![[r#""OK (nil nil t t)""#]],
+    );
+}

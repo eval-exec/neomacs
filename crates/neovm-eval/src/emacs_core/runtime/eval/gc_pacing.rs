@@ -309,6 +309,9 @@ impl Context {
             }
         }
         group("specpdl");
+        if let Some(suspensions) = self.quit_suspensions.as_deref() {
+            suspensions.trace_roots(visit);
+        }
         for state in &self.suspended_thread_bindings {
             visit(state.lexenv);
         }

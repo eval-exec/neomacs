@@ -4156,6 +4156,71 @@ pub struct Context {
     /// (1 byte + 7 tail pad, `Send + Sync`) so central Lisp re-entry doors check
     /// memo activation with a single relaxed load and zero pointer indirection.
     pub(crate) display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool,
+    /// Unified owner-local quit-suspension stack shared by BOTH outermost
+    /// `let` (`specbind_owner`) and `UnwindQuitScope` (#18052 r7 R1). Boxed
+    /// (8 bytes, niche-optimized) and appended last so every pinned offset in
+    /// `context_layout_test` stays put.
+    pub(crate) quit_suspensions: Option<Box<QuitSuspensionStack>>,
+}
+
+/// Token identifying one active suspension entry in [`QuitSuspensionStack`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct QuitSuspensionId(u64);
+
+/// ONE unified owner-local quit-suspension entry shared by BOTH `let`
+/// (`specbind_owner`, all nesting depths) and `UnwindQuitScope` (#18052 r8 R1+N1+N2).
+///
+/// Covers BOTH raw `quit-flag` (`saved_raw`) AND pending `C-g` presses
+/// (`saved_presses`, moved out of `QuitPendingProtocol` into this entry so
+/// `ASYNC_ATTENTION` and `QuitPendingProtocol.pending` stay zero while
+/// suspended, keeping `maybe_quit` and `quit_pending` on the fast path).
+/// `saved_raw` is traced by `Context::trace_root_groups` for both GC and parking.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct QuitSuspensionEntry {
+    pub(crate) id: QuitSuspensionId,
+    pub(crate) saved_raw: Value,
+    pub(crate) saved_presses: u32,
+    pub(crate) raw_was_nil: bool,
+}
+
+/// ONE unified owner-local quit-suspension stack shared by BOTH `let`
+/// (`specbind_owner`) and `UnwindQuitScope` (#18052 r8 R1+N1+N2).
+#[derive(Default)]
+pub(crate) struct QuitSuspensionStack {
+    next_id: u64,
+    entries: Vec<QuitSuspensionEntry>,
+}
+
+impl QuitSuspensionStack {
+    pub(crate) fn push(
+        &mut self,
+        saved_raw: Value,
+        saved_presses: u32,
+        raw_was_nil: bool,
+    ) -> QuitSuspensionId {
+        self.next_id = self.next_id.wrapping_add(1);
+        let id = QuitSuspensionId(self.next_id);
+        self.entries.push(QuitSuspensionEntry {
+            id,
+            saved_raw,
+            saved_presses,
+            raw_was_nil,
+        });
+        id
+    }
+
+    pub(crate) fn remove(&mut self, id: QuitSuspensionId) -> Option<QuitSuspensionEntry> {
+        let pos = self.entries.iter().rposition(|entry| entry.id == id)?;
+        Some(self.entries.remove(pos))
+    }
+
+    pub(crate) fn trace_roots(&self, visit: &mut dyn FnMut(Value)) {
+        for entry in &self.entries {
+            if entry.saved_raw.is_heap_object() {
+                visit(entry.saved_raw);
+            }
+        }
+    }
 }
 
 /// Open-era `nmjit` handles cached on Main's `Context` so `probe_nmjit_on_main`

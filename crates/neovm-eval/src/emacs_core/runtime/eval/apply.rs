@@ -2019,11 +2019,20 @@ impl Context {
     #[inline(always)]
     #[doc(hidden)]
     pub fn unbind_suffix_to(&mut self, count: usize, result: EvalResult) -> EvalResult {
+        self.unbind_suffix_to_reporting_cleanup_exit(count, result)
+            .0
+    }
+
+    fn unbind_suffix_to_reporting_cleanup_exit(
+        &mut self,
+        count: usize,
+        result: EvalResult,
+    ) -> (EvalResult, bool) {
         self.pop_simple_specpdl_suffix(count);
         if self.specpdl.len() > count {
-            self.drain_unwind_to(count, result)
+            self.drain_unwind_to_reporting_cleanup_exit(count, result)
         } else {
-            result
+            (result, false)
         }
     }
 
@@ -2036,8 +2045,10 @@ impl Context {
         result: EvalResult,
     ) -> EvalResult {
         let mut quit_scope = super::specpdl::UnwindQuitScope::enter(self);
-        let result = quit_scope.context().unbind_suffix_to(count, result);
-        quit_scope.finish(result)
+        let (result, cleanup_exited_nonlocally) = quit_scope
+            .context()
+            .unbind_suffix_to_reporting_cleanup_exit(count, result);
+        quit_scope.finish_with_outcome(result, !cleanup_exited_nonlocally)
     }
 
     /// Pop entries from the top of the specpdl down toward COUNT while each
@@ -2233,6 +2244,14 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn drain_unwind_to(&mut self, count: usize, result: EvalResult) -> EvalResult {
+        self.drain_unwind_to_reporting_cleanup_exit(count, result).0
+    }
+
+    fn drain_unwind_to_reporting_cleanup_exit(
+        &mut self,
+        count: usize,
+        result: EvalResult,
+    ) -> (EvalResult, bool) {
         // GNU eval.c `unbind_to(count, value)` carries VALUE through cleanup.
         // In Rust the value is not on the C stack/register root set, so keep
         // all heap payloads rooted while unwind-protect/watchers may allocate.
@@ -2256,9 +2275,9 @@ impl Context {
         }
         roots.finish();
         if let Some(flow) = cleanup_error {
-            return Err(flow);
+            return (Err(flow), true);
         }
-        result
+        (result, false)
     }
 
     /// Execute BODY and unwind every typed/Lisp cleanup it registers, even
@@ -2610,6 +2629,10 @@ impl Context {
     where
         A: Into<LispArgVec>,
     {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "apply entered while Main is marked idle in read_char (#18052 S4)"
+        );
         let args = args.into();
         if self.named_bytecode_cell(function).is_some() {
             return self.apply_named_bytecode(function, args);
@@ -2738,6 +2761,10 @@ impl Context {
     where
         A: Into<LispArgVec>,
     {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "apply_untraced entered while Main is marked idle in read_char (#18052 S4)"
+        );
         self.apply_internal(function, args.into(), false)
     }
 
@@ -2775,6 +2802,10 @@ impl Context {
     where
         A: Into<LispArgVec>,
     {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "funcall_general entered while Main is marked idle in read_char (#18052 S4)"
+        );
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("funcall");
         let args = args.into();
         let bt_count = self.specpdl.len();
@@ -4020,6 +4051,10 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn apply1(&mut self, function: Value, arg0: Value) -> EvalResult {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "apply1 entered while Main is marked idle in read_char (#18052 S4)"
+        );
         #[cfg(feature = "jit")]
         if function.veclike_type() == Some(VecLikeType::ByteCode) {
             return self

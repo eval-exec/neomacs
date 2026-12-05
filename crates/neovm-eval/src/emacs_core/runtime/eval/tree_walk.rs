@@ -108,6 +108,10 @@ impl Context {
     /// 3. Cons → special form / macro / function call
     #[inline(never)]
     pub fn eval_sub(&mut self, form: Value) -> EvalResult {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "eval_sub entered while Main is marked idle in read_char (#18052 S4)"
+        );
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
         match self.try_eval_atom_undispatched(form) {
             Some(result) => self.dispatch_signal_result_if_needed(result),

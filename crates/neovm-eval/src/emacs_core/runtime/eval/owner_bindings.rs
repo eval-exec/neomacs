@@ -295,6 +295,10 @@ pub struct OwnerSlab {
     /// any `&OwnerSlab` / `&mut OwnerSlab` through `OwnerSlot`, so aliasing UB
     /// is impossible even under synthetic test tickets or forgotten leases.
     parallel_lease_active: AtomicBool,
+    /// Suspension IDs registered in `Context::quit_suspensions` when this
+    /// owner entered ANY `let` of `quit-flag` (outermost or nested) while
+    /// holding owned `C-g` press(es) (#18052 r8 R1+N2).
+    let_quit_suspension_ids: Vec<(OwnerRecordId, super::QuitSuspensionId)>,
     _thread_confined: PhantomData<*const ()>,
 }
 
@@ -348,8 +352,32 @@ impl OwnerSlab {
             selection_activation: super::activation::SelectionActivation::dormant(),
             parallel_handle_issued: false,
             parallel_lease_active: AtomicBool::new(false),
+            let_quit_suspension_ids: Vec::new(),
             _thread_confined: PhantomData,
         }
+    }
+
+    pub(crate) fn push_let_quit_suspension_id(
+        &mut self,
+        record: OwnerRecordId,
+        id: super::QuitSuspensionId,
+    ) {
+        self.let_quit_suspension_ids.push((record, id));
+    }
+
+    #[inline]
+    pub(crate) fn take_let_quit_suspension_id(
+        &mut self,
+        record: OwnerRecordId,
+    ) -> Option<super::QuitSuspensionId> {
+        if self.let_quit_suspension_ids.is_empty() {
+            return None;
+        }
+        let pos = self
+            .let_quit_suspension_ids
+            .iter()
+            .rposition(|(rid, _)| *rid == record)?;
+        Some(self.let_quit_suspension_ids.remove(pos).1)
     }
 
     /// The slot of the variable INDEX names on CHANNEL.
@@ -1597,6 +1625,28 @@ impl Context {
         {
             return self.set_internal_after_watchers(resolved, value, SetInternalBind::Bind);
         }
+        if projection.is_quit_flag() {
+            // ONE unified save/restore mechanism (#18052 r8 R1+N2) shared by
+            // ALL `let` depths (outermost AND nested) and `UnwindQuitScope`:
+            // move any owned pending `C-g` press(es) into `Context::quit_suspensions`
+            // (so `ASYNC_ATTENTION` drops to 0 on the fast path while bound, and
+            // `unbind_owner_binding` restores them cleanly without stealing from
+            // or leaking to other owners).
+            let raw_was_nil = match undo {
+                UndoTarget::Inherited { .. } => self
+                    .obarray
+                    .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, resolved)
+                    .unwrap_or(Value::NIL)
+                    .is_nil(),
+                UndoTarget::Previous(outer) => outer.get().is_nil(),
+                _ => true,
+            };
+            if let Some(id) = self.suspend_quit_state(false, raw_was_nil)
+                && let Some(slab) = self.owner.slab_mut()
+            {
+                slab.push_let_quit_suspension_id(record, id);
+            }
+        }
         if let Some(slab) = self.owner.slab_mut() {
             slab.set_slot(index, channel, SlotState::Bound(SlotValue::new(stored)));
         }
@@ -1732,11 +1782,17 @@ impl Context {
         let restored = {
             let watchers = &self.watchers;
             self.owner.slab_mut().and_then(|slab| {
-                slab.pop_default_binding(binding.record, |sym| !watchers.has_watchers(sym))
+                let sym =
+                    slab.pop_default_binding(binding.record, |sym| !watchers.has_watchers(sym))?;
+                let quit_id = slab.take_let_quit_suspension_id(binding.record);
+                Some((sym, quit_id))
             })
         };
-        if let Some(sym) = restored {
+        if let Some((sym, quit_id)) = restored {
             self.publish_owner_binding(sym);
+            if let Some(id) = quit_id {
+                self.restore_let_quit_suspension(id);
+            }
             return Ok(());
         }
         self.unbind_owner_binding_slow(binding)
@@ -1750,13 +1806,23 @@ impl Context {
         &mut self,
         binding: OwnerBindingRef,
     ) -> Result<(), Flow> {
-        let Some(record) = self
-            .owner
-            .slab_mut()
-            .and_then(|slab| slab.take_record(binding.record))
-        else {
+        let Some((record, quit_id)) = self.owner.slab_mut().and_then(|slab| {
+            let record = slab.take_record(binding.record)?;
+            let quit_id = slab.take_let_quit_suspension_id(binding.record);
+            Some((record, quit_id))
+        }) else {
             return Ok(());
         };
+        let res = self.unbind_owner_binding_slow_inner(record);
+        if let Some(id) = quit_id {
+            self.restore_let_quit_suspension(id);
+        }
+        res
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unbind_owner_binding_slow_inner(&mut self, record: OwnerBindingRecord) -> Result<(), Flow> {
         let watched = self.watchers.has_watchers(record.sym);
         // The entry wrapper already consumed every unwatched default
         // Previous/Inherited binding. Only full-record cases reach here.
@@ -1977,19 +2043,25 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn discard_owner_binding(&mut self, binding: OwnerBindingRef) {
-        let Some(record) = self
-            .owner
-            .slab_mut()
-            .and_then(|slab| slab.take_record(binding.record))
-        else {
+        let Some((record, quit_id)) = self.owner.slab_mut().and_then(|slab| {
+            let record = slab.take_record(binding.record)?;
+            let quit_id = slab.take_let_quit_suspension_id(binding.record);
+            Some((record, quit_id))
+        }) else {
             return;
         };
         let Some(projection) = self.obarray.thread_projection_of(record.sym) else {
+            if let Some(id) = quit_id {
+                self.restore_let_quit_suspension(id);
+            }
             return;
         };
         if !self.owner_channel_live(record.sym, projection, record.channel) {
             note_dropped(record.undo.values()[0]);
             self.clear_owner_slot(record.index, record.channel);
+            if let Some(id) = quit_id {
+                self.restore_let_quit_suspension(id);
+            }
             return;
         }
         match record.undo {
@@ -2006,6 +2078,9 @@ impl Context {
             }
         }
         self.publish_owner_binding(record.sym);
+        if let Some(id) = quit_id {
+            self.restore_let_quit_suspension(id);
+        }
     }
 
     /// GNU `specpdl_unrewind`'s exchange for an owner binding

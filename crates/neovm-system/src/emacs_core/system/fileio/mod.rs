@@ -7871,10 +7871,14 @@ pub(crate) fn builtin_do_auto_save(
 
     // GNU `Fdo_auto_save` (`fileio.c:6353-6356`): ordinarily don't quit within
     // auto-save, without making it impossible to quit if hung in I/O. Restored
-    // only on normal return (`fileio.c:6512`).
+    // only on normal return (`fileio.c:6512`). Save THIS owner's projected
+    // `quit-flag` and overwrite strictly THIS owner's quit state to `nil`, so
+    // `quit-flag` reads `nil` inside `auto-save-hook` (#18052 r6 F5) while
+    // never erasing or stealing a `ParallelActive` peer's pending `QuitRequest`
+    // (#18052 SF2).
     let saved_quit_flag = eval.quit_flag_value();
+    eval.overwrite_owned_quit_flag(Value::NIL);
     eval.push_specpdl_root(saved_quit_flag);
-    eval.set_quit_flag_value(Value::NIL);
 
     // GNU `Fdo_auto_save` runs this before inspecting or snapshotting any
     // buffer, so edits made by the hook belong to this auto-save pass.  Use
@@ -8138,8 +8142,9 @@ pub(crate) fn builtin_do_auto_save(
         }
     }
 
-    // GNU `fileio.c:6512`: restore `Vquit_flag` on normal return only.
-    eval.set_quit_flag_value(saved_quit_flag);
+    // GNU `fileio.c:6512`: restore `Vquit_flag` on normal return only (via
+    // owner-scoped overwrite so a `ParallelActive` peer's press is preserved).
+    eval.overwrite_owned_quit_flag(saved_quit_flag);
 
     Ok(Value::NIL)
 }

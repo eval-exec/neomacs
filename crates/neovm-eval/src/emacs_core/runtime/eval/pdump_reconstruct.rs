@@ -276,6 +276,7 @@ impl Context {
                 crate::emacs_core::eval::data::layout_input::DisplayVarFingerprintMemo::new(),
             ),
             display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool::new(false),
+            quit_suspensions: None,
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,

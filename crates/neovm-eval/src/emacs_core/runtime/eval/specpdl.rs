@@ -133,61 +133,78 @@ impl Drop for UnwindVmRootsScope<'_> {
 static_assertions::assert_not_impl_any!(UnwindVmRootsScope<'static>: Send, Sync);
 
 /// GNU's pending-quit bracket, including Rust panic exits from a watcher.
-#[derive(Debug)]
+///
+/// When a cross-thread `QuitRequest` is pending while `raw_quit_flag_value()` is
+/// nil (e.g. under `inhibit-quit = t`), suspends that `QuitRequest` epoch on the
+/// current owner instead of draining `QuitRequest` into `self.quit_flag`, so
+/// ordinary `let` unbinds under `inhibit-quit = t` (including `mode-line-format`
+/// during `redisplay` or a worker polling `quit-flag`) never steal a shared
+/// `QuitRequest` out of the World while still giving `unwind-protect` cleanups
+/// exact GNU suspension semantics (including a brand-new `C-g` interrupting the
+/// cleanup).
 #[must_use = "finish the pending-quit bracket"]
 pub(super) struct UnwindQuitScope<'a> {
-    roots: UnwindVmRootsScope<'a>,
-    pending: Option<Value>,
+    context: &'a mut Context,
+    /// Single unified suspension entry id in `Context::quit_suspensions`
+    /// covering BOTH saved raw `quit-flag` AND any owned pending `C-g` presses
+    /// (#18052 r8 R1+N1+N2).
+    suspension_id: Option<super::QuitSuspensionId>,
+}
+impl std::fmt::Debug for UnwindQuitScope<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnwindQuitScope")
+            .field("suspension_id", &self.suspension_id)
+            .finish()
+    }
 }
 impl<'a> UnwindQuitScope<'a> {
     #[inline]
     #[doc(hidden)]
     pub fn enter(context: &'a mut Context) -> Self {
-        let pending = Some(context.quit_flag_value());
-        let roots = if pending.is_some_and(|value| !value.is_nil()) {
-            UnwindVmRootsScope::enter(context)
-        } else {
-            UnwindVmRootsScope::idle(context)
-        };
-        let mut guard = Self { roots, pending };
-        if let Some(quitf) = pending.filter(|value| !value.is_nil()) {
-            guard.roots.context().push_vm_frame_root(quitf);
-            guard.roots.context().set_quit_flag_value(Value::NIL);
+        let raw_was_nil = context.raw_quit_flag_value().is_nil();
+        let suspension_id = context.suspend_quit_state(true, raw_was_nil);
+        Self {
+            context,
+            suspension_id,
         }
-        guard
     }
     #[inline]
     #[doc(hidden)]
     pub fn context(&mut self) -> &mut Context {
-        self.roots.context()
+        self.context
     }
     #[inline]
-    #[doc(hidden)]
-    pub fn restore(&mut self) {
-        if let Some(quitf) = self.pending.take()
-            && !quitf.is_nil()
-            && self.roots.context().quit_flag_value().is_nil()
-        {
-            self.roots.context().set_quit_flag_value(quitf);
+    fn restore_with_outcome(&mut self, normal_cleanup: bool) {
+        if let Some(id) = self.suspension_id.take() {
+            self.context.restore_quit_suspension(id, normal_cleanup);
         }
     }
     #[inline]
     #[doc(hidden)]
-    pub fn finish(mut self, result: EvalResult) -> EvalResult {
-        self.restore();
+    pub fn restore(&mut self) {
+        self.restore_with_outcome(true);
+    }
+    #[inline]
+    #[doc(hidden)]
+    pub fn finish_with_outcome(mut self, result: EvalResult, normal_cleanup: bool) -> EvalResult {
+        self.restore_with_outcome(normal_cleanup);
         result
     }
     #[inline]
     #[doc(hidden)]
     pub fn finish_unbind(mut self, result: Result<(), Flow>) -> Result<(), Flow> {
-        self.restore();
+        self.restore_with_outcome(result.is_ok());
         result
     }
 }
 impl Drop for UnwindQuitScope<'_> {
     #[inline]
     fn drop(&mut self) {
-        self.restore();
+        // Lisp nonlocal exits go through `finish_with_outcome` / `finish_unbind`
+        // (which consume `pending_raw` / `suspended` with `normal_cleanup = false`).
+        // Reaching `Drop` with state still armed means a Rust panic unwound
+        // through cleanup; restore the saved quit state for panic containment.
+        self.restore_with_outcome(true);
     }
 }
 static_assertions::assert_not_impl_any!(UnwindQuitScope<'static>: Send, Sync);
@@ -390,9 +407,14 @@ impl Context {
                         if self.runtime_binding_has_projection(sym_id) {
                             // Restoring another buffer's local value must not
                             // replace this mutator's current-buffer projections.
-                            let visible = self
-                                .visible_runtime_variable_value_by_id_resolved(sym_id)
-                                .unwrap_or(Value::NIL);
+                            let visible = if sym_id == self.quit_flag_symbol {
+                                self.obarray
+                                    .canonical_value_raw(CanonicalAccess::STORAGE, sym_id)
+                                    .unwrap_or(Value::NIL)
+                            } else {
+                                self.visible_runtime_variable_value_by_id_resolved(sym_id)
+                                    .unwrap_or(Value::NIL)
+                            };
                             self.publish_runtime_binding_write_by_resolved_id(sym_id, visible);
                         }
                         if display_dirty_on_unwind {
@@ -518,14 +540,14 @@ impl Context {
                     | ForwardSlot::Bool(_)
                     | ForwardSlot::Obj(_)
                     | ForwardSlot::KboardObj(_) => {
-                        forwarder.commit(store);
+                        forwarder.commit_raw(store);
                     }
                 }
             } else {
                 // This preserves LOCALIZED defcell/valcell identity. These
                 // storage setters do not evaluate watchers or Lisp forms.
                 self.obarray
-                    .set_canonical_value(CanonicalAccess::STORAGE, sym_id, value);
+                    .set_canonical_value_raw(CanonicalAccess::STORAGE, sym_id, value);
             }
         }
         if self.runtime_binding_has_projection(resolved) {
@@ -542,6 +564,10 @@ impl Context {
                     .and_then(|buffer| buffer.local_variable_binding_cell(resolved))
                     .unwrap_or(blv.defcell())
                     .cons_cdr()
+            } else if resolved == self.quit_flag_symbol {
+                self.obarray
+                    .canonical_value_raw(CanonicalAccess::STORAGE, resolved)
+                    .unwrap_or(Value::NIL)
             } else {
                 self.visible_runtime_variable_value_by_id_resolved(resolved)
                     .unwrap_or(Value::NIL)

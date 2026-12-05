@@ -189,16 +189,20 @@ fn every_context_offset_is_mains() {
     const NMJIT_ERA_CACHE_EXTRA: usize = 8;
     #[cfg(not(feature = "jit"))]
     const NMJIT_ERA_CACHE_EXTRA: usize = 0;
+    // #18052 r7 R1 appends `quit_suspensions: Option<Box<QuitSuspensionStack>>`
+    // (+8 bytes, niche-optimized) after `cached_nmjit_era` without shifting any
+    // pinned offset.
+    const QUIT_SUSPENSIONS_EXTRA: usize = 8;
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
-        40376 + TEST_EXTRA + NMJIT_ERA_CACHE_EXTRA + DISPLAY_VAR_MEMO_EXTRA,
+        40376 + TEST_EXTRA + NMJIT_ERA_CACHE_EXTRA + DISPLAY_VAR_MEMO_EXTRA + QUIT_SUSPENSIONS_EXTRA,
         "Context size (debug with test instrumentation)"
     );
     #[cfg(not(debug_assertions))]
     assert_eq!(
         size_of::<Context>(),
-        40368 + TEST_EXTRA + NMJIT_ERA_CACHE_EXTRA + DISPLAY_VAR_MEMO_EXTRA,
+        40368 + TEST_EXTRA + NMJIT_ERA_CACHE_EXTRA + DISPLAY_VAR_MEMO_EXTRA + QUIT_SUSPENSIONS_EXTRA,
         "Context size (release with test instrumentation)"
     );
     let table: &[(usize, usize, &str)] = &[
