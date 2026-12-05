@@ -193,6 +193,40 @@ for STABLE-SECONDS when non-nil), bounded by TIMEOUT-SECONDS."
                (clear-immediate (progn (clear-image-cache t) (image-cache-size))))
           (list plain masked (- flush-immediate after-alpha) clear-immediate))))))
 
+(defun image-api-toolbar-cache ()
+  ;; GNU src/xdisp.c:15648 (`update_tool_bar`), lisp/tool-bar.el:189
+  ;; (`image-mask-p`), and src/gtkutil.c:5853 (`update_frame_tool_bar`):
+  ;; with `tool-bar-mode' enabled, startup toolbar images are accounted in
+  ;; `image-cache-size' synchronously during `(redisplay t)' with no later
+  ;; asynchronous chrome growth; image deltas stay exact with the toolbar
+  ;; visible; and `(clear-image-cache t)' followed by `(redisplay t)' on an
+  ;; empty buffer stays 0 rather than re-inflating from chrome textures.
+  (let* ((before (image-cache-size))
+         (after-r1 (progn (redisplay t) (image-cache-size)))
+         (after-sit (progn (sit-for 0.5) (image-cache-size)))
+         (buf (get-buffer-create "*image-api-toolbar-cache*"))
+         (img (create-image (base64-decode-string image-api-png) 'png t :scale 1))
+         (after-img (progn
+                      (switch-to-buffer buf)
+                      (erase-buffer)
+                      (insert-image img)
+                      (redisplay t)
+                      (image-api-wait-cache-size (lambda (n) (> n after-sit)) 0.0 10.0)))
+         (plain-delta (- after-img after-sit))
+         (flush-delta (- (progn (image-flush img t) (image-cache-size)) after-img))
+         (_ (progn (erase-buffer) (redisplay t)))
+         (after-clear (progn (clear-image-cache t) (image-cache-size)))
+         (after-clear-r (progn (redisplay t) (image-cache-size)))
+         (after-clear-sit (progn (sit-for 0.5) (image-cache-size))))
+    (list (= before 0)
+          (> after-r1 0)
+          (= after-sit after-r1)
+          plain-delta
+          flush-delta
+          after-clear
+          after-clear-r
+          after-clear-sit)))
+
 (defun image-api-cancel ()
   ;; A decode may still be in flight when the cache is freed.  GNU frees and
   ;; reloads synchronously; the observable contract is a clean zero, the same
@@ -337,6 +371,7 @@ for STABLE-SECONDS when non-nil), bounded by TIMEOUT-SECONDS."
        ("tiff" (image-api-tiff))
        ("tiff-links" (image-api-tiff-damaged-links))
        ("cache" (image-api-cache))
+       ("toolbar-cache" (image-api-toolbar-cache))
        ("cancel" (image-api-cancel))
        ("failed" (image-api-failed))
        (_ (error "Unknown image API case: %s" case))))

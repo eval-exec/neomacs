@@ -49,6 +49,11 @@ fn image_cache_size_accounting_and_clear_are_synchronous_like_gnu() {
 }
 
 #[test]
+fn toolbar_image_cache_size_is_synchronous_like_gnu() {
+    compare("toolbar-cache");
+}
+
+#[test]
 fn image_decode_cancel_on_free_leaves_no_stale_cache_like_gnu() {
     compare("cancel");
 }
@@ -112,6 +117,18 @@ fn compare(case: &str) {
             values[0].trim(),
             "(60 8 -60 0)",
             "GNU image-cache-size accounting contract"
+        );
+    }
+    if case == "toolbar-cache" {
+        // Attested GNU 31.1 (linux-gtk3): before redisplay is 0, startup
+        // toolbar icons are accounted synchronously during `(redisplay t)'
+        // with zero subsequent async drift, image deltas stay +60 / -60 with
+        // `tool-bar-mode' on, and `(clear-image-cache t)' followed by
+        // `(redisplay t)' on an empty buffer stays 0.
+        assert_eq!(
+            values[0].trim(),
+            "(t t t 60 -60 0 0 0)",
+            "GNU toolbar image-cache-size synchrony contract"
         );
     }
     if case == "cancel" {

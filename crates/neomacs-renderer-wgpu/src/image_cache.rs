@@ -244,6 +244,20 @@ impl FilledRows {
     }
 }
 
+/// Which accounting domain owns a cached GPU image texture.
+///
+/// Lisp-visible images loaded through `ImageCatalog` (`lookup_image`,
+/// `image-size`, `image-mask-p`, buffer display) participate in Emacs's
+/// `(image-cache-size)`. Renderer-private chrome textures (`ToolbarResources`,
+/// analogous to GTK's native `GtkImage` toolbar widgets) share the GPU decoder
+/// and eviction budget (`total_memory`) without inflating or asynchronously
+/// mutating `(image-cache-size)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImageAccountingDomain {
+    EmacsCache,
+    RendererChrome,
+}
+
 /// Cached image with GPU texture
 pub struct CachedImage {
     pub texture: wgpu::Texture,
@@ -261,6 +275,8 @@ pub struct CachedImage {
     pub metadata: Option<ImageMetadata>,
     /// Memory size in bytes
     pub memory_size: usize,
+    /// Whether this texture counts toward Emacs's `(image-cache-size)`.
+    accounting: ImageAccountingDomain,
     /// Monotonic access stamp for LRU eviction; refreshed by `get` (a `Cell`
     /// so draw-path lookups stay `&self`).
     last_access: Cell<u64>,
@@ -687,14 +703,18 @@ pub struct ImageCache {
     retained_images: RetainedImageSet,
     /// Pending dimensions (before texture is ready)
     pending_dimensions: HashMap<ImageId, ImageLayoutExtent>,
+    /// Accounting domain recorded for each in-flight or resident image ID.
+    image_domains: HashMap<ImageId, ImageAccountingDomain>,
     /// CPU ownership moves out before the GPU cache is destroyed.
     decoder: ImageDecoder,
     /// Bind group layout for image textures
     bind_group_layout: wgpu::BindGroupLayout,
     /// Sampler for image textures
     sampler: wgpu::Sampler,
-    /// Total cached memory
+    /// Total cached GPU texture memory (both Emacs images and renderer chrome).
     total_memory: usize,
+    /// Subset of `total_memory` owned by Emacs's Lisp-visible image cache.
+    emacs_cache_memory: usize,
     /// Monotonic clock stamping `CachedImage::last_access` (LRU order).
     access_clock: Cell<u64>,
 }
@@ -914,13 +934,36 @@ impl ImageCache {
             residency: ImageResidencyLifecycle::default(),
             retained_images: RetainedImageSet::default(),
             pending_dimensions: HashMap::new(),
+            image_domains: HashMap::new(),
             decoder,
             bind_group_layout,
             accounting: Vec::new(),
             sampler,
             total_memory: 0,
+            emacs_cache_memory: 0,
             access_clock: Cell::new(0),
         }
+    }
+
+    fn add_memory(&mut self, domain: ImageAccountingDomain, bytes: usize) {
+        self.total_memory += bytes;
+        if matches!(domain, ImageAccountingDomain::EmacsCache) {
+            self.emacs_cache_memory += bytes;
+        }
+    }
+
+    fn sub_memory(&mut self, domain: ImageAccountingDomain, bytes: usize) {
+        self.total_memory -= bytes;
+        if matches!(domain, ImageAccountingDomain::EmacsCache) {
+            self.emacs_cache_memory -= bytes;
+        }
+    }
+
+    fn image_domain(&self, image: ImageId) -> ImageAccountingDomain {
+        self.image_domains
+            .get(&image)
+            .copied()
+            .unwrap_or(ImageAccountingDomain::EmacsCache)
     }
 
     /// Consume the GPU cache and preserve its unique CPU decoder for recovery.
@@ -951,7 +994,7 @@ impl ImageCache {
         let image = load.image();
         self.residency.cancel_retirement(image);
         if let Some(cached) = self.textures.remove(&image) {
-            self.total_memory -= cached.memory_size;
+            self.sub_memory(cached.accounting, cached.memory_size);
             self.accounting
                 .push(crate::media_budget::MediaAccounting::Freed {
                     media_type: crate::media_budget::MediaType::Image,
@@ -1931,9 +1974,50 @@ impl ImageCache {
         colors: ImageColorContext,
         raster_scale: f32,
     ) -> ImageId {
+        self.load_file_in_domain(
+            path,
+            size,
+            rotation,
+            colors,
+            raster_scale,
+            ImageAccountingDomain::EmacsCache,
+        )
+    }
+
+    /// Load a renderer-private chrome icon texture (e.g. `ToolbarResources`).
+    ///
+    /// Shares the GPU decoder and eviction budget (`total_memory`) without
+    /// counting toward Emacs's Lisp-visible `(image-cache-size)`.
+    pub(crate) fn load_chrome_file(
+        &mut self,
+        path: &str,
+        size: ImageSizeSpec,
+        rotation: ImageRotation,
+        colors: ImageColorContext,
+        raster_scale: f32,
+    ) -> ImageId {
+        self.load_file_in_domain(
+            path,
+            size,
+            rotation,
+            colors,
+            raster_scale,
+            ImageAccountingDomain::RendererChrome,
+        )
+    }
+
+    fn load_file_in_domain(
+        &mut self,
+        path: &str,
+        size: ImageSizeSpec,
+        rotation: ImageRotation,
+        colors: ImageColorContext,
+        raster_scale: f32,
+        domain: ImageAccountingDomain,
+    ) -> ImageId {
         let image = self.allocate_image_id();
         let load = self.loads.generated_token(image);
-        self.load_file_with_id(
+        self.load_file_with_id_in_domain(
             load,
             path,
             size,
@@ -1948,6 +2032,7 @@ impl ImageCache {
                 .expect("allocated image identity is non-zero"),
             ImageLoadIdentity::unspecified(),
             neomacs_display_protocol::ImageSizeLimit::UNLIMITED,
+            domain,
         );
         image
     }
@@ -1980,6 +2065,8 @@ impl ImageCache {
         }
         let load = self.begin_load(load);
         let image = load.image();
+        self.image_domains
+            .insert(image, ImageAccountingDomain::EmacsCache);
         // Query dimensions for the pending-image placeholder.
         if let Some(dims) = Self::query_data_intrinsic_extent(&data) {
             self.pending_dimensions.insert(
@@ -2029,11 +2116,48 @@ impl ImageCache {
         identity: ImageLoadIdentity,
         limit: neomacs_display_protocol::ImageSizeLimit,
     ) {
+        self.load_file_with_id_in_domain(
+            load,
+            path,
+            size,
+            rotation,
+            realization,
+            colors,
+            color_symbols,
+            mask,
+            animation,
+            frame,
+            sequence,
+            identity,
+            limit,
+            ImageAccountingDomain::EmacsCache,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn load_file_with_id_in_domain(
+        &mut self,
+        load: ImageLoadToken,
+        path: &str,
+        size: ImageSizeSpec,
+        rotation: ImageRotation,
+        realization: ImageRealization,
+        colors: ImageColorContext,
+        color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        mask: ImageMaskPolicy,
+        animation: ImageAnimationPolicy,
+        frame: ImageFrameIndex,
+        sequence: ImageSequenceId,
+        identity: ImageLoadIdentity,
+        limit: neomacs_display_protocol::ImageSizeLimit,
+        domain: ImageAccountingDomain,
+    ) {
         if self.loads.was_admitted(load) || !self.decoder.client.accepts(load) {
             return;
         }
         let load = self.begin_load(load);
         let image = load.image();
+        self.image_domains.insert(image, domain);
         // Query dimensions for the pending-image placeholder.
         if let Some(dims) = Self::query_file_intrinsic_extent(path) {
             self.pending_dimensions.insert(
@@ -2080,6 +2204,15 @@ impl ImageCache {
         )
     }
 
+    /// Emacs Lisp-visible image cache usage (`image-cache-size`), excluding
+    /// renderer-private chrome textures such as `ToolbarResources` icons.
+    pub(crate) fn emacs_memory_usage(&self) -> ImageCacheUsage {
+        ImageCacheUsage::new(
+            u64::try_from(self.emacs_cache_memory).unwrap_or(u64::MAX),
+            u64::try_from(self.decoder.client.sequence_cache.resident_bytes()).unwrap_or(u64::MAX),
+        )
+    }
+
     /// Load image from data (async)
     ///
     /// A caller here has a slice and no buffer of its own to hand over, so the
@@ -2094,6 +2227,8 @@ impl ImageCache {
     ) -> ImageId {
         let image = self.allocate_image_id();
         let load = self.begin_generated_load(image);
+        self.image_domains
+            .insert(image, ImageAccountingDomain::EmacsCache);
         let realization = ImageRealization::with_device_scale(1.0, raster_scale);
 
         // Query dimensions for the pending-image placeholder.
@@ -2333,7 +2468,9 @@ impl ImageCache {
             });
 
             let memory_size = (width * height * 4) as usize;
-            self.total_memory += memory_size;
+            let domain = ImageAccountingDomain::EmacsCache;
+            self.image_domains.insert(image, domain);
+            self.add_memory(domain, memory_size);
             self.accounting
                 .push(crate::media_budget::MediaAccounting::Registered {
                     media_type: crate::media_budget::MediaType::Image,
@@ -2352,6 +2489,7 @@ impl ImageCache {
                     filled: FilledRows::complete(ImageRasterExtent::new(width, height)),
                     metadata: None,
                     memory_size,
+                    accounting: domain,
                     last_access: Cell::new(self.next_access_stamp()),
                 },
             );
@@ -2513,7 +2651,8 @@ impl ImageCache {
         if !self.textures.contains_key(&image) {
             let (texture, view, bind_group) = self.create_image_texture(device, raster);
             let memory_size = (raster.width() * raster.height() * 4) as usize;
-            self.total_memory += memory_size;
+            let domain = self.image_domain(image);
+            self.add_memory(domain, memory_size);
             self.accounting
                 .push(crate::media_budget::MediaAccounting::Registered {
                     media_type: crate::media_budget::MediaType::Image,
@@ -2530,6 +2669,7 @@ impl ImageCache {
                     filled: FilledRows::empty(raster),
                     metadata: None,
                     memory_size,
+                    accounting: domain,
                     last_access: Cell::new(self.next_access_stamp()),
                 },
             );
@@ -2613,17 +2753,24 @@ impl ImageCache {
         // presented frames already sample never changes under them. A texture of
         // any other raster is not this image's and is released rather than
         // written into.
+        let domain = self.image_domain(image);
         let existing = self.textures.remove(&image);
         let (texture, view, bind_group, memory_size) = match existing {
-            Some(cached) if cached.raster == raster => (
-                cached.texture,
-                cached.view,
-                cached.bind_group,
-                cached.memory_size,
-            ),
+            Some(cached) if cached.raster == raster => {
+                if cached.accounting != domain {
+                    self.sub_memory(cached.accounting, cached.memory_size);
+                    self.add_memory(domain, cached.memory_size);
+                }
+                (
+                    cached.texture,
+                    cached.view,
+                    cached.bind_group,
+                    cached.memory_size,
+                )
+            }
             other => {
                 if let Some(cached) = other {
-                    self.total_memory -= cached.memory_size;
+                    self.sub_memory(cached.accounting, cached.memory_size);
                     self.accounting
                         .push(crate::media_budget::MediaAccounting::Freed {
                             media_type: crate::media_budget::MediaType::Image,
@@ -2632,7 +2779,7 @@ impl ImageCache {
                 }
                 let (texture, view, bind_group) = self.create_image_texture(device, raster);
                 let memory_size = (raster_width * raster_height * 4) as usize;
-                self.total_memory += memory_size;
+                self.add_memory(domain, memory_size);
                 self.accounting
                     .push(crate::media_budget::MediaAccounting::Registered {
                         media_type: crate::media_budget::MediaType::Image,
@@ -2677,6 +2824,7 @@ impl ImageCache {
                 filled: FilledRows::complete(raster),
                 metadata: Some(decoded.metadata),
                 memory_size,
+                accounting: domain,
                 last_access: Cell::new(self.next_access_stamp()),
             },
         );
@@ -2713,8 +2861,9 @@ impl ImageCache {
             if let Some(id) = victim
                 && let Some(cached) = self.textures.remove(&id)
             {
-                self.total_memory -= cached.memory_size;
+                self.sub_memory(cached.accounting, cached.memory_size);
                 self.states.remove(&id);
+                self.image_domains.remove(&id);
                 self.accounting
                     .push(crate::media_budget::MediaAccounting::Freed {
                         media_type: crate::media_budget::MediaType::Image,
@@ -2819,7 +2968,7 @@ impl ImageCache {
 
     fn release(&mut self, image: ImageId) {
         if let Some(cached) = self.textures.remove(&image) {
-            self.total_memory -= cached.memory_size;
+            self.sub_memory(cached.accounting, cached.memory_size);
             self.accounting
                 .push(crate::media_budget::MediaAccounting::Freed {
                     media_type: crate::media_budget::MediaType::Image,
@@ -2827,6 +2976,7 @@ impl ImageCache {
                 });
         }
         self.states.remove(&image);
+        self.image_domains.remove(&image);
     }
 
     /// Drain budget accounting events accumulated since the last call.
@@ -2869,7 +3019,9 @@ impl ImageCache {
         self.textures.clear();
         self.states.clear();
         self.pending_dimensions.clear();
+        self.image_domains.clear();
         self.total_memory = 0;
+        self.emacs_cache_memory = 0;
     }
 }
 

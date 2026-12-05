@@ -514,6 +514,7 @@ fn toolbar_icon_load_and_draw_share_face_alpha_and_fractional_scale() {
     // Loading must not depend on whichever window the renderer drew last.
     h.renderer.set_scale_factor(2.0);
     let bytes_before = h.renderer.image_cache_usage().texture_bytes();
+    let emacs_bytes_before = h.renderer.emacs_image_cache_usage().texture_bytes();
     let image = h.renderer.load_toolbar_icon(&key);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while !h.renderer.is_image_ready(image) && std::time::Instant::now() < deadline {
@@ -530,6 +531,11 @@ fn toolbar_icon_load_and_draw_share_face_alpha_and_fractional_scale() {
         h.renderer.image_cache_usage().texture_bytes() - bytes_before,
         36 * 36 * 4,
         "the GPU texture uses the requested 1.5x scale, not the ambient 2x scale"
+    );
+    assert_eq!(
+        h.renderer.emacs_image_cache_usage().texture_bytes(),
+        emacs_bytes_before,
+        "renderer-private toolbar chrome icons must not inflate Emacs image-cache-size"
     );
     let textures = std::collections::HashMap::from([(key, image)]);
     h.renderer.set_scale_factor(1.5);
