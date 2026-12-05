@@ -38,6 +38,51 @@ impl Drop for JitOffGuard {
     }
 }
 
+/// Build-aware expectation for `SymbolByteCodeCallCache`'s `nmjit` metadata
+/// and era-open epoch invalidation.
+///
+/// Under `feature = "jit"`, a callee cached under `JitOffGuard` has not been
+/// probed by `nmjit` yet (`nmjit_ineligible == false`), and opening a parallel
+/// era bumps `function_epoch` (`live_admission.rs`) so pre-era entries cannot
+/// bypass `OpenEraNmjit`. Under `--no-default-features` (`not(feature = "jit")`),
+/// `nmjit` does not exist at all, so every cached bytecode entry is permanently
+/// `nmjit`-ineligible (`nmjit_ineligible == true`) and era open preserves
+/// `function_epoch` because the VM remains `InterpreterOnly`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExpectedPreparedNmjit {
+    /// Cached while JIT is off (`JitOffGuard` in jit builds; always in no-jit).
+    UnprobedUnderJitOff,
+    /// Proven permanently ineligible for `nmjit` in both builds.
+    PermanentlyIneligible,
+}
+
+impl ExpectedPreparedNmjit {
+    const fn nmjit_ineligible(self) -> bool {
+        match self {
+            Self::UnprobedUnderJitOff => !cfg!(feature = "jit"),
+            Self::PermanentlyIneligible => true,
+        }
+    }
+
+    const fn entry(self, required: u8, nonrest: u8) -> Option<(u8, u8, bool)> {
+        Some((required, nonrest, self.nmjit_ineligible()))
+    }
+
+    fn assert_era_open_epoch(epoch_pre_open: u64, epoch_open: u64) {
+        if cfg!(feature = "jit") {
+            assert!(
+                epoch_open > epoch_pre_open,
+                "era open bumps function_epoch so pre-era entries are invalidated cleanly"
+            );
+        } else {
+            assert_eq!(
+                epoch_open, epoch_pre_open,
+                "without jit, era open keeps function_epoch unchanged (InterpreterOnly throughout)"
+            );
+        }
+    }
+}
+
 fn eval_printed(ctx: &mut Context, src: &str) -> String {
     match ctx.eval_str(src) {
         Ok(val) => print_value(&val),
@@ -151,12 +196,12 @@ fn prepared_call_cache_fset_defalias_fmakunbound_invalidation() {
     assert_eq!(
         ctx.symbol_bytecode_call_cache
             .is_prepared_bytecode(sym_a, epoch1),
-        Some((1, 1, false))
+        ExpectedPreparedNmjit::UnprobedUnderJitOff.entry(1, 1)
     );
     assert_eq!(
         ctx.symbol_bytecode_call_cache
             .is_prepared_bytecode(sym_b, epoch1),
-        Some((1, 1, false))
+        ExpectedPreparedNmjit::UnprobedUnderJitOff.entry(1, 1)
     );
 
     // `fset` bumps function_epoch and invalidates immediately.
@@ -181,7 +226,7 @@ fn prepared_call_cache_fset_defalias_fmakunbound_invalidation() {
     assert_eq!(
         ctx.symbol_bytecode_call_cache
             .is_prepared_bytecode(sym_a, epoch2),
-        Some((1, 1, false))
+        ExpectedPreparedNmjit::UnprobedUnderJitOff.entry(1, 1)
     );
 
     // `defalias` bumps function_epoch and invalidates immediately.
@@ -345,7 +390,7 @@ fn prepared_call_cache_arity_range_and_mismatch_error() {
     assert_eq!(
         ctx.symbol_bytecode_call_cache
             .is_prepared_bytecode(sym, epoch),
-        Some((1, 2, false))
+        ExpectedPreparedNmjit::UnprobedUnderJitOff.entry(1, 2)
     );
 
     // Out-of-range arity must still signal `wrong-number-of-arguments`.
@@ -456,7 +501,7 @@ fn prepared_call_cache_lazy_gnu_materializes_before_caching_and_survives_repeat_
     assert_eq!(
         ctx.symbol_bytecode_call_cache
             .is_prepared_bytecode(sym_a, epoch),
-        Some((1, 1, false))
+        ExpectedPreparedNmjit::UnprobedUnderJitOff.entry(1, 1)
     );
     // Run again in a fresh `Vm` (wiping 1-entry `recent_interpreter_call`) so
     // every call hits `PreparedByteCode` in `Context::symbol_bytecode_call_cache`.
@@ -722,15 +767,12 @@ fn prepared_call_cache_parallel_era_owners_never_read_and_main_entry_survives_er
     //    `pcc-era-owner-only`.
     ctx.ensure_live_parallel_era().expect("open parallel era");
     let epoch_open = ctx.obarray.function_epoch();
-    assert!(
-        epoch_open > epoch_pre_open,
-        "era open bumps function_epoch so pre-era entries are invalidated cleanly"
-    );
+    ExpectedPreparedNmjit::assert_era_open_epoch(epoch_pre_open, epoch_open);
     assert_eq!(eval_printed(&mut ctx, "(pcc-era-drv 2)"), "36");
     assert_eq!(
         ctx.symbol_bytecode_call_cache
             .is_prepared_bytecode(sym_a, epoch_open),
-        Some((1, 1, true)),
+        ExpectedPreparedNmjit::PermanentlyIneligible.entry(1, 1),
         "Main must hold PreparedByteCodeNmjitIneligible in open era"
     );
 
@@ -757,7 +799,7 @@ fn prepared_call_cache_parallel_era_owners_never_read_and_main_entry_survives_er
     assert_eq!(
         ctx.symbol_bytecode_call_cache
             .is_prepared_bytecode(sym_a, epoch_open),
-        Some((1, 1, true)),
+        ExpectedPreparedNmjit::PermanentlyIneligible.entry(1, 1),
         "Main's PreparedByteCode entry must survive parallel owner execution"
     );
 
@@ -767,7 +809,7 @@ fn prepared_call_cache_parallel_era_owners_never_read_and_main_entry_survives_er
     assert_eq!(
         ctx.symbol_bytecode_call_cache
             .is_prepared_bytecode(sym_b, epoch_open),
-        Some((1, 1, true))
+        ExpectedPreparedNmjit::PermanentlyIneligible.entry(1, 1)
     );
 
     ctx.green_teardown();
@@ -775,7 +817,7 @@ fn prepared_call_cache_parallel_era_owners_never_read_and_main_entry_survives_er
     assert_eq!(
         ctx.symbol_bytecode_call_cache
             .is_prepared_bytecode(sym_a, epoch_open),
-        Some((1, 1, true)),
+        ExpectedPreparedNmjit::PermanentlyIneligible.entry(1, 1),
         "Main's PreparedByteCode entry must survive era close"
     );
     assert_eq!(eval_printed(&mut ctx, "(pcc-era-drv 3)"), "54");
