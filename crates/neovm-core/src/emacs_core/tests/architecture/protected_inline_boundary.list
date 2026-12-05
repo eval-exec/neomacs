@@ -89,6 +89,7 @@ never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_resolve_call_target	run_loop	#
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_warm_callee	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]: a cold admission cell, under a ticket
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_lifecycle_closing	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]: the 1-in-1024 Closing sample of the owner poll (takes the scheduler lock)
 exempt	emacs_core/runtime/bytecode/vm.rs	Vm::dispatch_builtin_subr_from_stack_args_unchecked	run_loop	# INTERPRETER-r0 step 1: the owner Direct arm calls the undispatched builtin entry (`if OWNER`); Main's call sites reach it through call_resolved_builtin_from_stack_args, whose hint is theirs to tune; no hint pinned here
+never	emacs_core/runtime/bytecode/vm.rs	Vm::resolve_interpreter_stack_call_target_miss	run_loop	# #[inline(never)]: outlined miss half of resolve_interpreter_stack_call_target, keeps run_loop small while probing Context::symbol_bytecode_call_cache
 never	emacs_core/runtime/bytecode/vm.rs	Vm::resolve_stack_call_target	run_loop
 never	emacs_core/runtime/bytecode/vm.rs	Vm::resume_flow_out_of_line	run_loop
 never	emacs_core/runtime/bytecode/vm.rs	invalid_bytecode_flow	run_loop

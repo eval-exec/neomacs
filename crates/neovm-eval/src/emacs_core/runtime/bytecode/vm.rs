@@ -2273,25 +2273,81 @@ fn logxor_sym_id() -> SymId {
 const SYMBOL_BYTECODE_CALL_CACHE_CAPACITY: usize = 4096;
 const EMPTY_FUNCTION_EPOCH: u64 = u64::MAX;
 
-#[derive(Clone, Copy)]
-enum CachedStackCallee {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CachedCalleeMeta {
     Empty,
-    ByteCode(Value),
+    ByteCode,
+    /// Prepared iterative bytecode proven under a non-`nmjit` tier
+    /// (`InterpreterOnly`, `NEOVM_JIT=0`, or closed-era `NEOVM_NMJIT=0`).
+    PreparedByteCode {
+        required: u8,
+        nonrest: u8,
+    },
+    /// Prepared iterative bytecode ALSO proven permanently
+    /// `NmjitBcallProbe::Ineligible` (monotonic memo on the callee; safe to
+    /// hit directly under `OpenEraNmjit` and across era close/reopen).
+    PreparedByteCodeNmjitIneligible {
+        required: u8,
+        nonrest: u8,
+    },
+    Builtin,
+    BuiltinLeaf(crate::emacs_core::subr::leaf::LeafId),
+}
+
+#[derive(Clone, Copy)]
+enum CachedSymbolLookup {
+    ByteCode(ResolvedByteCodeCallee),
+    PreparedByteCode {
+        call: PreparedInterpreterCall,
+        required: u8,
+        nonrest: u8,
+        nmjit_ineligible: bool,
+    },
     Builtin(ResolvedBuiltinCallee),
     BuiltinLeaf(ResolvedBuiltinCallee, crate::emacs_core::subr::leaf::LeafId),
 }
+
+/// One direct-mapped slot in [`SymbolByteCodeCallCache`].
+///
+/// # Soundness Invariants for `PreparedByteCode*`
+/// - **Epoch invariant:** Valid ONLY while `self.function_epoch ==
+///   ctx.obarray.function_epoch()`. Every `fset`, `defalias`, `fmakunbound`,
+///   `advice-add`, and toggle of `compiler-function-overrides` bumps
+///   `function_epoch`, invalidating all slots immediately. Entries are never
+///   written while `compiler-function-overrides` is active.
+/// - **Non-moving GC invariant:** While `function_epoch` is unchanged, the
+///   symbol's live function cell still roots `callee` in Neomacs's non-moving
+///   `ByteCodeFunction` / `LazyGnuCode` heap, so `callee` and `ops` never
+///   relocate or dangle.
+/// - **Construction-only-mutation & write-once materialization invariant:**
+///   Eager `ByteCodeFunction::ops` and `max_stack` are only mutable via `&mut`
+///   prior to publication; lazy GNU bytecode (`LazyGnuCode`) is materialized
+///   via `code.executable_ops()` into its write-once `OnceLock<DecodedGnuCode>`
+///   BEFORE caching `PreparedByteCode*`, so `ops` never changes identity or
+///   length under an unchanged epoch.
+/// - **Tier invariant:** Pre-era `Adaptive` VMs never populate or take
+///   `PreparedByteCode*` (they return `ByteCode` for `dispatch_bytecode_tier`).
+///   Under `OpenEraNmjit`, only `PreparedByteCodeNmjitIneligible` (set solely
+///   after `code.is_nmjit_ssa_ineligible_fast()` is permanently true) hits;
+///   `Warming` / `DispatchNmjit` callees stay `ByteCode`.
+/// - Debug builds enforce every invariant above on every `PreparedByteCode*`
+///   hit via [`Vm::verify_prepared_bytecode_cache_hit`].
 #[derive(Clone, Copy)]
 struct SymbolByteCodeCallCacheEntry {
     function_epoch: u64,
     symbol: SymId,
-    callee: CachedStackCallee,
+    meta: CachedCalleeMeta,
+    callee: Value,
+    ops: ActiveCodeView,
 }
 impl SymbolByteCodeCallCacheEntry {
     #[doc(hidden)]
     pub const EMPTY: Self = Self {
         function_epoch: EMPTY_FUNCTION_EPOCH,
         symbol: neovm_value::intern::NIL_SYM_ID,
-        callee: CachedStackCallee::Empty,
+        meta: CachedCalleeMeta::Empty,
+        callee: Value::NIL,
+        ops: ActiveCodeView::EMPTY,
     };
 }
 /// Per-`Context` cache of what a symbol's function cell resolves to for a
@@ -2494,26 +2550,127 @@ impl SymbolByteCodeCallCache {
         symbol.to_raw() as usize & (SYMBOL_BYTECODE_CALL_CACHE_CAPACITY - 1)
     }
     #[inline(always)]
-    #[doc(hidden)]
-    pub fn get(&self, symbol: SymId, function_epoch: u64) -> Option<ResolvedStackCallTarget> {
+    fn get_entry(&self, symbol: SymId, function_epoch: u64) -> Option<CachedSymbolLookup> {
         let entry = &self.entries[Self::index(symbol)];
         if entry.function_epoch != function_epoch || entry.symbol != symbol {
             return None;
         }
-        match entry.callee {
-            CachedStackCallee::ByteCode(value) => Some(ResolvedStackCallTarget::ByteCode {
-                callee: ResolvedByteCodeCallee(value),
-            }),
-            CachedStackCallee::Builtin(callee) => Some(ResolvedStackCallTarget::Builtin { callee }),
-            CachedStackCallee::BuiltinLeaf(callee, leaf) => {
+        match entry.meta {
+            CachedCalleeMeta::Empty => None,
+            CachedCalleeMeta::ByteCode => Some(CachedSymbolLookup::ByteCode(
+                ResolvedByteCodeCallee(entry.callee),
+            )),
+            CachedCalleeMeta::PreparedByteCode { required, nonrest } => {
+                Some(CachedSymbolLookup::PreparedByteCode {
+                    call: PreparedInterpreterCall {
+                        callee: ResolvedByteCodeCallee(entry.callee),
+                        code: entry.ops,
+                    },
+                    required,
+                    nonrest,
+                    nmjit_ineligible: false,
+                })
+            }
+            CachedCalleeMeta::PreparedByteCodeNmjitIneligible { required, nonrest } => {
+                Some(CachedSymbolLookup::PreparedByteCode {
+                    call: PreparedInterpreterCall {
+                        callee: ResolvedByteCodeCallee(entry.callee),
+                        code: entry.ops,
+                    },
+                    required,
+                    nonrest,
+                    nmjit_ineligible: true,
+                })
+            }
+            CachedCalleeMeta::Builtin => Some(CachedSymbolLookup::Builtin(ResolvedBuiltinCallee(
+                entry.callee,
+            ))),
+            CachedCalleeMeta::BuiltinLeaf(leaf) => Some(CachedSymbolLookup::BuiltinLeaf(
+                ResolvedBuiltinCallee(entry.callee),
+                leaf,
+            )),
+        }
+    }
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn get(&self, symbol: SymId, function_epoch: u64) -> Option<ResolvedStackCallTarget> {
+        match self.get_entry(symbol, function_epoch)? {
+            CachedSymbolLookup::ByteCode(callee)
+            | CachedSymbolLookup::PreparedByteCode {
+                call: PreparedInterpreterCall { callee, .. },
+                ..
+            } => Some(ResolvedStackCallTarget::ByteCode { callee }),
+            CachedSymbolLookup::Builtin(callee) => {
+                Some(ResolvedStackCallTarget::Builtin { callee })
+            }
+            CachedSymbolLookup::BuiltinLeaf(callee, leaf) => {
                 Some(ResolvedStackCallTarget::BuiltinLeaf { callee, leaf })
             }
-            CachedStackCallee::Empty => None,
         }
     }
     #[cfg(test)]
     pub(crate) fn contains(&self, symbol: SymId, function_epoch: u64) -> bool {
         self.get(symbol, function_epoch).is_some()
+    }
+    #[cfg(test)]
+    pub(crate) fn is_prepared_bytecode(
+        &self,
+        symbol: SymId,
+        function_epoch: u64,
+    ) -> Option<(u8, u8, bool)> {
+        match self.get_entry(symbol, function_epoch)? {
+            CachedSymbolLookup::PreparedByteCode {
+                required,
+                nonrest,
+                nmjit_ineligible,
+                ..
+            } => Some((required, nonrest, nmjit_ineligible)),
+            _ => None,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn is_empty_at(&self, symbol: SymId) -> bool {
+        self.entries[Self::index(symbol)].meta == CachedCalleeMeta::Empty
+    }
+    #[cfg(test)]
+    pub(crate) fn corrupt_prepared_ops_for_test(&mut self, symbol: SymId, bogus_ops: &[Op]) {
+        let entry = &mut self.entries[Self::index(symbol)];
+        assert!(
+            matches!(
+                entry.meta,
+                CachedCalleeMeta::PreparedByteCode { .. }
+                    | CachedCalleeMeta::PreparedByteCodeNmjitIneligible { .. }
+            ),
+            "expected PreparedByteCode slot before corrupting ops"
+        );
+        entry.ops = ActiveCodeView {
+            ops: std::ptr::NonNull::from(bogus_ops),
+        };
+    }
+    #[cfg(test)]
+    pub(crate) fn plant_prepared_bytecode_for_test(
+        &mut self,
+        symbol: SymId,
+        function_epoch: u64,
+        callee: Value,
+        ops: &[Op],
+        required: u8,
+        nonrest: u8,
+        nmjit_ineligible: bool,
+    ) {
+        self.insert_prepared_bytecode(
+            symbol,
+            function_epoch,
+            PreparedInterpreterCall {
+                callee: ResolvedByteCodeCallee(callee),
+                code: ActiveCodeView {
+                    ops: std::ptr::NonNull::from(ops),
+                },
+            },
+            required,
+            nonrest,
+            nmjit_ineligible,
+        );
     }
     #[inline(always)]
     #[doc(hidden)]
@@ -2523,11 +2680,35 @@ impl SymbolByteCodeCallCache {
         function_epoch: u64,
         callee: ResolvedByteCodeCallee,
     ) {
-        self.store(
-            symbol,
+        self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
             function_epoch,
-            CachedStackCallee::ByteCode(callee.0),
-        );
+            symbol,
+            meta: CachedCalleeMeta::ByteCode,
+            callee: callee.0,
+            ops: ActiveCodeView::EMPTY,
+        };
+    }
+    #[inline(always)]
+    fn insert_prepared_bytecode(
+        &mut self,
+        symbol: SymId,
+        function_epoch: u64,
+        call: PreparedInterpreterCall,
+        required: u8,
+        nonrest: u8,
+        nmjit_ineligible: bool,
+    ) {
+        self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
+            function_epoch,
+            symbol,
+            meta: if nmjit_ineligible {
+                CachedCalleeMeta::PreparedByteCodeNmjitIneligible { required, nonrest }
+            } else {
+                CachedCalleeMeta::PreparedByteCode { required, nonrest }
+            },
+            callee: call.callee.0,
+            ops: call.code,
+        };
     }
     /// Cache a builtin callee and answer the target it resolves to: with
     /// `NEOVM_VM_LEAF`, a builtin with a Bcall leaf resolves to its leaf.
@@ -2541,34 +2722,34 @@ impl SymbolByteCodeCallCache {
     ) -> ResolvedStackCallTarget {
         match vm_leaf::bcall_leaf_of(callee) {
             Some(leaf) => {
-                self.store(
-                    symbol,
+                self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
                     function_epoch,
-                    CachedStackCallee::BuiltinLeaf(callee, leaf),
-                );
+                    symbol,
+                    meta: CachedCalleeMeta::BuiltinLeaf(leaf),
+                    callee: callee.0,
+                    ops: ActiveCodeView::EMPTY,
+                };
                 ResolvedStackCallTarget::BuiltinLeaf { callee, leaf }
             }
             None => {
-                self.store(symbol, function_epoch, CachedStackCallee::Builtin(callee));
+                self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
+                    function_epoch,
+                    symbol,
+                    meta: CachedCalleeMeta::Builtin,
+                    callee: callee.0,
+                    ops: ActiveCodeView::EMPTY,
+                };
                 ResolvedStackCallTarget::Builtin { callee }
             }
         }
-    }
-    #[inline(always)]
-    #[doc(hidden)]
-    pub fn store(&mut self, symbol: SymId, function_epoch: u64, callee: CachedStackCallee) {
-        self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
-            function_epoch,
-            symbol,
-            callee,
-        };
     }
 }
 
 const _: () = {
     assert!(SYMBOL_BYTECODE_CALL_CACHE_CAPACITY.is_power_of_two());
-    // epoch + symbol + a one-word callee behind a tag: four words.
-    assert!(std::mem::size_of::<SymbolByteCodeCallCacheEntry>() <= 4 * std::mem::size_of::<u64>());
+    assert!(std::mem::size_of::<CachedCalleeMeta>() == 4);
+    // epoch (8) + symbol (4) + meta (4) + callee (8) + ops NonNull<[Op]> (16) = 40 bytes.
+    assert!(std::mem::size_of::<SymbolByteCodeCallCacheEntry>() == 5 * std::mem::size_of::<u64>());
     assert!(std::mem::size_of::<RecentInterpreterCall>() <= 8 * std::mem::size_of::<u64>());
 };
 
@@ -11669,31 +11850,146 @@ impl<'a> Vm<'a> {
         // change of that flag bumps the function epoch
         // (`sync_cached_runtime_binding_by_id`), so an entry whose epoch still
         // matches was proven under the current, inactive state.  The symbol
-        // cache's hit path in `resolve_stack_call_target` rests on the same
-        // argument.
+        // cache's hit path in `resolve_interpreter_stack_call_target_miss`
+        // rests on the same argument.
         if let Some(call) = self
             .recent_interpreter_call
             .get(func_val, nargs, function_epoch)
         {
             return ResolvedStackCallTarget::Interpreter { call };
         }
+        self.resolve_interpreter_stack_call_target_miss(func_val, nargs, function_epoch)
+    }
 
-        let compiler_overrides_active = self.ctx.compiler_function_overrides_active();
-        let target = self.resolve_stack_call_target(func_val);
-        let ResolvedStackCallTarget::ByteCode { callee } = target else {
-            return target;
-        };
-        // Reject pre-era Adaptive VMs immediately (they use `dispatch_bytecode_tier`);
-        // `InterpreterOnly` and `OpenEraNmjit` both pass in a single byte compare.
+    /// Outlined miss half of [`Self::resolve_interpreter_stack_call_target`].
+    ///
+    /// Keeping only the 1-entry `recent_interpreter_call` hit inline keeps
+    /// `Vm::run_loop` small (front-end I-cache bound; see `resolve_stack_call_target`
+    /// comment) while collapsing the 3 nested miss calls into a single direct
+    /// probe of `Context::symbol_bytecode_call_cache` (which survives across
+    /// `Vm` constructions and carries `PreparedByteCode*` entries).
+    #[inline(never)]
+    fn resolve_interpreter_stack_call_target_miss(
+        &mut self,
+        func_val: Value,
+        nargs: usize,
+        function_epoch: u64,
+    ) -> ResolvedStackCallTarget {
         #[cfg(feature = "jit")]
-        if !matches!(
+        let pre_era_adaptive = !matches!(
             self.bytecode_tier_policy,
             BytecodeTierPolicy::InterpreterOnly | BytecodeTierPolicy::OpenEraNmjit
         ) && !self.uses_interpreter_only_tier()
-            && self.ctx.cached_nmjit_era.is_none()
-        {
-            return target;
-        }
+            && self.ctx.cached_nmjit_era.is_none();
+        #[cfg(not(feature = "jit"))]
+        let pre_era_adaptive = false;
+
+        #[cfg(feature = "jit")]
+        let open_era_nmjit = match self.bytecode_tier_policy {
+            BytecodeTierPolicy::InterpreterOnly => false,
+            BytecodeTierPolicy::OpenEraNmjit => true,
+            BytecodeTierPolicy::Adaptive | BytecodeTierPolicy::AdaptiveRecording => {
+                !self.uses_interpreter_only_tier()
+            }
+        };
+        #[cfg(not(feature = "jit"))]
+        let open_era_nmjit = false;
+
+        let (sym_id_opt, callee, compiler_overrides_active) =
+            if let Some(sym_id) = func_val.as_bare_symbol_id() {
+                if let Some(cached) = self
+                    .ctx
+                    .symbol_bytecode_call_cache
+                    .get_entry(sym_id, function_epoch)
+                {
+                    match cached {
+                        CachedSymbolLookup::Builtin(callee) => {
+                            return ResolvedStackCallTarget::Builtin { callee };
+                        }
+                        CachedSymbolLookup::BuiltinLeaf(callee, leaf) => {
+                            return ResolvedStackCallTarget::BuiltinLeaf { callee, leaf };
+                        }
+                        CachedSymbolLookup::PreparedByteCode {
+                            call,
+                            required,
+                            nonrest,
+                            nmjit_ineligible,
+                        } => {
+                            if pre_era_adaptive {
+                                return ResolvedStackCallTarget::ByteCode {
+                                    callee: call.callee,
+                                };
+                            }
+                            if usize::from(required) <= nargs && nargs <= usize::from(nonrest) {
+                                #[cfg(feature = "jit")]
+                                let nmjit_ok = !open_era_nmjit
+                                    || nmjit_ineligible
+                                    || self.ctx.cached_nmjit_era.is_none();
+                                #[cfg(not(feature = "jit"))]
+                                let nmjit_ok = true;
+                                if nmjit_ok {
+                                    #[cfg(debug_assertions)]
+                                    self.verify_prepared_bytecode_cache_hit(
+                                        sym_id,
+                                        nargs,
+                                        open_era_nmjit,
+                                        call,
+                                        required,
+                                        nonrest,
+                                        nmjit_ineligible,
+                                    );
+                                    self.recent_interpreter_call.replace(
+                                        func_val,
+                                        nargs,
+                                        function_epoch,
+                                        call,
+                                    );
+                                    return ResolvedStackCallTarget::Interpreter { call };
+                                }
+                                // `open_era_nmjit` with `!nmjit_ineligible` and an open era:
+                                // fall through so `probe_nmjit_bcall_tier` runs and either
+                                // warms/dispatches `nmjit` or promotes to `NmjitIneligible`.
+                                (Some(sym_id), call.callee, false)
+                            } else {
+                                return ResolvedStackCallTarget::ByteCode {
+                                    callee: call.callee,
+                                };
+                            }
+                        }
+                        CachedSymbolLookup::ByteCode(callee) => {
+                            if pre_era_adaptive {
+                                return ResolvedStackCallTarget::ByteCode { callee };
+                            }
+                            (Some(sym_id), callee, false)
+                        }
+                    }
+                } else {
+                    let overrides = self.ctx.compiler_function_overrides_active();
+                    let target = if overrides {
+                        ResolvedStackCallTarget::Generic
+                    } else {
+                        Self::populate_bare_symbol_call_target(self.ctx, sym_id, function_epoch)
+                    };
+                    let ResolvedStackCallTarget::ByteCode { callee } = target else {
+                        return target;
+                    };
+                    if pre_era_adaptive {
+                        return target;
+                    }
+                    (Some(sym_id), callee, overrides)
+                }
+            } else {
+                let target = self.resolve_stack_call_target(func_val);
+                let ResolvedStackCallTarget::ByteCode { callee } = target else {
+                    return target;
+                };
+                if pre_era_adaptive {
+                    return target;
+                }
+                (None, callee, self.ctx.compiler_function_overrides_active())
+            };
+
+        let target = ResolvedStackCallTarget::ByteCode { callee };
         // Peek without passing the observed `get_bytecode_data` chokepoint (or
         // prematurely materializing a lazy pdump stub): the caller still runs
         // `callee.code()` once when entering the frame, and an unmaterialized
@@ -11709,14 +12005,6 @@ impl<'a> Vm<'a> {
         // `nmjit_ssa_memo` byte check (`S4`) and `ActiveCodeView` construction:
         // on polymorphic non-candidate `.elc` misses, `NEOVM_NMJIT=1` pays only
         // one L1 byte compare on the already-loaded `LazyGnuCode` pointer.
-        #[cfg(feature = "jit")]
-        let open_era_nmjit = match self.bytecode_tier_policy {
-            BytecodeTierPolicy::InterpreterOnly => false,
-            BytecodeTierPolicy::OpenEraNmjit => true,
-            BytecodeTierPolicy::Adaptive | BytecodeTierPolicy::AdaptiveRecording => {
-                !self.uses_interpreter_only_tier()
-            }
-        };
         #[cfg_attr(not(feature = "jit"), allow(unused_mut))]
         let mut cacheable = true;
         let ops: &[Op] = if let Some(lazy) = code.lazy_gnu_code().as_deref() {
@@ -11756,6 +12044,13 @@ impl<'a> Vm<'a> {
             }
             code.ops()
         };
+        // SAFETY of storing `ops` as `ActiveCodeView` (`NonNull<[Op]>`):
+        // - `function_epoch` guards the slot: while unchanged, the symbol's live
+        //   function cell still roots `callee` in Neomacs's non-moving
+        //   `ByteCodeFunction` / `LazyGnuCode` heap.
+        // - Eager `code.ops()` is immutable after construction (`&mut`-only);
+        //   lazy `code.executable_ops()` has already populated the write-once
+        //   `OnceLock<DecodedGnuCode>`, so `ops` never moves or changes length.
         let call = PreparedInterpreterCall {
             callee,
             code: ActiveCodeView {
@@ -11763,11 +12058,114 @@ impl<'a> Vm<'a> {
             },
         };
 
-        if cacheable && !compiler_overrides_active && func_val.as_bare_symbol_id().is_some() {
+        if cacheable
+            && !compiler_overrides_active
+            && let Some(sym_id) = sym_id_opt
+        {
+            if let Some(shape) = code.params().stack_shape()
+                && let (Ok(required), Ok(nonrest)) = (
+                    u8::try_from(shape.required()),
+                    u8::try_from(shape.nonrest()),
+                )
+            {
+                #[cfg(feature = "jit")]
+                let nmjit_ineligible = code.is_nmjit_ssa_ineligible_fast();
+                #[cfg(not(feature = "jit"))]
+                let nmjit_ineligible = true;
+                self.ctx
+                    .symbol_bytecode_call_cache
+                    .insert_prepared_bytecode(
+                        sym_id,
+                        function_epoch,
+                        call,
+                        required,
+                        nonrest,
+                        nmjit_ineligible,
+                    );
+            }
             self.recent_interpreter_call
                 .replace(func_val, nargs, function_epoch, call);
         }
         ResolvedStackCallTarget::Interpreter { call }
+    }
+
+    /// Debug-only soundness audit executed on every `PreparedByteCode*` hit in
+    /// [`SymbolByteCodeCallCache`]: recomputes the slow resolution from scratch
+    /// and asserts exact agreement on function cell, materialization, iterative
+    /// admission, arity bounds, `ops` slice pointer/length identity, and `nmjit`
+    /// classification.
+    #[cfg(debug_assertions)]
+    fn verify_prepared_bytecode_cache_hit(
+        &self,
+        sym_id: SymId,
+        nargs: usize,
+        open_era_nmjit: bool,
+        call: PreparedInterpreterCall,
+        required: u8,
+        nonrest: u8,
+        nmjit_ineligible: bool,
+    ) {
+        debug_assert!(
+            !self.ctx.compiler_function_overrides_active(),
+            "PreparedByteCode cache hit while compiler-function-overrides is active"
+        );
+        let live_cell = self.ctx.obarray.symbol_function_id(sym_id);
+        debug_assert_eq!(
+            live_cell.map(Value::bits),
+            Some(call.callee.value().bits()),
+            "PreparedByteCode cache hit disagrees with live obarray function cell"
+        );
+        let code = call
+            .callee
+            .value()
+            .bytecode_data_if_materialized()
+            .expect("PreparedByteCode cache hit must point to materialized ByteCodeFunction");
+        // Check lazy materialization and `ops` slice identity BEFORE calling
+        // `can_enter_interpreter_frame_iteratively`, which would otherwise
+        // materialize `LazyGnuCode` as a side effect.
+        let live_ops: &[Op] = if let Some(lazy) = code.lazy_gnu_code().as_deref() {
+            lazy.decoded_ready()
+                .expect("PreparedByteCode cache hit on lazy GNU code without materialized decoded_ready")
+                .ops()
+        } else {
+            code.ops()
+        };
+        debug_assert_eq!(
+            call.code.ops.as_ptr().cast::<Op>().cast_const(),
+            live_ops.as_ptr(),
+            "PreparedByteCode cached ops pointer diverged from live ByteCodeFunction ops"
+        );
+        debug_assert_eq!(
+            call.code.ops.len(),
+            live_ops.len(),
+            "PreparedByteCode cached ops length diverged from live ByteCodeFunction ops"
+        );
+        debug_assert!(
+            self.can_enter_interpreter_frame_iteratively(code, nargs),
+            "PreparedByteCode cache hit failed slow can_enter_interpreter_frame_iteratively"
+        );
+        let shape = code
+            .params()
+            .stack_shape()
+            .expect("PreparedByteCode cache hit must have a stack_shape");
+        debug_assert_eq!(shape.required(), usize::from(required));
+        debug_assert_eq!(shape.nonrest(), usize::from(nonrest));
+        #[cfg(feature = "jit")]
+        if nmjit_ineligible {
+            debug_assert!(
+                code.is_nmjit_ssa_ineligible_fast(),
+                "PreparedByteCodeNmjitIneligible hit without permanent nmjit_ssa_ineligible_fast memo"
+            );
+            if open_era_nmjit {
+                debug_assert_eq!(
+                    self.ctx.probe_nmjit_bcall_tier(code),
+                    crate::emacs_core::jit::parallel::NmjitBcallProbe::Ineligible,
+                    "PreparedByteCodeNmjitIneligible hit disagrees with slow probe_nmjit_bcall_tier"
+                );
+            }
+        }
+        #[cfg(not(feature = "jit"))]
+        let _ = (open_era_nmjit, nmjit_ineligible);
     }
 
     #[inline(always)]
@@ -11804,6 +12202,16 @@ impl<'a> Vm<'a> {
         if ctx.compiler_function_overrides_active() {
             return ResolvedStackCallTarget::Generic;
         }
+        Self::populate_bare_symbol_call_target(ctx, sym_id, function_epoch)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn populate_bare_symbol_call_target(
+        ctx: &mut crate::emacs_core::eval::Context,
+        sym_id: SymId,
+        function_epoch: u64,
+    ) -> ResolvedStackCallTarget {
         match ctx.obarray.symbol_function_id(sym_id) {
             Some(value) => {
                 let Some(callee) = ResolvedByteCodeCallee::from_live_function_cell(value) else {
@@ -13011,3 +13419,7 @@ pub(crate) mod owner_arm_tickets_for_test {
 #[cfg(test)]
 #[path = "tests/fixed_physical_width_test.rs"]
 mod fixed_physical_width_tests;
+
+#[cfg(test)]
+#[path = "tests/prepared_call_cache_test.rs"]
+mod prepared_call_cache_tests;
