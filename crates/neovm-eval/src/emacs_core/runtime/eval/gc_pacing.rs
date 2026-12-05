@@ -990,6 +990,7 @@ impl Context {
             self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
         }
         neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
+        self.install_live_quit_poll_view();
         // Compiled leaves guard this thread's stack from now on.
         self.refresh_jit_stack_limit();
     }

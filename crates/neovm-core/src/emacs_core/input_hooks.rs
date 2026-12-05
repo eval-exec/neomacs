@@ -57,6 +57,10 @@ const fn canonical_signal_wake() -> SignalWakeSource {
     }
 }
 
+fn has_controlling_tty_emergency_escape() -> bool {
+    crate::emacs_core::terminal::pure::has_active_controlling_tty_emergency_escape()
+}
+
 fn try_controlling_tty_emergency_escape(ctx: &mut crate::emacs_core::eval::Context) -> bool {
     crate::emacs_core::terminal::pure::try_run_controlling_tty_emergency_escape(ctx)
 }
@@ -75,6 +79,7 @@ static CANONICAL_INPUT_HOOKS: InputHooks = InputHooks::new(
     take_termination_signal,
     drain_pending_os_signals,
     canonical_signal_wake(),
+    has_controlling_tty_emergency_escape,
     try_controlling_tty_emergency_escape,
     write_fatal_abort_diagnostic,
     terminate_with_abort,

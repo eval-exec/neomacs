@@ -793,8 +793,43 @@ mod unit_runtime {
         Ok(())
     }
 
-    fn unit_try_controlling_tty_emergency_escape(_ctx: &mut Context) -> bool {
-        false
+    type UnitTtyEscapeHook = fn(&mut Context) -> bool;
+
+    thread_local! {
+        static UNIT_TTY_ESCAPE_HOOK: std::cell::Cell<Option<UnitTtyEscapeHook>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    /// Install a thread-local test hook for `try_controlling_tty_emergency_escape`
+    /// under `unit_runtime()` (#18052 SF3 / r10). Restored automatically on drop.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn with_unit_tty_emergency_escape_hook<R>(
+        hook: fn(&mut Context) -> bool,
+        body: impl FnOnce() -> R,
+    ) -> R {
+        let prev = UNIT_TTY_ESCAPE_HOOK.with(|slot| slot.replace(Some(hook)));
+        struct Guard(Option<fn(&mut Context) -> bool>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = UNIT_TTY_ESCAPE_HOOK.try_with(|slot| slot.set(self.0.take()));
+            }
+        }
+        let _guard = Guard(prev);
+        body()
+    }
+
+    fn unit_has_controlling_tty_emergency_escape() -> bool {
+        UNIT_TTY_ESCAPE_HOOK
+            .try_with(|slot| slot.get().is_some())
+            .unwrap_or(false)
+    }
+
+    fn unit_try_controlling_tty_emergency_escape(ctx: &mut Context) -> bool {
+        let hook = UNIT_TTY_ESCAPE_HOOK
+            .try_with(|slot| slot.get())
+            .ok()
+            .flatten();
+        hook.is_some_and(|f| f(ctx))
     }
 
     fn unit_write_fatal_abort_diagnostic() {}
@@ -812,6 +847,7 @@ mod unit_runtime {
             read_fd: s::input_signal_wake_pipe_read_fd,
             drain: s::input_drain_signal_wake_pipe,
         },
+        unit_has_controlling_tty_emergency_escape,
         unit_try_controlling_tty_emergency_escape,
         unit_write_fatal_abort_diagnostic,
         unit_terminate_with_abort,
@@ -3799,7 +3835,10 @@ mod unit_runtime {
 #[allow(unused_imports)]
 pub(crate) use unit_runtime::unit_runtime;
 #[cfg(test)]
-pub(crate) use unit_runtime::{auto_save_slot_calls_for_test, reset_auto_save_slot_calls_for_test};
+pub(crate) use unit_runtime::{
+    auto_save_slot_calls_for_test, reset_auto_save_slot_calls_for_test,
+    with_unit_tty_emergency_escape_hook,
+};
 
 /// Enter an explicitly context-free evaluator unit fixture.
 ///

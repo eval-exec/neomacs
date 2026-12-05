@@ -950,7 +950,9 @@ fn s1_suspended_context_resumed_on_different_carrier_preserves_epoch() {
 
     let req_for_c2 = ctx.quit_requested.clone();
     std::thread::spawn(move || {
-        neovm_value::quit::install_quit_requested_tls(req_for_c2.clone());
+        let mut ctx2 = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        ctx2.quit_requested = req_for_c2.clone();
+        ctx2.setup_thread_locals();
         assert!(
             !quit_pending(),
             "carrier 2 TLS projection must still suppress suspended press"
@@ -1081,6 +1083,54 @@ fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
     *S2_BRIDGE.lock().unwrap() = None;
 }
 
+/// #18052 N1: JIT inline varbind (`NEOVM_JIT_INLINE_VARS=bind|all`) MUST refuse
+/// `quit-flag` so `(let ((quit-flag nil)) quit-flag)` clears pending
+/// `QuitRequest` and reads `nil` (not `t`).
+#[cfg(feature = "jit")]
+#[test]
+fn n1_jit_inline_varbind_refuses_quit_flag_and_clears_pending_request() {
+    let qf = neovm_value::intern::intern("quit-flag");
+    assert!(
+        crate::emacs_core::jit::compile::inline_vars::is_quit_flag_symbol(qf),
+        "N1: is_quit_flag_symbol must recognize quit-flag"
+    );
+    assert!(
+        crate::emacs_core::jit::compile::inline_vars::bind_site(qf.to_raw()).is_none(),
+        "N1: JIT inline bind_site must refuse quit-flag"
+    );
+    assert!(
+        crate::emacs_core::jit::compile::inline_vars::set_site(qf.to_raw()).is_none(),
+        "N1: JIT inline set_site must refuse quit-flag"
+    );
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.set_inhibit_quit_value(Value::T);
+    // Bytecode for `(lambda () (let ((quit-flag nil)) quit-flag))`:
+    //   193 = constant 1 (nil), 24 = varbind 0 (quit-flag),
+    //   8   = varref 0 (quit-flag), 41 = unbind 1, 135 = return.
+    let fn_val = ctx
+        .eval_str("(make-byte-code 0 (unibyte-string 193 24 8 41 135) [quit-flag nil] 2)")
+        .expect("make-byte-code");
+    // Warm past JIT compilation threshold so the JIT-compiled path runs too.
+    for _ in 0..200 {
+        let got = ctx.apply(fn_val, vec![]).expect("warm compiled bind");
+        assert_eq!(got, Value::NIL);
+    }
+    ctx.quit_requested.request();
+    let got = ctx.apply(fn_val, vec![]).expect("call compiled bind");
+    assert_eq!(
+        got,
+        Value::NIL,
+        "N1: JIT-compiled (let ((quit-flag nil)) quit-flag) must read nil"
+    );
+    assert_eq!(
+        ctx.eval_str("quit-flag").unwrap(),
+        Value::T,
+        "N1: outer quit-flag must restore to t on unbind"
+    );
+    ctx.eval_str("(setq quit-flag nil)").unwrap();
+}
+
 /// #18052 N2: owner-slab `default-value` respects `UnwindQuitScope` suspension,
 /// `buffer-local-value` projects owner-slab default, and `make-local-variable`
 /// on `quit-flag` projects `t` in the current buffer.
@@ -1154,6 +1204,54 @@ fn n2_owner_slab_default_and_make_local_variable_quit_flag_project_and_respect_u
     ctx.eval_str("(setq quit-flag nil)").unwrap();
 }
 
+/// #18052 SF3: `claim_pending_quit_for_idle_reader` must clear
+/// `idle_in_read_char` BEFORE calling `record_quit_interrupts` so a double
+/// `C-g` on a controlling TTY (whose emergency escape runs `auto-save-hook` /
+/// abort Lisp) never executes `eval_sub`/`apply` while marked idle (which
+/// panics on S4's `debug_assert!(!self.quit_requested.is_idle_in_read_char())`
+/// in debug/test builds).
+#[test]
+fn sf3_double_cg_tty_claim_runs_emergency_lisp_with_idle_cleared() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static HOOK_RAN: AtomicBool = AtomicBool::new(false);
+    static SAW_IDLE: AtomicBool = AtomicBool::new(true);
+
+    fn emergency_lisp_hook(ctx: &mut crate::emacs_core::eval::Context) -> bool {
+        SAW_IDLE.store(ctx.quit_requested.is_idle_in_read_char(), Ordering::SeqCst);
+        let saved = ctx.quit_flag_value();
+        ctx.overwrite_owned_quit_flag(Value::NIL);
+        let val = ctx
+            .eval_str("(+ 1 2)")
+            .expect("SF3: eval_sub inside emergency hook must not panic on idle debug_assert");
+        assert_eq!(val, Value::fixnum(3));
+        let applied = ctx
+            .apply(Value::symbol("+"), vec![Value::fixnum(4), Value::fixnum(5)])
+            .expect("SF3: apply inside emergency hook must not panic on idle debug_assert");
+        assert_eq!(applied, Value::fixnum(9));
+        ctx.overwrite_owned_quit_flag(saved);
+        HOOK_RAN.store(true, Ordering::SeqCst);
+        true
+    }
+
+    HOOK_RAN.store(false, Ordering::SeqCst);
+    SAW_IDLE.store(true, Ordering::SeqCst);
+    crate::test_utils::with_unit_tty_emergency_escape_hook(emergency_lisp_hook, || {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        ctx.quit_requested.request_n(2);
+        ctx.claim_pending_quit_for_idle_reader()
+            .expect("claim_pending_quit_for_idle_reader with 2 presses");
+        assert!(
+            HOOK_RAN.load(Ordering::SeqCst),
+            "SF3: controlling-TTY emergency escape hook must run on >= 2 claimed presses"
+        );
+        assert!(
+            !SAW_IDLE.load(Ordering::SeqCst),
+            "SF3: Main must NOT be marked idle_in_read_char while emergency Lisp runs"
+        );
+    });
+}
+
 /// #18052 r5 (`force_quit_count` press-time rule, GNU `keyboard.c:12715-12719`):
 /// `force_quit_count` is computed at press time (`NILP(Vquit_flag) ? 1 : n + 1`),
 /// never accumulated on top of a stale count >= 3 after `quit-flag` was cleared
@@ -1204,6 +1302,67 @@ fn nit2_setq_quit_flag_t_in_cleanup_preserves_force_quit_count() {
         "3rd C-g must hit force_quit_count == 3 and break out of inhibit-quit"
     );
     assert!(ctx.inhibit_quit.is_nil());
+}
+
+/// #18052 r5 Finding C: on a controlling TTY under `inhibit-quit = t`, a single
+/// `C-g` followed by a rejected-menu overwrite (`Vquit_flag = Qt; maybe_quit ()`,
+/// GNU `keyboard.c:11929-11933`) MUST overwrite the pending 1st press via
+/// `overwrite_owned_quit_flag(Value::T)` so `maybe_quit()` does NOT misread the
+/// same 1st press as a 2nd `C-g` and trigger controlling-TTY emergency escape.
+/// (The end-to-end `keyboard.rs::read_key_sequence_with_options` path is
+/// additionally covered in `worker_input_test::r6_c1_real_read_key_sequence_rejected_menu_overwrites_owned_cg`
+/// and the attested GNU 31.1 PTY TUI test `controlling_tty_cg_then_rejected_menu_under_inhibit_quit_does_not_escape_like_gnu`.)
+#[test]
+fn r5_c1_tty_cg_then_rejected_menu_under_inhibit_quit_does_not_escape() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static ESCAPE_CALLS: AtomicUsize = AtomicUsize::new(0);
+    ESCAPE_CALLS.store(0, Ordering::SeqCst);
+
+    fn count_escape(_ctx: &mut crate::emacs_core::eval::Context) -> bool {
+        ESCAPE_CALLS.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+
+    crate::test_utils::with_unit_tty_emergency_escape_hook(count_escape, || {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        ctx.setup_thread_locals();
+        ctx.set_inhibit_quit_value(Value::T);
+
+        // 1st C-g lands while inhibit-quit = t (remains undrained in QuitRequest).
+        ctx.quit_requested.request();
+        assert_eq!(ctx.quit_requested.owned_pending(), 1);
+        assert!(ctx.raw_quit_flag_value().is_nil());
+
+        // Rejected-menu overwrite (`keyboard.rs:4358-4359`): overwrites Main's
+        // pending press with raw `t` and polls `maybe_quit()`.
+        ctx.overwrite_owned_quit_flag(Value::T);
+        ctx.maybe_quit()
+            .expect("rejected menu under inhibit-quit must not signal");
+
+        assert_eq!(
+            ESCAPE_CALLS.load(Ordering::SeqCst),
+            0,
+            "C1: C-g + rejected menu under inhibit-quit must NOT trigger TTY 2nd-C-g emergency escape"
+        );
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            0,
+            "C1: rejected menu overwrite must consume Main's undrained 1st press"
+        );
+        assert_eq!(ctx.raw_quit_flag_value(), Value::T);
+        assert_eq!(ctx.quit_requested.force_quit_count_for_test(), 1);
+
+        // A genuine 2nd C-g afterwards DOES trigger TTY emergency escape.
+        ctx.quit_requested.request();
+        ctx.maybe_quit()
+            .expect("TTY emergency escape continues under inhibit-quit");
+        assert_eq!(
+            ESCAPE_CALLS.load(Ordering::SeqCst),
+            1,
+            "C1: genuine 2nd C-g after rejected menu must still trigger TTY emergency escape"
+        );
+    });
 }
 
 /// #18052 r5/r6 Finding C2: `throw-on-input` (`Vquit_flag = Vthrow_on_input`, GNU
@@ -1279,6 +1438,82 @@ fn r5_c2_throw_on_input_overwrites_main_owned_cg_press() {
         .pop_visible_front()
         .is_some()
     {}
+}
+
+/// #18052 r6 BLOCKER F1: `quit::quit_pending()` MUST mirror GNU `maybe_quit()`'s
+/// condition (`owned_pending != 0` AND (`!inhibit_quit` OR triple-`C-g` break)),
+/// so regex/DFA/short_literal/CCL polls NEVER abort matches under `inhibit-quit = t`
+/// after 1 or 2 `C-g` presses (including inside timers/filters).
+#[test]
+fn r6_f1_quit_pending_respects_inhibit_quit_and_regex_matches() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+
+    // 1. Under inhibit-quit = t, 1 or 2 C-g presses MUST make quit_pending() == false,
+    //    and backtracking string-match + re-search-forward MUST succeed like GNU.
+    ctx.set_inhibit_quit_value(Value::T);
+    ctx.quit_requested.request();
+    assert!(
+        !neovm_value::quit::quit_pending(),
+        "F1: 1 C-g under inhibit-quit = t must keep quit_pending() == false (Context-derived)"
+    );
+    assert!(
+        !ctx.quit_pending(),
+        "F1: Context::quit_pending() must also be false under inhibit-quit = t"
+    );
+    let m1 = ctx
+        .eval_str(r#"(string-match "\\(?:a\\|b\\)*c" "ababc")"#)
+        .expect("F1: backtracking string-match must succeed under inhibit-quit with pending C-g");
+    assert_eq!(m1, Value::fixnum(0));
+
+    let m2 = ctx
+        .eval_str(
+            r#"(progn
+                 (erase-buffer)
+                 (insert "xxababc")
+                 (goto-char (point-min))
+                 (re-search-forward "\\(?:a\\|b\\)*c" nil t))"#,
+        )
+        .expect("F1: re-search-forward must succeed under inhibit-quit with pending C-g");
+    assert_eq!(m2, Value::fixnum(8));
+
+    // 2nd C-g under inhibit-quit = t still keeps quit_pending() == false.
+    ctx.quit_requested.request();
+    assert!(
+        !neovm_value::quit::quit_pending(),
+        "F1: 2 C-g under inhibit-quit = t must keep quit_pending() == false"
+    );
+    let m3 = ctx
+        .eval_str(r#"(string-match "\\(?:a\\|b\\)*c" "ababc")"#)
+        .expect("F1: string-match must still succeed after 2 C-g under inhibit-quit");
+    assert_eq!(m3, Value::fixnum(0));
+
+    // 3rd C-g breaks inhibit-quit: quit_pending() becomes true so regex aborts and maybe_quit quits.
+    ctx.quit_requested.request();
+    assert!(
+        neovm_value::quit::quit_pending(),
+        "F1: 3rd C-g must make quit_pending() == true so runaway regex can break out of inhibit-quit"
+    );
+    assert!(ctx.maybe_quit().is_err());
+    assert!(!ctx.is_inhibit_quit_live());
+
+    // 2. When inhibit-quit is nil, a single C-g makes quit_pending() == true immediately.
+    ctx.quit_requested.request();
+    assert!(
+        neovm_value::quit::quit_pending(),
+        "F1: 1 C-g with inhibit-quit = nil must make quit_pending() == true"
+    );
+    assert!(ctx.quit_pending());
+    ctx.overwrite_owned_quit_flag(Value::NIL);
+    assert!(!neovm_value::quit::quit_pending());
+
+    // 3. Dynamic `(let ((inhibit-quit t)) ...)` and unwind restore keep live read accurate.
+    ctx.eval_str(
+        r#"(let ((inhibit-quit t))
+             (string-match "\\(?:a\\|b\\)*c" "ababc"))"#,
+    )
+    .expect("let inhibit-quit");
+    assert!(!ctx.is_inhibit_quit_live());
 }
 
 /// #18052 r7 BLOCKER R1: ONE unified `QuitSuspensionStack` shared by BOTH
@@ -1365,6 +1600,147 @@ fn r7_r1_outer_let_plus_inner_cg_normal_throw_signal_preserves_press_1() {
             "R1 ({mode}): dropped press 2 must be accounted in force_quit_count"
         );
     }
+}
+
+/// #18052 r7 R4: `inhibit-quit` is read LIVE through the variable system (no
+/// stale mirror), covering buffer switches with buffer-local `inhibit-quit`,
+/// `kill-local-variable`, and `makunbound` (GNU `Qunbound` is non-nil).
+#[test]
+fn r7_r4_live_inhibit_quit_buffer_local_kill_local_makunbound() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+
+    // 1. Buffer-local `inhibit-quit = t` in buffer B must inhibit quit inside B
+    //    and MUST NOT leak into buffer A after switching buffers (GNU `buffer.c:2375-2391`).
+    ctx.eval_str(
+        r#"(let ((tmp (get-buffer-create " *r7-r4-tmp*")))
+             (set-buffer tmp)
+             (make-local-variable 'inhibit-quit)
+             (setq inhibit-quit t))"#,
+    )
+    .expect("setup buffer-local inhibit-quit in tmp buffer");
+    assert!(
+        ctx.is_inhibit_quit_live(),
+        "R4: inside buffer with buffer-local inhibit-quit=t, live inhibit-quit must be t"
+    );
+    ctx.quit_requested.request();
+    assert!(!ctx.quit_pending());
+    let m = ctx
+        .eval_str(r#"(string-match "\\(?:a\\|b\\)*c" "ababc")"#)
+        .expect("R4: string-match inside buffer-local inhibit-quit=t must NOT quit on 1 C-g");
+    assert_eq!(m, Value::fixnum(0));
+    ctx.overwrite_owned_quit_flag(Value::NIL);
+
+    ctx.eval_str(r#"(set-buffer "*scratch*")"#)
+        .expect("switch back to *scratch*");
+    assert!(
+        !ctx.is_inhibit_quit_live(),
+        "R4: after switching back from buffer with buffer-local inhibit-quit=t, live inhibit-quit must be nil"
+    );
+    ctx.quit_requested.request();
+    assert!(
+        ctx.quit_pending(),
+        "R4: C-g in original buffer must signal immediately"
+    );
+    let err = ctx
+        .eval_str(r#"(string-match "\\(?:a\\|b\\)*c" "ababc")"#)
+        .expect_err("R4: string-match in original buffer must quit on pending C-g");
+    assert!(
+        matches!(err, neovm_value::error::EvalError::Signal { .. }),
+        "R4: expected quit signal, got {err:?}"
+    );
+    ctx.overwrite_owned_quit_flag(Value::NIL);
+
+    // 2. `kill-local-variable 'inhibit-quit` immediately stops inhibiting quit.
+    ctx.eval_str(
+        r#"(progn
+             (make-local-variable 'inhibit-quit)
+             (setq inhibit-quit t))"#,
+    )
+    .expect("make inhibit-quit local t");
+    assert!(ctx.is_inhibit_quit_live());
+    ctx.eval_str("(kill-local-variable 'inhibit-quit)")
+        .expect("kill-local-variable inhibit-quit");
+    assert!(
+        !ctx.is_inhibit_quit_live(),
+        "R4: kill-local-variable must immediately expose default nil"
+    );
+    ctx.quit_requested.request();
+    assert!(ctx.quit_pending());
+    assert!(ctx.maybe_quit().is_err());
+    ctx.overwrite_owned_quit_flag(Value::NIL);
+
+    // 3. `(makunbound 'inhibit-quit)`: attested GNU 31.1 refuses to unbind the
+    //    built-in DEFVAR_LISP variable with `(error "Built-in variable may not be unbound : inhibit-quit")`
+    //    and leaves `inhibit-quit` intact (and `is_inhibit_quit_live` also treats
+    //    `Lookup::Unbound` as non-nil matching GNU `NILP(Qunbound) == false`).
+    let makunbound_err = ctx
+        .eval_str("(makunbound 'inhibit-quit)")
+        .expect_err("R4: makunbound on built-in inhibit-quit must signal error like GNU 31.1");
+    assert!(
+        matches!(makunbound_err, neovm_value::error::EvalError::Signal { .. }),
+        "R4: expected signal from makunbound inhibit-quit, got {makunbound_err:?}"
+    );
+    assert!(
+        !ctx.is_inhibit_quit_live(),
+        "R4: failed makunbound must leave inhibit-quit nil"
+    );
+    ctx.overwrite_owned_quit_flag(Value::NIL);
+
+    // 4. JIT inline `let`-binding of `inhibit-quit` (exercised under
+    //    `NEOVM_JIT_INLINE_VARS=bind`): live `inhibit-quit` lookup observes
+    //    both `nil -> t -> nil` and `t -> nil -> t` dynamic bindings!
+    ctx.eval_str(
+        r#"(progn
+             (fset 'r7-r4-jit-bind-t
+                   (lambda (pat str set-qf)
+                     (let ((inhibit-quit t))
+                       (if set-qf (setq quit-flag t))
+                       (string-match pat str))))
+             (fset 'r7-r4-jit-bind-nil
+                   (lambda (pat str)
+                     (let ((inhibit-quit nil))
+                       (string-match pat str))))
+             (let ((i 0))
+               (while (< i 120)
+                 (r7-r4-jit-bind-t "a" "a" nil)
+                 (r7-r4-jit-bind-nil "a" "a")
+                 (setq i (1+ i)))))"#,
+    )
+    .expect("warm up r7-r4-jit-bind-{t,nil}");
+    // 4a. `nil -> (JIT let inhibit-quit=t) -> (setq quit-flag t) -> string-match returns 0 -> unbind restores nil -> maybe_quit quits`.
+    let m = ctx
+        .eval_str(r#"(r7-r4-jit-bind-t "\\(?:a\\|b\\)*c" "ababc" t)"#)
+        .expect("R4: JIT-inlined (let ((inhibit-quit t)) ...) must not abort string-match");
+    assert_eq!(m, Value::fixnum(0));
+    assert!(
+        !ctx.is_inhibit_quit_live(),
+        "R4: after JIT-inlined let exits, live inhibit-quit must be nil again"
+    );
+    assert!(
+        ctx.maybe_quit().is_err(),
+        "R4: after JIT-inlined let exits, pending quit-flag must quit immediately"
+    );
+    ctx.overwrite_owned_quit_flag(Value::NIL);
+
+    // 4b. `t -> pending C-g -> (JIT let inhibit-quit=nil) -> string-match MUST quit -> unbind restores t`.
+    ctx.set_inhibit_quit_value(Value::T);
+    ctx.quit_requested.request();
+    let err = ctx
+        .eval_str(r#"(r7-r4-jit-bind-nil "\\(?:a\\|b\\)*c" "ababc")"#)
+        .expect_err(
+            "R4: JIT-inlined (let ((inhibit-quit nil)) ...) must signal quit on pending C-g",
+        );
+    assert!(
+        matches!(err, neovm_value::error::EvalError::Signal { .. }),
+        "R4: expected quit signal inside JIT let inhibit-quit=nil, got {err:?}"
+    );
+    assert!(
+        ctx.is_inhibit_quit_live(),
+        "R4: after JIT-inlined let unwinds, live inhibit-quit must be restored to t"
+    );
+    ctx.set_inhibit_quit_value(Value::NIL);
+    ctx.overwrite_owned_quit_flag(Value::NIL);
 }
 
 /// #18052 r6 Finding F2a/b/c: `claim_pending_quit_for_idle_reader`,
@@ -1607,7 +1983,7 @@ fn sf2_no_production_set_quit_flag_value_calls() {
         ),
         (
             "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
-            "Context::record_quit_interrupts",
+            "Context::record_quit_interrupts_inner",
         ),
         (
             "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
@@ -2382,6 +2758,75 @@ fn r8_n1_unwind_quit_scope_suspends_owned_press_even_when_raw_quit_flag_non_nil(
     ctx.eval_str("(setq quit-flag nil)").unwrap();
 }
 
+/// #18052 r8 R4 gap: `quit::quit_pending()` MUST derive live `inhibit-quit`
+/// and raw `quit-flag` from the installed `Context` automatically without any
+/// per-call-site `QuitPollPolicyGuard` opt-in (closing `resolve_font_definition`
+/// and the entire unguarded leaf class).
+#[test]
+fn r8_r4_quit_pending_derives_policy_from_active_context_without_guard() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+
+    // Global `inhibit-quit = t` with NO QuitPollPolicyGuard installed.
+    ctx.set_inhibit_quit_value(Value::T);
+    ctx.quit_requested.request();
+    assert!(
+        !neovm_value::quit::quit_pending(),
+        "R4: quit_pending() must honour live inhibit-quit=t from active Context with NO per-site guard"
+    );
+
+    // Clearing `inhibit-quit` to nil immediately flips `quit_pending()` to true.
+    ctx.eval_str("(setq inhibit-quit nil)").unwrap();
+    assert!(
+        neovm_value::quit::quit_pending(),
+        "R4: quit_pending() must become true once inhibit-quit is nil"
+    );
+    ctx.quit_requested.clear();
+
+    // Buffer-local `inhibit-quit = t` in b1 -> false inside b1, true after switch/kill-local/kill-all-local.
+    let res = ctx
+        .eval_str(
+            r#"(let ((b1 (get-buffer-create "*r8-r4-b1*"))
+                     (b2 (get-buffer-create "*r8-r4-b2*")))
+                 (set-buffer b1)
+                 (make-local-variable 'inhibit-quit)
+                 (setq inhibit-quit t)
+                 t)"#,
+        )
+        .unwrap();
+    assert_eq!(res, Value::T);
+    ctx.quit_requested.request();
+    assert!(
+        !neovm_value::quit::quit_pending(),
+        "R4: buffer-local inhibit-quit=t must keep unguarded quit_pending() false"
+    );
+    let b1 = ctx.edit.buffers.find_buffer_by_name("*r8-r4-b1*").unwrap();
+    let b2 = ctx.edit.buffers.find_buffer_by_name("*r8-r4-b2*").unwrap();
+    ctx.switch_current_buffer(b2).unwrap();
+    assert!(
+        neovm_value::quit::quit_pending(),
+        "R4: switching to buffer without local inhibit-quit must flip unguarded quit_pending() to true"
+    );
+    ctx.switch_current_buffer(b1).unwrap();
+    assert!(!neovm_value::quit::quit_pending());
+    ctx.eval_str("(kill-local-variable 'inhibit-quit)").unwrap();
+    assert!(
+        neovm_value::quit::quit_pending(),
+        "R4: kill-local-variable must flip unguarded quit_pending() to true"
+    );
+    ctx.quit_requested.clear();
+    ctx.eval_str("(progn (make-local-variable 'inhibit-quit) (setq inhibit-quit t))")
+        .unwrap();
+    ctx.quit_requested.request();
+    assert!(!neovm_value::quit::quit_pending());
+    ctx.eval_str("(kill-all-local-variables)").unwrap();
+    assert!(
+        neovm_value::quit::quit_pending(),
+        "R4: kill-all-local-variables must flip unguarded quit_pending() to true"
+    );
+    ctx.quit_requested.clear();
+}
+
 /// #18052 r8 N2: while an owned `C-g` press is suspended by `UnwindQuitScope`
 /// or by `(let ((quit-flag nil)) ...)` on an admitted owner, the fast-path
 /// attention word reflects unsuspended pending only (`maybe_quit_hot_ok() == true`
@@ -2448,6 +2893,121 @@ fn r8_n2_suspended_quit_keeps_maybe_quit_and_quit_pending_on_fast_path() {
         "R1: exiting outer let must restore outer press (not duplicate inner press)"
     );
     ctx.eval_str("(setq quit-flag nil)").unwrap();
+}
+
+/// #18052 r9 Item 1 (RED on r8): `quit::quit_pending()` must compute live
+/// `(inhibit-quit, quit-flag)` at decision time rather than reading a cached
+/// `QUIT_POLL_STATE_TLS` mirror, so:
+/// 1. Non-current-buffer `LetLocal` unbind (`finish_local_binding_restoration`)
+///    in buffer A while buffer B is current never clobbers B's live
+///    `inhibit-quit` (in both directions: B=t/A=nil and mirror B=nil/A=t).
+/// 2. Raw buffer switches (`BufferManager::set_current` bypassing
+///    `sync_current_buffer_runtime_state`) immediately reflect the new buffer's
+///    live `inhibit-quit` in `quit::quit_pending()` and `re-search-forward`.
+#[test]
+fn r9_item1_non_current_buffer_letlocal_unbind_and_raw_switch_keep_quit_pending_live() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+
+    // Case 1: B has buffer-local inhibit-quit = t, A has buffer-local inhibit-quit = nil.
+    // Enter `(let ((inhibit-quit t)) (set-buffer b))` starting in A: exiting `let`
+    // runs `finish_local_binding_restoration` for A (restoring A's nil) while B is current.
+    ctx.eval_str(
+        r#"(progn
+             (setq r9-buf-a (get-buffer-create " *r9-a*"))
+             (setq r9-buf-b (get-buffer-create " *r9-b*"))
+             (set-buffer r9-buf-a)
+             (make-local-variable 'inhibit-quit)
+             (setq inhibit-quit nil)
+             (erase-buffer)
+             (insert "ababc")
+             (set-buffer r9-buf-b)
+             (make-local-variable 'inhibit-quit)
+             (setq inhibit-quit t)
+             (erase-buffer)
+             (insert "ababc")
+             (goto-char (point-min))
+             (set-buffer r9-buf-a)
+             (let ((inhibit-quit t))
+               (set-buffer r9-buf-b)))"#,
+    )
+    .expect("setup non-current-buffer LetLocal unbind (B=t, A=nil)");
+    assert!(
+        ctx.is_inhibit_quit_live(),
+        "r9 Item 1: buffer B is current so live inhibit-quit must be t"
+    );
+    ctx.quit_requested.request();
+    assert!(
+        !neovm_value::quit::quit_pending(),
+        "r9 Item 1: quit_pending() must read live B inhibit-quit=t after A's LetLocal unbind (RED on r8)"
+    );
+    let m = ctx
+        .eval_str(r#"(progn (goto-char (point-min)) (re-search-forward "\\(?:a\\|b\\)*c" nil t))"#)
+        .expect("r9 Item 1: re-search-forward in B with inhibit-quit=t + 1 C-g must succeed");
+    assert_eq!(
+        m,
+        Value::fixnum(6),
+        "r9 Item 1: re-search-forward must NOT falsely abort to nil when B has inhibit-quit=t"
+    );
+    assert_eq!(
+        ctx.eval_str("quit-flag").unwrap(),
+        Value::T,
+        "r9 Item 1: quit-flag must remain t under inhibit-quit=t"
+    );
+    ctx.eval_str("(setq quit-flag nil)").unwrap();
+
+    // Case 2 (mirror image): B has buffer-local inhibit-quit = nil, A has buffer-local inhibit-quit = t.
+    // `(let ((inhibit-quit nil)) (set-buffer b))` starting in A: exiting `let` restores A's t while B is current.
+    ctx.eval_str(
+        r#"(progn
+             (set-buffer r9-buf-a)
+             (setq inhibit-quit t)
+             (set-buffer r9-buf-b)
+             (setq inhibit-quit nil)
+             (set-buffer r9-buf-a)
+             (let ((inhibit-quit nil))
+               (set-buffer r9-buf-b)))"#,
+    )
+    .expect("setup mirror non-current-buffer LetLocal unbind (B=nil, A=t)");
+    assert!(
+        !ctx.is_inhibit_quit_live(),
+        "r9 Item 1 mirror: buffer B is current so live inhibit-quit must be nil"
+    );
+    ctx.quit_requested.request();
+    assert!(
+        neovm_value::quit::quit_pending(),
+        "r9 Item 1 mirror: quit_pending() must read live B inhibit-quit=nil after A's LetLocal unbind (RED on r8)"
+    );
+    let err = ctx
+        .eval_str(r#"(progn (goto-char (point-min)) (re-search-forward "\\(?:a\\|b\\)*c" nil t))"#)
+        .expect_err("r9 Item 1 mirror: re-search-forward in B with inhibit-quit=nil + 1 C-g must quit");
+    assert!(matches!(err, neovm_value::error::EvalError::Signal { .. }));
+    ctx.eval_str("(setq quit-flag nil)").unwrap();
+
+    // Case 3: raw buffer switch via `BufferManager::set_current` (bypassing
+    // `sync_current_buffer_runtime_state`, matching kill_buffer/window_cmds/minibuffer).
+    let buf_a_id = ctx
+        .edit
+        .buffers
+        .find_buffer_by_name(" *r9-a*")
+        .expect("buf A exists");
+    let buf_b_id = ctx
+        .edit
+        .buffers
+        .find_buffer_by_name(" *r9-b*")
+        .expect("buf B exists");
+    ctx.edit.buffers.set_current(buf_a_id);
+    ctx.quit_requested.request();
+    assert!(
+        !neovm_value::quit::quit_pending(),
+        "r9 Item 1 raw switch: switching raw to buf A (inhibit-quit=t) must make quit_pending() false (RED on r8)"
+    );
+    ctx.edit.buffers.set_current(buf_b_id);
+    assert!(
+        neovm_value::quit::quit_pending(),
+        "r9 Item 1 raw switch: switching raw to buf B (inhibit-quit=nil) must make quit_pending() true (RED on r8)"
+    );
+    ctx.quit_requested.clear();
 }
 
 /// #18052 r9 Item 4 extra row: a `let`-held press AND a new press inside
@@ -2533,4 +3093,94 @@ fn r9_let_held_press_plus_new_press_inside_unwind_quit_scope() {
     );
     assert_eq!(ctx.eval_str("quit-flag").unwrap(), Value::T);
     ctx.eval_str("(setq quit-flag nil)").unwrap();
+}
+
+/// #18052 r9 Item 2: two `Context`s sharing the same `World` (and therefore the
+/// same `QuitRequestCell`) are distinguished by true per-Context identity
+/// (`Arc::ptr_eq` on `current_buffer_id`), NOT `same_cell` on `QuitRequestCell`:
+/// mutating/switching buffers on an inactive `Context` never clobbers the active
+/// carrier's live `quit_pending()`.
+#[test]
+fn r9_item2_inactive_context_same_world_never_clobbers_active_carrier_quit_poll() {
+    // Construct both Contexts while respecting the one-installed-heap-per-thread
+    // invariant: park `ctx_b` after construction, share `QuitRequestCell` (as
+    // Green/parallel owners in one World do), and install `ctx_a` as active.
+    let mut ctx_b = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    crate::emacs_core::eval::park_carrier_tls();
+    unsafe { neovm_value::tagged::gc::clear_tagged_heap_if_installed(&ctx_b.tagged_heap) };
+
+    let mut ctx_a = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx_a.setup_thread_locals();
+    ctx_b.quit_requested = ctx_a.quit_requested.clone();
+    ctx_a
+        .eval_str(
+            r#"(progn
+                 (setq r9-i2-buf-t (get-buffer-create " *r9-i2-t*"))
+                 (setq r9-i2-buf-nil (get-buffer-create " *r9-i2-nil*"))
+                 (set-buffer r9-i2-buf-t)
+                 (make-local-variable 'inhibit-quit)
+                 (setq inhibit-quit t)
+                 (set-buffer r9-i2-buf-nil)
+                 (make-local-variable 'inhibit-quit)
+                 (setq inhibit-quit nil)
+                 (set-buffer r9-i2-buf-t))"#,
+        )
+        .expect("setup two buffers with distinct buffer-local inhibit-quit");
+    let buf_nil_id = ctx_a
+        .edit
+        .buffers
+        .find_buffer_by_name(" *r9-i2-nil*")
+        .expect("buf-nil exists");
+
+    // Mutate and drop inactive `ctx_b` (sharing `ctx_a`'s `QuitRequestCell`) while
+    // `ctx_a` remains installed on this thread.
+    ctx_b.set_inhibit_quit_value(Value::NIL);
+    drop(ctx_b);
+
+    // Active carrier ctx_a is in `r9-i2-buf-t` (inhibit-quit = t): 1 C-g MUST
+    // keep quit_pending() == false, proving ctx_b neither clobbered nor
+    // retracted ctx_a's live quit-poll view!
+    ctx_a.quit_requested.request();
+    assert!(
+        !neovm_value::quit::quit_pending(),
+        "r9 Item 2: inactive Context sharing QuitRequestCell must not clobber or retract active carrier"
+    );
+
+    // Switching ctx_a raw to buf_nil flips quit_pending() live to true.
+    ctx_a.edit.buffers.set_current(buf_nil_id);
+    assert!(
+        neovm_value::quit::quit_pending(),
+        "r9 Item 2: active carrier still resolves its own live buffer"
+    );
+    ctx_a.quit_requested.clear();
+}
+
+/// #18052 r10 Item 3: when `neovm-eval` has registered the live quit-poll hook
+/// and `QUIT_REQUESTED_TLS` has a pending `C-g`, but the live view on this
+/// thread is absent (e.g. retracted or carrier parked), `poll_quit_for_leaf()`
+/// MUST fail toward `Continue` instead of `AbortForQuit` so `inhibit-quit` is
+/// never ignored; `maybe_quit()` decides once a carrier is active.
+#[test]
+fn r10_item3_missing_live_view_fails_toward_continue() {
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+    ctx.set_inhibit_quit_value(Value::T);
+    ctx.quit_requested.request();
+    assert_eq!(
+        neovm_value::quit::poll_quit_for_leaf(),
+        neovm_value::quit::LeafQuitPoll::Continue
+    );
+
+    // Retract ONLY the live view while leaving QUIT_REQUESTED_TLS armed.
+    ctx.retract_live_quit_poll_view_if_installed();
+    assert_eq!(
+        neovm_value::quit::poll_quit_for_leaf(),
+        neovm_value::quit::LeafQuitPoll::Continue,
+        "r10 Item 3: absent live view with armed QUIT_REQUESTED_TLS must return Continue, not AbortForQuit"
+    );
+    assert!(
+        !neovm_value::quit::quit_pending(),
+        "r10 Item 3: quit_pending() must return false when live view is absent"
+    );
+    ctx.quit_requested.clear();
 }

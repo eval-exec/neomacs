@@ -6201,7 +6201,12 @@ pub mod jit_layout {
         "the current-buffer designator must use the null pointer niche"
     );
     #[doc(hidden)]
-    pub const BUFFER_MANAGER_CURRENT_OFFSET: usize = std::mem::offset_of!(BufferManager, current);
+    pub const BUFFER_MANAGER_CURRENT_OFFSET: usize =
+        std::mem::offset_of!(BufferManager, current_nz);
+    const _: () = assert!(
+        std::mem::size_of::<Option<std::num::NonZeroU64>>() == WORD,
+        "current_nz must use the zero niche"
+    );
     /// `BufferManager::current_raw`: the current buffer's id as one `u64`,
     /// 0 for none.
     #[doc(hidden)]
@@ -6307,17 +6312,19 @@ pub mod jit_layout {
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn current_buffer_ptr_via_walk(manager: &BufferManager) -> Option<*const Buffer> {
-        let (tag_off, payload_off, none_tag) = current_option_layout()?;
         let (ptr_off, len_off) = slots_vec_offsets()?;
         let base = std::ptr::from_ref(manager).cast::<u8>();
         // SAFETY: every offset below is `offset_of!` or a validated probe on
         // this very type, so each read is inside `manager`.
         unsafe {
-            let current = base.add(BUFFER_MANAGER_CURRENT_OFFSET);
-            if current.add(tag_off).cast::<u64>().read_unaligned() == none_tag {
+            let raw = base
+                .add(BUFFER_MANAGER_CURRENT_OFFSET)
+                .cast::<u64>()
+                .read_unaligned();
+            if raw == 0 {
                 return None;
             }
-            let id = current.add(payload_off).cast::<u64>().read_unaligned() as usize;
+            let id = raw as usize;
             let storage = base
                 .add(BUFFER_MANAGER_STORAGE_PTR_OFFSET)
                 .cast::<*const u8>()
@@ -6445,8 +6452,17 @@ impl LiveBuffers {
 #[repr(C)]
 pub struct BufferManager {
     storage_ptr: NonNull<BufferStorage>,
-    /// Written only by `set_current_id`, along with the raw id and pointer.
-    current: Option<BufferId>,
+    /// Written only by `set_current_id`, along with `current_id_shared`,
+    /// `current_raw`, and `current_ptr`. Together with `current_id_shared`
+    /// this occupies the exact 16 bytes previously held by `Option<BufferId>`,
+    /// preserving `offset_of!(BufferManager, current_raw)` and `Context`'s
+    /// pinned ABI layout (#18052 r9 Item 1).
+    current_nz: Option<std::num::NonZeroU64>,
+    /// Per-owner live current-buffer id cell (`0` = none), updated exclusively
+    /// by `set_current_id` so the cold `quit_pending()` slow path reads the
+    /// active owner's live current buffer without caching or aliasing
+    /// `&mut BufferManager`.
+    current_id_shared: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Zero means there is no current buffer; real ids begin at one.
     current_raw: u64,
     /// Points into a stable live-buffer allocation, or is null for no selection.
@@ -6462,8 +6478,12 @@ pub struct BufferManager {
 #[repr(C)]
 pub struct BufferManager {
     pub(crate) storage_ptr: NonNull<BufferStorage>,
-    /// Written only by `set_current_id`, along with the raw id and pointer.
-    current: Option<BufferId>,
+    /// Written only by `set_current_id`, along with `current_id_shared`,
+    /// `current_raw`, and `current_ptr`.
+    current_nz: Option<std::num::NonZeroU64>,
+    /// Per-owner live current-buffer id cell (`0` = none), updated exclusively
+    /// by `set_current_id` (#18052 r9 Item 1).
+    current_id_shared: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Zero means there is no current buffer; real ids begin at one.
     pub(crate) current_raw: u64,
     /// Points into a stable live-buffer allocation, or is null for no selection.
@@ -6640,12 +6660,12 @@ impl TryFrom<BufferManager> for OwnedBufferStorageParts {
         match manager {
             BufferManager {
                 backing: BufferBacking::Standalone(storage),
-                current,
+                current_nz,
                 ..
             } => Ok(Self {
                 storage,
                 selection: BufferSelection {
-                    current,
+                    current: current_nz.map(|nz| BufferId(nz.get())),
                     owner: PhantomData,
                 },
             }),
@@ -6672,7 +6692,8 @@ impl From<OwnedBufferStorageParts> for BufferManager {
         let storage_ptr = unsafe { NonNull::new_unchecked(storage.get()) };
         let mut manager = Self {
             storage_ptr,
-            current: None,
+            current_nz: None,
+            current_id_shared: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             current_raw: 0,
             current_ptr: None,
             backing: BufferBacking::Standalone(storage),
@@ -6695,12 +6716,14 @@ static_assertions::assert_impl_all!(BufferManager: fmt::Debug);
 static_assertions::assert_impl_all!(BufferStorage: fmt::Debug);
 static_assertions::assert_impl_all!(BufferSelection: fmt::Debug);
 const _: () = assert!(std::mem::offset_of!(BufferManager, storage_ptr) == 0);
+const _: () = assert!(std::mem::offset_of!(BufferManager, current_raw) == 24);
+static_assertions::assert_eq_size!(BufferManager, [usize; 8]);
 
 impl fmt::Debug for BufferManager {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BufferManager")
             .field("storage", &self.storage_ptr)
-            .field("current", &self.current)
+            .field("current", &self.current_id_opt())
             .field("backing", &self.backing)
             .finish()
     }
@@ -6740,6 +6763,13 @@ impl Deref for BufferManager {
 }
 
 impl BufferStorage {
+    /// Read-only lookup of a live buffer for the cold live quit-poll hook
+    /// (`neovm-eval`, #18052 r9 Item 1).
+    #[doc(hidden)]
+    #[inline]
+    pub fn buffer_for_quit_poll(&self, id: BufferId) -> Option<&Buffer> {
+        self.buffers.get(&id)
+    }
     /// O(buffers) identities covered by the ordinary native root walk, with
     /// no interval enumeration. Killed buffers never supply this proof.
     #[doc(hidden)]
@@ -6853,12 +6883,13 @@ impl Clone for BufferManager {
         };
         let mut clone = Self {
             storage_ptr,
-            current: None,
+            current_nz: None,
+            current_id_shared: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             current_raw: 0,
             current_ptr: None,
             backing,
         };
-        clone.set_current_id(self.current);
+        clone.set_current_id(self.current_id_opt());
         clone
     }
 }
@@ -7071,7 +7102,8 @@ impl BufferManager {
         let storage_ptr = unsafe { NonNull::new_unchecked(storage.get()) };
         Self {
             storage_ptr,
-            current: None,
+            current_nz: None,
+            current_id_shared: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             current_raw: 0,
             current_ptr: None,
             backing: BufferBacking::Standalone(storage),
@@ -7088,12 +7120,12 @@ impl BufferManager {
         match self {
             Self {
                 backing: BufferBacking::Standalone(storage),
-                current,
+                current_nz,
                 ..
             } => Ok((
                 storage,
                 BufferSelection {
-                    current,
+                    current: current_nz.map(|nz| BufferId(nz.get())),
                     owner: PhantomData,
                 },
             )),
@@ -7118,7 +7150,8 @@ impl BufferManager {
     ) -> Self {
         let mut manager = Self {
             storage_ptr,
-            current: None,
+            current_nz: None,
+            current_id_shared: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             current_raw: 0,
             current_ptr: None,
             backing: BufferBacking::Leased {
@@ -7183,7 +7216,7 @@ impl BufferManager {
         name: &str,
         inhibit_buffer_hooks: bool,
     ) -> BufferId {
-        let current = self.current;
+        let current = self.current_id_opt();
         let hooks = if inhibit_buffer_hooks {
             BufferCreationHooks::Inhibited
         } else {
@@ -7242,7 +7275,7 @@ impl BufferManager {
             return Ok(());
         }
 
-        let selected = self.current;
+        let selected = self.current_id_opt();
         if selected == Some(current_id) {
             self.set_current_id(None);
         }
@@ -7369,7 +7402,7 @@ impl BufferManager {
             let mut fresh = Buffer::new(id, name_value, self.saved_point_before_command.clone());
             fresh.set_last_name_value(name_value);
             if let Some(default_directory) = self
-                .current
+                .current_id_opt()
                 .and_then(|current| self.buffers.get(&current))
                 .and_then(|current| current.buffer_local_value("default-directory"))
             {
@@ -7559,19 +7592,51 @@ impl BufferManager {
         self.storage_mut().buffers.get_mut(&id)
     }
 
+    /// Internal helper decoding `current_nz` as `Option<BufferId>`.
+    #[inline(always)]
+    fn current_id_opt(&self) -> Option<BufferId> {
+        self.current_nz.map(|nz| BufferId(nz.get()))
+    }
+
+    /// Return the live per-owner current-buffer id atomic (`0` = none) and the
+    /// backing `BufferStorage` provenance root for read-only cold-path lookups
+    /// (`neovm-eval` live quit-poll hook, #18052 r9 Item 1).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn live_quit_poll_parts(
+        &self,
+    ) -> (
+        NonNull<BufferStorage>,
+        std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) {
+        (
+            self.storage_ptr,
+            std::sync::Arc::clone(&self.current_id_shared),
+        )
+    }
+
+    /// Per-owner live current-buffer id cell identity (`Arc::ptr_eq` uniquely
+    /// identifies this `BufferManager` / `Context`).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn current_id_shared(&self) -> &std::sync::Arc<std::sync::atomic::AtomicU64> {
+        &self.current_id_shared
+    }
+
     /// Return the current buffer id.
     #[inline]
     pub fn current_buffer_id(&self) -> Option<BufferId> {
+        let current = self.current_id_opt();
         debug_assert_eq!(
             self.current_raw,
-            self.current.map_or(0, |id| id.0),
+            current.map_or(0, |id| id.0),
             "a writer of `current` bypassed set_current_id"
         );
-        self.current
+        current
     }
 
-    /// Make ID (or nothing) the current buffer: the one writer of `current`
-    /// and its raw mirror `current_raw`.
+    /// Make ID (or nothing) the current buffer: the one writer of `current_nz`,
+    /// `current_id_shared`, `current_raw`, and `current_ptr`.
     #[inline]
     fn set_current_id(&mut self, id: Option<BufferId>) {
         debug_assert!(id.is_none_or(|id| id.0 != 0), "buffer ids start at 1");
@@ -7581,8 +7646,11 @@ impl BufferManager {
                 .buffer_ptr(id)
                 .map(|ptr| (id, ptr))
         });
-        self.current = selected.map(|(id, _)| id);
-        self.current_raw = self.current.map_or(0, |id| id.0);
+        let raw = selected.map_or(0, |(id, _)| id.0);
+        self.current_nz = std::num::NonZeroU64::new(raw);
+        self.current_raw = raw;
+        self.current_id_shared
+            .store(raw, std::sync::atomic::Ordering::Relaxed);
         self.current_ptr = selected.map(|(_, ptr)| ptr);
     }
 
@@ -7592,7 +7660,7 @@ impl BufferManager {
     /// `Box<Buffer>`.
     #[inline]
     pub fn clear_current_if_dead(&mut self) {
-        if let Some(id) = self.current
+        if let Some(id) = self.current_id_opt()
             && !self.buffers.contains_key(&id)
         {
             self.set_current_id(None);
@@ -7708,14 +7776,14 @@ impl BufferManager {
         if !self.buffers.contains_key(&id) {
             return false;
         }
-        if self.current == Some(id) {
+        if self.current_id_opt() == Some(id) {
             if record_order {
                 self.note_buffer_order_head(id);
             }
             return true;
         }
 
-        let old_id = self.current;
+        let old_id = self.current_id_opt();
         self.set_current_id(Some(id));
         // GNU `set_buffer_internal_2` (src/buffer.c:2351): any actual buffer
         // switch invalidates `last_known_column_point`, even when switching
@@ -7794,7 +7862,7 @@ impl BufferManager {
         // Retire the selection before any selected allocation is removed,
         // including exceptional or partially completed kill paths.
         if self
-            .current
+            .current_id_opt()
             .is_some_and(|current| killed_set.contains(&current))
         {
             self.set_current_id(None);
@@ -7812,7 +7880,7 @@ impl BufferManager {
             .retain(|buffer_id| !killed_set.contains(buffer_id));
 
         if self
-            .current
+            .current_id_opt()
             .is_some_and(|current| killed_set.contains(&current))
         {
             self.set_current_id(None);
@@ -8704,7 +8772,7 @@ impl BufferManager {
     }
 
     pub fn current_local_map(&self) -> Value {
-        self.current
+        self.current_id_opt()
             .and_then(|id| self.buffer_local_map(id))
             .unwrap_or(Value::NIL)
     }
@@ -8719,7 +8787,7 @@ impl BufferManager {
     }
 
     pub fn set_current_local_map(&mut self, keymap: Value) -> Option<()> {
-        let id = self.current?;
+        let id = self.current_id_opt()?;
         self.set_buffer_local_map(id, keymap)
     }
 
@@ -9353,7 +9421,7 @@ impl BufferManager {
     }
     #[doc(hidden)]
     pub fn dump_current(&self) -> Option<BufferId> {
-        self.current
+        self.current_id_opt()
     }
     #[doc(hidden)]
     pub fn dump_next_id(&self) -> u64 {
@@ -9456,7 +9524,7 @@ impl BufferManager {
         } else {
             manager.storage_mut().buffer_order = manager.buffers.keys().collect();
             manager.storage_mut().buffer_order.sort_by_key(|id| id.0);
-            if let Some(current) = manager.current
+            if let Some(current) = manager.current_id_opt()
                 && manager.buffers.contains_key(&current)
             {
                 manager.note_buffer_order_head(current);

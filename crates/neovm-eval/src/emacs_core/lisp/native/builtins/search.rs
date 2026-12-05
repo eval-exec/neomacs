@@ -512,7 +512,7 @@ pub(crate) fn builtin_search_forward_with_state_with_symbols(
     for _ in 0..opts.steps {
         let result = {
             let buf = buffers
-                .get_mut(current_id)
+                .get(current_id)
                 .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
             match opts.direction {
                 SearchDirection::Forward => super::regex::search_forward_into_with_symbols(
@@ -1247,7 +1247,7 @@ fn propertize_window_for_forward_regexp(
         );
         let probe = {
             let pattern = expect_lisp_string(&args[0])?;
-            let Some(buf) = eval.edit.buffers.current_buffer_mut() else {
+            let Some(buf) = eval.edit.buffers.current_buffer() else {
                 return Ok(());
             };
             super::regex::re_search_forward_lisp_with_posix(
@@ -1326,7 +1326,7 @@ pub(crate) fn builtin_search_backward_with_state_with_symbols(
     for _ in 0..opts.steps {
         let result = {
             let buf = buffers
-                .get_mut(current_id)
+                .get(current_id)
                 .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
             match opts.direction {
                 SearchDirection::Forward => super::regex::search_forward_into_with_symbols(
@@ -1575,7 +1575,7 @@ fn run_buffer_regexp_search(
     for _ in 0..opts.steps {
         let result = {
             let buf = buffers
-                .get_mut(current_id)
+                .get(current_id)
                 .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
             match opts.direction {
                 SearchDirection::Forward => match compiled {

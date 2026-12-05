@@ -245,6 +245,10 @@ impl neovm_core::emacs_core::terminal::pure::TerminalHost for TtyTerminalHost {
             .map_err(|err| format!("failed to write to the terminal: {err}"))
     }
 
+    fn supports_emergency_escape(&self) -> bool {
+        true
+    }
+
     fn run_emergency_escape(
         &mut self,
         reset_strings: &[u8],

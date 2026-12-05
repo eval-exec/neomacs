@@ -1489,6 +1489,7 @@ impl Context {
         if self.owner.slab().is_none() {
             let slab = self.register_owner_slab();
             self.owner.install(slab);
+            self.publish_owner_slab_to_live_quit_poll_view(slab);
         }
         self.owner
             .slab_mut()

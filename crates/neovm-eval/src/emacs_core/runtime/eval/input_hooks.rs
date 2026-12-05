@@ -36,6 +36,9 @@ pub(crate) type DrainPendingOsSignals = fn(&mut Context) -> Result<(), Flow>;
 pub(crate) type SignalWakePipeReadFd = fn() -> Option<i32>;
 /// Drain one wake byte from the signal self-pipe.
 pub(crate) type DrainSignalWakePipe = fn(i32);
+/// Pure read-only check for whether an active controlling TTY terminal is
+/// present for GNU's 2nd-`C-g` emergency escape (`src/keyboard.c:12622-12711`).
+pub(crate) type HasControllingTtyEmergencyEscape = fn() -> bool;
 /// Run GNU's controlling-TTY 2nd-`C-g` emergency escape when an active
 /// controlling terminal is present (`src/keyboard.c:12622-12711`).
 pub(crate) type TryControllingTtyEmergencyEscape = fn(&mut Context) -> bool;
@@ -73,6 +76,7 @@ pub struct InputHooks {
     take_termination_signal: TakeTerminationSignal,
     drain_pending_os_signals: DrainPendingOsSignals,
     signal_wake: SignalWakeSource,
+    has_controlling_tty_emergency_escape: HasControllingTtyEmergencyEscape,
     try_controlling_tty_emergency_escape: TryControllingTtyEmergencyEscape,
     write_fatal_abort_diagnostic: WriteFatalAbortDiagnostic,
     terminate_with_abort: TerminateWithAbort,
@@ -87,6 +91,7 @@ impl InputHooks {
         take_termination_signal: TakeTerminationSignal,
         drain_pending_os_signals: DrainPendingOsSignals,
         signal_wake: SignalWakeSource,
+        has_controlling_tty_emergency_escape: HasControllingTtyEmergencyEscape,
         try_controlling_tty_emergency_escape: TryControllingTtyEmergencyEscape,
         write_fatal_abort_diagnostic: WriteFatalAbortDiagnostic,
         terminate_with_abort: TerminateWithAbort,
@@ -97,6 +102,7 @@ impl InputHooks {
             take_termination_signal,
             drain_pending_os_signals,
             signal_wake,
+            has_controlling_tty_emergency_escape,
             try_controlling_tty_emergency_escape,
             write_fatal_abort_diagnostic,
             terminate_with_abort,
@@ -119,7 +125,11 @@ static INPUT_HOOKS_IDENTITY: OnceLock<&'static InputHooks> = OnceLock::new();
 pub(crate) fn install_input_hooks(
     hooks: &'static InputHooks,
 ) -> Result<HookInstallStatus, HookInstallError> {
-    neovm_value::publish_hook_table(&INPUT_HOOKS, &INPUT_HOOKS_IDENTITY, hooks)
+    let status = neovm_value::publish_hook_table(&INPUT_HOOKS, &INPUT_HOOKS_IDENTITY, hooks)?;
+    neovm_value::quit::install_controlling_tty_escape_hook(
+        hooks.has_controlling_tty_emergency_escape,
+    );
+    Ok(status)
 }
 
 /// The installed descriptor.
@@ -170,6 +180,12 @@ pub(crate) fn drain_signal_wake_pipe(fd: i32) {
     if let SignalWakeSource::SelfPipe { drain, .. } = input_hooks().signal_wake {
         drain(fd);
     }
+}
+
+/// Pure read-only probe for whether an active controlling TTY emergency
+/// escape handler is armed (#18052 r7 R2).
+pub(crate) fn has_controlling_tty_emergency_escape() -> bool {
+    (input_hooks().has_controlling_tty_emergency_escape)()
 }
 
 /// Run GNU's controlling-TTY 2nd-`C-g` emergency escape when an active

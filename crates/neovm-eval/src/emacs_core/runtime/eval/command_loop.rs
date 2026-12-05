@@ -92,6 +92,166 @@ impl ExplicitEphemeronGcGuard {
     }
 }
 
+/// Active carrier's read-only roots for computing live `(inhibit-quit, raw quit-flag)`
+/// on demand in [`neovm_value::quit::poll_quit_for_leaf`]'s cold slow path (only
+/// when `owned_pending != 0`, zero caching, #18052 r9 Item 1).
+///
+/// Installed by `Context::setup_thread_locals_inner`, updated on lazy `OwnerSlab`
+/// installation keyed by `Arc::ptr_eq(&current_buffer_id, ...)` (true per-Context
+/// identity, #18052 r9 Item 2), cleared by `eval::park_carrier_tls()`, retracted
+/// by identity in `Context::drop`, and fingerprinted by `eval::carrier_tls_fingerprint`.
+#[derive(Clone)]
+struct LiveQuitPollView {
+    obarray: std::ptr::NonNull<neovm_value::symbol::Obarray>,
+    buffers_storage: std::ptr::NonNull<neovm_edit::buffer::buffer::BufferStorage>,
+    current_buffer_id: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    owner_slab: Option<std::ptr::NonNull<super::owner_bindings::OwnerSlab>>,
+    inhibit_quit_symbol: SymId,
+    quit_flag_symbol: SymId,
+}
+
+thread_local! {
+    static LIVE_QUIT_POLL_VIEW_TLS: std::cell::RefCell<Option<LiveQuitPollView>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn live_symbol_raw_value_from_parts(
+    obarray: &neovm_value::symbol::Obarray,
+    current_buf: Option<&neovm_edit::buffer::Buffer>,
+    owner_slab: Option<&super::owner_bindings::OwnerSlab>,
+    sym_id: SymId,
+) -> Option<Value> {
+    let mut resolved = sym_id;
+    for _ in 0..64 {
+        let sym = obarray.get_by_id(resolved)?;
+        match sym.value_cell() {
+            neovm_value::symbol::ValueCell::Alias(target) => {
+                resolved = target;
+            }
+            neovm_value::symbol::ValueCell::Plain(value) => {
+                return (!value.is_unbound()).then_some(value);
+            }
+            neovm_value::symbol::ValueCell::Localized(_) => {
+                let value = if let Some(buf) = current_buf {
+                    obarray
+                        .read_localized_symbol_for_buffer(
+                            resolved,
+                            sym,
+                            buf.id(),
+                            buf.local_var_alist_value(),
+                        )
+                        .unwrap_or(Value::UNBOUND)
+                } else {
+                    obarray.canonical_value_or_nil(
+                        neovm_value::symbol::CanonicalAccess::STORAGE,
+                        resolved,
+                    )
+                };
+                return (!value.is_unbound()).then_some(value);
+            }
+            neovm_value::symbol::ValueCell::Forwarded(fwd) => {
+                if let Some(projection) = fwd.thread_projection() {
+                    if let Some(slab) = owner_slab {
+                        let channel = match projection.arm() {
+                            neovm_value::forward::CanonicalArm::Localized(_) => match current_buf {
+                                Some(buf)
+                                    if buf.local_variable_binding_cell(resolved).is_some() =>
+                                {
+                                    super::owner_bindings::Channel::BufferLocal(buf.id())
+                                }
+                                _ => super::owner_bindings::Channel::Default,
+                            },
+                            _ => super::owner_bindings::Channel::Default,
+                        };
+                        if let Some(binding) = slab.slot(projection.index(), channel).value() {
+                            return binding.bound();
+                        }
+                    }
+                    let value = match projection.arm() {
+                        neovm_value::forward::CanonicalArm::Plain => projection.plain_value(),
+                        neovm_value::forward::CanonicalArm::Localized(blv) => {
+                            obarray.read_projected_localized(resolved, blv, current_buf)
+                        }
+                        neovm_value::forward::CanonicalArm::Forwarded(builtin) => {
+                            let inner = builtin.descriptor();
+                            if let Some(obj_fwd) = inner.as_obj_fwd() {
+                                obj_fwd.get_raw()
+                            } else {
+                                inner.load().unwrap_or(Value::UNBOUND)
+                            }
+                        }
+                    };
+                    return (!value.is_unbound()).then_some(value);
+                }
+                if let Some(obj_fwd) = fwd.as_obj_fwd() {
+                    let value = obj_fwd.get_raw();
+                    return (!value.is_unbound()).then_some(value);
+                }
+                let value = fwd.load().unwrap_or(Value::UNBOUND);
+                return (!value.is_unbound()).then_some(value);
+            }
+        }
+    }
+    None
+}
+
+/// Process-wide `OnceLock` hook registered with `neovm_value::quit` so cold
+/// leaf quit polls compute live `(inhibit-quit, raw quit-flag)` directly from
+/// the active `Context`'s `Obarray`, `BufferStorage`, live `current_buffer_id`,
+/// and `OwnerSlab` without any cached mirror (#18052 r9 Item 1).
+fn live_quit_poll_state_for_active_carrier() -> Option<neovm_value::quit::QuitPollState> {
+    LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+        let borrow = slot.borrow();
+        let view = borrow.as_ref()?;
+        // SAFETY: `view` is installed by `Context::setup_thread_locals_inner`,
+        // cleared by `eval::park_carrier_tls()`, and retracted by identity in
+        // `Context::drop`. All production and test-support leaf pollers
+        // (`regex`, `ccl`) borrow only `&Buffer` (never `&mut Obarray`,
+        // `&mut BufferStorage`, `&mut Buffer`, or `&mut OwnerSlab`) across a
+        // quit poll.
+        let obarray = unsafe { view.obarray.as_ref() };
+        let buffers_storage = unsafe { view.buffers_storage.as_ref() };
+        let current_raw = view
+            .current_buffer_id
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let current_buf = (current_raw != 0)
+            .then(|| neovm_edit::buffer::BufferId(current_raw))
+            .and_then(|id| buffers_storage.buffer_for_quit_poll(id));
+        let owner_slab = view.owner_slab.map(|slab| unsafe { slab.as_ref() });
+
+        let inhibit_quit = live_symbol_raw_value_from_parts(
+            obarray,
+            current_buf,
+            owner_slab,
+            view.inhibit_quit_symbol,
+        )
+        .is_some_and(|v| !v.is_nil());
+        let raw_quit_flag_non_nil = live_symbol_raw_value_from_parts(
+            obarray,
+            current_buf,
+            owner_slab,
+            view.quit_flag_symbol,
+        )
+        .is_some_and(|v| !v.is_nil());
+        Some(neovm_value::quit::QuitPollState {
+            inhibit_quit,
+            raw_quit_flag_non_nil,
+        })
+    })
+}
+
+pub(super) fn clear_live_quit_poll_view() {
+    LIVE_QUIT_POLL_VIEW_TLS.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[cfg(debug_assertions)]
+pub(super) fn mix_live_quit_poll_view_fingerprint(hash: &mut u64) {
+    neovm_value::tls_fingerprint::mix(
+        hash,
+        LIVE_QUIT_POLL_VIEW_TLS.with(|slot| slot.borrow().is_some() as u64),
+    );
+}
+
 /// The armed-window panic is a `#[cfg(test)]` writer in this crate. A
 /// workspace test of another crate compiles this crate without `cfg(test)`,
 /// so the flag is not a test-support static and the 3-way rule allows it.
@@ -3575,36 +3735,49 @@ impl Context {
         //   drains `self.quit_requested` into its per-Context `self.quit_flag`
         //   (except GNU's controlling-TTY 2nd-`C-g` emergency escape and
         //   non-TTY 3rd-`C-g` `force_quit_count == 3`).
-        let effective_pending = self.quit_requested.owned_pending();
-        if effective_pending != 0 {
-            if self.inhibit_quit.is_nil() {
+        // ONE decision function shared by `maybe_quit_slow`, `Context::quit_pending`,
+        // and `quit::quit_pending()` (#18052 r7 R2+R4):
+        // - Reads live `inhibit-quit` via the variable system (buffer-local /
+        //   `kill-local-variable` / `makunbound` / JIT-bind accurate).
+        // - Uses the exact same `QuitPollDecision` enum so leaf polls and
+        //   `maybe_quit_slow` can never diverge on controlling-TTY escape vs
+        //   non-TTY 3rd-`C-g` force-quit.
+        match self.decide_pending_quit_now() {
+            neovm_value::quit::QuitPollDecision::Continue => {}
+            neovm_value::quit::QuitPollDecision::ControllingTtyEmergencyEscape => {
+                if crate::emacs_core::eval::input_hooks::try_controlling_tty_emergency_escape(self)
+                {
+                    // Spend only the press that triggered emergency escape
+                    // (strictly within this owner's owned presses); keep
+                    // the pending 1st press (or existing `quit_flag`) so
+                    // `quit-flag` remains `t` on resume, matching GNU.
+                    let _ = self.quit_requested.consume_one_owned();
+                } else {
+                    // Host declined emergency escape (`run_emergency_escape`
+                    // returned `false`): fall back to GNU's `force_quit_count`
+                    // path (`tty_host.rs` contract / `src/keyboard.c:12712-12720`).
+                    let effective_pending = self.quit_requested.owned_pending();
+                    if matches!(
+                        neovm_value::quit::decide_pending_quit(
+                            effective_pending,
+                            self.is_inhibit_quit_live(),
+                            !self.quit_flag.is_nil(),
+                            self.quit_requested.force_quit_count(),
+                            false,
+                        ),
+                        neovm_value::quit::QuitPollDecision::DrainAndSignal
+                    ) {
+                        let presses = self.quit_requested.take_owned_pending();
+                        if presses != 0 {
+                            self.record_quit_interrupts_inner(presses, false);
+                        }
+                    }
+                }
+            }
+            neovm_value::quit::QuitPollDecision::DrainAndSignal => {
                 let presses = self.quit_requested.take_owned_pending();
                 if presses != 0 {
                     self.record_quit_interrupts(presses);
-                }
-            } else {
-                let raw_non_nil = !self.quit_flag.is_nil();
-                let has_second_press =
-                    (raw_non_nil && effective_pending >= 1) || effective_pending >= 2;
-                let escaped = has_second_press
-                    && crate::emacs_core::eval::input_hooks::try_controlling_tty_emergency_escape(
-                        self,
-                    );
-                if escaped {
-                    let _ = self.quit_requested.consume_one_owned();
-                } else {
-                    let fqc = self.quit_requested.force_quit_count();
-                    let hits_three = if !raw_non_nil {
-                        effective_pending >= 3
-                    } else {
-                        fqc < 3 && fqc.saturating_add(effective_pending) >= 3
-                    };
-                    if hits_three {
-                        let presses = self.quit_requested.take_owned_pending();
-                        if presses != 0 {
-                            self.record_quit_interrupts(presses);
-                        }
-                    }
                 }
             }
         }
@@ -3665,7 +3838,7 @@ impl Context {
 
     fn finish_maybe_quit_after_request_drain(&mut self) -> Result<(), Flow> {
         let quit_flag = self.quit_flag;
-        if quit_flag.is_nil() || !self.inhibit_quit.is_nil() {
+        if quit_flag.is_nil() || self.is_inhibit_quit_live() {
             // GNU's `probably_quit` (src/eval.c:1868-1876):
             //
             //     if (!NILP (Vquit_flag) && NILP (Vinhibit_quit))
@@ -3882,6 +4055,97 @@ impl Context {
         if entry.saved_presses != 0 {
             self.quit_requested.request_n(entry.saved_presses);
         }
+    }
+
+    /// Install this `Context`'s read-only live quit-poll roots into carrier TLS
+    /// and register the process-wide `OnceLock` reader hook (`setup_thread_locals_inner`,
+    /// #18052 r9 Item 1).
+    pub(crate) fn install_live_quit_poll_view(&self) {
+        neovm_value::quit::install_live_quit_poll_state_hook(
+            live_quit_poll_state_for_active_carrier,
+        );
+        let (buffers_storage, current_buffer_id) = self.edit.buffers.live_quit_poll_parts();
+        let view = LiveQuitPollView {
+            obarray: self.obarray.provenance_root(),
+            buffers_storage,
+            current_buffer_id,
+            owner_slab: self.owner.raw_slab_ptr(),
+            inhibit_quit_symbol: self.inhibit_quit_symbol,
+            quit_flag_symbol: self.quit_flag_symbol,
+        };
+        LIVE_QUIT_POLL_VIEW_TLS.with(|slot| *slot.borrow_mut() = Some(view));
+    }
+
+    /// Publish a lazily-allocated `OwnerSlab` into carrier TLS ONLY when THIS
+    /// `Context` is the active carrier (`Arc::ptr_eq` on per-Context
+    /// `current_buffer_id`, true per-Context identity, #18052 r9 Item 2).
+    pub(crate) fn publish_owner_slab_to_live_quit_poll_view(
+        &self,
+        slab: std::ptr::NonNull<super::owner_bindings::OwnerSlab>,
+    ) {
+        let my_id_cell = self.edit.buffers.current_id_shared();
+        LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+            if let Some(view) = slot.borrow_mut().as_mut()
+                && std::sync::Arc::ptr_eq(&view.current_buffer_id, my_id_cell)
+            {
+                view.owner_slab = Some(slab);
+            }
+        });
+    }
+
+    /// Retract `LIVE_QUIT_POLL_VIEW_TLS` in `Context::drop` if THIS `Context`
+    /// is still the installed carrier (matching `clear_tagged_heap_if_installed`).
+    pub(crate) fn retract_live_quit_poll_view_if_installed(&self) {
+        let my_id_cell = self.edit.buffers.current_id_shared();
+        let _ = LIVE_QUIT_POLL_VIEW_TLS.try_with(|slot| {
+            let matches = slot
+                .borrow()
+                .as_ref()
+                .is_some_and(|view| std::sync::Arc::ptr_eq(&view.current_buffer_id, my_id_cell));
+            if matches {
+                *slot.borrow_mut() = None;
+            }
+        });
+    }
+
+    /// Single decision point shared by `maybe_quit_slow`, `Context::quit_pending`,
+    /// and `quit::poll_quit_for_leaf()` (#18052 r9 Item 1).
+    #[inline]
+    pub(crate) fn decide_pending_quit_now(&self) -> neovm_value::quit::QuitPollDecision {
+        let effective_pending = self.quit_requested.owned_pending();
+        if effective_pending == 0 {
+            return neovm_value::quit::QuitPollDecision::Continue;
+        }
+        let inhibit_quit = self.is_inhibit_quit_live();
+        let raw_non_nil = !self.quit_flag.is_nil();
+        #[cfg(debug_assertions)]
+        {
+            let my_id_cell = self.edit.buffers.current_id_shared();
+            let is_active_carrier = LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .is_some_and(|v| std::sync::Arc::ptr_eq(&v.current_buffer_id, my_id_cell))
+            });
+            if is_active_carrier
+                && let Some(hook_state) = live_quit_poll_state_for_active_carrier()
+            {
+                debug_assert_eq!(
+                    hook_state,
+                    neovm_value::quit::QuitPollState {
+                        inhibit_quit,
+                        raw_quit_flag_non_nil: raw_non_nil,
+                    },
+                    "live quit-poll hook drifted from Context::decide_pending_quit_now"
+                );
+            }
+        }
+        neovm_value::quit::decide_pending_quit(
+            effective_pending,
+            inhibit_quit,
+            raw_non_nil,
+            self.quit_requested.force_quit_count(),
+            crate::emacs_core::eval::input_hooks::has_controlling_tty_emergency_escape(),
+        )
     }
 
     /// True when this `Context` is Main (not a non-Main Green worker or
@@ -4107,12 +4371,18 @@ impl Context {
     }
 
     /// GNU `QUITP`: true only when a quit would be signaled right now for THIS
-    /// owner (`!NILP(Vquit_flag) && NILP(Vinhibit_quit)`).
+    /// owner (`!NILP(Vquit_flag) && NILP(Vinhibit_quit)`, plus non-TTY 3rd-`C-g`
+    /// break via the ONE [`Self::decide_pending_quit_now`] function, #18052 r7 R2+R4).
     #[inline]
     #[doc(hidden)]
     pub fn quit_pending(&self) -> bool {
-        (!self.quit_flag.is_nil() || self.quit_requested.owned_pending() != 0)
-            && !self.is_inhibit_quit_live()
+        if !self.quit_flag.is_nil() && !self.is_inhibit_quit_live() {
+            return true;
+        }
+        matches!(
+            self.decide_pending_quit_now(),
+            neovm_value::quit::QuitPollDecision::DrainAndSignal
+        )
     }
 
     /// Canonical GNU `Vquit_flag = value` write (#18052 r6 F2/F4): delegates
@@ -4252,8 +4522,13 @@ impl Context {
     /// be escaped this way (same limitation as the 1st `C-g`).
     #[doc(hidden)]
     pub fn record_quit_interrupts(&mut self, presses: u32) {
+        self.record_quit_interrupts_inner(presses, true);
+    }
+
+    fn record_quit_interrupts_inner(&mut self, presses: u32, try_tty_escape: bool) {
         for _ in 0..presses {
-            if !self.quit_flag.is_nil()
+            if try_tty_escape
+                && !self.quit_flag.is_nil()
                 && crate::emacs_core::eval::input_hooks::try_controlling_tty_emergency_escape(self)
             {
                 continue;

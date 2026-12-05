@@ -2912,6 +2912,7 @@ impl Drop for Context {
             super::ConditionSnapshotAdmission::Dormant,
         );
         admission.unregister(&mut self.tagged_heap);
+        self.retract_live_quit_poll_view_if_installed();
         // SAFETY: `Context::drop` is tearing down this Context; no eval door
         // can run on it after drop begins.
         unsafe { neovm_value::tagged::gc::clear_tagged_heap_if_installed(&self.tagged_heap) };

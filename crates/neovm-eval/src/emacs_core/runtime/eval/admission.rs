@@ -540,6 +540,7 @@ impl Context {
     ) {
         if let Some(slab) = fresh {
             self.owner.install(slab);
+            self.publish_owner_slab_to_live_quit_poll_view(slab);
         }
         self.project_admitted_cells(&plan.cells);
 

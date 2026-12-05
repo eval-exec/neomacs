@@ -8359,6 +8359,7 @@ pub use rows_observation::{RowsDependencyMetadata, RowsObservationEpoch, RowsObs
 /// leaving it would leak a request raised against the retired owner.
 pub(crate) fn park_carrier_tls() {
     neovm_value::quit::clear_quit_requested_tls();
+    command_loop::clear_live_quit_poll_view();
 }
 
 /// Deferred carrier reset: clear the owner-installed subr tables, scratch GC
@@ -8392,6 +8393,7 @@ pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
     neovm_value::tls_fingerprint::mix(h, GLOBAL_SUBR_TABLE.with(|slot| slot.borrow().len() as u64));
     neovm_value::tls_fingerprint::mix(h, INLINE_SUBR_TABLE.with(|slot| slot.borrow().len() as u64));
     neovm_value::quit::mix_quit_requested_tls_fingerprint(h);
+    command_loop::mix_live_quit_poll_view_fingerprint(h);
     neovm_value::tls_fingerprint::mix(h, SCRATCH_GC_ROOTS.with(|slot| slot.borrow().len() as u64));
 }
 

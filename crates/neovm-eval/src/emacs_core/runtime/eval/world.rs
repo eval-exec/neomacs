@@ -738,7 +738,6 @@ impl ObarrayView {
         // remains alive and unmoved for the lifetime of `self.lease`.
         unsafe { CanonicalDispatchCells::function_epoch_word_ptr_from_raw(self.dispatch.as_ptr()) }
     }
-
     /// The canonical function clock (`Acquire`), not this owner's admission
     /// header: a function-cell write by ANY holder (another owner under its
     /// ticket, or Main) stores the cell, then moves this word with `Release`
@@ -754,6 +753,13 @@ impl ObarrayView {
         // word for this view's lease (see there); it is read atomically.
         unsafe { std::sync::atomic::AtomicU64::from_ptr(self.function_epoch_word_ptr().cast_mut()) }
             .load(Ordering::Acquire)
+    }
+
+    /// Provenance root of this World's `Obarray` allocation (for read-only
+    /// cold-path lookups in the live quit-poll hook, #18052 r9 Item 1).
+    #[inline(always)]
+    pub(crate) fn provenance_root(&self) -> NonNull<Obarray> {
+        self.ptr
     }
 }
 

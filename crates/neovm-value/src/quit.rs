@@ -777,6 +777,106 @@ impl Drop for QuitRequestCell {
     }
 }
 
+/// Single unified decision returned by [`decide_pending_quit`] and shared by
+/// BOTH `maybe_quit_slow` AND `quit_pending()` / `Context::quit_pending()` so
+/// leaf polls and `maybe_quit()` can never diverge (#18052 r7 R2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum QuitPollDecision {
+    /// Do not abort or quit (`pending == 0`, or `inhibit-quit` is non-nil
+    /// below both the TTY 2nd-`C-g` emergency escape and non-TTY 3rd-`C-g`
+    /// force-quit threshold).
+    Continue,
+    /// Controlling-TTY 2nd-`C-g` emergency escape (`keyboard.c:12650ff`):
+    /// `maybe_quit_slow` invokes the TTY emergency escape and consumes 1 press
+    /// without signaling `quit` if the user continues; leaf pollers
+    /// (`quit_pending()`) return `false` so regex/search finishes the match
+    /// like GNU instead of falsely aborting to `nil`.
+    ControllingTtyEmergencyEscape,
+    /// Drain owned presses and signal `quit` (either `inhibit-quit` is nil,
+    /// or non-TTY 3rd-`C-g` break `count == 3` clears `inhibit-quit`).
+    DrainAndSignal,
+}
+
+/// ONE decision function shared by `maybe_quit_slow`, `Context::quit_pending`,
+/// and `quit::quit_pending()` (#18052 r7 R2).
+#[doc(hidden)]
+#[inline]
+pub fn decide_pending_quit(
+    effective_pending: u32,
+    inhibit_quit: bool,
+    raw_quit_flag_non_nil: bool,
+    force_quit_count: u32,
+    has_controlling_tty_escape: bool,
+) -> QuitPollDecision {
+    if effective_pending == 0 {
+        return QuitPollDecision::Continue;
+    }
+    if !inhibit_quit {
+        return QuitPollDecision::DrainAndSignal;
+    }
+    let has_second_press =
+        (raw_quit_flag_non_nil && effective_pending >= 1) || effective_pending >= 2;
+    if !has_second_press {
+        return QuitPollDecision::Continue;
+    }
+    if has_controlling_tty_escape {
+        return QuitPollDecision::ControllingTtyEmergencyEscape;
+    }
+    let hits_three = if !raw_quit_flag_non_nil {
+        effective_pending >= 3
+    } else {
+        force_quit_count < 3 && force_quit_count.saturating_add(effective_pending) >= 3
+    };
+    if hits_three {
+        QuitPollDecision::DrainAndSignal
+    } else {
+        QuitPollDecision::Continue
+    }
+}
+
+/// Live `(inhibit_quit, raw_quit_flag_non_nil)` snapshot computed on demand by
+/// `neovm-eval`'s live hook when [`poll_quit_for_leaf`] takes its cold slow path
+/// (`owned_pending != 0`, #18052 r9 Item 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct QuitPollState {
+    pub inhibit_quit: bool,
+    pub raw_quit_flag_non_nil: bool,
+}
+
+/// Process-wide wait-free hook installed by `neovm-eval` computing the active
+/// `Context`'s live `(inhibit_quit, raw_quit_flag_non_nil)` directly from
+/// `Obarray` + `BufferStorage` + `OwnerSlab` at decision time (zero caching,
+/// cold slow path only when `owned_pending != 0`, #18052 r9 Item 1).
+static LIVE_QUIT_POLL_STATE_HOOK: std::sync::OnceLock<fn() -> Option<QuitPollState>> =
+    std::sync::OnceLock::new();
+
+/// Install the process-wide live quit-poll state reader used by
+/// [`poll_quit_for_leaf`]'s cold slow path.
+#[doc(hidden)]
+pub fn install_live_quit_poll_state_hook(hook: fn() -> Option<QuitPollState>) {
+    let _ = LIVE_QUIT_POLL_STATE_HOOK.set(hook);
+}
+
+/// Process-wide wait-free hook installed by `neovm-eval`/`neovm-core` reporting
+/// whether an active controlling TTY currently handles 2nd-`C-g` emergency
+/// escape (`has_controlling_tty_emergency_escape`, #18052 r8 R4).
+static CONTROLLING_TTY_ESCAPE_HOOK: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+
+/// Install the process-wide controlling-TTY emergency-escape predicate used by
+/// [`poll_quit_for_leaf`]'s cold slow path (wait-free, zero per-call guard
+/// overhead, zero `unsafe`).
+#[doc(hidden)]
+pub fn install_controlling_tty_escape_hook(hook: fn() -> bool) {
+    let _ = CONTROLLING_TTY_ESCAPE_HOOK.set(hook);
+}
+
+#[inline]
+fn has_controlling_tty_escape_live() -> bool {
+    CONTROLLING_TTY_ESCAPE_HOOK.get().is_some_and(|hook| hook())
+}
+
 thread_local! {
     /// Thread-local handle to the active `Context::quit_requested`
     /// atomic. Installed by `Context::setup_thread_locals`, read by
@@ -790,15 +890,105 @@ thread_local! {
     static QUIT_REQUESTED_TLS: RefCell<Option<QuitRequest>> = const { RefCell::new(None) };
 }
 
-/// Check whether a quit has been requested on this thread without needing
-/// `&mut Context` (honouring non-Main deferral to Main and Main's `read_char`
-/// callback peer baseline).
+/// Outcome of polling pending quit inside a pure-Rust leaf (`regex` / `ccl`)
+/// without any TLS retry latch (#18052 r9 Item 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum LeafQuitPoll {
+    /// Continue execution (`owned_pending == 0`, or `inhibit-quit` is non-nil
+    /// below both the controlling-TTY 2nd-`C-g` escape and non-TTY 3rd-`C-g`
+    /// force-quit threshold).
+    Continue,
+    /// Abort the leaf so the caller's `maybe_quit()` drains and signals `quit`.
+    AbortForQuit,
+    /// Controlling-TTY 2nd-`C-g` emergency escape (`keyboard.c:12650ff`):
+    /// non-retryable leaves (`quit_pending()`) treat this as `false` (continue),
+    /// while retryable matcher leaves (`RegexQuitControl::retryable_tty_escape`)
+    /// unwind to `maybe_quit()?` and restart if the user continues.
+    AbortForTtyEmergencyEscape,
+}
+
+/// Poll GNU `maybe_quit()`'s live decision for a pure-Rust leaf without needing
+/// `&mut Context` (#18052 r9 Items 1+3).
+///
+/// Fast path: keyed strictly on `owned_pending() == 0` (1 atomic load; also
+/// zero while any press is suspended in `Context::quit_suspensions`).
+/// Cold slow path (only when an unsuspended press is pending): queries the live
+/// `(inhibit-quit, raw quit-flag)` hook at decision time and delegates to
+/// [`decide_pending_quit`] (or returns `AbortForQuit` in standalone no-Context
+/// unit tests).
+#[doc(hidden)]
+#[inline]
+pub fn poll_quit_for_leaf() -> LeafQuitPoll {
+    QUIT_REQUESTED_TLS.with(|cell| {
+        let borrow = cell.borrow();
+        let Some(req) = borrow.as_ref() else {
+            return LeafQuitPoll::Continue;
+        };
+        let pending = req.owned_pending();
+        if pending == 0 {
+            return LeafQuitPoll::Continue;
+        }
+        poll_quit_for_leaf_slow(req, pending)
+    })
+}
+
+#[cold]
+#[inline(never)]
+fn poll_quit_for_leaf_slow(req: &QuitRequest, effective_pending: u32) -> LeafQuitPoll {
+    let Some(hook) = LIVE_QUIT_POLL_STATE_HOOK.get() else {
+        // Standalone lower-crate unit tests (`neovm-value`, `neovm-text`) do
+        // not link `neovm-eval` and never register the live hook; in those
+        // tests `QUIT_REQUESTED_TLS` is the sole quit indicator.
+        return LeafQuitPoll::AbortForQuit;
+    };
+    // When `neovm-eval` registered the hook but no live view is installed on
+    // this thread (e.g. carrier TLS parked or retracted), fail toward
+    // `Continue` instead of ignoring `inhibit-quit`; `maybe_quit()` decides on
+    // resume (#18052 r10 Item 3).
+    let Some(state) = hook() else {
+        return LeafQuitPoll::Continue;
+    };
+    match decide_pending_quit(
+        effective_pending,
+        state.inhibit_quit,
+        state.raw_quit_flag_non_nil,
+        req.force_quit_count(),
+        has_controlling_tty_escape_live(),
+    ) {
+        QuitPollDecision::Continue => LeafQuitPoll::Continue,
+        QuitPollDecision::DrainAndSignal => LeafQuitPoll::AbortForQuit,
+        QuitPollDecision::ControllingTtyEmergencyEscape => LeafQuitPoll::AbortForTtyEmergencyEscape,
+    }
+}
+
+/// Check whether GNU `maybe_quit()` would abort a non-retryable leaf right now
+/// without needing `&mut Context` (#18052 r9 Items 1+3).
+///
+/// Returns `true` ONLY for [`LeafQuitPoll::AbortForQuit`]; controlling-TTY
+/// 2nd-`C-g` emergency escape returns `false` here so non-retryable leaves
+/// (CCL, font, fontset, treesit) never falsely abort on 2nd `C-g`.
 #[inline]
 pub fn quit_pending() -> bool {
+    matches!(poll_quit_for_leaf(), LeafQuitPoll::AbortForQuit)
+}
+
+/// Fast-path atomic read of this owner's pending `C-g` count for a pure-Rust
+/// leaf that runs zero Lisp (`RegexQuitControl::poll_abort`).
+///
+/// Inside one pure-Rust matcher call, `(inhibit-quit, raw quit-flag)` cannot
+/// change; only `owned_pending` can advance asynchronously when a new `C-g`
+/// lands from the input bridge. Remembering the last `Continue` count on the
+/// stack-scoped `RegexQuitControl` keeps backtracking under `inhibit-quit = t`
+/// with 1 pending `C-g` on the 1-load fast path while still invoking the live
+/// decision-time hook once per call and on every newly arrived `C-g`.
+#[doc(hidden)]
+#[inline]
+pub fn owned_pending_for_leaf() -> u32 {
     QUIT_REQUESTED_TLS.with(|cell| {
         cell.borrow()
             .as_ref()
-            .is_some_and(|req| req.owned_pending() != 0)
+            .map_or(0, QuitRequest::owned_pending)
     })
 }
 

@@ -3647,7 +3647,7 @@ pub fn treesit_predicate_match_lisp(
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn search_forward(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &neovm_value::heap_types::LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -3661,7 +3661,7 @@ pub(crate) fn search_forward(
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn search_forward_into(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &neovm_value::heap_types::LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -3884,7 +3884,7 @@ fn search_literal_span(
 
 #[doc(hidden)]
 pub fn search_forward_into_with_symbols(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &neovm_value::heap_types::LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -3952,7 +3952,7 @@ pub fn search_forward_into_with_symbols(
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn search_backward(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &neovm_value::heap_types::LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -3966,7 +3966,7 @@ pub(crate) fn search_backward(
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn search_backward_into(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &neovm_value::heap_types::LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -3986,7 +3986,7 @@ pub(crate) fn search_backward_into(
 
 #[doc(hidden)]
 pub fn search_backward_into_with_symbols(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &neovm_value::heap_types::LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -4089,7 +4089,7 @@ fn coerce_pattern_to_buffer_bytes(
 #[allow(dead_code)] // crate-private raw search seam exercised by unit tests
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn re_search_forward(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &neovm_value::heap_types::LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -4102,7 +4102,7 @@ pub(crate) fn re_search_forward(
 /// `posix-search-forward`. See GNU `src/search.c:Fposix_search_forward`.
 #[allow(dead_code)] // crate-private raw search seam exercised by unit tests
 pub(crate) fn re_search_forward_with_posix(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &neovm_value::heap_types::LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -4187,7 +4187,7 @@ pub(crate) fn re_search_forward_with_posix(
 #[allow(dead_code)] // crate-private raw search seam exercised by unit tests
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn re_search_backward(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &neovm_value::heap_types::LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -4200,7 +4200,7 @@ pub(crate) fn re_search_backward(
 /// `posix-search-backward`. See GNU `src/search.c:Fposix_search_backward`.
 #[allow(dead_code)] // crate-private raw search seam exercised by unit tests
 pub(crate) fn re_search_backward_with_posix(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &neovm_value::heap_types::LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -4331,7 +4331,7 @@ fn buffer_search_translation_table(
 /// [`BufferSearchSuccess`].
 #[doc(hidden)]
 pub fn re_search_forward_lisp_with_posix(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -4355,7 +4355,7 @@ pub fn re_search_forward_lisp_with_posix(
 
 #[doc(hidden)]
 pub fn re_search_forward_lisp_with_posix_into(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -4417,7 +4417,7 @@ pub fn re_search_forward_lisp_with_posix_into(
 /// compiled: the same search, no second pattern-cache probe.
 #[doc(hidden)]
 pub fn re_search_forward_compiled_into(
-    buf: &mut Buffer,
+    buf: &Buffer,
     compiled: &CompiledPattern,
     bound: Option<usize>,
     noerror: bool,
@@ -4465,7 +4465,7 @@ pub fn re_search_forward_compiled_into(
 
 #[doc(hidden)]
 pub fn re_search_backward_lisp_with_posix_into(
-    buf: &mut Buffer,
+    buf: &Buffer,
     pattern: &LispString,
     bound: Option<usize>,
     noerror: bool,
@@ -4525,7 +4525,7 @@ pub fn re_search_backward_lisp_with_posix_into(
 /// Backward search with an already prepared pattern; no second cache probe.
 #[doc(hidden)]
 pub fn re_search_backward_compiled_into(
-    buf: &mut Buffer,
+    buf: &Buffer,
     compiled: &CompiledPattern,
     bound: Option<usize>,
     noerror: bool,
