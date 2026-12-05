@@ -1784,6 +1784,7 @@ fn iso2022_marker_is_not_captured_as_a_charset() {
 
     let _reset = CharsetReset;
     reset_charset_registry();
+    define_test_latin_charset();
     builtin_define_charset_alias(vec![Value::symbol("iso-2022"), Value::symbol("ascii")]).unwrap();
     builtin_define_charset_alias(vec![Value::symbol("emacs-mule"), Value::symbol("ascii")])
         .unwrap();
@@ -1849,6 +1850,7 @@ fn iso2022_list_is_not_the_bare_marker() {
 
     let _reset = CharsetReset;
     reset_charset_registry();
+    define_test_latin_charset();
     define_offset_charset("iso-2022", 1, &[33, 126], b'Q', 900, None);
     let mut mgr = CodingSystemManager::new();
     let (listed, listed_names) = install_iso2022(
