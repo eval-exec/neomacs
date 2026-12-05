@@ -270,8 +270,14 @@ fn test_pdump_round_trip_preserves_physical_ids_aliases_and_allocator_frontier()
         ids
     };
     let write_physical = |eval: &mut Context, physical_id: i64| {
-        eval.eval_str(&format!("(string-to-list (ccl-execute-on-string [1 3 16447 22] (vector {physical_id} 33 0 0 0 0 0 0 nil) \"\"))"))
-            .expect("CCL writes the numeric physical slot")
+        eval.eval_str(&format!(
+            "(ccl-execute-on-string [1 3 16447 22] (vector {physical_id} 33 0 0 0 0 0 0 nil) \"\")"
+        ))
+        .expect("CCL writes the numeric physical slot")
+        .as_lisp_string()
+        .expect("CCL returns a string")
+        .as_bytes()
+        .to_vec()
     };
 
     let initial_frontier = snapshot_charset_registry().next_id;
@@ -292,11 +298,11 @@ fn test_pdump_round_trip_preserves_physical_ids_aliases_and_allocator_frontier()
     assert_eq!(id("pdump-physical-captured-a"), a_id);
     assert_eq!(
         write_physical(&mut eval, a_id),
-        Value::list(vec![Value::fixnum(0x2600)])
+        "\u{2600}".as_bytes().to_vec()
     );
     assert_eq!(
         write_physical(&mut eval, b_id),
-        Value::list(vec![Value::fixnum(0x2700)])
+        "\u{2700}".as_bytes().to_vec()
     );
     let expected_ids = physical_ids();
     let snapshot = snapshot_charset_registry();
@@ -321,11 +327,11 @@ fn test_pdump_round_trip_preserves_physical_ids_aliases_and_allocator_frontier()
     assert_eq!(id("pdump-physical-captured-a"), a_id);
     assert_eq!(
         write_physical(&mut restored, a_id),
-        Value::list(vec![Value::fixnum(0x2600)])
+        "\u{2600}".as_bytes().to_vec()
     );
     assert_eq!(
         write_physical(&mut restored, b_id),
-        Value::list(vec![Value::fixnum(0x2700)])
+        "\u{2700}".as_bytes().to_vec()
     );
     define("pdump-physical-next", 0x2800);
     assert_eq!(id("pdump-physical-next"), expected_frontier);
@@ -349,11 +355,11 @@ fn test_pdump_round_trip_preserves_physical_ids_aliases_and_allocator_frontier()
     assert_eq!(snapshot_charset_registry().emacs_mule_tables, second_tables);
     assert_eq!(
         write_physical(&mut restored_again, a_id),
-        Value::list(vec![Value::fixnum(0x2600)])
+        "\u{2600}".as_bytes().to_vec()
     );
     assert_eq!(
         write_physical(&mut restored_again, b_id),
-        Value::list(vec![Value::fixnum(0x2700)])
+        "\u{2700}".as_bytes().to_vec()
     );
 }
 
