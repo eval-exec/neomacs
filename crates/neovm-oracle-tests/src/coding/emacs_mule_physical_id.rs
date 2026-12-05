@@ -151,3 +151,73 @@ fn emacs_mule_physical_ids_grow_beyond_190_without_reusing_slots() {
         expect![[r##""OK (205 0 1 189 190 204 t 205)""##]],
     );
 }
+
+// Literal bytecode was compiled on the checked pinned GNU oracle; no runtime
+// call to the Lisp CCL compiler is part of these regression forms.
+
+#[test]
+fn ccl_numeric_charset_id_write_uses_captured_physical_definition() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defun neomacs-ccl20025-define-pair ()
+  (define-charset 'neomacs-ccl20025-a "Physical CCL A"
+    :dimension 1 :code-space [33 126] :code-offset #x2600)
+  (define-charset 'neomacs-ccl20025-b "Physical CCL B"
+    :dimension 1 :code-space [33 126] :code-offset #x2700)
+  (define-charset-alias 'neomacs-ccl20025-captured-a 'neomacs-ccl20025-a)
+  (let ((a (charset-id-internal 'neomacs-ccl20025-captured-a))
+        (b (charset-id-internal 'neomacs-ccl20025-b)))
+    (define-charset-alias 'neomacs-ccl20025-a 'neomacs-ccl20025-b)
+    (list a b)))
+
+(let* ((ids (neomacs-ccl20025-define-pair)) (a (car ids)) (b (cadr ids))
+       (status (vector a 33 0 0 0 0 0 0 nil))
+       (text (ccl-execute-on-string [1 3 16447 22] status "")))
+  (list (list (/= a b)
+              (= (charset-id-internal 'neomacs-ccl20025-captured-a) a)
+              (= (charset-id-internal 'neomacs-ccl20025-a) b))
+        (string-to-list text)
+        (= (aref status 0) a) (= (aref status 1) 33))))"###,
+        expect![[r##""OK ((t t t) (9728) t t)""##]],
+    );
+}
+
+#[test]
+fn ccl_zero_charset_id_writes_character_identity() {
+    assert_oracle_parity_expect(
+        r###"(mapcar
+ (lambda (code)
+   (let* ((status (vector 0 code 0 0 0 0 0 0 nil))
+          (text (ccl-execute-on-string [1 3 16447 22] status "")))
+     (list (string-to-list text) (= (aref status 0) 0) (= (aref status 1) code))))
+ '(65 233 9731))"###,
+        expect![[r##""OK (((65) t t) ((233) t t) ((9731) t t))""##]],
+    );
+}
+
+#[test]
+fn ccl_numeric_charset_id_translation_uses_captured_physical_definition() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defun neomacs-ccl20025-define-pair ()
+  (define-charset 'neomacs-ccl20025-a "Physical CCL A"
+    :dimension 1 :code-space [33 126] :code-offset #x2600)
+  (define-charset 'neomacs-ccl20025-b "Physical CCL B"
+    :dimension 1 :code-space [33 126] :code-offset #x2700)
+  (define-charset-alias 'neomacs-ccl20025-captured-a 'neomacs-ccl20025-a)
+  (let ((a (charset-id-internal 'neomacs-ccl20025-captured-a))
+        (b (charset-id-internal 'neomacs-ccl20025-b)))
+    (define-charset-alias 'neomacs-ccl20025-a 'neomacs-ccl20025-b)
+    (list a b)))
+
+(let* ((ids (neomacs-ccl20025-define-pair)) (a (car ids))
+       (table (make-char-table 'translation-table nil)))
+  (aset table #x2600 #x2603)
+  (aset table #x2700 #x2713)
+  (let* ((table-id (define-translation-table 'neomacs-ccl20025-translation table))
+         (status (vector a 33 table-id 0 0 0 0 0 nil))
+         (text (ccl-execute-on-string [1 4 36927 16447 22] status "")))
+    (list (string-to-list text) (= (aref status 2) table-id)))))"###,
+        expect![[r##""OK ((9731) t)""##]],
+    );
+}
