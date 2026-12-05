@@ -31,7 +31,7 @@ use num_enum::{IntoPrimitive, TryFromPrimitive};
 use strum::EnumString;
 
 use super::xfaces::{
-    FrameFaceInitial, FrameFaceView, clear_font_cache_state, derived_face_attrs_from_font_value,
+    FrameFaceInitial, FrameFaceView, derived_face_attrs_from_font_value,
     ensure_frame_lisp_face_vector, lookup_frame_lisp_face_vector,
     realize_default_lisp_face_for_frame, runtime_face_from_lisp_face_vector,
     set_lisp_face_vector_attr,
@@ -3438,13 +3438,16 @@ fn match_font_spec_request(
     Ok(build_font_entity_for_spec_match(&matched))
 }
 
-/// `(clear-font-cache)` -- reset internal font/face caches and return nil.
+/// `(clear-font-cache)` -- clear per-frame font caches and return nil.
+///
+/// Mirrors GNU `Fclear_font_cache` (`src/font.c:4576-4586`): clears only
+/// cached opened-font / layout font caches via the font host and never wipes
+/// dynamic Lisp face definitions or face attributes (`FACE_ATTR_STATE`).
 pub(crate) fn clear_font_cache(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("clear-font-cache", &args, 0)?;
-    clear_font_cache_state();
     eval.font_host(neovm_eval::emacs_core::eval::font_host::FontHostRequest::ClearFontCache)?;
     Ok(Value::NIL)
 }
