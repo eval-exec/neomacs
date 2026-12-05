@@ -78,6 +78,9 @@ never	emacs_core/runtime/bytecode/vm.rs	Vm::run_checked_interpreter	run_loop	# c
 never	emacs_core/runtime/bytecode/vm.rs	Vm::run_owner_interpreter	run_loop	# INTERPRETER-r0 step 1: the owner monomorph, out of line like the checked one so the verified fetch keeps run_loop's registers; #[inline(never)]
 always	emacs_core/runtime/bytecode/vm.rs	Vm::owner_mode_active	run_loop,inline	# INTERPRETER-r0 step 1: `owner.is_some() && !owner_attached`, two field loads once per run_loop entry; #[inline(always)]
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_flush_counters	run_loop	# INTERPRETER-r0 step 1: once per run_loop exit in owner mode only (folded away on Main: the call is under `if owner_mode`); #[inline(never)]
+always	emacs_core/runtime/bytecode/vm.rs	Vm::owner_has_nmjit	run_loop,inline	# INTERPRETER step (3) S3b: one Option field test on the Call arm, only after owner_mode_active; #[inline(always)]
+never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_try_nmjit	run_loop	# INTERPRETER step (3) S3b: the owner port's compiled-loop call, owner mode with a jit owner only; #[inline(never)]
+never	emacs_core/runtime/bytecode/vm.rs	owner_nmjit_refused	run_loop	# INTERPRETER step (3) S3b: #[cold] #[inline(never)] -> ! fail-closed exit when the owner port refuses the compiled call
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_begin	run_loop	# INTERPRETER-r0 step 1: owner mode only (`if OWNER`), #[cold] #[inline(never)]: the ticket bracket's request
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_end	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]: the ticket bracket's give-back
 never	emacs_core/runtime/bytecode/vm.rs	Vm::owner_ticket_end_or_abort	run_loop	# INTERPRETER-r0 step 1: owner mode only, #[cold] #[inline(never)]

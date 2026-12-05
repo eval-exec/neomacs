@@ -272,6 +272,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: Send`
            `Rc<(dyn std::any::Any + 'static)>: Send`
            which is required by `neovm_core::Context: Send`
+           `NonNull<[Op]>: Send`
+           which is required by `neovm_core::Context: Send`
            `Rc<neovm_core::emacs_core::eval::data::face::FaceStorage>: Send`
            which is required by `neovm_core::Context: Send`
            `Rc<HashMap<LispFaceId, TaggedValue>>: Send`
@@ -305,8 +307,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `Cell<CanonicalArm>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
            `NonNull<ByteCodeFunction>: Send`
-           which is required by `neovm_core::Context: Send`
-           `NonNull<[Op]>: Send`
            which is required by `neovm_core::Context: Send`
            `Cell<usize>: std::marker::Sync`
            which is required by `neovm_core::Context: Send`
