@@ -264,6 +264,10 @@ pub enum FrameHostRequest {
         frame: u64,
         undecorated: bool,
     },
+    PointerVisible {
+        frame: u64,
+        visible: bool,
+    },
     Fullscreen {
         frame: u64,
         fullscreen: FrameFullscreenMode,

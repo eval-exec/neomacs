@@ -37,6 +37,9 @@ pub(crate) fn perform_frame_host(
         FrameHostRequest::Undecorated { frame, undecorated } => {
             host.set_gui_frame_undecorated(FrameId(frame), undecorated)
         }
+        FrameHostRequest::PointerVisible { frame, visible } => {
+            host.set_gui_frame_pointer_visible(FrameId(frame), visible)
+        }
         FrameHostRequest::Fullscreen { frame, fullscreen } => {
             host.set_gui_frame_fullscreen(FrameId(frame), fullscreen_from_mode(fullscreen))
         }

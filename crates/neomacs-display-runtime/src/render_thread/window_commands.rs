@@ -103,6 +103,16 @@ impl RenderApp {
                     window.set_decorations(decorated);
                 }
             }
+            WindowCommand::SetFramePointerVisible { frame, visible } => {
+                let emacs_frame_id = frame.raw_id();
+                if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
+                    window_state.set_mouse_hidden_for_typing(!visible);
+                } else if self.frame_windows.is_primary_frame_id(emacs_frame_id)
+                    && let Some(primary) = self.frame_windows.primary_window_mut()
+                {
+                    primary.set_mouse_hidden_for_typing(!visible);
+                }
+            }
             WindowCommand::SetMouseCursor { cursor_type } => {
                 if let Some(window) = self
                     .frame_windows

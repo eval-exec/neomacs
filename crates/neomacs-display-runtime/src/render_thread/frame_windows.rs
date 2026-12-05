@@ -2790,13 +2790,17 @@ impl GuiFrameWindowManager {
             let winit_id = native.window.id();
             let surface_state = native.surface_state();
             self.primary_winit_id = Some(winit_id);
+            let mouse_hidden = window_state.lifecycle.mouse_hidden_for_typing();
             window_state.lifecycle = FrameLifecycle::Active {
                 native,
-                mouse_hidden_for_typing: window_state.lifecycle.mouse_hidden_for_typing(),
+                mouse_hidden_for_typing: mouse_hidden,
                 ime_enabled: window_state.lifecycle.ime_enabled(),
                 last_ime_cursor_area: window_state.lifecycle.last_ime_cursor_area(),
                 applied_geometry_hints: pending_geometry_hints,
             };
+            if mouse_hidden && let Some(window) = window_state.window() {
+                window.set_cursor_visible(false);
+            }
             if let Some((x, y)) = pending_position {
                 window_state.set_outer_position(x, y);
             }

@@ -2634,6 +2634,105 @@ fn titlebar_returns_zero_when_decorations_enabled() {
     assert_eq!(app.titlebar_hit_test(400.0, 10.0), 0);
 }
 
+#[test]
+fn set_frame_pointer_visible_updates_primary_and_secondary_frame_cursor_state() {
+    use crate::render_thread::frame_windows::{
+        FrameKey, FrameLifecycle, GuiFrameRenderState, GuiFrameWindowState,
+    };
+    use crate::thread_comm::{FrameRef, WindowCommand, WindowVisibility};
+
+    let mut app = make_test_app(800, 600, 1.0);
+    assert!(
+        !app.frame_windows
+            .primary_window()
+            .expect("primary window")
+            .lifecycle
+            .mouse_hidden_for_typing()
+    );
+
+    app.handle_window(WindowCommand::SetFramePointerVisible {
+        frame: FrameRef::Primary,
+        visible: false,
+    });
+    assert!(
+        app.frame_windows
+            .primary_window()
+            .expect("primary window")
+            .lifecycle
+            .mouse_hidden_for_typing()
+    );
+
+    app.handle_window(WindowCommand::SetFramePointerVisible {
+        frame: FrameRef::Primary,
+        visible: true,
+    });
+    assert!(
+        !app.frame_windows
+            .primary_window()
+            .expect("primary window")
+            .lifecycle
+            .mouse_hidden_for_typing()
+    );
+
+    // Secondary frame targeted by its Emacs frame id must update independently
+    // of the primary window.
+    let secondary_id = 0x200u64;
+    let secondary = GuiFrameWindowState {
+        visibility: WindowVisibility::Visible,
+        pending_scale_factor: None,
+        lifecycle: FrameLifecycle::Pending {
+            width: 640,
+            height: 480,
+            scale_factor: 1.0,
+            mouse_hidden_for_typing: false,
+            ime_enabled: false,
+            last_ime_cursor_area: None,
+            chrome: Default::default(),
+            geometry_hints: None,
+            pending_position: None,
+        },
+        render: GuiFrameRenderState::new_without_device(
+            secondary_id,
+            false,
+            neomacs_display_protocol::frame_time::observe_platform_now(),
+        ),
+    };
+    app.frame_windows
+        .windows
+        .insert(FrameKey::Adopted(secondary_id), secondary);
+
+    app.handle_window(WindowCommand::SetFramePointerVisible {
+        frame: FrameRef::Frame(secondary_id),
+        visible: false,
+    });
+    assert!(
+        !app.frame_windows
+            .primary_window()
+            .expect("primary window stays visible")
+            .lifecycle
+            .mouse_hidden_for_typing()
+    );
+    assert!(
+        app.frame_windows
+            .get(secondary_id)
+            .expect("secondary window")
+            .lifecycle
+            .mouse_hidden_for_typing()
+    );
+
+    app.handle_window(WindowCommand::SetFramePointerVisible {
+        frame: FrameRef::Frame(secondary_id),
+        visible: true,
+    });
+    assert!(
+        !app.frame_windows
+            .get(secondary_id)
+            .expect("secondary window restored")
+            .lifecycle
+            .mouse_hidden_for_typing()
+    );
+}
+
 // ===================================================================
 // titlebar_hit_test — fullscreen (always 0)
 // ===================================================================

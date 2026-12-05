@@ -417,6 +417,10 @@ pub enum WindowCommand {
     /// Show or hide the window manager's title bar and border -- the
     /// `undecorated` frame parameter.
     SetWindowDecorations { decorated: bool },
+    /// Show or hide the platform window's mouse pointer for a specific GUI
+    /// frame (`frame_make_pointer_invisible` / `frame_make_pointer_visible`,
+    /// GNU `src/frame.c:6973-6998`).
+    SetFramePointerVisible { frame: FrameRef, visible: bool },
     /// Apply the complete visibility state to a specific GUI frame window.
     SetWindowVisibility {
         frame: FrameRef,

@@ -2661,6 +2661,18 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
+    fn set_gui_frame_pointer_visible(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        visible: bool,
+    ) -> Result<(), String> {
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetFramePointerVisible { frame, visible }),
+            "failed to update GUI frame pointer visibility",
+        )
+    }
+
     fn set_gui_frame_title(
         &mut self,
         frame_id: neovm_core::window::FrameId,

@@ -885,6 +885,88 @@ fn frame_fringe_width_and_pointer_visibility_match_gnu_live_and_dead() {
 }
 
 #[test]
+fn pointer_visibility_transitions_dispatch_to_display_host_only_on_edges() {
+    use neovm_eval::emacs_core::eval::protocol::DisplayHost;
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingPointerHost {
+        events: Arc<Mutex<Vec<(neovm_value::display_vocab::FrameId, bool)>>>,
+    }
+
+    impl DisplayHost for RecordingPointerHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn set_gui_frame_pointer_visible(
+            &mut self,
+            frame_id: neovm_value::display_vocab::FrameId,
+            visible: bool,
+        ) -> Result<(), String> {
+            self.events.lock().unwrap().push((frame_id, visible));
+            Ok(())
+        }
+    }
+
+    let (mut ev, buf) = fresh();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    ev.set_display_host(Box::new(RecordingPointerHost {
+        events: Arc::clone(&events),
+    }));
+
+    // TTY frame never calls the GUI host even when make-pointer-invisible is t.
+    let tty_id = ev
+        .frame_manager_mut()
+        .create_frame("tty-ptr-host", 80, 24, buf);
+    ev.frame_manager_mut().select_frame(tty_id);
+    ev.set_variable("make-pointer-invisible", Value::T);
+    ev.make_selected_frame_pointer_invisible();
+    ev.note_mouse_move_for_frame(Some(tty_id), 1, 2);
+    assert!(events.lock().unwrap().is_empty());
+
+    // Graphical frame: nil make-pointer-invisible emits no host call.
+    let gui_id = ev
+        .frame_manager_mut()
+        .create_frame("gui-ptr-host", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(gui_id)
+        .expect("gui frame")
+        .set_window_system(Some(Value::symbol("x")));
+    ev.frame_manager_mut().select_frame(gui_id);
+
+    ev.set_variable("make-pointer-invisible", Value::NIL);
+    ev.make_selected_frame_pointer_invisible();
+    assert!(events.lock().unwrap().is_empty());
+
+    // Transition Visible -> Invisible notifies host exactly once even across
+    // repeated self-inserts.
+    ev.set_variable("make-pointer-invisible", Value::T);
+    ev.make_selected_frame_pointer_invisible();
+    ev.make_selected_frame_pointer_invisible();
+    assert_eq!(*events.lock().unwrap(), vec![(gui_id, false)]);
+
+    // Mouse movement restores visibility once even after make-pointer-invisible
+    // is cleared; subsequent mouse moves do not emit duplicate host calls.
+    ev.set_variable("make-pointer-invisible", Value::NIL);
+    ev.note_mouse_move_for_frame(Some(gui_id), 10, 20);
+    ev.note_mouse_move_for_frame(Some(gui_id), 12, 24);
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![(gui_id, false), (gui_id, true)]
+    );
+}
+
+#[test]
 fn deleted_internal_parent_window_preserves_params_keeps_frame_alive_and_reclaims_when_dropped() {
     let (mut ev, buf) = fresh();
     let base_frames = ev.frame_manager().deleted_frames.len();

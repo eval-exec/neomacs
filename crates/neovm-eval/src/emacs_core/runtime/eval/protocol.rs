@@ -546,6 +546,16 @@ pub trait DisplayHost {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// Show or hide the platform window's mouse pointer for `FRAME`
+    /// (`frame_make_pointer_invisible` / `frame_make_pointer_visible`,
+    /// GNU `src/frame.c:6973-6998`).
+    fn set_gui_frame_pointer_visible(
+        &mut self,
+        _frame_id: FrameId,
+        _visible: bool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     /// Apply each accepted legacy alpha operation synchronously, independently
     /// of replaceable scene transport. Negative components mean retain.
     fn set_gui_frame_alpha(
