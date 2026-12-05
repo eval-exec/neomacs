@@ -10,4 +10,4 @@ error: cannot construct `ThreadProjectionDescriptor` with struct literal syntax 
 7 |         host_projected: false,
   |         --------------------- private field
   |
-  = note: ...and other private fields `header` and `plain` that were not provided
+  = note: ...and other private fields `header`, `plain` and `is_quit_flag` that were not provided

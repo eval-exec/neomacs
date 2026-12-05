@@ -1336,6 +1336,10 @@ obarray_method_proxies! {
             id: SymId,
             value: Value,
         );
+    pub fn set_canonical_value_raw(access: CanonicalAccess,
+            id: SymId,
+            value: Value,
+        );
     pub fn set_blv_local_if_set(id: SymId, local_if_set: bool);
     pub fn reset_blv_cache_to_default(id: SymId);
     pub fn reset_blv_cache_for_buffer(id: SymId, buffer: Value);

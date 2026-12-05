@@ -404,7 +404,9 @@ impl Context {
         _tier: CachedVarReadTier,
     ) -> Option<Value> {
         let value = match sym.redirect() {
-            SymbolRedirect::Localized => self.read_localized_cached(sym),
+            SymbolRedirect::Localized => self
+                .read_localized_cached(sym)
+                .map(|value| self.project_quit_flag_read(id, value)),
             SymbolRedirect::Forwarded => self.read_forwarded_cached(id, sym),
             SymbolRedirect::Plainval | SymbolRedirect::Varalias => return None,
         };

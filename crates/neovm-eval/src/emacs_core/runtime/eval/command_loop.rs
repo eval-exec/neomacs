@@ -3777,6 +3777,25 @@ impl Context {
         }
     }
 
+    /// Project a Lisp variable read of `resolved` through this owner's
+    /// `owned_pending()` when `resolved` is `quit-flag` and the raw slot holds
+    /// `nil` (#18052 r5).
+    #[inline(always)]
+    pub(crate) fn project_quit_flag_read(
+        &self,
+        resolved: neovm_value::intern::SymId,
+        value: Value,
+    ) -> Value {
+        if self.is_quit_flag_symbol(resolved)
+            && value.is_nil()
+            && self.quit_requested.owned_pending() != 0
+        {
+            Value::T
+        } else {
+            value
+        }
+    }
+
     /// True when this `Context` is Main (not a non-Main Green worker or
     /// parallel owner).
     #[doc(hidden)]
@@ -4062,7 +4081,7 @@ impl Context {
             );
             return;
         }
-        self.obarray.set_canonical_value(
+        self.obarray.set_canonical_value_raw(
             neovm_value::symbol::CanonicalAccess::STORAGE,
             self.quit_flag_symbol,
             value,

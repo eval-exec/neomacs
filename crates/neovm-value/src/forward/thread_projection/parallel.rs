@@ -75,6 +75,7 @@ impl ThreadProjectionTable {
                 plain: super::super::new_objfwd(value),
                 arm: std::cell::Cell::new(CanonicalArm::Plain),
                 host_projected: false,
+                is_quit_flag: false,
             });
         self.issued.push(descriptor);
         Ok(descriptor)

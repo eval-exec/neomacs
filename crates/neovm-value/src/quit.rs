@@ -802,6 +802,32 @@ pub fn quit_pending() -> bool {
     })
 }
 
+/// Used by `quit-flag`'s forwarding descriptor (`LispObjFwd::get` and
+/// `ThreadProjectionDescriptor::project_quit_flag_read`): returns `true` iff
+/// the active owner owns at least one pending `C-g` press (`owned_pending != 0`).
+#[inline]
+pub(crate) fn quit_flag_projected_for_current_owner() -> bool {
+    QUIT_REQUESTED_TLS
+        .try_with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|req| req.owned_pending() != 0)
+        })
+        .unwrap_or(false)
+}
+
+/// Used by `quit-flag`'s forwarding descriptor (`LispObjFwd::set` and
+/// `ThreadProjectionDescriptor::consume_quit_flag_write`): delegates directly to
+/// [`QuitRequest::overwrite_owned`] (one rule, one place, #18052 r6 F2/F4).
+#[inline]
+pub(crate) fn consume_quit_request_on_quit_flag_write(raw_was_nil: bool) {
+    let _ = QUIT_REQUESTED_TLS.try_with(|cell| {
+        if let Some(req) = cell.borrow().as_ref() {
+            let _ = req.overwrite_owned(raw_was_nil);
+        }
+    });
+}
+
 /// Install the active quit-request flag on this thread.
 ///
 /// Signed exact-caller row: `Context::setup_thread_locals_inner`

@@ -42,15 +42,23 @@ impl Context {
                 .value()
         {
             return match binding.bound() {
-                Some(value) => SymbolValueLookup::Bound(value),
+                Some(value) => SymbolValueLookup::Bound(projection.project_quit_flag_read(value)),
                 None => SymbolValueLookup::Unbound,
             };
         }
         let value = match projection.arm() {
             CanonicalArm::Plain => projection.plain_value(),
             CanonicalArm::Localized(blv) => {
-                self.obarray
-                    .read_projected_localized(id, blv, self.edit.buffers.current_buffer())
+                let value = self.obarray.read_projected_localized(
+                    id,
+                    blv,
+                    self.edit.buffers.current_buffer(),
+                );
+                if value.is_unbound() {
+                    value
+                } else {
+                    self.project_quit_flag_read(id, value)
+                }
             }
             CanonicalArm::Forwarded(builtin) => {
                 let fwd = builtin.descriptor();
@@ -228,6 +236,14 @@ impl Context {
                 site,
             )?
             .value();
+            if bindflag != SetInternalBind::ThreadSwitch {
+                let prev_raw = self
+                    .owner
+                    .slab()
+                    .and_then(|slab| slab.slot(projection.index(), channel).value())
+                    .map_or(Value::NIL, super::owner_bindings::SlotValue::get);
+                projection.consume_quit_flag_write(prev_raw);
+            }
             if let Some(slab) = self.owner.slab_mut() {
                 slab.set_slot(
                     projection.index(),
@@ -320,6 +336,11 @@ pub(super) fn store_projected_runtime_binding(
             projection,
             neovm_value::symbol::SetInternalBind::Set,
         ) {
+            let prev_raw = slab
+                .slot(projection.index(), channel)
+                .value()
+                .map_or(Value::NIL, super::owner_bindings::SlotValue::get);
+            projection.consume_quit_flag_write(prev_raw);
             slab.set_slot(
                 projection.index(),
                 channel,

@@ -342,7 +342,9 @@ impl<'a> VariableView<'a> {
     #[doc(hidden)]
     pub fn owner_default_value(self, projection: &ThreadProjectionDescriptor) -> Option<Value> {
         match self.owner_default_slot(projection) {
-            SlotState::Bound(binding) => binding.bound(),
+            SlotState::Bound(binding) => binding
+                .bound()
+                .map(|value| projection.project_quit_flag_read(value)),
             SlotState::NoBinding => self.obarray.projected_default_value(projection),
         }
     }
@@ -506,7 +508,8 @@ fn owner_store(obarray: &mut Obarray, slab: &mut OwnerSlab, id: SymId, value: Va
         return;
     };
     let index = projection.index();
-    if slab.slot(index, Channel::Default).value().is_some() {
+    if let Some(prev_raw) = slab.slot(index, Channel::Default).value() {
+        projection.consume_quit_flag_write(prev_raw.get());
         slab.set_slot(
             index,
             Channel::Default,
@@ -562,7 +565,9 @@ fn projection_behind(
 fn owner_value(obarray: &Obarray, slab: &OwnerSlab, id: SymId) -> Option<Value> {
     let (_, projection) = projection_behind(obarray, id)?;
     match slab.slot(projection.index(), Channel::Default) {
-        SlotState::Bound(binding) => binding.bound(),
+        SlotState::Bound(binding) => binding
+            .bound()
+            .map(|value| projection.project_quit_flag_read(value)),
         SlotState::NoBinding => canonical_bufferless_value(projection),
     }
 }
@@ -597,7 +602,9 @@ fn owner_value_in_buffer(
         },
     };
     if let SlotState::Bound(binding) = slab.slot(projection.index(), channel) {
-        return binding.bound();
+        return binding
+            .bound()
+            .map(|value| projection.project_quit_flag_read(value));
     }
     match projection.arm() {
         CanonicalArm::Localized(blv) if channel != Channel::Default => {
@@ -787,9 +794,14 @@ pub fn buffer_local_value_in(eval: &Context, variable: Value, buffer: Value) -> 
     if !eval.owner.is_dormant()
         && let Some(binding) = eval.owner_local_binding(resolved_id, buf.id())
     {
-        return binding
+        let value = binding
             .bound()
-            .ok_or_else(|| signal(LispCondition::VoidVariable, vec![original_arg]));
+            .ok_or_else(|| signal(LispCondition::VoidVariable, vec![original_arg]))?;
+        return if eval.edit.buffers.current_buffer_id() == Some(buf.id()) {
+            Ok(eval.project_quit_flag_read(resolved_id, value))
+        } else {
+            Ok(value)
+        };
     }
 
     // Phase 10E: route LOCALIZED reads through the BLV machinery
@@ -810,13 +822,24 @@ pub fn buffer_local_value_in(eval: &Context, variable: Value, buffer: Value) -> 
             if value.is_unbound() {
                 return Err(signal(LispCondition::VoidVariable, vec![original_arg]));
             }
-            return Ok(value);
+            return if eval.edit.buffers.current_buffer_id() == Some(buf.id()) {
+                Ok(eval.project_quit_flag_read(resolved_id, value))
+            } else {
+                Ok(value)
+            };
         }
     }
 
     match buf.get_buffer_local_binding_by_sym_id(resolved_id) {
         Some(binding) => binding
             .as_value()
+            .map(|value| {
+                if eval.edit.buffers.current_buffer_id() == Some(buf.id()) {
+                    eval.project_quit_flag_read(resolved_id, value)
+                } else {
+                    value
+                }
+            })
             .ok_or_else(|| signal(LispCondition::VoidVariable, vec![original_arg])),
         None if let Some(info) =
             neovm_edit::buffer::buffer::lookup_buffer_slot_by_sym_id(resolved_id) =>
@@ -854,7 +877,9 @@ fn projected_buffer_local_default(
     // The default this owner binds, if it binds one (GNU reads the running
     // thread's default cell).
     let value = match eval.owner_default_binding(resolved) {
-        Some(binding) => binding.bound(),
+        Some(binding) => binding
+            .bound()
+            .map(|value| eval.project_quit_flag_read(resolved, value)),
         None => obarray
             .thread_projection_of(resolved)
             .and_then(|projection| obarray.projected_default_value(projection)),

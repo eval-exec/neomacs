@@ -7864,11 +7864,11 @@ fn lower_simple_op_arms(
             if let Some(site) = (!aot).then(|| super::inline_vars::read_site(sym)).flatten() {
                 super::inline_vars::emit_varref_fast(fb, rt, &site, res, slow, cont);
             } else {
-                let refuse_nil = neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(
-                    // SAFETY: round-trip of interned ids stored in JIT lowering descriptors (peer seal N8).
-                    unsafe { neovm_value::intern::SymId::from_raw(sym) },
-                )
-                .is_some();
+                // SAFETY: round-trip of interned ids stored in JIT lowering descriptors (peer seal N8).
+                let sym_id = unsafe { neovm_value::intern::SymId::from_raw(sym) };
+                let refuse_nil =
+                    neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(sym_id).is_some()
+                        || super::inline_vars::is_quit_flag_symbol(sym_id);
                 let val = super::intrinsics::emit_symbol_cell_read(fb, rt, sym_v, refuse_nil, slow);
                 fb.def_var(res, val);
                 fb.ins().jump(cont, &[]);

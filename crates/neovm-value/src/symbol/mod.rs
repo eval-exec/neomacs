@@ -2746,7 +2746,7 @@ impl Obarray {
     ) {
         let id = intern(name);
         self.mark_global_member(id);
-        self.set_symbol_value_id_inner(id, value);
+        self.set_symbol_value_id_inner(id, value, false);
     }
 
     /// Declare and initialize a Lisp-visible variable with GNU `DEFVAR_*`
@@ -2768,7 +2768,50 @@ impl Obarray {
     /// Set the value cell of a symbol by identity.
     pub fn set_canonical_value(&mut self, _access: CanonicalAccess, id: SymId, value: Value) {
         self.ensure_global_member_if_canonical(id);
-        self.set_symbol_value_id_inner(id, value);
+        self.set_symbol_value_id_inner(id, value, false);
+    }
+
+    /// Raw canonical store bypassing `quit-flag`'s shared-request clear (for
+    /// thread switches, panic-recovery unbinds, and `record_quit_interrupts`).
+    #[doc(hidden)]
+    pub fn set_canonical_value_raw(&mut self, _access: CanonicalAccess, id: SymId, value: Value) {
+        self.ensure_global_member_if_canonical(id);
+        self.set_symbol_value_id_inner(id, value, true);
+    }
+
+    /// Raw canonical read bypassing `quit-flag`'s pending-request projection
+    /// (for thread-switch mirror syncs and panic-recovery unbinds).
+    #[doc(hidden)]
+    pub fn canonical_value_raw(&self, _access: CanonicalAccess, id: SymId) -> Option<Value> {
+        let mut current = id;
+        for _ in 0..50 {
+            let sym = self.slot(current)?;
+            match sym.value_cell() {
+                ValueCell::Plain(v) => {
+                    if v.is_unbound() {
+                        return None;
+                    }
+                    return Some(v);
+                }
+                ValueCell::Alias(target) => {
+                    current = target;
+                    continue;
+                }
+                ValueCell::Localized(_) => {
+                    return self.blv(current).map(|blv| blv.defcell.get().cons_cdr());
+                }
+                ValueCell::Forwarded(fwd) => {
+                    if let Some(projection) = fwd.thread_projection() {
+                        return self.projected_default_value_raw(projection);
+                    }
+                    if let Some(value) = fwd.load_raw() {
+                        return Some(value);
+                    }
+                    return fwd.as_buffer_obj_fwd().map(|buf_fwd| buf_fwd.default);
+                }
+            }
+        }
+        None
     }
 
     /// GNU `SET_SYMBOL_VAL` for a caller that already holds
@@ -4066,7 +4109,7 @@ impl Obarray {
     /// SYMBOL_LOCALIZED arm at `data.c:1853-1880` which writes through
     /// `XSETCDR(blv->defcell, value)` and propagates to all buffers
     /// without per-buffer entries.
-    fn set_symbol_value_id_inner(&mut self, id: SymId, value: Value) {
+    fn set_symbol_value_id_inner(&mut self, id: SymId, value: Value, raw: bool) {
         let target = self.resolve_alias_for_write(id);
         let blv = match self.cell_write_ensure(target).arm() {
             ArmMut::Localized(local) => local.blv(),
@@ -4074,7 +4117,7 @@ impl Obarray {
                 let fwd = forwarded.descriptor();
                 // A projected variable's canonical storage takes the write.
                 if let Some(projection) = fwd.thread_projection() {
-                    projection::store_projected_canonical(forwarded, projection, value);
+                    projection::store_projected_canonical(forwarded, projection, value, raw);
                     return;
                 }
                 // This is the storage-level entry point, below the evaluator,
@@ -4085,7 +4128,11 @@ impl Obarray {
                 // its old value either way.
                 match fwd.store(value) {
                     Ok(store) => {
-                        fwd.commit(store);
+                        if raw {
+                            fwd.commit_raw(store);
+                        } else {
+                            fwd.commit(store);
+                        }
                     }
                     Err(error) => {
                         debug_assert!(false, "forwarded slot refused an internal write: {error:?}")

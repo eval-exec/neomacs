@@ -9213,7 +9213,7 @@ impl<'a> Vm<'a> {
                                 vec![Value::from_sym_id(name_id)],
                             ))
                         } else {
-                            Ok(value)
+                            Ok(self.ctx.project_quit_flag_read(name_id, value))
                         };
                     }
                 }

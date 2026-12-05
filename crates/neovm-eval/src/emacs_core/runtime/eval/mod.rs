@@ -6204,7 +6204,9 @@ impl Context {
                         if value.is_unbound() {
                             return Ok(SymbolValueLookup::Unbound);
                         }
-                        return Ok(SymbolValueLookup::Bound(value));
+                        return Ok(SymbolValueLookup::Bound(
+                            self.project_quit_flag_read(sym_id, value),
+                        ));
                     }
                 }
                 neovm_value::symbol::ValueCell::Forwarded(_) => {
@@ -6259,7 +6261,9 @@ impl Context {
                         if value.is_unbound() {
                             return Ok(SymbolValueLookup::Unbound);
                         }
-                        return Ok(SymbolValueLookup::Bound(value));
+                        return Ok(SymbolValueLookup::Bound(
+                            self.project_quit_flag_read(resolved, value),
+                        ));
                     }
                 }
                 SymbolRedirect::Forwarded => {

@@ -256,7 +256,11 @@ fn store_projected_default_internal(
                 ctx.note_macro_expansion_mutation();
             }
             if ctx.runtime_binding_has_projection(resolved) {
-                let visible = ctx.visible_variable_value_or_nil_by_id(resolved);
+                let visible = if ctx.is_quit_flag_symbol(resolved) {
+                    stored
+                } else {
+                    ctx.visible_variable_value_or_nil_by_id(resolved)
+                };
                 if bindflag == SetInternalBind::Set {
                     ctx.publish_runtime_binding_write_by_resolved_id(resolved, visible);
                 } else {
@@ -324,6 +328,11 @@ fn store_default_internal(
             // Only a thread projection's header has no slot.
             None => return store_projected_default_internal(ctx, resolved, value, bindflag),
         }
+    } else if bindflag == SetInternalBind::ThreadSwitch {
+        // Thread switches swap per-thread bindings without clearing or
+        // copying an unconsumed cross-thread `QuitRequest`.
+        ctx.obarray_mut()
+            .set_canonical_value_raw(CanonicalAccess::STORAGE, resolved, stored);
     } else {
         // For PLAINVAL this is the currently installed dynamic value cell; for
         // LOCALIZED it is the BLV default cell; other forwarders store through
@@ -342,7 +351,13 @@ fn store_default_internal(
     // value (a lexenv scan plus a full variable lookup, ~460 Ir) was computed
     // and discarded on every `let` of a per-buffer default.
     if ctx.runtime_binding_has_projection(resolved) {
-        let visible = ctx.visible_variable_value_or_nil_by_id(resolved);
+        let visible = if ctx.is_quit_flag_symbol(resolved) {
+            ctx.obarray()
+                .canonical_value_raw(CanonicalAccess::STORAGE, resolved)
+                .unwrap_or(Value::NIL)
+        } else {
+            ctx.visible_variable_value_or_nil_by_id(resolved)
+        };
         if bindflag == SetInternalBind::Set {
             ctx.publish_runtime_binding_write_by_resolved_id(resolved, visible);
         } else {
@@ -415,7 +430,9 @@ pub(crate) fn default_value_by_id(ctx: &Context, resolved: SymId) -> Option<Valu
     // The default this owner binds, if it binds one (GNU's `default_value`
     // reads the running thread's binding).
     if let Some(binding) = ctx.owner_default_binding(resolved) {
-        return binding.bound();
+        return binding
+            .bound()
+            .map(|value| ctx.project_quit_flag_read(resolved, value));
     }
     // GNU's `*-consed` DEFVAR_INTs are live counters; the forwarded cell is
     // only a cache refreshed on read.

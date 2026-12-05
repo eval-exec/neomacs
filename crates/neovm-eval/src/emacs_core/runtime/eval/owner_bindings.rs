@@ -1705,9 +1705,13 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn publish_owner_binding_mirrors(&mut self, resolved: SymId) {
-        let visible = match self.find_symbol_value_by_id(resolved) {
-            Ok(super::SymbolValueLookup::Bound(value)) => value,
-            _ => Value::NIL,
+        let visible = if resolved == self.quit_flag_symbol {
+            self.raw_owner_or_canonical_quit_flag()
+        } else {
+            match self.find_symbol_value_by_id(resolved) {
+                Ok(super::SymbolValueLookup::Bound(value)) => value,
+                _ => Value::NIL,
+            }
         };
         self.publish_runtime_binding_write_by_resolved_id(resolved, visible);
         self.sync_user_test_gc_binding_by_id(resolved);
@@ -2546,6 +2550,12 @@ impl Context {
         let Some(projection) = self.obarray.thread_projection_of(id) else {
             return;
         };
+        let prev_raw = self
+            .owner
+            .slab()
+            .and_then(|slab| slab.slot(projection.index(), Channel::Default).value())
+            .map_or(Value::NIL, SlotValue::get);
+        projection.consume_quit_flag_write(prev_raw);
         if let Some(slab) = self.owner.slab_mut() {
             slab.set_slot(
                 projection.index(),
@@ -2865,8 +2875,9 @@ impl Context {
         };
         let index = projection.index();
         if let Some(slab) = self.owner.slab_mut()
-            && slab.slot(index, Channel::Default).value().is_some()
+            && let Some(prev_raw) = slab.slot(index, Channel::Default).value()
         {
+            projection.consume_quit_flag_write(prev_raw.get());
             slab.set_slot(
                 index,
                 Channel::Default,

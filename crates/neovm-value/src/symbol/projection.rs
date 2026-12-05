@@ -194,6 +194,7 @@ pub(super) fn store_projected_canonical(
     forwarded: super::cell::ForwardedArm<'_, '_>,
     projection: &'static ThreadProjectionDescriptor,
     value: Value,
+    raw: bool,
 ) {
     let projection = if projection.is_void() {
         match materialize_in_place(forwarded, projection) {
@@ -222,7 +223,11 @@ pub(super) fn store_projected_canonical(
             let fwd = builtin.descriptor();
             match fwd.store(value) {
                 Ok(store) => {
-                    fwd.commit(store);
+                    if raw {
+                        fwd.commit_raw(store);
+                    } else {
+                        fwd.commit(store);
+                    }
                 }
                 Err(error) => {
                     debug_assert!(false, "forwarded slot refused an internal write: {error:?}")
@@ -629,6 +634,32 @@ impl Obarray {
                 let fwd = builtin.descriptor();
                 return fwd
                     .load()
+                    .or_else(|| fwd.as_buffer_obj_fwd().map(|buf_fwd| buf_fwd.default));
+            }
+        };
+        (!value.is_unbound()).then_some(value)
+    }
+
+    /// Raw form of [`Self::projected_default_value`] that reads `fwd.load_raw()`
+    /// without `quit-flag` projection (for host-mirror syncs and panic recovery).
+    #[cold]
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn projected_default_value_raw(
+        &self,
+        projection: &ThreadProjectionDescriptor,
+    ) -> Option<crate::value::Value> {
+        let value = match projection.arm() {
+            CanonicalArm::Plain => projection.plain_value(),
+            // SAFETY: a projection's localized arm names a live record of the
+            // obarray's BLV pool; the default cell is only read.
+            CanonicalArm::Localized(blv) => unsafe {
+                (*blv.blv().as_ptr()).defcell.get().cons_cdr()
+            },
+            CanonicalArm::Forwarded(builtin) => {
+                let fwd = builtin.descriptor();
+                return fwd
+                    .load_raw()
                     .or_else(|| fwd.as_buffer_obj_fwd().map(|buf_fwd| buf_fwd.default));
             }
         };

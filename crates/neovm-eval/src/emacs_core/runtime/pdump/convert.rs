@@ -3909,7 +3909,7 @@ fn dump_forwarded_val(
             DumpSymbolVal::IntForwarded(value_source.encode(encoder, &int_fwd.get()))
         }
         ForwardSlot::Obj(obj_fwd) => {
-            DumpSymbolVal::ObjForwarded(value_source.encode(encoder, &obj_fwd.get()))
+            DumpSymbolVal::ObjForwarded(value_source.encode(encoder, &obj_fwd.get_raw()))
         }
         ForwardSlot::KboardObj(kbd_fwd) => {
             DumpSymbolVal::KboardForwarded(value_source.encode(encoder, &kbd_fwd.get()))

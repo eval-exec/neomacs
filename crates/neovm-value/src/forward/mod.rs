@@ -412,6 +412,18 @@ impl FwdRef {
         }
     }
 
+    /// Raw descriptor load bypassing `quit-flag`'s pending-request projection.
+    /// Used by internal mirror syncs, panic recovery, and pdump serialization.
+    pub fn load_raw(self) -> Option<Value> {
+        match self.slot() {
+            ForwardSlot::Int(int_fwd) => Some(int_fwd.get()),
+            ForwardSlot::Bool(bool_fwd) => Some(Value::bool_val(bool_fwd.get())),
+            ForwardSlot::Obj(obj_fwd) => Some(obj_fwd.get_raw()),
+            ForwardSlot::KboardObj(kbd_fwd) => Some(kbd_fwd.get()),
+            ForwardSlot::BufferObj(_) => None,
+        }
+    }
+
     /// The heap [`Value`] this descriptor OWNS, for the GC root scan.
     ///
     /// GNU needs no equivalent: its `Lisp_Intfwd` slot is an `intmax_t`, its
@@ -428,7 +440,7 @@ impl FwdRef {
             // buffer's slot array, traced with the buffer.
             ForwardSlot::Bool(_) | ForwardSlot::BufferObj(_) => None,
             ForwardSlot::Int(int_fwd) => Some(int_fwd.get()),
-            ForwardSlot::Obj(obj_fwd) => Some(obj_fwd.get()),
+            ForwardSlot::Obj(obj_fwd) => Some(obj_fwd.get_raw()),
             ForwardSlot::KboardObj(kbd_fwd) => Some(kbd_fwd.get()),
         }
     }
@@ -447,7 +459,14 @@ impl FwdRef {
             // of a slot that `LispInteger::check` already passed.
             ForwardSlot::Int(int_fwd) => Some(alloc_intfwd(LispInteger(int_fwd.get())).header()),
             ForwardSlot::Bool(bool_fwd) => Some(alloc_boolfwd(bool_fwd.get()).header()),
-            ForwardSlot::Obj(obj_fwd) => Some(alloc_objfwd(obj_fwd.get()).header()),
+            ForwardSlot::Obj(obj_fwd) => Some(
+                if obj_fwd.is_quit_flag() {
+                    alloc_quit_flag_objfwd(obj_fwd.get_raw())
+                } else {
+                    alloc_objfwd(obj_fwd.get_raw())
+                }
+                .header(),
+            ),
             ForwardSlot::KboardObj(kbd_fwd) => Some(kbd_fwd.clone_owned().header()),
             ForwardSlot::BufferObj(_) => None,
         }
@@ -541,6 +560,27 @@ impl FwdRef {
             // `store` built the value from this same header, so its variant
             // always matches; anything else is a caller that paired one
             // descriptor's store with another's commit.
+            (
+                ForwardStore::Int(_) | ForwardStore::Bool(_) | ForwardStore::Object(_),
+                ForwardSlot::Int(_)
+                | ForwardSlot::Bool(_)
+                | ForwardSlot::Obj(_)
+                | ForwardSlot::BufferObj(_)
+                | ForwardSlot::KboardObj(_),
+            ) => debug_assert!(false, "{store:?} cannot commit into a {:?} slot", self.ty()),
+        }
+        store.canonical_value()
+    }
+
+    /// Raw descriptor commit bypassing `quit-flag`'s shared-request clear.
+    /// Used by thread switches, panic-recovery unbinds, and `record_quit_interrupts`.
+    pub fn commit_raw(self, store: ForwardStore) -> Value {
+        match (store, self.slot()) {
+            (ForwardStore::Int(integer), ForwardSlot::Int(int_fwd)) => int_fwd.set(integer),
+            (ForwardStore::Bool(flag), ForwardSlot::Bool(bool_fwd)) => bool_fwd.set(flag),
+            (ForwardStore::Object(value), ForwardSlot::Obj(obj_fwd)) => obj_fwd.set_raw(value),
+            (ForwardStore::Object(value), ForwardSlot::KboardObj(kbd_fwd)) => kbd_fwd.set(value),
+            (ForwardStore::Object(_), ForwardSlot::BufferObj(_)) => {}
             (
                 ForwardStore::Int(_) | ForwardStore::Bool(_) | ForwardStore::Object(_),
                 ForwardSlot::Int(_)
@@ -833,6 +873,12 @@ impl LispBoolFwd {
 #[repr(C)]
 pub struct LispObjFwd {
     ty: LispFwdType,
+    /// True ONLY for the `quit-flag` descriptor (`alloc_quit_flag_objfwd`),
+    /// stored in byte 1 padding so `LISP_OBJ_FWD_VALUE_OFFSET` (8) and
+    /// `size_of::<LispObjFwd>()` (16) are unchanged. Makes `quit-flag`'s
+    /// forwarding descriptor the single source of truth for projecting and
+    /// replacing the shared `QuitRequest` across every Lisp reader/writer.
+    quit_flag: bool,
     /// Concurrent root scans and the mutator use the same atomic word.
     value: AtomicValue,
     _mutator: PhantomData<*const ()>,
@@ -847,15 +893,48 @@ static_assertions::assert_impl_all!(LispObjFwd: std::fmt::Debug);
 static_assertions::assert_not_impl_any!(LispObjFwd: Copy, Clone, Send, Sync);
 
 impl LispObjFwd {
+    /// Whether this descriptor backs `quit-flag`.
+    #[inline(always)]
+    pub fn is_quit_flag(&self) -> bool {
+        self.quit_flag
+    }
+
     /// GNU `do_symval_forwarding`'s `Lisp_Fwd_Obj` arm (`src/data.c:1343-1344`).
+    /// For `quit-flag`, projects an unconsumed cross-thread `QuitRequest` as
+    /// `t` (unless deferred to Main) without consuming it.
     #[inline]
     pub fn get(&self) -> Value {
+        let raw = self.value.load();
+        if self.quit_flag && raw.is_nil() && crate::quit::quit_flag_projected_for_current_owner() {
+            return Value::T;
+        }
+        raw
+    }
+
+    /// Read the raw backing word without `quit-flag` projection (for GC roots,
+    /// pdump serialization, and internal raw-mirror syncs).
+    #[inline]
+    pub fn get_raw(&self) -> Value {
         self.value.load()
     }
 
     /// The store half of GNU's `Lisp_Fwd_Obj` arm (`src/data.c:1489-1516`).
+    /// For `quit-flag`, any Lisp-visible write replaces the one logical cell
+    /// (clearing `QuitRequest` unless deferred to Main).
     #[inline]
     pub fn set(&self, value: Value) {
+        if self.quit_flag {
+            let raw_was_nil = self.value.load().is_nil();
+            crate::quit::consume_quit_request_on_quit_flag_write(raw_was_nil);
+        }
+        self.value.store(value);
+    }
+
+    /// Store into the raw backing word without touching `QuitRequest` (private
+    /// to `forward::mod`; external production code cannot bypass owned quit
+    /// handling, #18052 r6 F3/F6).
+    #[inline]
+    fn set_raw(&self, value: Value) {
         self.value.store(value);
     }
 }
@@ -1458,11 +1537,23 @@ pub fn alloc_objfwd(initial: Value) -> &'static LispObjFwd {
     Box::leak(Box::new(new_objfwd(initial)))
 }
 
+/// Allocate the `quit-flag` `DEFVAR_LISP` descriptor, whose getter projects a
+/// pending `QuitRequest` and whose setter replaces the one logical cell.
+pub fn alloc_quit_flag_objfwd(initial: Value) -> &'static LispObjFwd {
+    Box::leak(Box::new(LispObjFwd {
+        ty: LispFwdType::Obj,
+        quit_flag: true,
+        value: AtomicValue::new(initial),
+        _mutator: PhantomData,
+    }))
+}
+
 /// A Lisp-object forwarder by value, for a body that embeds one (a thread
 /// projection's canonical plain word).
 pub(crate) fn new_objfwd(initial: Value) -> LispObjFwd {
     LispObjFwd {
         ty: LispFwdType::Obj,
+        quit_flag: false,
         value: AtomicValue::new(initial),
         _mutator: PhantomData,
     }
