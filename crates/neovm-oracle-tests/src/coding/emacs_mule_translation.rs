@@ -4,8 +4,7 @@
 //! sequence matching sees annotation words and retains incomplete integer
 //! prefixes between workspace refills, then finalizes them per conversion.
 //! Annotations retain original-workspace coordinates after text translation.
-//! Exact embedded forms were run through the checked GNU 31.1 normalizer;
-//! provenance is in tmp/mule-translation-prep/formal-20145/ (no refresh).
+//! Exact embedded forms were run through the checked GNU 31.1 normalizer.
 
 use crate::common::assert_oracle_parity_expect;
 use expect_test::{Expect, expect};
@@ -186,9 +185,7 @@ fn emacs_mule_translation_registered_tables_and_enable_flag() {
      (let ((enable-character-translation nil)
            (standard-translation-table-for-decode second))
        (string-to-list (decode-coding-string source 'neomacs-mule20145-tables))))))"###,
-        expect![[
-            r###""OK ((4194303 90) (4194303 98 99) (4194303 90) (4194303 97 99))""###
-        ]],
+        expect![[r###""OK ((4194303 90) (4194303 98 99) (4194303 90) (4194303 97 99))""###]],
     );
 }
 
@@ -202,9 +199,7 @@ fn emacs_mule_translation_matched_nil_target_consumes_sequence_once() {
          (decode-coding-string (concat (unibyte-string #xff) "ab---") 'emacs-mule-unix))
         (string-to-list
          (decode-coding-string (concat (unibyte-string #xff) "ax---") 'emacs-mule-unix))))"###,
-        expect![[
-            r###""OK ((4194303 97 45 45 45) (4194303 97 120 45 45 45))""###
-        ]],
+        expect![[r###""OK ((4194303 97 45 45 45) (4194303 97 120 45 45 45))""###]],
     );
 }
 
@@ -310,6 +305,121 @@ fn emacs_mule_translation_conversion_end_vs_composition_state_survives_gc() {
           (concat "bcd" padding) 100 (concat prefix "Wcd" padding))))))"###,
         expect![[
             r###""OK ((one-conversion 302 t nil) (separate-conversions ((first 102) (total 303 304 t) (properties nil) (gc t) (status exit 0))) (composition-pending ((first 100) (total 303 303 t) (properties ((100 104 (composition ((4)))))) (gc t) (status exit 0))))""###
+        ]],
+    );
+}
+
+// GNU coding.c:7364-7376,7483-7486,8099-8110,8215-8268: grouped
+// undo and endpoint marker restoration happen only on successful completion.
+// The annotation error retains partial text, original conversion point and undo=t.
+
+#[test]
+fn emacs_mule_translation_region_marker_point_and_grouped_undo() {
+    assert_translation(
+        r###"(progn
+(defun neomacs-mule20145-undo-data (value markers)
+  (cond ((markerp value)
+         (let ((name (car (rassq value markers))))
+           (if name (list 'marker name)
+             (list 'unknown-marker (marker-position value) (marker-insertion-type value)))))
+        ((stringp value)
+         (list 'text (multibyte-string-p value) (string-to-list value)))
+        ((consp value)
+         (cons (neomacs-mule20145-undo-data (car value) markers)
+               (neomacs-mule20145-undo-data (cdr value) markers)))
+        (t value)))
+(defun neomacs-mule20145-marker-facts (markers)
+  (mapcar (lambda (entry)
+            (list (car entry) (marker-position (cdr entry))
+                  (marker-insertion-type (cdr entry))))
+          markers))
+(progn
+(defun neomacs-mule20145-region-state (suffix)
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "PRE")
+    (let ((from (point)))
+      (insert "ab" (unibyte-string #x81 #xe9))
+      (let ((to (point)))
+        (insert suffix)
+        (let* ((markers (list (cons 'from-nil (copy-marker from nil))
+                              (cons 'from-t (copy-marker from t))
+                              (cons 'to-nil (copy-marker to nil))
+                              (cons 'to-t (copy-marker to t))
+                              (cons 'interior (copy-marker (1+ from) nil))))
+               (origin (point))
+               (enable-character-translation t)
+               (standard-translation-table-for-decode
+                (dispfix--make-tbl '((?a . (([?a ?b] . ?Z)))))))
+          (setq buffer-undo-list nil)
+          (let* ((result (condition-case err
+                             (list 'ok (decode-coding-region from to 'emacs-mule-unix))
+                           (error (list 'error err))))
+                 (text (buffer-substring (point-min) (point-max))))
+            (list suffix (list 'origin origin 'point (point)) result
+                  (string-to-list text) (dispfix--props text)
+                  (neomacs-mule20145-marker-facts markers)
+                  (neomacs-mule20145-undo-data buffer-undo-list markers))))))))
+(list (neomacs-mule20145-region-state "SUFFIX")
+      (neomacs-mule20145-region-state "")))
+)"###,
+        expect![[
+            r###""OK ((\"SUFFIX\" (origin 14 point 12) (ok 2) (80 82 69 90 233 83 85 70 70 73 88) ((5 6 (charset latin-iso8859-1))) ((from-nil 4 nil) (from-t 4 t) (to-nil 6 nil) (to-t 6 t) (interior 4 nil)) ((4 . 6) ((text t (97 98 4194177 4194281)) . 4) ((marker from-t) . 4) ((marker to-nil) . -4) ((marker interior) . -1))) (\"\" (origin 8 point 4) (error (args-out-of-range 6 7)) (80 82 69 90 233) nil ((from-nil 4 nil) (from-t 6 t) (to-nil 4 nil) (to-t 6 t) (interior 4 nil)) t))""###
+        ]],
+    );
+}
+
+#[test]
+fn emacs_mule_translation_explicit_buffer_point_markers_and_undo() {
+    assert_translation(
+        r###"(progn
+(defun neomacs-mule20145-undo-data (value markers)
+  (cond ((markerp value)
+         (let ((name (car (rassq value markers))))
+           (if name (list 'marker name)
+             (list 'unknown-marker (marker-position value) (marker-insertion-type value)))))
+        ((stringp value)
+         (list 'text (multibyte-string-p value) (string-to-list value)))
+        ((consp value)
+         (cons (neomacs-mule20145-undo-data (car value) markers)
+               (neomacs-mule20145-undo-data (cdr value) markers)))
+        (t value)))
+(defun neomacs-mule20145-marker-facts (markers)
+  (mapcar (lambda (entry)
+            (list (car entry) (marker-position (cdr entry))
+                  (marker-insertion-type (cdr entry))))
+          markers))
+(progn
+(defun neomacs-mule20145-explicit-buffer-state (suffix)
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "PRE" suffix)
+    (goto-char 4)
+    (let* ((from (point))
+           (to (point-max))
+           (markers (list (cons 'from-nil (copy-marker from nil))
+                          (cons 'from-t (copy-marker from t))
+                          (cons 'to-nil (copy-marker to nil))
+                          (cons 'to-t (copy-marker to t))
+                          (cons 'prefix (copy-marker 2 nil))))
+           (enable-character-translation t)
+           (standard-translation-table-for-decode
+            (dispfix--make-tbl '((?a . (([?a ?b] . ?Z)))))))
+      (setq buffer-undo-list nil)
+      (let* ((result (condition-case err
+                         (list 'ok (decode-coding-string
+                                    (concat "ab" (unibyte-string #x81 #xe9))
+                                    'emacs-mule-unix nil (current-buffer)))
+                       (error (list 'error err))))
+             (text (buffer-substring (point-min) (point-max))))
+        (list suffix (point) result (string-to-list text) (dispfix--props text)
+              (neomacs-mule20145-marker-facts markers)
+              (neomacs-mule20145-undo-data buffer-undo-list markers))))))
+(list (neomacs-mule20145-explicit-buffer-state "SUFFIX")
+      (neomacs-mule20145-explicit-buffer-state "")))
+)"###,
+        expect![[
+            r###""OK ((\"SUFFIX\" 4 (ok 2) (80 82 69 90 233 83 85 70 70 73 88) ((5 6 (charset latin-iso8859-1))) ((from-nil 4 nil) (from-t 6 t) (to-nil 12 nil) (to-t 12 t) (prefix 2 nil)) ((4 . 6))) (\"\" 4 (error (args-out-of-range 6 7)) (80 82 69 90 233) nil ((from-nil 4 nil) (from-t 6 t) (to-nil 4 nil) (to-t 6 t) (prefix 2 nil)) t))""###
         ]],
     );
 }
