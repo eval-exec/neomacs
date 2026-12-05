@@ -298,3 +298,41 @@ fn pty_child_status_while_output_unread_is_host_keyed() {
         expect,
     );
 }
+
+// Controlled regression: delayed GNU/Darwin can discard the unread token.
+#[test]
+fn pty_child_status_while_output_unread_after_extra_delay_is_host_keyed() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let expect = if cfg!(target_os = "macos") {
+        expect![[
+            r#""OK \"late=exit buffer=\\\"hello-token<NL><NL>Process neo-pty-probe2 finished<NL>\\\"\"""#
+        ]]
+    } else {
+        expect![[
+            r#""OK \"late=exit buffer=\\\"hello-token<NL><NL>Process neo-pty-probe2 finished<NL>\\\"\"""#
+        ]]
+    };
+    assert_oracle_parity_expect(
+        r##"(let* ((buf (get-buffer-create " *neo-pty-probe2*"))
+               (proc (make-process :name "neo-pty-probe2"
+                                   :buffer buf
+                                   :connection-type 'pty
+                                   :command (list "echo" "hello-token"))))
+  (unwind-protect
+      (progn
+        (set-process-query-on-exit-flag proc nil)
+        (let ((end (+ (float-time) 0.3)))
+          (while (< (float-time) end)))
+        (let ((end (+ (float-time) 0.8)))
+          (while (< (float-time) end)))
+        (accept-process-output proc 1)
+        (accept-process-output nil 0.3)
+        (format "late=%S buffer=%S"
+                (process-status proc)
+                (replace-regexp-in-string
+                 "\r?\n" "<NL>"
+                 (with-current-buffer buf (buffer-string)))))
+    (when (buffer-live-p buf) (kill-buffer buf))))"##,
+        expect,
+    );
+}
