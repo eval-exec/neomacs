@@ -198,14 +198,26 @@ fn run_live_signal_wni(
     expect_nmjit_witness: bool,
     form: &str,
 ) -> String {
-    use std::process::{Command, Stdio};
+    use neomacs_test_env::{CanonicalEnvironment, CanonicalProfile};
+    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     let dir = tempfile::tempdir().expect("wni oracle tempdir");
+    let home = dir.path().join("home");
+    let tmpdir = dir.path().join("tmp");
+    std::fs::create_dir_all(&home).expect("create wni canonical home");
+    std::fs::create_dir_all(&tmpdir).expect("create wni canonical tmpdir");
     let ready_path = dir.path().join("ready.txt");
     let witness_path = dir.path().join("witness.txt");
 
-    let mut cmd = Command::new(binary);
+    let environment = CanonicalEnvironment::new(
+        CanonicalProfile::Oracle,
+        home,
+        tmpdir,
+        common::oracle_sandbox::project_root(),
+    )
+    .expect("canonical environment for live-signal while-no-input oracle child");
+    let mut cmd = environment.command(binary);
     cmd.arg("-Q")
         .arg("--batch")
         .arg("--eval")
