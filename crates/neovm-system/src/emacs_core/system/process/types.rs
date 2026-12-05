@@ -5388,11 +5388,27 @@ impl SystemProcessExt for ProcessManager {
             .as_ref()
             .map(|p| Value::heap_string(os_str_to_lisp_string(p.as_os_str())))
             .unwrap_or(Value::NIL);
-        if let Some(tty_path) = tty_name_path.as_ref()
-            && let Err(error) = sys::configure_child_pty_tty(tty_path.as_os_str())
-        {
-            return Err(format!("Failed to configure PTY child tty: {error}"));
-        }
+
+        // Close the parent's slave fd BEFORE spawning the child.
+        //
+        // GNU Emacs closes `pty_tty` in the parent immediately after `vfork`
+        // (`src/process.c:2313`) BEFORE waiting on `READ_FROM_EXEC_MONITOR`
+        // (`:2332`). Rust's `std::process::Command::spawn()` waits on its
+        // internal exec-error pipe until `execve` completes in the child.
+        // Keeping `pty_pair.slave` open across `cmd.spawn()` lets a fast child
+        // (e.g. `echo hello-token`) write output and exit before the parent
+        // drops `pty_pair.slave`; closing that last slave fd while unread bytes
+        // sit in the PTY output queue enters Darwin XNU `ptsclose()` ->
+        // `ttywait()`, self-deadlocking the parent for ~600 ms until Darwin's
+        // drain timeout discards the bytes.
+        //
+        // Because the child opens `tty_path` by name inside `pre_exec`
+        // (`sys::establish_pty_controlling_terminal`, which also applies GNU's
+        // `child_setup_tty` termios and `TIOCSWINSZ` before `execve` completes,
+        // matching `src/callproc.c:1649-1650`), dropping `pty_pair.slave` here
+        // closes it while 0 bytes are queued (~0.01 ms) and guarantees the
+        // parent holds no slave fd across `cmd.spawn()`.
+        drop(pty_pair.slave);
 
         // GNU's `emacs_perror` names the program that could not be exec'd;
         // retain it for the `ExecFailed` diagnostic path below.
@@ -5461,7 +5477,9 @@ impl SystemProcessExt for ProcessManager {
         // restricted to async-signal-safe syscalls for exactly this context.
         unsafe {
             use std::os::unix::process::CommandExt;
-            cmd.pre_exec(move || sys::establish_pty_controlling_terminal(&tty_cstr, merge_stderr));
+            cmd.pre_exec(move || {
+                sys::establish_pty_controlling_terminal(&tty_cstr, merge_stderr, rows, cols)
+            });
         }
 
         match cmd.spawn() {
@@ -5510,10 +5528,6 @@ impl SystemProcessExt for ProcessManager {
                 outcome = ChildSpawnOutcome::ExecFailed(errno);
             }
         }
-
-        // Drop the slave end now that the child has it; otherwise the master
-        // read never sees EOF after the child exits.
-        drop(pty_pair.slave);
 
         let pty_read = pty_pair
             .master

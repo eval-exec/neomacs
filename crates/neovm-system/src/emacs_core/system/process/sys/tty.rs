@@ -1,13 +1,13 @@
 //! Child PTY terminal setup (per-facility platform module, Unix only).
 //!
-//! `configure_child_pty_tty` puts a freshly-allocated child PTY into the mode
-//! GNU Emacs uses for subprocesses (`child_setup_tty`, sysdep.c): output
-//! post-processing on, NL->CR-NL off, echo off, signals on, canonical mode with
-//! erase/kill disabled and EOF = C-d. The case-mapping (`IUCLC`/`OLCUC`) and
-//! tab-expansion (`TAB3`) flags exist only on Linux/Android, gated inside
-//! exactly as GNU's `#ifdef IUCLC` / `#ifdef OLCUC`. This is a Unix-only
-//! facility (Windows has no termios/PTY here), so the whole module is
-//! `#[cfg(unix)]`.
+//! `configure_child_pty_tty_fd` puts a freshly-opened child PTY slave into the
+//! mode GNU Emacs uses for subprocesses (`child_setup_tty`, `src/sysdep.c` /
+//! `src/callproc.c:1649-1650`): output post-processing on, NL->CR-NL off, echo
+//! off, signals on, canonical mode with erase/kill disabled and EOF = C-d. The
+//! case-mapping (`IUCLC`/`OLCUC`) and tab-expansion (`TAB3`) flags exist only
+//! on Linux/Android, gated inside exactly as GNU's `#ifdef IUCLC` / `#ifdef
+//! OLCUC`. This is a Unix-only facility (Windows has no termios/PTY here), so
+//! the whole module is `#[cfg(unix)]`.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -25,20 +25,19 @@ fn set_cc(settings: &mut libc::termios, index: usize, value: u8) {
     }
 }
 
-pub(crate) fn configure_child_pty_tty(tty_name: &OsStr) -> Result<(), String> {
-    let path = std::ffi::CString::new(tty_name.as_bytes())
-        .map_err(|_| "PTY tty name contains an interior NUL".to_string())?;
-    let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_NOCTTY) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error().to_string());
-    }
-
+/// Configure an already-open PTY slave descriptor with GNU's `child_setup_tty`
+/// settings (`src/sysdep.c`, called from `src/callproc.c:1649-1650`).
+///
+/// Uses only async-signal-safe syscalls (`tcgetattr`, `tcsetattr`) and performs
+/// no heap allocations, so it is safe inside a `CommandExt::pre_exec` closure.
+///
+/// # Safety
+/// `fd` must be an open PTY slave file descriptor in the current process.
+unsafe fn configure_child_pty_tty_fd(fd: RawFd) -> std::io::Result<()> {
     let mut settings = unsafe {
         let mut settings = std::mem::MaybeUninit::<libc::termios>::uninit();
         if libc::tcgetattr(fd, settings.as_mut_ptr()) != 0 {
-            let err = std::io::Error::last_os_error().to_string();
-            close_fd(fd);
-            return Err(err);
+            return Err(std::io::Error::last_os_error());
         }
         settings.assume_init()
     };
@@ -63,27 +62,26 @@ pub(crate) fn configure_child_pty_tty(tty_name: &OsStr) -> Result<(), String> {
     settings.c_lflag |= libc::ICANON;
     set_cc(&mut settings, libc::VEOF, 4);
 
-    let result = unsafe { libc::tcsetattr(fd, libc::TCSANOW, &settings) };
-    let err = if result != 0 {
-        Some(std::io::Error::last_os_error().to_string())
-    } else {
-        None
-    };
-    close_fd(fd);
-    err.map_or(Ok(()), Err)
+    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &settings) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
-/// Make the PTY slave at `tty` the child's controlling terminal, on fds 0/1
-/// (and fd 2 when `merge_stderr` is `true`).
+/// Make the PTY slave at `tty` the child's controlling terminal, configure its
+/// GNU `child_setup_tty` termios and initial window size (`rows` x `cols`), and
+/// attach it to fds 0/1 (and fd 2 when `merge_stderr` is `true`).
 ///
 /// Runs inside a `Command` `pre_exec` closure -- i.e. in the forked child
 /// between fork and exec -- so it uses only async-signal-safe syscalls and never
 /// allocates. `setsid` is assumed already done (the child is a session leader
-/// with no controlling tty), matching GNU's `child_setup`: open the slave, make
-/// it the controlling terminal (`TIOCSCTTY`), and `dup2` it onto stdin/stdout
-/// (plus stderr when `merge_stderr` is `true`; otherwise leaving fd 2 on the
-/// separate stderr pipe, GNU's `forkin`/`forkout` = pty, `forkerr` = stderr-pipe
-/// arrangement).
+/// with no controlling tty), matching GNU's `emacs_spawn` + `child_setup`
+/// (`src/callproc.c:1556-1659`): open the slave, make it the controlling
+/// terminal (`TIOCSCTTY`), configure termios and window size (needed on Darwin
+/// where closing the parent's slave before spawn resets both termios and
+/// winsize on next open), and `dup2` it onto stdin/stdout (plus stderr when
+/// `merge_stderr` is `true`; otherwise leaving fd 2 on the separate stderr
+/// pipe, GNU's `forkin`/`forkout` = pty, `forkerr` = stderr-pipe arrangement).
 ///
 /// # Safety
 /// Must only be called from a `pre_exec` context (post-fork, pre-exec), where
@@ -91,6 +89,8 @@ pub(crate) fn configure_child_pty_tty(tty_name: &OsStr) -> Result<(), String> {
 pub(crate) unsafe fn establish_pty_controlling_terminal(
     tty: &std::ffi::CStr,
     merge_stderr: bool,
+    rows: u16,
+    cols: u16,
 ) -> std::io::Result<()> {
     let slave = unsafe { libc::open(tty.as_ptr(), libc::O_RDWR | libc::O_NOCTTY) };
     if slave < 0 {
@@ -98,6 +98,22 @@ pub(crate) unsafe fn establish_pty_controlling_terminal(
     }
     #[allow(clippy::cast_lossless)]
     if unsafe { libc::ioctl(slave, libc::TIOCSCTTY as _, 0) } == -1 {
+        let err = std::io::Error::last_os_error();
+        unsafe { libc::close(slave) };
+        return Err(err);
+    }
+    if let Err(err) = unsafe { configure_child_pty_tty_fd(slave) } {
+        unsafe { libc::close(slave) };
+        return Err(err);
+    }
+    let winsize = libc::winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    #[allow(clippy::cast_lossless)]
+    if unsafe { libc::ioctl(slave, libc::TIOCSWINSZ as _, &winsize) } == -1 {
         let err = std::io::Error::last_os_error();
         unsafe { libc::close(slave) };
         return Err(err);
