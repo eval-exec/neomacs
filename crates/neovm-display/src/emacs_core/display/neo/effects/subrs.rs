@@ -1,7 +1,7 @@
 //! Native Lisp declarations for renderer effects.
 
 use super::*;
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin1, NativeFn, SubrArity, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
@@ -9,24 +9,24 @@ neovm_eval::emacs_core::subr::define_subrs! {
         NativeFn::ContextVec(set),
         SubrArity::new(1, None),
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-effect-get",
-        NativeFn::ContextVec(get),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| get(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs--effects-apply",
-        NativeFn::ContextVec(apply),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| apply(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-effect-schema",
-        NativeFn::ContextVec(schema),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| schema(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-effect-names",
-        NativeFn::ContextVec(names),
-        SubrArity::new(0, Some(1)),
+        |ctx, fixed_arg_0| names(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::Zero,
     )),
 }
