@@ -286,6 +286,27 @@ impl super::serial_turn::TurnHostOps<'_, Context> {
         ev: &mut Context,
         epoch: neovm_value::tagged::gc::FacadeEpochRetention,
     ) -> Result<DetachedSnapshot, HostRefusal> {
+        self.detach_owner_for_collect_inner(ev, epoch)
+    }
+
+    /// [`Self::detach_owner_for_collect`] for a parallel owner-local section:
+    /// its allocation book must be closed (ALLOCATION A1), so the detach takes
+    /// the proof. The architecture guard keeps `owner_local.rs` on this
+    /// variant.
+    pub(crate) fn detach_owner_for_collect_closed(
+        &mut self,
+        ev: &mut Context,
+        epoch: neovm_value::tagged::gc::FacadeEpochRetention,
+        _closed: &super::owner_book::RegionClosed,
+    ) -> Result<DetachedSnapshot, HostRefusal> {
+        self.detach_owner_for_collect_inner(ev, epoch)
+    }
+
+    fn detach_owner_for_collect_inner(
+        &mut self,
+        ev: &mut Context,
+        epoch: neovm_value::tagged::gc::FacadeEpochRetention,
+    ) -> Result<DetachedSnapshot, HostRefusal> {
         self.detach_with(|t| ev.detach_serial_owner_for_collect(epoch, t))?;
         Ok(self
             .detached()

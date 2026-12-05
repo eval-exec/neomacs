@@ -585,6 +585,14 @@ impl<'era> ChannelPort<'era> {
         (!self.native).then_some(&mut self.mutator)
     }
 
+    /// A read-only view of this owner's Mutator, valid in any mode,
+    /// including native-stopped under a ticket. The closed-book verify
+    /// (ALLOCATION A1) reads only the Mutator's key and its atomically
+    /// published active book id.
+    pub(crate) fn mutator_view(&self) -> &Mutator<'era> {
+        &self.mutator
+    }
+
     /// [`KeeperPort::request_turn`] publishing `roots` (the owner's
     /// `FrameArena` scan) as the native-stopped root set for the stop that
     /// lends the ticket.

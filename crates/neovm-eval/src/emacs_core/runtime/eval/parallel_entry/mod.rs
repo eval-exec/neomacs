@@ -6,6 +6,7 @@ pub(crate) mod keeper_custody;
 pub(crate) mod keeper_driver;
 pub(crate) mod live_admission;
 pub(crate) mod owned_source;
+pub(crate) mod owner_book;
 pub(crate) mod owner_local;
 mod quit_requester;
 pub(crate) mod serial_detach;

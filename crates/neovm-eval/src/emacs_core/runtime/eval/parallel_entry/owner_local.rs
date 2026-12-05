@@ -36,6 +36,7 @@ use super::super::parallel_exec::vm::{CallEnv, CallEscape, VmEntry, VmExec, VmOu
 use super::driver_core::{EscapePhase, TurnStats};
 use super::keeper_custody::CarriedRoots;
 use super::keeper_driver::{ChannelLend, ChannelPort};
+use super::owner_book::{BookCloseError, OwnerAlloc, OwnerRoots, RegionClosed};
 use super::serial_detach::DetachedSnapshot;
 use super::serial_park::{
     KeeperPort, LendGuard, PortRefusal, SerialRebindFrame, SerialRebindState, TurnStartRefusal,
@@ -105,6 +106,18 @@ pub(super) struct OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     detached: DetachedSnapshot,
     /// The era's counters, for the per-phase ticket timings (slice 2 item 1a).
     stats: Option<Arc<TurnStats>>,
+    /// The owner's allocation book (ALLOCATION A1). Closed, and the close
+    /// verified, before every publication of the owner's roots.
+    book: OwnerAlloc,
+}
+
+/// A publication whose book would not close: the owner is detached and
+/// cannot signal, so this fails closed like the other post-detach refusals.
+fn fail_closed_book(error: BookCloseError, at: &str) -> ! {
+    panic!(
+        "neovm internal error: parallel owner's allocation book refused to close \
+         before a publication ({at}): {error:?}"
+    )
 }
 
 fn fail_closed(error: PostDetachParkError) -> ! {
@@ -128,6 +141,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         let obarray: *const Obarray = &*ev.obarray;
         let state = frame.take_state().ok_or(PreDetachParkError::RebindBusy)?;
         let heap = state.home.heap;
+        let owner_key = state.port.mutator_view().key();
         let mut section = Self {
             frame,
             phase: Phase::Serial,
@@ -139,6 +153,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             polls_since_lifecycle_check: 0,
             detached: DetachedSnapshot::default(),
             stats,
+            book: OwnerAlloc::for_owner(owner_key),
         };
         // The owner's first detach: no ticketed work has run, nothing is
         // held outside the Context.
@@ -167,14 +182,21 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         // published root set before it retires the grant, so a collection in
         // the give-back..leave-native window covers them.
         let heap = self.heap;
-        let mut roots = context_roots(ev, heap);
-        extend_with_carried(&mut roots, heap, carried);
+        // ALLOCATION A1: the book closes before the give-back publishes.
+        let closed = match self.book.close(state.port.mutator_view()) {
+            Ok(closed) => closed,
+            Err(error) => return Err((state, PreDetachParkError::OwnerBook(error))),
+        };
+        let roots = OwnerRoots::new(ev, heap, carried, &closed).into_vec();
         let Some(epoch) = state.port.collect_root_epoch() else {
             return Err((state, PreDetachParkError::MissingEpoch));
         };
         // The detach mints what the owner may read of the World until its
         // next ticket.
-        match state.ops.detach_owner_for_collect(ev, epoch) {
+        match state
+            .ops
+            .detach_owner_for_collect_closed(ev, epoch, &closed)
+        {
             Ok(snapshot) => self.detached = snapshot,
             Err(refusal) => return Err((state, PreDetachParkError::Detach(refusal))),
         }
@@ -307,6 +329,30 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
 
     pub(super) fn is_local(&self) -> bool {
         matches!(self.phase, Phase::Local(_))
+    }
+
+    /// Close and verify the owner's book while it is between tickets: the
+    /// proof every publication of its roots takes (ALLOCATION A1).
+    fn close_book(&mut self) -> Result<RegionClosed, BookCloseError> {
+        let Self { phase, book, .. } = self;
+        let Phase::Local(state) = phase else {
+            return Err(BookCloseError::NotLocal);
+        };
+        book.close(state.port.mutator_view())
+    }
+
+    /// The serial owner's final transition: [`Self::leave`] with the
+    /// Context's roots, published only after the book closes. A no-op when a
+    /// signal already left the owner attached.
+    pub(super) fn leave_owner<R: EscapeRoots>(&mut self, ev: &mut Context, outcome: &R) {
+        if !self.is_local() {
+            return;
+        }
+        let closed = self
+            .close_book()
+            .unwrap_or_else(|error| fail_closed_book(error, "leave"));
+        let roots = OwnerRoots::new(ev, self.heap, &[], &closed);
+        self.leave(ev, roots.as_slice(), outcome);
     }
 
     /// GNU `post_acquire_global_lock` (thread.c:146-154) for an owner whose
@@ -622,12 +668,20 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         SERIAL_OWNER_SLOW_POLLS_FOR_TEST.fetch_add(1, Ordering::Relaxed);
         let heap = self.heap();
         let mut section = self.section.borrow_mut();
+        // ALLOCATION A1: the slow path may publish (a stop, or an interrupt's
+        // ticket request), so the book closes first. Closing is idempotent;
+        // the next cons carves a fresh run.
+        let closed = section
+            .close_book()
+            .unwrap_or_else(|error| fail_closed_book(error, "poll"));
         // The stop, if one is requested: `Mutator::poll` re-reads the phase
         // word under the gate and publishes the Context's roots only when an
         // epoch targets this owner (the same wrapper VmExec's back edge
         // took; the poll-seam guard lists this site).
         let polled = section.with_running_mutator(|mutator| {
-            poll_vm_back_edge(mutator, || Ok(context_roots(ctx, heap)))
+            poll_vm_back_edge(mutator, || {
+                Ok(OwnerRoots::new(ctx, heap, &[], &closed).into_vec())
+            })
         });
         match polled {
             Ok(Ok(_outcome)) => {}
@@ -647,8 +701,10 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         // no hint, and the section's own 1-in-1024 lifecycle counter
         // (VmExec's sampler) would swallow it again.
         if cause == OwnerPollCause::Closing || section.interrupt_pending(ctx) {
-            let roots = context_roots(ctx, heap);
-            let delivered = section.deliver_interrupt(ctx, &roots).map(|_env| ());
+            let roots = OwnerRoots::new(ctx, heap, &[], &closed);
+            let delivered = section
+                .deliver_interrupt(ctx, roots.as_slice())
+                .map(|_env| ());
             self.detached = section.detached;
             delivered
         } else {
@@ -658,9 +714,12 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
 
     fn ticket_begin(&mut self, ctx: &mut Context, carried: &[Value]) {
         let heap = self.heap();
-        let mut roots = context_roots(ctx, heap);
-        extend_with_carried(&mut roots, heap, carried);
-        self.section.borrow_mut().request_and_reattach(ctx, &roots);
+        let mut section = self.section.borrow_mut();
+        let closed = section
+            .close_book()
+            .unwrap_or_else(|error| fail_closed_book(error, "ticket begin"));
+        let roots = OwnerRoots::new(ctx, heap, carried, &closed);
+        section.request_and_reattach(ctx, roots.as_slice());
     }
 
     fn ticket_end(&mut self, ctx: &mut Context, carried: &[Value]) -> Result<(), Flow> {
@@ -734,7 +793,18 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         // prefix.
         #[cfg(debug_assertions)]
         crate::emacs_core::bytecode::vm::debug_assert_no_live_stack_cursor();
-        let roots = ContextNmjitRoots { ctx };
+        // ALLOCATION A1: the compile extent and every native safepoint
+        // publish the Context's roots, so the book closes first. Native code
+        // never allocates on it; the next cons carves a fresh run.
+        let closed = self
+            .section
+            .borrow_mut()
+            .close_book()
+            .unwrap_or_else(|error| fail_closed_book(error, "nmjit entry"));
+        let roots = ContextNmjitRoots {
+            ctx,
+            closed: &closed,
+        };
         let depth_room = u32::try_from(ctx.max_depth.saturating_sub(ctx.depth)).unwrap_or(u32::MAX);
         let outcome = runner.try_run_loop(callee, args, depth_room, &roots, &mut self.nmjit_poll);
         if matches!(outcome, Some(Ok(_))) {
@@ -754,6 +824,8 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
 #[cfg(feature = "jit")]
 struct ContextNmjitRoots<'c> {
     ctx: &'c Context,
+    /// The owner's book was closed before the native call (ALLOCATION A1).
+    closed: &'c RegionClosed,
 }
 
 #[cfg(feature = "jit")]
@@ -761,7 +833,7 @@ impl super::super::parallel_exec::frames::NmjitRootSource for ContextNmjitRoots<
     fn engine_roots(&self, heap: HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError> {
         #[cfg(debug_assertions)]
         crate::emacs_core::bytecode::vm::debug_assert_no_live_stack_cursor();
-        Ok(context_roots(self.ctx, heap))
+        Ok(OwnerRoots::new(self.ctx, heap, &[], self.closed).into_vec())
     }
 
     unsafe fn publish_with_native(
@@ -773,8 +845,8 @@ impl super::super::parallel_exec::frames::NmjitRootSource for ContextNmjitRoots<
     ) -> Result<(), RendezvousError> {
         #[cfg(debug_assertions)]
         crate::emacs_core::bytecode::vm::debug_assert_no_live_stack_cursor();
+        let context = OwnerRoots::new(self.ctx, heap, &[], self.closed);
         let mut values = Vec::new();
-        self.ctx.trace_private_roots(&mut values);
         let mut live_code_ids = Vec::new();
         // SAFETY: forwarded from this method's contract (the anchor chain
         // and its stack-map slots are live on this owner's stack).
@@ -786,17 +858,17 @@ impl super::super::parallel_exec::frames::NmjitRootSource for ContextNmjitRoots<
                 &mut |_group, value| values.push(value),
             )?;
         }
-        out.try_reserve(values.len())
+        out.try_reserve(context.as_slice().len() + values.len())
             .map_err(|_| RendezvousError::Capacity)?;
+        out.extend(context.into_vec());
         // gcfix #19520 G1: record the code these frames run in for the stop's
         // `live_on_stopped_stacks`, as the arena publication does. What keeps
         // that code mapped across every reclaim pass of the stop is the
         // runner's anchor pin around `poll.safepoint` (#19575).
         registry.record_live_code_ids(&live_code_ids)?;
         out.extend(values.into_iter().map(|value| {
-            // SAFETY: as in `context_roots`: this owner is the mutator of
-            // `heap`, and every value is held by its Context or by a native
-            // frame pinned for the publication.
+            // SAFETY: this owner is the mutator of `heap`, and every value
+            // is held by a native frame pinned for the publication.
             unsafe { SharedRoot::in_heap_identity(heap, value) }
         }));
         Ok(())
@@ -1337,22 +1409,6 @@ fn extend_with_carried(roots: &mut Vec<SharedRoot>, heap: HeapIdentity, carried:
     }));
 }
 
-/// The owner Context's private roots as shared roots of HEAP: every word of
-/// `trace_private_roots` (a bare symbol is not `is_heap_object`, an uninterned
-/// one is a heap root; the collector ignores immediates).
-fn context_roots(ctx: &Context, heap: HeapIdentity) -> Vec<SharedRoot> {
-    let mut values = Vec::new();
-    ctx.trace_private_roots(&mut values);
-    values
-        .into_iter()
-        // SAFETY: `SharedRoot::in_heap_identity` requires a mutator of `heap`
-        // and a live value whose traced objects belong to that heap. The owner
-        // is that mutator and its Context holds every value until the
-        // publication completes.
-        .map(|value| unsafe { SharedRoot::in_heap_identity(heap, value) })
-        .collect()
-}
-
 /// Test-only stimulus for the give-back window: hold the owner between the
 /// give-back and leaving native for this long, so Main's next collection runs
 /// while the owner is `NativeStopped` and covered by the roots its ticket
@@ -1457,8 +1513,7 @@ pub(super) fn run_owner_thread_function<A>(
         // Back under a ticket (a no-op when a signal already left the owner
         // attached). The function's value or its signal's payload is carried
         // in the request's roots (`EscapeRoots`), not left in a Rust local.
-        let roots = context_roots(ev, port.heap());
-        section.borrow_mut().leave(ev, &roots, &result);
+        section.borrow_mut().leave_owner(ev, &result);
         return result;
     }
     let mut vm = VmExec::new(

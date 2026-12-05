@@ -7,7 +7,15 @@
 //! It calls `Context::detach_serial_owner_for_collect`, which mints the
 //! snapshot, and returns that snapshot to the caller. A second production
 //! caller of `detach_serial_owner_for_collect` would be a detach path that
-//! drops the snapshot, so this guard admits exactly the one site.
+//! drops the snapshot, so this guard admits exactly the one site (the shared
+//! body `detach_owner_for_collect_inner`).
+//!
+//! ALLOCATION A1: a parallel owner-local section must also close its
+//! allocation book before it publishes, so `owner_local.rs` may detach only
+//! through `detach_owner_for_collect_closed` (which takes the closed-book
+//! proof) and may not walk the Context's roots itself
+//! (`trace_private_roots`): its only root walk is `OwnerRoots::new`, which
+//! takes the proof.
 
 use syn::visit::{self, Visit};
 
@@ -16,8 +24,11 @@ use super::architecture_production_source_roots::production_source_files;
 const FUNNELED: &str = "detach_serial_owner_for_collect";
 const FUNNEL_SITE: (&str, &str) = (
     "emacs_core/runtime/eval/parallel_entry/serial_detach.rs",
-    "detach_owner_for_collect",
+    "detach_owner_for_collect_inner",
 );
+const OWNER_LOCAL: &str = "emacs_core/runtime/eval/parallel_entry/owner_local.rs";
+/// Calls `owner_local.rs` may not make (ALLOCATION A1).
+const OWNER_LOCAL_FORBIDDEN: [&str; 2] = ["detach_owner_for_collect", "trace_private_roots"];
 
 fn cfg_is_test(meta: &syn::Meta) -> bool {
     match meta {
@@ -46,8 +57,10 @@ fn test_only(attrs: &[syn::Attribute]) -> bool {
 
 #[derive(Default)]
 struct FunnelScan {
+    /// The function or method name whose calls are collected.
+    target: &'static str,
     functions: Vec<String>,
-    /// `(line, enclosing fn)` of every call of [`FUNNELED`].
+    /// `(line, enclosing fn)` of every call of `target`.
     calls: Vec<(usize, String)>,
 }
 
@@ -83,7 +96,7 @@ impl<'ast> Visit<'ast> for FunnelScan {
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        if call.method == FUNNELED {
+        if call.method == self.target {
             use syn::spanned::Spanned;
             self.calls.push((
                 call.span().start().line,
@@ -102,7 +115,7 @@ impl<'ast> Visit<'ast> for FunnelScan {
                 .path
                 .segments
                 .last()
-                .is_some_and(|segment| segment.ident == FUNNELED)
+                .is_some_and(|segment| segment.ident == self.target)
         {
             use syn::spanned::Spanned;
             self.calls.push((
@@ -117,14 +130,21 @@ impl<'ast> Visit<'ast> for FunnelScan {
     }
 }
 
-fn scan_source(source: &str) -> FunnelScan {
+fn scan_source_for(source: &str, target: &'static str) -> FunnelScan {
     let syntax = syn::parse_file(source).expect("parse source file");
+    let mut scan = FunnelScan {
+        target,
+        ..FunnelScan::default()
+    };
     if test_only(&syntax.attrs) {
-        return FunnelScan::default();
+        return scan;
     }
-    let mut scan = FunnelScan::default();
     scan.visit_file(&syntax);
     scan
+}
+
+fn scan_source(source: &str) -> FunnelScan {
+    scan_source_for(source, FUNNELED)
 }
 
 #[test]
@@ -152,13 +172,33 @@ fn every_serial_owner_collect_detach_goes_through_the_snapshot_funnel() {
         .collect();
     assert!(
         others.is_empty(),
-        "a serial-owner collect detach bypasses `detach_owner_for_collect` and drops the \
-         owner's DetachedSnapshot: {others:?}"
+        "a serial-owner collect detach bypasses `detach_owner_for_collect_inner` and drops \
+         the owner's DetachedSnapshot: {others:?}"
     );
     assert_eq!(
         funnel.len(),
         1,
-        "`detach_owner_for_collect` must call `{FUNNELED}` exactly once: {funnel:?}"
+        "`detach_owner_for_collect_inner` must call `{FUNNELED}` exactly once: {funnel:?}"
+    );
+}
+
+#[test]
+fn an_owner_local_section_publishes_only_through_the_closed_book() {
+    let file = production_source_files()
+        .into_iter()
+        .find(|file| file.relative == OWNER_LOCAL)
+        .expect("owner_local.rs is a production source file");
+    let source = std::fs::read_to_string(&file.path).expect("read owner_local.rs");
+    let mut found = Vec::new();
+    for target in OWNER_LOCAL_FORBIDDEN {
+        for (line, enclosing) in scan_source_for(&source, target).calls {
+            found.push((target, line, enclosing));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "owner_local.rs publishes without closing its allocation book: use \
+         `detach_owner_for_collect_closed` and `OwnerRoots::new`: {found:?}"
     );
 }
 
@@ -181,4 +221,31 @@ fn the_funnel_scan_sees_planted_calls_and_skips_test_code() {
     let calls = scan_source(planted).calls;
     let enclosing: Vec<_> = calls.iter().map(|(_, f)| f.as_str()).collect();
     assert_eq!(enclosing, ["detach_owner_for_collect", "rogue_park"]);
+}
+
+#[test]
+fn the_owner_local_scan_sees_an_unclosed_publication() {
+    let planted = r#"
+        impl Section {
+            fn give_back(&mut self, ev: &mut Context) {
+                let _ = state.ops.detach_owner_for_collect(ev, epoch);
+                let _ = state.ops.detach_owner_for_collect_closed(ev, epoch, &closed);
+            }
+            fn roots(ctx: &Context) {
+                ctx.trace_private_roots(&mut values);
+            }
+        }
+    "#;
+    let detach: Vec<_> = scan_source_for(planted, "detach_owner_for_collect")
+        .calls
+        .into_iter()
+        .map(|(_, f)| f)
+        .collect();
+    assert_eq!(detach, ["give_back"], "the closed variant is not a match");
+    let walk: Vec<_> = scan_source_for(planted, "trace_private_roots")
+        .calls
+        .into_iter()
+        .map(|(_, f)| f)
+        .collect();
+    assert_eq!(walk, ["roots"]);
 }

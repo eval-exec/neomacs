@@ -90,6 +90,9 @@ pub(crate) enum PreDetachParkError {
     RebindBusy,
     MissingEpoch,
     Detach(HostRefusal),
+    /// The owner's allocation book could not be closed and verified before
+    /// the give-back published its roots (ALLOCATION A1).
+    OwnerBook(super::owner_book::BookCloseError),
 }
 
 /// Post-detach failures inside [`with_world_parkable`]: carrier TLS is already
