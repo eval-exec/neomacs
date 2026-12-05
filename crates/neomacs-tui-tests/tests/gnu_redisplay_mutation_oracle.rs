@@ -188,9 +188,8 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
                    (height-p (equal scenario "tty-height"))
                    (setter (if height-p #'set-frame-height #'set-frame-width))
                    (original (if height-p (frame-height frame) (frame-width frame)))
-                   ;; Even root heights avoid the existing odd-remainder
-                   ;; redistribution difference. Width grows beyond native
-                   ;; terminal width to keep minibuffer separator geometry stable.
+                   ;; Width grows beyond native terminal width to keep
+                   ;; minibuffer separator geometry stable.
                    (changed (if height-p (- original 4) (+ original 7))))
               (push (d5-mutation-stage 'changed
                        (lambda () (funcall setter frame changed t))) result)

@@ -36,6 +36,7 @@ mod process_send_encoding;
 mod stalled_tls;
 mod tty_deferred_bar_resize_oracle;
 mod tty_emergency_escape;
+mod tty_window_resize_remainder_oracle;
 
 #[cfg(test)]
 #[path = "mode_line_min_width_boundary_oracle.rs"]

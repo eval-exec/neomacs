@@ -38,14 +38,12 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
           :m-edges (window-edges m)
           :sc dbr-size-changes)))
 
-(defun dbr-split-snap (label w0 w1 include-children)
+(defun dbr-split-snap (label w0 w1)
   (let ((root (frame-root-window)))
     (list label
           :root (list (window-total-height root) (window-edges root))
-          :sum (+ (window-total-height w0) (window-total-height w1))
-          :children (when include-children
-                      (list (list (window-total-height w0) (window-edges w0))
-                            (list (window-total-height w1) (window-edges w1))))
+          :children (list (list (window-total-height w0) (window-edges w0))
+                          (list (window-total-height w1) (window-edges w1)))
           :sc dbr-size-changes)))
 
 (defun dbr-main ()
@@ -125,16 +123,14 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
         (push (dbr-snap 'cancel-post) dbr-log)
 
         ;; 8. Split before redisplay splits the pre-resize 38-line root 19/19;
-        ;;    redisplay then expands the combined root to 39 lines (exact child
-        ;;    odd-remainder assignment is a separate known difference noted in
-        ;;    `gnu_redisplay_mutation_oracle.rs`).
+        ;;    redisplay then expands the bottom child to 20 (19/20) like GNU.
         (setq dbr-size-changes 0)
         (menu-bar-mode -1)
         (let* ((w0 (selected-window))
                (w1 (split-window-below)))
-          (push (dbr-split-snap 'split-pre w0 w1 t) dbr-log)
+          (push (dbr-split-snap 'split-pre w0 w1) dbr-log)
           (redisplay t)
-          (push (dbr-split-snap 'split-post w0 w1 nil) dbr-log))
+          (push (dbr-split-snap 'split-post w0 w1) dbr-log))
 
         (with-temp-file (getenv "DBR_OUT")
           (dolist (row (nreverse dbr-log))

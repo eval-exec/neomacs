@@ -28,7 +28,10 @@ use neovm_value::value::Value;
 use neovm_value::value::eq_value;
 use std::sync::Arc;
 
-use super::{ChildExtent, Rect, Window, WindowId, WindowParameters, WindowTree, sibling_bounds};
+use super::{
+    AxisStepPx, ChildExtent, Rect, Window, WindowId, WindowParameters, WindowTree,
+    sibling_bounds_with_step,
+};
 
 /// Window behaviour that mints display state rather than reading data.
 pub trait DisplayWindowExt {
@@ -62,6 +65,12 @@ impl DisplayWindowExt for Window {
 /// Window-tree behaviour that binds the sibling layout algorithm.
 pub(crate) trait DisplayWindowTreeExt {
     fn sibling_bounds_of(&self, parent: WindowId, bounds: Rect) -> Vec<Rect>;
+    fn sibling_bounds_of_with_step(
+        &self,
+        parent: WindowId,
+        bounds: Rect,
+        step: AxisStepPx,
+    ) -> Vec<Rect>;
     fn redistribute_bounds(&mut self, parent: WindowId, bounds: Rect);
 }
 
@@ -73,6 +82,15 @@ impl DisplayWindowTreeExt for WindowTree {
     /// no two nodes are borrowed at once.  The arithmetic itself lives in
     /// [`sibling_layout`], where it is testable without a window tree.
     fn sibling_bounds_of(&self, parent: WindowId, bounds: Rect) -> Vec<Rect> {
+        self.sibling_bounds_of_with_step(parent, bounds, AxisStepPx::PIXELWISE)
+    }
+
+    fn sibling_bounds_of_with_step(
+        &self,
+        parent: WindowId,
+        bounds: Rect,
+        step: AxisStepPx,
+    ) -> Vec<Rect> {
         let extents: Vec<ChildExtent> = self
             .child_ids(parent)
             .iter()
@@ -81,9 +99,11 @@ impl DisplayWindowTreeExt for WindowTree {
                 bounds: *child.bounds(),
                 fixed_width_cols: child.fixed_width_cols(),
                 fixed_height_lines: child.fixed_height_lines(),
+                normal_cols: child.normal_cols().as_float(),
+                normal_lines: child.normal_lines().as_float(),
             })
             .collect();
-        sibling_bounds(bounds, &extents)
+        sibling_bounds_with_step(bounds, &extents, step)
     }
 
     /// Give `parent`'s children their share of `bounds`, without descending.
@@ -706,7 +726,8 @@ impl DisplayFrameExt for Frame {
             root_lines as f32 * char_height,
         );
         let root = self.tree.root_id();
-        resize_window_subtree(&mut self.tree, root, root_bounds);
+        let step = AxisStepPx::from_cell_size(char_width, char_height);
+        resize_window_subtree_with_step(&mut self.tree, root, root_bounds, step);
         self.root_window_mut().set_left_col(0);
         self.root_window_mut().set_top_line(top_margin);
         sync_window_character_edges_from_bounds(&mut self.tree, root, char_width, char_height);
@@ -732,7 +753,8 @@ impl DisplayFrameExt for Frame {
         let top_margin = self.frame_top_margin();
         let (char_width, char_height) = (self.char_width, self.char_height);
         let root = self.tree.root_id();
-        resize_window_subtree(&mut self.tree, root, root_bounds);
+        let step = AxisStepPx::from_cell_size(char_width, char_height);
+        resize_window_subtree_with_step(&mut self.tree, root, root_bounds, step);
         self.root_window_mut().set_left_col(0);
         self.root_window_mut().set_top_line(top_margin);
         sync_window_character_edges_from_bounds(&mut self.tree, root, char_width, char_height);
@@ -2819,8 +2841,9 @@ impl DisplayFrameManagerExt for FrameManager {
             None => frame.tree_mut().set_root(window_id),
         }
 
-        resize_window_subtree(frame.tree_mut(), window_id, root_bounds);
         let (char_width, char_height) = (frame.char_width, frame.char_height);
+        let step = AxisStepPx::from_cell_size(char_width, char_height);
+        resize_window_subtree_with_step(frame.tree_mut(), window_id, root_bounds, step);
         sync_window_character_edges_from_bounds_at(
             frame.tree_mut(),
             window_id,
@@ -3918,7 +3941,9 @@ fn expected_tty_root_top_line(frame: &Frame, root_bounds: Rect) -> Option<i64> {
 }
 
 fn window_area_geometry_matches(frame: &Frame, root_bounds: Rect) -> bool {
-    if !window_subtree_bounds_match(&frame.tree, frame.tree.root_id(), root_bounds) {
+    let step = AxisStepPx::from_cell_size(frame.char_width, frame.char_height);
+    if !window_subtree_bounds_match_with_step(&frame.tree, frame.tree.root_id(), root_bounds, step)
+    {
         return false;
     }
     if let Some(expected_top) = expected_tty_root_top_line(frame, root_bounds)
@@ -3946,9 +3971,10 @@ fn apply_window_area_bounds(frame: &mut Frame, root_bounds: Rect) {
     // mutably, and reading `frame.char_*` through that borrow is what the
     // old direct field access did not have to worry about.
     let (char_width, char_height) = (frame.char_width, frame.char_height);
+    let step = AxisStepPx::from_cell_size(char_width, char_height);
     let expected_top = expected_tty_root_top_line(frame, root_bounds);
     let root = frame.tree.root_id();
-    resize_window_subtree(&mut frame.tree, root, root_bounds);
+    resize_window_subtree_with_step(&mut frame.tree, root, root_bounds, step);
     if let Some(top_line) = expected_top {
         frame.root_window_mut().set_top_line(top_line);
     }
@@ -4149,8 +4175,14 @@ impl FramePixelwiseResizePlan {
     }
 
     fn is_noop(&self, frame: &Frame) -> bool {
+        let step = AxisStepPx::from_cell_size(frame.char_width, frame.char_height);
         !self.native_size_changed
-            && window_subtree_bounds_match(&frame.tree, frame.tree.root_id(), self.root_bounds)
+            && window_subtree_bounds_match_with_step(
+                &frame.tree,
+                frame.tree.root_id(),
+                self.root_bounds,
+                step,
+            )
             && expected_tty_root_top_line(frame, self.root_bounds)
                 .is_none_or(|top_line| frame.root_window().top_line() == top_line)
             && minibuffer_matches_placement(frame, self.minibuffer_target)

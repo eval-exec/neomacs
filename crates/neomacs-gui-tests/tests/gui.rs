@@ -108,6 +108,8 @@ mod tall_point_row_scroll_gui_oracle;
 mod dead_frame_primitives_gui_oracle;
 #[path = "gui_synchronous_bar_resize_oracle.rs"]
 mod gui_synchronous_bar_resize_oracle;
+#[path = "gui_window_resize_remainder_oracle.rs"]
+mod gui_window_resize_remainder_oracle;
 #[path = "monitor_workarea_x11_gui_oracle.rs"]
 mod monitor_workarea_x11_gui_oracle;
 #[path = "scroll_paging_914_gui_oracle.rs"]

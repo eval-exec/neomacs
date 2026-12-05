@@ -82,7 +82,7 @@ pub use part::{
     PosnArea, TextAreaCoordinate, WindowChromeLine, WindowCoordinate, WindowPart,
     WindowPartGeometry,
 };
-use sibling_layout::{ChildExtent, sibling_bounds};
+use sibling_layout::{AxisStepPx, ChildExtent, sibling_bounds, sibling_bounds_with_step};
 pub(crate) use split::{CombinationLimit, DeleteOutcome, DeleteResize, SplitAttachment};
 
 mod display_ext;
@@ -1654,6 +1654,15 @@ pub(crate) fn window_resize_apply_total(
 }
 
 fn window_subtree_bounds_match(tree: &WindowTree, window: WindowId, bounds: Rect) -> bool {
+    window_subtree_bounds_match_with_step(tree, window, bounds, AxisStepPx::PIXELWISE)
+}
+
+fn window_subtree_bounds_match_with_step(
+    tree: &WindowTree,
+    window: WindowId,
+    bounds: Rect,
+    step: AxisStepPx,
+) -> bool {
     let Some(node) = tree.find(window) else {
         return true;
     };
@@ -1667,11 +1676,22 @@ fn window_subtree_bounds_match(tree: &WindowTree, window: WindowId, bounds: Rect
     children
         .iter()
         .copied()
-        .zip(tree.sibling_bounds_of(window, bounds))
-        .all(|(child, child_bounds)| window_subtree_bounds_match(tree, child, child_bounds))
+        .zip(tree.sibling_bounds_of_with_step(window, bounds, step))
+        .all(|(child, child_bounds)| {
+            window_subtree_bounds_match_with_step(tree, child, child_bounds, step)
+        })
 }
 
 fn resize_window_subtree(tree: &mut WindowTree, window: WindowId, bounds: Rect) {
+    resize_window_subtree_with_step(tree, window, bounds, AxisStepPx::PIXELWISE);
+}
+
+fn resize_window_subtree_with_step(
+    tree: &mut WindowTree,
+    window: WindowId,
+    bounds: Rect,
+    step: AxisStepPx,
+) {
     let Some(node) = tree.find_mut(window) else {
         return;
     };
@@ -1682,9 +1702,9 @@ fn resize_window_subtree(tree: &mut WindowTree, window: WindowId, bounds: Rect) 
     }
     for (child, child_bounds) in children
         .into_iter()
-        .zip(tree.sibling_bounds_of(window, bounds))
+        .zip(tree.sibling_bounds_of_with_step(window, bounds, step))
     {
-        resize_window_subtree(tree, child, child_bounds);
+        resize_window_subtree_with_step(tree, child, child_bounds, step);
     }
 }
 
