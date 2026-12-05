@@ -11863,6 +11863,7 @@ fn test_display_space_window_params() -> WindowParams {
         cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind::FilledBox,
         cursor_bar_width: neomacs_display_protocol::frame_glyphs::CursorBarWidth::TWO,
         x_stretch_cursor: false,
+        cursor_follow_glyph: false,
         cursor_color: 0xFFFFFF,
         cursor_foreground: 0x000000,
         cursor_effects: None,

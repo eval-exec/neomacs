@@ -441,6 +441,8 @@ pub struct WindowParams {
     ///
     /// Mirrors GNU `x-stretch-cursor`.
     pub x_stretch_cursor: bool,
+    /// Use the point glyph's font box for the painted graphical cursor.
+    pub cursor_follow_glyph: bool,
     /// Cursor color in sRGB pixel format.
     pub cursor_color: u32,
     /// Foreground used to redraw a glyph inside a filled cursor when the

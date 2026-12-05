@@ -1152,6 +1152,7 @@ pub enum WindowLayoutVariable {
     MenuBarFinalItems,
     ModeLineFormat,
     NeomacsCursorEffect,
+    NeomacsCursorFollowGlyph,
     NeomacsToolbarIconDirectory,
     NeomacsToolbarIconTheme,
     NeomacsVisualCursors,
@@ -1287,6 +1288,7 @@ impl WindowLayoutVariable {
             | Self::MenuBarFinalItems
             | Self::ModeLineFormat
             | Self::NeomacsCursorEffect
+            | Self::NeomacsCursorFollowGlyph
             | Self::NeomacsToolbarIconDirectory
             | Self::NeomacsToolbarIconTheme
             | Self::NeomacsVisualCursors

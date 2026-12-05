@@ -296,6 +296,7 @@ fn capacity_key(window_start: i64, point: i64) -> RetainedWindowKey {
         scroll_margin: Default::default(),
         viewport_rows: 3,
         cursor_role: crate::types::WindowCursorRole::Active,
+        cursor_follow_glyph: false,
         show_trailing_whitespace: false,
         trailing_ws_bg: 0,
         nobreak_char_display: NobreakDisplayMode::Literal,

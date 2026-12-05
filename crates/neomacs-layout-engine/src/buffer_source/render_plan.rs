@@ -46,9 +46,9 @@ use crate::types::WindowParams;
 use crate::viewport_resolution::ForwardViewportMeasurement;
 use crate::window_layout::{WindowChromeMetrics, WindowLayoutBox};
 use crate::window_output::{
-    TextWindowCursor, TextWindowCursorRole, TextWindowCursorSlots, TextWindowOutputTarget,
-    TextWindowRedisplayPositions, WindowOutputEmitter, publish_text_window_cursor,
-    record_text_window_display_range, render_window_chrome_rows,
+    TextWindowCursor, TextWindowCursorGeometry, TextWindowCursorRole, TextWindowCursorSlots,
+    TextWindowOutputTarget, TextWindowRedisplayPositions, WindowOutputEmitter,
+    publish_text_window_cursor, record_text_window_display_range, render_window_chrome_rows,
 };
 use neomacs_display_protocol::frame_glyphs::{
     CursorStyle, DisplaySlotId, GlyphRowRole, PhysCursor,
@@ -57,7 +57,7 @@ use neomacs_display_protocol::glyph_matrix::{FaceFillItem, GlyphRow, GlyphType};
 use neomacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 use neovm_core::buffer::BufferId;
 use neovm_core::window::display::WindowDisplayContextExt;
-use neovm_core::window::{FrameId, WindowId};
+use neovm_core::window::{FrameId, WindowCursorSnapshot, WindowId};
 
 /// Selects the one authoritative source for a window's chrome rows.
 ///
@@ -346,13 +346,13 @@ impl FastPathCursorPlacement {
                 ResolvedFastPathCursorPlacement {
                     presented: output_cursor,
                     coordinates,
-                    output_grid_x: None,
+                    output_snapshot: None,
                 }
             }
             Self::Retained(retained) => ResolvedFastPathCursorPlacement {
                 presented: retained.presented().clone(),
                 coordinates: retained.coordinates(),
-                output_grid_x: Some(retained.output_grid_x()),
+                output_snapshot: Some(retained.output_snapshot().clone()),
             },
         }
     }
@@ -365,23 +365,28 @@ impl FastPathCursorPlacement {
 struct ResolvedFastPathCursorPlacement {
     presented: PhysCursor,
     coordinates: ResolvedCursorCoordinatePair,
-    output_grid_x: Option<i64>,
+    output_snapshot: Option<WindowCursorSnapshot>,
 }
 
 fn publish_fast_path_cursor(
     output: &mut TextWindowOutputTarget<'_>,
     output_emitter: &mut WindowOutputEmitter,
     cursor: FastPathCursorPlacement,
-    cursor_role: crate::types::WindowCursorRole,
+    params: &WindowParams,
     text_area_left: f32,
     window_top: f32,
 ) {
     let cursor = cursor.resolve(output, text_area_left);
+    let geometry = match cursor.output_snapshot {
+        Some(snapshot) => TextWindowCursorGeometry::Retained(snapshot),
+        None if params.cursor_follow_glyph => TextWindowCursorGeometry::Glyph,
+        None => TextWindowCursorGeometry::Row,
+    };
     publish_text_window_cursor(
         output.reborrow(),
         output_emitter,
         TextWindowCursor {
-            role: TextWindowCursorRole::from_window_role(cursor_role),
+            role: TextWindowCursorRole::from_window_role(params.cursor_role),
             window_id: cursor.presented.window_id.get(),
             charpos: cursor.presented.charpos,
             slots: TextWindowCursorSlots::resolved(cursor.coordinates),
@@ -395,8 +400,9 @@ fn publish_fast_path_cursor(
             cursor_fg: cursor.presented.cursor_fg,
             text_area_left,
             window_top,
-            grid_x_override: cursor.output_grid_x,
+            grid_x_override: None,
         },
+        geometry,
     );
 }
 
@@ -587,7 +593,7 @@ fn try_decorate_window_cursor(
             output_cursor: cursor,
             char_width: frame_char_width,
         },
-        params.cursor_role,
+        params,
         text_area_left,
         window_top,
     );
@@ -1281,7 +1287,7 @@ impl BufferSourceOutputSetup {
                     &mut output,
                     &mut output_emitter,
                     cursor,
-                    params.cursor_role,
+                    params,
                     walk_setup.text_area_left,
                     walk_setup.window_top,
                 );

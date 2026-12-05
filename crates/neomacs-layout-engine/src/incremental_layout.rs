@@ -31,7 +31,7 @@ use neomacs_display_protocol::types::FaceId;
 use neomacs_display_protocol::types::Rect;
 use neovm_core::buffer::{Buffer, position::LispCharPos1};
 use neovm_core::window::display::WindowDisplayContextExt;
-use neovm_core::window::{DisplayPointSnapshot, DisplayRowSnapshot};
+use neovm_core::window::{DisplayPointSnapshot, DisplayRowSnapshot, WindowCursorSnapshot};
 
 pub(crate) mod chrome_memo;
 pub(crate) mod edit_sync;
@@ -249,6 +249,7 @@ pub struct RetainedWindowKey {
     /// Physical cursor ownership and active-vs-inactive cursor presentation.
     /// This can differ from `selected` while the cursor is in the echo area.
     pub cursor_role: crate::types::WindowCursorRole,
+    pub cursor_follow_glyph: bool,
     /// `show-trailing-whitespace` + the resolved background color.
     pub show_trailing_whitespace: bool,
     pub trailing_ws_bg: u32,
@@ -404,6 +405,7 @@ impl RetainedWindowKey {
                     &layout_box,
                 ),
             cursor_role: p.cursor_role,
+            cursor_follow_glyph: p.cursor_follow_glyph,
             show_trailing_whitespace: p.show_trailing_whitespace,
             trailing_ws_bg: p.trailing_ws_bg,
             nobreak_char_display: p.nobreak_char_display,
@@ -562,6 +564,7 @@ impl RetainedWindowKey {
             extra_line_spacing,
             selective_display,
             selected,
+            cursor_follow_glyph,
             show_trailing_whitespace,
             trailing_ws_bg,
             nobreak_char_display,
@@ -738,21 +741,21 @@ pub(crate) struct RetainedLogicalCursor {
 pub(crate) struct RetainedTextWindowCursor {
     presented: PhysCursor,
     coordinates: ResolvedCursorCoordinatePair,
-    output_grid_x: i64,
+    output_snapshot: WindowCursorSnapshot,
 }
 
 impl RetainedTextWindowCursor {
     fn new(
         presented: PhysCursor,
         output_slot_id: DisplaySlotId,
-        output_grid_x: i64,
+        output_snapshot: WindowCursorSnapshot,
     ) -> Option<Self> {
         let coordinates =
             ResolvedCursorCoordinatePair::from_slots(output_slot_id, presented.slot_id)?;
         Some(Self {
             presented,
             coordinates,
-            output_grid_x,
+            output_snapshot,
         })
     }
 
@@ -764,8 +767,8 @@ impl RetainedTextWindowCursor {
         self.coordinates
     }
 
-    pub(crate) const fn output_grid_x(&self) -> i64 {
-        self.output_grid_x
+    pub(crate) fn output_snapshot(&self) -> &WindowCursorSnapshot {
+        &self.output_snapshot
     }
 }
 
@@ -1611,7 +1614,7 @@ impl RetainedWindowMatrix {
                             row: u32::try_from(output.row).ok()?,
                             col: u16::try_from(output.col).ok()?,
                         };
-                        RetainedTextWindowCursor::new(presented, output_slot_id, output.x)
+                        RetainedTextWindowCursor::new(presented, output_slot_id, output)
                     })
             })
             .flatten();
