@@ -225,3 +225,6 @@ mod oracle_buffer_fontification_snapshot;
 
 #[path = "oracle_nmjit_slice_3_1.rs"]
 mod oracle_nmjit_slice_3_1;
+
+#[path = "oracle_phase2_p1.rs"]
+mod oracle_phase2_p1;

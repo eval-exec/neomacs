@@ -530,7 +530,7 @@ impl Drop for SerialParkScopeGuard {
 /// `SERIAL_TURN_COLLECT_SCOPE`: callers needing both explicit `(garbage-collect)`
 /// and wait parking (`run_parallel_opt_in_owner`) compose
 #[cfg(test)]
-type BeforeParkRegrantHook = Box<dyn Fn() + Send + Sync>;
+type BeforeParkRegrantHook = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 #[cfg(test)]
 static BEFORE_PARK_REGRANT_HOOK: std::sync::Mutex<Option<BeforeParkRegrantHook>> =
@@ -553,17 +553,12 @@ pub(crate) fn set_before_park_regrant_hook_for_test(
 
 #[cfg(test)]
 fn invoke_before_park_regrant_hook_for_test() {
-    let hook_present = BEFORE_PARK_REGRANT_HOOK
+    let hook = BEFORE_PARK_REGRANT_HOOK
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .is_some();
-    if hook_present {
-        let guard = BEFORE_PARK_REGRANT_HOOK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(hook) = guard.as_ref() {
-            hook();
-        }
+        .clone();
+    if let Some(hook) = hook {
+        hook();
     }
 }
 

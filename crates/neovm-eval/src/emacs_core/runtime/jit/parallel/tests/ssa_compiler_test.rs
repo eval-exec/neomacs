@@ -7656,3 +7656,141 @@ fn nmjit_cold_maybe_quit_before_entry_roots_args_and_never_uses_stale_dispatch()
     assert_eq!(out, expected.to_string());
     ctx.green_teardown();
 }
+
+/// 37. `#20299` Item 1 IR & registry separation guard:
+///     - `ConsReadOrder::MainPlain` emits plain `load.i64` (ZERO `atomic_load`)
+///       for both SSA `car`/`cdr`/`car-safe`/`cdr-safe` AND uncounted cons
+///       `listlen` loops (protecting Main's arm64 `ldar` performance budget).
+///     - `ConsReadOrder::OwnerAtomic` emits `atomic_load.i64` for both.
+///     - `NmjitCodeRegistry` caches `MainPlain` and `OwnerAtomic` entries
+///       separately for the same `ByteCodeFunction` without cross-contamination.
+#[test]
+fn nmjit_cons_read_order_separates_main_plain_and_owner_atomic_ir_and_registry() {
+    use super::loop_compiler::{
+        CompiledLoopCode, ConsReadOrder, NmjitLoopClassification, classify_nmjit_loop,
+    };
+    use super::ssa_compiler::SsaBuildSnapshot;
+    use crate::emacs_core::jit::RuntimeStateTieringExt;
+
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+
+    // (a) SSA compiler (`car`, `cdr`, `car-safe`, `cdr-safe`):
+    //     (lambda (c) (list (car c) (cdr c) (car-safe c) (cdr-safe c)))
+    let (ssa_val, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::StackRef(0),
+            Op::Car,
+            Op::StackRef(1),
+            Op::Cdr,
+            Op::StackRef(2),
+            Op::CarSafe,
+            Op::StackRef(3),
+            Op::CdrSafe,
+            Op::Pop,
+            Op::Pop,
+            Op::Pop,
+            Op::Return,
+        ],
+        vec![],
+        6,
+    );
+    let ssa_bc = ssa_val.get_bytecode_data().unwrap();
+    let snap_main =
+        SsaBuildSnapshot::capture(ssa_bc, &[]).expect("build SSA snapshot for cons reads");
+    let main_ssa_code = snap_main
+        .compile_with_order(ConsReadOrder::MainPlain)
+        .expect("compile MainPlain SSA cons reads");
+    assert_eq!(
+        main_ssa_code.ir_text().matches("atomic_load").count(),
+        0,
+        "MainPlain SSA car/cdr/car-safe/cdr-safe must emit ZERO atomic_load:\n{}",
+        main_ssa_code.ir_text()
+    );
+    let snap_owner =
+        SsaBuildSnapshot::capture(ssa_bc, &[]).expect("build SSA snapshot for owner reads");
+    let owner_ssa_code = snap_owner
+        .compile_with_order(ConsReadOrder::OwnerAtomic)
+        .expect("compile OwnerAtomic SSA cons reads");
+    assert!(
+        owner_ssa_code.ir_text().matches("atomic_load").count() >= 4,
+        "OwnerAtomic SSA car/cdr/car-safe/cdr-safe must emit >=4 atomic_load instructions:\n{}",
+        owner_ssa_code.ir_text()
+    );
+
+    // (b) Loop compiler (`listlen` uncounted cons walk):
+    //     (lambda (xs) (let ((n 0)) (while (consp xs) (setq n (1+ n) xs (cdr xs))) n))
+    let (ll_val, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),  // 0: n = 0
+            Op::StackRef(1),  // 1: xs
+            Op::Consp,        // 2: (consp xs)
+            Op::GotoIfNil(9), // 3: while (consp xs)
+            Op::Add1,         // 4: n = 1+n
+            Op::StackRef(1),  // 5: xs
+            Op::Cdr,          // 6: (cdr xs)
+            Op::StackSet(2),  // 7: xs = (cdr xs)
+            Op::Goto(1),      // 8: loop
+            Op::Return,       // 9: return n
+        ],
+        vec![Value::fixnum(0)],
+        4,
+    );
+    let ll_bc = ll_val.get_bytecode_data().unwrap();
+    let plan = match classify_nmjit_loop(ll_bc) {
+        NmjitLoopClassification::Eligible(plan) => plan,
+        _ => panic!("expected listlen to be eligible for loop_compiler"),
+    };
+    let main_ll_code = CompiledLoopCode::compile_with_order(&plan, ConsReadOrder::MainPlain)
+        .expect("compile MainPlain listlen");
+    assert_eq!(
+        main_ll_code.ir_text().matches("atomic_load").count(),
+        0,
+        "MainPlain listlen must emit ZERO atomic_load:\n{}",
+        main_ll_code.ir_text()
+    );
+    let owner_ll_code = CompiledLoopCode::compile_with_order(&plan, ConsReadOrder::OwnerAtomic)
+        .expect("compile OwnerAtomic listlen");
+    assert!(
+        owner_ll_code.ir_text().matches("atomic_load").count() >= 1,
+        "OwnerAtomic listlen must emit atomic_load for cdr:\n{}",
+        owner_ll_code.ir_text()
+    );
+
+    // (c) Registry separation: lookup_or_compile_loop_fast_on_main produces a
+    //     MainPlain entry; lookup_or_compile_loop_fast produces a distinct
+    //     OwnerAtomic entry for the same ByteCodeFunction; lock-free Main probe
+    //     returns only MainPlain.
+    let registry = ctx
+        .live_era_nmjit_registry()
+        .expect("live era nmjit registry");
+    ll_bc.jit_runtime().set_hot_for_test();
+    let main_dispatch = registry
+        .lookup_or_compile_loop_fast_on_main(ll_bc, None)
+        .expect("main lookup")
+        .expect("main compiled dispatch");
+    assert_eq!(main_dispatch.cons_read_order(), ConsReadOrder::MainPlain);
+
+    let owner_dispatch = registry
+        .lookup_or_compile_loop_fast(ll_bc)
+        .expect("owner lookup")
+        .expect("owner compiled dispatch");
+    assert_eq!(owner_dispatch.cons_read_order(), ConsReadOrder::OwnerAtomic);
+    assert_ne!(
+        main_dispatch.id(),
+        owner_dispatch.id(),
+        "MainPlain and OwnerAtomic must occupy distinct compiled leaves"
+    );
+
+    let probed_main = registry
+        .probe_compiled_dispatch_lockfree(ll_bc)
+        .expect("lockfree Main probe must still hit MainPlain entry");
+    assert_eq!(probed_main.cons_read_order(), ConsReadOrder::MainPlain);
+    assert_eq!(probed_main.id(), main_dispatch.id());
+
+    ctx.green_teardown();
+}

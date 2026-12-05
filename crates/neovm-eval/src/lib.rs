@@ -109,6 +109,20 @@ pub mod pentry_e2_custody {
 #[doc(hidden)]
 pub mod owner_escape_contract {
     pub use crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots;
+
+    /// Contract-fixture witness proving `Context::parallel_park_in_turn` requires
+    /// `H: EscapeRoots + ?Sized` for any Rust-local values held across a park.
+    pub fn parallel_park_in_turn_contract<H: EscapeRoots + ?Sized>(
+        ctx: &mut crate::emacs_core::eval::Context,
+        held: &H,
+    ) {
+        let _ = ctx.parallel_park_in_turn(
+            "contract-fixture",
+            crate::emacs_core::eval::parallel_entry::thread_control::ParkWait::Native,
+            held,
+            None,
+        );
+    }
 }
 
 /// Contract-fixture names for the dormant E4-P2 C1 owner-slab lease.
