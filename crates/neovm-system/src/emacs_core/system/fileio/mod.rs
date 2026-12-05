@@ -5852,13 +5852,6 @@ fn decode_insert_file_contents(
     multibyte: bool,
     coding_system_for_read: Option<neovm_value::intern::SymId>,
 ) -> Result<DecodedFileContents, Flow> {
-    if !multibyte {
-        return Ok(DecodedFileContents::from_lisp_string(
-            LispString::from_unibyte(bytes.to_vec()),
-            intern("no-conversion"),
-        ));
-    }
-
     // No end-of-line detection here.  GNU does it once, in `decode_eol`
     // (src/coding.c:6783-6806), inside the decoder every consumer shares -- and
     // it does it on the DECODED text with a whole-text bitmask, not on a
@@ -5879,11 +5872,23 @@ fn decode_insert_file_contents(
         None => intern("undecided"),
     };
 
-    let decoded = neovm_text::encoding::decode_file_bytes_in_context(
-        eval,
-        bytes,
-        neovm_text::encoding::RuntimeCodingSystem::from_symbol(coding),
-    )?;
+    let coding = neovm_text::encoding::RuntimeCodingSystem::from_symbol(coding);
+    let coding = if multibyte {
+        coding
+    } else {
+        // GNU fileio.c:4431/5080 keeps ordinary coding selection, then
+        // suppresses character conversion while retaining EOL conversion.
+        // Validate before downgrading so an invalid explicit coding cannot
+        // silently become raw-text. Raw-text aliases remain themselves.
+        if !coding.is_registered(eval.coding_systems()) {
+            return Err(signal(
+                LispCondition::CodingSystemError,
+                vec![Value::from_sym_id(coding.symbol())],
+            ));
+        }
+        coding.raw_text_equivalent(eval.coding_systems())
+    };
+    let decoded = neovm_text::encoding::decode_file_bytes_in_context(eval, bytes, coding)?;
     let (text, coding_system) = decoded.into_parts();
     Ok(DecodedFileContents::from_lisp_string(text, coding_system))
 }
@@ -6475,7 +6480,6 @@ pub(crate) fn builtin_insert_file_contents(
     // non-empty buffer, :5023-5075 for the empty-buffer path).
     let decision = match coding_system_for_read.clone() {
         Some(name) => ReadCodingDecision::ForRead(name),
-        None if !multibyte => ReadCodingDecision::Undecided,
         None if current_buffer_was_empty => {
             let probe = decide_auto_coding_for_empty_insert_file_contents(
                 eval,

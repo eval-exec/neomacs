@@ -6571,7 +6571,9 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
             .get(buffer_id)
             .map(|buf| buf.get_multibyte())
             .unwrap_or(true),
-        None if entry == CodingEntry::CodeConvertRegion => run.dst_multibyte,
+        None if matches!(entry, CodingEntry::CodeConvertRegion | CodingEntry::FileGap) => {
+            run.dst_multibyte
+        }
         None => !codecs.for_unibyte,
     };
     // All codecs share the same hook orchestration. The selected attrs supply
@@ -6803,7 +6805,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
                         ctx.buffers().get(buffer_id).map(|buf| buf.get_multibyte())
                     })
                     .unwrap_or_else(|| {
-                        if entry == CodingEntry::CodeConvertRegion {
+                        if matches!(entry, CodingEntry::CodeConvertRegion | CodingEntry::FileGap) {
                             run.dst_multibyte
                         } else {
                             !codecs.for_unibyte
@@ -7338,6 +7340,13 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
     bytes: &[u8],
     coding: RuntimeCodingSystem,
 ) -> Result<DecodedFileBytes, neovm_value::error::Flow> {
+    // GNU decode_coding_gap uses the actual destination buffer's mode,
+    // including for retained raw-text :post-read-conversion hooks. A coding
+    // system's :for-unibyte flag governs string returns, not file insertion.
+    let dst_multibyte = ctx
+        .buffers()
+        .current_buffer()
+        .map_or(true, |buffer| buffer.get_multibyte());
     let (text, coding_system) = decode_raw_bytes_in_context(
         ctx,
         bytes,
@@ -7348,7 +7357,7 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
         // subsidiary `decode_eol` detected -- and detects with
         // `CODING_MODE_LAST_BLOCK` still CLEAR.
         CodingEntry::FileGap,
-        &mut CodingRun::complete_source(),
+        &mut CodingRun::complete_source().with_dst_multibyte(dst_multibyte),
     )?;
     Ok(DecodedFileBytes {
         text,
