@@ -1,0 +1,514 @@
+//! Unit tests for GNU `needs_no_redisplay(w)` verbatim window skipping (F4,
+//! `src/xdisp.c:14213-14231`, `:20479-20496`).
+
+use super::*;
+use crate::window_layout::WindowPartitionSignature;
+use neovm_core::emacs_core::eval::RedisplayHookPolicyGuard;
+use neovm_core::window::PresentedWindowRegions;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn split_two_window_eval() -> (
+    Context,
+    neovm_core::window::FrameId,
+    neovm_core::window::WindowId,
+    neovm_core::window::WindowId,
+    BufferId,
+    BufferId,
+) {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let b1 = eval.buffer_manager_mut().create_buffer("*f4-b1*");
+    let b2 = eval.buffer_manager_mut().create_buffer("*f4-b2*");
+    for (bid, text) in [(b1, "alpha one\nalpha two\n"), (b2, "beta one\nbeta two\n")] {
+        let buf = eval.buffer_manager_mut().get_mut(bid).expect("buffer");
+        buf.insert(text);
+        buf.goto_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(0));
+    }
+    eval.buffer_manager_mut().set_current(b1);
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("f4-unit", 800, 480, b1);
+    let w1 = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    let w2 = eval
+        .frame_manager_mut()
+        .split_window(
+            frame_id,
+            w1,
+            neovm_core::window::SplitDirection::Horizontal,
+            b2,
+            None,
+            neovm_core::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split window");
+    eval.eval_str(
+        r#"(progn
+             (add-variable-watcher 'header-line-format (symbol-function 'set-buffer-redisplay))
+             (defvar f4u-hl1 0)
+             (defvar f4u-hl2 0)
+             (defvar f4u-ml1 0)
+             (defvar f4u-ml2 0)
+             (defvar f4u-wake-once nil)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (kill-local-variable 'header-line-format)
+               (make-local-variable 'mode-line-format)
+               (setq mode-line-format
+                     '((:eval (progn (setq f4u-ml1 (1+ f4u-ml1)) " M1 ")))))
+             (save-current-buffer
+               (set-buffer "*f4-b2*")
+               (kill-local-variable 'header-line-format)
+               (make-local-variable 'mode-line-format)
+               (setq mode-line-format
+                     '((:eval (progn (setq f4u-ml2 (1+ f4u-ml2)) " M2 ")))))
+             (set-default 'header-line-format nil))"#,
+    )
+    .expect("setup buffers");
+    (eval, frame_id, w1, w2, b1, b2)
+}
+
+fn run_redisplay_pass(
+    eval: &mut Context,
+    engine: &Rc<RefCell<LayoutEngine>>,
+    frame_id: neovm_core::window::FrameId,
+    force: bool,
+) {
+    let eng = Rc::clone(engine);
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            let mut engine = eng.borrow_mut();
+            engine.layout_frame_rust(eval, frame_id);
+            activate_last_engine_presentation(eval, &engine, frame_id);
+        },
+    ));
+    eval.redisplay_with_force(force).expect("redisplay");
+    eval.redisplay_fn = None;
+}
+
+fn counter(eval: &mut Context, name: &str) -> i64 {
+    eval.eval_str(name)
+        .expect("read counter")
+        .as_fixnum()
+        .expect("fixnum")
+}
+
+#[test]
+fn partition_outer_and_non_chrome_match_ignores_chrome_height_only() {
+    let base = PresentedWindowRegions {
+        outer: Rect::new(0.0, 0.0, 400.0, 300.0),
+        text_body: Rect::new(8.0, 0.0, 384.0, 283.0),
+        tab_line: None,
+        header_line: None,
+        mode_line: Some(Rect::new(0.0, 283.0, 400.0, 17.0)),
+        left_margin: None,
+        right_margin: None,
+        left_margin_columns: 0,
+        right_margin_columns: 0,
+        left_fringe: Some(Rect::new(0.0, 0.0, 8.0, 283.0)),
+        right_fringe: Some(Rect::new(392.0, 0.0, 8.0, 283.0)),
+        left_scroll_bar: None,
+        right_scroll_bar: None,
+        horizontal_scroll_bar: None,
+        right_divider: None,
+        bottom_divider: None,
+    };
+    let with_header = PresentedWindowRegions {
+        text_body: Rect::new(8.0, 17.0, 384.0, 266.0),
+        header_line: Some(Rect::new(0.0, 0.0, 400.0, 17.0)),
+        left_fringe: Some(Rect::new(0.0, 17.0, 8.0, 266.0)),
+        right_fringe: Some(Rect::new(392.0, 17.0, 8.0, 266.0)),
+        ..base
+    };
+    let shifted_outer = PresentedWindowRegions {
+        outer: Rect::new(10.0, 0.0, 400.0, 300.0),
+        ..base
+    };
+    let wider_margin = PresentedWindowRegions {
+        left_margin_columns: 2,
+        ..base
+    };
+    let sig_base = WindowPartitionSignature::from_regions(base);
+    let sig_header = WindowPartitionSignature::from_regions(with_header);
+    let sig_outer = WindowPartitionSignature::from_regions(shifted_outer);
+    let sig_margin = WindowPartitionSignature::from_regions(wider_margin);
+
+    assert!(sig_base.outer_and_non_chrome_match(sig_header));
+    assert!(!sig_base.outer_and_non_chrome_match(sig_outer));
+    assert!(!sig_base.outer_and_non_chrome_match(sig_margin));
+}
+
+fn assert_f4_skip_and_wake_contract(gnu_hooks: bool) {
+    let _policy = if gnu_hooks {
+        RedisplayHookPolicyGuard::gnu()
+    } else {
+        RedisplayHookPolicyGuard::legacy()
+    };
+    let (mut eval, frame_id, _w1, w2, _b1, _b2) = split_two_window_eval();
+    let w2_disp = DisplayWindowId::new(w2.0 as i64);
+    let engine = Rc::new(RefCell::new(
+        crate::font::metrics::test_catalog::layout_engine(),
+    ));
+
+    // Initial full paint settles both windows.
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+    let initial_accuracy = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.find_window(w2))
+        .and_then(|w| w.display())
+        .and_then(|d| d.redisplay_output())
+        .and_then(|o| o.gnu_accuracy)
+        .expect("initial w2 accuracy");
+
+    // 1. set-default header-line-format nil -> (:eval ...) from b1 skips w2.
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-hl1 0 f4u-hl2 0 f4u-ml1 0 f4u-ml2 0)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (set-default 'header-line-format
+                            '((:eval (progn
+                                       (if (eq (current-buffer) (get-buffer "*f4-b1*"))
+                                           (setq f4u-hl1 (1+ f4u-hl1))
+                                         (setq f4u-hl2 (1+ f4u-hl2)))
+                                       " HL "))))))"#,
+    )
+    .expect("set-default header-line-format");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-hl1"), 1, "w1 header-line evaluated");
+    assert_eq!(counter(&mut eval, "f4u-hl2"), 0, "w2 header-line skipped");
+    assert_eq!(counter(&mut eval, "f4u-ml1"), 1, "w1 mode-line evaluated");
+    assert_eq!(counter(&mut eval, "f4u-ml2"), 0, "w2 mode-line skipped");
+    assert!(
+        engine.borrow().gnu_skipped_window_ids.contains(&w2_disp),
+        "w2 must take GnuNoRedisplaySkip (gnu_hooks={gnu_hooks})"
+    );
+    let carried_accuracy = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.find_window(w2))
+        .and_then(|w| w.display())
+        .and_then(|d| d.redisplay_output())
+        .and_then(|o| o.gnu_accuracy)
+        .expect("w2 accuracy carried forward across skip");
+    assert_eq!(carried_accuracy, initial_accuracy);
+
+    // 2. (force-mode-line-update t) wakes w2.
+    eval.eval_str(
+        "(progn (setq f4u-hl1 0 f4u-hl2 0 f4u-ml1 0 f4u-ml2 0) (force-mode-line-update t))",
+    )
+    .expect("force-mode-line-update t");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-hl1"), 1);
+    assert_eq!(counter(&mut eval, "f4u-hl2"), 1);
+    assert_eq!(counter(&mut eval, "f4u-ml1"), 1);
+    assert_eq!(counter(&mut eval, "f4u-ml2"), 1);
+    assert!(!engine.borrow().gnu_skipped_window_ids.contains(&w2_disp));
+
+    // 3. Buffer edit in b2 wakes w2 after a prior skip.
+    eval.eval_str(
+        r#"(progn
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (set-default 'header-line-format nil))
+             (force-mode-line-update t))"#,
+    )
+    .expect("reset");
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-hl1 0 f4u-hl2 0 f4u-ml1 0 f4u-ml2 0)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (set-default 'header-line-format
+                            '((:eval (progn
+                                       (if (eq (current-buffer) (get-buffer "*f4-b1*"))
+                                           (setq f4u-hl1 (1+ f4u-hl1))
+                                         (setq f4u-hl2 (1+ f4u-hl2)))
+                                       " HL2 "))))))"#,
+    )
+    .expect("set-default again");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-hl2"), 0);
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-hl1 0 f4u-hl2 0 f4u-ml1 0 f4u-ml2 0)
+             (save-current-buffer
+               (set-buffer "*f4-b2*")
+               (goto-char (point-min))
+               (insert "Z")))"#,
+    )
+    .expect("edit b2");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-hl2"), 1, "edit in b2 wakes w2");
+    assert_eq!(counter(&mut eval, "f4u-ml2"), 1, "edit in b2 wakes w2 ml");
+
+    // 4. Mid-pass sibling :eval calling (force-mode-line-update t) wakes w2 in
+    // the same pass via Phase B re-verification.
+    eval.eval_str(
+        r#"(progn
+             (set-default 'header-line-format nil)
+             (force-mode-line-update t))"#,
+    )
+    .expect("reset before sibling wake");
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-hl1 0 f4u-hl2 0 f4u-ml1 0 f4u-ml2 0 f4u-wake-once t)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (set-default 'header-line-format
+                            '((:eval (progn
+                                       (if (eq (current-buffer) (get-buffer "*f4-b1*"))
+                                           (progn
+                                             (setq f4u-hl1 (1+ f4u-hl1))
+                                             (if f4u-wake-once
+                                                 (progn
+                                                   (setq f4u-wake-once nil)
+                                                   (force-mode-line-update t))))
+                                         (setq f4u-hl2 (1+ f4u-hl2)))
+                                       " HLW "))))))"#,
+    )
+    .expect("setup sibling wake");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-hl1"), 1);
+    assert_eq!(counter(&mut eval, "f4u-hl2"), 1, "sibling wake reaches w2");
+    assert_eq!(counter(&mut eval, "f4u-ml1"), 1);
+    assert_eq!(
+        counter(&mut eval, "f4u-ml2"),
+        1,
+        "sibling wake reaches w2 ml"
+    );
+}
+
+#[test]
+fn gnu_no_redisplay_skip_and_wake_legacy_policy() {
+    assert_f4_skip_and_wake_contract(false);
+}
+
+#[test]
+fn gnu_no_redisplay_skip_and_wake_gnu_hooks_policy() {
+    assert_f4_skip_and_wake_contract(true);
+}
+
+fn assert_set_window_cursor_type_wakes_and_repaints(gnu_hooks: bool) {
+    let _policy = if gnu_hooks {
+        RedisplayHookPolicyGuard::gnu()
+    } else {
+        RedisplayHookPolicyGuard::legacy()
+    };
+    let (mut eval, frame_id, _w1, w2, _b1, _b2) = split_two_window_eval();
+    let w2_disp = DisplayWindowId::new(w2.0 as i64);
+    let engine = Rc::new(RefCell::new(
+        crate::font::metrics::test_catalog::layout_engine(),
+    ));
+
+    // Initial full paint settles both windows.
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+    let initial_cursor_kind = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.find_window(w2))
+        .and_then(|w| w.display())
+        .map(|d| d.phys_cursor_type);
+    assert_eq!(
+        initial_cursor_kind,
+        Some(neovm_core::window::WindowCursorKind::HollowBox),
+        "baseline non-selected w2 cursor is hollow box (gnu_hooks={gnu_hooks})"
+    );
+
+    // 1. Set global header-line-format from b1 so w2 skips with pending chrome.
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-hl1 0 f4u-hl2 0 f4u-ml1 0 f4u-ml2 0)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (set-default 'header-line-format
+                            '((:eval (progn
+                                       (if (eq (current-buffer) (get-buffer "*f4-b1*"))
+                                           (setq f4u-hl1 (1+ f4u-hl1))
+                                         (setq f4u-hl2 (1+ f4u-hl2)))
+                                       " HL "))))))"#,
+    )
+    .expect("set-default header-line-format");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-hl2"), 0);
+    assert!(engine.borrow().gnu_skipped_window_ids.contains(&w2_disp));
+
+    // 2. (set-window-cursor-type w2 'bar) marks w2 via `gnu_mark_window_redisplay`
+    // only (GNU window.c:8658). Under BOTH policies, w2 must wake, repaint its
+    // cursor as Bar, and evaluate its mode-line and pending header-line.
+    eval.eval_str("(setq f4u-hl1 0 f4u-hl2 0 f4u-ml1 0 f4u-ml2 0)")
+        .expect("reset counters");
+    neovm_display::emacs_core::window_cmds::builtin_set_window_cursor_type(
+        &mut eval,
+        vec![Value::make_window(w2.0), Value::symbol("bar")],
+    )
+    .expect("set-window-cursor-type bar");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(
+        counter(&mut eval, "f4u-hl2"),
+        1,
+        "set-window-cursor-type wakes w2 header-line (gnu_hooks={gnu_hooks})"
+    );
+    assert_eq!(
+        counter(&mut eval, "f4u-ml2"),
+        1,
+        "set-window-cursor-type wakes w2 mode-line (gnu_hooks={gnu_hooks})"
+    );
+    assert!(!engine.borrow().gnu_skipped_window_ids.contains(&w2_disp));
+    let bar_cursor_kind = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.find_window(w2))
+        .and_then(|w| w.display())
+        .map(|d| d.phys_cursor_type);
+    assert_eq!(
+        bar_cursor_kind,
+        Some(neovm_core::window::WindowCursorKind::Bar),
+        "w2 physical cursor repainted to Bar (gnu_hooks={gnu_hooks})"
+    );
+
+    // 3. Even a SAME-VALUE (set-window-cursor-type w2 'bar) after a new skip
+    // must wake w2 (GNU window.c:8658 marks unconditionally).
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-hl1 0 f4u-hl2 0 f4u-ml1 0 f4u-ml2 0)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (set-default 'header-line-format nil)))"#,
+    )
+    .expect("set-default nil");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert!(engine.borrow().gnu_skipped_window_ids.contains(&w2_disp));
+    eval.eval_str("(setq f4u-hl1 0 f4u-hl2 0 f4u-ml1 0 f4u-ml2 0)")
+        .expect("reset counters");
+    neovm_display::emacs_core::window_cmds::builtin_set_window_cursor_type(
+        &mut eval,
+        vec![Value::make_window(w2.0), Value::symbol("bar")],
+    )
+    .expect("same-value set-window-cursor-type bar");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(
+        counter(&mut eval, "f4u-ml2"),
+        1,
+        "same-value set-window-cursor-type still wakes w2 (gnu_hooks={gnu_hooks})"
+    );
+    assert!(!engine.borrow().gnu_skipped_window_ids.contains(&w2_disp));
+}
+
+#[test]
+fn set_window_cursor_type_wakes_and_repaints_legacy_policy() {
+    assert_set_window_cursor_type_wakes_and_repaints(false);
+}
+
+#[test]
+fn set_window_cursor_type_wakes_and_repaints_gnu_hooks_policy() {
+    assert_set_window_cursor_type_wakes_and_repaints(true);
+}
+
+fn run_counted_redisplay_pass(
+    eval: &mut Context,
+    engine: &Rc<RefCell<LayoutEngine>>,
+    frame_id: neovm_core::window::FrameId,
+    force: bool,
+) -> usize {
+    let paints = Rc::new(std::cell::Cell::new(0usize));
+    let paints_cb = Rc::clone(&paints);
+    let eng = Rc::clone(engine);
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            paints_cb.set(paints_cb.get() + 1);
+            let mut engine = eng.borrow_mut();
+            engine.layout_frame_rust(eval, frame_id);
+            activate_last_engine_presentation(eval, &engine, frame_id);
+        },
+    ));
+    eval.redisplay_with_force(force).expect("redisplay");
+    eval.redisplay_fn = None;
+    paints.get()
+}
+
+/// Regression (#20099 item 2):
+/// (a) A redisplay mark on an invisible frame (e.g. hidden posframe/corfu
+///     child frame) must not defeat the idle fast-exit on visible frames.
+/// (b) A redisplay mark on a <=1-row non-retained window must be acknowledged
+///     when laid out so subsequent idle redisplays take the fast-exit again.
+#[test]
+fn invisible_frame_and_one_row_window_marks_restore_idle_fast_exit() {
+    let _policy = RedisplayHookPolicyGuard::legacy();
+    let (mut eval, frame_id, _w1, w2, b1, b2) = split_two_window_eval();
+    let engine = Rc::new(RefCell::new(
+        crate::font::metrics::test_catalog::layout_engine(),
+    ));
+
+    // Settle initial paint and verify idle fast-exit works.
+    assert_eq!(
+        run_counted_redisplay_pass(&mut eval, &engine, frame_id, true),
+        1
+    );
+    assert_eq!(
+        run_counted_redisplay_pass(&mut eval, &engine, frame_id, false),
+        0,
+        "settled frame takes idle fast-exit"
+    );
+
+    // (a) Create an invisible frame and mark its root window (same path as
+    // `(set-window-start (frame-root-window hidden) 1)`).
+    let hidden_fid = eval
+        .frame_manager_mut()
+        .create_frame("hidden-posframe", 200, 100, b1);
+    let hidden_root = {
+        let frame = eval
+            .frame_manager_mut()
+            .get_mut(hidden_fid)
+            .expect("hidden frame");
+        frame.visibility = neovm_core::window::FrameVisibility::Invisible;
+        frame.selected_window
+    };
+    eval.gnu_mark_window_redisplay(hidden_root);
+    assert_eq!(
+        run_counted_redisplay_pass(&mut eval, &engine, frame_id, false),
+        0,
+        "invisible-frame window mark must not disable idle fast-exit"
+    );
+
+    // (b) Make w2 a <=1-row non-retained window (empty buffer, no mode-line ->
+    // enabled_body + enabled_chrome <= 1, so engine.rs skips retaining it in
+    // `retained_window_matrices`). Mark it, paint once, and confirm the next
+    // idle redisplay takes the fast-exit again.
+    eval.eval_str(
+        r#"(save-current-buffer
+             (set-buffer "*f4-b2*")
+             (erase-buffer)
+             (setq mode-line-format nil))"#,
+    )
+    .expect("make b2 single-row non-retained");
+    let _ = b2;
+    assert_eq!(
+        run_counted_redisplay_pass(&mut eval, &engine, frame_id, true),
+        1
+    );
+    let w2_disp = DisplayWindowId::new(w2.0 as i64);
+    assert!(
+        !engine
+            .borrow()
+            .retained_window_matrices
+            .contains_key(&w2_disp),
+        "confirm w2 exercised the <=1-row non-retained path"
+    );
+    eval.gnu_mark_window_redisplay(w2);
+    assert_eq!(
+        run_counted_redisplay_pass(&mut eval, &engine, frame_id, false),
+        1,
+        "marked non-retained window triggers one redisplay"
+    );
+    assert_eq!(
+        run_counted_redisplay_pass(&mut eval, &engine, frame_id, false),
+        0,
+        "non-retained window mark was acknowledged on layout so idle fast-exit returns"
+    );
+}

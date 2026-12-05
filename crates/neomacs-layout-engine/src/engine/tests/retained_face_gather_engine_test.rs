@@ -300,6 +300,7 @@ fn prepared_face_replay_keeps_the_collector_and_source_namespace_validation() {
         let _gather = Guard::set(enabled);
         let mut plan = IncrementalWindowPlan {
             prepared_faces: Some(arena.prepared_snapshot()),
+            gnu_skip: None,
             cursor_only: Some(replay.clone()),
             scroll: None,
             is_edit: false,
@@ -339,6 +340,7 @@ fn stale_retained_generation_is_rejected_before_any_face_collection() {
     let stale = arena.invalidate();
     let mut plan = IncrementalWindowPlan {
         prepared_faces: None,
+        gnu_skip: None,
         cursor_only: Some(replay),
         scroll: None,
         is_edit: false,

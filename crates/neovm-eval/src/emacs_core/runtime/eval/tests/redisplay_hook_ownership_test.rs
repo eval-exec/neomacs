@@ -164,3 +164,270 @@ fn redisplay_transaction_panic_fallback_never_calls_panicking_lisp() {
     assert_eq!(eval.specpdl.len(), count);
     assert!(!eval.gnu_redisplay_hooks.active.is_active());
 }
+
+fn two_window_context() -> (Context, FrameId, WindowId, WindowId, BufferId, BufferId) {
+    use crate::emacs_core::eval::data::window_state::{Frame, Window, WindowCellDimensions};
+    use neovm_edit::emacs_core::display_metrics::Rect;
+    use neovm_value::display_vocab::SplitDirection;
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let b1 = eval.edit.buffers.create_buffer("*skip-b1*");
+    let b2 = eval.edit.buffers.create_buffer("*skip-b2*");
+    eval.edit.buffers.set_current(b1);
+    let fid = FrameId(77);
+    let root_id = WindowId(770);
+    let w1 = WindowId(771);
+    let w2 = WindowId(772);
+    let mini = WindowId(773);
+    let mut frame = Frame::new(
+        fid,
+        Value::string("skip-frame"),
+        0,
+        800,
+        480,
+        Window::new_leaf(w1, b1, Rect::new(0.0, 0.0, 400.0, 464.0)),
+        mini,
+    );
+    frame.tree.insert(Window::new_leaf(
+        w2,
+        b2,
+        Rect::new(400.0, 0.0, 400.0, 464.0),
+    ));
+    frame.tree.insert(Window::Internal {
+        id: root_id,
+        direction: SplitDirection::Horizontal,
+        children: vec![w1, w2],
+        bounds: Rect::new(0.0, 0.0, 800.0, 464.0),
+        parameters: Vec::new(),
+        parameters_generation: 0,
+        combination_limit: false,
+        new_pixel: None,
+        new_total: None,
+        cell_dimensions: WindowCellDimensions::default(),
+        new_normal: Value::make_float(1.0),
+        normal_lines: Value::make_float(1.0),
+        normal_cols: Value::make_float(1.0),
+        top_line: 0,
+        left_col: 0,
+    });
+    frame.tree.set_root(root_id);
+    frame.selected_window = w1;
+    frame.redisplay_requested = false;
+    frame.garbaged = false;
+    eval.frames.frames.insert(fid, frame);
+    eval.frames.selected = Some(fid);
+    eval.note_chrome_generated(w1);
+    eval.note_chrome_generated(w2);
+    (eval, fid, w1, w2, b1, b2)
+}
+
+#[test]
+fn gnu_window_needs_no_redisplay_gnu_policy_contract() {
+    let _policy = RedisplayHookPolicyGuard::gnu();
+    let (mut eval, frame, w1, w2, b1, b2) = two_window_context();
+    let p1 = eval.gnu_window_point(frame, w1).expect("w1 point");
+    let p2 = eval.gnu_window_point(frame, w2).expect("w2 point");
+    eval.gnu_redisplay_hooks.last_points.insert(w1, p1);
+    eval.gnu_redisplay_hooks.last_points.insert(w2, p2);
+    eval.gnu_redisplay_hooks.windows = PendingScope::None;
+    eval.gnu_redisplay_hooks.mode_lines = PendingScope::None;
+
+    // Outside an active redisplay pass, never skip.
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w1));
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Inside a transaction with PendingScope::None: selected window is visited
+    // (`just_this_one_p`), non-selected untouched window may skip.
+    eval.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w1));
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Marking b1 mode-line (PendingScope::Some + redisplay_text(b1) + chrome_dirty(w1)):
+    // w1 wakes, w2 still skips.
+    eval.gnu_mark_buffer_mode_line(b1);
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w1));
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Minibuffer window never skips.
+    if let Some(mini) = eval.frames.get(frame).and_then(|f| f.minibuffer_window) {
+        assert!(!eval.gnu_window_needs_no_redisplay(frame, mini));
+    }
+
+    // PendingScope::All wakes w2.
+    eval.gnu_redisplay_hooks.mode_lines = PendingScope::All;
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.gnu_redisplay_hooks.mode_lines = PendingScope::Some;
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Point drift on w2 wakes w2.
+    eval.gnu_redisplay_hooks
+        .last_points
+        .insert(w2, LispCharPos1::new(p2.as_i64() + 1));
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.gnu_redisplay_hooks.last_points.insert(w2, p2);
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Marking b2 text or frame redisplay wakes w2.
+    eval.gnu_mark_buffer_mode_line(b2);
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+}
+
+#[test]
+fn gnu_window_needs_no_redisplay_legacy_policy_contract() {
+    let _policy = RedisplayHookPolicyGuard::legacy();
+    let (mut eval, frame, w1, w2, b1, _b2) = two_window_context();
+    eval.gnu_redisplay_hooks.windows = PendingScope::None;
+    eval.gnu_redisplay_hooks.mode_lines = PendingScope::None;
+
+    // Outside an active redisplay pass, never skip.
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w1));
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Inside a legacy redisplay pass: global selected window never skips,
+    // clean non-selected window skips.
+    eval.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w1));
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Typed all-windows obligations (`PendingScope::All`) wake w2 under legacy policy.
+    eval.gnu_mark_mode_lines_all();
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.clear_all_windows_obligation();
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.gnu_mark_windows_all();
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.clear_all_windows_obligation();
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Marking only b1 chrome cache leaves w2 skippable.
+    eval.gnu_mark_buffer_chrome_cache(b1);
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Marking all chrome dirty wakes w2.
+    eval.mark_chrome_dirty_all();
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.note_chrome_generated(w2);
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Frame redisplay_requested / garbaged wakes w2.
+    eval.frames
+        .get_mut(frame)
+        .expect("frame")
+        .redisplay_requested = true;
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.frames
+        .get_mut(frame)
+        .expect("frame")
+        .redisplay_requested = false;
+    eval.frames.get_mut(frame).expect("frame").garbaged = true;
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+}
+
+/// Rule: window-only redisplay/mode-line marks (`gnu_mark_window_redisplay`,
+/// `gnu_mark_window_mode_line`) must NEVER be invisible to the default/legacy
+/// policy, and must stay pending until acknowledged for that window.
+#[test]
+fn window_only_redisplay_marks_are_visible_under_both_policies() {
+    for gnu_policy in [false, true] {
+        let _policy = if gnu_policy {
+            RedisplayHookPolicyGuard::gnu()
+        } else {
+            RedisplayHookPolicyGuard::legacy()
+        };
+        let (mut eval, frame, w1, w2, _b1, _b2) = two_window_context();
+        let p1 = eval.gnu_window_point(frame, w1).expect("w1 point");
+        let p2 = eval.gnu_window_point(frame, w2).expect("w2 point");
+        eval.gnu_redisplay_hooks.last_points.insert(w1, p1);
+        eval.gnu_redisplay_hooks.last_points.insert(w2, p2);
+        eval.gnu_redisplay_hooks.windows = PendingScope::None;
+        eval.gnu_redisplay_hooks.mode_lines = PendingScope::None;
+        eval.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
+
+        assert!(
+            eval.gnu_window_needs_no_redisplay(frame, w2),
+            "baseline clean w2 skips (gnu_policy={gnu_policy})"
+        );
+
+        // Window-only redisplay mark (e.g. `set-window-cursor-type`, GNU window.c:8658).
+        eval.gnu_mark_window_redisplay(w2);
+        assert!(
+            !eval.gnu_window_needs_no_redisplay(frame, w2),
+            "gnu_mark_window_redisplay must wake w2 (gnu_policy={gnu_policy})"
+        );
+
+        // Acknowledging another window does NOT clear w2's mark.
+        eval.note_gnu_frame_display_accepted(frame, [w1]);
+        assert!(
+            !eval.gnu_window_needs_no_redisplay(frame, w2),
+            "unacknowledged w2 stays awake (gnu_policy={gnu_policy})"
+        );
+
+        // Acknowledging w2 clears its mark so w2 becomes skippable again.
+        eval.note_gnu_frame_display_accepted(frame, [w2]);
+        eval.gnu_redisplay_hooks.windows = PendingScope::None;
+        assert!(
+            eval.gnu_window_needs_no_redisplay(frame, w2),
+            "acknowledged w2 skips again (gnu_policy={gnu_policy})"
+        );
+
+        // Window-only mode-line mark likewise wakes w2 under both policies.
+        eval.gnu_mark_window_mode_line(w2);
+        assert!(
+            !eval.gnu_window_needs_no_redisplay(frame, w2),
+            "gnu_mark_window_mode_line must wake w2 (gnu_policy={gnu_policy})"
+        );
+        eval.note_chrome_generated(w2);
+        eval.note_gnu_frame_display_accepted(frame, [w2]);
+        eval.gnu_redisplay_hooks.windows = PendingScope::None;
+        assert!(
+            eval.gnu_window_needs_no_redisplay(frame, w2),
+            "acknowledged mode-line mark clears (gnu_policy={gnu_policy})"
+        );
+    }
+}
+
+/// Marks on windows belonging to invisible frames (e.g. hidden posframe/corfu
+/// child frames) must NOT disable the idle fast-exit on visible frames.
+#[test]
+fn invisible_frame_window_mark_does_not_defeat_legacy_idle_fast_exit() {
+    use crate::emacs_core::eval::data::window_state::{Frame, Window};
+    use neovm_edit::emacs_core::display_metrics::Rect;
+    use neovm_value::display_vocab::FrameVisibility;
+    let _policy = RedisplayHookPolicyGuard::legacy();
+    let (mut eval, visible_frame, _w1, _w2, b1, _b2) = two_window_context();
+    eval.clear_all_windows_obligation();
+
+    let hidden_fid = FrameId(88);
+    let hidden_w = WindowId(881);
+    let hidden_mini = WindowId(882);
+    let mut hidden = Frame::new(
+        hidden_fid,
+        Value::string("hidden-child"),
+        0,
+        200,
+        100,
+        Window::new_leaf(hidden_w, b1, Rect::new(0.0, 0.0, 200.0, 84.0)),
+        hidden_mini,
+    );
+    hidden.visibility = FrameVisibility::Invisible;
+    hidden.redisplay_requested = false;
+    hidden.garbaged = false;
+    eval.frames.frames.insert(hidden_fid, hidden);
+
+    assert!(eval.frames.frame_redisplay_p(visible_frame));
+    assert!(!eval.frames.frame_redisplay_p(hidden_fid));
+
+    // Mark the invisible frame's root window.
+    eval.gnu_mark_window_redisplay(hidden_w);
+    assert!(
+        !eval.has_pending_visible_window_redisplay_marks(),
+        "invisible-frame window mark must not block visible idle fast-exit"
+    );
+    // Marking a visible window DOES report pending visible work.
+    eval.gnu_mark_window_redisplay(_w2);
+    assert!(eval.has_pending_visible_window_redisplay_marks());
+    eval.note_gnu_frame_display_accepted(visible_frame, [_w2]);
+    assert!(
+        !eval.has_pending_visible_window_redisplay_marks(),
+        "after visible window is acknowledged, only invisible-frame mark remains and idle fast-exit returns"
+    );
+}

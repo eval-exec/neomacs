@@ -45,6 +45,8 @@ fn synthetic_key(window_start: i64, point: i64) -> RetainedWindowKey {
         scroll_margin: Default::default(),
         viewport_rows: 5,
         cursor_role: crate::types::WindowCursorRole::Active,
+        cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind::FilledBox,
+        cursor_bar_width: neomacs_display_protocol::cursor::CursorBarWidth::TWO,
         show_trailing_whitespace: false,
         trailing_ws_bg: 0,
         nobreak_char_display: NobreakDisplayMode::Literal,

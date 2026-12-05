@@ -797,10 +797,14 @@ impl Context {
 
     #[doc(hidden)]
     pub fn gnu_mark_window_redisplay(&mut self, window: WindowId) {
+        // Record per-window redisplay marks regardless of hook policy so
+        // callers that only mark `w->redisplay` (e.g. `set-window-cursor-type`,
+        // GNU `src/window.c:8658`) are never invisible to default-policy skip
+        // gates (`redisplay_with_force_legacy` and `gnu_window_needs_no_redisplay`).
+        self.gnu_redisplay_hooks.redisplay_windows.insert(window);
         if !gnu_redisplay_hooks_enabled() {
             return;
         }
-        self.gnu_redisplay_hooks.redisplay_windows.insert(window);
         if self.gnu_selected_window() != Some(window) {
             self.gnu_redisplay_hooks.windows.raise(PendingScope::Some);
         }
@@ -808,12 +812,55 @@ impl Context {
 
     #[doc(hidden)]
     pub fn gnu_mark_window_mode_line(&mut self, window: WindowId) {
-        if !gnu_redisplay_hooks_enabled() {
-            return;
-        }
         self.gnu_redisplay_hooks.mode_line_windows.insert(window);
         self.chrome_dirty.mark_window(window);
         self.gnu_mark_window_redisplay(window);
+    }
+
+    pub(super) fn has_pending_visible_window_redisplay_marks(&self) -> bool {
+        if self.gnu_redisplay_hooks.windows == PendingScope::All
+            || self.gnu_redisplay_hooks.mode_lines == PendingScope::All
+        {
+            return true;
+        }
+        if self.gnu_redisplay_hooks.redisplay_windows.is_empty()
+            && self.gnu_redisplay_hooks.mode_line_windows.is_empty()
+        {
+            return false;
+        }
+        self.frames
+            .frame_list()
+            .into_iter()
+            .filter(|id| self.frames.frame_redisplay_p(*id))
+            .any(|id| {
+                self.gnu_window_order(id).into_iter().any(|window| {
+                    self.gnu_redisplay_hooks.redisplay_windows.contains(&window)
+                        || self.gnu_redisplay_hooks.mode_line_windows.contains(&window)
+                })
+            })
+    }
+
+    pub(super) fn clear_all_windows_obligation(&mut self) {
+        self.gnu_redisplay_hooks.windows = PendingScope::None;
+        self.gnu_redisplay_hooks.mode_lines = PendingScope::None;
+    }
+
+    pub(super) fn redisplay_accepted_serial(&self) -> u64 {
+        self.gnu_redisplay_hooks.accepted_serial
+    }
+
+    pub(super) fn clear_visible_window_redisplay_marks(&mut self) {
+        let visible_windows: Vec<_> = self
+            .frames
+            .frame_list()
+            .into_iter()
+            .filter(|id| self.frames.frame_redisplay_p(*id))
+            .flat_map(|id| self.gnu_window_order(id))
+            .collect();
+        for window in visible_windows {
+            self.gnu_redisplay_hooks.redisplay_windows.remove(&window);
+            self.gnu_redisplay_hooks.mode_line_windows.remove(&window);
+        }
     }
 
     #[doc(hidden)]
@@ -968,9 +1015,10 @@ impl Context {
 
     #[doc(hidden)]
     pub fn gnu_mark_mode_lines_all(&mut self) {
-        if gnu_redisplay_hooks_enabled() {
-            self.gnu_redisplay_hooks.mode_lines.raise(PendingScope::All);
-        }
+        // Typed all-windows obligation (GNU `!REDISPLAY_SOME_P()`,
+        // `src/xdisp.c:14213-14217`): policy-independent so global mode-line
+        // setters always disable `needs_no_redisplay(w)` on every window.
+        self.gnu_redisplay_hooks.mode_lines.raise(PendingScope::All);
     }
 
     /// Physical terminal damage is owned until the matching prepared frame is
@@ -1113,6 +1161,86 @@ impl Context {
         false
     }
 
+    /// GNU `needs_no_redisplay` (`src/xdisp.c:14213-14231`, `:17578-17580`,
+    /// `:20479-20496`): whether `window_id` on `frame_id` has no pending
+    /// redisplay or mode-line mark in the active redisplay pass and may keep
+    /// its previous presented matrix and chrome untouched.
+    pub fn gnu_window_needs_no_redisplay(&self, frame_id: FrameId, window_id: WindowId) -> bool {
+        if !self.is_redisplay_pass_active() {
+            return false;
+        }
+        let Some(frame) = self.frames.get(frame_id) else {
+            return false;
+        };
+        if frame.minibuffer_window == Some(window_id) || frame.redisplay_requested || frame.garbaged
+        {
+            return false;
+        }
+        let Some(window) = frame.find_window(window_id) else {
+            return false;
+        };
+        let Some(buffer_id) = window.buffer_id() else {
+            return false;
+        };
+        let state = &self.gnu_redisplay_hooks;
+        // GNU `!REDISPLAY_SOME_P ()` (`src/xdisp.c:14213-14231`): whole-frame
+        // or all-mode-line obligations visit every window under both policies.
+        if state.windows == PendingScope::All || state.mode_lines == PendingScope::All {
+            return false;
+        }
+        // Per-window redisplay/mode-line marks (GNU `w->redisplay` /
+        // `w->update_mode_line`) and chrome-dirty flags are policy-independent
+        // so window-only mutators like `set-window-cursor-type` always wake
+        // their target window under both policies.
+        if state.redisplay_windows.contains(&window_id)
+            || state.mode_line_windows.contains(&window_id)
+            || self.chrome_dirty.is_dirty(window_id)
+        {
+            return false;
+        }
+        if !gnu_redisplay_hooks_enabled() {
+            // Legacy hook policy does not maintain `PendingScope::Some` /
+            // `redisplay_text` marks, so it cannot distinguish
+            // `consider_all_windows_p == false` (`just_this_one_p = true` for
+            // the global `selected_window`) from `consider_all_windows_p ==
+            // true` on the selected window. Keep the global selected window on
+            // the normal layout/cursor-only path so non-watcher mutations there
+            // always repaint, while letting unmarked non-selected windows with
+            // clean `redisplay_windows`, `mode_line_windows`, and `chrome_dirty`
+            // take the verbatim skip (which additionally checks
+            // `prevent_redisplay_optimizations_revision`, buffer ticks,
+            // overlays, modified flag, faces, fonts, cursor shape, geometry,
+            // and `body_redisplay`).
+            return self.gnu_selected_window() != Some(window_id);
+        }
+        // GNU `consider_all_windows_p == false` (`xdisp.c:17578-17580`):
+        // redisplay enters `just_this_one_p = true` for `selected_window`
+        // only, leaving non-selected unmarked windows untouched while still
+        // visiting `selected_window` (preserving selected-window in-place
+        // display mutations).
+        if state.windows == PendingScope::None
+            && state.mode_lines == PendingScope::None
+            && self.gnu_selected_window() == Some(window_id)
+        {
+            return false;
+        }
+        if state.redisplay_frames.contains(&frame_id) {
+            return false;
+        }
+        if self
+            .edit
+            .buffers
+            .shared_text_root_id(buffer_id)
+            .is_some_and(|root| state.redisplay_text.contains(&root))
+        {
+            return false;
+        }
+        let Some(current_point) = self.gnu_window_point(frame_id, window_id) else {
+            return false;
+        };
+        state.last_points.get(&window_id).copied() == Some(current_point)
+    }
+
     /// Clear `f->garbaged` for a single frame (GNU `src/xdisp.c:18003` after
     /// `update_frame`, and `src/dispnew.c:3241` at the end of `redraw_frame`).
     pub fn clear_frame_garbaged(&mut self, frame: FrameId) {
@@ -1219,9 +1347,7 @@ impl Context {
 
     #[doc(hidden)]
     pub fn gnu_mark_windows_all(&mut self) {
-        if gnu_redisplay_hooks_enabled() {
-            self.gnu_redisplay_hooks.windows.raise(PendingScope::All);
-        }
+        self.gnu_redisplay_hooks.windows.raise(PendingScope::All);
     }
 
     /// GNU normal/mark-for-redisplay selection marks old and new windows;
@@ -1368,6 +1494,12 @@ impl Context {
         windows: impl IntoIterator<Item = WindowId>,
     ) {
         if !gnu_redisplay_hooks_enabled() {
+            for window in windows {
+                self.gnu_redisplay_hooks.redisplay_windows.remove(&window);
+                self.gnu_redisplay_hooks.mode_line_windows.remove(&window);
+            }
+            self.gnu_redisplay_hooks.accepted_serial =
+                self.gnu_redisplay_hooks.accepted_serial.wrapping_add(1);
             return;
         }
         self.gnu_distribute_text_marks();

@@ -249,6 +249,12 @@ pub struct RetainedWindowKey {
     /// Physical cursor ownership and active-vs-inactive cursor presentation.
     /// This can differ from `selected` while the cursor is in the echo area.
     pub cursor_role: crate::types::WindowCursorRole,
+    /// Resolved physical cursor shape and bar thickness (`set-window-cursor-type`,
+    /// `cursor-type`, `cursor-in-non-selected-windows`, frame `cursor-type`).
+    /// Must invalidate retained cursors and window skips when the effective
+    /// cursor appearance changes.
+    pub cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind,
+    pub cursor_bar_width: neomacs_display_protocol::cursor::CursorBarWidth,
     /// `show-trailing-whitespace` + the resolved background color.
     pub show_trailing_whitespace: bool,
     pub trailing_ws_bg: u32,
@@ -404,6 +410,8 @@ impl RetainedWindowKey {
                     &layout_box,
                 ),
             cursor_role: p.cursor_role,
+            cursor_kind: p.cursor_kind,
+            cursor_bar_width: p.cursor_bar_width,
             show_trailing_whitespace: p.show_trailing_whitespace,
             trailing_ws_bg: p.trailing_ws_bg,
             nobreak_char_display: p.nobreak_char_display,
@@ -467,6 +475,46 @@ impl RetainedWindowKey {
     /// (xdisp.c:19880,21804); unchanged-point body reuse remains safe here.
     fn trailing_whitespace_unchanged_by_point_motion(prev: &Self, curr: &Self) -> bool {
         !curr.show_trailing_whitespace || prev.point == curr.point
+    }
+
+    /// Whether a window whose GNU redisplay hooks report
+    /// `gnu_window_needs_no_redisplay` (`src/xdisp.c:14213-14231`, `:20479`)
+    /// may keep its previously presented matrix and chrome untouched.
+    ///
+    /// Checks every structural, geometry (outer/dividers/margins/fringes/
+    /// scrollbars), buffer-content, face, font, and per-window/per-buffer
+    /// invalidator while intentionally tolerating global/default display-var
+    /// and chrome-height estimate differences that GNU does not apply to an
+    /// unmarked window until a subsequent force/edit/face-change/redraw.
+    pub(crate) fn gnu_no_redisplay_eligible(prev: &Self, curr: &Self) -> bool {
+        prev.buffer_id == curr.buffer_id
+            && prev.window_start == curr.window_start
+            && prev.point == curr.point
+            && prev.buffer_begv == curr.buffer_begv
+            && prev.buffer_size == curr.buffer_size
+            && prev.partition.outer_and_non_chrome_match(curr.partition)
+            && prev.hscroll == curr.hscroll
+            && prev.vscroll == curr.vscroll
+            && prev.selected == curr.selected
+            && prev.cursor_role == curr.cursor_role
+            && prev.cursor_kind == curr.cursor_kind
+            && prev.cursor_bar_width == curr.cursor_bar_width
+            && prev.face_change_count == curr.face_change_count
+            && prev.fontset_generation == curr.fontset_generation
+            && prev.media_generation == curr.media_generation
+            && prev.body_redisplay == curr.body_redisplay
+            && prev.char_width.to_bits() == curr.char_width.to_bits()
+            && prev.char_height.to_bits() == curr.char_height.to_bits()
+            && prev.smallest_opened_font_height == curr.smallest_opened_font_height
+            && prev.glyph_matrix_row_scale == curr.glyph_matrix_row_scale
+            && prev.glyph_matrix_rows == curr.glyph_matrix_rows
+            && prev.font_pixel_size.to_bits() == curr.font_pixel_size.to_bits()
+            && prev.is_multibyte == curr.is_multibyte
+            && prev.chars_modified_tick == curr.chars_modified_tick
+            && prev.props_modified_tick == curr.props_modified_tick
+            && prev.overlay_modified_tick == curr.overlay_modified_tick
+            && prev.overlay_arrows == curr.overlay_arrows
+            && prev.window_display_table == curr.window_display_table
     }
 
     /// Whether a window may take the pure-scroll fast path: every layout input is
@@ -562,6 +610,9 @@ impl RetainedWindowKey {
             extra_line_spacing,
             selective_display,
             selected,
+            cursor_role,
+            cursor_kind,
+            cursor_bar_width,
             show_trailing_whitespace,
             trailing_ws_bg,
             nobreak_char_display,
@@ -941,6 +992,38 @@ pub struct RetainedChrome {
     pub(crate) metrics: crate::window_layout::WindowChromeMetrics,
 }
 
+/// Complete retained window payload for a window skipped under GNU's
+/// `needs_no_redisplay` gate (`src/xdisp.c:14213-14231`, `:20479-20496`).
+///
+/// Re-emits the previous accepted frame's matrix rows (both body and chrome),
+/// cursor, and display snapshot verbatim without entering `layout_window_rust`
+/// or evaluating any Lisp (`jit-lock`, `display`, `:eval` chrome formats).
+#[derive(Debug)]
+pub(crate) struct GnuNoRedisplaySkip {
+    pub(crate) matrix_nrows: usize,
+    pub(crate) matrix_ncols: usize,
+    pub(crate) rows: Vec<(usize, MatrixRow)>,
+    pub(crate) display_snapshot: std::sync::Arc<neovm_core::window::WindowDisplaySnapshot>,
+    pub(crate) presented_cursor: Option<PhysCursor>,
+    pub(crate) retained_key: RetainedWindowKey,
+    pub(crate) retained_accuracy: neovm_core::window::GnuWindowAccuracy,
+    pub(crate) retained_chrome_metrics: crate::window_layout::WindowChromeMetrics,
+    pub(crate) chrome_modified_flag: bool,
+    pub(crate) face_generation: FrameFaceGeneration,
+}
+
+impl GnuNoRedisplaySkip {
+    pub(crate) fn extend_retained_face_ids(&self, ids: &mut std::collections::BTreeSet<FaceId>) {
+        extend_referenced_face_ids(self.rows.iter().map(|(_, row)| &**row), ids);
+    }
+
+    pub(crate) fn retained_face_ids(&self) -> Vec<FaceId> {
+        let mut ids = std::collections::BTreeSet::new();
+        self.extend_retained_face_ids(&mut ids);
+        ids.into_iter().collect()
+    }
+}
+
 /// One window's accumulated edit damage for a frame: the dirty char span in
 /// POST-EDIT (current buffer) coordinates plus the net size delta since the
 /// retained frame was committed.
@@ -1274,6 +1357,41 @@ impl RetainedWindowMatrix {
             metrics: crate::window_layout::WindowChromeMetrics::from_snapshot(
                 &self.display_snapshot,
             ),
+        })
+    }
+
+    /// Harvest the complete retained window (every enabled body and chrome row,
+    /// presented cursor, snapshot, key, and GNU accuracy record) for verbatim
+    /// replay when GNU's `needs_no_redisplay` gate skips this window.
+    pub(crate) fn gnu_no_redisplay_skip(&self) -> Option<GnuNoRedisplaySkip> {
+        if self.validity != MatrixValidity::Valid || !self.display_snapshot.regions_materialized {
+            return None;
+        }
+        let retained_accuracy = self.gnu_accuracy.clone()?;
+        let rows: Vec<(usize, MatrixRow)> = self
+            .matrix
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.enabled)
+            .map(|(idx, row)| (idx, MatrixRow::clone(row)))
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        Some(GnuNoRedisplaySkip {
+            matrix_nrows: self.matrix.nrows.max(self.matrix.rows.len()),
+            matrix_ncols: self.matrix.ncols,
+            rows,
+            display_snapshot: self.display_snapshot.clone(),
+            presented_cursor: self.presented_cursor.clone(),
+            retained_key: self.key.clone(),
+            retained_accuracy,
+            retained_chrome_metrics: crate::window_layout::WindowChromeMetrics::from_snapshot(
+                &self.display_snapshot,
+            ),
+            chrome_modified_flag: self.chrome_modified_flag,
+            face_generation: self.face_generation,
         })
     }
 

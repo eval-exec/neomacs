@@ -1195,18 +1195,18 @@ impl Context {
             return;
         }
 
-        if gnu_redisplay_hooks_enabled() {
-            match target {
-                ModeLineUpdateTarget::CurrentBuffer(buffer) => {
-                    self.gnu_mark_buffer_mode_line(buffer)
-                }
-                ModeLineUpdateTarget::AllBuffers => {
-                    self.gnu_mark_mode_lines_all();
+        match target {
+            ModeLineUpdateTarget::CurrentBuffer(buffer) => {
+                if gnu_redisplay_hooks_enabled() {
+                    self.gnu_mark_buffer_mode_line(buffer);
+                } else {
                     self.request_global_mode_line_update();
                 }
             }
-        } else {
-            self.request_global_mode_line_update();
+            ModeLineUpdateTarget::AllBuffers => {
+                self.gnu_mark_mode_lines_all();
+                self.request_global_mode_line_update();
+            }
         }
     }
 
@@ -1381,6 +1381,7 @@ impl Context {
             eval.sync_pending_resize_events();
             let cleared_garbaged = eval.take_garbaged_frames();
             let current_matrices_cleared = !cleared_garbaged.is_empty();
+            eval.gnu_prune_dead_owners();
             // Sync window position caches from markers.  After text edits,
             // markers have auto-adjusted but the usize caches on Window::Leaf
             // may be stale.  Refresh them before redisplay reads positions.
@@ -1475,6 +1476,7 @@ impl Context {
                 && !current_matrices_cleared
                 && (!force || skip_when_forced)
                 && !eval.echo_area_resize_exact_pending
+                && !eval.has_pending_visible_window_redisplay_marks()
                 && eval.last_redisplay_signature.is_some()
                 && eval.last_redisplay_signature.as_ref() == Some(&eval.redisplay_signature())
                 && !(force && eval.displayed_buffer_changes_unacknowledged())
@@ -1544,6 +1546,7 @@ impl Context {
             {
                 frame.redisplay_requested = false;
             }
+            let accepted_before = eval.redisplay_accepted_serial();
             let has_fn = eval.redisplay_fn.is_some();
             tracing::debug!("redisplay called (has_fn={})", has_fn);
             eval.gnu_redisplay_hooks.garbaged_retry_budget =
@@ -1628,6 +1631,10 @@ impl Context {
                 {
                     frame.redisplay_requested = false;
                 }
+            }
+            eval.clear_all_windows_obligation();
+            if eval.redisplay_accepted_serial() == accepted_before {
+                eval.clear_visible_window_redisplay_marks();
             }
             // The state this pass painted; recorded once per call, by the
             // pass that ends the loop (C4b-redisplay R4), so a retried pass

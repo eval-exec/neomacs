@@ -17,6 +17,9 @@ mod live_overlay_engine_test;
 #[path = "right_clipped_replacement_test.rs"]
 mod right_clipped_replacement_test;
 
+#[path = "gnu_window_skip_test.rs"]
+mod gnu_window_skip_test;
+
 /// A surface point in a presentation composed with nothing in motion.
 ///
 /// The production path builds the same value by mapping through the projection

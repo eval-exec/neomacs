@@ -454,3 +454,7 @@ mod font_get_glyphs_hidpi_gui_oracle;
 #[cfg(target_os = "linux")]
 #[path = "image_first_property_gui_oracle.rs"]
 mod image_first_property_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "window_skip_needs_no_redisplay_gui_oracle.rs"]
+mod window_skip_needs_no_redisplay_gui_oracle;
