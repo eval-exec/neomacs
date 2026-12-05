@@ -293,14 +293,10 @@ impl ThreadProjectionDescriptor {
     /// identically to `LispObjFwd::get`.
     #[inline]
     pub fn project_quit_flag_read(&self, value: Value) -> Value {
-        if self.is_quit_flag()
-            && value.is_nil()
-            && crate::quit::quit_flag_projected_for_current_owner()
-        {
-            Value::T
-        } else {
-            value
+        if !self.is_quit_flag() {
+            return value;
         }
+        project_quit_flag_value_cold(value)
     }
 
     /// Consume this owner's pending `QuitRequest` presses on a Lisp-visible
@@ -309,9 +305,25 @@ impl ThreadProjectionDescriptor {
     #[inline]
     pub fn consume_quit_flag_write(&self, prev_raw: Value) {
         if self.is_quit_flag() {
-            crate::quit::consume_quit_request_on_quit_flag_write(prev_raw.is_nil());
+            consume_quit_flag_write_cold(prev_raw);
         }
     }
+}
+
+#[cold]
+#[inline(never)]
+fn project_quit_flag_value_cold(value: Value) -> Value {
+    if value.is_nil() && crate::quit::quit_flag_projected_for_current_owner() {
+        Value::T
+    } else {
+        value
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn consume_quit_flag_write_cold(prev_raw: Value) {
+    crate::quit::consume_quit_request_on_quit_flag_write(prev_raw.is_nil());
 }
 
 impl FwdRef {
@@ -515,7 +527,7 @@ impl ThreadProjectionTable {
         let slot = self.free.pop().expect("a reserved descriptor slot");
         slot.write(ThreadProjectionDescriptor {
             header: LispBufferObjFwd {
-                ty: super::LispFwdType::BufferObj,
+                ty: super::FwdHeaderKind::BufferObj,
                 offset: THREAD_PROJECTION_OFFSET,
                 local_flags_idx: -1,
                 predicate: crate::value::buffer_vocab::BufferSlotPredicate::Unrestricted,

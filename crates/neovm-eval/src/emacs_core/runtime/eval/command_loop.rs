@@ -3960,16 +3960,26 @@ impl Context {
     /// Project a Lisp variable read of `resolved` through this owner's
     /// `owned_pending()` when `resolved` is `quit-flag` and the raw slot holds
     /// `nil` (#18052 r5).
+    ///
+    /// Outlines the `quit-flag` check into a `#[cold] #[inline(never)]` tail so
+    /// localized variable reads (`read_var_cached_symbol`, `eval/mod.rs`) never
+    /// inline `owned_pending()` or its non-leaf slow path (#20261).
     #[inline(always)]
     pub(crate) fn project_quit_flag_read(
         &self,
         resolved: neovm_value::intern::SymId,
         value: Value,
     ) -> Value {
-        if self.is_quit_flag_symbol(resolved)
-            && value.is_nil()
-            && self.quit_requested.owned_pending() != 0
-        {
+        if !self.is_quit_flag_symbol(resolved) {
+            return value;
+        }
+        self.project_quit_flag_read_cold(value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn project_quit_flag_read_cold(&self, value: Value) -> Value {
+        if value.is_nil() && self.quit_requested.owned_pending() != 0 {
             Value::T
         } else {
             value
