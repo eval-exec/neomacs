@@ -2362,6 +2362,24 @@ impl OwnerPlanStamp {
     };
 }
 
+/// The most arguments a serial owner passes to a compiled `nmjit` loop: the
+/// bound VmExec's `step_call` uses (its on-stack argument array).
+#[cfg(feature = "jit")]
+const OWNER_NMJIT_MAX_ARGS: usize = 4;
+
+/// A refused native safepoint or compile extent while detached: a
+/// stop-protocol fault. The owner has no heap for a signal's data between
+/// tickets, so this fails closed, as the owner poll's refusal does.
+#[cfg(feature = "jit")]
+#[cold]
+#[inline(never)]
+fn owner_nmjit_refused(error: neovm_value::tagged::gc::RendezvousError) -> ! {
+    panic!(
+        "neovm internal error: owner-mode nmjit safepoint refused between tickets \
+         (carrier TLS parked): {error:?}"
+    )
+}
+
 /// What an owner-mode `Call` resolved its designator to, without a ticket.
 #[derive(Clone, Copy)]
 enum OwnerCallPlan {
@@ -3181,6 +3199,25 @@ impl<'a> Vm<'a> {
 
     /// Whether the next `run_loop` entry runs the owner monomorph: a port is
     /// installed and the owner is between tickets.
+    /// Whether the installed owner port runs `nmjit` (INTERPRETER step (3)).
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn owner_has_nmjit(&self) -> bool {
+        self.owner.as_ref().is_some_and(|port| port.has_nmjit())
+    }
+
+    /// The owner port's compiled-loop call (INTERPRETER step (3) S3b).
+    #[cfg(feature = "jit")]
+    #[inline(never)]
+    fn owner_try_nmjit(
+        &mut self,
+        callee: Value,
+        args: &[Value],
+    ) -> Option<Result<Value, neovm_value::tagged::gc::RendezvousError>> {
+        let ctx: &crate::emacs_core::eval::Context = self.ctx;
+        self.owner.as_mut()?.try_nmjit(ctx, callee, args)
+    }
+
     #[inline(always)]
     fn owner_mode_active(&self) -> bool {
         self.owner.is_some() && !self.owner_attached
@@ -7190,7 +7227,47 @@ impl<'a> Vm<'a> {
                             (target, owner_escape, owner_stamp) =
                                 self.owner_resolve_call_target(func_val, n);
                         }
+                        // Owner mode, INTERPRETER step (3) S3b: an admitted
+                        // byte-code callee the era's `nmjit` has compiled runs
+                        // natively, as VmExec's `step_call` runs it. Same
+                        // limits: at most `OWNER_NMJIT_MAX_ARGS` arguments, and
+                        // room for one more frame below `max-lisp-eval-depth`,
+                        // so a call at the ceiling takes the interpreted path
+                        // and signals exactly as GNU does. The cursor is
+                        // published across the call: a native safepoint and a
+                        // compile outside `RunAccess` publish the Context's
+                        // roots, which then hold the callee and its arguments
+                        // (gcfix #19520 G2). `None` means nothing observable ran
+                        // (G3: an owner's native run has no World heap, so any
+                        // body that could mutate, call or allocate leaves in
+                        // its prologue), and the call is interpreted from its
+                        // first instruction.
+                        #[cfg_attr(not(feature = "jit"), allow(unused_mut))]
+                        let mut owner_nmjit_value: Option<Value> = None;
+                        #[cfg(feature = "jit")]
+                        if OWNER
+                            && !debug_armed
+                            && let ResolvedStackCallTarget::Interpreter { call } = target
+                            && n <= OWNER_NMJIT_MAX_ARGS
+                            && self.ctx.depth < self.ctx.max_depth
+                            && self.owner_has_nmjit()
+                        {
+                            // Copied, not borrowed: the call needs the Context
+                            // whole (G2).
+                            let mut nmjit_args = [Value::NIL; OWNER_NMJIT_MAX_ARGS];
+                            nmjit_args[..n].copy_from_slice(&stk!()[args_start..args_start + n]);
+                            publish_phase!();
+                            let outcome =
+                                self.owner_try_nmjit(call.callee().value(), &nmjit_args[..n]);
+                            rejoin_phase_checked!();
+                            match outcome {
+                                Some(Ok(value)) => owner_nmjit_value = Some(value),
+                                Some(Err(error)) => owner_nmjit_refused(error),
+                                None => {}
+                            }
+                        }
                         if !debug_armed
+                            && owner_nmjit_value.is_none()
                             && let ResolvedStackCallTarget::Interpreter { call } = target
                         {
                             // Iterative Bcall keeps the cursor LIVE across
@@ -7331,7 +7408,9 @@ impl<'a> Vm<'a> {
                         // through the mirror: publish the active frame's
                         // position before any of them runs.
                         release_bytecode_frame(self.ctx, bc_position);
-                        let result = if debug_armed {
+                        let result = if let Some(value) = owner_nmjit_value {
+                            value
+                        } else if debug_armed {
                             let args: LispArgVec = stk!()[args_start..].iter().copied().collect();
                             vm_try!(self.with_bytecode_call_depth(|vm| {
                                 vm.call_function_debugged(func_val, args)

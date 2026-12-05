@@ -154,6 +154,25 @@ pub(crate) trait OwnerVmPort {
     /// policy in force, so the next classification between tickets reads it.
     fn warm_callee(&mut self, code: &ByteCodeFunction);
 
+    /// Whether the era runs `nmjit` for this owner (INTERPRETER step (3)).
+    #[cfg(feature = "jit")]
+    fn has_nmjit(&self) -> bool;
+
+    /// Run CALLEE's compiled loop on ARGS between tickets, if the era's
+    /// `nmjit` has one (or compiles one now, outside `RunAccess`). `None`:
+    /// nothing ran with an observable effect (no compiled loop, a deopt, an
+    /// unboxed float return), so the caller interprets the call from its
+    /// first instruction. `Some(Err)`: the native safepoint's publication or
+    /// stop was refused. The driver has published its cursor, so CALLEE and
+    /// ARGS are in CTX's roots.
+    #[cfg(feature = "jit")]
+    fn try_nmjit(
+        &mut self,
+        ctx: &Context,
+        callee: Value,
+        args: &[Value],
+    ) -> Option<Result<Value, neovm_value::tagged::gc::RendezvousError>>;
+
     /// A `Call` took the ticket path, for this reason.
     fn note_call_escape(&mut self, escape: CallEscape);
 

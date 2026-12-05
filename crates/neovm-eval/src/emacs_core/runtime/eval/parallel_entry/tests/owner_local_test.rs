@@ -2498,6 +2498,97 @@ fn nmjit_osr_excluded_on_parallel_owner() {
     ctx.green_teardown();
 }
 
+/// A summing caller for the S3b rows: `(lambda (n x) (let ((acc 0) (i 0))
+/// (while (< i n) (setq acc (+ acc (CALLEE x))) (setq i (1+ i))) acc))`, one
+/// `Call(1)` of CALLEE per iteration whose every value the result checks.
+/// The registry compiles a loop only after `hot_threshold()` (1000) calls, so
+/// a row that wants a native call drives the callee past that.
+fn s3b_sum_caller(ctx: &mut Context, name: &str, callee: &str) {
+    let form = format!(
+        "(progn (fset '{name} (p4-bc 514 '(192 137 137 4 87 131 19 0 193 3 33 2 92 178 2 84 130 2 0 1 135) [0 {callee}] 6)) t)"
+    );
+    assert_eq!(eval_printed(ctx, &form), "t");
+}
+
+/// INTERPRETER step (3) S3b: the serial owner enters a compiled `nmjit` loop
+/// from its `Call` arm, as VmExecNmjit does. An owner on the serial engine
+/// calls `p4-loop-rem` 3000 times; past the hot threshold the era compiles it
+/// (synchronously under `cfg(test)`) and later calls run natively. The sum is
+/// Main's (3000 * 1225), and `nmjit_dispatches` counts the native calls. With
+/// the probe removed the owner interprets every call and the count stays 0.
+#[cfg(feature = "jit")]
+#[test]
+fn s3b_serial_owner_enters_a_compiled_loop_through_nmjit() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    s3b_sum_caller(&mut ctx, "p4-s3b-sum", "p4-loop-rem");
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    // Only the owner runs in this window: Main's own native calls feed the
+    // same era counter, so Main's reference sum is taken after the snapshot.
+    let out = eval_printed(&mut ctx, "(p4-run 'p4-s3b-sum 3000 50)");
+    assert!(
+        super::owner_local::serial_owner_runs_for_test() > runs_before,
+        "the owner ran on the serial engine"
+    );
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(
+        stats.nmjit_dispatches >= 1,
+        "the serial owner entered the compiled loop: {stats:?}"
+    );
+    let main = eval_printed(&mut ctx, "(p4-s3b-sum 3000 50)");
+    assert_eq!(main, "3675000");
+    assert_eq!(out, format!("({main} t)"));
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// INTERPRETER step (3) S3b, gcfix #19520 G3 made load-bearing: a `None` from
+/// the native call is replayed from the callee's first instruction, which is
+/// sound only because nothing observable ran. An owner's native run has no
+/// World heap (`OwnerRuntimeV2` with `world_heap = null`, `on_call = None`),
+/// so a compiled body that calls out leaves in its prologue, before any of
+/// its instructions. Here the compiled callee ends with a call whose side
+/// effect counts invocations: `(lambda (n) (let ((i 0)) (while (< i n) (% i
+/// 7) (setq i (1+ i))) (p4-s3b-side) i))`. The discarded `%` is the numeric
+/// work the registry requires before it compiles a loop that calls
+/// (`bytecode_ssa_candidate_quick`). Called 3000 times from an owner on the
+/// serial engine (past the hot threshold, so the registry compiles it), the
+/// counter must read exactly 3000: each call's effect ran once, from the
+/// serial frame. A native body that ran its call and then deopted would count
+/// it twice.
+#[cfg(feature = "jit")]
+#[test]
+fn s3b_native_fallback_replays_a_side_effect_exactly_once() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (setq p4-s3b-count 0)
+                    (fset 'p4-s3b-side (lambda () (setq p4-s3b-count (1+ p4-s3b-count))))
+                    (fset 'p4-s3b-loop-side (p4-bc 257 '(192 137 2 87 131 15 0 137 193 166 136 84 130 1 0 194 32 136 135) [0 7 p4-s3b-side] 4))
+                    t)"
+        ),
+        "t"
+    );
+    s3b_sum_caller(&mut ctx, "p4-s3b-sum-side", "p4-s3b-loop-side");
+    let out = eval_printed(
+        &mut ctx,
+        "(list (p4-run 'p4-s3b-sum-side 3000 5) p4-s3b-count)",
+    );
+    assert_eq!(out, "((15000 t) 3000)");
+    let registry = ctx.live_era_nmjit_registry().expect("the era runs nmjit");
+    let stats = registry.stats().expect("registry stats");
+    assert!(
+        stats.active >= 1,
+        "the registry compiled the callee, so the owner entered its prologue: {stats:?}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
 /// The K at which an owner's `(p4-rec K)` first signals `excessive-lisp-nesting`
 /// under `max-lisp-eval-depth` 120, with the values and the last errors around
 /// it: `(K (thread-join) (car-safe (thread-last-error t)))` for K in 116..=122.
@@ -2548,4 +2639,109 @@ fn serial_owner_and_vmexec_reach_the_depth_ceiling_at_the_same_frame() {
         "the sweep crosses the ceiling: {serial}"
     );
     let _ = super::owner_local::take_call_escapes_for_test();
+}
+
+/// INTERPRETER step (3) S3b under collection: four owners on the serial engine
+/// run the summing caller, entering the compiled `p4-loop-rem` natively, while
+/// Main collects, allocates and yields until they finish (each owner's
+/// first call of the fresh caller is a cold-admission ticket, which Main
+/// grants only at a switch point, as GNU hands its lock over only at one). Each owner's `Call` arm
+/// publishes its frame cursor before the native call and rejoins after, so a
+/// stop that lands during the native run sees the serial frames and the native
+/// frame's roots (`ContextNmjitRoots`). Every sum is Main's, and the owners
+/// together dispatched natively. Under ThreadSanitizer this row is the
+/// stimulus for the publish/rejoin bracket against Main's collector.
+#[cfg(feature = "jit")]
+#[test]
+fn s3b_serial_owners_in_native_calls_survive_main_collections() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    s3b_sum_caller(&mut ctx, "p4-s3b-sum", "p4-loop-rem");
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-s3b-sum 3000 50) \"s3b-gc\"))
+                           '(1 2 3 4)))
+                (collected 0) (junk nil))
+           (garbage-collect) (setq collected 1)
+           (while (memq t (mapcar #'thread-live-p ths))
+             (setq junk (cons (make-list 64 collected) junk))
+             (garbage-collect) (setq collected (1+ collected))
+             (thread-yield))
+           (list (> collected 0) (length junk) (mapcar #'thread-join ths)))",
+    );
+    let tail = "(3675000 3675000 3675000 3675000))";
+    assert!(
+        out.starts_with("(t ") && !out.starts_with("(t 0 ") && out.ends_with(tail),
+        "Main collected while the owners ran, and every owner's sum is Main's: {out}"
+    );
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(
+        stats.nmjit_dispatches >= 4,
+        "the owners entered the compiled loop: {stats:?}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// INTERPRETER step (3) S3b, gcfix #19520 G1 on the serial engine: a stop
+/// must not unmap retired native code an owner on the serial VM is still
+/// running. The owner warms `p4-loop-rem` past the hot threshold, signals
+/// Main through `p4-s3b-mark` (a ticketed call), and enters one long native
+/// call (2^30 iterations) from the serial `Call` arm. Main then collects
+/// (stop 1), retires the compiled code by redefining `p4-loop-rem`, and
+/// collects twice more (stops 2 and 3) while the owner is still inside it.
+/// Both later stops must defer the reclaim (`busy_deferrals`), and the owner
+/// must return Main's sum from the still-mapped code. The runner's anchor pin
+/// around `poll.safepoint` (#19575) is what keeps the code mapped: without
+/// it stop 2 unmaps the code under the owner's native frame. The VmExecNmjit
+/// twin is `nmjit_owner_stop_keeps_retired_native_code_while_running`.
+#[cfg(feature = "jit")]
+#[test]
+fn s3b_stop_keeps_retired_native_code_an_owner_is_running() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    s3b_sum_caller(&mut ctx, "p4-s3b-sum", "p4-loop-rem");
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (setq p4-s3b-started nil)
+                    (fset 'p4-s3b-mark (lambda () (setq p4-s3b-started t)))
+                    (fset 'p4-s3b-replaced (lambda (_m) 'replaced))
+                    t)"
+        ),
+        "t"
+    );
+    let before = ctx
+        .live_era_grace_stats()
+        .map_or(0, |stats| stats.busy_deferrals);
+    // (lambda () (p4-s3b-sum 1001 1) (p4-s3b-mark) (p4-loop-rem 1073741824))
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread
+                     (p4-bc 0 '(192 193 194 34 136 195 32 136 196 197 33 135)
+                            [p4-s3b-sum 1001 1 p4-s3b-mark p4-loop-rem 1073741824] 3)
+                     \"s3b-g1\")))
+           (while (null p4-s3b-started) (sleep-for 0.001))
+           (sleep-for 0.01)
+           (garbage-collect)
+           (fset 'p4-loop-rem (symbol-function 'p4-s3b-replaced))
+           (make-list 4000 'churn)
+           (garbage-collect)
+           (make-list 4000 'churn2)
+           (garbage-collect)
+           (list (thread-join th) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(out, "(136902082560 t)");
+    let after = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats")
+        .busy_deferrals;
+    assert!(
+        after >= before + 2,
+        "stops 2 and 3 must defer reclaiming the code the owner runs (before={before}, after={after})"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
 }

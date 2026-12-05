@@ -492,10 +492,18 @@ impl OwnerEngine {
         if verified && FORCE_SERIAL_OWNER_FOR_TEST.load(Ordering::Relaxed) {
             return Self::SerialVm;
         }
-        if nmjit_capable {
-            Self::VmExecNmjit
-        } else if verified && !vmexec_knob() {
+        // `NEOVM_OWNER_INTERPRETER=serial` puts every verified body on the
+        // serial VM, with the era's nmjit runner attached when the era runs
+        // nmjit (INTERPRETER step (3) S3b): the release-binary path for the
+        // engine A/B and the oracle rows before S3c flips the default.
+        let knob = owner_interpreter_knob();
+        if verified
+            && (knob == OwnerInterpreterKnob::Serial
+                || (!nmjit_capable && knob != OwnerInterpreterKnob::VmExec))
+        {
             Self::SerialVm
+        } else if nmjit_capable {
+            Self::VmExecNmjit
         } else {
             Self::VmExec
         }
@@ -508,14 +516,32 @@ fn era_nmjit_capable(nmjit_registry: Option<&Arc<NmjitCodeRegistry>>) -> bool {
     cfg!(feature = "jit") && nmjit_registry.is_some()
 }
 
-/// The VmExec control knob (`NEOVM_OWNER_INTERPRETER=vmexec`), kept until
+/// The owner engine control knob (`NEOVM_OWNER_INTERPRETER`), kept until
 /// INTERPRETER step 4 deletes VmExec.
-pub(super) fn vmexec_knob() -> bool {
-    static VMEXEC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *VMEXEC.get_or_init(|| {
-        std::env::var("NEOVM_OWNER_INTERPRETER")
-            .is_ok_and(|value| value.trim().eq_ignore_ascii_case("vmexec"))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OwnerInterpreterKnob {
+    /// Unset: [`OwnerEngine::select`]'s default.
+    Default,
+    /// `vmexec`: VmExec for every body (with nmjit when the era runs it).
+    VmExec,
+    /// `serial`: the serial VM for every verified body, with nmjit when the
+    /// era runs it.
+    Serial,
+}
+
+pub(super) fn owner_interpreter_knob() -> OwnerInterpreterKnob {
+    static KNOB: std::sync::OnceLock<OwnerInterpreterKnob> = std::sync::OnceLock::new();
+    *KNOB.get_or_init(|| match std::env::var("NEOVM_OWNER_INTERPRETER") {
+        Ok(value) if value.trim().eq_ignore_ascii_case("vmexec") => OwnerInterpreterKnob::VmExec,
+        Ok(value) if value.trim().eq_ignore_ascii_case("serial") => OwnerInterpreterKnob::Serial,
+        _ => OwnerInterpreterKnob::Default,
     })
+}
+
+/// Whether the knob forces VmExec (`NEOVM_OWNER_INTERPRETER=vmexec`).
+#[cfg(test)]
+pub(super) fn vmexec_knob() -> bool {
+    owner_interpreter_knob() == OwnerInterpreterKnob::VmExec
 }
 
 /// The serial VM's owner-mode port over the owner's section (INTERPRETER-r0
@@ -535,6 +561,18 @@ struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     /// can detach, so the driver's per-`Call` read borrows nothing.
     detached: DetachedSnapshot,
     stats: Option<Arc<TurnStats>>,
+    /// The era's `nmjit` runner, when the era runs `nmjit` for its owners
+    /// (INTERPRETER step (3) S3b): the serial owner's `Call` arm enters a
+    /// compiled loop through it, as VmExec's `step_call` does.
+    #[cfg(feature = "jit")]
+    nmjit: Option<ParallelOwnerNmjitRunner>,
+    /// The runner's safepoint and compile extent, over this port's section
+    /// (the same `OwnerPoll` VmExec hands the runner).
+    #[cfg(feature = "jit")]
+    nmjit_poll: OwnerPoll<OwnerLocalSection<'f, 'g, 'p, 'era, A>>,
+    /// Compiled-loop calls since the last flush (`note_run`).
+    #[cfg(feature = "jit")]
+    nmjit_dispatches: u64,
     #[cfg(test)]
     call_escapes: Vec<CallEscape>,
 }
@@ -554,15 +592,27 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
         };
         let detached = section.borrow().detached;
         Some(Self {
+            #[cfg(feature = "jit")]
+            nmjit_poll: OwnerPoll::new(Rc::clone(&section)),
             section,
             entry,
             hint,
             code: OwnerCode::new(ObarrayCells(obarray)),
             detached,
             stats,
+            #[cfg(feature = "jit")]
+            nmjit: None,
+            #[cfg(feature = "jit")]
+            nmjit_dispatches: 0,
             #[cfg(test)]
             call_escapes: Vec::new(),
         })
+    }
+
+    /// Attach the era's `nmjit` runner (the era runs `nmjit` for its owners).
+    #[cfg(feature = "jit")]
+    fn attach_nmjit(&mut self, runner: ParallelOwnerNmjitRunner) {
+        self.nmjit = Some(runner);
     }
 
     fn heap(&self) -> HeapIdentity {
@@ -663,12 +713,103 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
     }
 
     fn note_run(&mut self, dispatches: u64, escapes: u64) {
+        #[cfg(feature = "jit")]
+        let nmjit_dispatches = std::mem::take(&mut self.nmjit_dispatches);
         if let Some(stats) = &self.stats {
             stats
                 .owner_local_dispatches
                 .fetch_add(dispatches, Ordering::Relaxed);
             stats.escapes.fetch_add(escapes, Ordering::Relaxed);
+            #[cfg(feature = "jit")]
+            stats
+                .nmjit_dispatches
+                .fetch_add(nmjit_dispatches, Ordering::Relaxed);
         }
+    }
+
+    #[cfg(feature = "jit")]
+    fn has_nmjit(&self) -> bool {
+        self.nmjit.is_some()
+    }
+
+    #[cfg(feature = "jit")]
+    fn try_nmjit(
+        &mut self,
+        ctx: &Context,
+        callee: Value,
+        args: &[Value],
+    ) -> Option<Result<Value, RendezvousError>> {
+        let runner = self.nmjit.as_ref()?;
+        // G2: the driver published its operand cursor before this call, so
+        // `ctx.bc_buf`'s length covers the callee and its arguments. A live
+        // cursor here would let a stop during the native run mark a stale
+        // prefix.
+        #[cfg(debug_assertions)]
+        crate::emacs_core::bytecode::vm::debug_assert_no_live_stack_cursor();
+        let roots = ContextNmjitRoots { ctx };
+        let outcome = runner.try_run_loop(callee, args, &roots, &mut self.nmjit_poll);
+        if matches!(outcome, Some(Ok(_))) {
+            self.nmjit_dispatches += 1;
+        }
+        outcome
+    }
+}
+
+/// The serial owner's roots at an `nmjit` boundary (INTERPRETER step (3)
+/// S3b): its `Context` (the live `bc_buf` prefix, frames, specpdl, handlers,
+/// eval temporaries, in-flight Flows; the set the owner poll publishes at a
+/// stop), plus the native frames on the anchor chain at a safepoint. The
+/// driver publishes its cursor before the call, so the callee and its
+/// arguments are in that prefix (gcfix #19520 G2).
+#[cfg(feature = "jit")]
+struct ContextNmjitRoots<'c> {
+    ctx: &'c Context,
+}
+
+#[cfg(feature = "jit")]
+impl super::super::parallel_exec::frames::NmjitRootSource for ContextNmjitRoots<'_> {
+    fn engine_roots(&self, heap: HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError> {
+        #[cfg(debug_assertions)]
+        crate::emacs_core::bytecode::vm::debug_assert_no_live_stack_cursor();
+        Ok(context_roots(self.ctx, heap))
+    }
+
+    unsafe fn publish_with_native(
+        &self,
+        heap: HeapIdentity,
+        last_anchor: *const crate::emacs_core::jit::parallel::NativeFrameAnchor,
+        registry: &NmjitCodeRegistry,
+        out: &mut Vec<SharedRoot>,
+    ) -> Result<(), RendezvousError> {
+        #[cfg(debug_assertions)]
+        crate::emacs_core::bytecode::vm::debug_assert_no_live_stack_cursor();
+        let mut values = Vec::new();
+        self.ctx.trace_private_roots(&mut values);
+        let mut live_code_ids = Vec::new();
+        // SAFETY: forwarded from this method's contract (the anchor chain
+        // and its stack-map slots are live on this owner's stack).
+        unsafe {
+            crate::emacs_core::jit::parallel::push_native_roots(
+                last_anchor,
+                registry,
+                &mut live_code_ids,
+                &mut |_group, value| values.push(value),
+            )?;
+        }
+        out.try_reserve(values.len())
+            .map_err(|_| RendezvousError::Capacity)?;
+        // gcfix #19520 G1: record the code these frames run in for the stop's
+        // `live_on_stopped_stacks`, as the arena publication does. What keeps
+        // that code mapped across every reclaim pass of the stop is the
+        // runner's anchor pin around `poll.safepoint` (#19575).
+        registry.record_live_code_ids(&live_code_ids)?;
+        out.extend(values.into_iter().map(|value| {
+            // SAFETY: as in `context_roots`: this owner is the mutator of
+            // `heap`, and every value is held by its Context or by a native
+            // frame pinned for the publication.
+            unsafe { SharedRoot::in_heap_identity(heap, value) }
+        }));
+        Ok(())
     }
 }
 
@@ -841,6 +982,23 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
             self.depth_limit,
         );
         rt.native_depth = 1;
+        // gcfix #19520 G3: a `None` from this runner is replayed by the
+        // calling engine from the callee's FIRST instruction (VmExec's child
+        // frame, the serial owner's iterative frame). That replay is sound
+        // only because no observable effect ran natively: the owner runtime
+        // has no World heap and no call hook, so every compiled body that
+        // mutates, calls out, allocates a non-terminal float or calls `sqrt`
+        // (`needs_world_heap`) leaves in its prologue with
+        // `DeoptReason::Fallback` at pc 0, and a body that reaches its loop
+        // only reads. If a later slice gives parallel owners a World heap or
+        // an `on_call` hook, a deopt in the middle of a body can follow a side
+        // effect, and this runner then needs Main's mid-body resume
+        // (`resume_bytecode_from_deopt`) instead of a replay from pc 0.
+        debug_assert!(
+            rt.world_heap.is_null() && rt.poll_ctx.is_null(),
+            "an owner nmjit runtime must start with no World heap and no hooks: \
+             the caller replays a None from pc 0 (gcfix #19520 G3)"
+        );
 
         let registry_ref = &*self.registry;
         let mut poll_error: Option<RendezvousError> = None;
@@ -1123,6 +1281,17 @@ pub(super) fn run_owner_thread_function<A>(
     if let Some(mut port) = serial_port {
         #[cfg(test)]
         SERIAL_OWNER_RUNS_FOR_TEST.fetch_add(1, Ordering::Relaxed);
+        // INTERPRETER step (3) S3b: the era's `nmjit` runner, the same one
+        // VmExecNmjit attaches, entered from the serial owner's `Call` arm.
+        #[cfg(feature = "jit")]
+        if let Some(registry) = nmjit_registry.filter(|_| era_nmjit_capable(nmjit_registry)) {
+            port.attach_nmjit(ParallelOwnerNmjitRunner {
+                registry: Arc::clone(registry),
+                mutator_entry: Arc::clone(&port.entry),
+                function_epoch_ptr,
+                depth_limit: env.depth_limit,
+            });
+        }
         let args_start = ev.bc_buf.len();
         // GNU charges the thread function's own funcall against
         // `max-lisp-eval-depth` (thread.c `run_thread` -> `Ffuncall`, eval.c
