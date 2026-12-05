@@ -12,6 +12,7 @@ mod emacs_mule_charset;
 mod emacs_mule_charset_matrix;
 mod emacs_mule_composition;
 mod emacs_mule_composition_matrix;
+mod emacs_mule_physical_id;
 mod eol_decode_matrix;
 mod file_utf8_carry_semantics;
 mod find_coding_systems;
