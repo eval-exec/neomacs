@@ -198,11 +198,7 @@ impl Written {
         let mut undo = *saved.as_ref();
         // GNU uses produced_char here, even when a unibyte destination
         // stores more bytes. Storage endpoints remain independent.
-        neovm_edit::buffer::undo_list_record_insert(
-            &mut undo,
-            self.before.char_start(),
-            produced,
-        );
+        neovm_edit::buffer::undo_list_record_insert(&mut undo, self.before.char_start(), produced);
         ctx.buffers_view_mut()
             .set_buffer_undo_list(self.buffer, undo)
             .ok_or_else(deleted)?;
