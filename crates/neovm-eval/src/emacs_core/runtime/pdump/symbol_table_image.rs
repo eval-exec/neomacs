@@ -145,10 +145,12 @@ pub(crate) fn load_symbol_table_section(section: &[u8]) -> Result<(), DumpError>
     })
 }
 
-fn with_symbol_table_section<R>(
-    section: &[u8],
-    f: impl FnOnce(&[LispString], &[u32], &[bool]) -> Result<R, DumpError>,
-) -> Result<R, DumpError> {
+/// Check the section contract without interning any dump names.
+pub(crate) fn validate_section_header(section: &[u8]) -> Result<u32, DumpError> {
+    read_header(section).map(|header| header.symbol_count)
+}
+
+fn read_header(section: &[u8]) -> Result<SymbolTableHeader, DumpError> {
     let header = read_pod::<SymbolTableHeader>(section, 0, "symbol table header")?;
     if header.magic != SYMBOL_TABLE_MAGIC {
         return Err(DumpError::ImageFormatError(
@@ -165,6 +167,14 @@ fn with_symbol_table_section<R>(
         )));
     }
 
+    Ok(header)
+}
+
+fn with_symbol_table_section<R>(
+    section: &[u8],
+    f: impl FnOnce(&[LispString], &[u32], &[bool]) -> Result<R, DumpError>,
+) -> Result<R, DumpError> {
+    let header = read_header(section)?;
     let name_count = usize::try_from(header.name_count).map_err(|_| {
         DumpError::ImageFormatError("symbol table name count overflows usize".into())
     })?;

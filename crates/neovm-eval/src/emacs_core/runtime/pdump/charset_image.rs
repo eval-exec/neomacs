@@ -4,13 +4,15 @@
 //! moves Neomacs' dump mirror out of RuntimeState bincode and into explicit
 //! tables with stable method tags.
 //!
-//! Section version 7 carries GNU's two independent 256-entry Mule decode
-//! tables. The charset identity and byte-width slots preserve definition
-//! history, including slots that a later redefinition no longer names.
-//! This is a hard cutover with whole pdump format 62: older dumps must be
+//! Section version 8 requires dense sequential physical IDs, their exact
+//! allocation frontier, and authoritative physical membership. Numeric lookup
+//! is reconstructed independently of public aliases and priority ordering.
+//! The two 256-entry Mule decode tables retain their independent history.
+//! This is a hard cutover with mmap image version 18: older dumps must be
 //! regenerated with `cargo xtask fresh-build --profile release-fast`.
 
 use bytemuck::{Pod, Zeroable};
+use neovm_value::value::Value;
 
 use super::DumpError;
 use super::object_value_codec::{Cursor, write_bool, write_u8, write_u32, write_u64, write_value};
@@ -21,8 +23,14 @@ pub(crate) use super::types::{
 };
 
 const CHARSET_MAGIC: [u8; 16] = *b"NEOCHARSET\0\0\0\0\0\0";
-const CHARSET_FORMAT_VERSION: u32 = 7;
+const CHARSET_FORMAT_VERSION: u32 = 8;
 const MULE_TABLE_LEN: usize = 256;
+// GNU charset.c bounds the physical table by both C int and Lisp fixnum.
+const MAX_CHARSET_COUNT: i64 = if Value::MOST_POSITIVE_FIXNUM < i32::MAX as i64 {
+    Value::MOST_POSITIVE_FIXNUM
+} else {
+    i32::MAX as i64
+};
 const ABSENT_EMACS_MULE_ORDER: u64 = u64::MAX;
 
 #[repr(C)]
@@ -42,6 +50,7 @@ struct CharsetHeader {
 const HEADER_SIZE: usize = std::mem::size_of::<CharsetHeader>();
 
 pub(crate) fn charset_section_bytes(registry: &DumpCharsetRegistry) -> Result<Vec<u8>, DumpError> {
+    validate_allocator_metadata(registry).map_err(DumpError::SerializationError)?;
     let mut bytes = vec![0; HEADER_SIZE];
 
     for charset in &registry.charsets {
@@ -134,21 +143,35 @@ pub(crate) fn load_charset_section(section: &[u8]) -> Result<DumpCharsetRegistry
     }
 
     let mut cursor = Cursor::new(&section[payload_offset..end]);
-    let mut charsets = Vec::with_capacity(to_usize(header.charset_count, "charset count")?);
+    let charset_count = to_usize(header.charset_count, "charset count")?;
+    // Every record needs at least one byte. This coarse bound prevents
+    // impossible header counts from reserving unbounded memory before parse.
+    if charset_count > cursor.remaining() {
+        return Err(DumpError::ImageFormatError(
+            "charset count exceeds payload".into(),
+        ));
+    }
+    let mut charsets = Vec::with_capacity(charset_count);
     for _ in 0..header.charset_count {
         charsets.push(read_charset_info(&mut cursor)?);
     }
-    let mut priority_syms = Vec::with_capacity(to_usize(
-        header.priority_sym_count,
-        "charset priority symbols",
-    )?);
+    let priority_sym_count = to_usize(header.priority_sym_count, "charset priority symbols")?;
+    if priority_sym_count > cursor.remaining() / 4 {
+        return Err(DumpError::ImageFormatError(
+            "charset priority symbols exceed payload".into(),
+        ));
+    }
+    let mut priority_syms = Vec::with_capacity(priority_sym_count);
     for _ in 0..header.priority_sym_count {
         priority_syms.push(DumpSymId(cursor.read_u32("charset priority symbol")?));
     }
-    let mut priority = Vec::with_capacity(to_usize(
-        header.priority_string_count,
-        "charset priority strings",
-    )?);
+    let priority_string_count = to_usize(header.priority_string_count, "charset priority strings")?;
+    if priority_string_count > cursor.remaining() / 8 {
+        return Err(DumpError::ImageFormatError(
+            "charset priority strings exceed payload".into(),
+        ));
+    }
+    let mut priority = Vec::with_capacity(priority_string_count);
     for _ in 0..header.priority_string_count {
         priority.push(read_string(&mut cursor)?);
     }
@@ -208,7 +231,7 @@ pub(crate) fn load_charset_section(section: &[u8]) -> Result<DumpCharsetRegistry
         )));
     }
 
-    Ok(DumpCharsetRegistry {
+    let registry = DumpCharsetRegistry {
         charsets,
         priority_syms,
         priority,
@@ -223,7 +246,212 @@ pub(crate) fn load_charset_section(section: &[u8]) -> Result<DumpCharsetRegistry
         iso2022_members,
         plist_lisp,
         next_id: header.next_id,
-    })
+    };
+    validate_allocator_metadata(&registry).map_err(DumpError::ImageFormatError)?;
+    Ok(registry)
+}
+
+/// Check direct charset metadata references against the dump-local symbol
+/// table before restoring that table. Heap object graphs remain a later gate.
+pub(crate) fn validate_symbol_bounds(
+    registry: &DumpCharsetRegistry,
+    symbol_count: u32,
+) -> Result<(), DumpError> {
+    let symbol = |id: &DumpSymId| {
+        if id.0 < symbol_count {
+            Ok(())
+        } else {
+            Err(DumpError::ImageFormatError(
+                "charset symbol is outside dump symbol table".into(),
+            ))
+        }
+    };
+    let value = |value: &DumpValue| {
+        if let DumpValue::Symbol(id) = value {
+            symbol(id)?;
+        }
+        Ok::<(), DumpError>(())
+    };
+    for info in &registry.charsets {
+        if let Some(name) = info.name_sym {
+            symbol(&name)?;
+        }
+        value(&info.unify_map)?;
+        match &info.method {
+            DumpCharsetMethod::Subset(parent) => {
+                if let Some(name) = parent.parent_sym {
+                    symbol(&name)?;
+                }
+            }
+            DumpCharsetMethod::SupersetSyms(members) => {
+                for (name, _) in members {
+                    symbol(name)?;
+                }
+            }
+            DumpCharsetMethod::Offset(_)
+            | DumpCharsetMethod::Map(_)
+            | DumpCharsetMethod::Superset(_) => {}
+        }
+        for (name, entry) in &info.plist_syms {
+            symbol(name)?;
+            value(entry)?;
+        }
+        for (_, entry) in &info.plist {
+            value(entry)?;
+        }
+    }
+    for name in &registry.priority_syms {
+        symbol(name)?;
+    }
+    for name in registry.priority_identity_syms.iter().flatten() {
+        symbol(name)?;
+    }
+    for name in registry.emacs_mule_order_syms.iter().flatten() {
+        symbol(name)?;
+    }
+    for name in registry.emacs_mule_tables.0.iter().flatten() {
+        symbol(name)?;
+    }
+    for (name, target) in registry.alias_syms.iter().flatten() {
+        symbol(name)?;
+        symbol(target)?;
+    }
+    for (_, target) in registry.iso_designation_syms.iter().flatten() {
+        symbol(target)?;
+    }
+    for (identity, published) in registry.published_names.iter().flatten() {
+        symbol(identity)?;
+        symbol(published)?;
+    }
+    for (name, identity, _) in registry.binding_slots.iter().flatten() {
+        symbol(name)?;
+        symbol(identity)?;
+    }
+    for slot in registry.plist_slots.iter().flatten().flatten() {
+        for (name, entry) in slot {
+            symbol(name)?;
+            value(entry)?;
+        }
+    }
+    for entry in registry.plist_lisp.iter().flatten().flatten() {
+        value(entry)?;
+    }
+    for name in registry.iso2022_members.iter().flatten() {
+        symbol(name)?;
+    }
+    Ok(())
+}
+
+/// Physical IDs and the existing membership list determine the numeric
+/// reverse table. Aliases may duplicate an ID, but never a physical member.
+fn validate_allocator_metadata(registry: &DumpCharsetRegistry) -> Result<(), String> {
+    let members = registry
+        .priority_identity_syms
+        .as_ref()
+        .ok_or_else(|| "charset allocator requires physical membership".to_owned())?;
+    if !(0..=MAX_CHARSET_COUNT).contains(&registry.next_id) {
+        return Err("charset allocator frontier is outside GNU table bounds".into());
+    }
+    let frontier = usize::try_from(registry.next_id)
+        .map_err(|_| "charset allocator frontier is negative or overflows usize".to_owned())?;
+    // Bound all table allocations by decoded, payload-bounded membership,
+    // never directly by an unchecked integer in the image header.
+    if frontier != members.len() {
+        return Err("charset allocator frontier does not match physical membership".into());
+    }
+    let mut entries = std::collections::HashMap::with_capacity(registry.charsets.len());
+    for info in &registry.charsets {
+        let id = usize::try_from(info.id)
+            .map_err(|_| "charset physical ID is negative or overflows usize".to_owned())?;
+        if info.id >= MAX_CHARSET_COUNT || id >= frontier {
+            return Err("charset physical ID is outside allocation frontier".into());
+        }
+        let name = info
+            .name_sym
+            .ok_or_else(|| "charset allocator requires a symbol ID for every entry".to_owned())?;
+        if entries.insert(name, id).is_some() {
+            return Err("duplicate charset entry symbol".into());
+        }
+    }
+    let mut seen_members = std::collections::HashSet::with_capacity(members.len());
+    let mut occupied = vec![false; members.len()];
+    for member in members {
+        if !seen_members.insert(*member) {
+            return Err("duplicate charset physical member".into());
+        }
+        let id = *entries
+            .get(member)
+            .ok_or_else(|| "charset physical member has no entry".to_owned())?;
+        if std::mem::replace(&mut occupied[id], true) {
+            return Err("duplicate charset physical ID".into());
+        }
+    }
+    // Match restore's authoritative branch: explicit captured bindings when
+    // slot metadata exists, otherwise the explicit legacy alias pairs. Never
+    // follow the current public binding of the target physical identity.
+    let alias_targets: std::collections::HashMap<_, _> =
+        match (&registry.binding_slots, &registry.plist_slots) {
+            (Some(bindings), Some(slots)) => {
+                for (_, _, slot) in bindings {
+                    if (*slot as usize) >= slots.len() {
+                        return Err("charset binding references a missing plist slot".into());
+                    }
+                }
+                bindings
+                    .iter()
+                    .map(|(name, target, _)| (*name, *target))
+                    .collect()
+            }
+            (None, None) => registry.alias_syms.iter().flatten().copied().collect(),
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(
+                    "charset binding and plist slot tables must be present together".into(),
+                );
+            }
+        };
+    for (name, id) in &entries {
+        if seen_members.contains(name) {
+            continue;
+        }
+        let target = alias_targets
+            .get(name)
+            .ok_or_else(|| "materialized charset alias has no captured binding".to_owned())?;
+        if !seen_members.contains(target) {
+            return Err("materialized charset alias target has no physical member".into());
+        }
+        if entries.get(target) != Some(id) {
+            return Err("materialized charset alias ID differs from its physical target".into());
+        }
+    }
+    let physical = |identity: &DumpSymId| {
+        if seen_members.contains(identity) {
+            Ok(())
+        } else {
+            Err("charset reference has no physical member".to_owned())
+        }
+    };
+    for identity in registry.emacs_mule_tables.0.iter().flatten() {
+        physical(identity)?;
+    }
+    for identity in registry.emacs_mule_order_syms.iter().flatten() {
+        physical(identity)?;
+    }
+    for (_, identity) in registry.iso_designation_syms.iter().flatten() {
+        physical(identity)?;
+    }
+    for (identity, _) in registry.published_names.iter().flatten() {
+        physical(identity)?;
+    }
+    for (_, identity) in registry.alias_syms.iter().flatten() {
+        physical(identity)?;
+    }
+    for (_, identity, _) in registry.binding_slots.iter().flatten() {
+        physical(identity)?;
+    }
+    for identity in registry.iso2022_members.iter().flatten() {
+        physical(identity)?;
+    }
+    Ok(())
 }
 
 /// Fixed-size source tables: each slot keeps its historical physical
@@ -841,7 +1069,7 @@ pub(crate) fn empty_charset_registry() -> DumpCharsetRegistry {
                 })
                 .collect(),
         ),
-        priority_identity_syms: None,
+        priority_identity_syms: Some(Vec::new()),
         alias_syms: None,
         iso_designation_syms: None,
         published_names: None,
@@ -851,6 +1079,30 @@ pub(crate) fn empty_charset_registry() -> DumpCharsetRegistry {
         plist_lisp: None,
         next_id: 0,
     }
+}
+
+/// Append a deliberately malformed record after valid physical entries while
+/// retaining a structurally correct section header and payload for load tests.
+#[cfg(test)]
+pub(super) fn append_charset_record_for_test(
+    registry: &DumpCharsetRegistry,
+    extra: &DumpCharsetInfo,
+) -> Result<Vec<u8>, DumpError> {
+    let mut bytes = charset_section_bytes(registry)?;
+    let mut entries = Vec::new();
+    for info in &registry.charsets {
+        write_charset_info(&mut entries, info)?;
+    }
+    let offset = HEADER_SIZE + entries.len();
+    let mut record = Vec::new();
+    write_charset_info(&mut record, extra)?;
+    let record_len = record.len();
+    bytes.splice(offset..offset, record);
+    let mut header = read_header(&bytes)?;
+    header.charset_count += 1;
+    header.payload_len += record_len as u64;
+    bytes[..HEADER_SIZE].copy_from_slice(bytemuck::bytes_of(&header));
+    Ok(bytes)
 }
 
 #[cfg(test)]

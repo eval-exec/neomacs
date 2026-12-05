@@ -190,7 +190,8 @@ use neovm_value::value;
 //   buffer's mark marker id, so marker positions, insertion types and the
 //   mark round-trip. `DumpBufferManager::next_marker_id` is gone.
 // v62: charset section carries GNU emacs_mule_charset/emacs_mule_bytes tables.
-const FORMAT_VERSION: u32 = 62;
+// v63: charset IDs are sequential physical slots; allocator state is validated.
+const FORMAT_VERSION: u32 = 63;
 
 const FINGERPRINT_PLACEHOLDER: [u8; 32] = *b"NEOMACS_PDUMP_FINGERPRINT_SLOT!!";
 
@@ -636,8 +637,14 @@ fn load_from_dump_inner(
     neovm_value::tagged::gc::refuse_if_live_heap_installed();
     let load_start = std::time::Instant::now();
     let mut image = mmap_image::load_image(path)?;
+    let charset_registry = preflight_image_sections(&image)?;
     image.apply_relocations()?;
-    let mut eval = match load_from_mapped_image(&mut image, defer_process_wait_backend, proof) {
+    let mut eval = match load_from_mapped_image(
+        &mut image,
+        charset_registry,
+        defer_process_wait_backend,
+        proof,
+    ) {
         Ok(eval) => eval,
         Err(err) => {
             // A failed load may already have installed process-lifetime
@@ -658,8 +665,88 @@ fn load_from_dump_inner(
     Ok(eval)
 }
 
+/// Validate every section contract before dump names can enter the global
+/// interner. Charset metadata is parsed once here and retained for restore.
+/// This does not make later heap/payload restoration transactional.
+fn preflight_image_sections(
+    image: &mmap_image::LoadedMmapImage,
+) -> Result<types::DumpCharsetRegistry, DumpError> {
+    let mut seen = std::collections::HashSet::new();
+    let mut charset_registry = None;
+    let mut symbol_count = None;
+    for (raw_kind, section) in image.sections() {
+        let kind = DumpSectionKind::try_from(raw_kind)?;
+        if !seen.insert(raw_kind) {
+            return Err(DumpError::ImageFormatError(format!(
+                "duplicate pdump section {kind:?}"
+            )));
+        }
+        match kind {
+            DumpSectionKind::SymbolTable => {
+                symbol_count = Some(symbol_table_image::validate_section_header(section)?);
+            }
+            DumpSectionKind::ObjectStarts => {
+                object_starts::load_object_starts(section)?;
+            }
+            DumpSectionKind::ObjectExtra => object_extra::validate_section_header(section)?,
+            DumpSectionKind::Obarray => obarray_image::validate_section_header(section)?,
+            DumpSectionKind::CharsetRegistry => {
+                charset_registry = Some(charset_image::load_charset_section(section)?);
+            }
+            DumpSectionKind::CodingSystems => {
+                coding_system_image::validate_section_header(section)?
+            }
+            DumpSectionKind::FaceTable => face_image::validate_section_header(section)?,
+            DumpSectionKind::Buffers => buffer_image::validate_section_header(section)?,
+            DumpSectionKind::Roots => roots_image::validate_section_header(section)?,
+            DumpSectionKind::Autoloads => autoloads_image::validate_section_header(section)?,
+            DumpSectionKind::RuntimeManagers => {
+                runtime_managers_image::validate_section_header(section)?
+            }
+            DumpSectionKind::ValueRelocations => {
+                value_fixups::section_parts(section)?;
+            }
+            // Raw sections have no independent section version.
+            DumpSectionKind::HeapImage | DumpSectionKind::Relocations => {}
+            DumpSectionKind::Metadata
+            | DumpSectionKind::EmacsRelocations
+            | DumpSectionKind::RuntimeState => {
+                return Err(DumpError::ImageFormatError(format!(
+                    "retired pdump section {kind:?}"
+                )));
+            }
+        }
+    }
+    for required in [
+        DumpSectionKind::SymbolTable,
+        DumpSectionKind::ObjectStarts,
+        DumpSectionKind::ObjectExtra,
+        DumpSectionKind::Obarray,
+        DumpSectionKind::CharsetRegistry,
+        DumpSectionKind::CodingSystems,
+        DumpSectionKind::FaceTable,
+        DumpSectionKind::Buffers,
+        DumpSectionKind::Roots,
+        DumpSectionKind::Autoloads,
+        DumpSectionKind::RuntimeManagers,
+    ] {
+        if !seen.contains(&u32::from(required)) {
+            return Err(DumpError::ImageFormatError(format!(
+                "missing required pdump section {required:?}"
+            )));
+        }
+    }
+    let charset_registry = charset_registry
+        .ok_or_else(|| DumpError::ImageFormatError("missing charset-registry section".into()))?;
+    let symbol_count = symbol_count
+        .ok_or_else(|| DumpError::ImageFormatError("missing symbol-table section".into()))?;
+    charset_image::validate_symbol_bounds(&charset_registry, symbol_count)?;
+    Ok(charset_registry)
+}
+
 fn load_from_mapped_image(
     image: &mut mmap_image::LoadedMmapImage,
+    charset_registry: types::DumpCharsetRegistry,
     defer_process_wait_backend: bool,
     proof: crate::emacs_core::eval::hooks_proof::EvalHooksInstalled,
 ) -> Result<Context, DumpError> {
@@ -697,10 +784,7 @@ fn load_from_mapped_image(
         .section(DumpSectionKind::Obarray)
         .ok_or_else(|| DumpError::ImageFormatError("missing obarray section".into()))?;
     state.obarray = obarray_image::load_obarray_section(obarray_payload)?;
-    let charset_payload = image
-        .section(DumpSectionKind::CharsetRegistry)
-        .ok_or_else(|| DumpError::ImageFormatError("missing charset-registry section".into()))?;
-    state.charset_registry = charset_image::load_charset_section(charset_payload)?;
+    state.charset_registry = charset_registry;
     let coding_system_payload = image
         .section(DumpSectionKind::CodingSystems)
         .ok_or_else(|| DumpError::ImageFormatError("missing coding-systems section".into()))?;

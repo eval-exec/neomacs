@@ -223,6 +223,141 @@ fn test_pdump_round_trip_preserves_mule_table_definition_history() {
 }
 
 #[test]
+fn test_pdump_round_trip_preserves_physical_ids_aliases_and_allocator_frontier() {
+    use neovm_text::emacs_core::charset::{
+        builtin_charset_id_internal, builtin_define_charset_alias, builtin_define_charset_internal,
+        builtin_set_charset_priority, reset_charset_registry, snapshot_charset_registry,
+    };
+
+    crate::test_utils::init_test_tracing();
+    reset_charset_registry();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let define = |name: &'static str, offset: i64| {
+        let mut args = vec![Value::NIL; 17];
+        args[0] = Value::symbol(name);
+        args[1] = Value::fixnum(1);
+        args[2] = Value::vector(vec![Value::fixnum(33), Value::fixnum(126)]);
+        args[7] = Value::fixnum(251);
+        args[11] = Value::fixnum(offset);
+        builtin_define_charset_internal(args).expect("define physical charset");
+    };
+    let alias = |name: &'static str, target: &'static str| {
+        builtin_define_charset_alias(vec![Value::symbol(name), Value::symbol(target)])
+            .expect("capture charset binding");
+    };
+    let id = |name: &'static str| {
+        builtin_charset_id_internal(vec![Value::symbol(name)])
+            .expect("physical id")
+            .as_int()
+            .expect("integer id")
+    };
+    let physical_ids = || {
+        let snapshot = snapshot_charset_registry();
+        let mut ids: Vec<_> = snapshot
+            .priority_identities
+            .unwrap()
+            .into_iter()
+            .map(|name| {
+                let info = snapshot
+                    .charsets
+                    .iter()
+                    .find(|info| info.name == name)
+                    .unwrap();
+                (info.id, name)
+            })
+            .collect();
+        ids.sort_by_key(|(id, _)| *id);
+        ids
+    };
+    let write_physical = |eval: &mut Context, physical_id: i64| {
+        eval.eval_str(&format!("(string-to-list (ccl-execute-on-string [1 3 16447 22] (vector {physical_id} 33 0 0 0 0 0 0 nil) \"\"))"))
+            .expect("CCL writes the numeric physical slot")
+    };
+
+    let initial_frontier = snapshot_charset_registry().next_id;
+    define("pdump-physical-a", 0x2500);
+    define("pdump-physical-b", 0x2700);
+    let a_id = id("pdump-physical-a");
+    let b_id = id("pdump-physical-b");
+    assert_eq!((a_id, b_id), (initial_frontier, initial_frontier + 1));
+    alias("pdump-physical-captured-a", "pdump-physical-a");
+    alias("pdump-physical-a", "pdump-physical-b");
+    define("pdump-physical-captured-a", 0x2600);
+    builtin_set_charset_priority(vec![
+        Value::symbol("pdump-physical-b"),
+        Value::symbol("pdump-physical-captured-a"),
+    ])
+    .unwrap();
+    assert_eq!(id("pdump-physical-a"), b_id);
+    assert_eq!(id("pdump-physical-captured-a"), a_id);
+    assert_eq!(
+        write_physical(&mut eval, a_id),
+        Value::list(vec![Value::fixnum(0x2600)])
+    );
+    assert_eq!(
+        write_physical(&mut eval, b_id),
+        Value::list(vec![Value::fixnum(0x2700)])
+    );
+    let expected_ids = physical_ids();
+    let snapshot = snapshot_charset_registry();
+    let expected_frontier = snapshot.next_id;
+    let expected_mule_tables = snapshot.emacs_mule_tables;
+    assert_eq!(expected_frontier, initial_frontier + 2);
+    drop(snapshot);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("physical-allocator.pdump");
+    dump_to_file(&eval, &path).expect("save physical allocator state");
+    drop(eval);
+    let mut restored = load_from_dump_with_proof(&path, crate::test_utils::unit_runtime())
+        .expect("load physical allocator state");
+    assert_eq!(physical_ids(), expected_ids);
+    assert_eq!(snapshot_charset_registry().next_id, expected_frontier);
+    assert_eq!(
+        snapshot_charset_registry().emacs_mule_tables,
+        expected_mule_tables
+    );
+    assert_eq!(id("pdump-physical-a"), b_id);
+    assert_eq!(id("pdump-physical-captured-a"), a_id);
+    assert_eq!(
+        write_physical(&mut restored, a_id),
+        Value::list(vec![Value::fixnum(0x2600)])
+    );
+    assert_eq!(
+        write_physical(&mut restored, b_id),
+        Value::list(vec![Value::fixnum(0x2700)])
+    );
+    define("pdump-physical-next", 0x2800);
+    assert_eq!(id("pdump-physical-next"), expected_frontier);
+    assert_eq!(snapshot_charset_registry().next_id, expected_frontier + 1);
+
+    // A restored materialized alias must be regenerated after rebinding;
+    // its stale mirror may not claim the old physical ID on a second dump.
+    // The old physical member itself remains addressable numerically.
+    alias("pdump-physical-captured-a", "pdump-physical-b");
+    let second_ids = physical_ids();
+    let second_tables = snapshot_charset_registry().emacs_mule_tables;
+    let second_path = dir.path().join("physical-allocator-rebound.pdump");
+    dump_to_file(&restored, &second_path).expect("save rebound restored alias");
+    drop(restored);
+    let mut restored_again =
+        load_from_dump_with_proof(&second_path, crate::test_utils::unit_runtime())
+            .expect("load rebound restored alias");
+    assert_eq!(id("pdump-physical-captured-a"), b_id);
+    assert_eq!(physical_ids(), second_ids);
+    assert_eq!(snapshot_charset_registry().next_id, expected_frontier + 1);
+    assert_eq!(snapshot_charset_registry().emacs_mule_tables, second_tables);
+    assert_eq!(
+        write_physical(&mut restored_again, a_id),
+        Value::list(vec![Value::fixnum(0x2600)])
+    );
+    assert_eq!(
+        write_physical(&mut restored_again, b_id),
+        Value::list(vec![Value::fixnum(0x2700)])
+    );
+}
+
+#[test]
 fn test_dump_buffers_use_symbol_ids_for_buffer_local_bindings() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());

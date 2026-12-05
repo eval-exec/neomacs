@@ -214,3 +214,243 @@ fn pdump_preflight_duplicate_kind_cannot_hide_second_section() {
         "duplicate sections changed the process-global interner"
     );
 }
+
+#[test]
+fn pdump_preflight_rejects_allocator_metadata_before_interning() {
+    crate::test_utils::init_test_tracing();
+    let proof = crate::test_utils::unit_runtime();
+    let sentinel = "neovm-pdump-preflight-20028-never-interned-frontier";
+    assert!(lookup_interned(sentinel).is_none());
+    let mut sections = minimal_sections(sentinel);
+    let (_, payload) = sections
+        .iter_mut()
+        .find(|(kind, _)| *kind == DumpSectionKind::CharsetRegistry)
+        .unwrap();
+    // CharsetHeader: magic[16], version/header_size, three u64 counts,
+    // then next_id. Its declared frontier is independent of payload length.
+    payload[48..56].copy_from_slice(&i64::MAX.to_ne_bytes());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bad-allocator.pdump");
+    write_sections(&path, &sections);
+    let error = match load_from_dump_with_proof(&path, proof) {
+        Ok(_) => panic!("invalid allocator frontier accepted"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(error, DumpError::ImageFormatError(ref message) if message.contains("frontier")),
+        "{error}"
+    );
+    assert!(lookup_interned(sentinel).is_none());
+}
+
+#[test]
+fn pdump_preflight_requires_each_mandatory_section_before_interning() {
+    crate::test_utils::init_test_tracing();
+    let proof = crate::test_utils::unit_runtime();
+    for missing in [
+        DumpSectionKind::SymbolTable,
+        DumpSectionKind::ObjectStarts,
+        DumpSectionKind::ObjectExtra,
+        DumpSectionKind::Obarray,
+        DumpSectionKind::CharsetRegistry,
+        DumpSectionKind::CodingSystems,
+        DumpSectionKind::FaceTable,
+        DumpSectionKind::Buffers,
+        DumpSectionKind::Roots,
+        DumpSectionKind::Autoloads,
+        DumpSectionKind::RuntimeManagers,
+    ] {
+        let sentinel = format!("neovm-pdump-preflight-20028-never-interned-missing-{missing:?}");
+        assert!(lookup_interned(&sentinel).is_none());
+        let mut sections = minimal_sections(&sentinel);
+        sections.retain(|(kind, _)| *kind != missing);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing-section.pdump");
+        write_sections(&path, &sections);
+        let error = match load_from_dump_with_proof(&path, proof) {
+            Ok(_) => panic!("missing {missing:?} section accepted"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(error, DumpError::ImageFormatError(ref message) if message.contains("missing")),
+            "{error}"
+        );
+        assert!(lookup_interned(&sentinel).is_none());
+    }
+}
+
+#[test]
+fn pdump_preflight_refuses_retired_sections_before_interning() {
+    crate::test_utils::init_test_tracing();
+    let proof = crate::test_utils::unit_runtime();
+    for retired in [
+        DumpSectionKind::Metadata,
+        DumpSectionKind::EmacsRelocations,
+        DumpSectionKind::RuntimeState,
+    ] {
+        let sentinel = format!("neovm-pdump-preflight-20028-never-interned-retired-{retired:?}");
+        assert!(lookup_interned(&sentinel).is_none());
+        let mut sections = minimal_sections(&sentinel);
+        sections.push((retired, Vec::new()));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("retired-section.pdump");
+        write_sections(&path, &sections);
+        let error = match load_from_dump_with_proof(&path, proof) {
+            Ok(_) => panic!("retired {retired:?} section accepted"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(error, DumpError::ImageFormatError(ref message) if message.contains("retired")),
+            "{error}"
+        );
+        assert!(lookup_interned(&sentinel).is_none());
+    }
+}
+
+#[test]
+fn pdump_preflight_accepts_current_sections_without_interning() {
+    let sentinel = "neovm-pdump-preflight-20028-never-interned-valid";
+    assert!(lookup_interned(sentinel).is_none());
+    let mut sections = minimal_sections(sentinel);
+    sections.push((DumpSectionKind::Relocations, Vec::new()));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("current-sections.pdump");
+    write_sections(&path, &sections);
+    let image = mmap_image::load_image(&path).unwrap();
+    let charsets = preflight_image_sections(&image).expect("all current headers are valid");
+    assert_eq!(charsets.next_id, 0);
+    assert!(lookup_interned(sentinel).is_none());
+}
+
+#[test]
+fn pdump_preflight_rejects_charset_symbol_bounds_before_interning() {
+    crate::test_utils::init_test_tracing();
+    let proof = crate::test_utils::unit_runtime();
+    let sentinel = "neovm-pdump-preflight-20028-never-interned-symbol-bounds";
+    assert!(lookup_interned(sentinel).is_none());
+    let mut sections = minimal_sections(sentinel);
+    let mut registry = charset_image::empty_charset_registry();
+    // Public priority can contain aliases, so this is not an allocator
+    // membership error. It must still fit the single dump symbol slot.
+    registry.priority_syms = vec![types::DumpSymId(1)];
+    let (_, payload) = sections
+        .iter_mut()
+        .find(|(kind, _)| *kind == DumpSectionKind::CharsetRegistry)
+        .unwrap();
+    *payload = charset_image::charset_section_bytes(&registry).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bad-symbol-bounds.pdump");
+    write_sections(&path, &sections);
+    let error = match load_from_dump_with_proof(&path, proof) {
+        Ok(_) => panic!("out-of-range charset symbol accepted"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(error, DumpError::ImageFormatError(ref message) if message.contains("symbol table")),
+        "{error}"
+    );
+    assert!(lookup_interned(sentinel).is_none());
+}
+
+fn reject_extra_charset_before_interning(
+    suffix: &str,
+    configure: fn(&mut charset_image::DumpCharsetRegistry, &mut charset_image::DumpCharsetInfo),
+    expected: &str,
+) {
+    crate::test_utils::init_test_tracing();
+    let proof = crate::test_utils::unit_runtime();
+    let sentinel = format!("neovm-pdump-preflight-never-interned-{suffix}");
+    let second = format!("{sentinel}-second");
+    let extra_name = format!("{sentinel}-extra");
+    for name in [&sentinel, &second, &extra_name] {
+        assert!(lookup_interned(name).is_none());
+    }
+    let mut sections = minimal_sections(&sentinel);
+    let symbols = DumpSymbolTable {
+        names: [&sentinel, &second, &extra_name]
+            .into_iter()
+            .map(|name| LispString::from_utf8(name))
+            .collect(),
+        symbols: (0..3)
+            .map(|index| DumpSymbolEntry {
+                name: DumpNameId(index),
+                canonical: true,
+            })
+            .collect(),
+    };
+    let mut registry = charset_image::empty_charset_registry();
+    registry.priority_identity_syms = Some(vec![types::DumpSymId(0), types::DumpSymId(1)]);
+    registry.next_id = 2;
+    let info = |id, name, symbol| charset_image::DumpCharsetInfo {
+        id,
+        name_sym: Some(types::DumpSymId(symbol)),
+        name: Some(name),
+        dimension: 1,
+        code_space: [33, 126, 0, 0, 0, 0, 0, 0],
+        min_code: 33,
+        max_code: 126,
+        iso_final_char: None,
+        iso_revision: None,
+        emacs_mule_id: None,
+        ascii_compatible_p: false,
+        supplementary_p: false,
+        unified_p: false,
+        invalid_code: None,
+        unify_map: DumpValue::Nil,
+        method: charset_image::DumpCharsetMethod::Offset(0x2600),
+        plist_syms: Vec::new(),
+        plist: Vec::new(),
+    };
+    registry.charsets = vec![info(0, sentinel.clone(), 0), info(1, second.clone(), 1)];
+    let mut extra = info(1, extra_name.clone(), 2);
+    configure(&mut registry, &mut extra);
+    for (kind, payload) in &mut sections {
+        if *kind == DumpSectionKind::SymbolTable {
+            *payload = symbol_table_image::symbol_table_section_bytes(&symbols).unwrap();
+        } else if *kind == DumpSectionKind::CharsetRegistry {
+            *payload = charset_image::append_charset_record_for_test(&registry, &extra).unwrap();
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("extra-charset-record.pdump");
+    write_sections(&path, &sections);
+    let error = match load_from_dump_with_proof(&path, proof) {
+        Ok(_) => panic!("invalid extra charset record accepted"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(error, DumpError::ImageFormatError(ref message) if message.contains(expected)),
+        "{error}"
+    );
+    for name in [&sentinel, &second, &extra_name] {
+        assert!(lookup_interned(name).is_none());
+    }
+}
+
+#[test]
+fn pdump_preflight_rejects_legacy_charset_shadow_before_interning() {
+    reject_extra_charset_before_interning(
+        "legacy-shadow",
+        |registry, extra| {
+            extra.name_sym = None;
+            extra.name = registry.charsets[0].name.clone();
+        },
+        "symbol ID for every entry",
+    );
+}
+
+#[test]
+fn pdump_preflight_rejects_orphan_charset_before_interning() {
+    reject_extra_charset_before_interning("orphan-alias", |_, _| {}, "no captured binding");
+}
+
+#[test]
+fn pdump_preflight_rejects_mismatched_alias_id_before_interning() {
+    reject_extra_charset_before_interning(
+        "bad-alias-id",
+        |registry, _| {
+            registry.alias_syms = Some(vec![(types::DumpSymId(2), types::DumpSymId(0))]);
+        },
+        "ID differs",
+    );
+}
