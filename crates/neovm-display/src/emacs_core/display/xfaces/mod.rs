@@ -4605,8 +4605,8 @@ fn lisp_value_to_face_attr_resolved(
     resolver: FaceColorResolver<'_>,
 ) -> Option<crate::face::FaceAttrValue> {
     use crate::face::{
-        BoxBorder, BoxStyle, FaceAttrValue, FontSlant, FontWeight, FontWidth, SpecifiedColor,
-        Underline, UnderlinePosition, UnderlineStyle,
+        FaceAttrValue, FontSlant, FontWeight, FontWidth, SpecifiedColor, Underline,
+        UnderlinePosition, UnderlineStyle,
     };
 
     // GNU `UNSPECIFIEDP` is EQ against Qunspecified. A same-named symbol
@@ -4751,99 +4751,17 @@ fn lisp_value_to_face_attr_resolved(
             Some(FaceAttrValue::Bool(value.is_truthy()))
         }
         LFaceAttr::Box => {
-            if value.is_nil() {
-                return Some(FaceAttrValue::Unspecified);
+            // Single canonical GNU `:box` parser (`xfaces.c:2894-2905, 6388-6478`).
+            // Box colors are not tty-mapped in GNU (`map_tty_color` covers only
+            // fg/bg/underline). Explicit `:box nil` maps to `Bool(false)` so
+            // `Face::set_attribute` records `FaceDecoration::Disabled` and
+            // overrides an inherited box; invalid values (`0`, floats, unknown
+            // symbols) return `None` instead of fabricating a box.
+            match crate::face::parse_box_value(&value) {
+                crate::face::FaceDecoration::Enabled(border) => Some(FaceAttrValue::Box(border)),
+                crate::face::FaceDecoration::Disabled => Some(FaceAttrValue::Bool(false)),
+                crate::face::FaceDecoration::Unspecified => None,
             }
-            if value.is_t() {
-                return Some(FaceAttrValue::Box(BoxBorder::uniform(
-                    None,
-                    1,
-                    BoxStyle::Simple,
-                )));
-            }
-            if let Some(n) = value.as_fixnum() {
-                return Some(FaceAttrValue::Box(BoxBorder::uniform(
-                    None,
-                    n as i32,
-                    BoxStyle::Simple,
-                )));
-            }
-            // Color string shorthand. Box colors are not tty-mapped in GNU
-            // (map_tty_color covers only fg/bg/underline).
-            if let Some(s) = value.as_utf8_str() {
-                let color = FaceColorResolver::Standard.realize(&SpecifiedColor::parse(s));
-                return Some(FaceAttrValue::Box(BoxBorder::uniform(
-                    color,
-                    1,
-                    BoxStyle::Simple,
-                )));
-            }
-            // Direct `(VWIDTH . HWIDTH)` pair (xfaces.c:6410-6418):
-            // `car` is `box_vertical_line_width` (left/right edges) and
-            // `cdr` is `box_horizontal_line_width` (top/bottom edges that
-            // drive `IT_APPLY_FACE_BOX` vertical row expansion).
-            if value.is_cons()
-                && let Some(v) = value.cons_car().as_fixnum()
-                && let Some(h) = value.cons_cdr().as_fixnum()
-            {
-                return Some(FaceAttrValue::Box(BoxBorder::pair(
-                    None,
-                    v as i32,
-                    h as i32,
-                    BoxStyle::Simple,
-                )));
-            }
-            // Plist form: (:line-width WIDTH :color COLOR :style STYLE)
-            if let Some(plist) = neovm_value::value::list_to_vec(&value) {
-                let mut border = BoxBorder::uniform(None, 1, BoxStyle::Simple);
-                let mut i = 0;
-                while i + 1 < plist.len() {
-                    let key = plist[i];
-                    let val = &plist[i + 1];
-                    // Keys are EQ (xfaces.c:3496-3516). GNU box :color is
-                    // STRINGP only (xfaces.c:6453-6461). A symbol is not a color.
-                    if face_id_eq_bare(key, line_width_kw_id()) {
-                        if let Some(n) = val.as_fixnum() {
-                            if n != 0 {
-                                let w = n as i32;
-                                border.width = w;
-                                border.vertical_width = w.saturating_abs();
-                            }
-                        } else if val.is_cons()
-                            && let Some(v) = val.cons_car().as_fixnum()
-                            && let Some(h) = val.cons_cdr().as_fixnum()
-                        {
-                            // GNU xfaces.c:6444-6446: `(VWIDTH . HWIDTH)` stores
-                            // `XCAR` as `box_vertical_line_width` and `XCDR` as
-                            // `box_horizontal_line_width`.
-                            border.vertical_width = v as i32;
-                            border.width = h as i32;
-                        }
-                    } else if face_id_eq_bare(key, color_kw_id()) {
-                        if classify_face_sentinel(*val, neovm_value::tagged::SymbolMode::Bare)
-                            .is_none()
-                            && let Some(s) = val.as_utf8_str()
-                        {
-                            border.color =
-                                FaceColorResolver::Standard.realize(&SpecifiedColor::parse(s));
-                        }
-                    } else if face_id_eq_bare(key, style_kw_id()) {
-                        if !val.is_nil()
-                            && let Some(style) =
-                                eq_box_style(*val, neovm_value::tagged::SymbolMode::Bare)
-                        {
-                            border.style = style;
-                        }
-                    }
-                    i += 2;
-                }
-                return Some(FaceAttrValue::Box(border));
-            }
-            Some(FaceAttrValue::Box(BoxBorder::uniform(
-                None,
-                1,
-                BoxStyle::Simple,
-            )))
         }
         LFaceAttr::InverseVideo | LFaceAttr::Extend => Some(FaceAttrValue::Bool(value.is_truthy())),
         LFaceAttr::Inherit => {

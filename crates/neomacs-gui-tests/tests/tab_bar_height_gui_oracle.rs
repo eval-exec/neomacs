@@ -299,3 +299,119 @@ fn tab_bar_height_x11_and_wayland_agree_at_equal_font_size() {
          gnu:\n{gnu_out}\nx11:\n{x11_out}\nwayland:\n{wl_out}"
     );
 }
+
+fn observe_box_parity(
+    root: &Path,
+    artifacts: &Path,
+    binary: &Path,
+    session_env: &[(String, String)],
+) -> (Vec<(String, i64)>, String) {
+    let fixture = root.join("crates/neomacs-gui-tests/fixtures/box-parser-parity.el");
+    let _ = fs::remove_dir_all(artifacts);
+    fs::create_dir_all(artifacts).unwrap();
+    let result_path = artifacts.join("probe-result.txt");
+    let mut plan = GuiTestPlan::new(
+        GuiBackend::LinuxX11,
+        root,
+        artifacts,
+        GuiScenario::new("box-parser-parity", &fixture),
+    )
+    .without_paint_proof()
+    .with_program(binary.to_path_buf())
+    .with_args([
+        "-Q".to_string(),
+        "-l".to_string(),
+        fixture.display().to_string(),
+    ])
+    .with_env(
+        "NEOMACS_COMMIT_RESULT_FILE",
+        result_path.to_string_lossy().into_owned(),
+    )
+    .with_env("GSETTINGS_BACKEND", "memory")
+    .with_env("GDK_BACKEND", "x11");
+    for (key, value) in session_env {
+        plan = plan.with_env(key, value);
+    }
+    let result = plan
+        .run_with(
+            &mut ProcessGuiCommandRunner,
+            GuiRunOptions::with_timeout(Duration::from_secs(60)),
+        )
+        .expect("box-parser-parity run");
+    let stderr = fs::read_to_string(&result.artifacts.stderr).unwrap_or_default();
+    let output = fs::read_to_string(&result_path).unwrap_or_default();
+    let context = format!("{result:#?}\noutput:\n{output}\nstderr:\n{stderr}");
+    assert!(!result.timed_out, "{context}");
+    assert_eq!(result.exit_code, Some(0), "{context}");
+    assert!(
+        output.contains("COMMIT-EDITING-PASS"),
+        "missing COMMIT-EDITING-PASS:\n{context}"
+    );
+    let rows = output
+        .lines()
+        .filter_map(|line| line.strip_prefix("BOX-PARITY "))
+        .map(|record| {
+            let mut parts = record.split_whitespace();
+            let label = parts.next().expect("label").to_owned();
+            let delta: i64 = parts.next().expect("delta").parse().expect("numeric delta");
+            assert!(parts.next().is_none(), "extra fields in {record}");
+            (label, delta)
+        })
+        .collect();
+    (rows, output)
+}
+
+#[test]
+fn box_parser_parity_matches_gnu_x11() {
+    let root = neomacs_infra::workspace_root();
+    let artifacts = root.join("target/neomacs-gui-tests/box-parser-parity/x11");
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+    assert!(
+        oracle.is_attested(),
+        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+    );
+    let neo = neo_binary(&root);
+
+    let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts.join("gnu-session"))
+        .unwrap();
+    let (gnu, gnu_out) = observe_box_parity(
+        &root,
+        &artifacts.join("gnu"),
+        &oracle.executable_path(),
+        gnu_session.env(),
+    );
+    drop(gnu_session);
+
+    let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts.join("neo-session"))
+        .unwrap();
+    let (actual, neo_out) =
+        observe_box_parity(&root, &artifacts.join("neo"), &neo, neo_session.env());
+
+    assert_eq!(
+        actual, gnu,
+        "GUI :box parser row-height deltas must match GNU Emacs 31.1\n\
+         gnu:\n{gnu_out}\nneomacs:\n{neo_out}"
+    );
+    assert!(
+        gnu.iter()
+            .any(|(label, delta)| label == "child-nil" && *delta == 0),
+        "expected GNU child-nil delta == 0:\n{gnu_out}"
+    );
+    assert!(
+        gnu.iter()
+            .any(|(label, delta)| label == "inline-0-over-parent" && *delta == 8),
+        "expected GNU inline-0-over-parent delta == 8:\n{gnu_out}"
+    );
+    assert!(
+        gnu.iter()
+            .any(|(label, delta)| label == "inline-improper" && *delta == 8),
+        "expected GNU inline-improper delta == 8:\n{gnu_out}"
+    );
+    assert!(
+        gnu.iter()
+            .any(|(label, delta)| label == "inline-4-then-0" && *delta == 8),
+        "expected GNU inline-4-then-0 delta == 8:\n{gnu_out}"
+    );
+}

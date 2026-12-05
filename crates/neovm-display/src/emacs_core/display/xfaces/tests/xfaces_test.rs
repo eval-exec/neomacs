@@ -542,6 +542,62 @@ fn box_line_width_cons_pair_preserves_gnu_horizontal_line_width() {
 }
 
 #[test]
+fn lisp_value_to_face_attr_box_matches_gnu_nil_zero_invalid_and_improper_plist() {
+    crate::test_utils::init_test_tracing();
+    use crate::face::{BoxBorder, BoxStyle, Face, FaceAttrValue, FaceDecoration};
+
+    let resolver = FaceColorResolver::Standard;
+
+    // Explicit `:box nil` on a named face must become `Bool(false)` so
+    // `Face::set_attribute` sets `FaceDecoration::Disabled` and overrides a
+    // boxed parent face instead of staying `Unspecified`.
+    let nil_attr = lisp_value_to_face_attr_resolved(LFaceAttr::Box, Value::NIL, resolver);
+    assert!(
+        matches!(nil_attr, Some(FaceAttrValue::Bool(false))),
+        "expected Some(FaceAttrValue::Bool(false)) for :box nil, got {nil_attr:?}"
+    );
+    let mut parent = Face::new("boxed-parent");
+    parent.set_attribute(
+        LFaceAttr::Box,
+        FaceAttrValue::Box(BoxBorder::uniform(None, 4, BoxStyle::Simple)),
+    );
+    let mut child = Face::new("child-no-box");
+    child.set_attribute(
+        LFaceAttr::Box,
+        nil_attr.expect(":box nil must produce Bool(false)"),
+    );
+    assert_eq!(parent.merge(&child).box_border, FaceDecoration::Disabled);
+
+    // Invalid `:box` values (`0`, floats, unknown symbols, vectors) must return
+    // `None` rather than fabricating a zero-width or 1 px box.
+    for invalid in [
+        Value::fixnum(0),
+        Value::make_float(1.5),
+        Value::symbol("bogus"),
+        Value::vector(vec![Value::fixnum(1)]),
+    ] {
+        let got = lisp_value_to_face_attr_resolved(LFaceAttr::Box, invalid, resolver);
+        assert!(
+            got.is_none(),
+            "invalid :box {invalid:?} must not fabricate a box, got {got:?}"
+        );
+    }
+
+    // Improper plist parses its valid prefix identically to `parse_box_value`
+    // and GNU `realize_gui_face` (`src/xfaces.c:6430-6478`).
+    let improper = Value::cons(
+        Value::keyword(":line-width"),
+        Value::cons(Value::fixnum(4), Value::symbol("bogus")),
+    );
+    match lisp_value_to_face_attr_resolved(LFaceAttr::Box, improper, resolver) {
+        Some(FaceAttrValue::Box(border)) => {
+            assert_eq!(border, BoxBorder::uniform(None, 4, BoxStyle::Simple));
+        }
+        other => panic!("expected Box(4) for improper plist, got {other:?}"),
+    }
+}
+
+#[test]
 fn ensure_startup_compat_variables_rehydrates_alternative_font_family_alist() {
     crate::test_utils::init_test_tracing();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
