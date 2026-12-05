@@ -865,7 +865,10 @@ impl Production for Untranslated {
 
 /// Active translation stages ordinary and composition input through the same
 /// parser. Qt carryover belongs to this call's producer, never `State`.
-#[allow(clippy::too_many_arguments, reason = "source, persistent parser and per-conversion destination policy are separate")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "source, persistent parser and per-conversion destination policy are separate"
+)]
 pub(in crate::encoding) fn decode_translated<'a>(
     source: Source<'a>,
     eol: DosEolLookahead,

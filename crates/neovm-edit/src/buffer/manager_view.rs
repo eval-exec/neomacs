@@ -38,7 +38,9 @@ use super::buffer::{
 use super::edit_runtime::EditRuntime;
 use super::edit_transaction::TranspositionAnchorPolicy;
 use super::overlay::OverlayModificationHook;
-use super::position::{CharRange, EmacsBytePos, EmacsByteRange, LispCharPos1, TextPositionAnchor};
+use super::position::{
+    CharPos0, CharRange, EmacsBytePos, EmacsByteRange, LispCharPos1, TextPositionAnchor,
+};
 use super::text::backend::ImplementedBufferTextBackendKind;
 use super::text_props::CasingPropertyMode;
 use super::undo::undo_list_boundary;
@@ -362,6 +364,14 @@ impl<'a> BufferManagerMut<'a> {
     #[inline]
     pub fn record_undo_point_before_command(&mut self, id: BufferId) -> Option<()> {
         self.manager.record_undo_point_before_command(id)
+    }
+
+    /// Prepare first-change/point undo before a coding conversion suppresses
+    /// per-refill undo recording. The caller later records its one insertion.
+    #[doc(hidden)]
+    pub fn prepare_coding_insert_undo(&mut self, id: BufferId, from: CharPos0) -> Option<()> {
+        self.manager.get_mut(id)?.undo_prepare_change(from);
+        Some(())
     }
 
     #[inline]
