@@ -985,11 +985,7 @@ pub fn quit_pending() -> bool {
 #[doc(hidden)]
 #[inline]
 pub fn owned_pending_for_leaf() -> u32 {
-    QUIT_REQUESTED_TLS.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .map_or(0, QuitRequest::owned_pending)
-    })
+    QUIT_REQUESTED_TLS.with(|cell| cell.borrow().as_ref().map_or(0, QuitRequest::owned_pending))
 }
 
 /// Used by `quit-flag`'s forwarding descriptor (`LispObjFwd::get` and

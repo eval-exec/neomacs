@@ -2562,9 +2562,10 @@ fn builtin_string_match_with_state_and_quit(
                     let pattern = expect_string_lossy(&args[0])?;
                     let s = expect_string_lossy(&args[1])?;
                     let start = normalize_string_start_arg(&s, args.get(2))?;
-                    let result = super::regex::string_search_full_with_case_fold_and_posix_with_quit(
-                        &pattern, &s, start, case_fold, false, quit_ctrl,
-                    );
+                    let result =
+                        super::regex::string_search_full_with_case_fold_and_posix_with_quit(
+                            &pattern, &s, start, case_fold, false, quit_ctrl,
+                        );
                     let target = if inhibit_modify { None } else { match_data };
                     commit_string_search_success(result, target)
                 }
@@ -2859,9 +2860,10 @@ fn builtin_posix_string_match_with_state_and_quit(
                     let pattern = expect_string_lossy(&args[0])?;
                     let s = expect_string_lossy(&args[1])?;
                     let start = normalize_string_start_arg(&s, args.get(2))?;
-                    let result = super::regex::string_search_full_with_case_fold_and_posix_with_quit(
-                        &pattern, &s, start, case_fold, true, quit_ctrl,
-                    );
+                    let result =
+                        super::regex::string_search_full_with_case_fold_and_posix_with_quit(
+                            &pattern, &s, start, case_fold, true, quit_ctrl,
+                        );
                     let target = if inhibit_modify { None } else { match_data };
                     commit_string_search_success(result, target)
                 }

@@ -45,13 +45,13 @@ use neovm_value::tagged::SymbolMode;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+#[doc(hidden)]
+pub use super::regex_emacs::RegexQuitControl;
 use crate::emacs_core::casefiddle::apply_replace_match_case;
 use crate::emacs_core::regex_emacs::{
     self, BufferSyntaxLookup, CaseTranslation, CompiledPattern, DefaultSyntaxLookup,
     MatchRegisters, SyntaxCacheKey, SyntaxLookup,
 };
-#[doc(hidden)]
-pub use super::regex_emacs::RegexQuitControl;
 use neovm_edit::buffer::{
     Buffer, BufferId, CharPos0, CharRange, EmacsBytePos, EmacsByteRange, LispCharPos1,
 };

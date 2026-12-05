@@ -6717,16 +6717,8 @@ fn re_match_candidate(
         Ok(mut scratch_slot) => {
             let scratch = scratch_slot.get_or_insert_with(Box::default);
             scratch.quit_ctrl = *quit_ctrl;
-            let end = re_match_candidate_in(
-                scratch,
-                pattern,
-                text,
-                pos,
-                stop,
-                syntax,
-                point,
-                &mut regs,
-            );
+            let end =
+                re_match_candidate_in(scratch, pattern, text, pos, stop, syntax, point, &mut regs);
             *quit_ctrl = scratch.quit_ctrl;
             scratch.quit_ctrl = RegexQuitControl::default();
             end
@@ -7083,7 +7075,11 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                 set_pike_fallback();
                 return None;
             }
-            if goto_fail(&mut pc, &mut d, frames, undo, regstart, regend, counters, quit_ctrl).is_none() {
+            if goto_fail(
+                &mut pc, &mut d, frames, undo, regstart, regend, counters, quit_ctrl,
+            )
+            .is_none()
+            {
                 total_failure = true;
                 break $label;
             }
@@ -8745,7 +8741,8 @@ fn check_infinite_loop(frames: &[FailFrame], origin: FailureOrigin, d: usize) ->
 /// Mirrors GNU `POP_FAILURE_POINT` (regex-emacs.c:1128): replay the undo
 /// log down to the popped frame's mark (restoring registers and counters
 /// delta-saved since the push), then resume at the frame's positions.
-#[inline(always)] // GNU's POP_FAILURE_POINT is a macro at the fail site; 70K failures per org op paid a 7-arg call each
+#[inline(always)]
+// GNU's POP_FAILURE_POINT is a macro at the fail site; 70K failures per org op paid a 7-arg call each
 #[allow(clippy::too_many_arguments)]
 fn goto_fail(
     pc: &mut usize,

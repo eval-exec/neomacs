@@ -4126,8 +4126,7 @@ impl Context {
                     .as_ref()
                     .is_some_and(|v| std::sync::Arc::ptr_eq(&v.current_buffer_id, my_id_cell))
             });
-            if is_active_carrier
-                && let Some(hook_state) = live_quit_poll_state_for_active_carrier()
+            if is_active_carrier && let Some(hook_state) = live_quit_poll_state_for_active_carrier()
             {
                 debug_assert_eq!(
                     hook_state,

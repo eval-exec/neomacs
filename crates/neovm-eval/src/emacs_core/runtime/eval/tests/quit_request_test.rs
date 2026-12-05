@@ -3053,7 +3053,9 @@ fn r9_item1_non_current_buffer_letlocal_unbind_and_raw_switch_keep_quit_pending_
     );
     let err = ctx
         .eval_str(r#"(progn (goto-char (point-min)) (re-search-forward "\\(?:a\\|b\\)*c" nil t))"#)
-        .expect_err("r9 Item 1 mirror: re-search-forward in B with inhibit-quit=nil + 1 C-g must quit");
+        .expect_err(
+            "r9 Item 1 mirror: re-search-forward in B with inhibit-quit=nil + 1 C-g must quit",
+        );
     assert!(matches!(err, neovm_value::error::EvalError::Signal { .. }));
     ctx.eval_str("(setq quit-flag nil)").unwrap();
 
@@ -3274,49 +3276,48 @@ fn r9_item3_non_retryable_leaf_and_syntax_propertize_do_not_abort_on_tty_escape(
         true
     }
     crate::test_utils::with_unit_tty_emergency_escape_hook(count_escape, || {
-            let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-            ctx.setup_thread_locals();
-            ctx.set_inhibit_quit_value(Value::T);
-            ESCAPE_CALLS.store(0, Ordering::SeqCst);
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        ctx.setup_thread_locals();
+        ctx.set_inhibit_quit_value(Value::T);
+        ESCAPE_CALLS.store(0, Ordering::SeqCst);
 
-            // Arm 2 C-g presses under inhibit-quit = t -> ControllingTtyEmergencyEscape.
-            ctx.quit_requested.request_n(2);
-            assert_eq!(
-                neovm_value::quit::poll_quit_for_leaf(),
-                neovm_value::quit::LeafQuitPoll::AbortForTtyEmergencyEscape
-            );
-            // Non-retryable `quit_pending()` MUST return false!
-            assert!(
-                !neovm_value::quit::quit_pending(),
-                "r9 Item 3: non-retryable quit_pending() must return false on ControllingTtyEmergencyEscape"
-            );
-            // Non-retryable `predicate_match` MUST complete the match cleanly!
-            let pat = neovm_value::heap_types::LispString::from_utf8(r"\(?:a\|b\)*c");
-            assert!(
-                neovm_text::emacs_core::regex::predicate_match(&pat, "ababc")
-                    .expect("predicate_match succeeds"),
-                "r9 Item 3: non-retryable predicate_match must not abort on ControllingTtyEmergencyEscape"
-            );
-            // Retryable `RegexQuitControl` explicitly passed to `re-search-forward`
-            // DOES unwind, run `maybe_quit()` -> TTY escape hook, and retry to match!
-            ctx.eval_str(
-                r#"(progn
+        // Arm 2 C-g presses under inhibit-quit = t -> ControllingTtyEmergencyEscape.
+        ctx.quit_requested.request_n(2);
+        assert_eq!(
+            neovm_value::quit::poll_quit_for_leaf(),
+            neovm_value::quit::LeafQuitPoll::AbortForTtyEmergencyEscape
+        );
+        // Non-retryable `quit_pending()` MUST return false!
+        assert!(
+            !neovm_value::quit::quit_pending(),
+            "r9 Item 3: non-retryable quit_pending() must return false on ControllingTtyEmergencyEscape"
+        );
+        // Non-retryable `predicate_match` MUST complete the match cleanly!
+        let pat = neovm_value::heap_types::LispString::from_utf8(r"\(?:a\|b\)*c");
+        assert!(
+            neovm_text::emacs_core::regex::predicate_match(&pat, "ababc")
+                .expect("predicate_match succeeds"),
+            "r9 Item 3: non-retryable predicate_match must not abort on ControllingTtyEmergencyEscape"
+        );
+        // Retryable `RegexQuitControl` explicitly passed to `re-search-forward`
+        // DOES unwind, run `maybe_quit()` -> TTY escape hook, and retry to match!
+        ctx.eval_str(
+            r#"(progn
                      (erase-buffer)
                      (insert "ababc")
                      (goto-char (point-min)))"#,
-            )
-            .unwrap();
-            let pos = ctx
-                .eval_str(r#"(re-search-forward "\\(?:a\\|b\\)*c" nil t)"#)
-                .expect("r9 Item 3: re-search-forward must escape, continue, and finish matching");
-            assert_eq!(pos, Value::fixnum(6));
-            assert!(
-                ESCAPE_CALLS.load(Ordering::SeqCst) >= 1,
-                "r9 Item 3: retryable re-search-forward must invoke controlling-TTY escape hook"
-            );
-            ctx.overwrite_owned_quit_flag(Value::NIL);
-        },
-    );
+        )
+        .unwrap();
+        let pos = ctx
+            .eval_str(r#"(re-search-forward "\\(?:a\\|b\\)*c" nil t)"#)
+            .expect("r9 Item 3: re-search-forward must escape, continue, and finish matching");
+        assert_eq!(pos, Value::fixnum(6));
+        assert!(
+            ESCAPE_CALLS.load(Ordering::SeqCst) >= 1,
+            "r9 Item 3: retryable re-search-forward must invoke controlling-TTY escape hook"
+        );
+        ctx.overwrite_owned_quit_flag(Value::NIL);
+    });
 }
 
 /// #18052 r10 Item 2: when the controlling-TTY emergency-escape host returns

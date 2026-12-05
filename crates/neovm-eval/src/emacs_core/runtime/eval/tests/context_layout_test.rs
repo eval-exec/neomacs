@@ -196,13 +196,21 @@ fn every_context_offset_is_mains() {
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
-        40376 + TEST_EXTRA + NMJIT_ERA_CACHE_EXTRA + DISPLAY_VAR_MEMO_EXTRA + QUIT_SUSPENSIONS_EXTRA,
+        40376
+            + TEST_EXTRA
+            + NMJIT_ERA_CACHE_EXTRA
+            + DISPLAY_VAR_MEMO_EXTRA
+            + QUIT_SUSPENSIONS_EXTRA,
         "Context size (debug with test instrumentation)"
     );
     #[cfg(not(debug_assertions))]
     assert_eq!(
         size_of::<Context>(),
-        40368 + TEST_EXTRA + NMJIT_ERA_CACHE_EXTRA + DISPLAY_VAR_MEMO_EXTRA + QUIT_SUSPENSIONS_EXTRA,
+        40368
+            + TEST_EXTRA
+            + NMJIT_ERA_CACHE_EXTRA
+            + DISPLAY_VAR_MEMO_EXTRA
+            + QUIT_SUSPENSIONS_EXTRA,
         "Context size (release with test instrumentation)"
     );
     let table: &[(usize, usize, &str)] = &[
