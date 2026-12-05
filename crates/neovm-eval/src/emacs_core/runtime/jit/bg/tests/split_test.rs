@@ -18,6 +18,10 @@ use neovm_value::value::Value;
 /// compiles) through the first-sight seam under `mode`, and return its
 /// machine code and CLIF, addresses masked.
 fn corpus_under(mode: BgMode) -> (Vec<String>, Vec<String>) {
+    // Compile-only comparison (leaves are never entered): pin baked heap-box
+    // addresses so aarch64 `movz`/`movk` VCode lengths never shift `regalloc2`
+    // between legacy and split runs.
+    let _pinned = crate::emacs_core::jit::compile::lowering::DeterministicBakedAddrsScope::enter();
     force_mode_for_test(Some(mode));
     force_deopt_for_test(false);
     let mut ev = Context::new(crate::test_utils::unit_runtime());

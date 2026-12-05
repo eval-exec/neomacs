@@ -461,7 +461,12 @@ pub(crate) fn corpus() -> Vec<(Vec<Op>, Vec<Value>, usize)> {
 
 /// Compile every corpus body through the cache (a fresh function object per
 /// body, so each compiles) and return its captured code.
+///
+/// Pins baked heap-box addresses via [`lowering::DeterministicBakedAddrsScope`]
+/// so separate compiles never execute the leaves and cannot flake on aarch64
+/// when a fresh heap box lands on a 64 KiB boundary (`0x..._0000`).
 fn compile_corpus() -> Vec<String> {
+    let _pinned = lowering::DeterministicBakedAddrsScope::enter();
     force_deopt_for_test(false);
     let mut ev = Context::new(crate::test_utils::unit_runtime());
     let ctx = &mut ev as *mut Context;
