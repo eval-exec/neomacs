@@ -5,7 +5,7 @@
 
 use super::*;
 use neovm_value::error::Flow;
-use neovm_value::intern::SymbolMode;
+use neovm_value::tagged::SymbolMode;
 
 mod translate;
 use neovm_edit::buffer::{CharLen, CharPos0, CharRange, TextPropertyTable};

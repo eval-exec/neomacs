@@ -9,6 +9,7 @@ use super::*;
 use neovm_edit::buffer::{BufferId, CharLen, InsertionType, MarkerRef, TextChange, TextEditRange};
 use neovm_value::error::{Flow, RetainedLispValue, signal};
 use neovm_value::heap_types::LispString;
+use neovm_value::tagged::SymbolMode;
 
 #[derive(Clone, Copy)]
 pub(super) enum Request {
