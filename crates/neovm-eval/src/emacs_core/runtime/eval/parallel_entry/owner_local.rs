@@ -1124,10 +1124,19 @@ pub(super) fn run_owner_thread_function<A>(
         #[cfg(test)]
         SERIAL_OWNER_RUNS_FOR_TEST.fetch_add(1, Ordering::Relaxed);
         let args_start = ev.bc_buf.len();
+        // GNU charges the thread function's own funcall against
+        // `max-lisp-eval-depth` (thread.c `run_thread` -> `Ffuncall`, eval.c
+        // `lisp_eval_depth++`), so the body runs one level deep. VmExec
+        // counts its entry frame the same way; the serial owner enters the
+        // body directly, so it takes that level here. A depth of 1 can never
+        // exceed the limit (GNU's floor is 100), so there is no check to make
+        // and nothing to signal while detached.
+        ev.depth += 1;
         let result = {
             let mut vm = Vm::for_owner(ev, &mut port);
             vm.execute_from_stack_args(bc, args_start, 0, function)
         };
+        ev.depth -= 1;
         #[cfg(test)]
         record_call_escapes_for_test(&port.call_escapes);
         // Back under a ticket (a no-op when a signal already left the owner

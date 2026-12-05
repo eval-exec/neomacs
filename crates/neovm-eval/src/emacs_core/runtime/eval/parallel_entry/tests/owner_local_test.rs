@@ -2497,3 +2497,55 @@ fn nmjit_osr_excluded_on_parallel_owner() {
 
     ctx.green_teardown();
 }
+
+/// The K at which an owner's `(p4-rec K)` first signals `excessive-lisp-nesting`
+/// under `max-lisp-eval-depth` 120, with the values and the last errors around
+/// it: `(K (thread-join) (car-safe (thread-last-error t)))` for K in 116..=122.
+fn owner_depth_transition(ctx: &mut Context) -> String {
+    eval_printed(
+        ctx,
+        "(let ((saved max-lisp-eval-depth) out)
+           (setq max-lisp-eval-depth 120)
+           (setq out
+                 (mapcar (lambda (k)
+                           (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-rec k) \"depth\")))
+                             (list k (thread-join th) (car-safe (thread-last-error t)))))
+                         '(116 117 118 119 120 121 122)))
+           (setq max-lisp-eval-depth saved)
+           out)",
+    )
+}
+
+/// The serial owner charges its thread function's own frame against
+/// `max-lisp-eval-depth`, as GNU's `run_thread` -> `Ffuncall` does and as
+/// VmExec's entry frame does. Both engines must therefore put the first
+/// `excessive-lisp-nesting` at the same recursion depth. Before the fix the
+/// serial owner entered the body without that level and allowed one more
+/// frame than VmExec (and than GNU: see the oracle row
+/// `nmjit_oracle_serial_owner_call_at_the_depth_ceiling_signals_like_gnu`).
+#[test]
+fn serial_owner_and_vmexec_reach_the_depth_ceiling_at_the_same_frame() {
+    let serial = {
+        let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+        super::owner_local::force_vmexec_for_test(false);
+        let mut ctx = with_prelude();
+        let out = owner_depth_transition(&mut ctx);
+        ctx.green_teardown();
+        out
+    };
+    let vmexec = {
+        super::owner_local::force_vmexec_for_test(true);
+        let mut ctx = with_prelude();
+        let out = owner_depth_transition(&mut ctx);
+        ctx.green_teardown();
+        super::owner_local::force_vmexec_for_test(false);
+        out
+    };
+    assert_eq!(serial, vmexec, "the engines disagree on the depth ceiling");
+    // The sweep straddles the ceiling: some K return, the rest signal.
+    assert!(
+        serial.starts_with("((116 116 nil)") && serial.ends_with("(122 nil error))"),
+        "the sweep crosses the ceiling: {serial}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+}
