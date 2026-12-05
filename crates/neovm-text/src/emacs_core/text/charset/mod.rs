@@ -1525,15 +1525,18 @@ impl CharsetRegistry {
     }
 
     fn snapshot(&self) -> CharsetRegistrySnapshot {
-        // Materialize aliases as concrete charset entries so they survive the
-        // legacy dump mirror. A colliding alias must not overwrite a physical
-        // definition: modern snapshots preserve all alias mappings explicitly.
-        // Snapshots are taken after
-        // loadup, so the resolved target's plist is already final (e.g. it
-        // includes `preferred-coding-system`); a materialized clone therefore
-        // carries the same data the dynamic alias would resolve to.
+        // Physical slots survive even when their public names become aliases.
+        // Other entries are materialized mirrors, not physical definitions:
+        // rebuild them from current captured bindings on every snapshot. A
+        // previous restore or raw fixture may leave a stale mirror in the map
+        // after an alias is rebound; exporting it would pair an obsolete ID
+        // with the authoritative new binding.
         let alias_clones = self.bindings.iter().filter_map(|(&alias, binding)| {
-            if self.charsets.contains_key(&alias) {
+            if self
+                .charsets
+                .get(&alias)
+                .is_some_and(|info| self.physical_identity(info.id) == Some(alias))
+            {
                 return None;
             }
             self.plists.get(binding.plist as usize)?;
@@ -1550,6 +1553,7 @@ impl CharsetRegistry {
         let mut charsets = self
             .charsets
             .values()
+            .filter(|info| self.physical_identity(info.id) == Some(info.name))
             .cloned()
             .chain(alias_clones)
             .map(|info| CharsetInfoSnapshot {

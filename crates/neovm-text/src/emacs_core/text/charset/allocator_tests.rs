@@ -81,7 +81,21 @@ fn sparse_fixture_slots_and_alias_mirrors_restore_without_numeric_retargeting() 
 
     // Rebinding the real slot's public name cannot erase numeric membership.
     registry.define_alias(physical, intern("unicode"));
-    let mut restored = CharsetRegistry::restore(registry.snapshot());
+    let snapshot = registry.snapshot();
+    assert!(matches!(
+        &registry.charsets[&alias].method,
+        CharsetMethod::Offset(0x1000)
+    ));
+    assert!(matches!(
+        &snapshot
+            .charsets
+            .iter()
+            .find(|info| info.name == alias)
+            .unwrap()
+            .method,
+        CharsetMethodSnapshot::Offset(0)
+    ));
+    let mut restored = CharsetRegistry::restore(snapshot);
     assert_eq!(restored.physical_ids, registry.physical_ids);
     assert_eq!(restored.physical_identity(900), Some(physical));
     assert_eq!(restored.id(physical), Some(2));
@@ -117,4 +131,55 @@ fn exhausted_physical_frontier_does_not_mutate_registry() {
     define(&mut registry, "ascii", Some(0));
     assert_eq!(registry.next_id, MAX_CHARSET_COUNT);
     assert_eq!(registry.physical_identity(0), Some(intern("ascii")));
+}
+
+#[test]
+fn repeated_snapshot_rebuilds_rebound_alias_mirrors_and_keeps_physical_slots() {
+    crate::test_utils::init_test_tracing();
+    let mut registry = CharsetRegistry::new();
+    let a = define(&mut registry, "allocator-cycle-a", Some(251));
+    let b = define(&mut registry, "allocator-cycle-b", Some(250));
+    let alias = intern("allocator-cycle-alias");
+    registry.define_alias(alias, a);
+    let first = registry.snapshot();
+    let expected_mule_tables = first.emacs_mule_tables;
+    assert_eq!(
+        first
+            .charsets
+            .iter()
+            .find(|info| info.name == alias)
+            .unwrap()
+            .id,
+        5
+    );
+
+    let mut restored = CharsetRegistry::restore(first);
+    // The restored mirror remains stale in memory. Public lookup already
+    // follows B; a second snapshot must regenerate the mirror from B too.
+    assert_eq!(restored.charsets[&alias].id, 5);
+    restored.define_alias(alias, b);
+    restored.define_alias(a, b);
+    assert_eq!(restored.id(alias), Some(6));
+    let second = restored.snapshot();
+    assert_eq!(second.next_id, 7);
+    for (name, id) in [(a, 5), (b, 6), (alias, 6)] {
+        let entries: Vec<_> = second
+            .charsets
+            .iter()
+            .filter(|info| info.name == name)
+            .collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, id);
+    }
+    assert_eq!(second.emacs_mule_tables, expected_mule_tables);
+
+    let mut twice_restored = CharsetRegistry::restore(second);
+    assert_eq!(twice_restored.charsets[&alias].id, 6);
+    assert_eq!(twice_restored.id(a), Some(6));
+    assert_eq!(twice_restored.physical_identity(5), Some(a));
+    assert_eq!(twice_restored.physical_identity(6), Some(b));
+    let next = define(&mut twice_restored, "allocator-cycle-next", None);
+    assert_eq!(twice_restored.id(next), Some(7));
+    assert_eq!(twice_restored.physical_identity(7), Some(next));
+    assert_eq!(twice_restored.next_id, 8);
 }
