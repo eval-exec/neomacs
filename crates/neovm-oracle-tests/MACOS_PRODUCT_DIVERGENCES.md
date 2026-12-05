@@ -225,3 +225,65 @@ Fix class: per-host variable table.
 | # | test | GNU NS | Neomacs |
 |---|---|---|---|
 | 115 | `oracle_divergence::divergence::frame_font_display::divergence_pointer_shape` | OK (nil nil t t) | OK (t t t t) |
+
+## Deliberate cross-platform policy (outside the fix queue)
+
+### Image cache byte accounting (`image-cache-size`) and `image-mask-p`
+
+**Policy:** Neomacs's `(image-cache-size)` accounting and `(image-mask-p)` follow
+the pinned GNU 31.1 `linux-gtk3` (`USE_CAIRO`) contract on every OS (including
+macOS), while GPU eviction tracks actual RGBA texture bytes (`width * height * 4`).
+Neomacs does **not** emulate `macos-ns`'s AppKit `NSBitmapImageRep` byte counts
+or `HAVE_NS`'s `nil`-everywhere `image-mask-p`.
+
+**GNU 31.1 (`a360712c9d272d950d8d8255ef74570f7e90b7d9`) source contract:**
+- `USE_CAIRO` (`src/image.c:243-246, 2474-2486`): `image_size_in_bytes` adds
+  the `CAIRO_FORMAT_RGB24` pixmap (`height * width * 4`) plus, when
+  `img->mask != NULL`, a `CAIRO_FORMAT_A8` clipping-mask surface
+  (`height * ((width + 3) & ~3)`).
+- `HAVE_NS` (`src/image.c:2500-2504`, `src/nsimage.m:260-263, 634-648`):
+  `ns_image_size_in_bytes` delegates to `-[EmacsImage sizeInBytes]`
+  (`/* Approximate allocated size of image in bytes. */`), summing
+  `[bmr bytesPerRow] * [bmr numberOfPlanes] * [bmr pixelsHigh]` across AppKit
+  `NSBitmapImageRep` representations.
+- `HAVE_NS` never populates `img->mask`: `xpm_load` (`src/image.c:6343-6575`)
+  and `image_build_heuristic_mask` (`src/image.c:7368-7452`) guard mask
+  allocation with `#ifndef HAVE_NS` and mutate alpha in place via
+  `ns_set_alpha` (`initForXPMWithDepth` at `src/nsimage.m:414-434` uses a
+  4-plane planar rep, `w * h * 4`); `ns_load_image` (`src/nsimage.m:152-204`,
+  under `--with-native-image-api`) sets only `img->pixmap`. As a result,
+  `Fimage_mask_p` (`src/image.c:1692-1713`) returns `nil` for every image.
+- `src/nsmenu.m:1194-1209`: `update_frame_tool_bar_1` calls `lookup_image` and
+  `prepare_image_for_display` for toolbar items on redisplay, re-populating
+  `image-cache-size` after `(clear-image-cache t)`.
+
+**Attested `macos-ns` probe (GNU Emacs 31.1 `macos-ns`, `frame-scale-factor = 2.0`):**
+
+Startup toolbar cache on `macos-ns` was `before = 45120`, `r1 = 45120`,
+`sit = 45120` (`2 * 22560` across the 10 startup toolbar XPMs), and
+`(clear-image-cache t)` followed by `(redisplay t)` re-populated
+`(0 22560 22560)` rather than `(0 0 0)`.
+
+| Case | GNU `macos-ns` delta (`add / flush`) | GNU `macos-ns` `image-mask-p` | Neomacs `USE_CAIRO` policy (`add / flush`, `image-mask-p`) |
+|---|---|---|---|
+| `png-rgb` (5×3 opaque RGB) | `+60 / -60` | `nil` | `+60 / -60`, `nil` |
+| `png-rgb` `:mask heuristic` | `+60 / -60` | `nil` | `+84 / -84`, `t` (+24 A8) |
+| `png-rgb` `:mask nil` | `+60 / -60` | `nil` | `+60 / -60`, `nil` |
+| `png-rgba` (2×1 RGBA) | `+8 / -8` | `nil` | `+8 / -8`, `nil` |
+| `png-rgba` `:mask heuristic` | `+8 / -8` | `nil` | `+12 / -12`, `t` (+4 A8) |
+| `png-trns-bin` (2×1 binary `tRNS`) | `+8 / -8` | `nil` | `+12 / -12`, `t` (+4 A8) |
+| `png-trns-bin` `:mask nil` | `+8 / -8` | `nil` | `+8 / -8`, `nil` |
+| `png-trns-semi` (2×1 semi `tRNS`) | `+6 / -6` (AppKit 3bpp rep) | `nil` | `+8 / -8`, `nil` |
+| `gif-1x1` | `+4 / -4` | `nil` | `+4 / -4`, `nil` |
+| `svg-5x3` (`:scale 1`) | `+240 / -240` (Retina 2× raster) | `nil` | `+60 / -60` at 1×, `nil` |
+| `svg-5x3` `:mask heuristic` | `+240 / -240` (Retina 2× raster) | `nil` | `+84 / -84` at 1×, `t` |
+| `xpm-5x3` (`None` pixel) | `+60 / -60` | `nil` | `+84 / -84`, `t` (+24 A8) |
+| `xpm-5x3` `:mask nil` | `+60 / -60` | `nil` | `+60 / -60`, `nil` |
+
+Neomacs runs a single cross-platform `wgpu` + Rust image decoder (`window-system`
+`= neo`) without AppKit `NSBitmapImageRep`s. Emulating `macos-ns` would either
+require emulating AppKit representation quirks (3bpp semi-`tRNS`, Retina-scaled
+SVG byte counts, toolbar re-population after clear) and returning `nil` from
+`image-mask-p` for all images on macOS, or dropping mask bytes alone and making
+`image-mask-p` disagree with `image-cache-size` while matching neither oracle.
+Keeping one `USE_CAIRO`-pinned contract across all OSes avoids both.
