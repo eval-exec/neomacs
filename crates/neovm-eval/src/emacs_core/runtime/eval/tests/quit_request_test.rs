@@ -2084,6 +2084,10 @@ fn sf2_no_production_set_quit_flag_value_calls() {
         ),
         (
             "crates/neovm-eval/src/emacs_core/runtime/eval/green/switch.rs",
+            "Context::parallel_host_typed",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/green/switch.rs",
             "Context::green_main_job_with",
         ),
     ];

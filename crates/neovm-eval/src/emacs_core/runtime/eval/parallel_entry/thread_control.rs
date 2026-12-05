@@ -481,6 +481,20 @@ std::thread_local! {
     static SERIAL_TURN_PARK_SCOPE: Cell<Option<ActiveSerialParkScope>> = const { Cell::new(None) };
 }
 
+/// Return this OS thread's active parallel-owner [`ThreadKey`] when `ctx` is
+/// running inside a parkable `SerialTurn` scope (`with_park_scope_on_frame`).
+pub(crate) fn active_serial_park_key(ctx: &Context) -> Option<ThreadKey> {
+    let expected = ActiveSerialTurn::for_context(ctx);
+    SERIAL_TURN_PARK_SCOPE.with(|slot| {
+        let taken = slot.take();
+        let key = taken
+            .as_ref()
+            .and_then(|scope| (scope.owner == expected).then_some(scope.key));
+        slot.set(taken);
+        key
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn has_active_serial_park_scope_for_test() -> bool {
     SERIAL_TURN_PARK_SCOPE.with(|slot| {
@@ -597,7 +611,16 @@ where
 
         // 2. Register wait in Green `Control` BEFORE detaching/returning
         //    the ticket so wakes/deadlock checks see the wait atomically.
-        let registered_wait = !matches!(wait, ParkWait::Yield);
+        //    For routed `ParkWait::Host(hk)` (`native_body.is_none()`),
+        //    `Control::submit_parallel_host_request` already atomically
+        //    registered `Wait::HostRequest(hk)`, set `OwnerLocation::Receiving`,
+        //    cleared `parallel.wake`, queued the request, and nudged Main —
+        //    calling `begin_parallel_wait` a second time would risk clobbering
+        //    a fast Main completion's wake. Synthetic test `ParkWait::Host(hk)`
+        //    calls that supply an explicit `native_body` still register via
+        //    `begin_parallel_wait` and run `native_body` to completion.
+        let is_routed_host_wait = matches!(wait, ParkWait::Host(_)) && native_body.is_none();
+        let registered_wait = !matches!(wait, ParkWait::Yield) && !is_routed_host_wait;
         match wait {
             ParkWait::Yield => {}
             ParkWait::Mutex(id) => control.begin_parallel_wait(owner_key, Wait::Mutex(id)),
@@ -612,7 +635,9 @@ where
             }
             ParkWait::Native => control.begin_parallel_wait(owner_key, Wait::Native),
             ParkWait::Host(hk) => {
-                control.begin_parallel_wait(owner_key, Wait::HostRequest(hk));
+                if !is_routed_host_wait {
+                    control.begin_parallel_wait(owner_key, Wait::HostRequest(hk));
+                }
             }
         }
 
@@ -623,7 +648,19 @@ where
         let (_snapshot, park_token) = match state.ops.detach_owner_for_collect(ev, epoch) {
             Ok(parts) => parts,
             Err(refusal) => {
-                if registered_wait {
+                if let ParkWait::Host(hk) = wait
+                    && is_routed_host_wait
+                {
+                    let leases = control.abort_unstarted_parallel_host_request(owner_key, hk);
+                    for lease in leases {
+                        if let Err(failure) = lease.try_finish() {
+                            let (lease, _) = failure.into_parts();
+                            ev.with_green_runtime(|runtime| {
+                                runtime.parked.borrow_mut().push_retained(lease);
+                            });
+                        }
+                    }
+                } else if registered_wait {
                     control.end_parallel_wait(owner_key);
                 }
                 frame.put_state(state);
@@ -656,10 +693,13 @@ where
             ParkWait::Select { wait_end } => {
                 control.wait_parallel_select(owner_key, &owner_wake, wait_end)
             }
+            ParkWait::Host(hk) if is_routed_host_wait => {
+                control.wait_parallel_host_settlement(owner_key, hk, &owner_wake)
+            }
             ParkWait::Native | ParkWait::Host(_) => {
                 // Row 3: `thread-signal` does NOT wake `Wait::Native` or
-                // `Wait::HostRequest`; run the native/host wait to its own
-                // completion, then transition back to `ParallelActive`.
+                // synthetic `Wait::HostRequest`; run the native wait to its
+                // own completion, then transition back to `ParallelActive`.
                 if let Some(run_wait) = native_body {
                     run_wait();
                 }
@@ -1039,6 +1079,44 @@ impl Context {
             }
         }
         Ok(())
+    }
+
+    /// Validate all pre-park invariants (`switch_refusal`, installed
+    /// `SERIAL_TURN_PARK_SCOPE` matching `ActiveSerialTurn::for_context(self)`,
+    /// and `check_parallel_shutdown`) BEFORE submitting a side-effecting host
+    /// request to `Control` (`#20299` Item 4).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn preflight_parallel_park_in_turn(
+        &mut self,
+        op_name: &str,
+    ) -> Result<ThreadKey, Flow> {
+        if let Some(refusal) = super::super::green::switch::switch_refusal(self) {
+            return Err(signal(LispCondition::Error, vec![Value::string(refusal)]));
+        }
+        let actual = ActiveSerialTurn::for_context(self);
+        let Some(scope) = SERIAL_TURN_PARK_SCOPE.with(Cell::take) else {
+            return Err(signal(
+                LispCondition::Error,
+                vec![Value::string(format!(
+                    "neovm internal error: {op_name} called in an unbridged parallel serial turn"
+                ))],
+            ));
+        };
+        let key = scope.key;
+        let expected = scope.owner;
+        let owner_matches = expected == actual;
+        SERIAL_TURN_PARK_SCOPE.with(|slot| slot.set(Some(scope)));
+        if !owner_matches {
+            return Err(signal(
+                LispCondition::Error,
+                vec![Value::string(format!(
+                    "neovm internal error: {op_name} park bridge mismatch for parallel serial turn (expected {expected:?}, got {actual:?})"
+                ))],
+            ));
+        }
+        self.check_parallel_shutdown(key)?;
+        Ok(key)
     }
 
     /// Park the currently active parallel serial turn through the scoped

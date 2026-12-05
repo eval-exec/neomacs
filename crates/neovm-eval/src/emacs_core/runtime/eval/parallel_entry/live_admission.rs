@@ -1624,7 +1624,7 @@ impl Context {
         {
             return Ok(());
         }
-        if self.hosts_native_session() {
+        if self.hosts_native_session() && !self.hosted_parallel_era_allowed() {
             return Err(LiveEraOpenError::HostedSession);
         }
         if self.gc_driver_active || self.gc_inhibit_depth > 0 {

@@ -1164,6 +1164,24 @@ impl Context {
         self.display_host.is_some() || self.has_host_input() || self.in_hosted_green_session()
     }
 
+    /// Phase 2 opt-in flag allowing a live parallel era in a hosted display/input
+    /// session (`PARALLEL-IN-HOSTED-r6` §6). Default is `false` unless
+    /// `NEOVM_PARALLEL_HOSTED=1` or toggled via [`Self::set_allow_hosted_parallel_era`].
+    #[inline]
+    pub(crate) fn hosted_parallel_era_allowed(&self) -> bool {
+        self.green_runtime_ref()
+            .as_ref()
+            .is_some_and(|rt| rt.allow_hosted_parallel_era.get())
+    }
+
+    /// Opt this session into (or out of) Phase 2 hosted parallel-era admission.
+    #[doc(hidden)]
+    pub fn set_allow_hosted_parallel_era(&self, allow: bool) {
+        if let Some(rt) = self.green_runtime_ref().as_ref() {
+            rt.allow_hosted_parallel_era.set(allow);
+        }
+    }
+
     pub fn set_display_host(&mut self, mut host: Box<dyn DisplayHost>) {
         let _ = host.set_visual_config(self.visual_config().clone());
         // A dump or an earlier init form can set the variable before the

@@ -141,6 +141,10 @@ pub(crate) struct GreenRuntime {
     /// cleanly by `green_teardown`.
     pub(crate) live_era:
         std::cell::RefCell<Option<super::parallel_entry::live_admission::LiveEraRuntime>>,
+    /// Phase 2 opt-in gate allowing a live parallel era inside a hosted
+    /// display/input session (`PARALLEL-IN-HOSTED-r6` §6; deleted wholesale in
+    /// Phase 5 alongside `LiveEraOpenError::HostedSession`).
+    pub(crate) allow_hosted_parallel_era: std::cell::Cell<bool>,
     /// Test-only observation hook invoked in `try_synthesize_quit_char_for_read_char`
     /// right before the idle-reader quit claim (on r4: between the gate read and
     /// the take). Absent from production layouts. The hook is `Send` so this
@@ -292,6 +296,9 @@ impl Context {
             carriers: carrier::CarrierPool::new(),
             parallel_admitted: Default::default(),
             live_era: Default::default(),
+            allow_hosted_parallel_era: std::cell::Cell::new(
+                std::env::var_os("NEOVM_PARALLEL_HOSTED").is_some_and(|v| v == "1" || v == "true"),
+            ),
             #[cfg(any(test, feature = "test-support"))]
             before_quit_claim: Default::default(),
         }));
@@ -591,6 +598,11 @@ impl Context {
         owner.setup_thread_locals();
         owner.republish_owner_mirrors();
         owner.unstow_serial_world_state();
+        // Adopt all 5 World frontend seams at construction (strictly AFTER
+        // `unstow_serial_world_state` sets `CarriedHolder::Held` so
+        // `world_held_here()` holds) so hosted parallel owners see the same
+        // frontend hooks as Green Baton owners (`PARALLEL-IN-HOSTED-r6` §2.4).
+        owner.adopt_frontend_seams_at_construction();
         owner
     }
 
@@ -801,6 +813,9 @@ impl GreenRuntime {
             carriers: carrier::CarrierPool::new(),
             parallel_admitted: Default::default(),
             live_era: Default::default(),
+            allow_hosted_parallel_era: std::cell::Cell::new(
+                std::env::var_os("NEOVM_PARALLEL_HOSTED").is_some_and(|v| v == "1" || v == "true"),
+            ),
             #[cfg(any(test, feature = "test-support"))]
             before_quit_claim: Default::default(),
         })
@@ -964,6 +979,11 @@ impl Context {
         owner.setup_thread_locals();
         owner.republish_owner_mirrors();
         owner.unstow_serial_world_state();
+        // Adopt all 5 World frontend seams at construction (strictly AFTER
+        // `unstow_serial_world_state` sets `CarriedHolder::Held` so
+        // `world_held_here()` holds) so hosted parallel owners see the same
+        // frontend hooks as Green Baton owners (`PARALLEL-IN-HOSTED-r6` §2.4).
+        owner.adopt_frontend_seams_at_construction();
         owner
     }
     /// Seat this main owner with an already-issued Baton (after

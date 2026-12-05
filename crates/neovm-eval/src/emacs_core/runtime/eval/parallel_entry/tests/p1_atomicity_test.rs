@@ -115,29 +115,40 @@ fn p1_a1_function_cell_racing_fset_defalias_fmakunbound_under_concurrent_world_t
         assert_eq!(eval_printed(&mut ctx, ATOMICITY_PRELUDE), "t");
         ctx.ensure_live_parallel_era().unwrap();
 
-        // Phase 1: fset / defalias alternation while 2 detached owners call `p1-target`
-        // purely owner-locally (`escapes == 0`).
+        // Warm owner-mode admission cells for both `p1-fn-a` and `p1-fn-b`
+        // (and `p1-loop-call-target`) once before measuring the zero-escape race.
         assert_eq!(
             eval_printed(
                 &mut ctx,
-                "(progn (fset 'p1-target (symbol-function 'p1-fn-a)) t)"
+                r#"(progn
+                     (fset 'p1-target (symbol-function 'p1-fn-a))
+                     (thread-join (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 1) "p1-wa"))
+                     (fset 'p1-target (symbol-function 'p1-fn-b))
+                     (thread-join (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 1) "p1-wb"))
+                     (fset 'p1-target (symbol-function 'p1-fn-a))
+                     t)"#,
             ),
             "t"
         );
+        let _ = super::owner_local::take_call_escapes_for_test();
         let before = ctx.parallel_turn_stats_snapshot().unwrap();
         let out = eval_printed(
             &mut ctx,
             r#"(let ((fn-a (symbol-function 'p1-fn-a))
                      (fn-b (symbol-function 'p1-fn-b))
-                     (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 200000) "p1-fn-r1"))
-                     (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 200000) "p1-fn-r2")))
+                     (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 2000000) "p1-fn-r1"))
+                     (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 2000000) "p1-fn-r2")))
+                 ;; Yield once so t1/t2 complete their bootstrap tickets and enter
+                 ;; detached owner mode, then race fset/defalias continuously while
+                 ;; Main holds WorldTurn concurrently under the out-of-stop hook.
+                 (thread-yield)
                  (let ((i 0))
-                   (while (and (< i 50000) (or (thread-live-p t1) (thread-live-p t2)))
-                     (if (= (% i 128) 0)
-                       (thread-yield))
+                   (while (and (< i 200000) (or (thread-live-p t1) (thread-live-p t2)))
                      (if (= (% i 2) 0)
                          (fset 'p1-target fn-b)
                        (defalias 'p1-target fn-a))
+                     (if (and (> i 0) (= (% i 4096) 0))
+                       (thread-yield))
                      (setq i (1+ i))))
                  (list (thread-join t1) (thread-join t2)))"#,
         );
@@ -145,10 +156,11 @@ fn p1_a1_function_cell_racing_fset_defalias_fmakunbound_under_concurrent_world_t
             out, "(11 11)",
             "{label}: function_cell race must observe zero torn values AND both old & new functions concurrently (got {out})"
         );
+        let call_escapes = super::owner_local::take_call_escapes_for_test();
         let after = ctx.parallel_turn_stats_snapshot().unwrap();
         assert_eq!(
             after.escapes, before.escapes,
-            "{label}: fset/defalias reader loop must stay purely turn-free (before={before:?}, after={after:?})"
+            "{label}: fset/defalias reader loop must stay purely turn-free (call_escapes={call_escapes:?}, before={before:?}, after={after:?})"
         );
 
         // Phase 2: fmakunbound / fset alternation — every call either returns 101
@@ -421,6 +433,20 @@ fn p1_a3_cons_field_read_opcodes_racing_setcar_setcdr_under_concurrent_world_tic
         assert_eq!(eval_printed(&mut ctx, opcode_defs), "t");
         ctx.ensure_live_parallel_era().unwrap();
 
+        // Warm owner-mode admission cells once before measuring zero-escape loop.
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                r#"(let ((c (cons 11 11)))
+                     (thread-join (neomacs-make-parallel-thread (p1-thunk 'p1-op-car      1 c 11 22) "p1-w1"))
+                     (thread-join (neomacs-make-parallel-thread (p1-thunk 'p1-op-cdr      1 c 11 22) "p1-w2"))
+                     (thread-join (neomacs-make-parallel-thread (p1-thunk 'p1-op-car-safe 1 c 11 22) "p1-w3"))
+                     (thread-join (neomacs-make-parallel-thread (p1-thunk 'p1-op-cdr-safe 1 c 11 22) "p1-w4"))
+                     t)"#,
+            ),
+            "t"
+        );
+
         let before = ctx.parallel_turn_stats_snapshot().unwrap();
         let out = eval_printed(
             &mut ctx,
@@ -433,11 +459,11 @@ fn p1_a3_cons_field_read_opcodes_racing_setcar_setcdr_under_concurrent_world_tic
                    (while (and (< i 50000)
                                (or (thread-live-p t1) (thread-live-p t2)
                                    (thread-live-p t3) (thread-live-p t4)))
-                     (if (= (% i 128) 0)
-                       (thread-yield))
                      (let ((v (if (= (% i 2) 0) 22 11)))
                        (setcar cell v)
                        (setcdr cell v))
+                     (if (and (> i 0) (= (% i 128) 0))
+                       (thread-yield))
                      (setq i (1+ i))))
                  (list (thread-join t1) (thread-join t2) (thread-join t3) (thread-join t4)))"#,
         );

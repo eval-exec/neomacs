@@ -544,6 +544,10 @@ pub(super) enum ServiceReturn {
         key: HostRequestKey,
         baton: TurnRight,
     },
+    /// Main's `transfer_era` selected another native wake directly for Main
+    /// (e.g. a queued sibling parallel host request) after completing a
+    /// parallel host request.
+    WakeNext(Wake),
 }
 
 /// Metadata prepared while the registry still owns its linear slice. It is
@@ -1339,6 +1343,13 @@ enum EraState {
     EraOpen(EraLink),
 }
 
+struct ParallelHostRequestEntry {
+    target: super::host_service::ParallelTarget,
+    request: Option<crate::host_effect::contracts::OwnedNativeData>,
+    defers_cancellation: bool,
+    target_signal_deferred: bool,
+}
+
 #[derive(Default)]
 pub(super) struct ControlState {
     // Participants registered with Green `Control` (E5.3 D1): Baton threads
@@ -1361,6 +1372,15 @@ pub(super) struct ControlState {
     services: BTreeMap<HostRequestKey, ServiceMetadata>,
     pending_services: VecDeque<HostRequestKey>,
     pending_acquires: VecDeque<NativeAcquire>,
+    /// Strictly `Send` host-root records for hosted parallel owners
+    /// (`PARALLEL-IN-HOSTED-r6` §2.5.1 N3). Never locked by GC.
+    host_roots: super::host_service::HostRootRecords,
+    /// Active parallel host requests awaiting or undergoing Main service.
+    parallel_host_requests: BTreeMap<HostRequestKey, ParallelHostRequestEntry>,
+    /// Terminal settlements awaiting acknowledgement by their parallel owners.
+    parallel_host_settlements: BTreeMap<HostRequestKey, super::host_service::NativeSettlement>,
+    /// Monotonic per-submission `SerialTurnId` sequence for parallel host hops.
+    next_serial_turn_id: u64,
     main_os_thread: Option<std::thread::ThreadId>,
     /// Test-only (S3b.1 hop-roots): the next served requester is made
     /// runnable instead of receiving the Baton directly, so a runnable main
@@ -4905,6 +4925,15 @@ impl Control {
                     wake.wake();
                     false
                 }
+                // `Control::close()` MUST also wake parallel owners parked in
+                // `Wait::HostRequest(_)` so shutdown unwinds cleanly without
+                // hanging (`PARALLEL-IN-HOSTED-r6` §2.4).
+                Some(Wait::HostRequest(_)) if state.closing => {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(state, key, Wait::ParallelActive);
+                    wake.wake();
+                    false
+                }
                 // `Wait::Native` and `Wait::HostRequest` are never interrupted
                 // by `thread-signal` or scheduler wakes (E5.3 Row 3); parallel
                 // owners never enter Baton's `ReadyQueue`.
@@ -7002,6 +7031,18 @@ impl Control {
     pub fn close(&self) {
         let mut state = self.state();
         state.closing = true;
+        state.host_roots.begin_closing();
+        let pending_parallel = std::mem::take(&mut state.parallel_host_requests);
+        for (key, _) in pending_parallel {
+            state.pending_services.retain(|k| *k != key);
+            state.services.remove(&key);
+            state.parallel_host_settlements.entry(key).or_insert(
+                super::host_service::NativeSettlement::Completed(
+                    super::host_service::NativeOutcome::HostClosed,
+                ),
+            );
+            state.host_roots.mark_terminal(key);
+        }
         if let EraState::EraOpen(era) = &state.era {
             era.waiter.set_closing();
         }
@@ -7019,6 +7060,322 @@ impl Control {
         }
         drop(state);
         self.notify_select();
+    }
+
+    // =========================================================================
+    // Hosted parallel-owner host-service routing (`PARALLEL-IN-HOSTED-r6` §2.4-2.5)
+    // =========================================================================
+
+    /// Submit one typed host request from a hosted parallel owner holding a
+    /// `SerialTurn` (`HostOwnerAuthority`), atomically registering
+    /// `Wait::HostRequest(key)`, `OwnerLocation::Receiving`, `pending_services`,
+    /// and nudging Main (`HostServiceReady` + `notify_select`).
+    pub(super) fn submit_parallel_host_request(
+        &self,
+        authority: &super::host_service::HostOwnerAuthority<'_>,
+        owner: ThreadKey,
+        request: crate::host_effect::contracts::OwnedNativeData,
+    ) -> Result<
+        (super::host_service::ParallelTarget, HostRequestKey),
+        super::host_service::HostRootError,
+    > {
+        let (target, key) = {
+            let mut state = self.state();
+            if state.closing {
+                return Err(super::host_service::HostRootError::Closed);
+            }
+            let next_id = state
+                .next_serial_turn_id
+                .checked_add(1)
+                .ok_or(super::host_service::HostRootError::IdentityExhausted)?;
+            let turn = super::host_service::SerialTurnId::new(
+                NonZeroU64::new(next_id)
+                    .ok_or(super::host_service::HostRootError::IdentityExhausted)?,
+            );
+            let target = super::host_service::ParallelTarget::new(owner, turn);
+            let key = state
+                .host_roots
+                .prepare_parallel(authority, target, Vec::new())?;
+            state.next_serial_turn_id = next_id;
+            let defers_cancellation = request.defers_cancellation();
+            state.services.insert(
+                key,
+                ServiceMetadata {
+                    requester: owner,
+                    kind: ServiceKind::NativeHost,
+                    phase: ServicePhase::Reserved,
+                },
+            );
+            state.parallel_host_requests.insert(
+                key,
+                ParallelHostRequestEntry {
+                    target,
+                    request: Some(request),
+                    defers_cancellation,
+                    target_signal_deferred: false,
+                },
+            );
+            state.pending_services.push_back(key);
+            if let Some(parallel) = state
+                .participants
+                .get(&owner)
+                .and_then(Participant::as_parallel)
+            {
+                parallel.wake.clear();
+            }
+            Self::set_wait(&mut state, owner, Wait::HostRequest(key));
+            state.physical.insert(owner, OwnerLocation::Receiving);
+            Self::coalesce_request_locked(&mut state);
+            (target, key)
+        };
+        self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
+        self.notify_select();
+        Ok((target, key))
+    }
+
+    /// Roll back an unstarted parallel host request if pre-park detach failed
+    /// before giving back `SerialTurn`.
+    pub(crate) fn abort_unstarted_parallel_host_request(
+        &self,
+        owner: ThreadKey,
+        key: HostRequestKey,
+    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
+        let leases = {
+            let mut state = self.state();
+            state.pending_services.retain(|k| *k != key);
+            state.services.remove(&key);
+            state.parallel_host_requests.remove(&key);
+            state.parallel_host_settlements.remove(&key);
+            let leases = state.host_roots.abort_unstarted_and_take_leases(owner, key);
+            if state
+                .participants
+                .get(&owner)
+                .is_some_and(Participant::is_parallel)
+            {
+                Self::set_wait(&mut state, owner, Wait::ParallelActive);
+                state.physical.insert(owner, OwnerLocation::Running);
+            }
+            leases
+        };
+        self.notify_select();
+        leases
+    }
+
+    /// Block a detached parallel owner outside its `SerialTurn` until Main
+    /// settles `key` or `Control::close()` terminates the session.
+    pub(crate) fn wait_parallel_host_settlement(
+        &self,
+        owner: ThreadKey,
+        key: HostRequestKey,
+        wake: &OwnerWake,
+    ) -> ParallelWaitOutcome {
+        loop {
+            {
+                let mut state = self.state();
+                if state.parallel_host_settlements.contains_key(&key) {
+                    return ParallelWaitOutcome::Woken;
+                }
+                if state.closing {
+                    state.pending_services.retain(|k| *k != key);
+                    state.services.remove(&key);
+                    state.parallel_host_requests.remove(&key);
+                    state.parallel_host_settlements.entry(key).or_insert(
+                        super::host_service::NativeSettlement::Completed(
+                            super::host_service::NativeOutcome::HostClosed,
+                        ),
+                    );
+                    state.host_roots.mark_terminal(key);
+                    if state
+                        .participants
+                        .get(&owner)
+                        .is_some_and(Participant::is_parallel)
+                    {
+                        Self::set_wait(&mut state, owner, Wait::ParallelActive);
+                    }
+                    return ParallelWaitOutcome::Woken;
+                }
+            }
+            wake.wait();
+        }
+    }
+
+    /// Take the owned native request payload for Main's `OwnerReceive::serve`
+    /// if `key` belongs to a parallel owner (`None` for Green Baton requests).
+    pub(super) fn take_parallel_host_request(
+        &self,
+        key: HostRequestKey,
+    ) -> Option<crate::host_effect::contracts::OwnedNativeData> {
+        let mut state = self.state();
+        state
+            .parallel_host_requests
+            .get_mut(&key)
+            .and_then(|entry| entry.request.take())
+    }
+
+    /// Complete Main's native service for a parallel host request: publish its
+    /// `NativeSettlement`, wake the parked parallel owner's `OwnerWake`, and
+    /// hand off `baton` through `transfer_era`.
+    pub(super) fn complete_parallel_host_service(
+        &self,
+        key: HostRequestKey,
+        outcome: super::host_service::NativeOutcome,
+        baton: TurnRight,
+        receiver: &mpsc::Receiver<Wake>,
+    ) -> ServiceReturn {
+        {
+            let mut state = self.state();
+            let entry = state.parallel_host_requests.remove(&key);
+            let requester = state
+                .services
+                .remove(&key)
+                .map(|m| m.requester)
+                .or_else(|| entry.as_ref().map(|e| e.target.owner()));
+            state.pending_services.retain(|k| *k != key);
+            let settlement = if entry.as_ref().is_some_and(|e| e.target_signal_deferred)
+                && matches!(outcome, super::host_service::NativeOutcome::Reply(_))
+            {
+                super::host_service::NativeSettlement::CompletedAfterCancellation {
+                    outcome,
+                    cancellation: super::host_service::CancelReason::TargetSignal,
+                }
+            } else {
+                super::host_service::NativeSettlement::Completed(outcome)
+            };
+            state
+                .parallel_host_settlements
+                .entry(key)
+                .or_insert(settlement);
+            state.host_roots.mark_terminal(key);
+            if let Some(requester) = requester
+                && let Some(parallel) = state
+                    .participants
+                    .get(&requester)
+                    .and_then(Participant::as_parallel)
+            {
+                let wake = parallel.wake.clone();
+                Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                wake.wake();
+            }
+            state
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Receiving);
+        }
+        self.notify_select();
+        if !baton.is_era() {
+            return ServiceReturn::ResumeMain(baton);
+        }
+        match self.transfer_era(ThreadKey::Main, baton, receiver) {
+            Ok(Wake::Resume(baton)) => ServiceReturn::ResumeMain(baton),
+            Ok(Wake::MainJob { key, baton }) => ServiceReturn::ResumeMainJob { key, baton },
+            Ok(Wake::OwnerStep { key, baton }) => ServiceReturn::ResumeOwnerStep { key, baton },
+            Ok(other) => ServiceReturn::WakeNext(other),
+            Err(Handoff::NoRunnable { baton, .. }) => ServiceReturn::ResumeMain(baton),
+        }
+    }
+
+    /// Acknowledge a settled parallel host request after the parallel owner
+    /// reattached under a fresh `SerialTurn`, returning the settlement and any
+    /// `RootBatchLease`s to retire AFTER unlocking `Control::state()`.
+    pub(super) fn take_parallel_host_settlement(
+        &self,
+        authority: &super::host_service::HostOwnerAuthority<'_>,
+        target: super::host_service::ParallelTarget,
+        key: HostRequestKey,
+    ) -> Result<
+        (
+            super::host_service::NativeSettlement,
+            Vec<neovm_value::tagged::transport::RootBatchLease>,
+        ),
+        super::host_service::HostRootError,
+    > {
+        let mut state = self.state();
+        let leases = state
+            .host_roots
+            .acknowledge_and_take_leases(authority, target, key)?;
+        let settlement = state.parallel_host_settlements.remove(&key).unwrap_or(
+            super::host_service::NativeSettlement::Completed(
+                super::host_service::NativeOutcome::HostClosed,
+            ),
+        );
+        state
+            .physical
+            .insert(target.owner(), OwnerLocation::Running);
+        if matches!(state.waits.get(&target.owner()), Some(Wait::HostRequest(k)) if *k == key) {
+            Self::set_wait(&mut state, target.owner(), Wait::ParallelActive);
+        }
+        Ok((settlement, leases))
+    }
+
+    /// F8 `thread-signal` cancellation for a parallel host request under
+    /// `Control::state()`. Returns `true` if `key` belonged to a parallel
+    /// request (either suppressed pre-dispatch when `!defers_cancellation`, or
+    /// marked for deferred cancellation when uncancellable/in-flight); returns
+    /// `false` when `key` is a Green Baton request.
+    pub(super) fn cancel_parallel_host_request_for_signal(
+        &self,
+        requester: ThreadKey,
+        key: HostRequestKey,
+    ) -> bool {
+        let handled = {
+            let mut state = self.state();
+            let Some(entry) = state.parallel_host_requests.get_mut(&key) else {
+                return false;
+            };
+            if entry.target.owner() != requester {
+                return false;
+            }
+            if entry.request.is_some() && !entry.defers_cancellation {
+                state.parallel_host_requests.remove(&key);
+                state.services.remove(&key);
+                state.pending_services.retain(|k| *k != key);
+                state.parallel_host_settlements.entry(key).or_insert(
+                    super::host_service::NativeSettlement::Completed(
+                        super::host_service::NativeOutcome::Interrupted(
+                            super::host_service::CancelReason::TargetSignal,
+                        ),
+                    ),
+                );
+                state.host_roots.mark_terminal(key);
+                if let Some(parallel) = state
+                    .participants
+                    .get(&requester)
+                    .and_then(Participant::as_parallel)
+                {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                    wake.wake();
+                }
+            } else {
+                entry.target_signal_deferred = true;
+            }
+            true
+        };
+        if handled {
+            self.notify_select();
+        }
+        handled
+    }
+
+    /// True when no parallel host-root records remain under `Control`.
+    pub(super) fn host_roots_is_empty(&self) -> bool {
+        self.state().host_roots.is_empty()
+    }
+
+    /// Close and drain all remaining parallel `HostRootRecords` leases for
+    /// World teardown; caller retires them AFTER unlocking `Control::state()`.
+    pub(super) fn close_and_drain_host_roots(
+        &self,
+    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
+        self.state().host_roots.close_and_drain()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parallel_host_wait_registered_for_test(
+        &self,
+        owner: ThreadKey,
+        key: HostRequestKey,
+    ) -> bool {
+        self.state().waits.get(&owner) == Some(&Wait::HostRequest(key))
     }
 }
 

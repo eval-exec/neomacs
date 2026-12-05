@@ -67,6 +67,16 @@ impl super::GreenRuntime {
                 panic!("terminated retained Green root batch cannot finish: {error}");
             }
         }
+        // Step 4 of the HostRootRecords lock order: drain under Control's lock
+        // and retire every RootBatchLease strictly AFTER unlocking Control.
+        for publication in self.control.close_and_drain_host_roots() {
+            assert_eq!(publication.heap_identity(), collector.heap_identity());
+            if let Err(failure) = finish(publication) {
+                let (publication, error) = failure.into_parts();
+                parked.push_retained(publication);
+                panic!("terminated parallel host root batch cannot finish: {error}");
+            }
+        }
     }
 }
 
@@ -75,7 +85,9 @@ impl super::Context {
     pub(crate) fn finish_ended_parked_roots(
         &mut self,
     ) -> Result<(), super::host_service::DrainBlocked> {
-        if self.with_green_runtime(|runtime| runtime.parked.borrow().is_empty()) {
+        if self.with_green_runtime(|runtime| {
+            runtime.parked.borrow().is_empty() && runtime.control.host_roots_is_empty()
+        }) {
             return Ok(());
         }
         let heap: *mut neovm_value::tagged::gc::TaggedHeap = self.tagged_heap.heap_root().as_ptr();

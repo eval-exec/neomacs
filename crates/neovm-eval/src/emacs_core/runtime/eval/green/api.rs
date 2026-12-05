@@ -119,7 +119,10 @@ impl Context {
                 control.wake(key);
             }
             Some(Wait::HostRequest(host_key)) => {
-                if let Some(baton) = self.green_seat().and_then(|seat| seat.baton_ref()) {
+                if control.cancel_parallel_host_request_for_signal(key, host_key) {
+                    // Parallel host request handled under `Control::state()`
+                    // (F8 pre-dispatch suppression or deferred cancellation).
+                } else if let Some(baton) = self.green_seat().and_then(|seat| seat.baton_ref()) {
                     super::host_service::cancel_host_request_for_signal(baton, key, host_key);
                 } else {
                     tracing::debug!(
