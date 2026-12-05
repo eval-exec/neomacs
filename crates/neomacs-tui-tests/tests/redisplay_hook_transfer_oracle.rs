@@ -192,6 +192,10 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
           (setq d5-transfer-case (getenv "D5_HOOK_TRANSFER_CASE"))
           (delete-other-windows)
           (switch-to-buffer a)
+          ;; Flush GNU's delayed TTY `menu-bar-mode -1' frame resize
+          ;; (`src/frame.c:244-246') before splitting so startup timing cannot
+          ;; shift the 39-line root height under load.
+          (redisplay t)
           (setq d5-transfer-main (selected-window)
                 d5-transfer-lower (split-window-below))
           (set-window-buffer d5-transfer-lower b)

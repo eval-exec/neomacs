@@ -162,6 +162,13 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
           (set-default 'mode-line-format nil)
           (delete-other-windows)
           (switch-to-buffer buffer-a)
+          ;; GNU `set_menu_bar_lines' (`src/frame.c:244-246') delays TTY
+          ;; root-window expansion via `change_frame_size(..., delay=true)'.
+          ;; Under load, the 0.1s startup timer can expire before the first
+          ;; idle redisplay runs `do_pending_window_change', leaving root at 38
+          ;; lines so `split-window-below' splits 19/19 -> 19/20 instead of
+          ;; 20/19. Flush the pending menu-bar resize before splitting.
+          (redisplay t)
           (setq d5-hook-order-main (selected-window)
                 d5-hook-order-lower (split-window-below)
                 d5-hook-order-windows

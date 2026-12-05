@@ -169,6 +169,10 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
                (buffer-b (d5-hook-order-buffer "hook-order-b")))
           (delete-other-windows)
           (switch-to-buffer buffer-a)
+          ;; Flush GNU's delayed TTY `menu-bar-mode -1' frame resize
+          ;; (`src/frame.c:244-246') before any split so startup timing cannot
+          ;; shift the 39-line root height under load.
+          (redisplay t)
           (setq d5-hook-order-main (selected-window)
                 d5-hook-order-windows
                 (list (cons (selected-window) 0) (cons (minibuffer-window) 'mini))
