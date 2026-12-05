@@ -6,7 +6,7 @@
 //! the outer conversion finishes, independently of evaluator root scopes.
 
 use super::*;
-use neovm_edit::buffer::{BufferId, CharLen, InsertionType, MarkerRef, TextChange, TextEditRange};
+use neovm_edit::buffer::{BufferId, CharLen, InsertionType, MarkerRef, TextEditRange};
 use neovm_value::error::{Flow, RetainedLispValue, signal};
 use neovm_value::heap_types::LispString;
 use neovm_value::tagged::SymbolMode;
@@ -187,6 +187,7 @@ impl Written {
         &mut self,
         ctx: &mut H,
         text: &LispString,
+        produced: CharLen,
     ) -> Result<(), Flow> {
         if self.completed {
             return Ok(());
@@ -195,11 +196,12 @@ impl Written {
         self.restore_origin(ctx)?;
         let saved = self.undo.take().expect("production owns saved undo list");
         let mut undo = *saved.as_ref();
-        let stored = self.text(ctx)?;
+        // GNU uses produced_char here, even when a unibyte destination
+        // stores more bytes. Storage endpoints remain independent.
         neovm_edit::buffer::undo_list_record_insert(
             &mut undo,
             self.before.char_start(),
-            CharLen::new(stored.schars()),
+            produced,
         );
         ctx.buffers_view_mut()
             .set_buffer_undo_list(self.buffer, undo)
@@ -207,12 +209,11 @@ impl Written {
         self.completed = true;
         let previous = ctx.buffers().current_buffer_id();
         ctx.buffers_view_mut().set_current(self.buffer);
-        let result = neovm_edit::emacs_core::editfns::signal_after_text_change(
+        let result = neovm_edit::emacs_core::editfns::signal_after_change_chars(
             ctx,
-            TextChange::new(
-                self.before,
-                neovm_edit::emacs_core::editfns::lisp_string_text_extent(&stored),
-            ),
+            self.before.char_start(),
+            self.before.char_len(),
+            produced,
         );
         if let Some(previous) = previous {
             ctx.buffers_view_mut().set_current(previous);

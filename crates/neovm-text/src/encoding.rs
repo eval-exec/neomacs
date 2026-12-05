@@ -33,7 +33,7 @@ fn coding_symbol_value(name: &str) -> Value {
 use std::collections::HashMap;
 // encoding.rs: sentinel imports removed; using emacs_char + LispString directly
 use encoding_rs::{BIG5, GBK};
-use neovm_edit::buffer::{EmacsBytePos, EmacsByteRange, LispCharPos1, TextPositionAnchor};
+use neovm_edit::buffer::{CharLen, EmacsBytePos, EmacsByteRange, LispCharPos1, TextPositionAnchor};
 use neovm_edit::emacs_core::display_metrics::display_glyph_character;
 pub use neovm_value::emacs_char::char_width;
 use neovm_value::emacs_char::{GNU_DEFAULT_WIDE_RANGES, ZERO_WIDTH_RANGES};
@@ -6500,6 +6500,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                 dst_multibyte,
                 run,
             );
+            let production_chars = run.produced_chars();
             if let Some(MuleDestination::Written(written)) = run.mule_destination.as_mut() {
                 let value = core.into_value();
                 let retained = neovm_value::error::RetainedLispValue::from(value);
@@ -6507,7 +6508,17 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                     .as_lisp_string()
                     .expect("decoded text is a string")
                     .clone();
-                written.complete_production(ctx, &text)?;
+                let produced = match production_chars {
+                    Some(chars) => {
+                        // This phase only counts emitted characters minus
+                        // deleted EOL characters. Only the later post-read
+                        // hook may make coding->produced_char negative.
+                        assert!(chars >= 0, "production precedes post-read conversion");
+                        CharLen::new(chars as usize)
+                    }
+                    None => CharLen::new(text.schars()),
+                };
+                written.complete_production(ctx, &text, produced)?;
                 DecodedCoreText::WithProperties(*retained.as_ref())
             } else {
                 core
