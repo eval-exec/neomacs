@@ -1021,7 +1021,7 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         && let Some(existing) = shared.edit.buffers.find_buffer_by_name(&format!(" *Minibuf-{minibuf_depth}*")) {
         super::redisplay::publish_expired_buffer(shared, existing);
     }
-    let minibuf_id = find_or_create_minibuffer_buffer_in_state(&mut shared.edit.buffers, minibuf_depth);
+    let minibuf_id = find_or_create_minibuffer_buffer_in_state(shared, minibuf_depth);
 
     let active_window_state = activate_minibuffer_window(shared, minibuf_id, entry_permit.level());
     if let Some(token) = buffer_unwind {

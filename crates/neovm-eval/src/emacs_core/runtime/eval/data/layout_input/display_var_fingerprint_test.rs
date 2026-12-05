@@ -876,3 +876,454 @@ fn f2_buffer_swap_text_invalidates_display_var_fingerprint_and_body_redisplay() 
         "F2: buffer-swap-text must advance buf_b body_redisplay_revision"
     );
 }
+
+#[test]
+fn tier2_split_memo_hit_matches_full_walk_and_tracks_alias_targets_and_overflow() {
+    let mut eval = new_eval();
+    let buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("initial buffer");
+
+    // 1. Tier 2 hit produces the exact same Cached digest as a cold full walk,
+    //    and measurably hits the Tier 2 memo (so disabling Tier 2 fails this row).
+    eval.eval_str(
+        "(progn
+           (setq fringe-cursor-alist (list (cons 'box 'filled-box) (cons 'hollow 'hollow-box)))
+           (setq fringe-indicator-alist (list (list 'truncation 'left-truncation 'right-truncation)))
+           (setq face-remapping-alist (list (cons 'default '(:foreground \"red\")))))",
+    )
+    .expect("seed mutable display vars");
+    let hits0 = eval.display_var_fingerprint_tier2_hits_for_test();
+    let fp_miss = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits0,
+        "first call after display-var write must miss Tier 2"
+    );
+    let fp_hit = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits0 + 1,
+        "second out-of-pass call must hit Tier 2 memo"
+    );
+    assert!(matches!(fp_miss, DisplayVarFingerprint::Cached(_)));
+    assert_eq!(
+        fp_hit, fp_miss,
+        "Tier 2 split-memo hit must match cold full walk bit-for-bit"
+    );
+    eval.invalidate_display_var_fingerprint_memo();
+    let hits_after_inval = eval.display_var_fingerprint_tier2_hits_for_test();
+    assert_eq!(
+        eval.buffer_display_var_fingerprint(buf),
+        fp_miss,
+        "recomputed full walk after invalidate must match Tier 2 hit bit-for-bit"
+    );
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_after_inval,
+        "call immediately after invalidate must miss Tier 2"
+    );
+
+    // 2. Moment of `defvaralias` invalidates Tier 2 (miss), and subsequent
+    //    writes to an untracked non-display alias target are still caught on a
+    //    Tier 2 HIT even when `display_var_change_count` does NOT advance.
+    //    Drive mutations via `eval.apply` (never `eval_str`) between prime and
+    //    check so `setup_thread_locals()` cannot mask a missing invalidation
+    //    or turn a hit into a spurious miss.
+    eval.apply(
+        Value::symbol("set"),
+        vec![Value::symbol("tier2-untracked-target"), Value::fixnum(11)],
+    )
+    .expect("seed untracked target");
+    let fp_pre_alias = eval.buffer_display_var_fingerprint(buf);
+    let hits_pre_alias = eval.display_var_fingerprint_tier2_hits_for_test();
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp_pre_alias);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_pre_alias + 1,
+        "pre-alias call must prime and hit Tier 2"
+    );
+    let hits_at_alias = eval.display_var_fingerprint_tier2_hits_for_test();
+    eval.apply(
+        Value::symbol("defvaralias"),
+        vec![
+            Value::symbol("header-line-indent-width"),
+            Value::symbol("tier2-untracked-target"),
+        ],
+    )
+    .expect("setup alias to untracked non-display target");
+    let fp_alias_0 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_at_alias,
+        "moment of defvaralias must invalidate Tier 2 (miss)"
+    );
+    assert_ne!(
+        fp_alias_0, fp_pre_alias,
+        "moment of defvaralias must immediately reflect target value"
+    );
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp_alias_0);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_at_alias + 1,
+        "post-defvaralias steady-state call must hit Tier 2"
+    );
+    let dv_count_before = eval.display_var_change_count;
+    eval.apply(
+        Value::symbol("set"),
+        vec![Value::symbol("tier2-untracked-target"), Value::fixnum(22)],
+    )
+    .expect("mutate untracked alias target");
+    assert_eq!(
+        eval.display_var_change_count, dv_count_before,
+        "non-display alias target write does not bump display_var_change_count"
+    );
+    let hits_before_target_write = eval.display_var_fingerprint_tier2_hits_for_test();
+    let fp_alias_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_before_target_write + 1,
+        "untracked alias target write hits Tier 2 while re-reading aliased var"
+    );
+    assert_ne!(
+        fp_alias_1, fp_alias_0,
+        "Tier 2 must re-read aliased display vars and catch untracked target writes"
+    );
+    // Restore `header-line-indent-width` to a plain bound variable so later
+    // cases do not see an unbound symbol left over from `makunbound`.
+    eval.apply(
+        Value::symbol("makunbound"),
+        vec![Value::symbol("header-line-indent-width")],
+    )
+    .expect("remove alias");
+    eval.apply(
+        Value::symbol("set"),
+        vec![Value::symbol("header-line-indent-width"), Value::fixnum(0)],
+    )
+    .expect("restore header-line-indent-width");
+
+    // 3. `kill-local-variable` and `kill-all-local-variables` on an immutable
+    //    display var each invalidate Tier 2 (miss) and change the fingerprint.
+    eval.apply(
+        Value::symbol("make-local-variable"),
+        vec![Value::symbol("truncate-lines")],
+    )
+    .expect("make-local-variable truncate-lines");
+    eval.apply(
+        Value::symbol("set"),
+        vec![Value::symbol("truncate-lines"), Value::T],
+    )
+    .expect("local truncate-lines");
+    let fp_klv_0 = eval.buffer_display_var_fingerprint(buf);
+    let hits_klv = eval.display_var_fingerprint_tier2_hits_for_test();
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp_klv_0);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_klv + 1
+    );
+    let hits_after_klv = eval.display_var_fingerprint_tier2_hits_for_test();
+    eval.apply(
+        Value::symbol("kill-local-variable"),
+        vec![Value::symbol("truncate-lines")],
+    )
+    .expect("kill-local-variable truncate-lines");
+    let fp_klv_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_after_klv,
+        "kill-local-variable must invalidate Tier 2 (miss)"
+    );
+    assert_ne!(
+        fp_klv_1, fp_klv_0,
+        "kill-local-variable must invalidate Tier 2 immutable prefix"
+    );
+
+    eval.apply(
+        Value::symbol("make-local-variable"),
+        vec![Value::symbol("word-wrap")],
+    )
+    .expect("make-local-variable word-wrap");
+    eval.apply(
+        Value::symbol("set"),
+        vec![Value::symbol("word-wrap"), Value::T],
+    )
+    .expect("set local word-wrap");
+    let fp_kalv_0 = eval.buffer_display_var_fingerprint(buf);
+    let hits_kalv = eval.display_var_fingerprint_tier2_hits_for_test();
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp_kalv_0);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_kalv + 1
+    );
+    let hits_after_kalv = eval.display_var_fingerprint_tier2_hits_for_test();
+    eval.apply(Value::symbol("kill-all-local-variables"), vec![])
+        .expect("kill-all-local-variables");
+    let fp_kalv_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_after_kalv,
+        "kill-all-local-variables must invalidate Tier 2 (miss)"
+    );
+    assert_ne!(
+        fp_kalv_1, fp_kalv_0,
+        "kill-all-local-variables must change fingerprint"
+    );
+
+    // 4. All-immutable buffer (`recheck_len == 0`) hits Tier 2 in O(1),
+    //    preserves hits across ordinary non-display var writes, misses on
+    //    `set`, misses on `let` bind and unwind, and misses on `set-default`
+    //    executed from a different buffer.
+    for var in [
+        "fringe-cursor-alist",
+        "fringe-indicator-alist",
+        "overlay-arrow-variable-list",
+        "face-remapping-alist",
+    ] {
+        eval.apply(Value::symbol("set"), vec![Value::symbol(var), Value::NIL])
+            .expect("clear mutable display var");
+    }
+    let fp_imm_0 = eval.buffer_display_var_fingerprint(buf);
+    let hits_imm = eval.display_var_fingerprint_tier2_hits_for_test();
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp_imm_0);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_imm + 1,
+        "all-immutable buffer must hit Tier 2"
+    );
+    // Negative control: writing an ordinary non-display variable does NOT
+    // invalidate Tier 2 (proving our miss assertions below come from actual
+    // invalidation, not from test-harness side effects).
+    eval.apply(
+        Value::symbol("set"),
+        vec![
+            Value::symbol("tier2-ordinary-unrelated-var"),
+            Value::fixnum(99),
+        ],
+    )
+    .expect("set ordinary non-display var");
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp_imm_0);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_imm + 2,
+        "ordinary non-display var write must preserve Tier 2 hit"
+    );
+    let hits_after_setq = eval.display_var_fingerprint_tier2_hits_for_test();
+    eval.apply(
+        Value::symbol("set"),
+        vec![Value::symbol("tab-width"), Value::fixnum(4)],
+    )
+    .expect("change tab-width");
+    let fp_imm_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_after_setq,
+        "set on immutable display var must miss Tier 2"
+    );
+    assert_ne!(fp_imm_1, fp_imm_0);
+
+    // 4b. Out-of-pass `let` bind + unwind misses Tier 2 on both edges.
+    let hits_before_let_prime = eval.display_var_fingerprint_tier2_hits_for_test();
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp_imm_1);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_before_let_prime + 1
+    );
+    let let_depth = eval.specpdl.len();
+    eval.specbind_resolved(intern("tab-width"), Value::fixnum(2))
+        .expect("specbind tab-width");
+    let hits_in_let = eval.display_var_fingerprint_tier2_hits_for_test();
+    let fp_in_let = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_in_let,
+        "out-of-pass let bind must invalidate Tier 2 (miss)"
+    );
+    assert_ne!(
+        fp_in_let, fp_imm_1,
+        "out-of-pass let bind must change fingerprint"
+    );
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp_in_let);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_in_let + 1,
+        "second read inside let must hit Tier 2"
+    );
+    eval.unbind_to(let_depth);
+    let hits_after_unwind = eval.display_var_fingerprint_tier2_hits_for_test();
+    let fp_after_unwind = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_after_unwind,
+        "out-of-pass let unwind must invalidate Tier 2 (miss)"
+    );
+    assert_eq!(
+        fp_after_unwind, fp_imm_1,
+        "out-of-pass let unwind must restore original fingerprint"
+    );
+
+    // 4c. Out-of-pass `setq-default` from another buffer invalidates Tier 2
+    //     for `buf` (which inherits the default).
+    let other_buf = eval.edit.buffers.create_buffer("*tier2-other-buf*");
+    let fp_before_default = eval.buffer_display_var_fingerprint(buf);
+    let hits_before_default = eval.display_var_fingerprint_tier2_hits_for_test();
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp_before_default);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_before_default + 1
+    );
+    eval.edit.buffers.set_current(other_buf);
+    let hits_after_default = eval.display_var_fingerprint_tier2_hits_for_test();
+    eval.apply(
+        Value::symbol("set-default"),
+        vec![Value::symbol("truncate-lines"), Value::T],
+    )
+    .expect("set-default truncate-lines from other_buf");
+    let fp_after_default = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_after_default,
+        "setq-default from another buffer must invalidate Tier 2 (miss)"
+    );
+    assert_ne!(
+        fp_after_default, fp_before_default,
+        "setq-default from another buffer must update inheriting buffer fingerprint"
+    );
+    eval.apply(
+        Value::symbol("set-default"),
+        vec![Value::symbol("truncate-lines"), Value::NIL],
+    )
+    .expect("restore default truncate-lines");
+    eval.edit.buffers.set_current(buf);
+
+    // 5. Overflow (> 8 mutable containers) refuses Tier 2 caching (always misses
+    //    into full walk) and catches in-place mutation on the 9th mutable
+    //    container in `WindowLayoutVariable` enum order (`wrap-prefix`: 1..8
+    //    are buffer-invisibility-spec, char-property-alias-alist,
+    //    default-text-properties, face-remapping-alist, fringe-cursor-alist,
+    //    fringe-indicator-alist, line-prefix, overlay-arrow-variable-list).
+    eval.eval_str(
+        "(progn
+           (setq buffer-invisibility-spec (list 'foo))
+           (setq char-property-alias-alist (list (list 'display 'a)))
+           (setq default-text-properties (list 'face 'default))
+           (setq face-remapping-alist (list (cons 'default '(:foreground \"red\"))))
+           (setq fringe-cursor-alist (list (cons 'box 'filled-box)))
+           (setq fringe-indicator-alist (list (list 'truncation 'left-truncation)))
+           (setq line-prefix (copy-sequence \"lp\"))
+           (setq overlay-arrow-variable-list (list 'overlay-arrow-position))
+           (setq wrap-prefix (copy-sequence \"wp\")))",
+    )
+    .expect("seed 9 mutable display vars");
+    let hits_ov = eval.display_var_fingerprint_tier2_hits_for_test();
+    let fp_ov_0 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp_ov_0);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_ov,
+        "overflow (> 8 mutable display vars) must not cache Tier 2"
+    );
+    eval.eval_str("(aset wrap-prefix 0 ?W)")
+        .expect("in-place aset on 9th mutable container in enum order");
+    let fp_ov_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp_ov_1, fp_ov_0,
+        "overflow fallback (> 8 mutable display vars) must catch in-place mutation on 9th container"
+    );
+
+    // 6. Uncacheable value stays fail-closed across repeated out-of-pass calls.
+    eval.eval_str("(setq face-remapping-alist (make-hash-table))")
+        .expect("uncacheable face-remapping-alist");
+    let fp_unc_0 = eval.buffer_display_var_fingerprint(buf);
+    let fp_unc_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(fp_unc_0, fp_unc_0);
+    assert_ne!(fp_unc_1, fp_unc_1);
+}
+
+#[test]
+fn direct_buffer_local_and_slot_mutations_invalidate_tier1_and_tier2_memo() {
+    use neovm_edit::buffer::buffer::lookup_buffer_slot;
+
+    let mut eval = new_eval();
+    let buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("initial buffer");
+
+    // Seed Tier 2 immutable-prefix memo.
+    let fp0 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp0);
+    assert!(eval.display_var_fingerprint_tier2_hits_for_test() >= 1);
+
+    // 1. Direct Rust `Buffer::set_buffer_local` on a slotted var (`word-wrap`)
+    //    bypasses Context::set_symbol_value, yet must invalidate Tier 2.
+    eval.edit
+        .buffers
+        .get_mut(buf)
+        .expect("buffer")
+        .set_buffer_local("word-wrap", Value::T);
+    let fp1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp1, fp0,
+        "direct set_buffer_local(word-wrap) must miss Tier 2"
+    );
+    assert_eq!(eval.buffer_display_var_fingerprint(buf), fp1);
+
+    // 2. Direct Rust `Buffer::set_buffer_local` on an unslotted `local_var_alist`
+    //    display var (`display-line-numbers`) must invalidate Tier 2.
+    eval.edit
+        .buffers
+        .get_mut(buf)
+        .expect("buffer")
+        .set_buffer_local("display-line-numbers", Value::T);
+    let fp2 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp2, fp1,
+        "direct set_buffer_local(display-line-numbers) must miss Tier 2"
+    );
+
+    // 3. Direct Rust `Buffer::slots_mut` write must invalidate Tier 2.
+    let truncate_slot = lookup_buffer_slot("truncate-lines")
+        .expect("truncate-lines slot")
+        .offset;
+    eval.edit.buffers.get_mut(buf).expect("buffer").slots_mut()[truncate_slot.index()] = Value::T;
+    let fp3 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp3, fp2,
+        "direct slots_mut(truncate-lines) must miss Tier 2"
+    );
+
+    // 4. Direct Rust `Buffer::set_buffer_local` inside an active Tier 1 pass
+    //    must invalidate Tier 1 as well.
+    eval.enter_display_var_fingerprint_memo_raw();
+    let fp_pass_0 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(fp_pass_0, fp3);
+    eval.edit
+        .buffers
+        .get_mut(buf)
+        .expect("buffer")
+        .set_buffer_local("word-wrap", Value::NIL);
+    let fp_pass_1 = eval.buffer_display_var_fingerprint(buf);
+    eval.exit_display_var_fingerprint_memo_raw();
+    assert_ne!(
+        fp_pass_1, fp_pass_0,
+        "direct set_buffer_local inside pass must invalidate Tier 1"
+    );
+
+    // 5. Direct `BufferManager::set_buffer_default_slot` propagation to a
+    //    non-local buffer must invalidate Tier 2 on that buffer.
+    let buf2 = eval.edit.buffers.create_buffer("*direct-default-buf*");
+    let fp_b2_0 = eval.buffer_display_var_fingerprint(buf2);
+    assert_eq!(eval.buffer_display_var_fingerprint(buf2), fp_b2_0);
+    let word_wrap_info = lookup_buffer_slot("word-wrap").expect("word-wrap slot");
+    eval.edit
+        .buffers
+        .set_buffer_default_slot(word_wrap_info, Value::T);
+    let fp_b2_1 = eval.buffer_display_var_fingerprint(buf2);
+    assert_ne!(
+        fp_b2_1, fp_b2_0,
+        "direct set_buffer_default_slot must invalidate Tier 2 on non-local buffers"
+    );
+}

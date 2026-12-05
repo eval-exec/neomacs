@@ -421,11 +421,11 @@ pub(crate) fn unwind_minibuffer_session(
 }
 
 pub(crate) fn find_or_create_minibuffer_buffer_in_state(
-    buffers: &mut crate::buffer::BufferManager,
+    eval: &mut crate::emacs_core::eval::Context,
     depth: usize,
 ) -> crate::buffer::BufferId {
     let minibuf_name = format!(" *Minibuf-{depth}*");
-    let minibuf_id = match buffers.find_buffer_by_name(&minibuf_name) {
+    let minibuf_id = match eval.edit.buffers.find_buffer_by_name(&minibuf_name) {
         Some(existing) => {
             // GNU `get_minibuffer` (minibuf.c:1062-1063) resets every reused
             // minibuffer pool buffer with `delete_all_overlays + reset_buffer`
@@ -433,14 +433,28 @@ pub(crate) fn find_or_create_minibuffer_buffer_in_state(
             // prior (possibly aborted) session. Mirror that defense-in-depth
             // here on the reuse branch: even if a teardown was skipped, the
             // buffer starts clean.
-            let _ = buffers.delete_all_buffer_overlays(existing);
-            let _ = buffers.replace_buffer_contents(existing, "");
+            let _ = eval.edit.buffers.delete_all_buffer_overlays(existing);
+            let _ = eval.edit.buffers.replace_buffer_contents(existing, "");
             existing
         }
-        None => buffers.create_buffer(&minibuf_name),
+        None => eval.edit.buffers.create_buffer(&minibuf_name),
     };
-    let _ = buffers.configure_buffer_undo_list(minibuf_id, Value::NIL);
-    let _ = buffers.set_buffer_local_property(minibuf_id, "truncate-lines", Value::NIL);
+    let _ = eval
+        .edit
+        .buffers
+        .configure_buffer_undo_list(minibuf_id, Value::NIL);
+    let _ = eval
+        .edit
+        .buffers
+        .set_buffer_local_property(minibuf_id, "truncate-lines", Value::NIL);
+    // Direct buffer-local write to `truncate-lines` must invalidate the
+    // buffer's display-var fingerprint and body-redisplay revision even when
+    // `minibuffer-mode` is unbound (and thus `kill-all-local-variables` does
+    // not run afterward).
+    eval.mark_buffer_redisplay_dirty_if_display_var_resolved(
+        minibuf_id,
+        neovm_value::intern::WellKnown::TruncateLines.id(),
+    );
     minibuf_id
 }
 

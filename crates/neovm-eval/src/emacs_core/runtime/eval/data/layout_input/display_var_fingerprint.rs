@@ -113,35 +113,44 @@ pub enum SkipDisplayVarFingerprint {
 }
 
 const DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS: usize = 8;
+const DISPLAY_VAR_FINGERPRINT_MAX_RECHECK: usize = 8;
 const MEMO_KIND_UNCACHEABLE: u8 = 0;
 const MEMO_KIND_CACHED: u8 = 1;
 
-/// Lightweight per-pass direct-mapped memo for [`Context::buffer_display_var_fingerprint`].
+/// Lightweight two-tier direct-mapped memo for [`Context::buffer_display_var_fingerprint`].
 ///
-/// Active ONLY inside a redisplay pass (`DisplayVarFingerprintMemoGuard`,
-/// `active_depth > 0`) when no Lisp re-entry is in flight
-/// (`lisp_reentry_depth == 0`). Out-of-pass display queries (`vertical-motion`,
-/// `posn-*`, `line-move`) always compute a fresh structural walk over the
-/// pre-resolved buffer-slot table using [`WordMixer`], so in-place mutations
-/// made by JIT-compiled inline stores (`setcar`/`setcdr`/vector `aset`/string
-/// `aset`, which skip collection journaling under the default `Observed`
-/// journal mode) can never be missed by a stale cross-command memo.
-///
-/// While a redisplay pass is active, any Lisp re-entry
-/// (`Context::with_redisplay_lisp_reentry` at the central eval/apply/funcall
-/// doors — including JIT-compiled hooks and `:eval` forms) suspends and
-/// invalidates the memo on entry and exit (via a panic-safe `Drop` guard),
-/// and Rust-side display-var / char-table / `buffer-swap-text` mutations
-/// invalidate via `display_var_change_count`, `char_table_revision`, and
-/// explicit [`Self::invalidate`] calls.
+/// - **Tier 1 (pass-only full memo)**: active ONLY inside a redisplay pass
+///   (`DisplayVarFingerprintMemoGuard`, `active_depth > 0`) when no Lisp
+///   re-entry is in flight (`lisp_reentry_depth == 0`). Returns the full
+///   `DisplayVarFingerprint` in O(1) across windows sharing a buffer. Any Lisp
+///   re-entry (`Context::with_redisplay_lisp_reentry` at the central
+///   eval/apply/funcall doors — including JIT-compiled hooks and `:eval` forms)
+///   suspends and invalidates Tier 1 on entry and exit (via a panic-safe `Drop`
+///   guard).
+/// - **Tier 2 (out-of-pass immutable-prefix + mutable-recheck split)**: valid
+///   outside a redisplay pass (`vertical-motion`, `posn-*`, `line-move`), keyed
+///   on `(display_var_change_count, char_table_revision, imm_epoch)`. Every
+///   non-aliased `WindowLayoutVariable` whose effective value is provably
+///   immutable (`None`, `nil`, `t`, fixnum, symbol, unbound, float, bignum,
+///   subr) or tracked by `TruthyOnly` / `CharTableIdentityAndTick` is folded
+///   once into `slot_imm_hashes` (~67/70 vars in `-Q`). Every variable holding
+///   a mutable container (`Cons`, `Vector`, `Record`, `String`, `CharTable`,
+///   `SubCharTable`), an unhashable value, or a `defvaralias` is recorded by
+///   its `u8` index in `slot_recheck_indices` (no raw `Value` pointers, zero GC
+///   rooting hazard) and re-read + structurally walked fresh on EVERY
+///   out-of-pass lookup. Therefore JIT-compiled inline stores
+///   (`setcar`/`setcdr`/vector `aset`/string `aset`, which skip collection
+///   journaling under the default `Observed` journal mode) and writes to
+///   non-display alias targets can NEVER read a stale fingerprint. Buffers with
+///   more than `DISPLAY_VAR_FINGERPRINT_MAX_RECHECK` (8) mutable/aliased
+///   display variables fall back cleanly to the full walk.
 ///
 /// **Parallel / Green VM invariant (latent):** `char_table_revision`
 /// (`current_char_table_layout_revision()`) is currently mutator-local. Once
 /// parallel/Green execution shares a heap across mutators and permits a
 /// foreign mutator to write a char-table concurrently with Main's redisplay
 /// pass (outside the World Baton), that revision must be promoted to a
-/// World-wide epoch so Main's pass memo cannot miss a foreign char-table
-/// mutation.
+/// World-wide epoch so Main's memo cannot miss a foreign char-table mutation.
 ///
 /// Boxed at the tail of `Context` (with an inline `AtomicBool` fast-path mirror
 /// so central Lisp re-entry doors check pass activation with a single relaxed
@@ -153,13 +162,25 @@ const MEMO_KIND_CACHED: u8 = 1;
 pub struct DisplayVarFingerprintMemo {
     active_depth: AtomicU32,
     lisp_reentry_depth: AtomicU32,
-    epoch: AtomicU64,
+    pass_epoch: AtomicU64,
+    imm_epoch: AtomicU64,
     display_var_change_count: AtomicU64,
     char_table_revision: AtomicU64,
     slot_epochs: [AtomicU64; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
     slot_buffer_ids: [AtomicU64; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
+    slot_buffer_var_epochs: [AtomicU64; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
     slot_hashes: [AtomicU64; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
     slot_kinds: [AtomicU8; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
+    slot_imm_epochs: [AtomicU64; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
+    slot_imm_buffer_ids: [AtomicU64; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
+    slot_imm_buffer_var_epochs: [AtomicU64; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
+    slot_imm_hashes: [AtomicU64; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
+    slot_imm_rem_nodes: [AtomicU32; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
+    slot_recheck_lens: [AtomicU8; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
+    slot_recheck_indices:
+        [[AtomicU8; DISPLAY_VAR_FINGERPRINT_MAX_RECHECK]; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
+    #[cfg(any(test, feature = "test-support"))]
+    tier2_hits: AtomicU64,
 }
 
 static_assertions::assert_impl_all!(DisplayVarFingerprintMemo: Send, Sync);
@@ -170,43 +191,78 @@ impl Default for DisplayVarFingerprintMemo {
     }
 }
 
+struct ImmutablePrefixHit {
+    state: u64,
+    remaining_nodes: usize,
+    recheck_len: usize,
+    recheck_indices: [u8; DISPLAY_VAR_FINGERPRINT_MAX_RECHECK],
+}
+
 impl DisplayVarFingerprintMemo {
     pub fn new() -> Self {
         Self {
             active_depth: AtomicU32::new(0),
             lisp_reentry_depth: AtomicU32::new(0),
-            epoch: AtomicU64::new(1),
+            pass_epoch: AtomicU64::new(1),
+            imm_epoch: AtomicU64::new(1),
             display_var_change_count: AtomicU64::new(u64::MAX),
             char_table_revision: AtomicU64::new(u64::MAX),
             slot_epochs: std::array::from_fn(|_| AtomicU64::new(0)),
             slot_buffer_ids: std::array::from_fn(|_| AtomicU64::new(0)),
+            slot_buffer_var_epochs: std::array::from_fn(|_| AtomicU64::new(0)),
             slot_hashes: std::array::from_fn(|_| AtomicU64::new(0)),
             slot_kinds: std::array::from_fn(|_| AtomicU8::new(MEMO_KIND_UNCACHEABLE)),
+            slot_imm_epochs: std::array::from_fn(|_| AtomicU64::new(0)),
+            slot_imm_buffer_ids: std::array::from_fn(|_| AtomicU64::new(0)),
+            slot_imm_buffer_var_epochs: std::array::from_fn(|_| AtomicU64::new(0)),
+            slot_imm_hashes: std::array::from_fn(|_| AtomicU64::new(0)),
+            slot_imm_rem_nodes: std::array::from_fn(|_| AtomicU32::new(0)),
+            slot_recheck_lens: std::array::from_fn(|_| AtomicU8::new(0)),
+            slot_recheck_indices: std::array::from_fn(|_| {
+                std::array::from_fn(|_| AtomicU8::new(0))
+            }),
+            #[cfg(any(test, feature = "test-support"))]
+            tier2_hits: AtomicU64::new(0),
+        }
+    }
+
+    #[inline]
+    fn invalidate_pass(&self) {
+        let next = self.pass_epoch.load(Ordering::Relaxed).wrapping_add(1);
+        if next == 0 {
+            for slot_epoch in &self.slot_epochs {
+                slot_epoch.store(0, Ordering::Relaxed);
+            }
+            self.pass_epoch.store(1, Ordering::Relaxed);
+        } else {
+            self.pass_epoch.store(next, Ordering::Relaxed);
+        }
+    }
+
+    #[inline]
+    fn invalidate_imm(&self) {
+        let next = self.imm_epoch.load(Ordering::Relaxed).wrapping_add(1);
+        if next == 0 {
+            for slot_epoch in &self.slot_imm_epochs {
+                slot_epoch.store(0, Ordering::Relaxed);
+            }
+            self.imm_epoch.store(1, Ordering::Relaxed);
+        } else {
+            self.imm_epoch.store(next, Ordering::Relaxed);
         }
     }
 
     #[inline]
     pub fn invalidate(&self) {
-        let next = self.epoch.load(Ordering::Relaxed).wrapping_add(1);
-        if next == 0 {
-            for slot_epoch in &self.slot_epochs {
-                slot_epoch.store(0, Ordering::Relaxed);
-            }
-            self.epoch.store(1, Ordering::Relaxed);
-        } else {
-            self.epoch.store(next, Ordering::Relaxed);
-        }
+        self.invalidate_pass();
+        self.invalidate_imm();
     }
 
     #[inline]
     fn enter(&self, active_flag: &AtomicBool) {
         let prev = self.active_depth.load(Ordering::Relaxed);
         if prev == 0 {
-            self.invalidate();
-            self.char_table_revision.store(
-                current_char_table_layout_revision().raw(),
-                Ordering::Relaxed,
-            );
+            self.invalidate_pass();
             active_flag.store(true, Ordering::Relaxed);
         }
         self.active_depth.store(prev + 1, Ordering::Relaxed);
@@ -217,14 +273,14 @@ impl DisplayVarFingerprintMemo {
         let prev = self.active_depth.load(Ordering::Relaxed);
         if prev == 0 {
             active_flag.store(false, Ordering::Relaxed);
-            self.invalidate();
+            self.invalidate_pass();
             return;
         }
         let next = prev - 1;
         self.active_depth.store(next, Ordering::Relaxed);
         if next == 0 {
             active_flag.store(false, Ordering::Relaxed);
-            self.invalidate();
+            self.invalidate_pass();
         }
     }
 
@@ -233,7 +289,7 @@ impl DisplayVarFingerprintMemo {
         let prev = self.lisp_reentry_depth.load(Ordering::Relaxed);
         self.lisp_reentry_depth.store(prev + 1, Ordering::Relaxed);
         if prev == 0 {
-            self.invalidate();
+            self.invalidate_pass();
         }
     }
 
@@ -243,22 +299,16 @@ impl DisplayVarFingerprintMemo {
         let next = prev.saturating_sub(1);
         self.lisp_reentry_depth.store(next, Ordering::Relaxed);
         if next == 0 {
-            self.invalidate();
+            self.invalidate_pass();
         }
     }
 
     #[inline]
-    fn get(
+    fn sync_epochs(
         &self,
-        buffer_id: BufferId,
         cur_display_var_change_count: u64,
         cur_char_table_revision: CharTableLayoutRevision,
-    ) -> Option<DisplayVarFingerprint> {
-        if self.active_depth.load(Ordering::Relaxed) == 0
-            || self.lisp_reentry_depth.load(Ordering::Relaxed) != 0
-        {
-            return None;
-        }
+    ) -> bool {
         let cur_ct = cur_char_table_revision.raw();
         let epochs_match = self.display_var_change_count.load(Ordering::Relaxed)
             == cur_display_var_change_count
@@ -268,11 +318,26 @@ impl DisplayVarFingerprintMemo {
             self.display_var_change_count
                 .store(cur_display_var_change_count, Ordering::Relaxed);
             self.char_table_revision.store(cur_ct, Ordering::Relaxed);
+            return false;
+        }
+        true
+    }
+
+    #[inline]
+    fn get_pass(
+        &self,
+        buffer_id: BufferId,
+        buffer_var_epoch: u64,
+    ) -> Option<DisplayVarFingerprint> {
+        if self.active_depth.load(Ordering::Relaxed) == 0
+            || self.lisp_reentry_depth.load(Ordering::Relaxed) != 0
+        {
             return None;
         }
         let idx = (buffer_id.0 as usize) & (DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS - 1);
-        if self.slot_epochs[idx].load(Ordering::Relaxed) == self.epoch.load(Ordering::Relaxed)
+        if self.slot_epochs[idx].load(Ordering::Relaxed) == self.pass_epoch.load(Ordering::Relaxed)
             && self.slot_buffer_ids[idx].load(Ordering::Relaxed) == buffer_id.0
+            && self.slot_buffer_var_epochs[idx].load(Ordering::Relaxed) == buffer_var_epoch
         {
             if self.slot_kinds[idx].load(Ordering::Relaxed) == MEMO_KIND_CACHED {
                 Some(DisplayVarFingerprint::Cached(
@@ -287,7 +352,12 @@ impl DisplayVarFingerprintMemo {
     }
 
     #[inline]
-    fn insert(&self, buffer_id: BufferId, fingerprint: DisplayVarFingerprint) {
+    fn insert_pass(
+        &self,
+        buffer_id: BufferId,
+        buffer_var_epoch: u64,
+        fingerprint: DisplayVarFingerprint,
+    ) {
         if self.active_depth.load(Ordering::Relaxed) == 0
             || self.lisp_reentry_depth.load(Ordering::Relaxed) != 0
         {
@@ -295,6 +365,7 @@ impl DisplayVarFingerprintMemo {
         }
         let idx = (buffer_id.0 as usize) & (DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS - 1);
         self.slot_buffer_ids[idx].store(buffer_id.0, Ordering::Relaxed);
+        self.slot_buffer_var_epochs[idx].store(buffer_var_epoch, Ordering::Relaxed);
         match fingerprint {
             DisplayVarFingerprint::Cached(hash) => {
                 self.slot_hashes[idx].store(hash, Ordering::Relaxed);
@@ -305,7 +376,61 @@ impl DisplayVarFingerprintMemo {
                 self.slot_kinds[idx].store(MEMO_KIND_UNCACHEABLE, Ordering::Relaxed);
             }
         }
-        self.slot_epochs[idx].store(self.epoch.load(Ordering::Relaxed), Ordering::Relaxed);
+        self.slot_epochs[idx].store(self.pass_epoch.load(Ordering::Relaxed), Ordering::Relaxed);
+    }
+
+    #[inline]
+    fn get_immutable_prefix(
+        &self,
+        buffer_id: BufferId,
+        buffer_var_epoch: u64,
+    ) -> Option<ImmutablePrefixHit> {
+        let idx = (buffer_id.0 as usize) & (DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS - 1);
+        if self.slot_imm_epochs[idx].load(Ordering::Relaxed)
+            != self.imm_epoch.load(Ordering::Relaxed)
+            || self.slot_imm_buffer_ids[idx].load(Ordering::Relaxed) != buffer_id.0
+            || self.slot_imm_buffer_var_epochs[idx].load(Ordering::Relaxed) != buffer_var_epoch
+        {
+            return None;
+        }
+        let recheck_len = self.slot_recheck_lens[idx].load(Ordering::Relaxed) as usize;
+        if recheck_len > DISPLAY_VAR_FINGERPRINT_MAX_RECHECK {
+            return None;
+        }
+        let mut recheck_indices = [0u8; DISPLAY_VAR_FINGERPRINT_MAX_RECHECK];
+        for i in 0..recheck_len {
+            recheck_indices[i] = self.slot_recheck_indices[idx][i].load(Ordering::Relaxed);
+        }
+        Some(ImmutablePrefixHit {
+            state: self.slot_imm_hashes[idx].load(Ordering::Relaxed),
+            remaining_nodes: self.slot_imm_rem_nodes[idx].load(Ordering::Relaxed) as usize,
+            recheck_len,
+            recheck_indices,
+        })
+    }
+
+    #[inline]
+    fn insert_immutable_prefix(
+        &self,
+        buffer_id: BufferId,
+        buffer_var_epoch: u64,
+        state: u64,
+        remaining_nodes: usize,
+        recheck_indices: &[u8],
+    ) {
+        if recheck_indices.len() > DISPLAY_VAR_FINGERPRINT_MAX_RECHECK {
+            return;
+        }
+        let idx = (buffer_id.0 as usize) & (DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS - 1);
+        self.slot_imm_buffer_ids[idx].store(buffer_id.0, Ordering::Relaxed);
+        self.slot_imm_buffer_var_epochs[idx].store(buffer_var_epoch, Ordering::Relaxed);
+        self.slot_imm_hashes[idx].store(state, Ordering::Relaxed);
+        self.slot_imm_rem_nodes[idx].store(remaining_nodes as u32, Ordering::Relaxed);
+        self.slot_recheck_lens[idx].store(recheck_indices.len() as u8, Ordering::Relaxed);
+        for (i, &entry_idx) in recheck_indices.iter().enumerate() {
+            self.slot_recheck_indices[idx][i].store(entry_idx, Ordering::Relaxed);
+        }
+        self.slot_imm_epochs[idx].store(self.imm_epoch.load(Ordering::Relaxed), Ordering::Relaxed);
     }
 }
 
@@ -378,6 +503,7 @@ struct WordMixer {
 impl WordMixer {
     const K1: u64 = 0x2d35_8dcc_aa6c_78a5;
     const K2: u64 = 0x8bb8_4b93_962e_acc9;
+    const K3: u64 = 0xa076_1d64_78bd_642f;
 
     #[inline(always)]
     fn new() -> Self {
@@ -395,6 +521,16 @@ impl WordMixer {
     #[inline(always)]
     fn mix_u64(&mut self, word: u64) {
         self.state = Self::fold_mul(self.state ^ word, Self::K1);
+    }
+
+    #[inline(always)]
+    fn mix_u64_k2(&mut self, word: u64) {
+        self.state = Self::fold_mul(self.state ^ word, Self::K2);
+    }
+
+    #[inline(always)]
+    fn mix_u64_k3(&mut self, word: u64) {
+        self.state = Self::fold_mul(self.state ^ word, Self::K3);
     }
 
     #[inline(always)]
@@ -481,6 +617,29 @@ impl StructuralHasher {
     }
 
     #[inline(always)]
+    fn from_state(state: u64, remaining_nodes: usize) -> Self {
+        Self {
+            hasher: WordMixer { state },
+            remaining_nodes,
+            remaining_string_bytes: DISPLAY_VAR_FINGERPRINT_MAX_STRING_BYTES,
+        }
+    }
+
+    #[inline(always)]
+    fn state(&self) -> u64 {
+        self.hasher.state
+    }
+
+    #[inline(always)]
+    fn is_fast_immediate(value: Value) -> bool {
+        value.is_fixnum()
+            || value.is_bare_symbol()
+            || value.is_nil()
+            || value.is_t()
+            || value.is_unbound()
+    }
+
+    #[inline(always)]
     fn charge_node(&mut self) -> Result<(), ()> {
         if self.remaining_nodes == 0 {
             return Err(());
@@ -513,7 +672,7 @@ impl StructuralHasher {
         self.hasher.finish()
     }
 
-    fn hash_value(&mut self, value: Value, depth: usize) -> Result<(), ()> {
+    fn hash_value<const OBSERVE: bool>(&mut self, value: Value, depth: usize) -> Result<(), ()> {
         if depth > DISPLAY_VAR_FINGERPRINT_MAX_DEPTH {
             return Err(());
         }
@@ -522,14 +681,16 @@ impl StructuralHasher {
         // Fast-path immediate values (`nil`, `t`, `unbound`, bare symbols,
         // fixnums): their tagged `Value::bits()` uniquely encodes both tag and
         // payload with zero heap indirection or enum decoding.
-        if value.is_fixnum()
-            || value.is_bare_symbol()
-            || value.is_nil()
-            || value.is_t()
-            || value.is_unbound()
-        {
+        if Self::is_fast_immediate(value) {
             self.write_tag_u64(0x01, value.bits() as u64);
             return Ok(());
+        }
+
+        // Fast-path cons chains/alists (e.g. `fringe-cursor-alist`,
+        // `fringe-indicator-alist`, `buffer-invisibility-spec`) without
+        // decoding `ValueKind` or recursing on immediate cars/cdrs.
+        if value.is_cons() {
+            return self.hash_cons::<OBSERVE>(value, depth);
         }
 
         match value.kind() {
@@ -576,7 +737,7 @@ impl StructuralHasher {
                             }
                             start.hash(&mut self.hasher);
                             end.hash(&mut self.hasher);
-                            if self.hash_value(plist, depth + 1).is_err() {
+                            if self.hash_value::<OBSERVE>(plist, depth + 1).is_err() {
                                 failed = true;
                                 return false;
                             }
@@ -586,36 +747,14 @@ impl StructuralHasher {
                     if failed { Err(()) } else { Ok(()) }
                 }
             }
-            ValueKind::Cons => {
-                self.write_u8(0x09);
-                let mut current = value;
-                loop {
-                    self.write_u8(0x0A);
-                    self.hash_value(current.cons_car(), depth + 1)?;
-                    let next = current.cons_cdr();
-                    match next.kind() {
-                        ValueKind::Nil => {
-                            self.write_u8(0x0B);
-                            return Ok(());
-                        }
-                        ValueKind::Cons => {
-                            self.charge_node()?;
-                            current = next;
-                        }
-                        _ => {
-                            self.write_u8(0x0C);
-                            return self.hash_value(next, depth + 1);
-                        }
-                    }
-                }
-            }
+            ValueKind::Cons => self.hash_cons::<OBSERVE>(value, depth),
             ValueKind::Veclike(veclike) => match veclike {
                 VecLikeType::Vector => {
                     let items = value.as_vector_data().ok_or(())?;
                     self.write_u8(0x10);
                     items.len().hash(&mut self.hasher);
                     for item in items {
-                        self.hash_value(item, depth + 1)?;
+                        self.hash_value::<OBSERVE>(item, depth + 1)?;
                     }
                     Ok(())
                 }
@@ -624,28 +763,28 @@ impl StructuralHasher {
                     self.write_u8(0x11);
                     items.len().hash(&mut self.hasher);
                     for item in items {
-                        self.hash_value(item, depth + 1)?;
+                        self.hash_value::<OBSERVE>(item, depth + 1)?;
                     }
                     Ok(())
                 }
                 VecLikeType::CharTable => {
                     let table = value.as_char_table_obj().ok_or(())?;
                     self.write_u8(0x12);
-                    self.hash_value(table.defalt(), depth + 1)?;
-                    self.hash_value(table.parent(), depth + 1)?;
-                    self.hash_value(table.purpose(), depth + 1)?;
-                    self.hash_value(table.ascii(), depth + 1)?;
+                    self.hash_value::<OBSERVE>(table.defalt(), depth + 1)?;
+                    self.hash_value::<OBSERVE>(table.parent(), depth + 1)?;
+                    self.hash_value::<OBSERVE>(table.purpose(), depth + 1)?;
+                    self.hash_value::<OBSERVE>(table.ascii(), depth + 1)?;
                     let extras = table.extras.as_slice();
                     extras.len().hash(&mut self.hasher);
                     for extra in extras {
-                        self.hash_value(*extra, depth + 1)?;
+                        self.hash_value::<OBSERVE>(*extra, depth + 1)?;
                     }
                     let contents = table.contents_values();
                     contents.len().hash(&mut self.hasher);
                     for (idx, slot) in contents.into_iter().enumerate() {
                         if !slot.is_nil() {
                             idx.hash(&mut self.hasher);
-                            self.hash_value(slot, depth + 1)?;
+                            self.hash_value::<OBSERVE>(slot, depth + 1)?;
                         }
                     }
                     self.write_u8(0xFF);
@@ -661,7 +800,7 @@ impl StructuralHasher {
                     for (idx, slot) in contents.iter().enumerate() {
                         if !slot.is_nil() {
                             idx.hash(&mut self.hasher);
-                            self.hash_value(*slot, depth + 1)?;
+                            self.hash_value::<OBSERVE>(*slot, depth + 1)?;
                         }
                     }
                     self.write_u8(0xFF);
@@ -684,7 +823,7 @@ impl StructuralHasher {
                     let pos = value.as_symbol_with_pos_pos().ok_or(())?;
                     self.write_u8(0x16);
                     pos.hash(&mut self.hasher);
-                    self.hash_value(sym, depth + 1)
+                    self.hash_value::<OBSERVE>(sym, depth + 1)
                 }
                 // Mutable, stateful, opaque, or callable objects fail closed so
                 // internal mutations can never masquerade as unchanged layout.
@@ -720,6 +859,179 @@ impl StructuralHasher {
             ValueKind::Unknown => Err(()),
         }
     }
+
+    #[inline(always)]
+    fn read_cons_car<const OBSERVE: bool>(cell: Value) -> Value {
+        if OBSERVE {
+            cell.cons_car()
+        } else {
+            cell.cons_car_unobserved()
+        }
+    }
+
+    #[inline(always)]
+    fn read_cons_cdr<const OBSERVE: bool>(cell: Value) -> Value {
+        if OBSERVE {
+            cell.cons_cdr()
+        } else {
+            cell.cons_cdr_unobserved()
+        }
+    }
+
+    #[inline]
+    fn hash_cons<const OBSERVE: bool>(&mut self, value: Value, depth: usize) -> Result<(), ()> {
+        let next_depth = depth + 1;
+        if next_depth > DISPLAY_VAR_FINGERPRINT_MAX_DEPTH {
+            return Err(());
+        }
+        self.write_u8(0x09);
+        let mut current = value;
+        loop {
+            let car = Self::read_cons_car::<OBSERVE>(current);
+            if Self::is_fast_immediate(car) {
+                self.charge_node()?;
+                self.hasher.mix_u64_k2(car.bits() as u64);
+            } else if car.is_cons() {
+                self.charge_node()?;
+                self.write_u8(0x0A);
+                self.hash_cons::<OBSERVE>(car, next_depth)?;
+            } else {
+                self.write_u8(0x0A);
+                self.hash_value::<OBSERVE>(car, next_depth)?;
+            }
+            let next = Self::read_cons_cdr::<OBSERVE>(current);
+            if next.is_nil() {
+                self.write_u8(0x0B);
+                return Ok(());
+            }
+            if next.is_cons() {
+                self.charge_node()?;
+                current = next;
+                continue;
+            }
+            if Self::is_fast_immediate(next) {
+                self.charge_node()?;
+                self.hasher.mix_u64_k3(next.bits() as u64);
+                return Ok(());
+            }
+            self.write_u8(0x0C);
+            return self.hash_value::<OBSERVE>(next, next_depth);
+        }
+    }
+}
+
+/// Returns `true` iff `value` is a provably immutable leaf value that cannot
+/// be mutated in place by any Lisp primitive or JIT inline store.
+#[inline]
+fn is_provably_immutable_value(value: Value) -> bool {
+    if StructuralHasher::is_fast_immediate(value) {
+        return true;
+    }
+    match value.kind() {
+        ValueKind::Nil
+        | ValueKind::T
+        | ValueKind::Fixnum(_)
+        | ValueKind::Symbol(_)
+        | ValueKind::Unbound
+        | ValueKind::Float
+        | ValueKind::Subr(_) => true,
+        ValueKind::Veclike(veclike) => match veclike {
+            VecLikeType::Bignum | VecLikeType::Subr => true,
+            VecLikeType::Vector
+            | VecLikeType::Record
+            | VecLikeType::CharTable
+            | VecLikeType::SubCharTable
+            | VecLikeType::SymbolWithPos
+            | VecLikeType::Marker
+            | VecLikeType::Overlay
+            | VecLikeType::Finalizer
+            | VecLikeType::UserPtr
+            | VecLikeType::Process
+            | VecLikeType::Frame
+            | VecLikeType::Window
+            | VecLikeType::BoolVector
+            | VecLikeType::Buffer
+            | VecLikeType::HashTable
+            | VecLikeType::Obarray
+            | VecLikeType::Terminal
+            | VecLikeType::WindowConfiguration
+            | VecLikeType::Xwidget
+            | VecLikeType::XwidgetView
+            | VecLikeType::Thread
+            | VecLikeType::Mutex
+            | VecLikeType::CondVar
+            | VecLikeType::ModuleFunction
+            | VecLikeType::TsNode
+            | VecLikeType::Sqlite
+            | VecLikeType::Lambda
+            | VecLikeType::Font
+            | VecLikeType::Macro
+            | VecLikeType::ByteCode
+            | VecLikeType::Timer
+            | VecLikeType::SurfaceHandle
+            | VecLikeType::VideoHandle => false,
+        },
+        ValueKind::String | ValueKind::Cons | ValueKind::Unknown => false,
+    }
+}
+
+#[inline]
+fn is_tier2_immutable_entry(mode: DisplayVarBodyFingerprintMode, value: Option<Value>) -> bool {
+    match mode {
+        DisplayVarBodyFingerprintMode::Excluded
+        | DisplayVarBodyFingerprintMode::TruthyOnly
+        | DisplayVarBodyFingerprintMode::CharTableIdentityAndTick => true,
+        DisplayVarBodyFingerprintMode::StructuralValue => {
+            value.is_none_or(is_provably_immutable_value)
+        }
+    }
+}
+
+#[inline]
+fn hash_body_entry<const OBSERVE: bool>(
+    hasher: &mut StructuralHasher,
+    mode: DisplayVarBodyFingerprintMode,
+    value: Option<Value>,
+    cur_char_table_revision: CharTableLayoutRevision,
+) -> bool {
+    match mode {
+        DisplayVarBodyFingerprintMode::Excluded => true,
+        DisplayVarBodyFingerprintMode::TruthyOnly => {
+            let tag = match value {
+                None => 0u8,
+                Some(v) if v.is_nil() => 1u8,
+                Some(_) => 2u8,
+            };
+            hasher.write_u8(tag);
+            true
+        }
+        DisplayVarBodyFingerprintMode::StructuralValue => match value {
+            None => {
+                hasher.write_u8(0x00);
+                true
+            }
+            Some(v) => {
+                hasher.write_u8(0x01);
+                hasher.hash_value::<OBSERVE>(v, 0).is_ok()
+            }
+        },
+        DisplayVarBodyFingerprintMode::CharTableIdentityAndTick => match value {
+            None => {
+                hasher.write_u8(0x00);
+                true
+            }
+            Some(v) if v.is_nil() => {
+                hasher.write_u8(0x01);
+                true
+            }
+            Some(v) => {
+                hasher.write_u8(0x02);
+                v.bits().hash(&mut hasher.hasher);
+                cur_char_table_revision.hash(&mut hasher.hasher);
+                true
+            }
+        },
+    }
 }
 
 /// Fingerprint a single Lisp value under the bounded structural hasher.
@@ -729,9 +1041,15 @@ impl StructuralHasher {
 #[doc(hidden)]
 pub fn fingerprint_display_var_value(value: Value) -> DisplayVarFingerprint {
     let mut hasher = StructuralHasher::new();
-    match hasher.hash_value(value, 0) {
-        Ok(()) => DisplayVarFingerprint::Cached(hasher.finish()),
-        Err(()) => DisplayVarFingerprint::Uncacheable,
+    let ok = if neovm_value::tagged::collection_reads::reads_need_observation() {
+        hasher.hash_value::<true>(value, 0).is_ok()
+    } else {
+        hasher.hash_value::<false>(value, 0).is_ok()
+    };
+    if ok {
+        DisplayVarFingerprint::Cached(hasher.finish())
+    } else {
+        DisplayVarFingerprint::Uncacheable
     }
 }
 
@@ -772,6 +1090,15 @@ impl Context {
         self.display_var_fingerprint_memo.invalidate();
     }
 
+    /// Number of Tier 2 immutable-prefix memo hits observed on this Context.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn display_var_fingerprint_tier2_hits_for_test(&self) -> u64 {
+        self.display_var_fingerprint_memo
+            .tier2_hits
+            .load(Ordering::Relaxed)
+    }
+
     /// Run `f` while structurally suspending and invalidating the per-pass
     /// display-variable fingerprint memo if a redisplay pass is active.
     ///
@@ -805,68 +1132,189 @@ impl Context {
     /// structural hash caps, contains a cycle, or holds an unhashable value
     /// kind.
     pub fn buffer_display_var_fingerprint(&self, buffer_id: BufferId) -> DisplayVarFingerprint {
-        let cur_char_table_revision = current_char_table_layout_revision();
-        let memo_active = self
-            .display_var_fingerprint_memo_active
-            .load(Ordering::Relaxed);
-        if memo_active
-            && let Some(cached) = self.display_var_fingerprint_memo.get(
-                buffer_id,
-                self.display_var_change_count,
-                cur_char_table_revision,
-            )
-        {
-            return cached;
+        if neovm_value::tagged::collection_reads::reads_need_observation() {
+            self.buffer_display_var_fingerprint_inner::<true>(buffer_id)
+        } else {
+            self.buffer_display_var_fingerprint_inner::<false>(buffer_id)
         }
+    }
+
+    fn buffer_display_var_fingerprint_inner<const OBSERVE: bool>(
+        &self,
+        buffer_id: BufferId,
+    ) -> DisplayVarFingerprint {
+        let cur_char_table_revision = current_char_table_layout_revision();
+        let epochs_valid = self
+            .display_var_fingerprint_memo
+            .sync_epochs(self.display_var_change_count, cur_char_table_revision);
         let Some(buffer) = self.edit.buffers.get(buffer_id) else {
             return DisplayVarFingerprint::Uncacheable;
         };
+        let buffer_var_epoch = buffer.local_var_write_epoch();
+        let memo_active = self
+            .display_var_fingerprint_memo_active
+            .load(Ordering::Relaxed);
+        if epochs_valid
+            && memo_active
+            && let Some(cached) = self
+                .display_var_fingerprint_memo
+                .get_pass(buffer_id, buffer_var_epoch)
+        {
+            return cached;
+        }
+        let entries = resolved_body_fingerprint_entries();
+
+        // Tier 2 fast path: reuse the cached immutable-prefix digest and
+        // re-read + structurally walk ONLY the buffer's mutable/aliased vars.
+        if epochs_valid
+            && let Some(hit) = self
+                .display_var_fingerprint_memo
+                .get_immutable_prefix(buffer_id, buffer_var_epoch)
+        {
+            #[cfg(any(test, feature = "test-support"))]
+            self.display_var_fingerprint_memo
+                .tier2_hits
+                .fetch_add(1, Ordering::Relaxed);
+            let mut hasher = StructuralHasher::from_state(hit.state, hit.remaining_nodes);
+            hasher.write_u8(hit.recheck_len as u8);
+            let mut failed = false;
+            for &entry_idx in &hit.recheck_indices[..hit.recheck_len] {
+                let entry = &entries[entry_idx as usize];
+                let value = match entry.slot {
+                    Some(slot) => Some(buffer.slot_value(slot)),
+                    None => self.unslotted_variable_value(Some(buffer), entry.sym_id),
+                };
+                hasher.write_u8(entry_idx);
+                if !hash_body_entry::<OBSERVE>(
+                    &mut hasher,
+                    entry.mode,
+                    value,
+                    cur_char_table_revision,
+                ) {
+                    failed = true;
+                    break;
+                }
+            }
+            let fingerprint = if failed {
+                DisplayVarFingerprint::Uncacheable
+            } else {
+                DisplayVarFingerprint::Cached(hasher.finish())
+            };
+            #[cfg(debug_assertions)]
+            {
+                let expected = self.compute_buffer_display_var_fingerprint_full::<OBSERVE>(
+                    buffer,
+                    buffer_id,
+                    buffer_var_epoch,
+                    entries,
+                    cur_char_table_revision,
+                    false,
+                );
+                let matches = match (fingerprint, expected) {
+                    (DisplayVarFingerprint::Cached(a), DisplayVarFingerprint::Cached(b)) => a == b,
+                    (DisplayVarFingerprint::Uncacheable, DisplayVarFingerprint::Uncacheable) => {
+                        true
+                    }
+                    _ => false,
+                };
+                debug_assert!(
+                    matches,
+                    "DisplayVarFingerprint Tier 2 memo hit diverged from full walk for {buffer_id:?}: memo={fingerprint:?} full={expected:?}"
+                );
+            }
+            if memo_active {
+                self.display_var_fingerprint_memo.insert_pass(
+                    buffer_id,
+                    buffer_var_epoch,
+                    fingerprint,
+                );
+            }
+            return fingerprint;
+        }
+
+        let fingerprint = self.compute_buffer_display_var_fingerprint_full::<OBSERVE>(
+            buffer,
+            buffer_id,
+            buffer_var_epoch,
+            entries,
+            cur_char_table_revision,
+            true,
+        );
+        if memo_active {
+            self.display_var_fingerprint_memo
+                .insert_pass(buffer_id, buffer_var_epoch, fingerprint);
+        }
+        fingerprint
+    }
+
+    fn compute_buffer_display_var_fingerprint_full<const OBSERVE: bool>(
+        &self,
+        buffer: &neovm_edit::buffer::Buffer,
+        buffer_id: BufferId,
+        buffer_var_epoch: u64,
+        entries: &[ResolvedBodyFingerprintEntry],
+        cur_char_table_revision: CharTableLayoutRevision,
+        populate_tier2: bool,
+    ) -> DisplayVarFingerprint {
+        // Full walk (Tier 2 miss or debug cross-check): Phase A hashes every
+        // non-aliased provably immutable / tick-tracked variable and records
+        // mutable/aliased indices; Phase B walks those mutable/aliased
+        // variables on top of Phase A's state so miss and Tier 2 hit produce
+        // identical digests.
         let mut hasher = StructuralHasher::new();
-        for entry in resolved_body_fingerprint_entries() {
+        let mut recheck_buf = [0u8; DISPLAY_VAR_FINGERPRINT_MAX_RECHECK];
+        let mut recheck_len = 0usize;
+        let mut overflow_indices: Vec<u8> = Vec::new();
+        debug_assert!(entries.len() < u8::MAX as usize);
+        for (idx, entry) in entries.iter().enumerate() {
             let value = match entry.slot {
                 Some(slot) => Some(buffer.slot_value(slot)),
                 None => self.unslotted_variable_value(Some(buffer), entry.sym_id),
             };
-            match entry.mode {
-                DisplayVarBodyFingerprintMode::Excluded => {}
-                DisplayVarBodyFingerprintMode::TruthyOnly => {
-                    let tag = match value {
-                        None => 0u8,
-                        Some(v) if v.is_nil() => 1u8,
-                        Some(_) => 2u8,
-                    };
-                    hasher.write_u8(tag);
+            let is_alias = self.obarray.is_alias_id(entry.sym_id);
+            if !is_alias && is_tier2_immutable_entry(entry.mode, value) {
+                hasher.write_u8(idx as u8);
+                if !hash_body_entry::<OBSERVE>(
+                    &mut hasher,
+                    entry.mode,
+                    value,
+                    cur_char_table_revision,
+                ) {
+                    return DisplayVarFingerprint::Uncacheable;
                 }
-                DisplayVarBodyFingerprintMode::StructuralValue => match value {
-                    None => hasher.write_u8(0x00),
-                    Some(v) => {
-                        hasher.write_u8(0x01);
-                        if hasher.hash_value(v, 0).is_err() {
-                            if memo_active {
-                                self.display_var_fingerprint_memo
-                                    .insert(buffer_id, DisplayVarFingerprint::Uncacheable);
-                            }
-                            return DisplayVarFingerprint::Uncacheable;
-                        }
-                    }
-                },
-                DisplayVarBodyFingerprintMode::CharTableIdentityAndTick => match value {
-                    None => hasher.write_u8(0x00),
-                    Some(v) if v.is_nil() => hasher.write_u8(0x01),
-                    Some(v) => {
-                        hasher.write_u8(0x02);
-                        v.bits().hash(&mut hasher.hasher);
-                        cur_char_table_revision.hash(&mut hasher.hasher);
-                    }
-                },
+            } else if recheck_len < DISPLAY_VAR_FINGERPRINT_MAX_RECHECK {
+                recheck_buf[recheck_len] = idx as u8;
+                recheck_len += 1;
+            } else {
+                overflow_indices.push(idx as u8);
             }
         }
-        let fingerprint = DisplayVarFingerprint::Cached(hasher.finish());
-        if memo_active {
-            self.display_var_fingerprint_memo
-                .insert(buffer_id, fingerprint);
+        if populate_tier2 && overflow_indices.is_empty() {
+            self.display_var_fingerprint_memo.insert_immutable_prefix(
+                buffer_id,
+                buffer_var_epoch,
+                hasher.state(),
+                hasher.remaining_nodes,
+                &recheck_buf[..recheck_len],
+            );
         }
-        fingerprint
+        hasher.write_u8((recheck_len + overflow_indices.len()) as u8);
+        for &entry_idx in recheck_buf[..recheck_len]
+            .iter()
+            .chain(overflow_indices.iter())
+        {
+            let entry = &entries[entry_idx as usize];
+            let value = match entry.slot {
+                Some(slot) => Some(buffer.slot_value(slot)),
+                None => self.unslotted_variable_value(Some(buffer), entry.sym_id),
+            };
+            hasher.write_u8(entry_idx);
+            if !hash_body_entry::<OBSERVE>(&mut hasher, entry.mode, value, cur_char_table_revision)
+            {
+                return DisplayVarFingerprint::Uncacheable;
+            }
+        }
+        DisplayVarFingerprint::Cached(hasher.finish())
     }
 
     /// Compute the reflexive idle-skip fingerprint for `buffer_id` shown in

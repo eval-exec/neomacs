@@ -42,7 +42,7 @@ fn run_teardown_and_collect(
     // The active minibuffer pool buffer, with prompt text and a candidate
     // overlay (vertico-style after-string overlay) that must NOT survive
     // teardown.
-    let minibuf_id = find_or_create_minibuffer_buffer_in_state(&mut ev.edit.buffers, 1);
+    let minibuf_id = find_or_create_minibuffer_buffer_in_state(ev, 1);
     let _ = ev.edit.buffers.replace_buffer_contents(minibuf_id, "M-x ");
     // `make-overlay` anchors on the *current* buffer when the BUFFER arg is nil;
     // switch to *Minibuf-1* so the candidate overlay lands there.
@@ -155,5 +155,48 @@ fn teardown_force_resizes_mini_window_to_one_line() {
         (height_after - char_h).abs() < 0.5,
         "teardown must force the mini-window back to exactly one line \
          (height {height_after} should equal char height {char_h})"
+    );
+}
+
+#[test]
+fn reused_minibuffer_truncate_lines_reset_invalidates_display_var_fingerprint() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    // Create ` *Minibuf-1*` on a bare context where `minibuffer-mode` is
+    // unbound, set `truncate-lines` to `t`, and prime the Tier 2
+    // DisplayVarFingerprint memo out-of-pass.
+    let minibuf_id = find_or_create_minibuffer_buffer_in_state(&mut ev, 1);
+    let _ = ev.edit.buffers.switch_current(minibuf_id);
+    ev.eval_str("(set (make-local-variable 'truncate-lines) t)")
+        .expect("set truncate-lines on *Minibuf-1*");
+    let hits_before_prime = ev.display_var_fingerprint_tier2_hits_for_test();
+    let fp_truncated = ev.buffer_display_var_fingerprint(minibuf_id);
+    assert_eq!(
+        ev.display_var_fingerprint_tier2_hits_for_test(),
+        hits_before_prime,
+        "first fingerprint call after write must be a Tier 2 miss"
+    );
+    assert_eq!(ev.buffer_display_var_fingerprint(minibuf_id), fp_truncated);
+    assert_eq!(
+        ev.display_var_fingerprint_tier2_hits_for_test(),
+        hits_before_prime + 1,
+        "second fingerprint call must hit Tier 2 memo"
+    );
+
+    // Reusing ` *Minibuf-1*` resets `truncate-lines` back to `nil` directly.
+    // Without invalidating the Tier 2 memo here, the next call would hit the
+    // stale immutable prefix (and panic in debug builds' cross-check).
+    let reused_id = find_or_create_minibuffer_buffer_in_state(&mut ev, 1);
+    assert_eq!(reused_id, minibuf_id);
+    let hits_before_recheck = ev.display_var_fingerprint_tier2_hits_for_test();
+    let fp_after_reuse = ev.buffer_display_var_fingerprint(minibuf_id);
+    assert_eq!(
+        ev.display_var_fingerprint_tier2_hits_for_test(),
+        hits_before_recheck,
+        "reused minibuffer truncate-lines reset must invalidate Tier 2 (miss)"
+    );
+    assert_ne!(
+        fp_after_reuse, fp_truncated,
+        "fingerprint after reused minibuffer resets truncate-lines nil must differ"
     );
 }

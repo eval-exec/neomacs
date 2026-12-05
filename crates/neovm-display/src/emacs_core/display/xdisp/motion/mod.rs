@@ -374,17 +374,23 @@ pub(crate) fn resolve_with_snapshot_min_rows(
     let Some((accessible, wrap)) = motion_parameters(eval, request) else {
         return Ok(None);
     };
-    if let Some(snapshot) = eval.fresh_window_display_snapshot(frame_id, window_id, request.buffer)
-        && let Some(motion) = vertical_motion_on_rows(snapshot, request, accessible, wrap).settled()
+    if let Some(current) =
+        eval.window_display_snapshot_freshness(frame_id, window_id, request.buffer)
     {
-        return Ok(Some((motion, None)));
-    }
-    if let Some(snapshot) =
-        eval.fresh_viewport_or_scroll_carried_snapshot(frame_id, window_id, request.buffer)
-        && let Some(motion) =
-            vertical_motion_on_rows(&snapshot, request, accessible, wrap).settled()
-    {
-        return Ok(Some((motion, None)));
+        if let Some(snapshot) =
+            eval.fresh_window_display_snapshot_for(frame_id, window_id, &current)
+            && let Some(motion) =
+                vertical_motion_on_rows(snapshot, request, accessible, wrap).settled()
+        {
+            return Ok(Some((motion, None)));
+        }
+        if let Some(snapshot) =
+            eval.fresh_viewport_or_scroll_carried_snapshot_for(frame_id, window_id, &current)
+            && let Some(motion) =
+                vertical_motion_on_rows(&snapshot, request, accessible, wrap).settled()
+        {
+            return Ok(Some((motion, None)));
+        }
     }
 
     // GNU reruns the display iterator when redisplay's rows are unavailable.

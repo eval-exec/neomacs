@@ -378,6 +378,13 @@ pub trait WindowDisplayContextExt {
         buffer_id: BufferId,
     ) -> Option<&WindowDisplaySnapshot>;
 
+    fn fresh_window_display_snapshot_for(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        current: &WindowDisplaySnapshotFreshness,
+    ) -> Option<&WindowDisplaySnapshot>;
+
     fn fresh_viewport_display_snapshot(
         &self,
         frame_id: FrameId,
@@ -390,6 +397,13 @@ pub trait WindowDisplayContextExt {
         frame_id: FrameId,
         window_id: WindowId,
         buffer_id: BufferId,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
+
+    fn fresh_viewport_or_scroll_carried_snapshot_for(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        current: &WindowDisplaySnapshotFreshness,
     ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
 
     fn gnu_window_accuracy(
@@ -1045,6 +1059,15 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         buffer_id: BufferId,
     ) -> Option<&WindowDisplaySnapshot> {
         let current = self.window_display_snapshot_freshness(frame_id, window_id, buffer_id)?;
+        self.fresh_window_display_snapshot_for(frame_id, window_id, &current)
+    }
+
+    fn fresh_window_display_snapshot_for(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        current: &WindowDisplaySnapshotFreshness,
+    ) -> Option<&WindowDisplaySnapshot> {
         let Some(snapshot) = self
             .frame_manager()
             .get(frame_id)?
@@ -1057,7 +1080,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         if let Some(recorded) = &snapshot.layout_freshness {
             tracing::trace!(target: "neovm_core::motion_geometry", ?frame_id, ?window_id,
                 ?recorded, ?current,
-                freshness_matches = recorded == &current,
+                freshness_matches = recorded == current,
                 fontset_matches = recorded.fontset_generation == current.fontset_generation,
                 context_matches = recorded.context_instance_id == current.context_instance_id,
                 topology_matches = recorded.window_topology_generation == current.window_topology_generation,
@@ -1075,7 +1098,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                 functions_match = recorded.function_epoch == current.function_epoch,
                 symbol_properties_match = recorded.symbol_property_revision == current.symbol_property_revision,
                 "retained row freshness");
-            return (recorded == &current).then_some(snapshot);
+            return (recorded == current).then_some(snapshot);
         }
         if let Some(recorded_modiff) = snapshot.buffer_modiff
             && recorded_modiff != current.buffer.modified_tick
@@ -1115,17 +1138,32 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         window_id: WindowId,
         buffer_id: BufferId,
     ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
-        if let Some(snapshot) = self.fresh_viewport_display_snapshot(frame_id, window_id, buffer_id)
-        {
-            return Some(snapshot);
-        }
         let current = self.window_display_snapshot_freshness(frame_id, window_id, buffer_id)?;
-        let snapshot = self
-            .frame_manager()
-            .get(frame_id)?
-            .shared_scroll_carried_snapshot(window_id)?;
+        self.fresh_viewport_or_scroll_carried_snapshot_for(frame_id, window_id, &current)
+    }
+
+    fn fresh_viewport_or_scroll_carried_snapshot_for(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        current: &WindowDisplaySnapshotFreshness,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
+        let frame = self.frame_manager().get(frame_id)?;
+        if let Some(snapshot) = frame.shared_redisplay_snapshot(window_id) {
+            let fresh = if let Some(recorded) = &snapshot.layout_freshness {
+                recorded.same_viewport_rows(current)
+            } else {
+                snapshot
+                    .buffer_modiff
+                    .is_none_or(|recorded_modiff| recorded_modiff == current.buffer.modified_tick)
+            };
+            if fresh {
+                return Some(snapshot);
+            }
+        }
+        let snapshot = frame.shared_scroll_carried_snapshot(window_id)?;
         let recorded = snapshot.layout_freshness.as_ref()?;
-        recorded.same_viewport_rows(&current).then_some(snapshot)
+        recorded.same_viewport_rows(current).then_some(snapshot)
     }
 }
 
