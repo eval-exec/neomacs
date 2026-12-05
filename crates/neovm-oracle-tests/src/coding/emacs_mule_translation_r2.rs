@@ -178,3 +178,122 @@ fn emacs_mule_translation_non_character_targets_keep_matched_consumption() {
         ]],
     );
 }
+
+#[test]
+fn emacs_mule_translation_preparation_observes_binding_and_source_changes() {
+    crate::common::assert_oracle_parity_expect(
+        r###"(progn
+(defvar neomacs-mule-r2-next-table nil)
+(defvar neomacs-mule-r2-before-called nil)
+(defun neomacs-mule-r2-before-table (_beg _end)
+  (setq neomacs-mule-r2-before-called t
+        standard-translation-table-for-decode neomacs-mule-r2-next-table))
+(defun neomacs-mule-r2-before-source (beg _end)
+  (setq neomacs-mule-r2-before-called t)
+  (let ((inhibit-modification-hooks t))
+    (subst-char-in-region beg (1+ beg) ?a ?c)))
+(defun neomacs-mule-r2-prep-props (text)
+  (let ((position 0) runs)
+    (while (< position (length text))
+      (let ((next (next-property-change position text (length text)))
+            (plist (text-properties-at position text)))
+        (when plist (push (list position next plist) runs))
+        (setq position next)))
+    (nreverse runs)))
+(let ((enable-character-translation t))
+  (list
+   (with-temp-buffer
+     (insert "PRE" "SUFFIX")
+     (goto-char 4)
+     (let* ((neomacs-mule-r2-next-table (make-char-table 'translation-table))
+            (neomacs-mule-r2-before-called nil)
+            (standard-translation-table-for-decode nil))
+       (aset neomacs-mule-r2-next-table ?a ?Z)
+       (add-hook 'before-change-functions #'neomacs-mule-r2-before-table nil t)
+       (let* ((result (decode-coding-string
+                       (concat "a" (unibyte-string #x81 #xe9) "---")
+                       'emacs-mule-unix nil (current-buffer)))
+              (text (buffer-substring (point-min) (point-max))))
+         (list 'binding-after-prepare result neomacs-mule-r2-before-called
+               (eq standard-translation-table-for-decode neomacs-mule-r2-next-table)
+               (string-to-list text) (neomacs-mule-r2-prep-props text) (point)))))
+   (with-temp-buffer
+     (insert "PRE")
+     (let ((from (point)))
+       (insert "a" (unibyte-string #x81 #xe9) "---")
+       (let ((to (point)))
+         (insert "SUFFIX")
+         (let ((standard-translation-table-for-decode (make-char-table 'translation-table))
+               (neomacs-mule-r2-before-called nil))
+           (aset standard-translation-table-for-decode ?a ?Z)
+           (add-hook 'before-change-functions #'neomacs-mule-r2-before-source nil t)
+           (let* ((result (decode-coding-region from to 'emacs-mule-unix))
+                  (text (buffer-substring (point-min) (point-max))))
+             (list 'source-after-prepare result neomacs-mule-r2-before-called
+                   (string-to-list text) (neomacs-mule-r2-prep-props text) (point))))))))))"###,
+        expect_test::expect![[
+            r###""OK ((binding-after-prepare 5 t t (80 82 69 90 233 45 45 45 83 85 70 70 73 88) ((4 5 (charset latin-iso8859-1))) 4) (source-after-prepare 5 t (80 82 69 99 233 45 45 45 83 85 70 70 73 88) ((4 5 (charset latin-iso8859-1))) 15))""###
+        ]],
+    );
+}
+
+#[test]
+fn emacs_mule_translation_file_post_read_precedes_after_change_and_keeps_point() {
+    crate::common::assert_oracle_parity_expect(
+        r###"(progn
+(defvar neomacs-mule-r2-file-events nil)
+(defun neomacs-mule-r2-file-after (beg end oldlen)
+  (push (list 'after beg end oldlen) neomacs-mule-r2-file-events))
+(defun neomacs-mule-r2-file-post (len)
+  (push (list 'post len (point)) neomacs-mule-r2-file-events)
+  (let ((inhibit-modification-hooks t)) (insert "H"))
+  len)
+(defun neomacs-mule-r2-file-props (text)
+  (let ((position 0) runs)
+    (while (< position (length text))
+      (let ((next (next-property-change position text (length text)))
+            (plist (text-properties-at position text)))
+        (when plist (push (list position next plist) runs))
+        (setq position next)))
+    (nreverse runs)))
+(let* ((file (make-temp-file "neomacs-mule-r2-file-controls-"))
+       (standard-translation-table-for-decode (make-char-table 'translation-table))
+       (enable-character-translation t))
+  (aset standard-translation-table-for-decode ?a ?Z)
+  (unwind-protect
+      (progn
+        (let ((coding-system-for-write 'no-conversion))
+          (write-region (unibyte-string ?a #x81 #xe9 ?- ?-) nil file nil 'silent))
+        (define-coding-system 'neomacs-mule-r2-file-post-coding "File destination hook"
+          :coding-type 'emacs-mule :charset-list 'emacs-mule :mnemonic ?T :eol-type 'unix
+          :post-read-conversion #'neomacs-mule-r2-file-post)
+        (list
+         (mapcar
+          (lambda (suffix)
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (insert "PRE" suffix)
+              (goto-char 4)
+              (let* ((coding-system-for-read 'emacs-mule-unix)
+                     (result (insert-file-contents file))
+                     (text (buffer-substring (point-min) (point-max))))
+                (list 'unibyte suffix (nth 1 result) (string-to-list text)
+                      (neomacs-mule-r2-file-props text) (point)))))
+          '("SUFFIX" ""))
+         (with-temp-buffer
+           (insert "PRE" "SUFFIX")
+           (goto-char 4)
+           (let ((coding-system-for-read 'neomacs-mule-r2-file-post-coding)
+                 (neomacs-mule-r2-file-events nil))
+             (add-hook 'after-change-functions #'neomacs-mule-r2-file-after nil t)
+             (let* ((result (insert-file-contents file))
+                    (text (buffer-substring (point-min) (point-max))))
+               (list 'post-before-after (nth 1 result) (string-to-list text)
+                     (neomacs-mule-r2-file-props text) (point)
+                     (nreverse neomacs-mule-r2-file-events)))))))
+    (delete-file file))))"###,
+        expect_test::expect![[
+            r###""OK (((unibyte \"SUFFIX\" 5 (80 82 69 97 129 233 45 45 83 85 70 70 73 88) nil 4) (unibyte \"\" 5 (80 82 69 97 129 233 45 45) nil 4)) (post-before-after 5 (80 82 69 72 90 233 45 45 83 85 70 70 73 88) ((5 6 (charset latin-iso8859-1))) 5 ((post 4 4) (after 5 10 0))))""###
+        ]],
+    );
+}
