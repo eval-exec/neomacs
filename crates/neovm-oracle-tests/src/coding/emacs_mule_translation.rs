@@ -160,3 +160,156 @@ fn utf8_decode_translation_chained_tables_match_original_head() {
         expect![[r###""OK ((233 90) (233 98 120) (233 87))""###]],
     );
 }
+
+#[test]
+fn emacs_mule_translation_registered_tables_and_enable_flag() {
+    assert_translation(
+        r###"(let* ((first (dispfix--make-tbl '((?a . ?b))))
+       (second (dispfix--make-tbl '((?b . (([?a ?c] . ?Z) ([?b ?c] . ?W))))))
+       (source (concat (unibyte-string #xff) "ac")))
+  (define-coding-system 'neomacs-mule20145-tables "Translation table controls"
+    :coding-type 'emacs-mule :mnemonic ?T :charset-list 'emacs-mule :eol-type 'unix)
+  (coding-system-put 'neomacs-mule20145-tables :decode-translation-table first)
+  (let ((enable-character-translation t))
+    (list
+     (let ((standard-translation-table-for-decode second))
+       (string-to-list (decode-coding-string source 'neomacs-mule20145-tables)))
+     (let ((standard-translation-table-for-decode (list second)))
+       (string-to-list (decode-coding-string source 'neomacs-mule20145-tables)))
+     (progn
+       (define-translation-table 'neomacs-mule20145-first first)
+       (define-translation-table 'neomacs-mule20145-second second)
+       (coding-system-put 'neomacs-mule20145-tables :decode-translation-table
+                          '(neomacs-mule20145-first neomacs-mule20145-second))
+       (let ((standard-translation-table-for-decode nil))
+         (string-to-list (decode-coding-string source 'neomacs-mule20145-tables))))
+     (let ((enable-character-translation nil)
+           (standard-translation-table-for-decode second))
+       (string-to-list (decode-coding-string source 'neomacs-mule20145-tables))))))"###,
+        expect![[
+            r###""OK ((4194303 90) (4194303 98 99) (4194303 90) (4194303 97 99))""###
+        ]],
+    );
+}
+
+#[test]
+fn emacs_mule_translation_matched_nil_target_consumes_sequence_once() {
+    assert_translation(
+        r###"(let* ((table (make-translation-table-from-alist (list (cons [?a ?b] nil))))
+       (standard-translation-table-for-decode table)
+       (enable-character-translation t))
+  (list (string-to-list
+         (decode-coding-string (concat (unibyte-string #xff) "ab---") 'emacs-mule-unix))
+        (string-to-list
+         (decode-coding-string (concat (unibyte-string #xff) "ax---") 'emacs-mule-unix))))"###,
+        expect![[
+            r###""OK ((4194303 97 45 45 45) (4194303 97 120 45 45 45))""###
+        ]],
+    );
+}
+
+#[test]
+fn emacs_mule_translation_region_prefix_suffix_and_contraction_end() {
+    assert_translation(
+        r###"(progn
+(defun neomacs-mule20145-region (multibyte prefix suffix source table)
+  (with-temp-buffer
+    (set-buffer-multibyte multibyte)
+    (insert prefix)
+    (let ((start (point)))
+      (insert source)
+      (let ((end (point)))
+        (insert suffix)
+        (let* ((enable-character-translation t)
+               (standard-translation-table-for-decode table)
+               (result (condition-case err
+                           (list 'ok (decode-coding-region start end 'emacs-mule-unix))
+                         (error (list 'error err))))
+               (text (buffer-substring (point-min) (point-max))))
+          (list multibyte prefix suffix result (multibyte-string-p text)
+                (string-to-list text) (dispfix--props text)))))))
+(let ((contraction (dispfix--make-tbl '((?a . (([?a ?b] . ?Z))))))
+      (barrier (dispfix--make-tbl '((233 . (([233 97] . ?Z)))))))
+  (list
+   (neomacs-mule20145-region t "PRE" "SUFFIX" (concat "ab" (unibyte-string #x81 #xe9)) contraction)
+   (neomacs-mule20145-region t "PRE" "" (concat "ab" (unibyte-string #x81 #xe9)) contraction)
+   (neomacs-mule20145-region nil "PRE" "SUFFIX" (concat "ab" (unibyte-string #x81 #xe9)) contraction)
+   (neomacs-mule20145-region nil "PRE" "" (concat "ab" (unibyte-string #x81 #xe9)) contraction)
+   (neomacs-mule20145-region t "PRE" "SUFFIX" (unibyte-string #x81 #xe9 ?a) barrier))))"###,
+        expect![[
+            r###""OK ((t \"PRE\" \"SUFFIX\" (ok 2) t (80 82 69 90 233 83 85 70 70 73 88) ((5 6 (charset latin-iso8859-1)))) (t \"PRE\" \"\" (error (args-out-of-range 6 7)) t (80 82 69 90 233) nil) (nil \"PRE\" \"SUFFIX\" (ok 2) nil (80 82 69 90 195 169 83 85 70 70 73 88) ((5 6 (charset latin-iso8859-1)))) (nil \"PRE\" \"\" (ok 2) nil (80 82 69 90 195 169) ((5 6 (charset latin-iso8859-1)))) (t \"PRE\" \"SUFFIX\" (ok 2) t (80 82 69 233 97 83 85 70 70 73 88) ((3 4 (charset latin-iso8859-1)))))""###
+        ]],
+    );
+}
+
+#[test]
+fn emacs_mule_translation_conversion_end_vs_composition_state_survives_gc() {
+    assert_translation(
+        r###"(progn
+(defun neomacs-mule20145-filter (process text)
+  (process-put process 'aggregate
+               (concat (or (process-get process 'aggregate) "") text)))
+(defun neomacs-mule20145-process-phases (first second expected-first expected)
+  (let ((read-process-output-max 4096)
+        (process-adaptive-read-buffering nil)
+        process first-length)
+    (unwind-protect
+        (progn
+          (setq process
+                (make-process :name "mule-translation20145-phases"
+                              :command (list (executable-find "cat"))
+                              :buffer nil :connection-type 'pipe
+                              :coding '(emacs-mule-unix . no-conversion)
+                              :noquery t :sentinel #'ignore
+                              :filter #'neomacs-mule20145-filter))
+          (process-put process 'aggregate "")
+          (process-send-string process first)
+          (let ((attempt 0))
+            (while (and (< (length (process-get process 'aggregate)) expected-first)
+                        (process-live-p process) (< attempt 200))
+              (accept-process-output process 0.02)
+              (setq attempt (1+ attempt))))
+          (setq first-length (length (process-get process 'aggregate)))
+          (garbage-collect)
+          (process-put process 'gc-done t)
+          (process-send-string process second)
+          (process-send-eof process)
+          (let ((attempt 0))
+            (while (and (process-live-p process) (< attempt 300))
+              (accept-process-output process 0.02)
+              (setq attempt (1+ attempt))))
+          (let ((attempt 0) (more t))
+            (while (and more (< attempt 100))
+              (setq more (accept-process-output process 0)
+                    attempt (1+ attempt))))
+          (let ((text (process-get process 'aggregate)))
+            (list (list 'first first-length)
+                  (list 'total (length text) (string-bytes text)
+                        (equal (substring-no-properties text) expected))
+                  (list 'properties (dispfix--props text))
+                  (list 'gc (process-get process 'gc-done))
+                  (list 'status (process-status process) (process-exit-status process)))))
+      (when process (ignore-errors (delete-process process))))))
+(let* ((standard-translation-table-for-decode (dispfix--make-tbl '((?a . (([?a ?b] . ?W))))))
+       (enable-character-translation t)
+       (prefix (make-string 100 ?x))
+       (padding (make-string 200 ?-))
+       (first (concat prefix (unibyte-string #xff) "a"))
+       (second (concat "b" padding))
+       (raw-ff (string (unibyte-char-to-multibyte #xff)))
+       (one (decode-coding-string (concat first second) 'emacs-mule-unix)))
+  (list
+   (list 'one-conversion (length one)
+         (equal (substring-no-properties one) (concat prefix raw-ff "W" padding))
+         (dispfix--props one))
+   (list 'separate-conversions
+         (neomacs-mule20145-process-phases first second 102 (concat prefix raw-ff "ab" padding)))
+   (list 'composition-pending
+         (neomacs-mule20145-process-phases
+          (concat prefix (unibyte-string #x80 #xf2 #xa4 #xa4) "a")
+          (concat "bcd" padding) 100 (concat prefix "Wcd" padding))))))"###,
+        expect![[
+            r###""OK ((one-conversion 302 t nil) (separate-conversions ((first 102) (total 303 304 t) (properties nil) (gc t) (status exit 0))) (composition-pending ((first 100) (total 303 303 t) (properties ((100 104 (composition ((4)))))) (gc t) (status exit 0))))""###
+        ]],
+    );
+}
