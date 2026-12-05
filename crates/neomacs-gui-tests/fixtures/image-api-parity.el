@@ -166,15 +166,16 @@ for STABLE-SECONDS when non-nil), bounded by TIMEOUT-SECONDS."
 (defun image-api-cache ()
   ;; GNU frees the frame image cache on the caller's thread; the shared-cache
   ;; frontend must make the same post-invalidation total visible immediately.
+  ;; Disable the tool bar and clear startup chrome icons before measuring so
+  ;; asynchronous toolbar icon uploads cannot land inside the measured deltas
+  ;; under CPU load.
   (let ((buf (get-buffer-create "*image-api-cache*")))
+    (tool-bar-mode -1)
     (switch-to-buffer buf)
     (erase-buffer)
     (redisplay t)
-    ;; State-gate on startup chrome icon residency rather than a blind 0.3s
-    ;; sleep: under parallel load, async GPU startup plus toolbar icon upload
-    ;; can exceed 0.3s, which would otherwise let toolbar bytes land inside
-    ;; the first image's delta window.
-    (let* ((base (image-api-wait-cache-size (lambda (n) (> n 0)) 0.3 10.0))
+    (clear-image-cache t)
+    (let* ((base (image-cache-size))
            (img (create-image (base64-decode-string image-api-png) 'png t :scale 1))
            (aimg (create-image (base64-decode-string image-api-alpha-png) 'png t :scale 1)))
       (goto-char (point-max))

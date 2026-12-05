@@ -3,7 +3,23 @@
 use neomacs_gui_tests::{
     GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+struct VirtualKeyboard(Child);
+impl Drop for VirtualKeyboard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 #[test]
 // Prerequisites: fresh-built binary/runtime, Sway, wtype, and DejaVu Sans Mono.
@@ -13,18 +29,35 @@ fn org_region_survives_silent_emphasis_visibility_updates() {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/org-selection-{}",
-        std::process::id()
+        "tmp/neomacs-gui-tests/org-selection-{}-{}",
+        std::process::id(),
+        neomacs_gui_tests::unique_nonce()
     ));
     let backend = GuiBackend::LinuxWayland;
     std::fs::create_dir_all(&artifacts).unwrap();
     let ready = artifacts.join("org-silent-selection.ready");
+    let readback_serial = artifacts.join("org-silent-selection.readback-serial");
     let _ = std::fs::remove_file(&ready);
+    let _ = std::fs::remove_file(&readback_serial);
     let session = neomacs_infra::display::start_sway(
         &artifacts,
         "output * resolution 1000x700\nxwayland disable\nseat seat0 fallback true\n",
     )
     .unwrap();
+    // Hold one idle virtual keyboard for the whole session so Sway's headless
+    // `seat0` (`WLR_LIBINPUT_NO_DEVICES=1`) advertises
+    // `WL_SEAT_CAPABILITY_KEYBOARD` before Neomacs binds the seat and keeps a
+    // stable `wl_keyboard` across key injection.
+    let _keyboard = VirtualKeyboard(
+        Command::new(std::env::var_os("NEOMACS_GUI_WTYPE").unwrap_or_else(|| "wtype".into()))
+            .args(["-s", "120000"])
+            .envs(session.env().iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("install wtype"),
+    );
     let mut plan = GuiTestPlan::new(
         backend,
         &root,
@@ -36,6 +69,10 @@ fn org_region_survives_silent_emphasis_visibility_updates() {
     )
     .with_program(binary)
     .with_env("NEOMACS_DEBUG_SURFACE_READBACK", "10000")
+    .with_env(
+        "NEOMACS_DEBUG_SURFACE_READBACK_SERIAL_FILE",
+        readback_serial.to_string_lossy(),
+    )
     .with_env("RUST_LOG", "info")
     .with_env("NEOMACS_SELECTION_READY", ready.to_string_lossy());
     for (key, value) in session.env() {
@@ -43,15 +80,19 @@ fn org_region_survives_silent_emphasis_visibility_updates() {
     }
     let env = session.env().to_vec();
     let input_artifacts = artifacts.clone();
+    let editor_finished = Arc::new(AtomicBool::new(false));
+    let input_editor_finished = Arc::clone(&editor_finished);
     let input = std::thread::spawn(move || {
-        let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(15));
+        let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(25));
         while !ready.exists() {
+            if input_editor_finished.load(Ordering::Acquire) {
+                return;
+            }
             assert!(!deadline.is_expired(), "fixture did not become ready");
             std::thread::sleep(Duration::from_millis(20));
         }
-        // Lisp readiness can precede native mapping/focus. Losing C-SPC here
-        // makes the final assertion blame silent updates for a region that
-        // was never activated. Match the shift-selection fixture's focus gate.
+        // Wait for both Lisp focus (`frame-focus-state` -> ready file) and
+        // Sway's focused native view before injecting keyboard events.
         let runtime = &env
             .iter()
             .find(|(key, _)| key == "XDG_RUNTIME_DIR")
@@ -61,14 +102,18 @@ fn org_region_survives_silent_emphasis_visibility_updates() {
             std::path::Path::new(runtime),
             &input_artifacts,
         );
+        if input_editor_finished.load(Ordering::Acquire) {
+            return;
+        }
         let output = neomacs_gui_tests::run_input_tool(
             {
-                let mut command = std::process::Command::new(
+                let mut command = Command::new(
                     std::env::var_os("NEOMACS_GUI_WTYPE").unwrap_or_else(|| "wtype".into()),
                 );
                 command.envs(env).args([
-                    "-k", "Shift_L", "-s", "50", "-M", "ctrl", "-k", "space", "-k", "n", "-k", "n",
-                    "-k", "c", "-m", "ctrl", "-k", "t",
+                    "-k", "Shift_L", "-s", "50", "-M", "ctrl", "-k", "space", "-s", "25", "-k",
+                    "n", "-s", "25", "-k", "n", "-s", "25", "-k", "c", "-m", "ctrl", "-s", "25",
+                    "-k", "t",
                 ]);
                 command
             },
@@ -86,6 +131,7 @@ fn org_region_survives_silent_emphasis_visibility_updates() {
             GuiRunOptions::with_timeout(Duration::from_secs(40)),
         )
         .unwrap();
+    editor_finished.store(true, Ordering::Release);
     input.join().unwrap();
     assert!(!result.timed_out, "{result:#?}");
     assert_eq!(result.exit_code, Some(0), "{result:#?}");
