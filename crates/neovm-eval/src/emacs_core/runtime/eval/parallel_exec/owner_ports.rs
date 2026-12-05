@@ -795,10 +795,14 @@ impl<P: VmPoll> OwnerNmjitPoll for P {
 pub(crate) trait OwnerNmjitDispatch {
     /// ROOTS is the calling engine's root source (VmExec's [`FrameArena`],
     /// or the serial owner's `Context`).
+    /// DEPTH_ROOM is the `max-lisp-eval-depth` room left at this call (the
+    /// limit minus the calling engine's current depth), the budget the
+    /// native code's calls would charge.
     fn try_run_loop(
         &self,
         callee_code: Value,
         args: &[Value],
+        depth_room: u32,
         roots: &dyn NmjitRootSource,
         poll: &mut dyn OwnerNmjitPoll,
     ) -> Option<Result<Value, RendezvousError>>;
@@ -984,10 +988,11 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
         &self,
         code: Value,
         args: &[Value],
+        depth_room: u32,
         arena: &FrameArena,
         poll: &mut P,
     ) -> Option<Result<Value, RendezvousError>> {
         let runner = self.nmjit.as_ref()?;
-        runner.try_run_loop(code, args, arena, poll)
+        runner.try_run_loop(code, args, depth_room, arena, poll)
     }
 }

@@ -423,9 +423,10 @@ pub(super) fn force_vmexec_for_test(on: bool) {
     FORCE_VMEXEC_FOR_TEST.store(on, Ordering::Relaxed);
 }
 
-/// Test-only: run the next thread functions on the serial VM's owner mode
-/// even in an era with an nmjit runner, for rows that pin the serial
-/// engine's own behaviour.
+/// Test-only: run the next verified thread functions on the serial VM's owner
+/// mode even under `NEOVM_OWNER_INTERPRETER=vmexec`, for rows that pin the
+/// serial engine's own behaviour (the serial VM is already the default for
+/// verified bodies since S3c).
 #[cfg(test)]
 static FORCE_SERIAL_OWNER_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -497,7 +498,10 @@ impl OwnerEngine {
 /// era's runner.
 #[cfg(feature = "jit")]
 fn era_nmjit_capable(nmjit_registry: Option<&Arc<NmjitCodeRegistry>>) -> bool {
-    nmjit_registry.is_some()
+    // `NEOVM_NMJIT=0` leaves the registry in place but turns native loops
+    // off: attaching the runner then only costs every small call a publish,
+    // a dynamic call that returns `None` and a rejoin.
+    nmjit_registry.is_some() && nmjit_enabled()
 }
 
 /// The owner engine control knob (`NEOVM_OWNER_INTERPRETER`), kept until
@@ -731,7 +735,8 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         #[cfg(debug_assertions)]
         crate::emacs_core::bytecode::vm::debug_assert_no_live_stack_cursor();
         let roots = ContextNmjitRoots { ctx };
-        let outcome = runner.try_run_loop(callee, args, &roots, &mut self.nmjit_poll);
+        let depth_room = u32::try_from(ctx.max_depth.saturating_sub(ctx.depth)).unwrap_or(u32::MAX);
+        let outcome = runner.try_run_loop(callee, args, depth_room, &roots, &mut self.nmjit_poll);
         if matches!(outcome, Some(Ok(_))) {
             self.nmjit_dispatches += 1;
         }
@@ -743,8 +748,9 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
 /// S3b): its `Context` (the live `bc_buf` prefix, frames, specpdl, handlers,
 /// eval temporaries, in-flight Flows; the set the owner poll publishes at a
 /// stop), plus the native frames on the anchor chain at a safepoint. The
-/// driver publishes its cursor before the call, so the callee and its
-/// arguments are in that prefix (gcfix #19520 G2).
+/// driver publishes its cursor before the call, so the call's designator and
+/// arguments are in that prefix (gcfix #19520 G2). The resolved callee is
+/// not: the runner wraps these roots in `CarriedNmjitRoots`, which adds it.
 #[cfg(feature = "jit")]
 struct ContextNmjitRoots<'c> {
     ctx: &'c Context,
@@ -895,6 +901,78 @@ pub(crate) fn nmjit_enabled() -> bool {
     })
 }
 
+/// The most arguments a parallel owner passes to a compiled `nmjit` loop: both
+/// owner engines offer a call to the runner only up to this count, and the
+/// runner carries the callee and its arguments in a fixed array of this size.
+/// Not gated on `jit`: VmExec's call path sizes its argument array with it in
+/// every build.
+pub(crate) const OWNER_NMJIT_MAX_ARGS: usize = 4;
+
+/// Test-only: park the next owner compile inside its native extent
+/// (`Mode::NativeStopped`, the engine's roots published) until released, so
+/// a row can rebind the callee and collect while the owner is there.
+/// 0 off, 1 armed, 2 parked, 3 released.
+#[cfg(all(test, feature = "jit"))]
+static COMPILE_PARK_FOR_TEST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// When the owner reached the park (for the row's ordering check).
+#[cfg(all(test, feature = "jit"))]
+static COMPILE_PARKED_AT_FOR_TEST: std::sync::Mutex<Option<std::time::Instant>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(all(test, feature = "jit"))]
+fn park_in_compile_extent_for_test() {
+    if COMPILE_PARK_FOR_TEST
+        .compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        *COMPILE_PARKED_AT_FOR_TEST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while COMPILE_PARK_FOR_TEST.load(Ordering::Acquire) != 3
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+/// Arms [`park_in_compile_extent_for_test`] for the next owner compile; drop
+/// releases and disarms it.
+#[cfg(all(test, feature = "jit"))]
+pub(super) struct CompileParkForTest;
+
+#[cfg(all(test, feature = "jit"))]
+impl CompileParkForTest {
+    pub(super) fn arm() -> Self {
+        *COMPILE_PARKED_AT_FOR_TEST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        COMPILE_PARK_FOR_TEST.store(1, Ordering::Release);
+        Self
+    }
+
+    /// When an owner reached the park, if it has (it stays parked until
+    /// [`Self::release`]).
+    pub(super) fn parked_at(&self) -> Option<std::time::Instant> {
+        *COMPILE_PARKED_AT_FOR_TEST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn release(&self) {
+        COMPILE_PARK_FOR_TEST.store(3, Ordering::Release);
+    }
+}
+
+#[cfg(all(test, feature = "jit"))]
+impl Drop for CompileParkForTest {
+    fn drop(&mut self) {
+        COMPILE_PARK_FOR_TEST.store(0, Ordering::Release);
+    }
+}
+
 /// Parallel-owner Slice 3.1 `nmjit` loop runner (`JIT-MODERN-r1`).
 ///
 /// Holds only non-TLS pointers (`poll_word_ptr` pinned in `Arc<MutatorEntry>`
@@ -907,7 +985,43 @@ struct ParallelOwnerNmjitRunner {
     /// for the entire owner-local section.
     mutator_entry: Arc<neovm_value::tagged::gc::MutatorEntry>,
     function_epoch_ptr: *const u64,
-    depth_limit: u32,
+    /// Compiled loops that returned an unboxed float on this owner: an owner
+    /// cannot box it (no World heap between tickets), so the result is
+    /// dropped and the call interpreted again. Skipping them saves the native
+    /// run on every later call. Keyed by leaf and source, since a retired
+    /// leaf's id can be reused; a stale entry only costs a missed native run.
+    float_returning:
+        std::cell::RefCell<Vec<(crate::emacs_core::jit::parallel::NmjitLeafId, usize)>>,
+}
+
+/// How many float-returning loops one owner remembers.
+#[cfg(feature = "jit")]
+const OWNER_FLOAT_RETURNING_CAP: usize = 16;
+
+#[cfg(feature = "jit")]
+impl ParallelOwnerNmjitRunner {
+    fn new(
+        registry: Arc<NmjitCodeRegistry>,
+        mutator_entry: Arc<neovm_value::tagged::gc::MutatorEntry>,
+        function_epoch_ptr: *const u64,
+    ) -> Self {
+        Self {
+            registry,
+            mutator_entry,
+            function_epoch_ptr,
+            float_returning: std::cell::RefCell::new(Vec::new()),
+        }
+    }
+}
+
+/// Test-only count of native runs that returned an unboxed float on an owner.
+#[cfg(all(test, feature = "jit"))]
+static OWNER_NATIVE_F64_RETURNS_FOR_TEST: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(test, feature = "jit"))]
+pub(super) fn owner_native_f64_returns_for_test() -> usize {
+    OWNER_NATIVE_F64_RETURNS_FOR_TEST.load(Ordering::Relaxed)
 }
 
 #[cfg(feature = "jit")]
@@ -916,12 +1030,30 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         &self,
         callee_code: Value,
         args: &[Value],
+        depth_room: u32,
         roots: &dyn super::super::parallel_exec::frames::NmjitRootSource,
         poll: &mut dyn super::super::parallel_exec::owner_ports::OwnerNmjitPoll,
     ) -> Option<Result<Value, RendezvousError>> {
         if !nmjit_enabled() {
             return None;
         }
+        // The resolved callee and the arguments, held in this frame for the
+        // whole call and published with the engine's roots at every native
+        // extent: the engine's own roots hold the call's designator (normally
+        // a symbol), not the bytecode object it resolved to, and Main may
+        // rebind the function cell and collect while this owner compiles or
+        // parks at a safepoint.
+        let mut carried = [Value::NIL; 1 + OWNER_NMJIT_MAX_ARGS];
+        let Some(carried_args) = carried.get_mut(1..=args.len()) else {
+            return None;
+        };
+        carried_args.copy_from_slice(args);
+        carried[0] = callee_code;
+        let roots = super::super::parallel_exec::frames::CarriedNmjitRoots::new(
+            roots,
+            &carried[..=args.len()],
+        );
+        let roots: &dyn super::super::parallel_exec::frames::NmjitRootSource = &roots;
         let bc = callee_code.bytecode_data_if_materialized()?;
         // Lock-free per-template fast path (`S2` / `D2` / `Q6` / `R6` / `S1`):
         // - ineligible functions return `None` in 1 Acquire load (zero mutex);
@@ -934,11 +1066,23 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         //   once `Mode::Running` is restored (failing closed with `Some(Err(e))`
         //   if `enter_native`/`leave_native` returns a `RendezvousError` so the
         //   owner NEVER interprets bytecode while `NativeStopped`).
+        // No reclaim window between this lookup and native entry (unlike
+        // Main's, where `maybe_quit` can run Lisp that defaliases and
+        // collects): the registry installs the leaf after the compile extent
+        // returns, so from install (or the lock-free probe) to entry this
+        // owner holds `RunAccess` and runs only Rust, with no safepoint, and
+        // reclaim needs `AllStopped`. Main may retire the leaf meanwhile, but
+        // the code stays mapped until a stop's grace reclaim, which this owner
+        // reaches only through `on_poll`, after pinning its anchor and
+        // publishing `carried`. Entering a retired but mapped leaf for a call
+        // already resolved is the same as interpreting the resolved object.
         let dispatch = match self
             .registry
             .lookup_or_compile_loop_fast_outside_run_access(bc, |compile_work| {
                 let mut result = None;
                 let mut body = || {
+                    #[cfg(test)]
+                    park_in_compile_extent_for_test();
                     result = Some(compile_work());
                 };
                 poll.run_outside_run_access(roots, &mut body)?;
@@ -952,9 +1096,13 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
             Err(_) => return None,
         };
         // Re-read `bc` after returning to `Mode::Running` (objects are
-        // non-moving while rooted in the engine's roots, and this avoids carrying any
-        // borrow across `with_native_extent`).
+        // non-moving, `callee_code` is rooted by `carried` across the extent,
+        // and this avoids carrying any borrow across `with_native_extent`).
         let bc = callee_code.bytecode_data_if_materialized()?;
+        let float_key = (dispatch.id(), std::ptr::from_ref(bc) as usize);
+        if self.float_returning.borrow().contains(&float_key) {
+            return None;
+        }
 
         let world_bases = WorldBases::new(self.function_epoch_ptr, itu_invalidation_seq());
         let mut deopt_out = NmjitDeoptOut::empty();
@@ -963,7 +1111,7 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
             &world_bases,
             &self.registry,
             &mut deopt_out,
-            self.depth_limit,
+            depth_room,
         );
         rt.native_depth = 1;
         // gcfix #19520 G3: a `None` from this runner is replayed by the
@@ -1028,8 +1176,8 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         // SAFETY: `dispatch` came from `self.registry` in the live open era,
         // the parallel owner holds active `RunAccess`, `rt` + `poll_ctx` +
         // `world_bases` + `self.mutator_entry` stay pinned for the entire call,
-        // and `callee_code`/`args` are valid tagged `Value` words rooted in
-        // the calling engine's roots (`roots`).
+        // and `callee_code`/`args` are valid tagged `Value` words held in
+        // `carried`, which every publication of this call includes.
         let outcome = unsafe {
             self.registry.run_loop_dispatch_outcome(
                 dispatch,
@@ -1050,7 +1198,15 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
             // the era-wide deopt cap (Main boxes `ReturnedF64` on the fast path;
             // `S4`). Only real runtime deopts (excluding `InterruptOrClosing`
             // and `Fallback`) count toward per-source retirement.
-            Ok(NmjitRunOutcome::ReturnedF64(_)) => None,
+            Ok(NmjitRunOutcome::ReturnedF64(_)) => {
+                #[cfg(test)]
+                OWNER_NATIVE_F64_RETURNS_FOR_TEST.fetch_add(1, Ordering::Relaxed);
+                let mut known = self.float_returning.borrow_mut();
+                if known.len() < OWNER_FLOAT_RETURNING_CAP {
+                    known.push(float_key);
+                }
+                None
+            }
             Ok(NmjitRunOutcome::Deopt) => {
                 if deopt_out.reason
                     != crate::emacs_core::jit::parallel::DeoptReason::InterruptOrClosing as u32
@@ -1265,27 +1421,37 @@ pub(super) fn run_owner_thread_function<A>(
         // VmExec attaches, entered from the serial owner's `Call` arm.
         #[cfg(feature = "jit")]
         if let Some(registry) = nmjit_registry.filter(|_| era_nmjit_capable(nmjit_registry)) {
-            port.attach_nmjit(ParallelOwnerNmjitRunner {
-                registry: Arc::clone(registry),
-                mutator_entry: Arc::clone(&port.entry),
+            port.attach_nmjit(ParallelOwnerNmjitRunner::new(
+                Arc::clone(registry),
+                Arc::clone(&port.entry),
                 function_epoch_ptr,
-                depth_limit: env.depth_limit,
-            });
+            ));
         }
         let args_start = ev.bc_buf.len();
         // GNU charges the thread function's own funcall against
         // `max-lisp-eval-depth` (thread.c `run_thread` -> `Ffuncall`, eval.c
         // `lisp_eval_depth++`), so the body runs one level deep. VmExec
         // counts its entry frame the same way; the serial owner enters the
-        // body directly, so it takes that level here. A depth of 1 can never
-        // exceed the limit (GNU's floor is 100), so there is no check to make
-        // and nothing to signal while detached.
+        // body directly, so it takes that level here. The owner's Context is
+        // fresh (built at depth 0 for this thread), so the body starts at
+        // depth 1, which cannot exceed the limit (GNU's floor is 100): there
+        // is no check to make and nothing to signal while detached. Both
+        // facts are asserted: depth 0 at entry, and the run restores the
+        // depth on every exit, value or signal.
+        debug_assert_eq!(ev.depth, 0, "an owner's thread function starts at depth 0");
+        let depth_at_entry = ev.depth;
         ev.depth += 1;
         let result = {
             let mut vm = Vm::for_owner(ev, &mut port);
             vm.execute_from_stack_args(bc, args_start, 0, function)
         };
         ev.depth -= 1;
+        debug_assert_eq!(
+            ev.depth,
+            depth_at_entry,
+            "the serial owner run restores the depth on every exit (result ok: {})",
+            result.is_ok()
+        );
         #[cfg(test)]
         record_call_escapes_for_test(&port.call_escapes);
         // Back under a ticket (a no-op when a signal already left the owner
@@ -1313,12 +1479,11 @@ pub(super) fn run_owner_thread_function<A>(
             .ok();
         match (engine, nmjit_registry, mutator_entry) {
             (OwnerEngine::VmExec, Some(reg), Some(entry)) if era_nmjit_capable(nmjit_registry) => {
-                base.with_nmjit(Box::new(ParallelOwnerNmjitRunner {
-                    registry: Arc::clone(reg),
-                    mutator_entry: entry,
+                base.with_nmjit(Box::new(ParallelOwnerNmjitRunner::new(
+                    Arc::clone(reg),
+                    entry,
                     function_epoch_ptr,
-                    depth_limit: env.depth_limit,
-                }))
+                )))
             }
             _ => base,
         }

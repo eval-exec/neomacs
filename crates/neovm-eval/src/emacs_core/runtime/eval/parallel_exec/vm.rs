@@ -734,6 +734,7 @@ pub(crate) trait VmCode {
         &self,
         _code: Value,
         _args: &[Value],
+        _depth_room: u32,
         _arena: &FrameArena,
         _poll: &mut P,
     ) -> Option<Result<Value, RendezvousError>> {
@@ -2320,7 +2321,8 @@ where
         // Re-check `max-lisp-eval-depth` room explicitly (`Item 6(c)`) so a
         // parallel owner calling a compiled loop at the depth ceiling ALWAYS
         // escapes identically to GNU Emacs instead of bypassing depth charge.
-        let mut nmjit_args_stack = [Value::NIL; 4];
+        let mut nmjit_args_stack = [Value::NIL;
+            crate::emacs_core::eval::parallel_entry::owner_local::OWNER_NMJIT_MAX_ARGS];
         let nmjit_outcome = if nargs <= nmjit_args_stack.len()
             && self.arena.depth().saturating_add(1) <= self.call_env.depth_limit
         {
@@ -2331,6 +2333,7 @@ where
             code.try_nmjit_loop(
                 callee_code,
                 &nmjit_args_stack[..nargs],
+                self.call_env.depth_limit.saturating_sub(self.arena.depth()),
                 &self.arena,
                 &mut self.poll,
             )

@@ -163,8 +163,10 @@ pub(crate) trait OwnerVmPort {
     /// nothing ran with an observable effect (no compiled loop, a deopt, an
     /// unboxed float return), so the caller interprets the call from its
     /// first instruction. `Some(Err)`: the native safepoint's publication or
-    /// stop was refused. The driver has published its cursor, so CALLEE and
-    /// ARGS are in CTX's roots.
+    /// stop was refused. The driver has published its cursor, so the call's
+    /// designator and ARGS are in CTX's roots; CALLEE (the resolved bytecode
+    /// object) is not, and the runner carries it with ARGS for the whole call
+    /// (`CarriedNmjitRoots`).
     #[cfg(feature = "jit")]
     fn try_nmjit(
         &mut self,

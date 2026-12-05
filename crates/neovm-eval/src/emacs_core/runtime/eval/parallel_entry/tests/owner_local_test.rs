@@ -2321,10 +2321,16 @@ fn s2d_kernel_calls_with_more_than_eight_operands_match_main_on_an_owner() {
 /// `fset` retirement + multiple `(garbage-collect)` stops must NEVER have its
 /// active executable mapping unmapped while the owner is still executing or
 /// parked inside `on_poll`, must defer reclamation while the owner runs, and
-/// must reclaim the retired leaf on the stop after the owner exits.
+/// must reclaim the retired leaf on the stop after the owner exits. Pinned to
+/// VmExec (still reachable through the knob and for unverified bodies); its
+/// serial-engine twin is `s3b_stop_keeps_retired_native_code_an_owner_is_running`,
+/// and `nmjit_owner_mid_loop_survives_retire_and_three_stops` runs on the
+/// default (serial) engine.
 #[cfg(feature = "jit")]
 #[test]
 fn nmjit_owner_stop_keeps_retired_native_code_while_running() {
+    super::owner_local::force_vmexec_for_test(true);
+    let _vmexec = scopeguard_vmexec_off();
     let mut ctx = with_prelude();
     let _ = eval_printed(
         &mut ctx,
@@ -2505,6 +2511,18 @@ fn nmjit_osr_excluded_on_parallel_owner() {
 /// `Call(1)` of CALLEE per iteration whose every value the result checks.
 /// The registry compiles a loop only after `hot_threshold()` (1000) calls, so
 /// a row that wants a native call drives the callee past that.
+/// Resets `force_vmexec_for_test` when dropped (also on a failed assertion).
+fn scopeguard_vmexec_off() -> impl Drop {
+    struct Off;
+    impl Drop for Off {
+        fn drop(&mut self) {
+            super::owner_local::force_vmexec_for_test(false);
+        }
+    }
+    Off
+}
+
+#[cfg(feature = "jit")]
 fn s3b_sum_caller(ctx: &mut Context, name: &str, callee: &str) {
     let form = format!(
         "(progn (fset '{name} (p4-bc 514 '(192 137 137 4 87 131 19 0 193 3 33 2 92 178 2 84 130 2 0 1 135) [0 {callee}] 6)) t)"
@@ -2513,7 +2531,7 @@ fn s3b_sum_caller(ctx: &mut Context, name: &str, callee: &str) {
 }
 
 /// INTERPRETER step (3) S3b: the serial owner enters a compiled `nmjit` loop
-/// from its `Call` arm, as VmExecNmjit does. An owner on the serial engine
+/// from its `Call` arm, as VmExec does. An owner on the serial engine
 /// calls `p4-loop-rem` 3000 times; past the hot threshold the era compiles it
 /// (synchronously under `cfg(test)`) and later calls run natively. The sum is
 /// Main's (3000 * 1225), and `nmjit_dispatches` counts the native calls. With
@@ -2546,23 +2564,28 @@ fn s3b_serial_owner_enters_a_compiled_loop_through_nmjit() {
     ctx.green_teardown();
 }
 
-/// INTERPRETER step (3) S3b, gcfix #19520 G3 made load-bearing: a `None` from
-/// the native call is replayed from the callee's first instruction, which is
-/// sound only because nothing observable ran. An owner's native run has no
-/// World heap (`OwnerRuntimeV2` with `world_heap = null`, `on_call = None`),
-/// so a compiled body that calls out leaves in its prologue, before any of
-/// its instructions. Here the compiled callee ends with a call whose side
-/// effect counts invocations: `(lambda (n) (let ((i 0)) (while (< i n) (% i
-/// 7) (setq i (1+ i))) (p4-s3b-side) i))`. The discarded `%` is the numeric
-/// work the registry requires before it compiles a loop that calls
-/// (`bytecode_ssa_candidate_quick`). Called 3000 times from an owner on the
-/// serial engine (past the hot threshold, so the registry compiles it), the
-/// counter must read exactly 3000: each call's effect ran once, from the
-/// serial frame. A native body that ran its call and then deopted would count
-/// it twice.
+/// INTERPRETER step (3) S3b: an owner on the serial engine offers a hot
+/// compiled callee to the runner, the native run cannot complete it, and the
+/// call falls back to the interpreter with Main's value and effects. The
+/// callee ends with a call whose side effect counts invocations: `(lambda (n)
+/// (let ((i 0)) (while (< i n) (% i 7) (setq i (1+ i))) (p4-s3b-side) i))`
+/// (the discarded `%` is the numeric work the registry requires before it
+/// compiles a loop that calls, `bytecode_ssa_candidate_quick`). The registry
+/// compiles it on the owner's probe (`active >= 1`), the native run returns
+/// `None` (an owner's `on_call` is None, so the call deopts at its site, or
+/// the body leaves in its prologue), and the counter reads exactly 3000.
+///
+/// What this row does NOT discriminate (step (3) review): whether the replay
+/// from pc 0 could repeat an effect. It cannot, by construction: an owner only
+/// offers owner-admitted bodies to the runner, an admitted body has no store
+/// (a vector `aset` body is not admitted and runs under a ticket; tried
+/// while writing this row), its only effects are calls, and a native call on
+/// an owner deopts before it runs. The prologue `world_heap` guard
+/// (`needs_world_heap`) is what makes that hold if a store-bearing body were
+/// ever admitted.
 #[cfg(feature = "jit")]
 #[test]
-fn s3b_native_fallback_replays_a_side_effect_exactly_once() {
+fn s3b_owner_enters_a_compiled_callee_that_calls_out_and_falls_back() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     assert_eq!(
@@ -2586,6 +2609,40 @@ fn s3b_native_fallback_replays_a_side_effect_exactly_once() {
     assert!(
         stats.active >= 1,
         "the registry compiled the callee, so the owner entered its prologue: {stats:?}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Step (3) review nit: a compiled loop that returns an unboxed float runs
+/// natively in full on an owner, which cannot box the result between tickets,
+/// so the runner drops it and the call is interpreted again. The runner
+/// remembers such loops and skips their native run on later calls. The owner
+/// calls `(lambda (n) (let ((acc 0.0) (i 0)) (while (< i n) (setq acc (+ acc
+/// 1.5)) (setq i (1+ i))) acc))` 3000 times; it compiles once it is hot, the
+/// first native run returns a float, and no later call runs it natively. The
+/// sum is Main's.
+#[cfg(feature = "jit")]
+#[test]
+fn s3b_owner_skips_a_float_returning_loop_after_its_first_native_run() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-s3b-floop (p4-bc 257 '(192 193 137 3 87 131 17 0 1 194 92 178 2 84 130 2 0 1 135) [0.0 0 1.5] 5)) t)"
+        ),
+        "t"
+    );
+    s3b_sum_caller(&mut ctx, "p4-s3b-fsum", "p4-s3b-floop");
+    let before = super::owner_local::owner_native_f64_returns_for_test();
+    let out = eval_printed(&mut ctx, "(p4-run 'p4-s3b-fsum 3000 50)");
+    let f64_runs = super::owner_local::owner_native_f64_returns_for_test() - before;
+    let main = eval_printed(&mut ctx, "(p4-s3b-fsum 3000 50)");
+    assert_eq!(out, format!("({main} t)"));
+    assert_eq!(
+        f64_runs, 1,
+        "only the first native run of the float-returning loop happened"
     );
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
@@ -2622,16 +2679,27 @@ fn serial_owner_and_vmexec_reach_the_depth_ceiling_at_the_same_frame() {
         let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
         super::owner_local::force_vmexec_for_test(false);
         let mut ctx = with_prelude();
+        let before = super::owner_local::serial_owner_runs_for_test();
         let out = owner_depth_transition(&mut ctx);
+        assert!(
+            super::owner_local::serial_owner_runs_for_test() > before,
+            "the serial block ran on the serial engine"
+        );
         ctx.green_teardown();
         out
     };
     let vmexec = {
         super::owner_local::force_vmexec_for_test(true);
+        let _vmexec = scopeguard_vmexec_off();
         let mut ctx = with_prelude();
+        let before = super::owner_local::serial_owner_runs_for_test();
         let out = owner_depth_transition(&mut ctx);
+        assert_eq!(
+            super::owner_local::serial_owner_runs_for_test(),
+            before,
+            "the VmExec block never ran on the serial engine"
+        );
         ctx.green_teardown();
-        super::owner_local::force_vmexec_for_test(false);
         out
     };
     assert_eq!(serial, vmexec, "the engines disagree on the depth ceiling");
@@ -2697,7 +2765,7 @@ fn s3b_serial_owners_in_native_calls_survive_main_collections() {
 /// Both later stops must defer the reclaim (`busy_deferrals`), and the owner
 /// must return Main's sum from the still-mapped code. The runner's anchor pin
 /// around `poll.safepoint` (#19575) is what keeps the code mapped: without
-/// it stop 2 unmaps the code under the owner's native frame. The VmExecNmjit
+/// it stop 2 unmaps the code under the owner's native frame. The VmExec
 /// twin is `nmjit_owner_stop_keeps_retired_native_code_while_running`.
 #[cfg(feature = "jit")]
 #[test]
@@ -2744,6 +2812,100 @@ fn s3b_stop_keeps_retired_native_code_an_owner_is_running() {
         after >= before + 2,
         "stops 2 and 3 must defer reclaiming the code the owner runs (before={before}, after={after})"
     );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Step (3) review, G1 in the compile extent: the runner compiles a hot
+/// callee inside `Mode::NativeStopped`, publishing the engine's roots. Those
+/// hold the call's designator (the symbol `p4-s3b-fresh`), not the bytecode
+/// object it resolved to, and Main may rebind the function cell and collect
+/// while the owner is in the extent; the owner then reads the callee's code
+/// and constants. The runner carries the resolved callee across the extent
+/// (`CarriedNmjitRoots`). Here a test-only hook parks the owner's compile;
+/// Main rebinds `p4-s3b-fresh` and collects twice; a weak-key table that held
+/// the old bytecode object must still hold it (the owner's publication kept
+/// it alive). Without the carried root the collection sweeps it (count 0) and
+/// the owner's later reads are a use after free.
+#[cfg(feature = "jit")]
+#[test]
+fn s3b_compile_extent_keeps_the_resolved_callee_alive_across_a_rebind_and_collect() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (fset 'p4-s3b-fresh (p4-bc 257 '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135) [0 256] 6))
+               (setq p4-s3b-started nil)
+               (fset 'p4-s3b-mark (lambda () (setq p4-s3b-started t)))
+               (setq p4-s3b-weak (make-hash-table :test 'eq :weakness 'key))
+               (puthash (symbol-function 'p4-s3b-fresh) t p4-s3b-weak)
+               t)"
+        ),
+        "t"
+    );
+    s3b_sum_caller(&mut ctx, "p4-s3b-sum", "p4-s3b-fresh");
+    let park = super::owner_local::CompileParkForTest::arm();
+    // (lambda () (p4-s3b-fresh 1) (p4-s3b-sum 0 1) (p4-s3b-mark)
+    // (p4-s3b-sum 3000 50)): the owner warms both admission cells (cold
+    // admissions take tickets, which Main grants while it waits) and signals
+    // Main, then runs the caller ticket-free until the callee is hot and its
+    // compile parks.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (setq p4-s3b-th (neomacs-make-parallel-thread
+                                (p4-bc 0 '(192 193 33 136 194 195 193 34 136 196 32 136 194 197 198 34 135)
+                                       [p4-s3b-fresh 1 p4-s3b-sum 0 p4-s3b-mark 3000 50] 3)
+                                \"s3b-park\"))
+               (while (null p4-s3b-started) (sleep-for 0.001))
+               t)"
+        ),
+        "t"
+    );
+    // Main stays in Lisp (serving the owner's stops) for a second, then
+    // rebinds the callee and collects twice. The owner must have parked in its
+    // compile extent before the rebind: the park time is checked below.
+    let rebind_after = std::time::Instant::now() + std::time::Duration::from_millis(1000);
+    let held = eval_printed(
+        &mut ctx,
+        "(progn
+           (sleep-for 1.0)
+           (fset 'p4-s3b-fresh (p4-bc 257 '(192 135) [0] 2))
+           (garbage-collect)
+           (garbage-collect)
+           (hash-table-count p4-s3b-weak))",
+    );
+    let parked_at = park.parked_at();
+    park.release();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (thread-join p4-s3b-th) (neomacs-thread-parallel-p p4-s3b-th))",
+    );
+    let parked_at = parked_at.expect("the owner reached its compile extent");
+    assert!(
+        parked_at < rebind_after,
+        "the owner parked before Main rebound the callee and collected"
+    );
+    assert_eq!(
+        held, "1",
+        "the owner's compile-extent publication kept the resolved callee alive"
+    );
+    // Calls before the rebind ran the old body (1225 for n = 50), later ones
+    // the new (0); every call's value is one of the two.
+    let sum: i64 = out
+        .trim_start_matches('(')
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| panic!("an integer sum: {out}"));
+    assert!(
+        sum > 0 && sum % 1225 == 0 && sum < 3000 * 1225,
+        "the old body ran up to the rebind and the new one after: {out}"
+    );
+    assert!(out.ends_with(" t)"), "{out}");
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }

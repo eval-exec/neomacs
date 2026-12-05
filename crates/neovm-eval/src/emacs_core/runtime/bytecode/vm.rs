@@ -2363,9 +2363,10 @@ impl OwnerPlanStamp {
 }
 
 /// The most arguments a serial owner passes to a compiled `nmjit` loop: the
-/// bound VmExec's `step_call` uses (its on-stack argument array).
+/// runner's bound, shared with VmExec's `step_call`.
 #[cfg(feature = "jit")]
-const OWNER_NMJIT_MAX_ARGS: usize = 4;
+const OWNER_NMJIT_MAX_ARGS: usize =
+    crate::emacs_core::eval::parallel_entry::owner_local::OWNER_NMJIT_MAX_ARGS;
 
 /// A refused native safepoint or compile extent while detached: a
 /// stop-protocol fault. The owner has no heap for a signal's data between
@@ -7234,10 +7235,13 @@ impl<'a> Vm<'a> {
                         // room for one more frame below `max-lisp-eval-depth`,
                         // so a call at the ceiling takes the interpreted path
                         // and signals exactly as GNU does. The cursor is
-                        // published across the call: a native safepoint and a
-                        // compile outside `RunAccess` publish the Context's
-                        // roots, which then hold the callee and its arguments
-                        // (gcfix #19520 G2). `None` means nothing observable ran
+                        // published across the call, so a native safepoint and
+                        // a compile outside `RunAccess` publish the Context's
+                        // roots with the call's designator and arguments; the
+                        // resolved bytecode object is not among them (the
+                        // designator is normally a symbol), so the runner
+                        // carries it itself (`CarriedNmjitRoots`, gcfix #19520
+                        // G1/G2 and the step (3) review). `None` means nothing observable ran
                         // (G3: an owner's native run has no World heap, so any
                         // body that could mutate, call or allocate leaves in
                         // its prologue), and the call is interpreted from its
