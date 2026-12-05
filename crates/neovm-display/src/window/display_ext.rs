@@ -2773,6 +2773,9 @@ impl DisplayFrameManagerExt for FrameManager {
         if window_id == root_id {
             return true;
         }
+        if !frame.tree().subtree_ids(root_id).contains(&window_id) {
+            return false;
+        }
 
         let root_bounds = *root.bounds();
         let root_top_line = root.top_line();
@@ -2852,9 +2855,9 @@ impl DisplayFrameManagerExt for FrameManager {
             .tree()
             .subtree_ids(window_id)
             .contains(&frame.selected_window)
-            && let Some(first) = frame.tree().leaf_ids_of(window_id).first()
+            && let Some(last) = frame.tree().leaf_ids_of(window_id).last()
         {
-            frame.selected_window = *first;
+            frame.selected_window = *last;
         }
         frame.recalculate_minibuffer_bounds();
         frame.tty_posn_adjust_current_matrices();

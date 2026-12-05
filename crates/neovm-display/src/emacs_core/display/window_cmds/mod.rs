@@ -5474,11 +5474,31 @@ pub fn builtin_delete_window_internal(
         ));
     }
 
+    let old_selected = frame.selected_window;
+    let deleted_global_selected = frames.selected_frame().map(|f| f.id) == Some(fid)
+        && frame.tree().subtree_ids(wid).contains(&old_selected);
+
     // GNU `Fdelete_window_internal` commits the sizes `lisp/window.el`'s
     // `delete-window` staged in `new_pixel` (`window_resize_apply`), rather
     // than laying the surviving windows out afresh.  The Lisp layer is what
     // decides which sibling absorbs the deleted window's space.
     if frames.delete_window_with_resize(fid, wid, DeleteResize::ApplyStaged) {
+        let new_selected = if deleted_global_selected {
+            // GNU `Fdelete_window_internal` (`src/window.c:5810-5825`) calls
+            // `Fselect_window (new_selected_window, Qt)` when the globally
+            // selected window died: switch `current-buffer` and restore the
+            // surviving window's point without recording (`use-time` and
+            // `buffer-list` stay untouched; `delete-window` records afterward
+            // via `set-frame-selected-window`).
+            sync_selected_window_buffer_in_state(frames, &mut buffers, fid);
+            note_selected_window_buffer_in_state(frames, &mut buffers, fid);
+            frames.get(fid).map(|frame| frame.selected_window)
+        } else {
+            None
+        };
+        if let Some(new_selected) = new_selected {
+            eval.gnu_mark_selection(Some(old_selected), new_selected, false);
+        }
         adjust_frame_glyph_matrices(eval, fid);
         // GNU `Fdelete_window_internal` sets `FRAME_WINDOW_CHANGE` after the
         // tree mutation (window.c).  `run_window_change_functions` promotes
@@ -5506,38 +5526,69 @@ pub fn builtin_delete_other_windows_internal(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("delete-other-windows-internal", &args, 2)?;
-    let (fid, keep_wid) = resolve_window_id_with_pred_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        WindowDomain::Valid,
-    )?;
-    let frame = frames
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    let root_wid = if args.get(1).is_none_or(|root| root.is_nil()) {
-        frame.root_window().id()
-    } else {
-        let root_wid = resolve_window_object_id_with_pred_in_state(
+    let (fid, keep_wid, root_wid, explicit_root, is_minibuffer, is_ancestor) = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        let (fid, keep_wid) = resolve_window_id_with_pred_in_state(
             frames,
             &mut buffers,
-            args.get(1),
-            crate::emacs_core::window_cmds::WindowDomain::Valid,
+            args.first(),
+            WindowDomain::Valid,
         )?;
-        if frames.find_valid_window_frame_id(root_wid) != Some(fid) {
-            return Err(signal(
-                "error",
-                vec![Value::string(
-                    "Specified root is not an ancestor of specified window",
-                )],
-            ));
-        }
-        root_wid
+        let (root_wid, explicit_root) = if args.get(1).is_none_or(|root| root.is_nil()) {
+            let frame = frames
+                .get(fid)
+                .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+            (frame.root_window().id(), false)
+        } else {
+            let root_wid = resolve_window_object_id_with_pred_in_state(
+                frames,
+                &mut buffers,
+                args.get(1),
+                crate::emacs_core::window_cmds::WindowDomain::Valid,
+            )?;
+            if frames.find_valid_window_frame_id(root_wid) != Some(fid) {
+                return Err(signal(
+                    "error",
+                    vec![Value::string(
+                        "Specified root is not an ancestor of specified window",
+                    )],
+                ));
+            }
+            (root_wid, true)
+        };
+        let frame = frames
+            .get(fid)
+            .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+        // GNU `Fdelete_other_windows_internal` (`src/window.c:3504-3515`) walks
+        // `window->parent` upward when ROOT is explicitly supplied, so passing
+        // `root == window` (or any non-ancestor) signals an error before any
+        // no-op or selection check.
+        let is_ancestor = if explicit_root {
+            let mut cursor = frame.tree().parent_of(keep_wid);
+            let mut found = false;
+            while let Some(parent_id) = cursor {
+                if parent_id == root_wid {
+                    found = true;
+                    break;
+                }
+                cursor = frame.tree().parent_of(parent_id);
+            }
+            found
+        } else {
+            true
+        };
+        let is_minibuffer = is_minibuffer_window(frames, fid, keep_wid);
+        (
+            fid,
+            keep_wid,
+            root_wid,
+            explicit_root,
+            is_minibuffer,
+            is_ancestor,
+        )
     };
-    let changes_tree = keep_wid != root_wid;
-    if !frames.keep_only_window_in_subtree(fid, keep_wid, root_wid) {
+    if explicit_root && !is_ancestor {
         return Err(signal(
             "error",
             vec![Value::string(
@@ -5545,27 +5596,86 @@ pub fn builtin_delete_other_windows_internal(
             )],
         ));
     }
-    let selected_buffer = if let Some(frame) = frames.get_mut(fid) {
-        if frame
-            .find_window(keep_wid)
-            .is_some_and(crate::window::Window::is_leaf)
-        {
-            frame.select_window(keep_wid);
+    if keep_wid == root_wid {
+        return Ok(Value::NIL);
+    }
+    if is_minibuffer {
+        return Err(signal(
+            "error",
+            vec![Value::string("Can't expand minibuffer to full frame")],
+        ));
+    }
+
+    // GNU `Fdelete_other_windows_internal` (`src/window.c:3526-3573`) ensures
+    // the kept window (or a surviving leaf inside a kept internal window) is
+    // selected before modifying the tree:
+    // - On the selected frame: `Fselect_window (target, Qnil)`, updating
+    //   `window-use-time`, `current-buffer`, point, `record_buffer`, chrome
+    //   dirty state, and `buffer-list-update-hook`.
+    // - On a non-selected frame: `fset_selected_window (f, target)` only,
+    //   leaving `selected-frame`, `current-buffer`, and `window-use-time`
+    //   untouched.
+    // - When WINDOW is internal and the frame's selected window lies outside
+    //   WINDOW's subtree, GNU steps backwards with
+    //   `Fprevious_window (swindow, Qlambda, Qnil)` until entering WINDOW's
+    //   subtree, which lands on WINDOW's last leaf in cyclic pre-order.
+    let target_on_selected_frame: Option<WindowId> = {
+        let frames = eval.frame_manager_mut();
+        let is_selected_frame = frames.selected_frame().map(|f| f.id) == Some(fid);
+        if let Some(frame) = frames.get_mut(fid) {
+            let current_selected = frame.selected_window;
+            let target = if frame
+                .find_window(keep_wid)
+                .is_some_and(crate::window::Window::is_leaf)
+            {
+                Some(keep_wid)
+            } else if frame
+                .tree()
+                .subtree_ids(keep_wid)
+                .contains(&current_selected)
+            {
+                Some(current_selected)
+            } else {
+                frame.tree().leaf_ids_of(keep_wid).last().copied()
+            };
+            match target {
+                Some(target_wid) if target_wid != current_selected => {
+                    if is_selected_frame {
+                        Some(target_wid)
+                    } else {
+                        frame.select_window(target_wid);
+                        None
+                    }
+                }
+                _ => None,
+            }
+        } else {
+            None
         }
-        frame
-            .find_window(frame.selected_window)
-            .and_then(|window| window.buffer_id())
-    } else {
-        None
     };
-    if let Some(buffer_id) = selected_buffer {
-        buffers.switch_current(buffer_id);
+    if let Some(target_wid) = target_on_selected_frame {
+        select_window(
+            eval,
+            target_wid,
+            Value::NIL,
+            FrameFocusTracking::FollowSelection,
+        )?;
+    }
+
+    if !eval
+        .frame_manager_mut()
+        .keep_only_window_in_subtree(fid, keep_wid, root_wid)
+    {
+        return Err(signal(
+            "error",
+            vec![Value::string(
+                "Specified root is not an ancestor of specified window",
+            )],
+        ));
     }
     adjust_frame_glyph_matrices(eval, fid);
-    if changes_tree {
-        eval.gnu_mark_frame_redisplay(fid);
-        eval.gnu_mark_frame_window_change(fid);
-    }
+    eval.gnu_mark_frame_redisplay(fid);
+    eval.gnu_mark_frame_window_change(fid);
     Ok(Value::NIL)
 }
 #[doc(hidden)]
