@@ -69,8 +69,17 @@ fn unselected_compact_frame_preserves_geometry_after_parameter_and_font_changes(
             );
         }
 
+        // Canonical NS frames reserve a 2 px internal border on every edge
+        // (GNU `src/nsfns.m:1348`, `GUI_DEFAULT_INTERNAL_BORDER_WIDTH`);
+        // GTK3/Windows default to 0.
+        let expected_border = if backend == GuiBackend::Macos {
+            2.0
+        } else {
+            0.0
+        };
         assert_eq!(
-            frame["window_infos"][0]["bounds"]["y"], bands[0]["bounds"]["height"],
+            frame["window_infos"][0]["bounds"]["y"].as_f64().unwrap(),
+            height + expected_border,
             "compact frame reserves only its rendered band at {tag}"
         );
     }

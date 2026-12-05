@@ -91,11 +91,28 @@ fn frame_bar_parameters_survive_startup_and_gui_redisplay() {
             "rendered menu visibility at {tag}"
         );
         assert!(!bands.iter().any(|band| band["kind"] == "ToolBar"));
+        // Canonical NS frames reserve a 2 px internal border on every edge
+        // (GNU `src/nsfns.m:1348`, `GUI_DEFAULT_INTERNAL_BORDER_WIDTH`);
+        // GTK3/Windows default to 0.
+        let expected_border = if backend == GuiBackend::Macos {
+            2.0
+        } else {
+            0.0
+        };
         let root_top = frame["window_infos"][0]["bounds"]["y"].as_f64().unwrap();
         if menu == 0 {
-            assert_eq!(root_top, 0.0, "rendered root geometry at {tag}");
+            assert_eq!(root_top, expected_border, "rendered root geometry at {tag}");
         } else {
-            assert!(root_top > 0.0, "rendered root geometry at {tag}");
+            let menu_height = bands
+                .iter()
+                .find(|band| band["kind"] == "MenuBar")
+                .and_then(|band| band["bounds"]["height"].as_f64())
+                .unwrap();
+            assert_eq!(
+                root_top,
+                menu_height + expected_border,
+                "rendered root geometry at {tag}"
+            );
         }
     }
     assert!(

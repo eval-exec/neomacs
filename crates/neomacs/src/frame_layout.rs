@@ -364,8 +364,12 @@ pub fn install_frame_snapshot_fn(evaluator: &mut Context) {
         }
         let states = collect_snapshot_states(eval, &request.target)?;
         Ok(match request.format {
-            SnapshotFormat::Json => serde_json::to_string(&SnapshotDoc { frames: &states })
-                .map_err(|error| format!("frame snapshot JSON serialization failed: {error}"))?,
+            SnapshotFormat::Json => {
+                neomacs_display_protocol::font::serialize_diagnostic_json(&SnapshotDoc {
+                    frames: &states,
+                })
+                .map_err(|error| format!("frame snapshot JSON serialization failed: {error}"))?
+            }
             SnapshotFormat::JsonGeometry => {
                 let frames = states
                     .iter()
