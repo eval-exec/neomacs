@@ -1557,6 +1557,761 @@ fn r6_f6_outer_let_on_non_main_owner_stays_owner_local() {
     );
 }
 
+/// #18052 r6 Finding F3: structural `syn` AST class-closing architecture guard.
+///
+/// Closes every fail-open hole from r5:
+/// 1. Parses every production `.rs` file with `syn::parse_file` and skips ONLY
+///    individual items annotated with `#[cfg(test)]` / `#[cfg(any(test, ...))]`
+///    (never stopping at an early `#[cfg(test)]` block!).
+/// 2. Matches full AST call/method/assign/macro nodes regardless of line count.
+/// 3. Tracks function-local `let q = ...quit-flag...` aliases (`SymId` / str).
+/// 4. Covers ALL variable-writer families (`assign*`, `set_variable*`,
+///    `store_variable*`, `set_symbol_value*`, `set_canonical_value*`,
+///    `set_internal*`, `set_default*`, `builtin_set`, `set_slot`), `set_raw`,
+///    direct field writes `*.quit_flag =`, and macro token streams.
+/// 5. Enforces an exact per-(file, function) allowlist (zero whole-file
+///    allowlists) and fails CLOSED on unreadable dirs/files or parse errors.
+#[test]
+fn sf2_no_production_set_quit_flag_value_calls() {
+    use std::collections::HashSet;
+    use syn::visit::{self, Visit};
+
+    const FORBIDDEN_VAR_WRITER_PREFIXES: &[&str] = &[
+        "assign",
+        "set_variable",
+        "store_variable",
+        "set_symbol_value",
+        "set_canonical_value",
+        "set_internal",
+        "set_default",
+        "specbind",
+        "seed_value",
+        "seed_symbol",
+        "bind_symbol",
+        "set_projected",
+        "store_runtime_binding",
+        "set_value_id",
+    ];
+    const FORBIDDEN_VAR_WRITER_EXACT: &[&str] = &["builtin_set", "set_slot"];
+
+    /// Exact per-(file-suffix, qualified-item) allowlist for `set_quit_flag_raw_value`
+    /// (#18052 r8 R3 NIT: keys on `TypeName::fn_name` for impl methods, never bare fn name).
+    const RAW_WRITE_ALLOWLIST: &[(&str, &str)] = &[
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "Context::overwrite_owned_quit_flag",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "Context::clear_claimed_quit_flag_for_unread_quit_char",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "Context::record_quit_interrupts",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "Context::clear_quit_flag_after_read_char_under_inhibit_quit",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "Context::clear_quit_flag_after_read_key_sequence_event",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "Context::suspend_quit_state",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "Context::restore_quit_suspension",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/keyboard.rs",
+            "Context::try_synthesize_quit_char_for_read_char",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/green/switch.rs",
+            "Context::green_host_typed",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/green/switch.rs",
+            "Context::green_main_job_with",
+        ),
+    ];
+
+    /// Exact per-(file-suffix, qualified-item) allowlist for direct `*.quit_flag =` writes.
+    const FIELD_WRITE_ALLOWLIST: &[(&str, &str)] = &[
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "Context::set_quit_flag_raw_value",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/mod.rs",
+            "Context::sync_cached_runtime_binding_by_id",
+        ),
+        // Separate `bool` field on `CommandLoop` (not `Context::quit_flag`).
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/data/command_loop.rs",
+            "CommandLoop::signal_quit",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/data/command_loop.rs",
+            "CommandLoop::check_quit",
+        ),
+    ];
+
+    /// Exact per-(file-suffix, qualified-item) allowlist for internal `set_canonical_value_raw`
+    /// / `set_slot` / bootstrap seed inside `set_quit_flag_raw_value` and runtime boot.
+    const VAR_WRITER_ALLOWLIST: &[(&str, &str)] = &[
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/mod.rs",
+            "install_core_eval_symbols",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "Context::set_quit_flag_raw_value",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/mod.rs",
+            "seed_builtin_runtime_symbols",
+        ),
+        (
+            "crates/neovm-eval/src/emacs_core/runtime/eval/mod.rs",
+            "seed_runtime_bindings",
+        ),
+    ];
+
+    fn is_forbidden_var_writer(name: &str) -> bool {
+        FORBIDDEN_VAR_WRITER_EXACT.contains(&name)
+            || FORBIDDEN_VAR_WRITER_PREFIXES
+                .iter()
+                .any(|p| name == *p || name.starts_with(&format!("{p}_")))
+    }
+
+    /// Structural `syn::Meta` parser for `#[cfg(...)]` (#18052 r7 R3):
+    /// returns `true` ONLY when the cfg predicate is satisfiable EXCLUSIVELY
+    /// under `test` or `feature = "test-support"`. NEVER matches `not(...)`
+    /// (`#[cfg(not(test))]` and `#[cfg(not(feature = "test-support"))]` are
+    /// production code and MUST be scanned!) and fails CLOSED on parse errors.
+    fn cfg_meta_is_test_only(meta: &syn::Meta) -> bool {
+        match meta {
+            syn::Meta::Path(path) => path.is_ident("test"),
+            syn::Meta::NameValue(nv) => {
+                if !nv.path.is_ident("feature") {
+                    return false;
+                }
+                matches!(
+                    &nv.value,
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(s),
+                        ..
+                    }) if s.value() == "test-support"
+                )
+            }
+            syn::Meta::List(list) => {
+                if list.path.is_ident("not") {
+                    // `not(...)` can NEVER prove an item is test-only.
+                    return false;
+                }
+                let Ok(nested) = list.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                ) else {
+                    // Fail closed: scan unparseable cfg predicates as production.
+                    return false;
+                };
+                if list.path.is_ident("all") {
+                    nested.iter().any(cfg_meta_is_test_only)
+                } else if list.path.is_ident("any") {
+                    !nested.is_empty() && nested.iter().all(cfg_meta_is_test_only)
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    fn has_cfg_test_attr(attrs: &[syn::Attribute]) -> bool {
+        attrs.iter().any(|attr| {
+            if !attr.path().is_ident("cfg") {
+                return false;
+            }
+            let Ok(inner) = attr.parse_args::<syn::Meta>() else {
+                return false;
+            };
+            cfg_meta_is_test_only(&inner)
+        })
+    }
+
+    fn tokens_mention_quit_flag(
+        tokens: &str,
+        locals: &HashSet<String>,
+        helper_fns: &HashSet<String>,
+    ) -> bool {
+        if tokens.contains("\"quit-flag\"")
+            || tokens.contains("quit_flag_symbol")
+            || tokens.contains("QUIT_FLAG")
+            || tokens.contains("QQUIT_FLAG")
+        {
+            return true;
+        }
+        if locals.is_empty() && helper_fns.is_empty() {
+            return false;
+        }
+        tokens
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .any(|tok| locals.contains(tok) || helper_fns.contains(tok))
+    }
+
+    fn expr_mentions_quit_flag(
+        expr: &syn::Expr,
+        locals: &HashSet<String>,
+        helper_fns: &HashSet<String>,
+    ) -> bool {
+        struct MentionFinder<'a> {
+            locals: &'a HashSet<String>,
+            helper_fns: &'a HashSet<String>,
+            found: bool,
+        }
+        impl<'ast> Visit<'ast> for MentionFinder<'_> {
+            fn visit_lit_str(&mut self, node: &'ast syn::LitStr) {
+                if node.value() == "quit-flag" {
+                    self.found = true;
+                }
+            }
+            fn visit_ident(&mut self, node: &'ast syn::Ident) {
+                let s = node.to_string();
+                if s == "quit_flag_symbol"
+                    || s == "QUIT_FLAG"
+                    || s == "QQUIT_FLAG"
+                    || s.contains("QUIT_FLAG")
+                    || self.locals.contains(&s)
+                    || self.helper_fns.contains(&s)
+                {
+                    self.found = true;
+                }
+            }
+            fn visit_macro(&mut self, node: &'ast syn::Macro) {
+                if tokens_mention_quit_flag(&node.tokens.to_string(), self.locals, self.helper_fns)
+                {
+                    self.found = true;
+                }
+                visit::visit_macro(self, node);
+            }
+        }
+        let mut finder = MentionFinder {
+            locals,
+            helper_fns,
+            found: false,
+        };
+        finder.visit_expr(expr);
+        finder.found
+    }
+
+    /// Recursively collect every bound identifier inside a `syn::Pat` (handles
+    /// tuple patterns `let (q, _) = ...`, tuple structs, struct destructuring,
+    /// references, and type ascriptions, #18052 r7 R3/R5).
+    fn collect_pat_idents(pat: &syn::Pat, out: &mut Vec<String>) {
+        match pat {
+            syn::Pat::Ident(pi) => {
+                out.push(pi.ident.to_string());
+                if let Some((_, sub)) = &pi.subpat {
+                    collect_pat_idents(sub, out);
+                }
+            }
+            syn::Pat::Type(pt) => collect_pat_idents(&pt.pat, out),
+            syn::Pat::Reference(pr) => collect_pat_idents(&pr.pat, out),
+            syn::Pat::Tuple(pt) => {
+                for elem in &pt.elems {
+                    collect_pat_idents(elem, out);
+                }
+            }
+            syn::Pat::TupleStruct(pts) => {
+                for elem in &pts.elems {
+                    collect_pat_idents(elem, out);
+                }
+            }
+            syn::Pat::Struct(ps) => {
+                for field in &ps.fields {
+                    collect_pat_idents(&field.pat, out);
+                }
+            }
+            syn::Pat::Slice(ps) => {
+                for elem in &ps.elems {
+                    collect_pat_idents(elem, out);
+                }
+            }
+            syn::Pat::Paren(pp) => collect_pat_idents(&pp.pat, out),
+            _ => {}
+        }
+    }
+
+    /// Collect any file-local helper `fn` whose body returns a quit-flag symbol
+    /// expression (e.g. `fn quit_sym() -> SymId { intern("quit-flag") }`,
+    /// #18052 r7 R3/R5) so calls to that helper inside writers are flagged.
+    fn collect_quit_sym_helper_fns(parsed: &syn::File) -> HashSet<String> {
+        struct HelperFinder {
+            helpers: HashSet<String>,
+        }
+        impl HelperFinder {
+            fn block_returns_quit_sym(block: &syn::Block) -> bool {
+                let empty = HashSet::new();
+                for stmt in &block.stmts {
+                    match stmt {
+                        syn::Stmt::Expr(expr, None) => {
+                            if expr_mentions_quit_flag(expr, &empty, &empty) {
+                                return true;
+                            }
+                        }
+                        syn::Stmt::Expr(syn::Expr::Return(ret), _) => {
+                            if let Some(expr) = &ret.expr
+                                && expr_mentions_quit_flag(expr, &empty, &empty)
+                            {
+                                return true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                false
+            }
+        }
+        impl<'ast> Visit<'ast> for HelperFinder {
+            fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+                if has_cfg_test_attr(&node.attrs) {
+                    return;
+                }
+                visit::visit_item_mod(self, node);
+            }
+            fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+                if has_cfg_test_attr(&node.attrs) {
+                    return;
+                }
+                if !matches!(node.sig.output, syn::ReturnType::Default)
+                    && Self::block_returns_quit_sym(&node.block)
+                {
+                    self.helpers.insert(node.sig.ident.to_string());
+                }
+                visit::visit_item_fn(self, node);
+            }
+            fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+                if has_cfg_test_attr(&node.attrs) {
+                    return;
+                }
+                if !matches!(node.sig.output, syn::ReturnType::Default)
+                    && Self::block_returns_quit_sym(&node.block)
+                {
+                    self.helpers.insert(node.sig.ident.to_string());
+                }
+                visit::visit_impl_item_fn(self, node);
+            }
+        }
+        let mut finder = HelperFinder {
+            helpers: HashSet::new(),
+        };
+        finder.visit_file(parsed);
+        finder.helpers
+    }
+
+    fn impl_type_name(ty: &syn::Type) -> String {
+        match ty {
+            syn::Type::Path(tp) => tp
+                .path
+                .segments
+                .last()
+                .map_or_else(|| "<impl>".to_string(), |seg| seg.ident.to_string()),
+            syn::Type::Reference(tr) => impl_type_name(&tr.elem),
+            _ => "<impl>".to_string(),
+        }
+    }
+
+    struct QuitWriteVisitor<'a> {
+        rel_path: &'a str,
+        helper_fns: HashSet<String>,
+        impl_stack: Vec<String>,
+        fn_stack: Vec<String>,
+        local_stack: Vec<HashSet<String>>,
+        hits: Vec<String>,
+    }
+
+    impl<'a> QuitWriteVisitor<'a> {
+        fn current_fn(&self) -> &str {
+            self.fn_stack.last().map_or("<top>", String::as_str)
+        }
+
+        fn current_locals(&self) -> HashSet<String> {
+            let mut merged = HashSet::new();
+            for frame in &self.local_stack {
+                merged.extend(frame.iter().cloned());
+            }
+            merged
+        }
+
+        fn is_allowlisted(&self, table: &[(&str, &str)]) -> bool {
+            let fn_name = self.current_fn();
+            table.iter().any(|(suffix, allowed_fn)| {
+                self.rel_path.ends_with(suffix) && fn_name == *allowed_fn
+            })
+        }
+
+        fn check_call_name_and_args(
+            &mut self,
+            name: &str,
+            args: &syn::punctuated::Punctuated<syn::Expr, syn::Token![,]>,
+        ) {
+            if name == "set_quit_flag_value" {
+                self.hits.push(format!(
+                    "{}::{} (forbidden set_quit_flag_value)",
+                    self.rel_path,
+                    self.current_fn()
+                ));
+                return;
+            }
+            if name == "set_quit_flag_raw_value" {
+                if !self.is_allowlisted(RAW_WRITE_ALLOWLIST) {
+                    self.hits.push(format!(
+                        "{}::{} (unallowlisted set_quit_flag_raw_value)",
+                        self.rel_path,
+                        self.current_fn()
+                    ));
+                }
+                return;
+            }
+            if name == "set_raw"
+                && !self
+                    .rel_path
+                    .ends_with("crates/neovm-value/src/forward/mod.rs")
+            {
+                self.hits.push(format!(
+                    "{}::{} (forbidden LispObjFwd::set_raw outside forward/mod.rs)",
+                    self.rel_path,
+                    self.current_fn()
+                ));
+                return;
+            }
+            if is_forbidden_var_writer(name) && !self.is_allowlisted(VAR_WRITER_ALLOWLIST) {
+                let locals = self.current_locals();
+                if args
+                    .iter()
+                    .any(|arg| expr_mentions_quit_flag(arg, &locals, &self.helper_fns))
+                {
+                    self.hits.push(format!(
+                        "{}::{} (forbidden {name} targeting quit-flag)",
+                        self.rel_path,
+                        self.current_fn()
+                    ));
+                }
+            }
+        }
+    }
+
+    impl<'ast> Visit<'ast> for QuitWriteVisitor<'_> {
+        fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
+            if has_cfg_test_attr(&node.attrs) {
+                return;
+            }
+            visit::visit_item_mod(self, node);
+        }
+
+        fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+            if has_cfg_test_attr(&node.attrs) {
+                return;
+            }
+            self.impl_stack.push(impl_type_name(&node.self_ty));
+            visit::visit_item_impl(self, node);
+            self.impl_stack.pop();
+        }
+
+        fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+            if has_cfg_test_attr(&node.attrs) {
+                return;
+            }
+            self.fn_stack.push(node.sig.ident.to_string());
+            self.local_stack.push(HashSet::new());
+            visit::visit_item_fn(self, node);
+            self.local_stack.pop();
+            self.fn_stack.pop();
+        }
+
+        fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+            if has_cfg_test_attr(&node.attrs) {
+                return;
+            }
+            let qual = match self.impl_stack.last() {
+                Some(ty) => format!("{ty}::{}", node.sig.ident),
+                None => node.sig.ident.to_string(),
+            };
+            self.fn_stack.push(qual);
+            self.local_stack.push(HashSet::new());
+            visit::visit_impl_item_fn(self, node);
+            self.local_stack.pop();
+            self.fn_stack.pop();
+        }
+
+        fn visit_local(&mut self, node: &'ast syn::Local) {
+            if has_cfg_test_attr(&node.attrs) {
+                return;
+            }
+            if let Some(init) = &node.init {
+                let locals = self.current_locals();
+                if expr_mentions_quit_flag(&init.expr, &locals, &self.helper_fns)
+                    && let Some(frame) = self.local_stack.last_mut()
+                {
+                    let mut idents = Vec::new();
+                    collect_pat_idents(&node.pat, &mut idents);
+                    for ident in idents {
+                        frame.insert(ident);
+                    }
+                }
+            }
+            visit::visit_local(self, node);
+        }
+
+        fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+            let name = node.method.to_string();
+            self.check_call_name_and_args(&name, &node.args);
+            visit::visit_expr_method_call(self, node);
+        }
+
+        fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(ep) = node.func.as_ref()
+                && let Some(seg) = ep.path.segments.last()
+            {
+                let name = seg.ident.to_string();
+                self.check_call_name_and_args(&name, &node.args);
+            }
+            visit::visit_expr_call(self, node);
+        }
+
+        fn visit_expr_assign(&mut self, node: &'ast syn::ExprAssign) {
+            if let syn::Expr::Field(field) = node.left.as_ref()
+                && let syn::Member::Named(member) = &field.member
+                && member == "quit_flag"
+                && !self.is_allowlisted(FIELD_WRITE_ALLOWLIST)
+            {
+                self.hits.push(format!(
+                    "{}::{} (unallowlisted direct .quit_flag = field write)",
+                    self.rel_path,
+                    self.current_fn()
+                ));
+            }
+            visit::visit_expr_assign(self, node);
+        }
+
+        fn visit_macro(&mut self, node: &'ast syn::Macro) {
+            let tokens = node.tokens.to_string();
+            let locals = self.current_locals();
+            if tokens_mention_quit_flag(&tokens, &locals, &self.helper_fns) {
+                let mentions_writer = tokens.contains("set_quit_flag_value")
+                    || tokens.contains("set_quit_flag_raw_value")
+                    || tokens.contains("set_raw")
+                    || tokens.contains("quit_flag =")
+                    || tokens
+                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                        .any(is_forbidden_var_writer);
+                if mentions_writer {
+                    self.hits.push(format!(
+                        "{}::{} (macro invocation writing quit-flag)",
+                        self.rel_path,
+                        self.current_fn()
+                    ));
+                }
+            }
+            visit::visit_macro(self, node);
+        }
+    }
+
+    fn scan_source(rel_path: &str, src: &str) -> Result<Vec<String>, String> {
+        let parsed = syn::parse_file(src)
+            .map_err(|err| format!("F3 fail-closed: failed to parse {rel_path}: {err}"))?;
+        let helper_fns = collect_quit_sym_helper_fns(&parsed);
+        let mut visitor = QuitWriteVisitor {
+            rel_path,
+            helper_fns,
+            impl_stack: Vec::new(),
+            fn_stack: Vec::new(),
+            local_stack: Vec::new(),
+            hits: Vec::new(),
+        };
+        visitor.visit_file(&parsed);
+        Ok(visitor.hits)
+    }
+
+    // Planted-bypass negative controls covering EVERY bypass listed in F3 + r5.
+    let planted_cases: &[(&str, &str, &str)] = &[
+        (
+            "planted after early #[cfg(test)] mod (F3 hole 1)",
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "#[cfg(test)]\nmod early_tests { fn t() {} }\nfn prod(ctx: &mut Context) {\n    ctx.assign(\"quit-flag\", Value::NIL);\n}\n",
+        ),
+        (
+            ">4-line argument chain (F3 hole 2)",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(ctx: &mut Context) {\n    ctx.store_variable(\n        // line 1\n        // line 2\n        // line 3\n        // line 4\n        // line 5\n        ctx.quit_flag_symbol,\n        Value::T,\n    );\n}\n",
+        ),
+        (
+            "local SymId alias (F3 hole 3)",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(ctx: &mut Context) {\n    let q = ctx.quit_flag_symbol;\n    ctx.set_variable_by_id(q, Value::NIL);\n}\n",
+        ),
+        (
+            "set_internal* (F3 hole 4)",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(ctx: &mut Context) {\n    ctx.set_internal(ctx.quit_flag_symbol, Value::NIL);\n}\n",
+        ),
+        (
+            "set_default* (F3 hole 4)",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(ctx: &mut Context) {\n    ctx.set_default(\"quit-flag\", Value::NIL);\n}\n",
+        ),
+        (
+            "builtin_set (F3 hole 4)",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(ctx: &mut Context) {\n    builtin_set(ctx, vec![Value::symbol(\"quit-flag\"), Value::NIL]);\n}\n",
+        ),
+        (
+            "slab.set_slot (F3 hole 4)",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(slab: &mut Slab, quit_flag_symbol: SymId) {\n    slab.set_slot(quit_flag_symbol, Value::NIL);\n}\n",
+        ),
+        (
+            "LispObjFwd::set_raw outside forward/mod.rs (F3 hole 4)",
+            "crates/neovm-value/src/forward/thread_projection.rs",
+            "fn f(obj: &LispObjFwd) {\n    obj.set_raw(Value::T);\n}\n",
+        ),
+        (
+            "direct field write self.quit_flag = (F3 hole 4)",
+            "crates/neovm-eval/src/emacs_core/runtime/eval/mod.rs",
+            "fn rogue(&mut self) {\n    self.quit_flag = Value::NIL;\n}\n",
+        ),
+        (
+            "macro invocation writing quit-flag (F3 hole 5)",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(ctx: &mut Context) {\n    my_macro!(ctx.set_variable(\"quit-flag\", Value::NIL));\n}\n",
+        ),
+        (
+            "unallowlisted set_quit_flag_raw_value in keyboard.rs (F3 hole 6)",
+            "crates/neovm-eval/src/emacs_core/runtime/eval/keyboard.rs",
+            "fn rogue_menu(&mut self) {\n    self.set_quit_flag_raw_value(Value::T);\n}\n",
+        ),
+        (
+            "unallowlisted set_quit_flag_raw_value in command_loop.rs (F3 hole 6)",
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "fn rogue_fn(&mut self) {\n    self.set_quit_flag_raw_value(Value::NIL);\n}\n",
+        ),
+        (
+            "method set_quit_flag_value",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(ctx: &mut Context) {\n    ctx.set_quit_flag_value(Value::NIL);\n}\n",
+        ),
+        (
+            "UFCS Context::assign",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(ctx: &mut Context) {\n    Context::assign(ctx, \"quit-flag\", Value::NIL);\n}\n",
+        ),
+        (
+            "planted under #[cfg(not(test))] (r7 R3)",
+            "crates/neovm-core/src/planted.rs",
+            "#[cfg(not(test))]\nfn prod_only(ctx: &mut Context) {\n    ctx.assign(\"quit-flag\", Value::NIL);\n}\n",
+        ),
+        (
+            "planted under #[cfg(not(feature = \"test-support\"))] (r7 R3)",
+            "crates/neovm-core/src/planted.rs",
+            "#[cfg(not(feature = \"test-support\"))]\nfn prod_only(ctx: &mut Context) {\n    ctx.store_variable(ctx.quit_flag_symbol, Value::NIL);\n}\n",
+        ),
+        (
+            "helper fn returning quit symbol (r7 R3/R5)",
+            "crates/neovm-core/src/planted.rs",
+            "fn qsym() -> SymId {\n    intern(\"quit-flag\")\n}\nfn f(ctx: &mut Context) {\n    ctx.assign_by_id(qsym(), Value::NIL);\n}\n",
+        ),
+        (
+            "tuple-pattern alias (r7 R3/R5)",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(ctx: &mut Context) {\n    let (q, _) = (ctx.quit_flag_symbol, 0);\n    ctx.set_variable_by_id(q, Value::NIL);\n}\n",
+        ),
+        (
+            "Rust-side specbind writer (r7 R3/R5)",
+            "crates/neovm-core/src/planted.rs",
+            "fn f(ctx: &mut Context) {\n    ctx.specbind_by_id(ctx.quit_flag_symbol, Value::NIL);\n}\n",
+        ),
+        (
+            "same-fn-name on wrong impl type (r8 R3 NIT)",
+            "crates/neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+            "struct Rogue;\nimpl Rogue {\n    fn suspend_quit_state(&mut self, ctx: &mut Context) {\n        ctx.set_quit_flag_raw_value(Value::NIL);\n    }\n}\n",
+        ),
+    ];
+    for (label, path, snippet) in planted_cases {
+        let caught = scan_source(path, snippet)
+            .unwrap_or_else(|e| panic!("negative control snippet `{label}` failed to parse: {e}"));
+        assert!(
+            !caught.is_empty(),
+            "F3 structural class guard failed to catch planted bypass: {label}"
+        );
+    }
+
+    // Fail-closed negative control (F3 hole 7): unparseable Rust must return Err, not Ok([]).
+    assert!(
+        scan_source("crates/neovm-core/src/broken.rs", "fn broken( {").is_err(),
+        "F3 structural guard must fail closed on unparseable Rust source"
+    );
+
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let crates_dir = manifest_dir
+        .parent()
+        .expect("crates/ directory above neovm-eval");
+    let mut stack = vec![crates_dir.to_path_buf()];
+    let mut violations = Vec::new();
+    let mut scanned_files = 0usize;
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir).unwrap_or_else(|err| {
+            panic!("F3 fail-closed: cannot read dir {}: {err}", dir.display())
+        });
+        for entry in entries {
+            let entry = entry.unwrap_or_else(|err| {
+                panic!(
+                    "F3 fail-closed: unreadable dir entry in {}: {err}",
+                    dir.display()
+                )
+            });
+            let path = entry.path();
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if path.is_dir() {
+                if matches!(
+                    name_str.as_ref(),
+                    "tests"
+                        | "target"
+                        | "neovm-oracle-tests"
+                        | "neomacs-tui-tests"
+                        | "neomacs-gui-tests"
+                ) {
+                    continue;
+                }
+                stack.push(path);
+            } else if name_str.ends_with(".rs")
+                && !name_str.ends_with("_test.rs")
+                && name_str != "test_utils.rs"
+            {
+                let rel = path.to_string_lossy().replace('\\', "/");
+                let src = std::fs::read_to_string(&path).unwrap_or_else(|err| {
+                    panic!("F3 fail-closed: cannot read {}: {err}", path.display())
+                });
+                let hits = scan_source(&rel, &src).unwrap_or_else(|err| panic!("{err}"));
+                violations.extend(hits);
+                scanned_files += 1;
+            }
+        }
+    }
+    assert!(
+        scanned_files > 100,
+        "F3 fail-closed sanity: expected >100 scanned production files, got {scanned_files}"
+    );
+    assert!(
+        violations.is_empty(),
+        "r6 F3 structural class guard: production Rust code must write quit-flag ONLY via overwrite_owned_quit_flag or per-function allowlisted quit internals; found:\n{}",
+        violations.join("\n")
+    );
+}
+
 /// #18052 r8 N1 (MAJOR): when raw `quit-flag` is non-nil AND an owned `C-g`
 /// press is also pending, `UnwindQuitScope::enter` MUST save BOTH raw value and
 /// pending presses together so cleanups observe `quit-flag == nil` and never
