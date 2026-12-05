@@ -258,6 +258,41 @@ pub(crate) enum ImageAccountingDomain {
     RendererChrome,
 }
 
+/// GNU Cairo (`linux-gtk3`, `src/image.c:243-246,2479-2485`) allocates a
+/// separate `CAIRO_FORMAT_A8` mask surface (`height * ((width + 3) & !3)`
+/// bytes) whenever `img->mask` is present (`ImageMaskKind::Clipping`: format
+/// clipping mask such as XPM / binary-tRNS PNG, or explicit `:mask heuristic`
+/// / `:heuristic-mask`).
+///
+/// Other GNU backends account `img->mask` differently (`src/image.c:2487-2504`:
+/// non-Cairo X11 counts `width * height / 8` plus any client `mask_img`, while
+/// `HAVE_NS` delegates to `ns_image_size_in_bytes`). Neomacs stores all alpha
+/// inside one RGBA GPU texture (`total_memory`), so `emacs_cache_memory` uses
+/// the pinned `linux-gtk3` (`USE_CAIRO`) A8 mask footprint for
+/// `ImageAccountingDomain::EmacsCache` entries with a clipping mask.
+pub(crate) fn emacs_mask_bytes(raster: ImageRasterExtent, mask: ImageMaskKind) -> usize {
+    if mask.has_clipping_mask() {
+        let stride = (raster.width() as usize).saturating_add(3) & !3;
+        stride.saturating_mul(raster.height() as usize)
+    } else {
+        0
+    }
+}
+
+fn emacs_entry_bytes(
+    domain: ImageAccountingDomain,
+    memory_size: usize,
+    raster: ImageRasterExtent,
+    mask: ImageMaskKind,
+) -> usize {
+    match domain {
+        ImageAccountingDomain::EmacsCache => {
+            memory_size.saturating_add(emacs_mask_bytes(raster, mask))
+        }
+        ImageAccountingDomain::RendererChrome => 0,
+    }
+}
+
 /// Cached image with GPU texture
 pub struct CachedImage {
     pub texture: wgpu::Texture,
@@ -273,10 +308,12 @@ pub struct CachedImage {
     /// copy of "how far has it got" to fall out of step with the texture.
     pub filled: FilledRows,
     pub metadata: Option<ImageMetadata>,
-    /// Memory size in bytes
+    /// GPU texture memory size in bytes (`width * height * 4`).
     pub memory_size: usize,
-    /// Whether this texture counts toward Emacs's `(image-cache-size)`.
-    accounting: ImageAccountingDomain,
+    /// Exact bytes contributed to Emacs's `(image-cache-size)`:
+    /// `0` for `RendererChrome`, `memory_size + emacs_mask_bytes(raster, mask)`
+    /// for `EmacsCache`.
+    emacs_memory_size: usize,
     /// Monotonic access stamp for LRU eviction; refreshed by `get` (a `Cell`
     /// so draw-path lookups stay `&self`).
     last_access: Cell<u64>,
@@ -945,18 +982,14 @@ impl ImageCache {
         }
     }
 
-    fn add_memory(&mut self, domain: ImageAccountingDomain, bytes: usize) {
-        self.total_memory += bytes;
-        if matches!(domain, ImageAccountingDomain::EmacsCache) {
-            self.emacs_cache_memory += bytes;
-        }
+    fn add_memory(&mut self, total_bytes: usize, emacs_bytes: usize) {
+        self.total_memory += total_bytes;
+        self.emacs_cache_memory += emacs_bytes;
     }
 
-    fn sub_memory(&mut self, domain: ImageAccountingDomain, bytes: usize) {
-        self.total_memory -= bytes;
-        if matches!(domain, ImageAccountingDomain::EmacsCache) {
-            self.emacs_cache_memory -= bytes;
-        }
+    fn sub_memory(&mut self, total_bytes: usize, emacs_bytes: usize) {
+        self.total_memory -= total_bytes;
+        self.emacs_cache_memory -= emacs_bytes;
     }
 
     fn image_domain(&self, image: ImageId) -> ImageAccountingDomain {
@@ -994,7 +1027,7 @@ impl ImageCache {
         let image = load.image();
         self.residency.cancel_retirement(image);
         if let Some(cached) = self.textures.remove(&image) {
-            self.sub_memory(cached.accounting, cached.memory_size);
+            self.sub_memory(cached.memory_size, cached.emacs_memory_size);
             self.accounting
                 .push(crate::media_budget::MediaAccounting::Freed {
                     media_type: crate::media_budget::MediaType::Image,
@@ -2467,10 +2500,13 @@ impl ImageCache {
                 ],
             });
 
+            let raster = ImageRasterExtent::new(width, height);
             let memory_size = (width * height * 4) as usize;
             let domain = ImageAccountingDomain::EmacsCache;
+            let emacs_memory_size =
+                emacs_entry_bytes(domain, memory_size, raster, ImageMaskKind::None);
             self.image_domains.insert(image, domain);
-            self.add_memory(domain, memory_size);
+            self.add_memory(memory_size, emacs_memory_size);
             self.accounting
                 .push(crate::media_budget::MediaAccounting::Registered {
                     media_type: crate::media_budget::MediaType::Image,
@@ -2484,12 +2520,12 @@ impl ImageCache {
                     texture,
                     view,
                     bind_group,
-                    raster: ImageRasterExtent::new(width, height),
+                    raster,
                     // The imported buffer is the whole image already.
-                    filled: FilledRows::complete(ImageRasterExtent::new(width, height)),
+                    filled: FilledRows::complete(raster),
                     metadata: None,
                     memory_size,
-                    accounting: domain,
+                    emacs_memory_size,
                     last_access: Cell::new(self.next_access_stamp()),
                 },
             );
@@ -2652,7 +2688,11 @@ impl ImageCache {
             let (texture, view, bind_group) = self.create_image_texture(device, raster);
             let memory_size = (raster.width() * raster.height() * 4) as usize;
             let domain = self.image_domain(image);
-            self.add_memory(domain, memory_size);
+            // Bands stream before full decode metadata arrives; `upload_texture`
+            // reconciles `emacs_memory_size` with `decoded.metadata.mask`.
+            let emacs_memory_size =
+                emacs_entry_bytes(domain, memory_size, raster, ImageMaskKind::None);
+            self.add_memory(memory_size, emacs_memory_size);
             self.accounting
                 .push(crate::media_budget::MediaAccounting::Registered {
                     media_type: crate::media_budget::MediaType::Image,
@@ -2669,7 +2709,7 @@ impl ImageCache {
                     filled: FilledRows::empty(raster),
                     metadata: None,
                     memory_size,
-                    accounting: domain,
+                    emacs_memory_size,
                     last_access: Cell::new(self.next_access_stamp()),
                 },
             );
@@ -2755,22 +2795,25 @@ impl ImageCache {
         // written into.
         let domain = self.image_domain(image);
         let existing = self.textures.remove(&image);
-        let (texture, view, bind_group, memory_size) = match existing {
+        let (texture, view, bind_group, memory_size, emacs_memory_size) = match existing {
             Some(cached) if cached.raster == raster => {
-                if cached.accounting != domain {
-                    self.sub_memory(cached.accounting, cached.memory_size);
-                    self.add_memory(domain, cached.memory_size);
+                let emacs_memory_size =
+                    emacs_entry_bytes(domain, cached.memory_size, raster, decoded.metadata.mask);
+                if cached.emacs_memory_size != emacs_memory_size {
+                    self.emacs_cache_memory =
+                        self.emacs_cache_memory - cached.emacs_memory_size + emacs_memory_size;
                 }
                 (
                     cached.texture,
                     cached.view,
                     cached.bind_group,
                     cached.memory_size,
+                    emacs_memory_size,
                 )
             }
             other => {
                 if let Some(cached) = other {
-                    self.sub_memory(cached.accounting, cached.memory_size);
+                    self.sub_memory(cached.memory_size, cached.emacs_memory_size);
                     self.accounting
                         .push(crate::media_budget::MediaAccounting::Freed {
                             media_type: crate::media_budget::MediaType::Image,
@@ -2779,14 +2822,16 @@ impl ImageCache {
                 }
                 let (texture, view, bind_group) = self.create_image_texture(device, raster);
                 let memory_size = (raster_width * raster_height * 4) as usize;
-                self.add_memory(domain, memory_size);
+                let emacs_memory_size =
+                    emacs_entry_bytes(domain, memory_size, raster, decoded.metadata.mask);
+                self.add_memory(memory_size, emacs_memory_size);
                 self.accounting
                     .push(crate::media_budget::MediaAccounting::Registered {
                         media_type: crate::media_budget::MediaType::Image,
                         id: image.get(),
                         size_bytes: memory_size,
                     });
-                (texture, view, bind_group, memory_size)
+                (texture, view, bind_group, memory_size, emacs_memory_size)
             }
         };
 
@@ -2824,7 +2869,7 @@ impl ImageCache {
                 filled: FilledRows::complete(raster),
                 metadata: Some(decoded.metadata),
                 memory_size,
-                accounting: domain,
+                emacs_memory_size,
                 last_access: Cell::new(self.next_access_stamp()),
             },
         );
@@ -2861,7 +2906,7 @@ impl ImageCache {
             if let Some(id) = victim
                 && let Some(cached) = self.textures.remove(&id)
             {
-                self.sub_memory(cached.accounting, cached.memory_size);
+                self.sub_memory(cached.memory_size, cached.emacs_memory_size);
                 self.states.remove(&id);
                 self.image_domains.remove(&id);
                 self.accounting
@@ -2968,7 +3013,7 @@ impl ImageCache {
 
     fn release(&mut self, image: ImageId) {
         if let Some(cached) = self.textures.remove(&image) {
-            self.sub_memory(cached.accounting, cached.memory_size);
+            self.sub_memory(cached.memory_size, cached.emacs_memory_size);
             self.accounting
                 .push(crate::media_budget::MediaAccounting::Freed {
                     media_type: crate::media_budget::MediaType::Image,

@@ -2966,3 +2966,64 @@ fn clearing_the_cache_frees_every_resident_image_accounting() {
         "a cleared image cache holds no budgeted image bytes"
     );
 }
+
+#[test]
+fn emacs_mask_bytes_matches_gnu_cairo_a8_stride_policy() {
+    // GNU `src/image.c:243,2479-2485` (`USE_CAIRO`): `CAIRO_FORMAT_A8` mask
+    // stride aligns width up to a multiple of 4 bytes; only clipping masks
+    // (`ImageMaskKind::Clipping`) allocate `img->mask`.
+    assert_eq!(
+        emacs_mask_bytes(ImageRasterExtent::new(1, 1), ImageMaskKind::Clipping),
+        4
+    );
+    assert_eq!(
+        emacs_mask_bytes(ImageRasterExtent::new(2, 1), ImageMaskKind::Clipping),
+        4
+    );
+    assert_eq!(
+        emacs_mask_bytes(ImageRasterExtent::new(5, 3), ImageMaskKind::Clipping),
+        24
+    );
+    assert_eq!(
+        emacs_mask_bytes(ImageRasterExtent::new(19, 24), ImageMaskKind::Clipping),
+        480
+    );
+    assert_eq!(
+        emacs_mask_bytes(ImageRasterExtent::new(24, 24), ImageMaskKind::Clipping),
+        576
+    );
+    // 9 x 24x24 + 1 x 19x24 toolbar XPMs = 5664 Cairo A8 mask bytes.
+    assert_eq!(
+        9 * emacs_mask_bytes(ImageRasterExtent::new(24, 24), ImageMaskKind::Clipping)
+            + emacs_mask_bytes(ImageRasterExtent::new(19, 24), ImageMaskKind::Clipping),
+        5664
+    );
+    // Continuous alpha and opaque images have no separate `img->mask`.
+    assert_eq!(
+        emacs_mask_bytes(ImageRasterExtent::new(24, 24), ImageMaskKind::AlphaChannel),
+        0
+    );
+    assert_eq!(
+        emacs_mask_bytes(ImageRasterExtent::new(24, 24), ImageMaskKind::None),
+        0
+    );
+    // Renderer-private chrome icons contribute 0 bytes to Emacs image-cache-size.
+    assert_eq!(
+        emacs_entry_bytes(
+            ImageAccountingDomain::RendererChrome,
+            2304,
+            ImageRasterExtent::new(24, 24),
+            ImageMaskKind::Clipping
+        ),
+        0
+    );
+    assert_eq!(
+        emacs_entry_bytes(
+            ImageAccountingDomain::EmacsCache,
+            60,
+            ImageRasterExtent::new(5, 3),
+            ImageMaskKind::Clipping
+        ),
+        84
+    );
+}

@@ -120,15 +120,19 @@ fn compare(case: &str) {
         );
     }
     if case == "toolbar-cache" {
-        // Attested GNU 31.1 (linux-gtk3): before redisplay is 0, startup
-        // toolbar icons are accounted synchronously during `(redisplay t)'
-        // with zero subsequent async drift, image deltas stay +60 / -60 with
-        // `tool-bar-mode' on, and `(clear-image-cache t)' followed by
-        // `(redisplay t)' on an empty buffer stays 0.
+        // Attested GNU 31.1 (linux-gtk3, USE_CAIRO):
+        // - before redisplay: 0
+        // - startup toolbar icons synchronously during `(redisplay t)': 28224
+        //   (22560 RGBA pixmaps + 5664 Cairo A8 masks across 10 toolbar XPMs)
+        //   with zero subsequent async drift (28224 -> 28224)
+        // - 5x3 opaque PNG default: +60/-60; `:mask heuristic': +84/-84 (+24 A8)
+        // - 2x1 binary-tRNS PNG default: +12/-12 (+4 A8); `:mask nil': +8/-8
+        // - 2x1 continuous-alpha RGBA PNG: +8/-8 (no clipping mask)
+        // - `(clear-image-cache t)' + `(redisplay t)' + sit on empty buffer: 0 0 0
         assert_eq!(
             values[0].trim(),
-            "(t t t 60 -60 0 0 0)",
-            "GNU toolbar image-cache-size synchrony contract"
+            "(0 28224 28224 (60 -60) (84 -84) (12 -12) (8 -8) (8 -8) 0 0 0)",
+            "GNU toolbar and mask image-cache-size contract"
         );
     }
     if case == "cancel" {

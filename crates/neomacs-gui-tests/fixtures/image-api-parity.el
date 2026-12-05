@@ -195,34 +195,57 @@ for STABLE-SECONDS when non-nil), bounded by TIMEOUT-SECONDS."
 
 (defun image-api-toolbar-cache ()
   ;; GNU src/xdisp.c:15648 (`update_tool_bar`), lisp/tool-bar.el:189
-  ;; (`image-mask-p`), and src/gtkutil.c:5853 (`update_frame_tool_bar`):
-  ;; with `tool-bar-mode' enabled, startup toolbar images are accounted in
-  ;; `image-cache-size' synchronously during `(redisplay t)' with no later
-  ;; asynchronous chrome growth; image deltas stay exact with the toolbar
-  ;; visible; and `(clear-image-cache t)' followed by `(redisplay t)' on an
-  ;; empty buffer stays 0 rather than re-inflating from chrome textures.
+  ;; (`image-mask-p`), src/gtkutil.c:5853 (`update_frame_tool_bar`), and
+  ;; src/image.c:243,2479-2485 (`image_size_in_bytes` under USE_CAIRO):
+  ;; - With `tool-bar-mode' enabled, startup toolbar images enter
+  ;;   `image-cache-size' synchronously during `(redisplay t)' with exact
+  ;;   pixmap + Cairo A8 mask byte accounting (28224 = 22560 + 5664) and no
+  ;;   later asynchronous chrome growth.
+  ;; - Explicit `:mask heuristic' and binary-tRNS clipping masks add Cairo A8
+  ;;   mask bytes (`height * ((width + 3) & ~3)'), while `:mask nil' and
+  ;;   continuous-alpha RGBA images add 0 mask bytes.
+  ;; - `(clear-image-cache t)' followed by `(redisplay t)' on an empty buffer
+  ;;   stays 0 rather than re-inflating from chrome textures.
   (let* ((before (image-cache-size))
          (after-r1 (progn (redisplay t) (image-cache-size)))
          (after-sit (progn (sit-for 0.5) (image-cache-size)))
          (buf (get-buffer-create "*image-api-toolbar-cache*"))
-         (img (create-image (base64-decode-string image-api-png) 'png t :scale 1))
-         (after-img (progn
-                      (switch-to-buffer buf)
-                      (erase-buffer)
-                      (insert-image img)
-                      (redisplay t)
-                      (image-api-wait-cache-size (lambda (n) (> n after-sit)) 0.0 10.0)))
-         (plain-delta (- after-img after-sit))
-         (flush-delta (- (progn (image-flush img t) (image-cache-size)) after-img))
-         (_ (progn (erase-buffer) (redisplay t)))
+         (trns-bin-bytes
+          (base64-decode-string
+           "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAMAAADD/I+4AAAABlBMVEX/AAAA/wDSh+9xAAAAAnRSTlMA/1uRIrUAAAALSURBVHicY2BgBAAABAACv3o/SgAAAABJRU5ErkJggg=="))
+         (img-plain (create-image (base64-decode-string image-api-png) 'png t :scale 1))
+         (img-heur (create-image (base64-decode-string image-api-png) 'png t :scale 1 :mask 'heuristic))
+         (img-trns-mask (create-image trns-bin-bytes 'png t :scale 1))
+         (img-trns-nomask (create-image trns-bin-bytes 'png t :scale 1 :mask nil))
+         (img-rgba (create-image (base64-decode-string image-api-alpha-png) 'png t :scale 1))
+         (measure-insert-flush
+          (lambda (spec base)
+            (switch-to-buffer buf)
+            (erase-buffer)
+            (insert-image spec)
+            (redisplay t)
+            (let* ((after-ins (image-api-wait-cache-size (lambda (n) (> n base)) 0.0 10.0))
+                   (ins-delta (- after-ins base))
+                   (flush-delta (- (progn (image-flush spec t) (image-cache-size)) after-ins)))
+              (erase-buffer)
+              (redisplay t)
+              (list ins-delta flush-delta))))
+         (plain-res (funcall measure-insert-flush img-plain after-sit))
+         (heur-res (funcall measure-insert-flush img-heur after-sit))
+         (trns-mask-res (funcall measure-insert-flush img-trns-mask after-sit))
+         (trns-nomask-res (funcall measure-insert-flush img-trns-nomask after-sit))
+         (rgba-res (funcall measure-insert-flush img-rgba after-sit))
          (after-clear (progn (clear-image-cache t) (image-cache-size)))
          (after-clear-r (progn (redisplay t) (image-cache-size)))
          (after-clear-sit (progn (sit-for 0.5) (image-cache-size))))
-    (list (= before 0)
-          (> after-r1 0)
-          (= after-sit after-r1)
-          plain-delta
-          flush-delta
+    (list before
+          after-r1
+          after-sit
+          plain-res
+          heur-res
+          trns-mask-res
+          trns-nomask-res
+          rgba-res
           after-clear
           after-clear-r
           after-clear-sit)))
