@@ -49,6 +49,7 @@ use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::bytecode::vm::ResolvedBuiltinCallee;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Op, Vm};
 use crate::emacs_core::eval::Context;
+use crate::emacs_core::eval::parallel_entry::owner_book::RegionClosed;
 use crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots;
 use crate::emacs_core::eval::world::poll::{
     PollOutcome, poll_nmjit_safepoint, poll_serial_request, poll_vm_back_edge, poll_vm_call,
@@ -75,11 +76,19 @@ pub(crate) trait OwnerSerial {
     /// The era heap the arena's roots are published into.
     fn heap(&self) -> HeapIdentity;
 
-    /// Lend the owner's `Mutator` in `Mode::Running` for one poll. `Err` when
-    /// the owner is not between tickets (a contract fault: the ports only run
-    /// in that state).
+    /// Close and verify the owner's allocation book (ALLOCATION A1): the
+    /// proof every method below that can publish the owner's roots takes,
+    /// so no port can publish with the book open. A refusal is a
+    /// stop-protocol fault.
+    fn close_book(&mut self) -> Result<RegionClosed, RendezvousError>;
+
+    /// Lend the owner's `Mutator` in `Mode::Running` for one poll, which may
+    /// park the owner and publish its roots, so it takes the closed-book
+    /// proof. `Err` when the owner is not between tickets (a contract
+    /// fault: the ports only run in that state).
     fn with_running_mutator<R>(
         &mut self,
+        closed: &RegionClosed,
         f: impl FnOnce(&mut Mutator<'_>) -> R,
     ) -> Result<R, RendezvousError>;
 
@@ -88,14 +97,15 @@ pub(crate) trait OwnerSerial {
 
     /// Take a serial ticket, run `f` on the attached `Context`, give the
     /// ticket back. `roots` is the arena's scan, published for the stop that
-    /// lends the ticket. The [`CallEnv`] is read under the ticket as it ends.
-    /// `Err` is the typed refusal of the protocol, already a Lisp `Flow`; the
-    /// section is attached and holds its ticket afterwards (the owner-local
-    /// run must end).
+    /// lends the ticket, with the book closed. The [`CallEnv`] is read under
+    /// the ticket as it ends. `Err` is the typed refusal of the protocol,
+    /// already a Lisp `Flow`; the section is attached and holds its ticket
+    /// afterwards (the owner-local run must end).
     fn serial<R: EscapeRoots>(
         &mut self,
         ctx: &mut Context,
         roots: &[SharedRoot],
+        closed: &RegionClosed,
         f: impl FnOnce(&mut Context) -> R,
     ) -> Result<(R, CallEnv), Flow>;
 
@@ -104,12 +114,14 @@ pub(crate) trait OwnerSerial {
     fn interrupt_pending(&mut self, ctx: &Context) -> bool;
 
     /// Deliver the pending interrupt under a ticket (`maybe_quit`, the
-    /// thread signal, the closing runtime). `Err(flow)` is the delivered
-    /// signal; `Ok` carries the [`CallEnv`] read as the ticket ends.
+    /// thread signal, the closing runtime), with the book closed.
+    /// `Err(flow)` is the delivered signal; `Ok` carries the [`CallEnv`]
+    /// read as the ticket ends.
     fn deliver_interrupt(
         &mut self,
         ctx: &mut Context,
         roots: &[SharedRoot],
+        closed: &RegionClosed,
     ) -> Result<CallEnv, Flow>;
 }
 
@@ -308,8 +320,9 @@ impl<S: OwnerSerial> OwnerPoll<S> {
     ) -> Result<PollOutcome, RendezvousError> {
         let mut section = self.section.borrow_mut();
         let heap = section.heap();
+        let closed = section.close_book()?;
         let mut roots = || arena_roots(arena, heap);
-        section.with_running_mutator(|mutator| poll(mutator, &mut roots))?
+        section.with_running_mutator(&closed, |mutator| poll(mutator, &mut roots))?
     }
 }
 
@@ -347,7 +360,8 @@ impl<S: OwnerSerial> VmPoll for OwnerPoll<S> {
     ) -> Result<NmjitPollStatus, RendezvousError> {
         let mut section = self.section.borrow_mut();
         let heap = section.heap();
-        let _outcome = section.with_running_mutator(|mutator| {
+        let closed = section.close_book()?;
+        let _outcome = section.with_running_mutator(&closed, |mutator| {
             let mut roots = || build_roots(heap);
             poll_nmjit_safepoint(mutator, &mut roots)
         })??;
@@ -369,9 +383,11 @@ impl<S: OwnerSerial> VmPoll for OwnerPoll<S> {
     ) -> Result<(), RendezvousError> {
         let mut section = self.section.borrow_mut();
         let heap = section.heap();
+        let closed = section.close_book()?;
         let roots = roots.engine_roots(heap)?;
-        let _ret = section
-            .with_running_mutator(|mutator| mutator.with_native_extent(&roots, |_| body()))??;
+        let _ret = section.with_running_mutator(&closed, |mutator| {
+            mutator.with_native_extent(&roots, |_| body())
+        })??;
         Ok(())
     }
 }
@@ -401,17 +417,29 @@ impl<S: OwnerSerial> OwnerEscape<S> {
     ) -> Result<R, Flow> {
         let mut section = self.section.borrow_mut();
         let roots = Self::roots_or_flow(&*section, arena)?;
+        let closed = Self::closed_or_flow(&mut *section)?;
         // The arena's live values are pinned in a Context-traced root frame
         // for the ticket's whole span: every detach inside `f` (a park, a
         // collect, a nested collection) publishes the Context's roots and
         // would otherwise miss them, and the give-back carries them in
         // `CarriedRoots::Roots` by the same walk (gcfix #18157 B1/B2).
         let pinned = ArenaPin::pin(ctx, arena);
-        let outcome = section.serial(ctx, &roots, f);
+        let outcome = section.serial(ctx, &roots, &closed, f);
         pinned.release(ctx);
         let (result, env) = outcome?;
         self.pending_env = Some(env);
         Ok(result)
+    }
+
+    fn closed_or_flow(section: &mut S) -> Result<RegionClosed, Flow> {
+        section.close_book().map_err(|error| {
+            signal(
+                "error",
+                vec![Value::string(format!(
+                    "neovm internal error: owner's allocation book refused to close: {error:?}"
+                ))],
+            )
+        })
     }
 
     fn roots_or_flow(section: &S, arena: &FrameArena) -> Result<Vec<SharedRoot>, Flow> {
@@ -543,10 +571,14 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
             Ok(roots) => roots,
             Err(flow) => return Some(flow),
         };
+        let closed = match Self::closed_or_flow(&mut *section) {
+            Ok(closed) => closed,
+            Err(flow) => return Some(flow),
+        };
         // As in `serial`: the arena stays reachable from the Context while the
         // interrupt is delivered under the ticket and given back.
         let pinned = ArenaPin::pin(ctx, arena);
-        let delivered = section.deliver_interrupt(ctx, &roots);
+        let delivered = section.deliver_interrupt(ctx, &roots, &closed);
         pinned.release(ctx);
         match delivered {
             Ok(env) => {

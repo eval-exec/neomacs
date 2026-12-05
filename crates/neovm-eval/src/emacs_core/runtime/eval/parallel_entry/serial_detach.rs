@@ -280,8 +280,10 @@ impl super::serial_turn::TurnHostOps<'_, Context> {
     /// collection or a park inside a ticket: the detach mints the owner's
     /// [`DetachedSnapshot`] and this returns it. The architecture guard
     /// `detached_snapshot_funnel_guard_test` keeps this the only caller of
-    /// `detach_serial_owner_for_collect`.
-    pub(crate) fn detach_owner_for_collect(
+    /// `detach_serial_owner_for_collect`. Only the serial park and the
+    /// ticket path's thread control call it; an owner-local section takes
+    /// [`Self::detach_owner_for_collect_closed`].
+    pub(super) fn detach_owner_for_collect(
         &mut self,
         ev: &mut Context,
         epoch: neovm_value::tagged::gc::FacadeEpochRetention,
@@ -293,7 +295,7 @@ impl super::serial_turn::TurnHostOps<'_, Context> {
     /// its allocation book must be closed (ALLOCATION A1), so the detach takes
     /// the proof. The architecture guard keeps `owner_local.rs` on this
     /// variant.
-    pub(crate) fn detach_owner_for_collect_closed(
+    pub(super) fn detach_owner_for_collect_closed(
         &mut self,
         ev: &mut Context,
         epoch: neovm_value::tagged::gc::FacadeEpochRetention,

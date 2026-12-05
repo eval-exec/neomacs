@@ -255,7 +255,14 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
 
     /// Step 5 of the park bridge: request with the arena's roots published,
     /// receive, reattach, re-enter the thread, put the state back.
-    fn request_and_reattach(&mut self, ev: &mut Context, roots: &[SharedRoot]) {
+    /// CLOSED: the book closed before ROOTS were walked (ALLOCATION A1); the
+    /// request publishes them for the stop that lends the ticket.
+    fn request_and_reattach(
+        &mut self,
+        ev: &mut Context,
+        roots: &[SharedRoot],
+        _closed: &RegionClosed,
+    ) {
         assert_not_in_nmjit_leaf_call("OwnerLocalSection::request_and_reattach");
         let Phase::Local(mut state) = std::mem::replace(&mut self.phase, Phase::Serial) else {
             return;
@@ -337,6 +344,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         ev: &mut Context,
         roots: &[SharedRoot],
         outcome: &R,
+        closed: &RegionClosed,
     ) {
         if matches!(self.phase, Phase::Local(_)) {
             let heap = self.heap;
@@ -344,7 +352,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             outcome.escape_roots(&mut carried);
             let mut roots = roots.to_vec();
             extend_with_carried(&mut roots, heap, &carried);
-            self.request_and_reattach(ev, &roots);
+            self.request_and_reattach(ev, &roots, closed);
         }
     }
 
@@ -354,7 +362,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
 
     /// Close and verify the owner's book while it is between tickets: the
     /// proof every publication of its roots takes (ALLOCATION A1).
-    fn close_book(&mut self) -> Result<RegionClosed, BookCloseError> {
+    fn close_owner_book(&mut self) -> Result<RegionClosed, BookCloseError> {
         let Self { phase, book, .. } = self;
         let Phase::Local(state) = phase else {
             return Err(BookCloseError::NotLocal);
@@ -370,7 +378,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             return;
         }
         let closed = self
-            .close_book()
+            .close_owner_book()
             .unwrap_or_else(|error| fail_closed_book(error, "leave"));
         #[cfg(test)]
         self.book
@@ -378,7 +386,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         #[cfg(test)]
         self.wait_for_exit_grant_for_test(ev, &closed);
         let roots = OwnerRoots::new(ev, self.heap, &[], &closed);
-        self.leave(ev, roots.as_slice(), outcome);
+        self.leave(ev, roots.as_slice(), outcome, &closed);
     }
 
     /// A row that grants only at `Exiting` (ALLOCATION A1) holds the leaving
@@ -432,13 +440,42 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     }
 }
 
+impl<A> OwnerLocalSection<'_, '_, '_, '_, A> {
+    /// Read the running `Mutator` (its entry, its poll word). Shared only: a
+    /// poll, which can park and publish, goes through
+    /// [`OwnerSerial::with_running_mutator`] and its closed-book proof.
+    fn read_running_mutator<R>(
+        &mut self,
+        f: impl FnOnce(&Mutator<'_>) -> R,
+    ) -> Result<R, RendezvousError> {
+        let Phase::Local(state) = &mut self.phase else {
+            return Err(RendezvousError::Busy);
+        };
+        match state.port.running_mutator() {
+            Some(mutator) => Ok(f(mutator)),
+            None => Err(RendezvousError::Busy),
+        }
+    }
+}
+
 impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
     fn heap(&self) -> HeapIdentity {
         self.heap
     }
 
+    fn close_book(&mut self) -> Result<RegionClosed, RendezvousError> {
+        self.close_owner_book().map_err(|error| {
+            tracing::error!(
+                ?error,
+                "owner's allocation book refused to close before a publication"
+            );
+            RendezvousError::Publication
+        })
+    }
+
     fn with_running_mutator<R>(
         &mut self,
+        _closed: &RegionClosed,
         f: impl FnOnce(&mut Mutator<'_>) -> R,
     ) -> Result<R, RendezvousError> {
         let Phase::Local(state) = &mut self.phase else {
@@ -451,13 +488,14 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
     }
 
     fn poll_word_load(&mut self) -> Result<u64, RendezvousError> {
-        self.with_running_mutator(|m| m.poll_word_load())
+        self.read_running_mutator(|m| m.poll_word_load())
     }
 
     fn serial<R: EscapeRoots>(
         &mut self,
         ctx: &mut Context,
         roots: &[SharedRoot],
+        closed: &RegionClosed,
         f: impl FnOnce(&mut Context) -> R,
     ) -> Result<(R, CallEnv), Flow> {
         if !self.is_local() {
@@ -468,7 +506,7 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
                 )],
             ));
         }
-        self.request_and_reattach(ctx, roots);
+        self.request_and_reattach(ctx, roots, closed);
         let result = f(ctx);
         let env = call_env_now(ctx);
         self.detach_again(ctx, &result)?;
@@ -498,8 +536,9 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
         &mut self,
         ctx: &mut Context,
         roots: &[SharedRoot],
+        closed: &RegionClosed,
     ) -> Result<CallEnv, Flow> {
-        self.request_and_reattach(ctx, roots);
+        self.request_and_reattach(ctx, roots, closed);
         let delivered = self.deliver(ctx);
         let env = call_env_now(ctx);
         match delivered {
@@ -677,7 +716,7 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     ) -> Option<Self> {
         let (entry, hint) = {
             let mut guard = section.borrow_mut();
-            let entry = guard.with_running_mutator(|mutator| mutator.entry()).ok()?;
+            let entry = guard.read_running_mutator(|mutator| mutator.entry()).ok()?;
             (entry, guard.hint.pending_word())
         };
         let detached = section.borrow().detached;
@@ -728,13 +767,13 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         // ticket request), so the book closes first. Closing is idempotent;
         // the next cons carves a fresh run.
         let closed = section
-            .close_book()
+            .close_owner_book()
             .unwrap_or_else(|error| fail_closed_book(error, "poll"));
         // The stop, if one is requested: `Mutator::poll` re-reads the phase
         // word under the gate and publishes the Context's roots only when an
         // epoch targets this owner (the same wrapper VmExec's back edge
         // took; the poll-seam guard lists this site).
-        let polled = section.with_running_mutator(|mutator| {
+        let polled = section.with_running_mutator(&closed, |mutator| {
             poll_vm_back_edge(mutator, || {
                 Ok(OwnerRoots::new(ctx, heap, &[], &closed).into_vec())
             })
@@ -759,7 +798,7 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         if cause == OwnerPollCause::Closing || section.interrupt_pending(ctx) {
             let roots = OwnerRoots::new(ctx, heap, &[], &closed);
             let delivered = section
-                .deliver_interrupt(ctx, roots.as_slice())
+                .deliver_interrupt(ctx, roots.as_slice(), &closed)
                 .map(|_env| ());
             self.detached = section.detached;
             delivered
@@ -772,10 +811,10 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         let heap = self.heap();
         let mut section = self.section.borrow_mut();
         let closed = section
-            .close_book()
+            .close_owner_book()
             .unwrap_or_else(|error| fail_closed_book(error, "ticket begin"));
         let roots = OwnerRoots::new(ctx, heap, carried, &closed);
-        section.request_and_reattach(ctx, roots.as_slice());
+        section.request_and_reattach(ctx, roots.as_slice(), &closed);
     }
 
     fn ticket_end(&mut self, ctx: &mut Context, carried: &[Value]) -> Result<(), Flow> {
@@ -860,7 +899,7 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         let closed = self
             .section
             .borrow_mut()
-            .close_book()
+            .close_owner_book()
             .unwrap_or_else(|error| fail_closed_book(error, "nmjit entry"));
         let roots = ContextNmjitRoots {
             ctx,
@@ -1591,7 +1630,7 @@ pub(super) fn run_owner_thread_function<A>(
         let base = OwnerCode::new(ObarrayCells(obarray));
         let mutator_entry = section
             .borrow_mut()
-            .with_running_mutator(|m| m.entry())
+            .read_running_mutator(|m| m.entry())
             .ok();
         match (engine, nmjit_registry, mutator_entry) {
             (OwnerEngine::VmExec, Some(reg), Some(entry)) if era_nmjit_capable(nmjit_registry) => {
@@ -1645,7 +1684,17 @@ pub(super) fn run_owner_thread_function<A>(
         }
         out
     };
-    section.borrow_mut().leave(ev, &roots, &outcome);
+    {
+        // ALLOCATION A1: VmExec never allocates on the book, but the final
+        // request publishes the owner's roots, so it closes it too.
+        let mut section = section.borrow_mut();
+        if section.is_local() {
+            let closed = section
+                .close_owner_book()
+                .unwrap_or_else(|error| fail_closed_book(error, "leave"));
+            section.leave(ev, &roots, &outcome, &closed);
+        }
+    }
     match outcome {
         VmOutcome::Done { pending } => vm.take(pending).map_err(|error| {
             signal(

@@ -26,8 +26,14 @@ const FUNNEL_SITE: (&str, &str) = (
     "emacs_core/runtime/eval/parallel_entry/serial_detach.rs",
     "detach_owner_for_collect_inner",
 );
-const OWNER_LOCAL: &str = "emacs_core/runtime/eval/parallel_entry/owner_local.rs";
-/// Calls `owner_local.rs` may not make (ALLOCATION A1).
+/// The owner-local section and the ports its VMs publish through. Since A1
+/// r2 every publication sink there takes a `RegionClosed`, so a bypass is a
+/// compile error; this scan is the second line.
+const OWNER_LOCAL: [&str; 2] = [
+    "emacs_core/runtime/eval/parallel_entry/owner_local.rs",
+    "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
+];
+/// Calls those files may not make (ALLOCATION A1).
 const OWNER_LOCAL_FORBIDDEN: [&str; 2] = ["detach_owner_for_collect", "trace_private_roots"];
 
 fn cfg_is_test(meta: &syn::Meta) -> bool {
@@ -184,21 +190,24 @@ fn every_serial_owner_collect_detach_goes_through_the_snapshot_funnel() {
 
 #[test]
 fn an_owner_local_section_publishes_only_through_the_closed_book() {
-    let file = production_source_files()
-        .into_iter()
-        .find(|file| file.relative == OWNER_LOCAL)
-        .expect("owner_local.rs is a production source file");
-    let source = std::fs::read_to_string(&file.path).expect("read owner_local.rs");
+    let files = production_source_files();
     let mut found = Vec::new();
-    for target in OWNER_LOCAL_FORBIDDEN {
-        for (line, enclosing) in scan_source_for(&source, target).calls {
-            found.push((target, line, enclosing));
+    for relative in OWNER_LOCAL {
+        let file = files
+            .iter()
+            .find(|file| file.relative == relative)
+            .unwrap_or_else(|| panic!("{relative} is a production source file"));
+        let source = std::fs::read_to_string(&file.path).expect("read an owner-local source");
+        for target in OWNER_LOCAL_FORBIDDEN {
+            for (line, enclosing) in scan_source_for(&source, target).calls {
+                found.push((relative, target, line, enclosing));
+            }
         }
     }
     assert!(
         found.is_empty(),
-        "owner_local.rs publishes without closing its allocation book: use \
-         `detach_owner_for_collect_closed` and `OwnerRoots::new`: {found:?}"
+        "an owner-local source publishes without closing its allocation book: \
+         use `detach_owner_for_collect_closed` and `OwnerRoots::new`: {found:?}"
     );
 }
 
