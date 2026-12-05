@@ -5620,3 +5620,7 @@ mod text_extents_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "metrics/tests/opened_fallback_line_test.rs"]
 mod opened_fallback_line_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "metrics/tests/opened_policy_fallback_test.rs"]
+mod opened_policy_fallback_tests;
