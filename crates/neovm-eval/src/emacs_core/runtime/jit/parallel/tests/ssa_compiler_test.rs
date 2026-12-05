@@ -6935,3 +6935,77 @@ fn nmjit_ssa_candidate_quick_requires_sqrt_in_call_position() {
     );
     ctx.green_teardown();
 }
+
+/// 26. Slice 3.3a: `Context::execute_bytecode_call_2` (2-arg fast call seam
+///     used by `funcall_2`, `sort`, etc.) dispatches natively into `nmjit`
+///     when `legacy_jit_withdrawn()` is true, and falls back cleanly on
+///     type-guard deopt without losing or corrupting arguments.
+#[test]
+fn nmjit_execute_bytecode_call_2_dispatches_natively_on_main() {
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+
+    // (lambda (n base) (let ((acc base) (i 0)) (while (< i n) (setq acc (+ acc (% i 7))) (setq i (1+ i))) acc))
+    // Stack at entry: [n (deep), base (top)]
+    let (sum2_val, _) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::StackRef(0),   // 0: acc = base (stack: [n, base, acc])
+            Op::Constant(0),   // 1: i = 0 (stack: [n, base, acc, i])
+            Op::StackRef(0),   // 2: i
+            Op::StackRef(4),   // 3: n
+            Op::Lss,           // 4: (< i n)
+            Op::GotoIfNil(14), // 5
+            Op::StackRef(1),   // 6: acc
+            Op::StackRef(1),   // 7: i
+            Op::Constant(1),   // 8: 7
+            Op::Rem,           // 9: (% i 7)
+            Op::Add,           // 10: (+ acc (% i 7))
+            Op::StackSet(2),   // 11: acc = ...
+            Op::Add1,          // 12: i = (1+ i)
+            Op::Goto(2),       // 13
+            Op::Pop,           // 14: drop i -> tos = acc
+            Op::Return,        // 15
+        ],
+        vec![Value::fixnum(0), Value::fixnum(7)],
+        8,
+    );
+    let bc = sum2_val.get_bytecode_data().unwrap();
+    let expected = |n: i64, base: i64| -> i64 {
+        let mut acc = base;
+        for i in 0..n {
+            acc += i % 7;
+        }
+        acc
+    };
+
+    // Warm past hot_threshold strictly through `execute_bytecode_call_2`.
+    let hot = crate::emacs_core::jit::hot_threshold() as i64 + 5;
+    for k in 0..hot {
+        let res = ctx
+            .execute_bytecode_call_2(bc, &[Value::fixnum(20), Value::fixnum(k)], sum2_val)
+            .expect("warm call_2");
+        assert_eq!(res.as_fixnum(), Some(expected(20, k)));
+    }
+    let d_before = ctx.parallel_turn_stats_snapshot().unwrap().nmjit_dispatches;
+    for k in 0..5 {
+        let res = ctx
+            .execute_bytecode_call_2(bc, &[Value::fixnum(100), Value::fixnum(k)], sum2_val)
+            .expect("hot call_2");
+        assert_eq!(res.as_fixnum(), Some(expected(100, k)));
+    }
+    let d_after = ctx.parallel_turn_stats_snapshot().unwrap().nmjit_dispatches;
+    assert!(
+        d_after >= d_before + 5,
+        "Slice 3.3a: execute_bytecode_call_2 must dispatch natively into nmjit (before={d_before}, after={d_after})"
+    );
+
+    // Non-fixnum `base` (float) exercises deopt fallback cleanly through `execute_bytecode_call_2`.
+    let deopt_res = ctx
+        .execute_bytecode_call_2(bc, &[Value::fixnum(10), Value::make_float(1.5)], sum2_val)
+        .expect("deopt fallback call_2");
+    assert_eq!(deopt_res.as_float(), Some(expected(10, 0) as f64 + 1.5));
+
+    ctx.green_teardown();
+}

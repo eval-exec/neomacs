@@ -4279,11 +4279,21 @@ impl Context {
         &mut self,
         bc_data: &super::super::bytecode::ByteCodeFunction,
         args: &[Value; 2],
-        function: Value,
+        mut function: Value,
     ) -> EvalResult {
         if self.legacy_jit_withdrawn() {
+            let mut bc_data = bc_data;
+            let mut two = *args;
+            if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
+                if let Some(res) =
+                    self.run_nmjit_dispatch_on_main(dispatch, bc_data, &mut two, &mut function)
+                {
+                    return res;
+                }
+                bc_data = function.get_bytecode_data().unwrap_or(bc_data);
+            }
             let mut vm = super::super::bytecode::Vm::from_context(self);
-            return vm.execute_with_func_value(bc_data, LispArgVec::from_slice(args), function);
+            return vm.execute_with_func_value(bc_data, LispArgVec::from_slice(&two), function);
         }
         use crate::emacs_core::jit::cache;
         if let Some((leaf, nonrest, has_rest)) = cache::armed_leaf_for_stack_call(bc_data, 2) {
