@@ -19,7 +19,7 @@ use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 /// always active and have no environment knob, so only the three actual
 /// binary Phase-1 knobs contribute matrix axes. The combined stress row
 /// exercises a chain deopt while the collector can run during resumption.
-pub(crate) fn check(form: &str, expect: expect_test::Expect) {
+fn environment_matrix() -> Vec<Vec<(&'static str, &'static str)>> {
     let mut matrix = Vec::new();
     for inline2 in ["off", "named", "all"] {
         for mask in 0..8 {
@@ -59,8 +59,30 @@ pub(crate) fn check(form: &str, expect: expect_test::Expect) {
             ("NEOVM_GC_STRESS", "1"),
         ]);
     }
+    assert_eq!(
+        matrix.len(),
+        39,
+        "update the independently scheduled mapatoms rows when changing matrix cardinality"
+    );
+    matrix
+}
+
+pub(crate) fn check(form: &str, expect: expect_test::Expect) {
+    let matrix = environment_matrix();
     let envs: Vec<_> = matrix.iter().map(Vec::as_slice).collect();
     crate::common::assert_oracle_parity_under_envs_expect(form, &envs, expect);
+}
+
+/// Run one independently scheduled row with the same configuration as `check`.
+pub(crate) fn check_arm(form: &str, expect: expect_test::Expect, index: usize) {
+    let matrix = environment_matrix();
+    let arm = matrix.get(index).unwrap_or_else(|| {
+        panic!(
+            "inline-call matrix arm index {index} is outside 0..{}",
+            matrix.len()
+        )
+    });
+    crate::common::assert_oracle_parity_under_envs_expect(form, &[arm.as_slice()], expect);
 }
 
 /// O5: the depth failure from compiled Bcall is an `error`, with floor
