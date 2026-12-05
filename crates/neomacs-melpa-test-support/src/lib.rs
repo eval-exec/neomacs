@@ -777,7 +777,7 @@ pub use neomacs_infra::packages::install::{
 ///
 /// `NEOMACS_BIN` wins. Otherwise `NEOVM_BINARY_PATH` is the oracle harness
 /// path, so a private `CARGO_TARGET_DIR` does not fall through to the
-/// worktree `target/release` stamp. The workspace binary is the last resort.
+/// worktree `target/release-fast` stamp. The workspace binary is the last resort.
 ///
 /// The resolved binary is attested against its fresh-build stamp before it is
 /// returned.  A MELPA/treesit probe that spawns an editor whose Lisp tree was
@@ -813,7 +813,7 @@ pub(crate) fn resolve_neomacs_binary(
     neomacs_bin
         .map(PathBuf::from)
         .or_else(|| neovm_binary_path.map(PathBuf::from))
-        .unwrap_or_else(|| workspace.join("target/release/neomacs"))
+        .unwrap_or_else(|| workspace.join("target/release-fast/neomacs"))
 }
 
 /// [`neomacs_binary`]'s attestation half, split out so the pinning test can

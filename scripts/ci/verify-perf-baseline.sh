@@ -85,6 +85,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 
 manifest_path, baseline_path, env_var, required_profile, required_ref, script_dir, required_rustc = sys.argv[1:8]
 
@@ -130,12 +131,12 @@ for opt_field in ("build_profile", "rustc_version", "pgo_profile", "codegen_sett
             sys.exit(1)
 
 if required_rustc and data.get("rustc_version") != required_rustc:
-    raise SystemExit("ERROR: baseline toolchain differs; rebuild the dist baseline with the current controlled toolchain")
+    raise SystemExit("ERROR: baseline toolchain differs; rebuild the shipping baseline with the current controlled toolchain")
 if required_ref and data.get("git_commit") != required_ref:
     raise SystemExit("ERROR: baseline source ref differs from the required pinned commit")
 if required_profile:
-    if required_profile != "dist" or data.get("build_profile") != "dist":
-        raise SystemExit("ERROR: shipping baseline requires an actual dist build; rebuild it rather than relabeling historical binaries")
+    if required_profile not in ("release", "dist") or data.get("build_profile") != required_profile:
+        raise SystemExit(f"ERROR: shipping baseline requires an actual {required_profile} build; rebuild it rather than relabeling historical binaries")
     import importlib.util
     import subprocess
     sys.dont_write_bytecode = True
@@ -144,11 +145,12 @@ if required_profile:
     spec.loader.exec_module(policy)
     try:
         settings = json.loads(data["codegen_settings"])
-        if settings["command"] != ["cargo", "xtask", "fresh-build", "--profile", "dist"]:
-            raise ValueError("unexpected dist build command")
-        policy.validate_dist_receipt(settings["build_source"], data["git_commit"])
+        if settings["command"] != ["cargo", "xtask", "fresh-build", "--profile", required_profile]:
+            raise ValueError(f"unexpected {required_profile} build command")
+        validator = policy.validate_release_receipt if required_profile == "release" else policy.validate_dist_receipt
+        validator(settings["build_source"], data["git_commit"])
     except (KeyError, TypeError, ValueError) as error:
-        raise SystemExit(f"ERROR: invalid dist build-source receipt: {error}")
+        raise SystemExit(f"ERROR: invalid {required_profile} build-source receipt: {error}")
 
 rel_pdump = pdump_spec.get("relative_to_binary")
 if not isinstance(rel_pdump, str) or not rel_pdump or os.path.isabs(rel_pdump):
@@ -193,10 +195,16 @@ if pdump_size != exp_pdump_size or pdump_sha != exp_pdump_sha:
 
 if required_profile:
     # Check the binary itself as well as manifest metadata. This does not
-    # relabel old releases, whose Build: identity remains release/release-pgo.
-    version = subprocess.run([bin_real, "--version"], check=True, capture_output=True, text=True, timeout=30).stdout
-    if not any(line.startswith("Build: dist for ") for line in version.splitlines()):
-        raise SystemExit("ERROR: frozen executable does not report Build: dist")
+    # relabel old releases or historical dist compatibility builds.
+    # An instrumented binary writes counters even for --version. Its admission
+    # probe must not contaminate a training directory or the current checkout.
+    with tempfile.TemporaryDirectory(prefix="neomacs-baseline-version-") as probe_dir:
+        probe_env = dict(os.environ, LLVM_PROFILE_FILE=os.path.join(probe_dir, "version-%p.profraw"))
+        version = subprocess.run([bin_real, "--version"], env=probe_env, check=True, capture_output=True, text=True, timeout=30).stdout
+    try:
+        policy.validate_source_proved_build_identity(version, required_profile)
+    except ValueError as error:
+        raise SystemExit(f"ERROR: invalid source-proved Build identity: {error}")
 
 extra = []
 if data.get("build_profile"):

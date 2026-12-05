@@ -116,9 +116,9 @@ fn compare_command_requires_two_editors_and_parses_repetition_controls() {
             "compare",
             "rust-lsp-typing",
             "--baseline-editor",
-            "target/dist/neomacs",
+            "target/release/neomacs",
             "--candidate-editor",
-            "target/dist-pgo/neomacs",
+            "target/release-pgo/neomacs",
             "--samples",
             "7",
             "--iterations",
@@ -131,8 +131,8 @@ fn compare_command_requires_two_editors_and_parses_repetition_controls() {
         .expect("parse valid compare command"),
         PerfCommand::Compare {
             scenario: ScenarioId::RustLspTyping,
-            baseline_editor: PathBuf::from("target/dist/neomacs"),
-            candidate_editor: PathBuf::from("target/dist-pgo/neomacs"),
+            baseline_editor: PathBuf::from("target/release/neomacs"),
+            candidate_editor: PathBuf::from("target/release-pgo/neomacs"),
             samples: ComparisonSampleCount::new(7).expect("valid sample count"),
             iterations: NonZeroU32::new(20).expect("non-zero literal"),
             frontend: Some(Frontend::Tui {
@@ -157,7 +157,7 @@ fn compare_command_rejects_a_missing_candidate_before_launch() {
         "compare",
         "rust-lsp-typing",
         "--baseline-editor",
-        "target/dist/neomacs",
+        "target/release/neomacs",
     ])
     .expect_err("both editor identities are required");
     assert!(error.to_string().contains("--candidate-editor"));
@@ -170,9 +170,9 @@ fn compare_command_rejects_fewer_than_three_samples_per_side() {
         "compare",
         "rust-lsp-typing",
         "--baseline-editor",
-        "target/dist/neomacs",
+        "target/release/neomacs",
         "--candidate-editor",
-        "target/dist-pgo/neomacs",
+        "target/release-pgo/neomacs",
         "--samples",
         "2",
     ])
@@ -289,7 +289,7 @@ fn suite_command_parses_regression_and_history_controls() {
             "--baseline-editor",
             "reference/gnu-emacs",
             "--candidate-editor",
-            "target/dist/neomacs",
+            "target/release/neomacs",
             "--samples",
             "9",
             "--cpu",
@@ -304,7 +304,7 @@ fn suite_command_parses_regression_and_history_controls() {
         PerfCommand::Suite {
             suite: SuiteId::Standard,
             baseline_editor: PathBuf::from("reference/gnu-emacs"),
-            candidate_editor: PathBuf::from("target/dist/neomacs"),
+            candidate_editor: PathBuf::from("target/release/neomacs"),
             samples: ComparisonSampleCount::new(9).expect("valid sample count"),
             timeout: Duration::from_secs(300),
             machine: MachinePolicy {
@@ -330,7 +330,7 @@ fn suite_command_parses_org_editing_guard_with_baseline_manifest() {
             "--baseline-manifest",
             ".github/perf-baselines/v0.0.21.json",
             "--candidate-editor",
-            "target/dist/neomacs",
+            "target/release/neomacs",
             "--samples",
             "9",
             "--cpu",
@@ -345,7 +345,7 @@ fn suite_command_parses_org_editing_guard_with_baseline_manifest() {
         PerfCommand::Suite {
             suite: SuiteId::OrgEditingGuard,
             baseline_editor: PathBuf::from("/opt/neomacs-perf/v0.0.21/bin/neomacs"),
-            candidate_editor: PathBuf::from("target/dist/neomacs"),
+            candidate_editor: PathBuf::from("target/release/neomacs"),
             samples: ComparisonSampleCount::new(9).expect("valid sample count"),
             timeout: Duration::from_secs(300),
             machine: MachinePolicy {
@@ -369,7 +369,7 @@ fn suite_command_parses_scrolling_long_lines_guard() {
             "--baseline-editor",
             "/tmp/baseline/emacs",
             "--candidate-editor",
-            "target/dist/neomacs",
+            "target/release/neomacs",
             "--samples",
             "5",
             "--allow-local",
@@ -381,7 +381,7 @@ fn suite_command_parses_scrolling_long_lines_guard() {
         PerfCommand::Suite {
             suite: SuiteId::ScrollingLongLinesGuard,
             baseline_editor: PathBuf::from("/tmp/baseline/emacs"),
-            candidate_editor: PathBuf::from("target/dist/neomacs"),
+            candidate_editor: PathBuf::from("target/release/neomacs"),
             samples: ComparisonSampleCount::new(5).expect("valid sample count"),
             timeout: Duration::from_secs(300),
             machine: MachinePolicy {
@@ -401,7 +401,7 @@ fn suite_command_parses_scrolling_long_lines_guard() {
         "--baseline-editor",
         "/tmp/baseline/emacs",
         "--candidate-editor",
-        "target/dist/neomacs",
+        "target/release/neomacs",
         "--allow-local",
     ])
     .expect("parse compare scrolling-long-lines with --allow-local") else {
@@ -784,7 +784,7 @@ fn run_defaults_to_shipping_dist_and_preserves_explicit_editors() {
     let root = std::path::Path::new("/workspace");
     assert_eq!(
         super::resolve_run_editor(root, None),
-        root.join("target/dist/neomacs")
+        root.join("target/release/neomacs")
     );
     let explicit = PathBuf::from("/immutable/historical-release/neomacs");
     assert_eq!(

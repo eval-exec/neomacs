@@ -110,9 +110,9 @@ jobs:
       - name: Build Windows launcher tests
         shell: bash
         env:
-          NEOMACS_BUILD_PROFILE: dist
+          NEOMACS_BUILD_PROFILE: release
         run: |
-          cargo nextest list -p neomacs --cargo-profile dist --features windows-tools --test windows_launcher \
+          cargo nextest list -p neomacs --cargo-profile release --features windows-tools --test windows_launcher \
             --list-type binaries-only --message-format json > "$RUNNER_TEMP/launcher-binaries.json"
           cargo metadata --format-version 1 --features windows-tools > "$RUNNER_TEMP/launcher-cargo.json"
 
@@ -120,14 +120,14 @@ jobs:
         shell: bash
         timeout-minutes: 150
         run: |
-          cargo xtask fresh-build --profile dist --bootstrap-clean
-          sha256sum target/dist/neomacs.exe target/dist/neomacs.pdump \
-            target/dist/runneomacs.exe target/dist/cmdproxy.exe > "$RUNNER_TEMP/launcher-runtime.sha256"
+          cargo xtask fresh-build --profile release --bootstrap-clean
+          sha256sum target/release/neomacs.exe target/release/neomacs.pdump \
+            target/release/runneomacs.exe target/release/cmdproxy.exe > "$RUNNER_TEMP/launcher-runtime.sha256"
 
       - name: Test Windows launcher
         shell: bash
         env:
-          NEOMACS_BUILD_PROFILE: dist
+          NEOMACS_BUILD_PROFILE: release
         run: |
           # fresh-build patches the editor and generates its matching dump.
           # Reuse the compiled tests: another Cargo build can undo that patch.
@@ -149,7 +149,7 @@ jobs:
           export NEOMACS_DEBUG_SURFACE_READBACK_PNG="$PWD/gui-artifacts/frame.png"
           export RUST_BACKTRACE=1
           # The fixture self-terminates after ~2s; watchdog guards a wgpu hang.
-          ./target/dist/neomacs.exe -Q -l crates/neomacs-gui-tests/fixtures/startup-smoke.el \
+          ./target/release/neomacs.exe -Q -l crates/neomacs-gui-tests/fixtures/startup-smoke.el \
             > gui-artifacts/neomacs.log 2>&1 &
           PID=$!
           for _ in $(seq 1 60); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done

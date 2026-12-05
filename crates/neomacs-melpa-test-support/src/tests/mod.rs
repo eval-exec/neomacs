@@ -24,7 +24,7 @@ fn neomacs_binary_prefers_neomacs_bin_then_neovm_binary_path() {
     );
     assert_eq!(
         resolve_neomacs_binary(None, None, workspace),
-        Path::new("/workspace/target/release/neomacs")
+        Path::new("/workspace/target/release-fast/neomacs")
     );
 }
 

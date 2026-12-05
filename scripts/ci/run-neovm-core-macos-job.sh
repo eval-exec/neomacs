@@ -17,7 +17,7 @@
 #
 # CI runs the same sequence from a shared build: in
 # `.github/workflows/test-suite.yml`, `neomacs-macos-test-build` runs the
-# fresh-build below (same LTO-off, 16-unit release settings) and archives the
+# fresh-build below (same named release-fast profile settings) and archives the
 # test binaries with `cargo nextest archive`, and `neovm-core-tests-macos`
 # unpacks both and runs this file's other steps -- check-gnu-oracle.sh,
 # check-text-quoting-locale.sh, and `-E 'package(neovm-core)'` at 16 test
@@ -52,9 +52,7 @@ scripts/ci/check-gnu-oracle.sh "$gnu" "$version" "$manifest" "$commit"
 # needs far more.  The Linux archive job makes the same trade for the same
 # reason (test-suite.yml, neomacs-workspace-test-archive), and no neovm-core
 # assertion is about the runtime binary's optimization level.
-export CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO:-false}
-export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}
-cargo xtask fresh-build --release
+cargo xtask fresh-build --profile release-fast
 
 # Prove the nil-`text-quoting-style' locale resolution, the one input this job
 # can check end to end (batch, no pty): C locale is grave, UTF-8 is curve, and
@@ -62,7 +60,7 @@ cargo xtask fresh-build --release
 # byte for byte (scripts/ci/check-text-quoting-locale.sh cites the GNU lines).
 # `CARGO_TARGET_DIR` is honored so a lane's private target directory works.
 target_dir=${CARGO_TARGET_DIR:-$root/target}
-scripts/ci/check-text-quoting-locale.sh "$target_dir/release/neomacs" "$gnu"
+scripts/ci/check-text-quoting-locale.sh "$target_dir/release-fast/neomacs" "$gnu"
 
 # The suite.  Oracle families resolve GNU through the same attested resolver
 # (neomacs-test-oracle) from this variable, and a missing oracle panics inside

@@ -4,7 +4,9 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-neomacs_bin=${NEOMACS_BIN:-"$repo_root/target/dist/neomacs"}
+# shellcheck source=./scripts/lib/build-identity.sh
+source "$repo_root/scripts/lib/build-identity.sh"
+neomacs_bin=${NEOMACS_BIN:-"$repo_root/target/release/neomacs"}
 probe_el="$repo_root/test/neomacs/native-video-path-probe.el"
 video_file=${1:-${NEOMACS_VIDEO_PROBE_FILE:-}}
 probe_dir="$repo_root/target/neomacs-video-probe"
@@ -20,11 +22,41 @@ if [[ -z $video_file || ! -r $video_file ]]; then
 fi
 if [[ ! -x $neomacs_bin ]]; then
     echo "error: shipping binary not found: $neomacs_bin" >&2
-    echo "run: cargo xtask fresh-build --profile dist" >&2
+    echo "run: cargo xtask fresh-build --profile release" >&2
     exit 2
 fi
-if ! "$neomacs_bin" --version | grep -Eq '^Build: (dist|dist-pgo) '; then
-    echo "error: native video probes require a shipping dist or dist-pgo Neomacs build" >&2
+if ! version_output=$(neomacs_uninstrumented_version "$neomacs_bin"); then
+    echo "error: could not read the Neomacs Build identity" >&2
+    exit 2
+fi
+mapfile -t build_lines < <(printf '%s\n' "$version_output" | grep '^Build: ')
+build_line=${build_lines[0]-}
+if [[ $version_output == *'[profile-generate]'* ]]; then
+    echo "error: PGO profile-generation instrumentation cannot be used for native video acceptance" >&2
+    exit 2
+fi
+if [[ ${#build_lines[@]} -ne 1 ||
+      ! $build_line =~ ^Build:\ (release|release-pgo)\ \(profile-epoch\ ([0-9]+)\)\ for\ [^[:space:]]+([[:space:]].*)?$ ]]; then
+    echo "error: native video probes require shipping release or release-pgo with profile-epoch >= 2" >&2
+    echo "historical or missing profile epochs can denote the fast release profile; malformed identities are refused" >&2
+    exit 2
+fi
+epoch=${BASH_REMATCH[2]}
+if [[ $epoch == *[!0123456789]* ]]; then
+    echo "error: malformed profile epoch must contain ASCII decimal digits" >&2
+    exit 2
+fi
+# Compare bounded decimal strings before arithmetic, which would wrap u64 or
+# interpret leading zeroes as octal in Bash. Match Rust's ASCII u64 admission.
+epoch=${epoch#"${epoch%%[!0]*}"}
+epoch=${epoch:-0}
+if [[ ${#epoch} -gt 20 ||
+      ( ${#epoch} -eq 20 && $epoch > 18446744073709551615 ) ]]; then
+    echo "error: malformed profile epoch exceeds u64" >&2
+    exit 2
+fi
+if [[ ${#epoch} -eq 1 && $epoch < 2 ]]; then
+    echo "error: historical profile epoch can denote the fast release profile; shipping requires epoch >= 2" >&2
     exit 2
 fi
 if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]]; then

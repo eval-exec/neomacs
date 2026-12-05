@@ -22,8 +22,8 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
       NEOVM_ORACLE_MODE: snapshot
-      NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release/neomacs
-      NEOMACS_TUI_NEOMACS_BIN: ${{ github.workspace }}/target/release/neomacs
+      NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_TUI_NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
       TMPDIR: ${{ github.workspace }}/tmp
     strategy:
@@ -124,10 +124,10 @@ jobs:
       - name: Unpack shared test runtime
         run: |
           tar xzf neomacs-test-runtime-linux-x86_64.tar.gz
-          chmod +x target/release/neomacs
+          chmod +x target/release-fast/neomacs
           test -f lisp/international/charscript.el
           test -f lisp/international/charprop.el
-          test -f target/release/neomacs.fresh-build-stamp
+          test -f target/release-fast/neomacs.fresh-build-stamp
 
       - name: Download workspace test archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

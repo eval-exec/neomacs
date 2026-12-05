@@ -35,7 +35,7 @@ fn gnu_binary() -> PathBuf {
 fn neomacs_binary(root: &Path) -> PathBuf {
     std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"))
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
 }
 
 fn xdotool(env: &[(String, String)], args: &[&str]) -> Output {

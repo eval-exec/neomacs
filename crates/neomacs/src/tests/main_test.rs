@@ -5705,17 +5705,17 @@ fn rejected_gui_frame_is_discarded_instead_of_becoming_active() {
 fn early_cli_handles_gnu_c_owned_help_and_version_options() {
     assert_eq!(
         classify_early_cli_action(
-            ["./target/release/neomacs", "--help"]
+            ["./target/release-fast/neomacs", "--help"]
                 .into_iter()
                 .map(str::to_string)
         ),
         Some(EarlyCliAction::PrintHelp {
-            program: "./target/release/neomacs".to_string()
+            program: "./target/release-fast/neomacs".to_string()
         })
     );
     assert_eq!(
         classify_early_cli_action(
-            ["./target/release/neomacs", "-version"]
+            ["./target/release-fast/neomacs", "-version"]
                 .into_iter()
                 .map(str::to_string)
         ),
@@ -5723,7 +5723,7 @@ fn early_cli_handles_gnu_c_owned_help_and_version_options() {
     );
     assert_eq!(
         classify_early_cli_action(
-            ["./target/release/neomacs", "--fingerprint"]
+            ["./target/release-fast/neomacs", "--fingerprint"]
                 .into_iter()
                 .map(str::to_string)
         ),
@@ -5731,7 +5731,7 @@ fn early_cli_handles_gnu_c_owned_help_and_version_options() {
     );
     assert_eq!(
         classify_early_cli_action(
-            ["./target/release/neomacs", "--", "--help"]
+            ["./target/release-fast/neomacs", "--", "--help"]
                 .into_iter()
                 .map(str::to_string)
         ),

@@ -9,15 +9,15 @@ calls together.
 
 Use the typed performance harness when the question is whether a realistic
 editor operation became faster or slower. Build the shipping configuration with
-`cargo xtask fresh-build --profile dist` first; `--release` selects the faster
-optimized development profile and is a separate comparison arm:
+`cargo xtask fresh-build --release` first; `--profile release-fast` selects the
+everyday optimized development profile and is a separate comparison arm:
 
 ```sh
 cargo xtask perf list
 cargo xtask perf run rust-lsp-typing --iterations 20
 cargo xtask perf compare rust-lsp-typing \
-  --baseline-editor target/dist/neomacs \
-  --candidate-editor target/dist-pgo/neomacs \
+  --baseline-editor target/release/neomacs \
+  --candidate-editor target/release-pgo/neomacs \
   --samples 5 --iterations 20
 cargo xtask perf profile rust-lsp-typing \
   --profiler perf --editor target/profiling/neomacs \
@@ -33,7 +33,7 @@ workload contract, collected files, and metric definitions.
 Use `perf profile` when timings show a regression but do not explain it. The
 Linux-only command samples the editor/application process tree and retains both
 raw `perf.data` and a text hotspot report below `./tmp/perf-profiles`. Prefer a
-`profiling` build, which preserves symbols and inherits `dist` without
+`profiling` build, which preserves symbols and inherits `release` without
 replacing the shipping binary:
 
 ```sh
@@ -79,7 +79,7 @@ allocator and non-GC Rust storage without changing the measured binary:
 
 ```sh
 HEAP_REPORT_DIR=target/profiling/doom-heap-layout \
-  NEOMACS_BIN="$PWD/target/dist/neomacs" scripts/profile-doom-memory.sh
+  NEOMACS_BIN="$PWD/target/release/neomacs" scripts/profile-doom-memory.sh
 ```
 
 Set `SMAPS_REPORT_DIR` to retain the matching full `/proc/PID/smaps` snapshots.
@@ -97,14 +97,18 @@ the resident-memory and execution-latency effects of deferred decoding.
 
 ## Native sampling
 
-The `profiling` Cargo profile matches `dist` code generation and retains function
+The `profiling` Cargo profile matches `release` code generation and retains function
 symbols (`debug=false`, `strip="none"`). It does not include DWARF source or inline
-information by default. Use a separate debug-info arm for that attribution, and
-keep it separate from shipping acceptance measurements:
+information by default. Build the matching symbol-only runtime with:
 
 ```sh
-cargo build --profile profiling -p neomacs
+cargo xtask fresh-build --profile profiling
 ```
+
+For source-line attribution, build a separate diagnostic arm with
+`CARGO_PROFILE_PROFILING_DEBUG=line-tables-only cargo xtask fresh-build --profile profiling`.
+Debug information changes code generation; keep that arm out of shipping acceptance
+measurements.
 
 On Linux, record the complete process with `perf` or Samply:
 
@@ -133,7 +137,7 @@ Neomacs uses mimalloc by default. For an ordinary jemalloc build, disable the
 default allocator and select the `jemalloc` feature:
 
 ```sh
-cargo build --profile dist -p neomacs --no-default-features \
+cargo build --release -p neomacs --no-default-features \
   --features video,jit,jemalloc
 ```
 
@@ -144,12 +148,12 @@ so `jeprof` can symbolize allocation stacks:
 
 ```sh
 CARGO_TARGET_DIR=target/jemalloc-profile \
-CARGO_PROFILE_DIST_DEBUG=true \
-CARGO_PROFILE_DIST_STRIP=none \
-  cargo build --profile dist -p neomacs --no-default-features \
+CARGO_PROFILE_RELEASE_DEBUG=true \
+CARGO_PROFILE_RELEASE_STRIP=none \
+  cargo build --release -p neomacs --no-default-features \
     --features video,jit,jemalloc-profiling
 
-RUST_LOG=warn cargo xtask fresh-build --profile dist --skip-build \
+RUST_LOG=warn cargo xtask fresh-build --release --skip-build \
   --no-byte-compile --bin-dir target/jemalloc-profile/dist
 ```
 
@@ -192,8 +196,8 @@ After a distribution fresh build, compare commit-on-demand with mimalloc's Linux
 eager-commit behavior against the same installed Doom configuration:
 
 ```sh
-cargo xtask fresh-build --profile dist
-NEOMACS_BIN="$PWD/target/dist/neomacs" scripts/profile-doom-memory.sh
+cargo xtask fresh-build --release
+NEOMACS_BIN="$PWD/target/release/neomacs" scripts/profile-doom-memory.sh
 ```
 
 The harness interleaves five runs of each mode, waits for its readiness marker
@@ -222,7 +226,7 @@ A/B pairs:
 ```sh
 RUNS=20 SETTLE_SECONDS=0 MAX_STARTUP_REGRESSION_PCT=5 \
   REPORT=target/profiling/doom-startup.tsv \
-  NEOMACS_BIN="$PWD/target/dist/neomacs" scripts/profile-doom-memory.sh
+  NEOMACS_BIN="$PWD/target/release/neomacs" scripts/profile-doom-memory.sh
 ```
 
 For interpreter opcode frequencies, use the existing zero-default-overhead VM
@@ -259,8 +263,8 @@ a last resort; replaying its workload headlessly is the default.
 ### Fresh build before every measurement
 
 Profile the binary you actually built. An incremental `cargo build
---profile dist` also invalidates the pdump fingerprint (regen with
-`cargo run -p xtask -- fresh-build --profile dist --skip-build`), and a stale
+--release` also invalidates the pdump fingerprint (regen with
+`cargo run -p xtask -- fresh-build --release --skip-build`), and a stale
 binary next to freshly edited source produces confident nonsense — the
 "binary-mismatch trap". Corollary: measure BEFORE pushing; a perf claim
 that was never re-measured on the final build is not a claim.

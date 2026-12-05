@@ -134,7 +134,7 @@ focus_follows_mouse no
     );
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     set_policy(
         &settings_env,
         &artifacts,

@@ -38,11 +38,11 @@ docker run --rm -it \
 Inside the container, build with:
 
 ```sh
-cargo xtask fresh-build --profile dist
+cargo xtask fresh-build --release
 ```
 
-This selects the shipping configuration. Use `--release` instead for faster
-optimized development builds, whose artifacts live in `target/release`.
+This selects the shipping configuration. Use `--profile release-fast` instead for everyday
+optimized development builds, whose artifacts live in `target/release-fast`.
 The runtime image consumes the verified published release archive; it does not
 compile a separate editor.
 

@@ -40,7 +40,7 @@ fn native_x11_focus_routes_typing_to_the_focused_frame() {
     wait_for_x11(session.env()).expect("X11 client connection");
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         &root,

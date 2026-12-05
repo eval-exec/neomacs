@@ -17,8 +17,8 @@
 #                            version: the canonical reference is the
 #                            emacs-31.1 tag a360712c9d272d950d8d8255ef74570f7e90b7d9.
 #   NEOVM_BINARY_PATH        Release Neomacs binary.  Defaults to
-#                            $CARGO_TARGET_DIR/release/neomacs (or
-#                            target/release/neomacs).  Must have a .pdump next
+#                            $CARGO_TARGET_DIR/release-fast/neomacs (or
+#                            target/release-fast/neomacs).  Must have a .pdump next
 #                            to it; debug binaries are rejected.
 #   NEOVM_ORACLE_MODE        Oracle mode; defaults to `verify` and may not be
 #                            `snapshot` here (see below).
@@ -62,13 +62,13 @@ esac
 
 # --- release pdump binary --------------------------------------------------
 target_dir="${CARGO_TARGET_DIR:-$root/target}"
-binary="${NEOVM_BINARY_PATH:-$target_dir/release/neomacs}"
-[ -x "$binary" ] || die "Neomacs binary not found at $binary (run 'cargo xtask fresh-build --release' or set NEOVM_BINARY_PATH)"
+binary="${NEOVM_BINARY_PATH:-$target_dir/release-fast/neomacs}"
+[ -x "$binary" ] || die "Neomacs binary not found at $binary (run 'cargo xtask fresh-build --profile release-fast' or set NEOVM_BINARY_PATH)"
 case "$binary" in
     */debug/*)
         die "NEOVM_BINARY_PATH=$binary is a debug binary. The oracle recipe requires the release pdump binary: debug builds have no pdump, boot through loadup (10-30x slower) and SIGABRT on arm64 deep recursion." ;;
 esac
-[ -f "$binary.pdump" ] || die "no pdump at $binary.pdump; build with 'cargo xtask fresh-build --release' and point NEOVM_BINARY_PATH at its release/neomacs"
+[ -f "$binary.pdump" ] || die "no pdump at $binary.pdump; build with 'cargo xtask fresh-build --profile release-fast' and point NEOVM_BINARY_PATH at its release/neomacs"
 
 # --- frozen clock ----------------------------------------------------------
 [ -n "${NEOVM_LIBFAKETIME_SO:-}" ] || die "NEOVM_LIBFAKETIME_SO is unset; the frozen-clock oracle tests need libfaketime (run inside 'nix develop', or set it to the shared object)"
@@ -85,7 +85,7 @@ esac
 export NEOVM_BINARY_PATH="$binary"
 # The oracle package also contains MELPA-support probes: the treesit grammar
 # family resolves its Neomacs runtime through neomacs_binary(), which reads
-# NEOMACS_BIN and falls back to <workspace>/target/release/neomacs.  The
+# NEOMACS_BIN and falls back to <workspace>/target/release-fast/neomacs.  The
 # recipe's release binary can live in an external CARGO_TARGET_DIR, outside
 # the workspace, so export the same artifact under that name as well; without
 # it those tests fail to spawn their editor (Launch NotFound) and never reach
@@ -101,7 +101,7 @@ slow_filter='package(neovm-oracle-tests) and (test(inlined_call_semantics::) or 
 
 # --- fresh-build attestation ----------------------------------------------
 # The binary and the Lisp tree it loads must come from the SAME
-# `cargo xtask fresh-build --release` run.  A sync can silently strip the
+# `cargo xtask fresh-build --profile release-fast` run.  A sync can silently strip the
 # built .elc files (rsync --delete removes build outputs that are not in the
 # source worktree), and the editor then loads Lisp sources instead of the
 # compiled product: macroexpansion order, gensym counters, docstring
@@ -116,7 +116,7 @@ cargo xtask oracle-preflight --binary "$binary" --lisp-root "$root/lisp" \
     2>&1 | tee "$logdir/preflight.log"
 preflight_rc=${PIPESTATUS[0]}
 if [ "$preflight_rc" -ne 0 ]; then
-    die "fresh-build preflight refused (see $logdir/preflight.log): the binary and the Lisp tree are not from the same fresh build. Run 'cargo xtask fresh-build --release' for this binary."
+    die "fresh-build preflight refused (see $logdir/preflight.log): the binary and the Lisp tree are not from the same fresh build. Run 'cargo xtask fresh-build --profile release-fast' for this binary."
 fi
 
 {

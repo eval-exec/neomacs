@@ -1,5 +1,6 @@
 { inputs, lib, ... }:
 let
+  rustToolchainConfig = builtins.fromTOML (builtins.readFile ../../rust-toolchain.toml);
   mkNeomacs =
     final: inputs:
     import ../package.nix {
@@ -15,10 +16,7 @@ let
     final: prev:
     {
       rust-neomacs = (final.rust-bin.fromRustupToolchainFile ../../rust-toolchain.toml).override {
-        extensions = [
-          "rust-src"
-          "rust-analyzer"
-        ];
+        extensions = lib.unique (rustToolchainConfig.toolchain.components ++ [ "rust-analyzer" ]);
       };
 
       neomacs = mkNeomacs final inputs;

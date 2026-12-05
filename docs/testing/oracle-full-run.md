@@ -8,7 +8,7 @@ GC-stress tests.
 
 ```sh
 # inside nix develop (provides NEOVM_LIBFAKETIME_SO), at a batch tip that has
-# already run: cargo xtask fresh-build --release
+# already run: cargo xtask fresh-build --profile release-fast
 scripts/oracle-full-run.sh [LOGDIR]
 ```
 
@@ -19,10 +19,10 @@ scripts/oracle-full-run.sh [LOGDIR]
 
 | Input | Value | Why |
 |---|---|---|
-| `NEOVM_BINARY_PATH` | `target/release/neomacs` with `neomacs.pdump` beside it | The release **pdump** binary. Debug binaries have no pdump and boot through loadup: 10-30x slower per oracle child (measured in batch 2f: trivial oracle passes 7-20 s under the debug binary vs 0.8-2.2 s with release) and they SIGABRT on arm64 deep recursion before the JIT stack guard can fire. The script rejects `/debug/` paths and a missing `.pdump`. |
+| `NEOVM_BINARY_PATH` | `target/release-fast/neomacs` with `neomacs.pdump` beside it | The optimized **pdump** runtime. Debug binaries have no pdump and boot through loadup: 10-30x slower per oracle child (measured in batch 2f: trivial oracle passes 7-20 s under the debug binary vs 0.8-2.2 s with release) and they SIGABRT on arm64 deep recursion before the JIT stack guard can fire. The script rejects `/debug/` paths and a missing `.pdump`. |
 | `NEOVM_FORCE_ORACLE_PATH` | the pinned GNU Emacs **31.1** binary | must be `emacs-31.1` = `a360712c9d272d950d8d8255ef74570f7e90b7d9`. The script refuses any other version rather than silently re-baselining against the wrong oracle. |
 | `NEOVM_ORACLE_MODE` | `verify` (default) | `verify` runs GNU **on this host**, asserts the checked-in expectation still matches it, and compares every Neomacs row against that live GNU result. `snapshot` is the fast CI default and never spawns GNU; using it for a whole-host run compares a macOS/arm64 host against a Linux-recorded expectation. The script refuses `snapshot`. |
-| `NEOMACS_BIN` | the same release binary | the oracle package also contains MELPA-support probes: the treesit grammar family resolves its runtime through `neomacs_binary()` = `NEOMACS_BIN`, else `<workspace>/target/release/neomacs`. With the binary in an external `CARGO_TARGET_DIR`, the fallback does not exist and all 32 treesit tests fail to spawn (`Launch NotFound`) before any comparison. The script exports the artifact under both names (and `NEOMACS_RUNTIME_ROOT` for consistency with CI). |
+| `NEOMACS_BIN` | the same optimized runtime | the oracle package also contains MELPA-support probes: the treesit grammar family resolves its runtime through `neomacs_binary()` = `NEOMACS_BIN`, then `NEOVM_BINARY_PATH`, else `<workspace>/target/release-fast/neomacs`. With the binary in an external `CARGO_TARGET_DIR`, the fallback does not exist and all 32 treesit tests fail to spawn (`Launch NotFound`) before any comparison. The script exports the artifact under both names (and `NEOMACS_RUNTIME_ROOT` for consistency with CI). |
 | `NEOVM_LIBFAKETIME_SO` | libfaketime shared object | the frozen-clock oracle tests (org-agenda today lines, capture timestamps) preload it in both engines. The nix devShell exports it. |
 | `TMPDIR` | `/tmp` when unset | bounded per-case temp roots; long workspace paths are what the oracle sandbox avoids for unix sockets. |
 
@@ -121,7 +121,7 @@ CI note: `linux.yml` and the macOS oracle job run `cargo xtask fresh-build
 --release` in the same job that then runs the oracle suite, so the stamp is
 present and matches by construction. The sharded suite consumes the
 `neomacs-test-runtime` artifact, which is built by a fresh-build job; that tar
-now packages `target/release/neomacs.fresh-build-stamp` beside the binary and
+now packages `target/release-fast/neomacs.fresh-build-stamp` beside the binary and
 its pdump, and every unpack step asserts the stamp is there. The harness check
 is a no-op there and refuses only a sync-stripped or hand-assembled tree.
 
@@ -208,5 +208,5 @@ Watchdog sizing must not treat any of the engine rows as vacuous.
   host and a multi-hour cost when serialized. Trimming duplicate GC-stress
   rows is a coverage decision for the oracle owners, not a watchdog change.
 - A run with a non-31.1 `emacs` is refused; use the pinned build.
-- The script does not build anything. Run `cargo xtask fresh-build --release`
+- The script does not build anything. Run `cargo xtask fresh-build --profile release-fast`
   first at the batch tip, and keep the tree and its pdump matched.

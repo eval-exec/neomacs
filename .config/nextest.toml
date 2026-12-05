@@ -34,7 +34,7 @@ capture-stderr = true
 # spawns a built editor on the tracked rows under crates/neovm-core/tests/soak/ through the tracked
 # portable launcher. Its default mode is a smoke (14 scenarios x Sim + green at 1 s, <= 2 min), so it
 # runs in default `cargo nextest run`; the editor is resolved from NEOVM_BINARY_PATH / NEOMACS_BIN
-# (both exported by CI for the runtime artifact) or the workspace's target/release/neomacs, and a
+# (both exported by CI for the runtime artifact) or the workspace's target/release-fast/neomacs, and a
 # missing editor fails with the actionable build message rather than silently skipping.
 # The [[profile.default.scripts]] filter further down still excludes this test from the memory-limit
 # wrapper: the wrapper's RLIMIT_AS cap makes pthread_create fail with EAGAIN at a few hundred green

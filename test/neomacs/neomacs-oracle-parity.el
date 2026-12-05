@@ -2,7 +2,7 @@
 
 ;; Usage:
 ;;   NEOMACS_ORACLE_SCENARIO=hello NEOMACS_ORACLE_LABEL=neomacs \
-;;     ./target/release/neomacs -Q -l test/neomacs/neomacs-oracle-parity.el
+;;     ./target/release-fast/neomacs -Q -l test/neomacs/neomacs-oracle-parity.el
 
 ;;; Code:
 

@@ -39,7 +39,7 @@ fn go_grammar_and_multibyte_mode_line_render_with_debug_logging() {
     .with_program(
         std::env::var_os("NEOMACS_GUI_TEST_BINARY")
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target/release/neomacs")),
+            .unwrap_or_else(|| root.join("target/release-fast/neomacs")),
     )
     .with_env("RUST_LOG", "debug")
     .with_env("NEOMACS_DEBUG_SURFACE_READBACK", "10000")

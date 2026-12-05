@@ -408,24 +408,17 @@ colored = "3"
 wait-timeout = "0.2"
 
 [profile.release]
-# Fast optimized development. Shipping and performance builds use `dist`.
-lto = false
-codegen-units = 16
-incremental = true
+# Shipping and performance code generation. Use release-fast for development.
+lto = "fat"
+codegen-units = 1
+incremental = false
+opt-level = 3
 debug = false
 # macOS 27's linker emits malformed proc-macro dylibs when Cargo strips their
 # debuginfo, which surfaces later as E0463 while loading crates such as strum.
 # Keep release artifacts loadable; debug=false still avoids embedding debug info
 # in the first place.
 strip = "none"
-
-# Preserve the shipping code generation independently of fast development.
-[profile.dist]
-inherits = "release"
-lto = "fat"
-codegen-units = 1
-incremental = false
-opt-level = 3
 
 # This test-only crate is a 52 MiB corpus compiled into one test harness.
 # Keep production dependencies in release mode without optimizing test bodies.
@@ -485,34 +478,33 @@ overflow-checks = false
 codegen-units = 16
 incremental = false
 
-# Optimized build driven by a PGO profile. Same codegen settings as dist,
-# but cargo gives it its own target/dist-pgo directory, so a PGO build never
-# replaces an ordinary dist binary (or invalidates its pdump fingerprint).
+# Optimized build driven by a PGO profile. Same codegen settings as release,
+# but cargo gives it its own target/release-pgo directory, so a PGO build never
+# replaces an ordinary release binary (or invalidates its pdump fingerprint).
 # Native Linux x86_64 releases use the xtask-owned generation, default and
 # interpreter training passes, merge, and optimized build. xtask supplies the
 # exact consumer profile through CARGO_ENCODED_RUSTFLAGS; see
-# `cargo xtask fresh-build --profile dist-pgo`.
-# Other platforms and cross targets use ordinary non-PGO dist builds.
-[profile.dist-pgo]
-inherits = "dist"
+# `cargo xtask fresh-build --profile release-pgo`.
+# Other platforms and cross targets use ordinary non-PGO release builds.
+[profile.release-pgo]
+inherits = "release"
 
 # PGO build in its own target directory, for profiling the configuration
 # actually shipped: PGO changes inlining and block layout, so hotspots measured
-# on a plain dist build do not necessarily hold for dist-pgo. Symbols
+# on a plain release build do not necessarily hold for release-pgo. Symbols
 # come from strip = "none". Debug info stays off because rustc's codegen depends
 # on it: on one commit, debug = true changed 15 of the 195 protected functions
-# against the shipping build, and line-tables-only changed Vm::run_loop. For source-line or
-# inline attribution, build a separate arm with
-# CARGO_PROFILE_DIST_PGO_PROFILING_DEBUG=line-tables-only and never gate
-# with it. Direct Cargo builds keep debug off here. The xtask PGO diagnostic
-# contract explicitly uses full debug info for both generation and consumption;
-# that diagnostic arm is not a shipping code-generation acceptance baseline.
-[profile.dist-pgo-profiling]
-inherits = "dist-pgo"
+# against the shipping build, and line-tables-only changed Vm::run_loop.
+# xtask pins matching debug=0 for generation and consumption. Source-line or
+# inline attribution requires an explicitly separate diagnostic build outside
+# that pinned contract; never use it as a shipping codegen acceptance arm.
+[profile.release-pgo-profiling]
+inherits = "release-pgo"
 debug = false
 strip = "none"
 
-# Internal instrumented stage of native Linux x86_64 release PGO. xtask uses
+# The instrumented stage uses release-pgo under a run-owned CARGO_TARGET_DIR,
+# never a separate generator Cargo profile. xtask uses
 # matching fat-LTO/codegen settings for generation and consumption. Raw profiles
 # use bounded LLVM merge pools. After a verified merge, xtask removes raw
 # profiles and the instrumented product, retaining the merged profile and
@@ -525,11 +517,9 @@ strip = "none"
 # 9.74/4.51 GiB, full pipeline 47m19s, target growth 50.18 GiB
 # (45.10 GiB preparation profiles). Recheck memory, time, and disk
 # budgets before changing this recipe; Linux jobs currently allow 2h.
-[profile.dist-pgo-gen]
-inherits = "dist"
 
 # Measurement profile for benchmark and census arms. Its codegen matches
-# dist exactly. The census on one commit found 0 of 195 protected functions
+# release exactly. The census on one commit found 0 of 195 protected functions
 # different with debug off. Full debug info changed 15 of them (Vm::run_loop
 # 18166 vs 18176 instructions) and line-tables-only changed run_loop alone, so
 # measurements on those builds do not describe the shipped code. Debug info
@@ -539,18 +529,19 @@ inherits = "dist"
 # CARGO_PROFILE_PROFILING_DEBUG=line-tables-only (or true) and never use it as
 # an A/B gate arm.
 [profile.profiling]
-inherits = "dist"
+inherits = "release"
 debug = false
 strip = "none"
 
-# Optimized development variant with line tables for debugging. Plain release
-# is the debug-free fast build; this separate directory preserves that product.
+# Fast incremental optimized build for everyday development and test runtimes.
+# Its own directory preserves the shipping release binary and matching dump.
 [profile.release-fast]
 inherits = "release"
 lto = false
 codegen-units = 16
 incremental = true
-debug = "line-tables-only"
+debug = false
+strip = "none"
 
 [patch.crates-io]
 # Never vendor dependencies into this repository. Always fork the crate on

@@ -737,7 +737,7 @@ fn with_native_menu_at_scale(
     });
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut editor = OwnedChild(
         Command::new(binary)
             .args(["-Q", "-l"])

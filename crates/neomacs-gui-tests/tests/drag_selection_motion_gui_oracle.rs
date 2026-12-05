@@ -292,7 +292,7 @@ fn drag_motion_reaches_lisp_once_per_glyph_like_gnu_on_x11() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let gnu = observe(
         &root,
         &artifacts.join("gnu"),
@@ -343,7 +343,7 @@ fn drag_redisplays_only_for_delivered_steps_like_gnu_on_x11() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let gnu = observe(
         &root,
         &artifacts.join("gnu"),

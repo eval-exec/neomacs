@@ -138,7 +138,7 @@ fn observe(
 fn neo_binary(root: &Path) -> PathBuf {
     std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"))
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
 }
 
 fn assert_steps_match(label: &str, gnu: &[Step], actual: &[Step], gnu_out: &str, neo_out: &str) {

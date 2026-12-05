@@ -57,7 +57,7 @@ jobs:
           install-nextest: true
 
       - name: Verify build with cargo xtask fresh-build
-        run: cargo xtask fresh-build --release
+        run: cargo xtask fresh-build --profile release-fast
 
       # The oracle, TUI, and MELPA suites below include the treesit rows,
       # whose cache-only grammar reader fails loudly until this runs. This
@@ -78,7 +78,7 @@ jobs:
           echo "::error::Tree-sitter grammar prefetch failed after 5 attempts"
           exit 1
 
-      # The release-pdump integration tests spawn target/release/neomacs with
+      # The release-pdump integration tests spawn target/release-fast/neomacs with
       # the pdump fresh-build just produced; a debug-profile test harness is
       # enough (the feature fails loudly if the release binary is missing).
       #
@@ -102,7 +102,7 @@ jobs:
         run: cargo nextest run -p neovm-oracle-tests --no-fail-fast
 
       - name: Run tui tests for neomacs
-        run: cargo nextest run -p neomacs-tui-tests --release --no-fail-fast
+        run: cargo nextest run -p neomacs-tui-tests --cargo-profile release-fast --no-fail-fast
 
       - name: Install Nix for exact MELPA test runtimes
         uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # v31
@@ -123,7 +123,7 @@ jobs:
         uses: ./.github/actions/setup-font-fixtures
 
       - name: Run melpa package tests for neomacs
-        run: cargo nextest run -p neomacs-melpa-tests --release --no-fail-fast
+        run: cargo nextest run -p neomacs-melpa-tests --cargo-profile release-fast --no-fail-fast
 
       - name: Upload TUI recordings
         if: always()

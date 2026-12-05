@@ -209,10 +209,10 @@ jobs:
         include:
           - runner: macos-latest
             label: macos-aarch64
-            binary: target/release/neomacs
+            binary: target/release-fast/neomacs
           - runner: windows-latest
             label: windows-msvc-x86_64
-            binary: target/release/neomacs.exe
+            binary: target/release-fast/neomacs.exe
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
@@ -226,12 +226,12 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           cache-key: ci-file-notify-ert-${{ matrix.label }}
-          cache-shared-key: ${{ matrix.label }}-release
+          cache-shared-key: ${{ matrix.label }}-release-fast
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build fresh release runtime
         shell: bash
-        run: cargo xtask fresh-build --release
+        run: cargo xtask fresh-build --profile release-fast
 
       - name: Test Windows -nw startup in owned console and ConPTY (#935)
         if: runner.os == 'Windows'
@@ -244,7 +244,7 @@ jobs:
           import tempfile
           import threading
 
-          binary = os.path.abspath("target/release/neomacs.exe")
+          binary = os.path.abspath("target/release-fast/neomacs.exe")
           base_env = {k: v for k, v in os.environ.items() if k.upper() != "TERM"}
 
           def write_probe(td: str, name: str) -> tuple[str, str]:

@@ -22,7 +22,7 @@ fn frame_bar_parameters_survive_startup_and_gui_redisplay() {
         .unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

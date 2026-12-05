@@ -67,8 +67,8 @@ docker run --rm --network host -v "$PWD/tmp/el9build:/build/src" \
     git config --global --add safe.directory /build/src
     export NEOMACS_BUILD_PROFILE=dist
     features=video,neomacs-layout-engine/freetype-bundled
-    cargo build -p neomacs --features "$features" --profile dist
-    cargo xtask fresh-build --profile dist --features "$features" --skip-build
+    cargo build -p neomacs --features "$features" --release
+    cargo xtask fresh-build --release --features "$features" --skip-build
     ./scripts/package-rpm.sh --target x86_64-unknown-linux-gnu --skip-build
   '
 ```
@@ -336,8 +336,8 @@ X11 desktop display and a physical GPU Vulkan driver exposing
   `crates/neomacs-renderer-wgpu/src/native_presentation/`.
 - **Command:**
   ```bash
-  cargo xtask fresh-build --profile dist
-  NEOMACS_GUI_TEST_BINARY="$PWD/target/dist/neomacs" NEOMACS_REQUIRE_X11_TIMING=1 \
+  cargo xtask fresh-build --release
+  NEOMACS_GUI_TEST_BINARY="$PWD/target/release/neomacs" NEOMACS_REQUIRE_X11_TIMING=1 \
     cargo nextest run -p neomacs-gui-tests --test gui \
     -E 'test(x11_presentation::)'
   ```

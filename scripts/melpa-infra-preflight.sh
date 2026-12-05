@@ -83,7 +83,7 @@ resolve_executable() {
   command -v "$candidate"
 }
 
-neomacs_candidate=${NEOMACS_BIN:-"$workspace_root/target/release/neomacs"}
+neomacs_candidate=${NEOMACS_BIN:-"$workspace_root/target/release-fast/neomacs"}
 neomacs_bin=$(resolve_executable Neomacs "$neomacs_candidate")
 
 oracle_candidate=${NEOMACS_MELPA_ORACLE_EMACS:-}

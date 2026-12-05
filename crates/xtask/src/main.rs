@@ -1102,24 +1102,20 @@ fn resolve_cli_path(repo_root: &Path, raw: OsString) -> PathBuf {
 /// set: `Custom` carries anything defined in Cargo.toml that xtask has no
 /// opinion about. What the enum buys is that the profiles xtask *does* reason
 /// about are named values rather than string comparisons -- in particular the
-/// PGO classification below, where getting `DistPgoGen` on the wrong side of
-/// the test would make the instrumented pass recurse into itself.
+/// PGO classification below. Instrumentation is a build role, not a profile;
+/// that role enters the lower pipeline directly after building its editor.
 #[derive(Clone, Debug, PartialEq, Eq, strum::IntoStaticStr, strum::EnumString)]
 #[strum(serialize_all = "kebab-case")]
 enum BuildProfile {
-    /// Incremental optimized build for local development.
+    /// Fat-LTO, single-codegen-unit shipping build.
     Release,
-    /// Fat-LTO, single-codegen-unit distribution build.
-    Dist,
-    /// Fast incremental optimized build (no fat LTO, parallel codegen, line tables).
+    /// Fast incremental optimized build (no fat LTO, parallel codegen, no debug info).
     ReleaseFast,
     Profiling,
     /// Profile-guided shipping build.
-    DistPgo,
-    /// Profile-guided diagnostic build with full debug info; separate from shipping.
-    DistPgoProfiling,
-    /// The instrumented pass that PRODUCES a profile. Never a PGO consumer.
-    DistPgoGen,
+    ReleasePgo,
+    /// Profile-guided profiling build with shipping codegen in its own directory.
+    ReleasePgoProfiling,
     /// Debug build (outputs to target/debug): workspace crates at opt-level 2,
     /// dependencies at 3. Byte-compiling with it works but is slower than an
     /// optimized build.
@@ -1147,10 +1143,9 @@ impl BuildProfile {
     /// Whether this profile CONSUMES a PGO profile, so `fresh-build` must run
     /// the instrument-train-merge passes first.
     ///
-    /// `DistPgoGen` is excluded by being a distinct variant rather than by a
-    /// string inequality, so the recursion is impossible rather than guarded.
+    /// Generation uses an explicit build role and never re-enters this dispatcher.
     fn consumes_pgo(&self) -> bool {
-        matches!(self, Self::DistPgo | Self::DistPgoProfiling)
+        matches!(self, Self::ReleasePgo | Self::ReleasePgoProfiling)
     }
 
     /// Optimized enough to byte-compile the Lisp tree with.  `dev` compiles its
@@ -5404,7 +5399,7 @@ Usage: cargo xtask [fresh-build] (--release | --profile NAME | --check) [--bin-d
        cargo xtask gc-stress [--editor PATH] [--probe-dir DIR] [--filter SUBSTR]
                              [--address-limit-kb N] [--list]
 
-gc-stress runs crates/xtask/gc-stress/*.el against the shipped release binary with
+gc-stress runs crates/xtask/gc-stress/*.el against the release-fast test runtime with
 NEOVM_GC_STRESS=1 (collect at every allocation-bearing safe point) and a
 `ulimit -v` cap, and requires exit 0 plus each probe's `;;; expect:` line. It
 is the standing detector for the missing-GC-root class: this collector is
@@ -5439,31 +5434,27 @@ Options:
                       lands in its own target dir instead of replacing the
                       release binary (whose pdump would then stop matching).
   --runtime-root DIR  Runtime root containing lisp/ and etc/
-  --release           Build with the incremental release profile (target/release;
+  --release           Build with the shipping release profile (target/release;
                       equivalent to --profile release)
   --profile NAME      Build with Cargo profile NAME (outputs to target/<dir>).
                       Known profiles:
-                        release               Incremental optimized development build:
-                                              codegen-units=16, no debug info
+                        release               Shipping fat-LTO build: codegen-units=1,
+                                              opt-level=3, non-incremental, no debug info
                                               (target/release)
-                        release-fast          Optimized dev build with line tables:
-                                              no fat LTO, codegen-units=16, incremental
-                                              (target/release-fast)
-                        dist                  Fat-LTO distribution build:
-                                              codegen-units=1, non-incremental
-                                              (target/dist)
-                        profiling             Dist-identical codegen with function
-                                              symbols (strip=none, debug=false;
-                                              target/profiling). Does not disturb
-                                              target/dist or its pdump.
-                        dist-pgo              Two-pass PGO distribution build
-                                              (target/dist-pgo; needs llvm-tools;
-                                              runs dist-pgo-gen + pgo-train.el +
-                                              llvm-profdata merge).
-                        dist-pgo-profiling    Two-pass PGO diagnostic build with full
-                                              debug info (debug=2, strip=none;
-                                              target/dist-pgo-profiling). Its codegen
-                                              is distinct from the shipping arm.
+                        release-fast          Fast optimized development/test runtime:
+                                              no fat LTO, codegen-units=16, incremental,
+                                              no debug info (target/release-fast)
+                        profiling             Release-identical measurement codegen with
+                                              function symbols (strip=none, debug=false;
+                                              target/profiling). Source-line debug builds
+                                              are separate diagnostic arms, not A/B gates.
+                        release-pgo           Two-pass PGO shipping build
+                                              (target/release-pgo; needs llvm-tools).
+                                              Generation uses release-pgo in a run-owned
+                                              target directory, then training and merge.
+                        release-pgo-profiling PGO measurement build in its own directory
+                                              (target/release-pgo-profiling), with shipping
+                                              codegen and default debug=false, strip=none.
                         dev                   Debug build (target/debug; workspace crates
                                               at opt-level=2, deps at opt-level=3).
                                               Byte-compiling the Lisp tree is slower;

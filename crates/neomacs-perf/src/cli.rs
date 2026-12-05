@@ -132,7 +132,7 @@ struct RunArgs {
     editor_arguments: Vec<String>,
     /// Registered scenario to execute.
     scenario: ScenarioId,
-    /// Editor executable (defaults to target/dist/neomacs).
+    /// Editor executable (defaults to target/release/neomacs).
     #[arg(long)]
     editor: Option<PathBuf>,
     #[command(flatten)]
@@ -494,7 +494,7 @@ pub enum PerfCliError {
 }
 
 fn resolve_run_editor(workspace_root: &std::path::Path, editor: Option<PathBuf>) -> PathBuf {
-    editor.unwrap_or_else(|| workspace_root.join("target/dist/neomacs"))
+    editor.unwrap_or_else(|| workspace_root.join("target/release/neomacs"))
 }
 
 pub fn parse_perf_command(

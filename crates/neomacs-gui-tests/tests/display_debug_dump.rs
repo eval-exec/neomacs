@@ -13,7 +13,7 @@ fn run_dump(tag: &str, rust_log_value: &str) -> (Value, String, String) {
     let root = neomacs_infra::workspace_root();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let artifacts = root.join(format!(
         "tmp/display-debug-dump-{tag}-{}",
         std::process::id()

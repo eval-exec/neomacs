@@ -4,6 +4,36 @@ use std::{
     str,
 };
 
+#[path = "pgo_instrumentation.rs"]
+mod pgo_instrumentation;
+pub(crate) use pgo_instrumentation::PgoInstrumentation;
+
+impl PgoInstrumentation {
+    pub(crate) fn from_encoded_rustflags(encoded: Option<&str>) -> Self {
+        let mut tokens = encoded.unwrap_or_default().split('\u{1f}');
+        while let Some(token) = tokens.next() {
+            let option = if token == "-C" {
+                tokens.next()
+            } else {
+                token.strip_prefix("-C")
+            };
+            if option.is_some_and(|option| {
+                option == "profile-generate" || option.starts_with("profile-generate=")
+            }) {
+                return Self::ProfileGenerate;
+            }
+        }
+        Self::None
+    }
+
+    pub(crate) const fn transport_value(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::ProfileGenerate => "profile-generate",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OwnedGitWorktree(PathBuf);
 

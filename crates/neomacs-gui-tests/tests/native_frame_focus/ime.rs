@@ -289,7 +289,7 @@ fn fcitx5_fullwidth_punctuation_is_text_and_f13_stays_a_key() {
     env.push(("DBUS_SESSION_BUS_ADDRESS".into(), address.trim().into()));
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let is_neomacs = binary.file_name().is_some_and(|name| name == "neomacs");
     let log = fs::File::create(artifacts.join("fcitx.log")).unwrap();
     // key_trace is GNU-only. The Neo arm's fcitx command stays the same.
@@ -716,10 +716,10 @@ fn issue_458_ime_writes_both_snapshots_when_stop_arrives_during_observe() {
     let root = neomacs_infra::workspace_root();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     assert!(
         binary.is_file(),
-        "editor binary missing at {}; run `cargo xtask fresh-build --release` first",
+        "editor binary missing at {}; run `cargo xtask fresh-build --profile release-fast` first",
         binary.display()
     );
     struct DirGuard(PathBuf);

@@ -4,7 +4,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-neomacs_bin="${NEOMACS_BIN:-$repo_root/target/dist/neomacs}"
+neomacs_bin="${NEOMACS_BIN:-$repo_root/target/release/neomacs}"
 runs="${RUNS:-5}"
 settle_seconds="${SETTLE_SECONDS:-30}"
 profile_delay_seconds="${PROFILE_DELAY_SECONDS:-0}"

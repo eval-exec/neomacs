@@ -10,7 +10,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NEOMACS_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-EMACS_BIN="$NEOMACS_ROOT/target/release/neomacs"
+EMACS_BIN="$NEOMACS_ROOT/target/release-fast/neomacs"
 TEST_EL="$SCRIPT_DIR/neomacs-video-test.el"
 ARTIFACT_DIR="$NEOMACS_ROOT/target/neomacs-video-test"
 LOG_FILE="$ARTIFACT_DIR/neomacs-video-test-$$.log"
@@ -29,7 +29,7 @@ echo ""
 # Check emacs binary
 if [[ ! -x "$EMACS_BIN" ]]; then
     echo -e "${RED}ERROR: Neomacs binary not found at $EMACS_BIN${NC}"
-    echo "Run: cargo xtask fresh-build --release"
+    echo "Run: cargo xtask fresh-build --profile release-fast"
     exit 1
 fi
 

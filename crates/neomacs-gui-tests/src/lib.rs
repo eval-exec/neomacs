@@ -549,7 +549,7 @@ impl GuiTestPlan {
             program: self
                 .program
                 .clone()
-                .unwrap_or_else(|| self.workspace_root.join("target/release/neomacs")),
+                .unwrap_or_else(|| self.workspace_root.join("target/release-fast/neomacs")),
             args: self.args.clone().unwrap_or_else(|| {
                 vec![
                     "-Q".to_string(),

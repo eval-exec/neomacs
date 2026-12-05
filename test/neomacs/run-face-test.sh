@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test face rendering (font faces, colors, attributes, variable-height faces)
 # Usage: ./test/neomacs/run-face-test.sh
-#        NEOMACS_BIN=./target/release/neomacs ./test/neomacs/run-face-test.sh
+#        NEOMACS_BIN=./target/release-fast/neomacs ./test/neomacs/run-face-test.sh
 #
 # What this tests:
 # - Face attribute rendering (foreground, background, bold, italic, underline)
@@ -19,7 +19,7 @@ LOG=/tmp/face-test.log
 SCREENSHOT=/tmp/face-screenshot.png
 MATRIX_REPORT=/tmp/face-matrix-report.txt
 TEST_NAME="Face"
-NEOMACS_BIN="${NEOMACS_BIN:-./target/release/neomacs}"
+NEOMACS_BIN="${NEOMACS_BIN:-./target/release-fast/neomacs}"
 PANIC_COUNT=0
 ERROR_COUNT=0
 
@@ -28,7 +28,7 @@ echo "Starting Neomacs..."
 
 if [ ! -x "$NEOMACS_BIN" ]; then
     echo "ERROR: Neomacs binary not found or not executable: $NEOMACS_BIN"
-    echo "Run: cargo xtask fresh-build --release"
+    echo "Run: cargo xtask fresh-build --profile release-fast"
     exit 1
 fi
 

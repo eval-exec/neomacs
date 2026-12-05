@@ -10,7 +10,7 @@ echo "=== WebKit XDotool Click Test ==="
 echo "Starting Neomacs with WebKit view..."
 
 # Start Emacs and capture stderr to a log file
-RUST_LOG=debug DISPLAY=:0 ./target/release/neomacs -Q -l test/neomacs/webkit-xdotool-test.el 2>/tmp/webkit-click-test.log &
+RUST_LOG=debug DISPLAY=:0 ./target/release-fast/neomacs -Q -l test/neomacs/webkit-xdotool-test.el 2>/tmp/webkit-click-test.log &
 EMACS_PID=$!
 
 echo "Neomacs PID: $EMACS_PID"

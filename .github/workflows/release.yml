@@ -94,13 +94,13 @@ jobs:
             exit 1
           fi
           if [[ "$target" == "x86_64-unknown-linux-gnu" ]]; then
-            profile=dist-pgo
+            profile=release-pgo
             env -u RUST_LOG cargo xtask fresh-build --profile "$profile" --features "$RELEASE_FEATURES" --bootstrap-clean
           else
-            profile=dist
-            env -u RUST_LOG NEOMACS_BUILD_PROFILE=dist cargo build -p neomacs \
-              --features "$RELEASE_FEATURES" --profile dist
-            env -u RUST_LOG cargo xtask fresh-build --profile dist --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
+            profile=release
+            env -u RUST_LOG NEOMACS_BUILD_PROFILE=release cargo build -p neomacs \
+              --features "$RELEASE_FEATURES" --profile release
+            env -u RUST_LOG cargo xtask fresh-build --profile release --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
           fi
           target_root="${CARGO_TARGET_DIR:-$GITHUB_WORKSPACE/target}"
           if [[ "$target_root" != /* ]]; then
@@ -309,13 +309,13 @@ jobs:
             exit 1
           fi
           if [[ "$target" == "x86_64-unknown-linux-gnu" ]]; then
-            profile=dist-pgo
+            profile=release-pgo
             env -u RUST_LOG cargo xtask fresh-build --profile "$profile" --features "$RELEASE_FEATURES" --bootstrap-clean
           else
-            profile=dist
-            env -u RUST_LOG NEOMACS_BUILD_PROFILE=dist cargo build -p neomacs \
-              --features "$RELEASE_FEATURES" --profile dist
-            env -u RUST_LOG cargo xtask fresh-build --profile dist --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
+            profile=release
+            env -u RUST_LOG NEOMACS_BUILD_PROFILE=release cargo build -p neomacs \
+              --features "$RELEASE_FEATURES" --profile release
+            env -u RUST_LOG cargo xtask fresh-build --profile release --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
           fi
           target_root="${CARGO_TARGET_DIR:-$GITHUB_WORKSPACE/target}"
           if [[ "$target_root" != /* ]]; then
@@ -456,11 +456,11 @@ jobs:
       # neomacs and neomacsclient, the shipped bins of one package.
       - name: Compile release binaries
         env:
-          NEOMACS_BUILD_PROFILE: dist
-        run: cargo build -p neomacs --features "$RELEASE_FEATURES" --profile dist
+          NEOMACS_BUILD_PROFILE: release
+        run: cargo build -p neomacs --features "$RELEASE_FEATURES" --profile release
 
       - name: Bootstrap and dump
-        run: cargo xtask fresh-build --profile dist --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
+        run: cargo xtask fresh-build --profile release --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
 
       - name: Configure Developer ID signing and notarization
         id: macos-signing
@@ -544,11 +544,11 @@ jobs:
       # or the bootstrap refingerprints and rebuilds instead of reusing.
       - name: Compile release binaries
         env:
-          NEOMACS_BUILD_PROFILE: dist
-        run: cargo build -p neomacs --features "$RELEASE_FEATURES" --profile dist
+          NEOMACS_BUILD_PROFILE: release
+        run: cargo build -p neomacs --features "$RELEASE_FEATURES" --profile release
 
       - name: Bootstrap and dump
-        run: cargo xtask fresh-build --profile dist --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
+        run: cargo xtask fresh-build --profile release --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
 
       - name: Configure Developer ID signing and notarization
         id: macos-signing
@@ -641,9 +641,9 @@ jobs:
         shell: bash
         timeout-minutes: 150
         env:
-          NEOMACS_BUILD_PROFILE: dist
+          NEOMACS_BUILD_PROFILE: release
         run: |
-          cargo build -p neomacs --features "$RELEASE_FEATURES" --profile dist
+          cargo build -p neomacs --features "$RELEASE_FEATURES" --profile release
 
       - name: Bootstrap and dump
         shell: bash
@@ -655,7 +655,7 @@ jobs:
           # it HOME explicitly (a real Windows session always has one; GNU's
           # w32.c init_environment likewise guarantees HOME is set).
           export HOME="${USERPROFILE:-$GITHUB_WORKSPACE}"
-          cargo xtask fresh-build --profile dist --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
+          cargo xtask fresh-build --profile release --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
 
       - name: Set version env (bash)
         shell: bash
@@ -665,15 +665,15 @@ jobs:
         shell: bash
         run: |
           source scripts/lib/info-manuals.sh
-          neomacs_validate_info_manuals info target/dist/neomacs.exe
+          neomacs_validate_info_manuals info target/release/neomacs.exe
           TARGET="$NEOMACS_RELEASE_TARGET"
           STAGING="neomacs-${VERSION}-${TARGET}"
           mkdir -p "$STAGING"
-          cp target/dist/neomacs.exe "$STAGING/"
-          cp target/dist/neomacsclient.exe "$STAGING/"
-          cp target/dist/cmdproxy.exe "$STAGING/"
-          cp target/dist/runneomacs.exe "$STAGING/"
-          cp target/dist/neomacs.pdump "$STAGING/"
+          cp target/release/neomacs.exe "$STAGING/"
+          cp target/release/neomacsclient.exe "$STAGING/"
+          cp target/release/cmdproxy.exe "$STAGING/"
+          cp target/release/runneomacs.exe "$STAGING/"
+          cp target/release/neomacs.pdump "$STAGING/"
           cp -r lisp "$STAGING/"
           cp -r etc "$STAGING/"
           cp -r info "$STAGING/"
@@ -771,7 +771,7 @@ jobs:
           ./scripts/generate-release-notes.sh \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$GITHUB_REF_NAME" \
-            --dist-dir dist \
+            --release-dir dist \
             --generated-notes generated-release-notes.md \
             --output release-notes.md
 

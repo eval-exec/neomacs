@@ -32,7 +32,7 @@ fn projects_packaged_media_paths_from_the_executable() {
 #[test]
 fn rejects_an_executable_outside_an_app_bundle() {
     assert!(
-        MacOsBundleRuntime::from_executable(std::path::Path::new("target/release/neomacs"))
+        MacOsBundleRuntime::from_executable(std::path::Path::new("target/release-fast/neomacs"))
             .is_none()
     );
 }

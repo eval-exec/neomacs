@@ -654,7 +654,7 @@ impl TuiSession {
     /// Spawn Neomacs in TUI mode.
     ///
     /// `NEOMACS_TUI_NEOMACS_BIN` can override the binary path. Otherwise, the
-    /// harness uses `target/release/neomacs`.
+    /// harness uses `target/release-fast/neomacs`.
     pub fn neomacs(extra_args: &str) -> Self {
         Self::neomacs_with_erase_char(extra_args, PtyEraseChar::TerminalDefault)
     }
@@ -664,7 +664,7 @@ impl TuiSession {
         let bin = neomacs_binary_path(&workspace);
         assert!(
             bin.exists(),
-            "neomacs binary not found at {}\nRun `cargo build --release -p neomacs` \
+            "neomacs binary not found at {}\nRun `cargo xtask fresh-build --profile release-fast` \
              or set NEOMACS_TUI_NEOMACS_BIN.",
             bin.display()
         );
@@ -1135,7 +1135,10 @@ fn neomacs_binary_path_from_override(
         return PathBuf::from(path);
     }
 
-    workspace.join("target").join("release").join("neomacs")
+    workspace
+        .join("target")
+        .join("release-fast")
+        .join("neomacs")
 }
 
 fn exit_status_code(status: ExitStatus) -> RecordingExitStatus {

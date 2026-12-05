@@ -6,7 +6,7 @@
 ;;
 ;;   bash scripts/l205-audit-run.sh emacs scripts/l210-row-edge-probe.el \
 ;;       L210_OUT ./tmp/l210/edge-gnu.txt L195_REDISPLAY 1 80 24
-;;   bash scripts/l205-audit-run.sh ./target/release/neomacs scripts/l210-row-edge-probe.el \
+;;   bash scripts/l205-audit-run.sh ./target/release-fast/neomacs scripts/l210-row-edge-probe.el \
 ;;       L210_OUT ./tmp/l210/edge-neo.txt L195_REDISPLAY 1 80 24
 ;;   diff ./tmp/l210/edge-gnu.txt ./tmp/l210/edge-neo.txt
 ;;

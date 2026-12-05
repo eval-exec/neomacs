@@ -329,7 +329,7 @@ fn opened_font_glyphs_match_layout_and_raster_at_native_scale_two() {
     );
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut observations = Vec::new();
     for height in [113, 120] {
         let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)

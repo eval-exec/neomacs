@@ -132,7 +132,7 @@ fn compare_config_boot(env: &dyn neomacs_infra::config_env::ConfigEnvironment, n
     }
     let neo_program = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
 
     // Resolve and attest before creating the comparator plan. A missing or
     // noncanonical oracle must fail, rather than skip the comparison.
@@ -225,7 +225,7 @@ fn assert_config_boot_renders(
         .expect("seed session state");
     let program = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let result = run_config_boot(
         env,
         &state,

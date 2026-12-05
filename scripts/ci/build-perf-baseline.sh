@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Reproducible Option-B baseline builder and manifest generator for
-# `org-editing-guard` (shipping `dist` profile matching CI candidates).
+# `org-editing-guard` (shipping `release` profile matching CI candidates).
 #
 # Builds a pinned git commit (default: v0.0.21 = 7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a)
-# with `cargo xtask fresh-build --profile dist` (non-PGO, default features, inside
+# with `cargo xtask fresh-build --profile release` (non-PGO, default features, inside
 # an explicitly constructed and logged allowlisted build environment), packages
 # a self-contained install tree (`bin/neomacs`, `libexec/.../neomacs.pdump`,
 # `share/neomacs/{lisp,etc,leim,info}`), installs it into `--out-dir`, emits a
@@ -14,9 +14,9 @@
 # Usage (on the controlled `neomacs-perf` Linux runner):
 #   scripts/ci/build-perf-baseline.sh \
 #     --ref 7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a \
-#     --version v0.0.21-dist \
-#     --out-dir /opt/neomacs-perf/v0.0.21-dist \
-#     --manifest .github/perf-baselines/v0.0.21-dist.json
+#     --version v0.0.21-release \
+#     --out-dir /opt/neomacs-perf/v0.0.21-release \
+#     --manifest .github/perf-baselines/v0.0.21-release.json
 #
 # Testing / manifest-only mode (emits + verifies a manifest for an already
 # extracted tree without invoking cargo):
@@ -26,7 +26,8 @@
 #     --binary <path> --pdump <path> --relative-pdump <rel-path> \
 #     --build-source-receipt <prepared-receipt.json> \
 #     --rustc-version "<rustc --version>" --manifest <out-json>
-# Use explicit --profile release only for legacy evidence; it is not a dist guard.
+# Explicit --profile dist preserves historical reconstruction; old receipts and
+# overlays retain their identity and never become release evidence.
 
 set -euo pipefail
 
@@ -35,7 +36,7 @@ repo_root="$(cd -- "$script_dir/../.." && pwd)"
 
 ref="7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a"
 version=""
-build_profile="dist"
+build_profile="release"
 build_source_receipt=""
 target="x86_64-unknown-linux-gnu"
 out_dir=""
@@ -107,7 +108,7 @@ fi
 
 case "$build_profile" in
   dist|release) ;;
-  *) echo "ERROR: --profile must be dist or explicit historical release" >&2; exit 2 ;;
+  *) echo "ERROR: --profile must be release or explicit historical dist" >&2; exit 2 ;;
 esac
 
 if [ -z "$version" ]; then version="v0.0.21-$build_profile"; fi
@@ -322,8 +323,8 @@ if build_source_receipt:
         build_source = json.load(source)
     if build_source["base_commit"] != git_commit or build_source["build_profile"] != build_profile:
         raise SystemExit("ERROR: build-source receipt does not match requested commit/profile")
-if build_profile == "dist" and build_source is None:
-    raise SystemExit("ERROR: dist manifest requires --build-source-receipt from an actual prepared build")
+if build_profile in ("release", "dist") and build_source is None:
+    raise SystemExit(f"ERROR: {build_profile} manifest requires --build-source-receipt from an actual prepared build")
 codegen_settings = json.dumps({
     "command": ["cargo", "xtask", "fresh-build", "--profile", build_profile],
     "build_source": build_source,
@@ -369,7 +370,7 @@ PY
   fi
 
   local profile_args=()
-  if [ "$build_profile" = dist ]; then profile_args=(--require-profile dist --require-ref "$m_commit"); fi
+  profile_args=(--require-profile "$build_profile" --require-ref "$m_commit")
   rc=0
   "$script_dir/verify-perf-baseline.sh" "${profile_args[@]}" \
     --manifest "$tmp_manifest" \
@@ -455,10 +456,9 @@ if [ ! -x "$installed_bin" ] || [ ! -f "$installed_pdump" ]; then
   echo "ERROR: packaged baseline missing executable or sibling pdump under $out_dir" >&2
   exit 1
 fi
-if ! "$installed_bin" --version | grep -F "Build: $build_profile for " >/dev/null; then
-  echo "ERROR: built baseline does not report the selected $build_profile profile; refusing to relabel it" >&2
-  exit 1
-fi
+# The mandatory verifier below checks both the source/codegen receipt and the
+# selected Build identity, including epoch syntax and historical non-epoch
+# formats. Keep one admission parser instead of a weaker early grep.
 rel_pdump="$(python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], os.path.dirname(sys.argv[2])))' "$installed_pdump" "$installed_bin")"
 
 write_and_verify_manifest \

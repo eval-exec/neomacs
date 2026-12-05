@@ -17,7 +17,7 @@ fn fitting_chromeless_child_before_redisplay_keeps_one_text_line() {
     let root = neomacs_infra::crate_root!().join("../..");
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let artifacts = root.join("target/neomacs-gui-tests");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)

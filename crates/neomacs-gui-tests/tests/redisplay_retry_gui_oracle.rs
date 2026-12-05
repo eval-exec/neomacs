@@ -617,7 +617,7 @@ fn redisplay_retry_matches_gnu_on_x11() {
     let gnu_bin = oracle.executable_path();
     let neo_bin = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     assert!(
         neo_bin.exists(),
         "neomacs GUI binary not found at {}; set NEOMACS_GUI_TEST_BINARY or build release",

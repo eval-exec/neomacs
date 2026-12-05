@@ -525,7 +525,7 @@ fn gui_capture_profiles_only_the_app_in_the_harness_owned_session() {
     // The GUI frontend launches the editor directly (the display session is
     // harness-owned infrastructure), so the capture is a Direct wrap: perf
     // record profiles the editor process, never the compositor.
-    let mut editor = Command::new("target/dist/neomacs");
+    let mut editor = Command::new("target/release/neomacs");
     editor.arg("-Q");
     let command = capture
         .wrap(editor, CaptureRoute::Direct)

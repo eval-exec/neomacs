@@ -19,37 +19,21 @@ fn presentation_target_preserves_non_zero_gui_dimensions() {
 #[test]
 fn native_video_acceptance_requires_shipping_profiles_without_relabeling_history() {
     for (profile, expected) in [
-        ("dist", NativeVideoBuildProfile::Dist),
-        ("dist-pgo", NativeVideoBuildProfile::DistPgo),
+        ("release", NativeVideoBuildProfile::Release),
+        ("release-pgo", NativeVideoBuildProfile::ReleasePgo),
     ] {
-        let version = format!(
-            "Neomacs 0.0.21\nBuild: {profile} for x86_64-unknown-linux-gnu with rustc 1.96.1"
-        );
-        assert_eq!(
-            NativeVideoBuildProfile::from_version(&version),
-            Ok(expected)
-        );
+        for epoch in [2, 3, 17, u64::MAX] {
+            let version = format!(
+                "Neomacs 0.0.21\nBuild: {profile} (profile-epoch {epoch}) for x86_64-unknown-linux-gnu with rustc 1.96.1"
+            );
+            assert_eq!(
+                NativeVideoBuildProfile::from_version(&version),
+                Ok(expected.clone()),
+                "{profile} epoch {epoch}"
+            );
+        }
     }
-    for profile in [
-        "debug",
-        "release",
-        "profiling",
-        "release-pgo",
-        "release-pgo-profiling",
-        "distpgo",
-        "dist-pgo-profiling",
-        "custom",
-    ] {
-        let version = format!(
-            "Neomacs 0.0.21\nBuild: {profile} for x86_64-unknown-linux-gnu with rustc 1.96.1"
-        );
-        assert!(
-            NativeVideoBuildProfile::from_version(&version).is_err(),
-            "{profile}"
-        );
-    }
-    assert!(NativeVideoBuildProfile::from_version("Neomacs 0.0.21").is_err());
-    // Existing artifacts retain their historical profile identity when read.
+    // Existing artifacts retain their historical identity when read or written.
     assert_eq!(
         serde_json::from_str::<NativeVideoBuildProfile>(r#""release-pgo""#).unwrap(),
         NativeVideoBuildProfile::ReleasePgo
@@ -58,6 +42,64 @@ fn native_video_acceptance_requires_shipping_profiles_without_relabeling_history
         serde_json::to_string(&NativeVideoBuildProfile::DistPgo).unwrap(),
         r#""dist-pgo""#
     );
+}
+
+#[test]
+fn native_video_rejects_pre_epoch_shipping_names_with_changed_release_meaning() {
+    for profile in ["release", "release-pgo"] {
+        for suffix in ["", " (profile-epoch 0)", " (profile-epoch 1)"] {
+            let version = format!(
+                "Neomacs 0.0.21\nBuild: {profile}{suffix} for x86_64-unknown-linux-gnu with rustc 1.96.1"
+            );
+            let error = NativeVideoBuildProfile::from_version(&version)
+                .expect_err("old or absent epoch must not acquire the new shipping meaning");
+            assert!(error.contains("profile-epoch 2 or later"), "{error}");
+            assert!(error.contains("fast development profile"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn native_video_rejects_missing_or_malformed_profile_epochs() {
+    for version in [
+        "Neomacs 0.0.21",
+        "Build: release",
+        "Build: release (profile-epoch) for target",
+        "Build: release (profile-epoch unknown) for target",
+        "Build: release (profile-epoch ) for target",
+        "Build: release (profile-epoch +2) for target",
+        "Build: release (profile-epoch -1) for target",
+        "Build: release (profile-epoch 2.0) for target",
+        "Build: release (profile-epoch 2 3) for target",
+        "Build: release (profile-epoch 18446744073709551616) for target",
+        "Build: release (profile-epoch 2)",
+        "Build: release (profile-epoch 2) for ",
+    ] {
+        assert!(
+            NativeVideoBuildProfile::from_version(version).is_err(),
+            "malformed metadata must not default to the current epoch: {version:?}"
+        );
+    }
+}
+
+#[test]
+fn native_video_epoch_does_not_admit_fast_or_diagnostic_profiles() {
+    for profile in [
+        "debug",
+        "release-fast",
+        "profiling",
+        "dist",
+        "dist-pgo",
+        "release-pgo-profiling",
+        "custom",
+    ] {
+        let version = format!(
+            "Neomacs 0.0.21\nBuild: {profile} (profile-epoch 2) for x86_64-unknown-linux-gnu with rustc 1.96.1"
+        );
+        let error = NativeVideoBuildProfile::from_version(&version)
+            .expect_err("a current epoch does not make a development profile shipping");
+        assert!(error.contains("shipping release or release-pgo"), "{error}");
+    }
 }
 
 #[test]
@@ -144,4 +186,19 @@ fn persisted_media_identity_rejects_unknown_fields() {
     let error = serde_json::from_str::<NativeVideoMediaMetadata>(json)
         .expect_err("unknown identity fields must fail closed");
     assert!(error.to_string().contains("unknown field"));
+}
+
+#[test]
+fn native_video_refuses_generation_even_with_shipping_profile_and_current_epoch() {
+    for profile in ["release", "release-pgo"] {
+        let version = format!(
+            "Neomacs 0.0.21\nBuild: {profile} (profile-epoch 2) [profile-generate] for x86_64-unknown-linux-gnu with rustc 1.96.1"
+        );
+        let error = NativeVideoBuildProfile::from_version(&version)
+            .expect_err("generation is not a consumer");
+        assert!(
+            error.contains("instrumentation cannot be measured"),
+            "{error}"
+        );
+    }
 }

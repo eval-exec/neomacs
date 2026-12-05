@@ -8,4 +8,4 @@ TMPHOME="$(mktemp -d "${TMPDIR:-/tmp}/neomacs-quelpa-test.XXXXXX")"
 export HOME="$TMPHOME"
 cleanup() { rm -rf "$TMPHOME"; }
 trap cleanup EXIT
-exec ./target/release/neomacs -Q -l test/neomacs/quelpa-helm-ag-bootstrap.el -l test/neomacs/quelpa-helm-ag-test.el
+exec ./target/release-fast/neomacs -Q -l test/neomacs/quelpa-helm-ag-bootstrap.el -l test/neomacs/quelpa-helm-ag-test.el

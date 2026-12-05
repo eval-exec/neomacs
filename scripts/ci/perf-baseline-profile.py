@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import tomllib
 
 HISTORICAL_REF = "7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a"
@@ -49,8 +50,8 @@ def prepare(source, commit, profile):
     inherit(profile)
     if effective.get("lto") is True:
         effective["lto"] = "fat"
-    if profile == "dist" and any(effective.get(k) != v for k, v in FAT_SETTINGS.items()):
-        raise ValueError(f"dist baseline is not the required shipping fat profile: {effective}")
+    if profile in ("dist", "release") and any(effective.get(k) != v for k, v in FAT_SETTINGS.items()):
+        raise ValueError(f"{profile} baseline is not the required shipping fat profile: {effective}")
     result = original + overlay
     config = source / ".cargo/config.toml"
     receipt = {
@@ -66,6 +67,8 @@ def prepare(source, commit, profile):
     }
     if profile == "dist":
         validate_dist_receipt(receipt, commit)
+    elif profile == "release":
+        validate_release_receipt(receipt, commit)
     # Validation is complete before the disposable checkout is changed.
     if overlay:
         cargo.write_bytes(result)
@@ -89,11 +92,51 @@ def validate_dist_receipt(receipt, commit):
         raise ValueError("unexpected compatibility overlay for this ref")
 
 
+def validate_release_receipt(receipt, commit):
+    """Require an actual shipping release build; never relabel a dist receipt."""
+    if not isinstance(receipt, dict):
+        raise ValueError("missing release build-source receipt")
+    if receipt.get("schema_version") != 1 or receipt.get("base_commit") != commit or receipt.get("build_profile") != "release":
+        raise ValueError("release build-source receipt identity mismatch")
+    if any(receipt.get("effective_profile", {}).get(k) != v for k, v in FAT_SETTINGS.items()):
+        raise ValueError("release build-source receipt does not describe shipping fat settings")
+    original = receipt.get("original_cargo_sha256")
+    if not isinstance(original, str) or len(original) != 64 or any(c not in "0123456789abcdef" for c in original):
+        raise ValueError("invalid release source Cargo.toml digest")
+    if receipt.get("overlay_utf8") != "" or receipt.get("overlay_sha256") != sha(b"") or receipt.get("result_cargo_sha256") != original:
+        raise ValueError("release baseline must use the original source profile without an overlay")
+    if commit == HISTORICAL_REF and (original != HISTORICAL_CARGO_SHA or receipt.get("cargo_config_sha256") != HISTORICAL_CONFIG_SHA):
+        raise ValueError("historical release receipt differs from the exact pinned source")
+
+
+def validate_source_proved_build_identity(version, profile):
+    """Call only after validating the matching source/codegen receipt.
+
+    That proof disambiguates historical non-epoch release/dist names. An
+    explicit epoch still has to describe the new shipping profile semantics.
+    """
+    lines = [line for line in version.splitlines() if line.startswith("Build: ")]
+    if len(lines) != 1:
+        raise ValueError("expected exactly one Build identity line")
+    if "[profile-generate]" in lines[0]:
+        raise ValueError("PGO profile-generation instrumentation cannot be shipped or measured")
+    match = re.fullmatch(r"Build: (\S+)(?: \(profile-epoch ([0-9]+)\))? for (\S+)(?: .*)?", lines[0])
+    if match is None or match[1] != profile:
+        raise ValueError(f"executable does not report the selected {profile} Build identity")
+    if match[2] is not None:
+        epoch = match[2].lstrip("0") or "0"
+        if len(epoch) > 20 or (len(epoch) == 20 and epoch > "18446744073709551615"):
+            raise ValueError("Build profile epoch exceeds u64")
+        if int(epoch) < 2:
+            raise ValueError("historical profile epoch can denote the fast release profile; shipping requires epoch >= 2")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--ref", required=True)
-    parser.add_argument("--profile", choices=["dist", "release"], default="dist")
+    parser.add_argument("--profile", choices=["release", "dist"], default="release",
+                        help="shipping release (default), or explicit historical dist reconstruction")
     parser.add_argument("--receipt", type=Path, required=True)
     args = parser.parse_args()
     try:

@@ -1,4 +1,4 @@
-//! `cargo xtask gc-stress` — run the shipped binary under `NEOVM_GC_STRESS=1`.
+//! `cargo xtask gc-stress` — run the everyday test runtime under `NEOVM_GC_STRESS=1`.
 //!
 //! WHY THIS EXISTS. The collector is precise: there is no conservative stack
 //! scan and no API to configure one (see
@@ -51,7 +51,7 @@ pub(crate) fn usage_text() -> &'static str {
                              [--timeout-secs N] [--list]
 
   --editor PATH is the ONLY way to point this at a binary other than
-  target/release/neomacs. NEOVM_BINARY_PATH (which the oracle harness reads)
+  target/release-fast/neomacs. NEOVM_BINARY_PATH (which the oracle harness reads)
   is not consulted here; the 'against <path>' line printed at startup is the
   authoritative statement of what is being stressed.
   Probe stdout/stderr and the child's TMPDIR all land under --out-dir
@@ -101,7 +101,7 @@ pub(crate) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) ->
 
     if !options.editor.exists() {
         return Err(format!(
-            "editor not found: {}\n\nBuild it first:\n    cargo xtask fresh-build --release",
+            "editor not found: {}\n\nBuild it first:\n    cargo xtask fresh-build --profile release-fast",
             options.editor.display()
         )
         .into());
@@ -143,7 +143,7 @@ pub(crate) fn run(repo_root: &Path, args: impl IntoIterator<Item = OsString>) ->
 }
 
 fn parse(repo_root: &Path, args: impl IntoIterator<Item = OsString>) -> Result<Options> {
-    let mut editor = repo_root.join("target/release/neomacs");
+    let mut editor = repo_root.join("target/release-fast/neomacs");
     let mut probe_dir = repo_root.join("crates/xtask/gc-stress");
     let mut filter = None;
     let mut out_dir = repo_root.join("tmp/gc-stress");
@@ -306,3 +306,7 @@ fn read_trimmed(path: &Path) -> String {
         .trim()
         .to_string()
 }
+
+#[cfg(test)]
+#[path = "tests/gc_stress_test.rs"]
+mod tests;

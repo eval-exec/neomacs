@@ -456,7 +456,7 @@ fn verify_perf_baseline_shell_script_enforces_manifest_and_env_var_contract() {
 
 #[cfg(unix)]
 #[test]
-fn build_perf_baseline_script_writes_and_verifies_release_profile_manifest() {
+fn build_perf_baseline_script_rejects_unattested_release_manifest_only() {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
@@ -511,58 +511,14 @@ fn build_perf_baseline_script_writes_and_verifies_release_profile_manifest() {
         .expect("invoke build-perf-baseline.sh");
 
     assert!(
-        output.status.success(),
-        "build-perf-baseline.sh --manifest-only must succeed: stdout={} stderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        !output.status.success(),
+        "unattested release inputs must not publish a manifest"
     );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("profile=release"), "stdout: {stdout}");
-    assert!(stdout.contains("pgo=none"), "stdout: {stdout}");
-    assert!(stdout.contains("rustc 1.96.1"), "stdout: {stdout}");
-
-    let (loaded, sha) = BaselineManifest::load(&manifest_path).expect("load generated manifest");
-    assert_eq!(loaded.version, "v0.0.21-release");
-    assert_eq!(loaded.build_profile.as_deref(), Some("release"));
-    assert_eq!(
-        loaded.rustc_version.as_deref(),
-        Some("rustc 1.96.1 (31fca3adb 2026-06-26)")
-    );
-    assert_eq!(loaded.pgo_profile.as_deref(), Some("none"));
-    let codegen = loaded
-        .codegen_settings
-        .as_deref()
-        .expect("codegen_settings must be recorded");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("build-source-receipt"), "{stderr}");
     assert!(
-        codegen.contains("fresh-build") && codegen.contains("release"),
-        "unexpected codegen_settings: {codegen}"
-    );
-    let verified = loaded
-        .verify_editor(&manifest_path, sha, &bin_path)
-        .expect("verify generated manifest");
-    assert_eq!(verified.build_profile.as_deref(), Some("release"));
-    assert_eq!(
-        verified.rustc_version.as_deref(),
-        Some("rustc 1.96.1 (31fca3adb 2026-06-26)")
-    );
-    assert_eq!(verified.pgo_profile.as_deref(), Some("none"));
-    assert_eq!(verified.codegen_settings.as_deref(), Some(codegen));
-
-    let shipping_check = Command::new("bash")
-        .arg(crate::workspace_root().join("scripts/ci/verify-perf-baseline.sh"))
-        .args([
-            "--manifest",
-            manifest_path.to_str().unwrap(),
-            "--require-profile",
-            "dist",
-            "--",
-            bin_path.to_str().unwrap(),
-        ])
-        .output()
-        .expect("verify legacy profile is not shipping dist");
-    assert!(!shipping_check.status.success());
-    assert!(
-        String::from_utf8_lossy(&shipping_check.stderr).contains("requires an actual dist build")
+        !manifest_path.exists(),
+        "failed admission must not publish provenance"
     );
 }
 
@@ -689,9 +645,39 @@ fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_
     let bin_path = bin_dir.join("neomacs");
     let pdump_path = pdump_dir.join("neomacs.pdump");
     fs::write(&tarball, b"synthetic-tarball").expect("write tarball");
-    fs::write(&bin_path, b"#!/bin/sh\nexit 0\n").expect("write bin");
+    fs::write(
+        &bin_path,
+        b"#!/bin/sh\necho \"Build: release (profile-epoch 2) for x86_64-unknown-linux-gnu\"\n",
+    )
+    .expect("write bin");
     fs::set_permissions(&bin_path, fs::Permissions::from_mode(0o755)).expect("chmod +x");
     fs::write(&pdump_path, b"synthetic-pdump").expect("write pdump");
+
+    // These failure probes must pass source admission first, otherwise a
+    // missing receipt would hide every later validation branch.
+    let source_dir = dir.path().join("source-proof");
+    fs::create_dir(&source_dir).expect("source proof directory");
+    fs::write(source_dir.join("Cargo.toml"), "[profile.release]\nlto = \"fat\"\ncodegen-units = 1\nopt-level = 3\nincremental = false\ndebug = false\nstrip = \"none\"\n").expect("shipping source profile");
+    let source_receipt = dir.path().join("build-source.json");
+    let source_ref = "a".repeat(40);
+    let prepared = Command::new("python3")
+        .arg(repo_root.join("scripts/ci/perf-baseline-profile.py"))
+        .args(["--profile", "release", "--source"])
+        .arg(&source_dir)
+        .args(["--ref", source_ref.as_str(), "--receipt"])
+        .arg(&source_receipt)
+        .output()
+        .expect("prepare source admission for negative manifest probes");
+    assert!(
+        prepared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prepared.stderr)
+    );
+    let manifest_run = |args: &[&str]| {
+        let mut arguments = vec!["--build-source-receipt", source_receipt.to_str().unwrap()];
+        arguments.extend_from_slice(args);
+        run(&arguments)
+    };
 
     let assert_no_temp_manifests = |dir_path: &std::path::Path| {
         let leftovers: Vec<_> = fs::read_dir(dir_path)
@@ -709,13 +695,62 @@ fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_
         );
     };
 
+    // Source proof and matching digests cannot turn a generation binary into
+    // an admissible baseline. Exercise the full manifest-only verifier seam.
+    let ordinary_binary = fs::read(&bin_path).expect("ordinary binary fixture");
+    fs::write(
+        &bin_path,
+        br##"#!/bin/sh
+printf '%s\n' "$LLVM_PROFILE_FILE" > "$(dirname "$0")/version-profile-path"
+if [ -n "$LLVM_PROFILE_FILE" ]; then printf 'query counters' > "$LLVM_PROFILE_FILE"; fi
+printf '%s\n' 'Build: release (profile-epoch 2) [profile-generate] for x86_64-unknown-linux-gnu'
+"##,
+    )
+    .expect("generation fixture");
+    let generation_manifest = dir.path().join("generation-must-not-exist.json");
+    let generation = manifest_run(&[
+        "--manifest-only",
+        "--ref",
+        source_ref.as_str(),
+        "--tarball",
+        tarball.to_str().unwrap(),
+        "--archive-root",
+        "neomacs-0.0.21-x86_64-unknown-linux-gnu",
+        "--binary",
+        bin_path.to_str().unwrap(),
+        "--pdump",
+        pdump_path.to_str().unwrap(),
+        "--relative-pdump",
+        "../libexec/neomacs/0.0.21/x86_64-unknown-linux-gnu/neomacs.pdump",
+        "--rustc-version",
+        "test-rustc",
+        "--manifest",
+        generation_manifest.to_str().unwrap(),
+    ]);
+    assert!(!generation.status.success());
+    assert!(
+        String::from_utf8_lossy(&generation.stderr).contains("profile-generation instrumentation")
+    );
+    assert!(!generation_manifest.exists());
+    assert_no_temp_manifests(dir.path());
+    let query_profile = fs::read_to_string(bin_dir.join("version-profile-path"))
+        .expect("verifier routed the instrumented version query");
+    let query_profile = PathBuf::from(query_profile.trim());
+    assert!(query_profile.is_absolute());
+    assert_eq!(query_profile.file_name().unwrap(), "version-%p.profraw");
+    assert!(
+        !query_profile.exists(),
+        "owned admission counters must be cleaned up"
+    );
+    fs::write(&bin_path, ordinary_binary).expect("restore ordinary fixture");
+
     // 4. Failed verification (whitespace `--rustc-version`) on a new path MUST
     // NOT leave `--manifest` or sibling temp files behind on disk.
     let fresh_bad_manifest = dir.path().join("must-not-exist.json");
-    let ws_rustc = run(&[
+    let ws_rustc = manifest_run(&[
         "--manifest-only",
         "--ref",
-        "7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a",
+        source_ref.as_str(),
         "--tarball",
         tarball.to_str().unwrap(),
         "--archive-root",
@@ -748,10 +783,10 @@ fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_
     let sentinel_contents = "{\"sentinel\": \"do-not-clobber\"}\n";
     fs::write(&existing_manifest, sentinel_contents).expect("write sentinel");
 
-    let empty_rustc = run(&[
+    let empty_rustc = manifest_run(&[
         "--manifest-only",
         "--ref",
-        "7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a",
+        source_ref.as_str(),
         "--tarball",
         tarball.to_str().unwrap(),
         "--archive-root",
@@ -777,7 +812,7 @@ fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_
     );
     assert_no_temp_manifests(dir.path());
 
-    let bad_ref = run(&[
+    let bad_ref = manifest_run(&[
         "--manifest-only",
         "--ref",
         "not-a-40-char-sha",
@@ -803,10 +838,10 @@ fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_
     );
     assert_no_temp_manifests(dir.path());
 
-    let bad_rel_pdump = run(&[
+    let bad_rel_pdump = manifest_run(&[
         "--manifest-only",
         "--ref",
-        "7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a",
+        source_ref.as_str(),
         "--tarball",
         tarball.to_str().unwrap(),
         "--archive-root",
@@ -833,10 +868,10 @@ fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_
     assert_no_temp_manifests(dir.path());
 
     fs::set_permissions(&bin_path, fs::Permissions::from_mode(0o644)).expect("chmod -x");
-    let non_exec_bin = run(&[
+    let non_exec_bin = manifest_run(&[
         "--manifest-only",
         "--ref",
-        "7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a",
+        source_ref.as_str(),
         "--tarball",
         tarball.to_str().unwrap(),
         "--archive-root",
@@ -862,12 +897,14 @@ fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_
     );
     assert_no_temp_manifests(dir.path());
 
+    fs::set_permissions(&bin_path, fs::Permissions::from_mode(0o755)).expect("restore executable");
+
     // Missing input file in `--manifest-only` fails closed without clobbering sentinel.
     let missing_tarball = dir.path().join("does-not-exist.tar.gz");
-    let missing_input = run(&[
+    let missing_input = manifest_run(&[
         "--manifest-only",
         "--ref",
-        "7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a",
+        source_ref.as_str(),
         "--tarball",
         missing_tarball.to_str().unwrap(),
         "--archive-root",
@@ -932,7 +969,7 @@ fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_
     fs::write(
         &mock_cargo,
         format!(
-            "#!/usr/bin/env bash\nset -euo pipefail\nenv | sort > \"{}\"\nmkdir -p target/dist\n",
+            "#!/usr/bin/env bash\nset -euo pipefail\nenv | sort > \"{}\"\nmkdir -p target/release\n",
             cargo_env_file.display()
         ),
     )
@@ -957,7 +994,7 @@ root="neomacs-0.0.21-${{target}}"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$root/bin" "$stage/$root/libexec/neomacs/0.0.21/$target"
-printf '#!/bin/sh\necho "Build: dist for x86_64-unknown-linux-gnu"\n' > "$stage/$root/bin/neomacs"
+printf '#!/bin/sh\necho "Build: release (profile-epoch 2) for x86_64-unknown-linux-gnu"\n' > "$stage/$root/bin/neomacs"
 chmod 0755 "$stage/$root/bin/neomacs"
 printf 'mock-release-pdump' > "$stage/$root/libexec/neomacs/0.0.21/$target/neomacs.pdump"
 mkdir -p dist
@@ -970,7 +1007,11 @@ tar -czf "dist/${{root}}.tar.gz" -C "$stage" "$root"
     fs::set_permissions(&mock_pkg, fs::Permissions::from_mode(0o755))
         .expect("chmod mock package-release.sh");
 
-    fs::write(mock_root.join("Cargo.toml"), "[profile.release]\nlto = true\ncodegen-units = 1\ndebug = false\nstrip = \"none\"\n[profile.dist]\ninherits = \"release\"\n").expect("write mock profile");
+    fs::write(
+        mock_root.join("Cargo.toml"),
+        "[profile.release]\nlto = true\ncodegen-units = 1\ndebug = false\nstrip = \"none\"\n",
+    )
+    .expect("write mock profile");
     fs::copy(
         repo_root.join("scripts/ci/perf-baseline-profile.py"),
         mock_root.join("scripts/ci/perf-baseline-profile.py"),
@@ -1119,7 +1160,7 @@ tar -czf "dist/${{root}}.tar.gz" -C "$stage" "$root"
     let packaged_profile = pkg_env
         .get("NEOMACS_RELEASE_DIR")
         .expect("controlled package profile");
-    assert!(packaged_profile.ends_with("/target/dist"));
+    assert!(packaged_profile.ends_with("/target/release"));
     assert_ne!(packaged_profile, "/tmp/poisoned-pgo-dir");
 
     // Every other poisoned / unallowlisted variable MUST be absent from both children.
@@ -1211,6 +1252,51 @@ fn baseline_manifest_rejects_empty_optional_provenance_fields() {
 
 #[cfg(unix)]
 #[test]
+fn release_baseline_profile_policy_requires_shipping_settings_without_an_overlay() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let helper = crate::workspace_root().join("scripts/ci/perf-baseline-profile.py");
+    let cargo = dir.path().join("Cargo.toml");
+    let shipping = "[profile.release]\nlto = \"fat\"\ncodegen-units = 1\nopt-level = 3\nincremental = false\ndebug = false\nstrip = \"none\"\n";
+    fs::write(&cargo, shipping).expect("shipping profile");
+    let run = |receipt: &std::path::Path| {
+        Command::new("python3")
+            .arg(&helper)
+            .args(["--profile", "release", "--source"])
+            .arg(dir.path())
+            .args(["--ref", &"a".repeat(40), "--receipt"])
+            .arg(receipt)
+            .output()
+            .expect("run release baseline profile policy")
+    };
+    let receipt = dir.path().join("shipping.json");
+    let output = run(&receipt);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+    assert_eq!(value["build_profile"], "release");
+    assert_eq!(value["overlay_utf8"], "");
+    assert_eq!(value["original_cargo_sha256"], value["result_cargo_sha256"]);
+    assert_eq!(value["effective_profile"]["lto"], "fat");
+    assert_eq!(value["effective_profile"]["codegen-units"], 1);
+    assert_eq!(fs::read_to_string(&cargo).unwrap(), shipping);
+
+    let development = shipping.replace("lto = \"fat\"", "lto = false");
+    fs::write(&cargo, &development).unwrap();
+    let rejected = dir.path().join("rejected.json");
+    assert!(!run(&rejected).status.success());
+    assert!(
+        !rejected.exists(),
+        "failed source proof must not publish a receipt"
+    );
+    assert_eq!(fs::read_to_string(&cargo).unwrap(), development);
+}
+
+#[cfg(unix)]
+#[test]
 fn dist_baseline_profile_policy_preserves_fat_settings_and_rejects_unknown_overlays() {
     use std::process::Command;
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1223,6 +1309,8 @@ fn dist_baseline_profile_policy_preserves_fat_settings_and_rejects_unknown_overl
         Command::new("python3")
             .arg(&helper)
             .args([
+                "--profile",
+                "dist",
                 "--source",
                 dir.path().to_str().unwrap(),
                 "--ref",
@@ -1264,4 +1352,40 @@ fn dist_baseline_profile_policy_preserves_fat_settings_and_rejects_unknown_overl
     fs::write(&cargo, "[profile.release]\nlto = \"thin\"\ncodegen-units = 16\n[profile.dist]\ninherits = \"release\"\n").unwrap();
     assert!(!run(&"c".repeat(40), &rejected).status.success());
     assert!(!rejected.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn source_proved_baseline_identity_rejects_generation_instrumentation() {
+    use std::process::Command;
+    let helper = crate::workspace_root().join("scripts/ci/perf-baseline-profile.py");
+    let script = r#"
+import importlib.util, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location('baseline_profile_policy', sys.argv[1])
+policy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(policy)
+for profile in ('release', 'dist'):
+    ordinary = f'Build: {profile} (profile-epoch 2) for test with rustc test'
+    policy.validate_source_proved_build_identity(ordinary, profile)
+    # Non-epoch identities remain valid only at this source-proved seam.
+    policy.validate_source_proved_build_identity(f'Build: {profile} for test', profile)
+    generation = ordinary.replace(' for ', ' [profile-generate] for ', 1)
+    try:
+        policy.validate_source_proved_build_identity(generation, profile)
+    except ValueError as error:
+        assert 'profile-generation instrumentation' in str(error), str(error)
+    else:
+        raise AssertionError('generation artifact admitted as shipping baseline')
+"#;
+    let output = Command::new("python3")
+        .args(["-c", script])
+        .arg(helper)
+        .output()
+        .expect("run source-proved Build identity policy");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
