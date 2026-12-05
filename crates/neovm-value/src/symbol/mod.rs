@@ -2442,7 +2442,11 @@ impl Obarray {
         &self,
         buf: Option<&B>,
         id: SymId,
-        projected: impl FnOnce(&Self, SymId) -> Option<Value>,
+        projected: impl FnOnce(
+            &Self,
+            SymId,
+            &'static crate::forward::ThreadProjectionDescriptor,
+        ) -> Option<Value>,
     ) -> Option<Value> {
         if let Some(value) = buf.and_then(|buf| Self::buffer_slot_value(buf, id)) {
             return Some(value);
@@ -2458,7 +2462,11 @@ impl Obarray {
         &self,
         buf: Option<&B>,
         id: SymId,
-        projected: impl FnOnce(&Self, SymId) -> Option<Value>,
+        projected: impl FnOnce(
+            &Self,
+            SymId,
+            &'static crate::forward::ThreadProjectionDescriptor,
+        ) -> Option<Value>,
     ) -> Option<Value> {
         if let Some(buf) = buf
             && let Some(value) = buf.local_binding(id, self.is_localized(id))
@@ -2572,7 +2580,11 @@ impl Obarray {
     pub fn value_with(
         &self,
         id: SymId,
-        projected: impl FnOnce(&Self, SymId) -> Option<Value>,
+        projected: impl FnOnce(
+            &Self,
+            SymId,
+            &'static crate::forward::ThreadProjectionDescriptor,
+        ) -> Option<Value>,
     ) -> Option<Value> {
         let sym = match self.symbols.get(Self::slot_index(id)) {
             Some(sym) => sym,
@@ -2588,7 +2600,7 @@ impl Obarray {
             }
             // One cold call for the whole chain: nothing stays live across
             // a call in the hot arms, as in `canonical_value`.
-            ValueCell::Alias(current) => self.alias_value_with(id, current, projected),
+            ValueCell::Alias(current) => self.alias_value_with(current, projected),
             ValueCell::Localized(_) => {
                 let value = self.blv(id)?.defcell.get().cons_cdr();
                 if value.is_unbound() {
@@ -2599,28 +2611,76 @@ impl Obarray {
             }
             ValueCell::Forwarded(fwd) => match fwd.load() {
                 Some(value) => Some(value),
-                None if fwd.thread_projection().is_some() => projected(self, id),
-                None => None,
+                None => match fwd.thread_projection() {
+                    Some(projection) => projected(self, id, projection),
+                    None => None,
+                },
             },
         }
     }
 
-    /// [`Self::value_with`]'s alias arm: the chain from CURRENT, then
-    /// PROJECTED for ID when the chain ends void.
+    /// [`Self::value_with`]'s alias arm: walk from CURRENT once and invoke
+    /// PROJECTED directly with the resolved base symbol and projection when
+    /// the target cell is thread-projected.
     #[cold]
     #[inline(never)]
     fn alias_value_with(
         &self,
-        id: SymId,
-        current: SymId,
-        projected: impl FnOnce(&Self, SymId) -> Option<Value>,
+        mut current: SymId,
+        projected: impl FnOnce(
+            &Self,
+            SymId,
+            &'static crate::forward::ThreadProjectionDescriptor,
+        ) -> Option<Value>,
     ) -> Option<Value> {
-        // The walk inline: one frame for the whole arm, as the old
-        // `symbol_value_id_copied_slow` call was.
-        match self.alias_chain_value(current, 49) {
-            Some(value) => Some(value),
-            None => projected(self, id),
+        let mut remaining = 49usize;
+        while remaining > 0 {
+            remaining -= 1;
+            let sym = self.symbols.get(Self::slot_index(current))?;
+            match sym.value_cell() {
+                ValueCell::Plain(v) => return (!v.is_unbound()).then_some(v),
+                ValueCell::Alias(target) => current = target,
+                ValueCell::Localized(_) => {
+                    let value = self.blv(current)?.defcell.get().cons_cdr();
+                    return (!value.is_unbound()).then_some(value);
+                }
+                ValueCell::Forwarded(fwd) => {
+                    return match fwd.load() {
+                        Some(value) => Some(value),
+                        None => fwd
+                            .thread_projection()
+                            .and_then(|projection| projected(self, current, projection)),
+                    };
+                }
+            }
         }
+        None
+    }
+
+    /// Single-lookup resolution of a symbol's thread projection, following
+    /// variable aliases only on the rare `ValueCell::Alias` arm.
+    #[inline]
+    #[doc(hidden)]
+    pub fn resolve_thread_projection(
+        &self,
+        id: SymId,
+    ) -> Option<(SymId, &'static crate::forward::ThreadProjectionDescriptor)> {
+        let sym = self.symbols.get(Self::slot_index(id))?;
+        match sym.value_cell() {
+            ValueCell::Forwarded(fwd) => fwd.thread_projection().map(|proj| (id, proj)),
+            ValueCell::Alias(target) => self.resolve_thread_projection_alias(target),
+            ValueCell::Plain(_) | ValueCell::Localized(_) => None,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn resolve_thread_projection_alias(
+        &self,
+        target: SymId,
+    ) -> Option<(SymId, &'static crate::forward::ThreadProjectionDescriptor)> {
+        let base = self.indirect_variable_id(target)?;
+        Some((base, self.thread_projection_of(base)?))
     }
 
     #[cold]

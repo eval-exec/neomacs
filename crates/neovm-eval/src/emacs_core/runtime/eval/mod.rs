@@ -6107,7 +6107,7 @@ impl Context {
         let Some(slot) = buf_fwd.buffer_slot() else {
             return fwd
                 .thread_projection()
-                .map(|projection| self.projected_value(sym_id, projection));
+                .map(|projection| self.read_projected_value_fast(sym_id, projection));
         };
         Some(SymbolValueLookup::Bound(
             self.per_buffer_value(buf_fwd, slot),
@@ -6274,10 +6274,15 @@ impl Context {
                         ));
                     }
                 }
-                neovm_value::symbol::ValueCell::Forwarded(_) => {
+                neovm_value::symbol::ValueCell::Forwarded(fwd) => {
                     // GNU's `*-consed` DEFVAR_INTs live in the allocation
-                    // accounting; derive them before the generic cell load.
-                    if let Some(value) = self.derived_memory_use_read(sym_id) {
+                    // accounting; only an `Int` forwarder can be one, so
+                    // thread-projected (`BufferObj`) and other forwarders skip
+                    // the 7-symbol scan (projected `Int` forwarders check it
+                    // inside `read_projected_value_fast`).
+                    if fwd.ty() == neovm_value::forward::LispFwdType::Int
+                        && let Some(value) = self.derived_memory_use_read(sym_id)
+                    {
                         return Ok(SymbolValueLookup::Bound(value));
                     }
                     if let Some(lookup) = self.forwarded_buffer_obj_value(sym_id, sym) {
@@ -7692,7 +7697,11 @@ impl Context {
                     }
                 }
                 SymbolRedirect::Forwarded => {
-                    if let Some(value) = self.derived_memory_use_read(resolved) {
+                    if sym
+                        .forwarded_descriptor()
+                        .is_some_and(|fwd| fwd.ty() == neovm_value::forward::LispFwdType::Int)
+                        && let Some(value) = self.derived_memory_use_read(resolved)
+                    {
                         return Some(value);
                     }
                     if let Some(lookup) = self.forwarded_buffer_obj_value(resolved, sym) {
@@ -8205,6 +8214,9 @@ mod cconv_memo_tests;
 #[cfg(test)]
 #[path = "tests/owner_bindings_test.rs"]
 mod owner_bindings_tests;
+#[cfg(test)]
+#[path = "tests/projected_var_fast_read_test.rs"]
+mod projected_var_fast_read_tests;
 #[cfg(test)]
 #[path = "tests/thread_projection_readers_test.rs"]
 mod thread_projection_reader_tests;

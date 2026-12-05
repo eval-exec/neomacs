@@ -164,9 +164,26 @@ impl<'a> VariableView<'a> {
         // (a void forwarded projection, a void alias chain): a dormant read,
         // void or not, executes the canonical read alone.
         let owner = self.owner;
-        self.obarray.value_with(id, move |obarray, id| {
-            VariableView { obarray, owner }.owner_void_value(id)
-        })
+        self.obarray
+            .value_with(id, move |obarray, base, projection| {
+                VariableView { obarray, owner }.owner_void_value_projected(base, projection)
+            })
+    }
+
+    /// [`Self::value`] of a projected cell canonical storage answered void
+    /// for: this owner's binding, using the already-decoded projection.
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn owner_void_value_projected(
+        self,
+        base: SymId,
+        projection: &'static ThreadProjectionDescriptor,
+    ) -> Option<Value> {
+        let Some(slab) = self.owner.slab() else {
+            self.debug_assert_owner_free(base);
+            return None;
+        };
+        owner_value_projected(self.obarray, slab, base, projection)
     }
 
     /// [`Self::value`] of a projected cell canonical storage answered void
@@ -248,9 +265,28 @@ impl<'a> VariableView<'a> {
     ) -> Option<Value> {
         let owner = self.owner;
         self.obarray
-            .value_in_buffer_with(buf, id, move |obarray, id| {
-                VariableView { obarray, owner }.owner_void_value_in_buffer(buf, id)
+            .value_in_buffer_with(buf, id, move |obarray, base, projection| {
+                VariableView { obarray, owner }
+                    .owner_void_value_in_buffer_projected(buf, base, projection)
             })
+    }
+
+    /// [`Self::value_in_buffer`] of a projected cell canonical storage
+    /// answered void for: this owner's binding in BUF, using the
+    /// already-decoded projection.
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn owner_void_value_in_buffer_projected(
+        self,
+        buf: Option<&neovm_edit::buffer::Buffer>,
+        base: SymId,
+        projection: &'static ThreadProjectionDescriptor,
+    ) -> Option<Value> {
+        let Some(slab) = self.owner.slab() else {
+            self.debug_assert_owner_free(base);
+            return None;
+        };
+        owner_value_in_buffer_projected(self.obarray, slab, buf, base, projection)
     }
 
     /// [`Self::value_in_buffer`] of a projected cell canonical storage
@@ -559,10 +595,44 @@ fn projection_behind(
     Some((base, obarray.thread_projection_of(base)?))
 }
 
+/// Direct [`VariableView::value`] fast path when the projection is already
+/// decoded (`Obarray::value_with` or `Obarray::resolve_thread_projection`).
+#[inline]
+fn owner_value_projected(
+    obarray: &Obarray,
+    slab: &OwnerSlab,
+    base: SymId,
+    projection: &'static ThreadProjectionDescriptor,
+) -> Option<Value> {
+    let fast = match slab.default_slot(projection.index()) {
+        SlotState::Bound(binding) => binding
+            .bound()
+            .map(|value| projection.project_quit_flag_read(value)),
+        SlotState::NoBinding => canonical_bufferless_value(projection),
+    };
+    #[cfg(debug_assertions)]
+    {
+        let slow = owner_value_slow(obarray, slab, base);
+        debug_assert_eq!(
+            fast.map(Value::bits),
+            slow.map(Value::bits),
+            "owner_value_projected diverged from slow path for {:?}",
+            neovm_value::intern::resolve_sym(base),
+        );
+    }
+    let _ = (obarray, base);
+    fast
+}
+
 /// [`VariableView::value`] once canonical storage answered void.
-#[cold]
 #[inline(never)]
 fn owner_value(obarray: &Obarray, slab: &OwnerSlab, id: SymId) -> Option<Value> {
+    let (base, projection) = obarray.resolve_thread_projection(id)?;
+    owner_value_projected(obarray, slab, base, projection)
+}
+
+#[cfg(debug_assertions)]
+fn owner_value_slow(obarray: &Obarray, slab: &OwnerSlab, id: SymId) -> Option<Value> {
     let (_, projection) = projection_behind(obarray, id)?;
     match slab.slot(projection.index(), Channel::Default) {
         SlotState::Bound(binding) => binding
@@ -570,6 +640,82 @@ fn owner_value(obarray: &Obarray, slab: &OwnerSlab, id: SymId) -> Option<Value> 
             .map(|value| projection.project_quit_flag_read(value)),
         SlotState::NoBinding => canonical_bufferless_value(projection),
     }
+}
+
+/// Direct [`VariableView::value_in_buffer`] fast path when the projection is
+/// already decoded (`Obarray::value_in_buffer_with`).
+///
+/// # Thread Safety
+/// Exclusive World Baton holder only (`&Context` / `VariableView`); detached
+/// parallel owners never reach this function, so `read_projected_localized_fast`
+/// cannot race Main BLV swaps.
+fn owner_value_in_buffer_projected(
+    obarray: &Obarray,
+    slab: &OwnerSlab,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+    base: SymId,
+    projection: &'static ThreadProjectionDescriptor,
+) -> Option<Value> {
+    let Some(buffer) = buf else {
+        return owner_value_projected(obarray, slab, base, projection);
+    };
+    let fast = match projection.arm() {
+        CanonicalArm::Plain => match slab.default_slot(projection.index()) {
+            SlotState::Bound(binding) => binding
+                .bound()
+                .map(|value| projection.project_quit_flag_read(value)),
+            SlotState::NoBinding => canonical_bufferless_value(projection),
+        },
+        CanonicalArm::Localized(blv) => {
+            let (is_local, canonical) =
+                obarray.read_projected_localized_fast(base, blv, Some(buffer));
+            let state = if is_local {
+                slab.local_slot(projection.index(), buffer.id())
+            } else {
+                slab.default_slot(projection.index())
+            };
+            match state {
+                SlotState::Bound(binding) => binding
+                    .bound()
+                    .map(|value| projection.project_quit_flag_read(value)),
+                SlotState::NoBinding => (!canonical.is_unbound()).then_some(canonical),
+            }
+        }
+        CanonicalArm::Forwarded(builtin) => match builtin.descriptor().as_buffer_obj_fwd() {
+            Some(buf_fwd) => {
+                let channel = if per_buffer_local(buffer, buf_fwd) {
+                    Channel::BufferLocal(buffer.id())
+                } else {
+                    Channel::Default
+                };
+                match slab.slot(projection.index(), channel) {
+                    SlotState::Bound(binding) => binding
+                        .bound()
+                        .map(|value| projection.project_quit_flag_read(value)),
+                    SlotState::NoBinding => buf_fwd
+                        .buffer_slot()
+                        .map(|slot| buffer.slots()[slot.index()]),
+                }
+            }
+            None => match slab.default_slot(projection.index()) {
+                SlotState::Bound(binding) => binding
+                    .bound()
+                    .map(|value| projection.project_quit_flag_read(value)),
+                SlotState::NoBinding => builtin.descriptor().load(),
+            },
+        },
+    };
+    #[cfg(debug_assertions)]
+    {
+        let slow = owner_value_in_buffer_slow(obarray, slab, buf, base);
+        debug_assert_eq!(
+            fast.map(Value::bits),
+            slow.map(Value::bits),
+            "owner_value_in_buffer_projected diverged from slow path for {:?}",
+            neovm_value::intern::resolve_sym(base),
+        );
+    }
+    fast
 }
 
 /// [`VariableView::value_in_buffer`] once canonical storage answered void:
@@ -583,9 +729,20 @@ fn owner_value_in_buffer(
     buf: Option<&neovm_edit::buffer::Buffer>,
     id: SymId,
 ) -> Option<Value> {
+    let (base, projection) = obarray.resolve_thread_projection(id)?;
+    owner_value_in_buffer_projected(obarray, slab, buf, base, projection)
+}
+
+#[cfg(debug_assertions)]
+fn owner_value_in_buffer_slow(
+    obarray: &Obarray,
+    slab: &OwnerSlab,
+    buf: Option<&neovm_edit::buffer::Buffer>,
+    id: SymId,
+) -> Option<Value> {
     let (base, projection) = projection_behind(obarray, id)?;
     let Some(buffer) = buf else {
-        return owner_value(obarray, slab, id);
+        return owner_value_slow(obarray, slab, id);
     };
     let channel = match projection.arm() {
         CanonicalArm::Plain => Channel::Default,
@@ -593,9 +750,6 @@ fn owner_value_in_buffer(
             Some(_) => Channel::BufferLocal(buffer.id()),
             None => Channel::Default,
         },
-        // A per-buffer slot without the local flag holds the live default,
-        // which an owner's default binding shadows, as GNU's let-default
-        // writes every buffer without the flag.
         CanonicalArm::Forwarded(builtin) => match builtin.descriptor().as_buffer_obj_fwd() {
             Some(buf_fwd) if per_buffer_local(buffer, buf_fwd) => Channel::BufferLocal(buffer.id()),
             _ => Channel::Default,
@@ -699,8 +853,9 @@ impl Context {
     ) -> Option<Value> {
         let owner = &self.owner;
         self.obarray
-            .unslotted_value_with(buf, id, move |obarray, id| {
-                VariableView::new(obarray, owner).owner_void_value_in_buffer(buf, id)
+            .unslotted_value_with(buf, id, move |obarray, base, projection| {
+                VariableView::new(obarray, owner)
+                    .owner_void_value_in_buffer_projected(buf, base, projection)
             })
     }
 

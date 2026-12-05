@@ -380,6 +380,32 @@ impl OwnerSlab {
         Some(self.let_quit_suspension_ids.remove(pos).1)
     }
 
+    /// Whether this owner currently holds any buffer-local channel bindings.
+    #[inline(always)]
+    pub(crate) fn has_locals(&self) -> bool {
+        !self.locals.is_empty()
+    }
+
+    /// Direct default-channel lookup without matching on [`Channel`].
+    #[inline(always)]
+    pub(crate) fn default_slot(&self, index: TlsIndex) -> SlotState {
+        let slot = index.slot();
+        self.pages
+            .get(slot / SLOT_PAGE)
+            .and_then(Option::as_deref)
+            .map_or(SlotState::NoBinding, |page| page[slot % SLOT_PAGE])
+    }
+
+    /// Direct buffer-local-channel lookup; short-circuits when `locals` is empty.
+    #[inline(always)]
+    pub(crate) fn local_slot(&self, index: TlsIndex, buffer: BufferId) -> SlotState {
+        if self.locals.is_empty() {
+            return SlotState::NoBinding;
+        }
+        self.locals
+            .get(&(index, buffer))
+            .map_or(SlotState::NoBinding, |value| SlotState::Bound(*value))
+    }
     /// The slot of the variable INDEX names on CHANNEL.
     #[inline]
     #[doc(hidden)]

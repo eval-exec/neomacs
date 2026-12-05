@@ -9159,10 +9159,25 @@ impl<'a> Vm<'a> {
         // `None` for exactly the one variant that does need the context
         // (`BufferObj`), and the slow path's own non-`BufferObj` arm ends at
         // the same call, so the two cannot drift.
-        if let Some(fwd) = sym.forwarded_descriptor()
-            && let Some(value) = fwd.load()
-        {
-            return Ok(value);
+        if let Some(fwd) = sym.forwarded_descriptor() {
+            if let Some(value) = fwd.load() {
+                return Ok(value);
+            }
+            // Thread-projected variables carry a sentinel `LispBufferObjFwd`
+            // (`fwd.load() == None`). Resolve them directly here instead of
+            // falling through `lookup_var_id` -> `find_symbol_value_in_buffer`
+            // -> `projected_value_or_void` -> `projected_value`. Dormant
+            // worlds never hold projections, so plain and non-BufferObj
+            // forwarders never reach this check.
+            if let Some(projection) = fwd.thread_projection() {
+                return match self.ctx.read_projected_value_fast(name_id, projection) {
+                    crate::emacs_core::eval::SymbolValueLookup::Bound(value) => Ok(value),
+                    crate::emacs_core::eval::SymbolValueLookup::Unbound => Err(signal(
+                        LispCondition::VoidVariable,
+                        vec![Value::from_sym_id(name_id)],
+                    )),
+                };
+            }
         }
         self.lookup_var_id(name_id)
     }

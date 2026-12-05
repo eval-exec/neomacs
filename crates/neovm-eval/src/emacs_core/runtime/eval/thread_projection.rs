@@ -23,6 +23,167 @@ use neovm_value::symbol::SetInternalBind;
 use neovm_value::value::Value;
 
 impl Context {
+    /// Hot fast path for reading a thread-projected variable in the current
+    /// buffer (all four pillars: `Vm::fast_path_var_ref`,
+    /// `Context::builtin_var_value_cached`, `Context::forwarded_buffer_obj_value`,
+    /// and `Context::find_symbol_value_by_id`).
+    ///
+    /// - `CanonicalArm::Plain`: channel is always `Channel::Default`; checks
+    ///   `slab.default_slot(index)` without touching `BufferManager`, else
+    ///   returns `projection.plain_value()`.
+    /// - `CanonicalArm::Forwarded(builtin)` (non-`BufferObj`): channel is
+    ///   always `Channel::Default`; checks `slab.default_slot(index)`, else
+    ///   reads derived `*-consed` counters (`LispFwdType::Int`) or
+    ///   `builtin.descriptor().load()`. `BufferObj` falls back to
+    ///   [`Self::projected_value`].
+    /// - `CanonicalArm::Localized(blv)`: uses
+    ///   [`neovm_value::symbol::Obarray::read_projected_localized_fast`] to
+    ///   check the BLV `(alist_epoch, where_buf_id)` cache FIRST (avoiding
+    ///   both `with_tagged_heap` and the `local_variable_binding_cell` alist
+    ///   walk on cache hits, and skipping `slab.locals` hash lookup when
+    ///   `!slab.has_locals()`).
+    ///
+    /// # Thread Safety
+    /// Only the exclusive World Baton holder (Main or a seated/ticketed serial
+    /// turn holding `&Context`) may call this method; detached parallel owners
+    /// never reach it, so BLV `Cell` reads inside
+    /// `read_projected_localized_fast` cannot race any Main BLV swap.
+    #[inline]
+    pub(crate) fn read_projected_value_fast(
+        &self,
+        id: SymId,
+        projection: &ThreadProjectionDescriptor,
+    ) -> SymbolValueLookup {
+        let (fast, localized_is_local) = self.read_projected_value_fast_inner(id, projection);
+        #[cfg(debug_assertions)]
+        self.debug_verify_projected_value_fast(id, projection, fast, localized_is_local);
+        let _ = localized_is_local;
+        fast
+    }
+
+    #[inline]
+    fn read_projected_value_fast_inner(
+        &self,
+        id: SymId,
+        projection: &ThreadProjectionDescriptor,
+    ) -> (SymbolValueLookup, Option<bool>) {
+        match projection.arm() {
+            CanonicalArm::Plain => {
+                if let Some(slab) = self.owner.slab()
+                    && let Some(binding) = slab.default_slot(projection.index()).value()
+                {
+                    let res = match binding.bound() {
+                        Some(value) => {
+                            SymbolValueLookup::Bound(projection.project_quit_flag_read(value))
+                        }
+                        None => SymbolValueLookup::Unbound,
+                    };
+                    return (res, None);
+                }
+                let value = projection.plain_value();
+                let res = if value.is_unbound() {
+                    SymbolValueLookup::Unbound
+                } else {
+                    SymbolValueLookup::Bound(value)
+                };
+                (res, None)
+            }
+            CanonicalArm::Forwarded(builtin) => {
+                let fwd = builtin.descriptor();
+                if fwd.ty() != neovm_value::forward::LispFwdType::BufferObj {
+                    if let Some(slab) = self.owner.slab()
+                        && let Some(binding) = slab.default_slot(projection.index()).value()
+                    {
+                        let res = match binding.bound() {
+                            Some(value) => {
+                                SymbolValueLookup::Bound(projection.project_quit_flag_read(value))
+                            }
+                            None => SymbolValueLookup::Unbound,
+                        };
+                        return (res, None);
+                    }
+                    if fwd.ty() == neovm_value::forward::LispFwdType::Int
+                        && let Some(value) = self.derived_memory_use_read(id)
+                    {
+                        return (SymbolValueLookup::Bound(value), None);
+                    }
+                    let res = match fwd.load() {
+                        Some(value) if !value.is_unbound() => SymbolValueLookup::Bound(value),
+                        _ => SymbolValueLookup::Unbound,
+                    };
+                    return (res, None);
+                }
+                (self.projected_value(id, projection), None)
+            }
+            CanonicalArm::Localized(blv) => {
+                let current = self.edit.buffers.current_buffer();
+                let (is_local, canonical) =
+                    self.obarray.read_projected_localized_fast(id, blv, current);
+                if let Some(slab) = self.owner.slab() {
+                    let state = if is_local {
+                        if let Some(buf) = current {
+                            slab.local_slot(projection.index(), buf.id())
+                        } else {
+                            super::owner_bindings::SlotState::NoBinding
+                        }
+                    } else {
+                        slab.default_slot(projection.index())
+                    };
+                    if let Some(binding) = state.value() {
+                        let res = match binding.bound() {
+                            Some(value) => {
+                                SymbolValueLookup::Bound(projection.project_quit_flag_read(value))
+                            }
+                            None => SymbolValueLookup::Unbound,
+                        };
+                        return (res, Some(is_local));
+                    }
+                }
+                let res = if canonical.is_unbound() {
+                    SymbolValueLookup::Unbound
+                } else {
+                    SymbolValueLookup::Bound(self.project_quit_flag_read(id, canonical))
+                };
+                (res, Some(is_local))
+            }
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn debug_verify_projected_value_fast(
+        &self,
+        id: SymId,
+        projection: &ThreadProjectionDescriptor,
+        fast: SymbolValueLookup,
+        localized_is_local: Option<bool>,
+    ) {
+        if let Some(is_local) = localized_is_local {
+            let expected_local = self
+                .edit
+                .buffers
+                .current_buffer()
+                .is_some_and(|buf| buf.local_variable_binding_cell(id).is_some());
+            debug_assert_eq!(
+                is_local,
+                expected_local,
+                "read_projected_localized_fast channel diverged from buffer local_var_alist for {:?}",
+                neovm_value::intern::resolve_sym(id),
+            );
+        }
+        let slow = self.projected_value(id, projection);
+        let to_bits = |lookup: SymbolValueLookup| match lookup {
+            SymbolValueLookup::Bound(v) => Some(v.bits()),
+            SymbolValueLookup::Unbound => None,
+        };
+        debug_assert_eq!(
+            to_bits(fast),
+            to_bits(slow),
+            "read_projected_value_fast diverged from projected_value for symbol {:?} (arm={:?})",
+            neovm_value::intern::resolve_sym(id),
+            projection.arm(),
+        );
+    }
+
     /// GNU `find_symbol_value` of the variable PROJECTION wraps, for symbol
     /// ID in the current buffer.
     #[cold]
@@ -62,6 +223,11 @@ impl Context {
             }
             CanonicalArm::Forwarded(builtin) => {
                 let fwd = builtin.descriptor();
+                if fwd.ty() == neovm_value::forward::LispFwdType::Int
+                    && let Some(value) = self.derived_memory_use_read(id)
+                {
+                    return SymbolValueLookup::Bound(value);
+                }
                 match fwd.load() {
                     Some(value) => value,
                     None => match fwd.as_buffer_obj_fwd() {

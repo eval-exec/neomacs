@@ -65,7 +65,17 @@ impl Context {
         let sym = self.obarray.get_by_id(id)?;
         match sym.value_cell() {
             ValueCell::Plain(value) => (!value.is_unbound()).then_some(value),
-            ValueCell::Localized(_) | ValueCell::Forwarded(_) => {
+            ValueCell::Forwarded(fwd) => {
+                if let Some(projection) = fwd.thread_projection() {
+                    return match self.read_projected_value_fast(id, projection) {
+                        SymbolValueLookup::Bound(value) => Some(value),
+                        SymbolValueLookup::Unbound => None,
+                    };
+                }
+                let tier = CachedVarReadTier::admit()?;
+                self.read_var_cached_symbol(id, sym, tier)
+            }
+            ValueCell::Localized(_) => {
                 let tier = CachedVarReadTier::admit()?;
                 self.read_var_cached_symbol(id, sym, tier)
             }
