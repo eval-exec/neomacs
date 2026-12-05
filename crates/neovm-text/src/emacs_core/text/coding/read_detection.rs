@@ -8,6 +8,68 @@ use super::{CodingSystemManager, EolType};
 use crate::encoding::{CodingReadSelection, RuntimeCodingSystem};
 use neovm_value::intern::intern;
 
+/// Scalar conclusions collected during the existing file detection reads.
+/// Complete describes the entire source even when detection used `More`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FileUtf8Evidence {
+    #[default]
+    Unavailable,
+    Partial,
+    Complete {
+        chars: usize,
+        eol: FileUtf8Eol,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FileUtf8Eol {
+    #[default]
+    None,
+    Lf,
+    CarriageReturn,
+}
+
+impl FileUtf8Eol {
+    pub(super) fn note(&mut self, byte: u8) {
+        match byte {
+            b'\r' => *self = Self::CarriageReturn,
+            b'\n' if *self == Self::None => *self = Self::Lf,
+            _ => {}
+        }
+    }
+}
+
+/// Evidence stays attached to the exact immutable source that was scanned.
+/// Only read selection can construct this; consumers cannot attach a trusted
+/// count to another slice. It retains no Lisp value or buffer reference.
+pub(crate) struct DetectedFileInput<'a> {
+    bytes: &'a [u8],
+    evidence: FileUtf8Evidence,
+}
+
+impl<'a> DetectedFileInput<'a> {
+    pub(crate) fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+    pub(crate) fn into_parts(self) -> (&'a [u8], FileUtf8Evidence) {
+        (self.bytes, self.evidence)
+    }
+}
+
+pub(crate) struct FileReadSelection<'a> {
+    selection: Option<CodingReadSelection>,
+    input: DetectedFileInput<'a>,
+}
+
+impl<'a> FileReadSelection<'a> {
+    pub(crate) fn selection(&self) -> Option<CodingReadSelection> {
+        self.selection
+    }
+    pub(crate) fn into_input(self) -> DetectedFileInput<'a> {
+        self.input
+    }
+}
+
 pub(crate) fn select(
     coding_systems: &CodingSystemManager,
     coding_system: RuntimeCodingSystem,
@@ -16,13 +78,37 @@ pub(crate) fn select(
     mode: neovm_value::tagged::SymbolMode,
     global: bool,
 ) -> Option<CodingReadSelection> {
+    select_with_evidence::<false>(coding_systems, coding_system, bytes, block, mode, global)
+        .selection
+}
+
+pub(crate) fn select_for_file_gap<'a>(
+    coding_systems: &CodingSystemManager,
+    coding_system: RuntimeCodingSystem,
+    bytes: &'a [u8],
+    block: super::SourceBlock,
+    mode: neovm_value::tagged::SymbolMode,
+    global: bool,
+) -> FileReadSelection<'a> {
+    select_with_evidence::<true>(coding_systems, coding_system, bytes, block, mode, global)
+}
+
+fn select_with_evidence<'a, const CARRY_FILE_GAP: bool>(
+    coding_systems: &CodingSystemManager,
+    coding_system: RuntimeCodingSystem,
+    bytes: &'a [u8],
+    block: super::SourceBlock,
+    mode: neovm_value::tagged::SymbolMode,
+    global: bool,
+) -> FileReadSelection<'a> {
     let eol = runtime_coding_eol(coding_systems, coding_system);
-    match coding_systems
+    let mut evidence = FileUtf8Evidence::Unavailable;
+    let selection = match coding_systems
         .registered_coding(coding_system)
         .and_then(|view| view.attrs().undecided_null_policy(global))
     {
         Some(inhibit_null) => {
-            let detected = detect_undecided_coding(
+            let (detected, collected) = detect_undecided_coding::<CARRY_FILE_GAP>(
                 coding_systems,
                 bytes,
                 coding_systems
@@ -39,6 +125,7 @@ pub(crate) fn select(
                     RuntimeCodingSystem::from_symbol(name),
                 )),
                 DetectedBase::Rebase(name) => {
+                    evidence = collected;
                     Some(CodingReadSelection::Rebase(inherit_detection_eol(
                         coding_systems,
                         RuntimeCodingSystem::from_symbol(name),
@@ -47,16 +134,17 @@ pub(crate) fn select(
                 }
             }
         }
-        // The two arms that are keyed on a byte-order mark rather than on the
-        // category priority list (:6702-6742).
+        // BOM-auto selection has no file proof. Keep its existing decoder,
+        // including the strict three-byte BOM boundary, on the ordinary path.
         None => {
-            let found = detect_bom_auto_coding(coding_systems, coding_system, bytes, block, mode)?;
-            Some(CodingReadSelection::Rebase(inherit_detection_eol(
-                coding_systems,
-                found,
-                eol,
-            )))
+            detect_bom_auto_coding(coding_systems, coding_system, bytes, block, mode).map(|found| {
+                CodingReadSelection::Rebase(inherit_detection_eol(coding_systems, found, eol))
+            })
         }
+    };
+    FileReadSelection {
+        selection,
+        input: DetectedFileInput { bytes, evidence },
     }
 }
 
@@ -90,22 +178,36 @@ fn inherit_detection_eol(
 /// inspecting the byte pattern, mirroring GNU's `detect_coding`: walk the
 /// configured detection categories in priority order and return the first
 /// defined coding system whose category accepts the bytes.
-fn detect_undecided_coding(
+fn detect_undecided_coding<const CARRY_FILE_GAP: bool>(
     coding_systems: &super::CodingSystemManager,
     bytes: &[u8],
     prefer_utf_8: bool,
     inhibit_null: bool,
     block: super::SourceBlock,
     mode: neovm_value::tagged::SymbolMode,
-) -> super::DetectedBase {
-    super::detect_highest_coding_system_for_unibyte_bytes(
-        coding_systems,
-        bytes,
-        block,
-        mode,
-        inhibit_null,
-        prefer_utf_8,
-    )
+) -> (super::DetectedBase, FileUtf8Evidence) {
+    if CARRY_FILE_GAP {
+        super::detect_highest_coding_system_with_file_evidence::<true>(
+            coding_systems,
+            bytes,
+            block,
+            mode,
+            inhibit_null,
+            prefer_utf_8,
+        )
+    } else {
+        (
+            super::detect_highest_coding_system_for_unibyte_bytes(
+                coding_systems,
+                bytes,
+                block,
+                mode,
+                inhibit_null,
+                prefer_utf_8,
+            ),
+            FileUtf8Evidence::Unavailable,
+        )
+    }
 }
 
 /// The BOM-detecting arms of GNU's `detect_coding` (src/coding.c:6702-6742).
@@ -184,7 +286,7 @@ fn detect_bom_auto_coding(
             let mut detection = super::DetectInfo::default();
             if bytes.iter().all(|byte| byte.is_ascii()) {
                 Some(without_signature)
-            } else if !super::detect_utf_8(bytes, 0, false, block, &mut detection) {
+            } else if !super::detect_utf_8::<false>(bytes, 0, false, block, &mut detection) {
                 None
             } else if detection.found & super::cat_mask(super::CodingCat::Utf8Sig) != 0 {
                 // GNU's strict `src + 3 < src_end` requires a following byte.
@@ -251,3 +353,7 @@ pub(crate) fn adjusted_coding_name(
             RuntimeCodingSystem::from_symbol(names[index as usize])
         })
 }
+
+#[cfg(test)]
+#[path = "tests/file_gap_reuse.rs"]
+mod file_gap_reuse_tests;

@@ -5335,6 +5335,15 @@ fn apply_entry_detection<H: TextHost>(
             .unwrap_or(Value::NIL)
             .is_truthy(),
     );
+    apply_read_selection(selection, coding, reported_coding, effective_decoder)
+}
+
+fn apply_read_selection(
+    selection: Option<CodingReadSelection>,
+    coding: &mut RuntimeCodingSystem,
+    reported_coding: &mut RuntimeCodingSystem,
+    effective_decoder: &mut EffectiveDecoder,
+) -> bool {
     match selection {
         None | Some(CodingReadSelection::Existing(_)) => false,
         Some(CodingReadSelection::IdentityOnly(candidate)) => {
@@ -6099,6 +6108,109 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
     ))
 }
 
+/// Raw input or the exact borrowed file source returned by read selection.
+enum DecodeInput<'a> {
+    Raw(&'a [u8]),
+    FileGap(crate::emacs_core::coding::read_detection::DetectedFileInput<'a>),
+}
+
+impl<'a> DecodeInput<'a> {
+    fn bytes(&self) -> &'a [u8] {
+        match self {
+            Self::Raw(bytes) => bytes,
+            Self::FileGap(input) => input.bytes(),
+        }
+    }
+}
+
+/// A fully validated, unchanged-byte FileGap conversion. Its constructor is
+/// private and consumes the detector-bound source; no count can be rebound to
+/// another byte slice. The general decoder remains the only fallback.
+struct ValidatedFileGap<'a> {
+    bytes: &'a [u8],
+    chars: usize,
+    eol: crate::emacs_core::coding::DecodeEolResolution,
+}
+
+fn file_gap_unchanged_eol(
+    evidence: crate::emacs_core::coding::read_detection::FileUtf8Eol,
+    configured: crate::emacs_core::coding::EolType,
+    conversion: crate::emacs_core::coding::EolConversion,
+) -> Option<crate::emacs_core::coding::DecodeEolResolution> {
+    use crate::emacs_core::coding::read_detection::FileUtf8Eol;
+    use crate::emacs_core::coding::{DecodeEolResolution, EolConversion, EolType, ResolvedEol};
+    if conversion != EolConversion::Enabled {
+        return None;
+    }
+    match (configured, evidence) {
+        (EolType::Unix, FileUtf8Eol::None | FileUtf8Eol::Lf) => {
+            Some(DecodeEolResolution::Specified(ResolvedEol::Unix))
+        }
+        (EolType::Undecided, FileUtf8Eol::Lf) => {
+            Some(DecodeEolResolution::Adjusted(ResolvedEol::Unix))
+        }
+        (EolType::Undecided, FileUtf8Eol::None) => Some(DecodeEolResolution::NotSeen),
+        (_, FileUtf8Eol::CarriageReturn)
+        | (EolType::Dos | EolType::Mac, FileUtf8Eol::None | FileUtf8Eol::Lf) => None,
+    }
+}
+
+impl<'a> ValidatedFileGap<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn from_detected<H: TextHost>(
+        input: crate::emacs_core::coding::read_detection::DetectedFileInput<'a>,
+        ctx: &H,
+        entry: CodingEntry,
+        coding: RuntimeCodingSystem,
+        codecs: &ResolvedCodecs,
+        dst_multibyte: bool,
+        translation: &crate::emacs_core::coding::ResolvedTranslationTables,
+        configured_eol: crate::emacs_core::coding::EolType,
+    ) -> Option<Self> {
+        use crate::emacs_core::coding::read_detection::FileUtf8Evidence;
+        let (bytes, FileUtf8Evidence::Complete { chars, eol }) = input.into_parts() else {
+            return None;
+        };
+        // Match GNU coding.c:7930 before considering any payload copy.
+        if entry != CodingEntry::FileGap
+            || !dst_multibyte
+            || !codecs.custom_utf8_plain
+            // These dispatch arms precede custom_utf8_plain. In particular,
+            // HZ can be recognized by a pre-write hook even with no post-read
+            // hook; keep that existing codec on its ordinary decode path.
+            || codecs.utf7.is_some()
+            || codecs.hz.is_some()
+            || codecs.emacs_mule
+            || codecs.no_conv_multibyte
+            || codecs.utf8_signature
+            || codecs.custom_raw_text
+            || !codecs.ascii_compatible
+            || !translation.is_empty()
+            || ctx
+                .forwarded_variable_value(intern("disable-ascii-optimization"))
+                .unwrap_or_else(|| {
+                    ctx.visible_variable_value_or_nil(intern("disable-ascii-optimization"))
+                })
+                .is_truthy()
+            || ctx
+                .coding_systems()
+                .registered_coding(coding)
+                .is_none_or(|view| view.attrs().post_read_conversion.is_some())
+        {
+            return None;
+        }
+        let eol = file_gap_unchanged_eol(eol, configured_eol, ctx.eol_conversion())?;
+        Some(Self { bytes, chars, eol })
+    }
+
+    fn into_text(self) -> neovm_value::heap_types::LispString {
+        neovm_value::heap_types::LispString::from_emacs_bytes_with_chars(
+            self.bytes.to_vec(),
+            self.chars,
+        )
+    }
+}
+
 /// Shared non-hook decode pipeline used by both
 /// [`builtin_coding_string_in_context`] (decode path) and
 /// [`decode_raw_bytes_in_context`] (file and subprocess I/O).
@@ -6110,7 +6222,7 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
 #[allow(clippy::too_many_arguments)]
 fn decode_non_hook_bytes_core<H: TextHost>(
     ctx: &H,
-    bytes: &[u8],
+    input: DecodeInput<'_>,
     coding: RuntimeCodingSystem,
     mut reported_coding: RuntimeCodingSystem,
     effective_decoder: EffectiveDecoder,
@@ -6120,6 +6232,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     run: &mut CodingRun<'_>,
     nocopy_source: Option<Value>,
 ) -> Result<(DecodedCoreText, RuntimeCodingSystem), neovm_value::error::Flow> {
+    let bytes = input.bytes();
     let skips_decode_translation = effective_decoder == EffectiveDecoder::RetainedUndecided
         || codecs.custom_raw_text
         || matches!(codecs.fallback, NativeFallback::RawText)
@@ -6129,6 +6242,27 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     } else {
         crate::emacs_core::coding::ResolvedTranslationTables::resolve_registered(ctx, coding, false)
     };
+
+    let decoded_eol = runtime_coding_eol(ctx.coding_systems(), coding);
+    if let DecodeInput::FileGap(input) = input
+        && let Some(validated) = ValidatedFileGap::from_detected(
+            input,
+            ctx,
+            entry,
+            coding,
+            codecs,
+            dst_multibyte,
+            &decode_translation,
+            decoded_eol,
+        )
+    {
+        // The proof came from the exact complete source used by detection.
+        // EOL has already been classified in that same scan and changes no
+        // bytes here; keep `NotSeen` distinct so the reported name stays put.
+        run.record(SourceConsumed::all(validated.bytes));
+        let reported = adjusted_coding_name(ctx.coding_systems(), reported_coding, validated.eol);
+        return Ok((DecodedCoreText::Owned(validated.into_text()), reported));
+    }
 
     // GNU `decode_coding_gap` (`src/coding.c:7930-7995`) skips `decode_coding`
     // and `produce_charset` for pure-ASCII files under ASCII-compatible codings,
@@ -6149,7 +6283,6 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     // so collapsing CR LF in the SOURCE bytes would never see it.  The name is
     // spent up front so the arms and the fall-through cannot collapse a second
     // time -- decoding is not idempotent ("\r\r\n\n" collapses twice).
-    let decoded_eol = runtime_coding_eol(ctx.coding_systems(), coding);
     // GNU's decoders, each of which reports `coding->consumed` for itself;
     // see `decode_units`.  The end-of-line lookahead is passed in rather
     // than derived from the name because the name's EOL leg was spent
@@ -6841,7 +6974,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
                     let source_bytes = lisp_string_coding_source_bytes(source_lisp_str);
                     decode_non_hook_bytes_core(
                         ctx,
-                        &source_bytes,
+                        DecodeInput::Raw(&source_bytes),
                         coding,
                         reported_coding,
                         effective_decoder,
@@ -7277,14 +7410,35 @@ fn decode_raw_bytes_in_context_body<H: TextHost>(
             state.effective_decoder
         });
 
-    apply_entry_detection(
-        ctx,
-        entry,
-        bytes,
-        &mut coding,
-        &mut reported_coding,
-        &mut effective_decoder,
-    );
+    let input = if entry == CodingEntry::FileGap {
+        let selected = crate::emacs_core::coding::read_detection::select_for_file_gap(
+            ctx.coding_systems(),
+            coding,
+            bytes,
+            crate::emacs_core::coding::SourceBlock::More,
+            ctx.symbol_mode(),
+            ctx.forwarded_variable_value(intern("inhibit-null-byte-detection"))
+                .unwrap_or(Value::NIL)
+                .is_truthy(),
+        );
+        apply_read_selection(
+            selected.selection(),
+            &mut coding,
+            &mut reported_coding,
+            &mut effective_decoder,
+        );
+        DecodeInput::FileGap(selected.into_input())
+    } else {
+        apply_entry_detection(
+            ctx,
+            entry,
+            bytes,
+            &mut coding,
+            &mut reported_coding,
+            &mut effective_decoder,
+        );
+        DecodeInput::Raw(bytes)
+    };
 
     context_coding_name(ctx, Value::from_sym_id(coding.symbol()))?;
     let codecs = ResolvedCodecs::resolve(ctx, coding, false, effective_decoder);
@@ -7318,7 +7472,7 @@ fn decode_raw_bytes_in_context_body<H: TextHost>(
 
     let (decoded, reported_coding) = decode_non_hook_bytes_core(
         ctx,
-        bytes,
+        input,
         coding,
         reported_coding,
         effective_decoder,
@@ -8067,3 +8221,7 @@ impl DecodedSource {
         &self.runs
     }
 }
+
+#[cfg(test)]
+#[path = "encoding/tests/file_gap_eol.rs"]
+mod file_gap_eol_tests;

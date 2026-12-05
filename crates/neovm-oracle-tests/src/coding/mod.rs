@@ -9,6 +9,7 @@ mod default_char;
 mod definition_publication;
 mod detection_state;
 mod eol_decode_matrix;
+mod file_utf8_carry_semantics;
 mod find_coding_systems;
 mod metadata;
 mod null_detection;

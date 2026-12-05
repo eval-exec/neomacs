@@ -19,6 +19,7 @@
 mod bootstrap;
 pub(crate) mod codec_view;
 pub(crate) mod read_detection;
+use read_detection::{FileUtf8Eol, FileUtf8Evidence};
 mod registry;
 pub use codec_view::{BootstrapCodecRecipe, CodecBom, CodecEndian, SingleByteCodec};
 use codec_view::{CodingAttrs, RegisteredCodingView};
@@ -5703,6 +5704,25 @@ struct DetectInfo {
     checked: u32,
     found: u32,
     rejected: u32,
+    utf8_extent: CanonicalUtf8Extent,
+}
+
+/// Strict scalar UTF-8 extent, distinct from GNU's deliberately broader
+/// detector acceptance (raw/extended/overlong forms still use its old path).
+#[derive(Clone, Copy, Default)]
+enum CanonicalUtf8Extent {
+    #[default]
+    Unavailable,
+    Partial,
+    Complete {
+        chars: usize,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CanonicalUtf8 {
+    Supported,
+    Unsupported,
 }
 
 /// `latin-extra-code-table` entry test (mule-conf.el sets 0x91-0x96).
@@ -5822,7 +5842,7 @@ impl SourceBlock {
 }
 
 /// Port of coding.c `detect_coding_utf_8`.
-fn detect_utf_8(
+fn detect_utf_8<const CARRY_FILE_GAP: bool>(
     bytes: &[u8],
     head_ascii: usize,
     multibytep: bool,
@@ -5830,6 +5850,9 @@ fn detect_utf_8(
     di: &mut DetectInfo,
 ) -> bool {
     di.checked |= MASK_UTF_8;
+    if CARRY_FILE_GAP {
+        di.utf8_extent = CanonicalUtf8Extent::Unavailable;
+    }
     let nbytes = bytes.len();
     let mut nchars = head_ascii;
     let mut bom_found = false;
@@ -5840,12 +5863,19 @@ fn detect_utf_8(
         start += 3;
         nchars += 1;
     }
+    let mut canonical = if !multibytep && !bom_found {
+        CanonicalUtf8::Supported
+    } else {
+        CanonicalUtf8::Unsupported
+    };
     let mut src = DetectSrc::new(bytes, start, multibytep);
 
     loop {
         let src_base = src.pos;
         let Some(c) = src.next() else {
-            return detect_utf_8_no_more(nbytes, src_base, src.pos, bom_found, nchars, block, di);
+            return detect_utf_8_no_more::<CARRY_FILE_GAP>(
+                nbytes, src_base, src.pos, bom_found, nchars, canonical, block, di,
+            );
         };
         if c < 0 || c < 0x80 {
             nchars += 1;
@@ -5858,40 +5888,64 @@ fn detect_utf_8(
         // c is a positive 8-bit lead; read continuation octets as raw bytes.
         let c = c as u8;
         let Some(c1) = src.next() else {
-            return detect_utf_8_no_more(nbytes, src_base, src.pos, bom_found, nchars, block, di);
+            return detect_utf_8_no_more::<CARRY_FILE_GAP>(
+                nbytes, src_base, src.pos, bom_found, nchars, canonical, block, di,
+            );
         };
         if c1 < 0 || (c1 as u8 & 0xC0) != 0x80 {
             di.rejected |= MASK_UTF_8;
             return false;
         }
         if (c & 0xE0) == 0xC0 {
+            if CARRY_FILE_GAP && c < 0xC2 {
+                canonical = CanonicalUtf8::Unsupported;
+            }
             nchars += 1;
             continue;
         }
         let Some(c2) = src.next() else {
-            return detect_utf_8_no_more(nbytes, src_base, src.pos, bom_found, nchars, block, di);
+            return detect_utf_8_no_more::<CARRY_FILE_GAP>(
+                nbytes, src_base, src.pos, bom_found, nchars, canonical, block, di,
+            );
         };
         if c2 < 0 || (c2 as u8 & 0xC0) != 0x80 {
             di.rejected |= MASK_UTF_8;
             return false;
         }
         if (c & 0xF0) == 0xE0 {
+            if CARRY_FILE_GAP
+                && ((c == 0xE0 && c1 < 0xA0)
+                || (c == 0xED && c1 >= 0xA0)
+                // Exact three-byte BOM is not `bom_found` in GNU, but it
+                // remains outside the bounded no-signature reuse contract.
+                || (src_base == 0 && c == 0xEF && c1 == 0xBB && c2 == 0xBF))
+            {
+                canonical = CanonicalUtf8::Unsupported;
+            }
             nchars += 1;
             continue;
         }
         let Some(c3) = src.next() else {
-            return detect_utf_8_no_more(nbytes, src_base, src.pos, bom_found, nchars, block, di);
+            return detect_utf_8_no_more::<CARRY_FILE_GAP>(
+                nbytes, src_base, src.pos, bom_found, nchars, canonical, block, di,
+            );
         };
         if c3 < 0 || (c3 as u8 & 0xC0) != 0x80 {
             di.rejected |= MASK_UTF_8;
             return false;
         }
         if (c & 0xF8) == 0xF0 {
+            if CARRY_FILE_GAP && (c > 0xF4 || (c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 >= 0x90))
+            {
+                canonical = CanonicalUtf8::Unsupported;
+            }
             nchars += 1;
             continue;
         }
         let Some(c4) = src.next() else {
-            return detect_utf_8_no_more(nbytes, src_base, src.pos, bom_found, nchars, block, di);
+            return detect_utf_8_no_more::<CARRY_FILE_GAP>(
+                nbytes, src_base, src.pos, bom_found, nchars, canonical, block, di,
+            );
         };
         if c4 < 0 || (c4 as u8 & 0xC0) != 0x80 {
             di.rejected |= MASK_UTF_8;
@@ -5905,15 +5959,25 @@ fn detect_utf_8(
 
 /// The coding.c `no_more_source:` tail of `detect_coding_utf_8`, reached when
 /// the source ends mid-character (`src_base < src`).
-fn detect_utf_8_no_more(
+fn detect_utf_8_no_more<const CARRY_FILE_GAP: bool>(
     nbytes: usize,
     src_base: usize,
     src: usize,
     bom_found: bool,
     nchars: usize,
+    canonical: CanonicalUtf8,
     block: SourceBlock,
     di: &mut DetectInfo,
 ) -> bool {
+    if CARRY_FILE_GAP {
+        di.utf8_extent = if src_base < src {
+            CanonicalUtf8Extent::Partial
+        } else if src_base == nbytes && canonical == CanonicalUtf8::Supported {
+            CanonicalUtf8Extent::Complete { chars: nchars }
+        } else {
+            CanonicalUtf8Extent::Unavailable
+        };
+    }
     // `if (src_base < src && coding->mode & CODING_MODE_LAST_BLOCK)`, :1215.
     if src_base < src && block.is_last() {
         di.rejected |= MASK_UTF_8;
@@ -6689,8 +6753,27 @@ pub(crate) fn detect_highest_coding_system_for_unibyte_bytes(
     inhibit_null: bool,
     prefer_utf_8: bool,
 ) -> DetectedBase {
+    detect_highest_coding_system_with_file_evidence::<false>(
+        mgr,
+        bytes,
+        block,
+        mode,
+        inhibit_null,
+        prefer_utf_8,
+    )
+    .0
+}
+
+fn detect_highest_coding_system_with_file_evidence<const CARRY_FILE_GAP: bool>(
+    mgr: &CodingSystemManager,
+    bytes: &[u8],
+    block: SourceBlock,
+    mode: SymbolMode,
+    inhibit_null: bool,
+    prefer_utf_8: bool,
+) -> (DetectedBase, FileUtf8Evidence) {
     let bindings = coding_category_bindings(mgr, mode);
-    let scan = scan_undecided(
+    let scan = scan_undecided::<CARRY_FILE_GAP>(
         &bindings,
         bytes,
         bytes.len(),
@@ -6705,7 +6788,10 @@ pub(crate) fn detect_highest_coding_system_for_unibyte_bytes(
     );
     // A decoder resolves EOL after character conversion. Decorating the name
     // from raw bytes here loses whether its EOL was fixed by the definition.
-    detect_coding_found(mgr, &bindings.priorities, &bindings.systems, &scan, mode)
+    (
+        detect_coding_found(mgr, &bindings.priorities, &bindings.systems, &scan, mode),
+        scan.file_utf8,
+    )
 }
 
 /// GNU `EOL_SEEN_*` summary of the line terminators found in DATA.
@@ -6843,6 +6929,7 @@ struct UndecidedScan {
     /// is GNU's `i == coding_category_raw_text`: the walk ran to the end
     /// without settling on one.
     found_at: Option<usize>,
+    file_utf8: FileUtf8Evidence,
 }
 
 /// The half of GNU's undecided detection that is literally the same code in
@@ -6878,7 +6965,7 @@ struct UndecidedScan {
 /// only as a FALLBACK, after a priority walk that the null byte NARROWED to the
 /// UTF-16 categories rather than closed (:6614-6618 narrowing, :6683-6684
 /// fallback).
-fn scan_undecided(
+fn scan_undecided<const CARRY_FILE_GAP: bool>(
     bindings: &CodingDetectionBindings,
     bytes: &[u8],
     src_chars: usize,
@@ -6893,6 +6980,7 @@ fn scan_undecided(
     let mut null_byte_found = false;
     let mut eight_bit_found = false;
     let mut head_ascii = 0usize;
+    let mut file_eol = FileUtf8Eol::None;
 
     // ASCII skip loop (coding.c:8732).  ISO escape early-detection runs the ISO
     // detector when an ESC/SI/SO appears before any 8-bit byte.
@@ -6905,6 +6993,9 @@ fn scan_undecided(
                 break;
             }
         } else if c < 0x20 {
+            if CARRY_FILE_GAP {
+                file_eol.note(c);
+            }
             if (c == 0x1B || c == 0x0F || c == 0x0E) && di.checked == 0 {
                 if detect_iso_2022(bytes, 0, multibytep, &mut di) {
                     if (di.rejected & cat_mask(CodingCat::Iso7Else)) == 0 {
@@ -6952,7 +7043,7 @@ fn scan_undecided(
                 di.checked |= !MASK_UTF_16;
                 di.rejected |= !MASK_UTF_16;
             } else if stop == WalkStop::AtFirstFoundPreferUtf8
-                && detect_utf_8(bytes, head_ascii, multibytep, block, &mut di)
+                && detect_utf_8::<CARRY_FILE_GAP>(bytes, head_ascii, multibytep, block, &mut di)
             {
                 // GNU prefers the UTF-8 categories, preserving their bound
                 // coding systems and priority order (coding.c:6619-6624).
@@ -6988,7 +7079,7 @@ fn scan_undecided(
                         }
                     }
                 } else {
-                    run_detector(
+                    run_detector::<CARRY_FILE_GAP>(
                         cat, bytes, head_ascii, src_chars, multibytep, block, &mut di,
                     )
                 };
@@ -7000,7 +7091,20 @@ fn scan_undecided(
         }
     }
 
+    let file_utf8 = if CARRY_FILE_GAP && i == bytes.len() {
+        match di.utf8_extent {
+            CanonicalUtf8Extent::Complete { chars } => FileUtf8Evidence::Complete {
+                chars,
+                eol: file_eol,
+            },
+            CanonicalUtf8Extent::Partial => FileUtf8Evidence::Partial,
+            CanonicalUtf8Extent::Unavailable => FileUtf8Evidence::Unavailable,
+        }
+    } else {
+        FileUtf8Evidence::Unavailable
+    };
     UndecidedScan {
+        file_utf8,
         di,
         null_byte_found,
         found_at,
@@ -7134,7 +7238,8 @@ fn detect_categories(
         di,
         null_byte_found,
         found_at: _,
-    } = scan_undecided(
+        file_utf8: _,
+    } = scan_undecided::<false>(
         bindings,
         bytes,
         src_chars,
@@ -7204,7 +7309,7 @@ fn detect_categories(
 /// :8827).  The RETURN VALUE is half of the walk's break condition -- GNU
 /// requires the detector to return non-zero AND the category's `found` bit --
 /// so it is returned here rather than dropped.
-fn run_detector(
+fn run_detector<const CARRY_FILE_GAP: bool>(
     cat: usize,
     bytes: &[u8],
     head_ascii: usize,
@@ -7217,7 +7322,7 @@ fn run_detector(
         || cat == CodingCat::Utf8Auto as usize
         || cat == CodingCat::Utf8Sig as usize
     {
-        detect_utf_8(bytes, head_ascii, multibytep, block, di)
+        detect_utf_8::<CARRY_FILE_GAP>(bytes, head_ascii, multibytep, block, di)
     } else if (CodingCat::Utf16Auto as usize..=CodingCat::Utf16LeNosig as usize).contains(&cat) {
         detect_utf_16(bytes, src_chars, block, di)
     } else if cat == CodingCat::EmacsMule as usize {
