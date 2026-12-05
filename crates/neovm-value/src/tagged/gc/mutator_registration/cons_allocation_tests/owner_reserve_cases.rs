@@ -2468,3 +2468,362 @@ pub(super) fn owner_cons_reserve_keeper_full_walk_return_invalidates_pre_stop_cl
         drop(keeper);
     });
 }
+
+/// Production batch grant (`ParallelHeapEra::grant_owner_cons_reserves_stopped`)
+/// returns per-owner outcomes in input order without silent skips or breaching
+/// the stop, exposes `ClosedConsReserve::{owner_key, registration}` for A1's
+/// full `MutatorKey` assertion, and supports per-owner retire reclaim via
+/// `ParallelHeapEra::reclaim_retired_owner_cons` without a full GC stop.
+pub(super) fn owner_cons_reserve_batch_grant_per_owner_outcomes_and_retire_reclaim<K, W>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+    world_roots: W,
+) where
+    K: EraKeeper + std::fmt::Debug,
+    W: Copy
+        + for<'k, 's, 'e, 'o> Fn(
+            &'k K,
+            &'s mut AllStopped<'e>,
+            &'o mut Vec<Value>,
+        ) -> Result<
+            Vec<*mut *mut crate::tagged::header::MarkerObj>,
+            RendezvousError,
+        >,
+{
+    let mut foreign_key_slot = None;
+    roots_era(&mut |era, _fixture| {
+        let foreign_owner = activate(era.register(1900, 0).unwrap(), era.heap_identity(), 1900);
+        foreign_key_slot = Some(foreign_owner.key());
+        retire(foreign_owner);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+    let foreign_key = foreign_key_slot.expect("foreign key from prior era");
+
+    roots_era(&mut |era, _fixture| {
+        let mut owner_a = activate(era.register(1901, 0).unwrap(), era.heap_identity(), 1901);
+        let mut owner_b = activate(era.register(1902, 0).unwrap(), era.heap_identity(), 1902);
+        let key_a = owner_a.key();
+        let key_b = owner_b.key();
+
+        owner_a.enter_native(&[]).unwrap();
+        owner_b.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+
+        // Empty batch succeeds without touching the legacy image.
+        let empty = era
+            .grant_owner_cons_reserves_stopped(&stopped, &[])
+            .expect("empty batch grant");
+        assert!(empty.is_empty());
+
+        // Mixed batch: valid A, foreign key, duplicate A (already bound by entry
+        // 0), valid B. Refusals are reported per-owner in order; valid B still
+        // succeeds in the same stop.
+        let requests = [
+            (key_a, MeasuredInterval::zero()),
+            (foreign_key, MeasuredInterval::zero()),
+            (key_a, MeasuredInterval::zero()),
+            (key_b, MeasuredInterval::zero()),
+        ];
+        let outcomes = era
+            .grant_owner_cons_reserves_stopped(&stopped, &requests)
+            .expect("batch grant must not fail the stop on per-owner refusals");
+        assert_eq!(outcomes.len(), 4);
+
+        let mut iter = outcomes.into_iter();
+        let (out_k0, out_r0) = iter.next().unwrap();
+        let (out_k1, out_r1) = iter.next().unwrap();
+        let (out_k2, out_r2) = iter.next().unwrap();
+        let (out_k3, out_r3) = iter.next().unwrap();
+
+        assert_eq!(out_k0, key_a);
+        let closed_a = out_r0.expect("owner A grant");
+        assert_eq!(closed_a.owner_key(), Some(key_a));
+        assert_eq!(closed_a.registration(), Some(key_a.registration()));
+
+        assert_eq!(out_k1, foreign_key);
+        assert_eq!(out_r1.unwrap_err(), ReserveError::ForeignOwner);
+
+        assert_eq!(out_k2, key_a);
+        assert_eq!(out_r2.unwrap_err(), ReserveError::NotOwnersBook);
+
+        assert_eq!(out_k3, key_b);
+        let closed_b = out_r3.expect("owner B grant");
+        assert_eq!(closed_b.owner_key(), Some(key_b));
+        assert_eq!(closed_b.registration(), Some(key_b.registration()));
+
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+
+        let mut book_a = closed_a.into_active();
+        let mut book_b = closed_b.into_active();
+        let mut region_a = OwnerAllocRegion::new();
+        let mut region_b = OwnerAllocRegion::new();
+
+        book_a.carve_cons_detached(&mut region_a).unwrap();
+        for _ in 0..7 {
+            reserve_tests::handed_cons(region_a.take_cons_cell().expect("cell A"));
+        }
+        let token_a = book_a.close_for_stop_detached(&mut region_a).unwrap();
+        assert_eq!(token_a.verify(&owner_a, &book_a, &region_a), Ok(()));
+
+        book_b.carve_cons_detached(&mut region_b).unwrap();
+        for _ in 0..9 {
+            reserve_tests::handed_cons(region_b.take_cons_cell().expect("cell B"));
+        }
+        let token_b = book_b.close_for_stop_detached(&mut region_b).unwrap();
+        assert_eq!(token_b.verify(&owner_b, &book_b, &region_b), Ok(()));
+
+        // Retire owner A and reclaim its closed lease through the public
+        // ParallelHeapEra::reclaim_retired_owner_cons without a full GC stop.
+        retire(owner_a);
+        era.reclaim_retired_owner_cons()
+            .expect("public retire reclaim");
+        assert!(!book_a.holds_reserve());
+        drop(book_a);
+        assert!(book_b.holds_reserve());
+
+        // Owner B's lease remains live until returned by collect_stopped.
+        let mut stopped = era.stop().unwrap();
+        assert!(era.has_owner_cons_reserves_for_test(&stopped).unwrap());
+        era.collect_stopped(&mut stopped, world_roots)
+            .expect("collect_stopped returns owner B lease");
+        assert!(!era.has_owner_cons_reserves_for_test(&stopped).unwrap());
+        complete(stopped);
+
+        assert!(!book_b.holds_reserve());
+        drop(book_b);
+        retire(owner_b);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+}
+
+/// RED row (young-log refusal fail-closed): when canonical young-log recording
+/// refuses inside `note_cons_block` (both on a fresh cons block and when
+/// reusing an empty block), `grant_at_stop_for_registration` returns
+/// `Err(ReserveError::CollectorBusy)` instead of panicking, rewinds the block
+/// tail to 0, records no lease, credits no `owner_reserved_blocks`, and leaves
+/// `active_cons_book_id == 0`.
+pub(super) fn owner_cons_reserve_young_log_refusal_rewinds_tail_and_records_no_lease<K>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+) where
+    K: EraKeeper + std::fmt::Debug,
+{
+    roots_era(&mut |era, _fixture| {
+        let mut owner = activate(era.register(1903, 0).unwrap(), era.heap_identity(), 1903);
+        let owner_key = owner.key();
+        let mut book = OwnerEraReserve::for_registration(owner_key);
+
+        owner.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        with_stopped_legacy_heap(&era, &stopped, |heap| {
+            // Ensure every existing block has a non-zero tail so the first
+            // attempt exercises the fresh-block mint path.
+            let _ = heap.alloc_cons(Value::fixnum(1), Value::fixnum(2));
+            heap.close_alloc_regions();
+            let blocks_before_fresh = heap.cons_blocks.len();
+
+            let proof = crate::tagged::gc::scan_contract::StoppedMutatorsProof::for_test();
+            let young_id = heap._satb_layout_reserve.current_young_id();
+            let loan = heap
+                ._satb_layout_reserve
+                .take_young_loan(young_id, &proof)
+                .expect("loan legacy young log to force note_cons_block refusal");
+
+            // Attempt 1: fresh-block branch of mint_cons_block.
+            let err1 = book
+                .grant_at_stop_for_registration(
+                    &stopped,
+                    heap,
+                    true,
+                    MeasuredInterval {
+                        conses: (crate::tagged::gc::CONS_BLOCK_SIZE as u64) * 2,
+                    },
+                    owner_key,
+                )
+                .expect_err("loaned young log must fail closed with CollectorBusy");
+            assert_eq!(err1, ReserveError::CollectorBusy);
+            assert!(!book.holds_reserve());
+            assert!(!heap.has_owner_cons_reserves());
+            assert_eq!(owner.active_cons_book_id(), 0);
+            assert_eq!(heap.cons_blocks.len(), blocks_before_fresh + 1);
+            let fresh_idx = blocks_before_fresh;
+            assert_eq!(
+                heap.cons_blocks[fresh_idx].next_index(),
+                0,
+                "fresh cons block tail must be rewound to 0 on young-log refusal"
+            );
+
+            // Attempt 2: existing-empty-block branch of mint_cons_block (reuses
+            // `fresh_idx` whose tail is now 0).
+            let err2 = book
+                .grant_at_stop_for_registration(
+                    &stopped,
+                    heap,
+                    true,
+                    MeasuredInterval::zero(),
+                    owner_key,
+                )
+                .expect_err("loaned young log on empty block must fail closed with CollectorBusy");
+            assert_eq!(err2, ReserveError::CollectorBusy);
+            assert!(!book.holds_reserve());
+            assert!(!heap.has_owner_cons_reserves());
+            assert_eq!(owner.active_cons_book_id(), 0);
+            assert_eq!(
+                heap.cons_blocks.len(),
+                blocks_before_fresh + 1,
+                "empty block branch must not allocate an extra block"
+            );
+            assert_eq!(
+                heap.cons_blocks[fresh_idx].next_index(),
+                0,
+                "existing empty block tail must be rewound to 0 on young-log refusal"
+            );
+
+            // Return the young-log loan; subsequent grant reuses `fresh_idx`
+            // and succeeds cleanly.
+            heap._satb_layout_reserve
+                .return_young_loan(loan, &proof)
+                .expect("return legacy young log loan");
+            book.grant_at_stop_for_registration(
+                &stopped,
+                heap,
+                true,
+                MeasuredInterval::zero(),
+                owner_key,
+            )
+            .expect("grant succeeds once young log is resident");
+            assert!(book.holds_reserve());
+            assert!(heap.has_owner_cons_reserves());
+            assert_eq!(book.first_leased_block_for_test(), fresh_idx);
+            book.return_unused_before_sweep(&stopped, heap).unwrap();
+            assert!(!book.holds_reserve());
+            assert!(!heap.has_owner_cons_reserves());
+            assert_eq!(owner.active_cons_book_id(), 0);
+        });
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+
+        retire(owner);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+}
+
+/// RED row (pacing visibility + fold-exactly-once): detached consing past
+/// `gc_threshold()` makes `ParallelHeapEra::should_collect_stopped` return
+/// `Ok(true)` without touching `TaggedHeap` per allocation, and the subsequent
+/// `collect_stopped` folds `pending_pacing_conses` into `memory_use_counts`
+/// and `bytes_since_gc` exactly once.
+pub(super) fn owner_cons_reserve_detached_pacing_triggers_should_collect_and_folds_once<K, W>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+    world_roots: W,
+) where
+    K: EraKeeper + std::fmt::Debug,
+    W: Copy
+        + for<'k, 's, 'e, 'o> Fn(
+            &'k K,
+            &'s mut AllStopped<'e>,
+            &'o mut Vec<Value>,
+        ) -> Result<
+            Vec<*mut *mut crate::tagged::header::MarkerObj>,
+            RendezvousError,
+        >,
+{
+    roots_era(&mut |era, _fixture| {
+        let mut owner = activate(era.register(1904, 0).unwrap(), era.heap_identity(), 1904);
+        let owner_key = owner.key();
+        let cons_size = std::mem::size_of::<crate::tagged::header::ConsCell>();
+        let cons_slot = crate::tagged::gc::MemoryUseCountSlot::ConsCells.index();
+
+        owner.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+
+        let (bytes_before, cons_before) = with_stopped_legacy_heap(&era, &stopped, |heap| {
+            (
+                heap.bytes_since_gc(),
+                heap.memory_use_counts_snapshot()[cons_slot],
+            )
+        });
+        // Set threshold 32 cons cells above current debt so reserving blocks
+        // does not trigger GC, but 40 detached conses crosses the threshold.
+        let threshold = bytes_before + 32 * cons_size;
+        era.set_gc_threshold_for_test(&stopped, threshold).unwrap();
+
+        let outcomes = era
+            .grant_owner_cons_reserves_stopped(&stopped, &[(owner_key, MeasuredInterval::zero())])
+            .expect("batch grant for pacing row");
+        let closed = outcomes.into_iter().next().unwrap().1.expect("owner grant");
+
+        assert_eq!(
+            era.should_collect_stopped(&mut stopped),
+            Ok(false),
+            "granting a reserve must not charge pacing before cells are handed out"
+        );
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+
+        let mut book = closed.into_active();
+        let mut region = OwnerAllocRegion::new();
+        book.carve_cons_detached(&mut region).unwrap();
+        const HANDED: usize = 40;
+        for _ in 0..HANDED {
+            reserve_tests::handed_cons(region.take_cons_cell().expect("detached cell"));
+        }
+        let token = book.close_for_stop_detached(&mut region).unwrap();
+        assert_eq!(token.verify(&owner, &book, &region), Ok(()));
+
+        // Next stop: detached pacing debt alone crosses `threshold`.
+        let mut stopped = era.stop().unwrap();
+        let pending_before = with_stopped_legacy_heap(&era, &stopped, |heap| {
+            heap.pending_owner_cons_pacing_bytes()
+        });
+        assert_eq!(pending_before, HANDED * cons_size);
+        assert_eq!(
+            era.should_collect_stopped(&mut stopped),
+            Ok(true),
+            "detached consing past gc_threshold must trigger should_collect_stopped"
+        );
+
+        era.collect_stopped(&mut stopped, world_roots)
+            .expect("collect_stopped folds pending pacing once and collects");
+        let (pending_after, cons_after) = with_stopped_legacy_heap(&era, &stopped, |heap| {
+            (
+                heap.pending_owner_cons_pacing_bytes(),
+                heap.memory_use_counts_snapshot()[cons_slot],
+            )
+        });
+        assert_eq!(pending_after, 0);
+        assert_eq!(
+            cons_after - cons_before,
+            HANDED as u64,
+            "detached cons count must be folded into memory_use_counts exactly once"
+        );
+        complete(stopped);
+
+        // Fresh post-stop close detaches the returned lease and must NOT
+        // double-fold pacing on the next stop.
+        let _ = book.close_for_stop_detached(&mut region).unwrap();
+        let mut stopped = era.stop().unwrap();
+        assert_eq!(era.should_collect_stopped(&mut stopped), Ok(false));
+        let cons_after_second_stop = with_stopped_legacy_heap(&era, &stopped, |heap| {
+            heap.memory_use_counts_snapshot()[cons_slot]
+        });
+        assert_eq!(
+            cons_after_second_stop - cons_before,
+            HANDED as u64,
+            "second stop must not double-charge already-folded detached pacing"
+        );
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+
+        drop(book);
+        retire(owner);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+}

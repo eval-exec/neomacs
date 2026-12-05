@@ -519,7 +519,6 @@ impl<'era> AllStopped<'era> {
         self.registry.gate_is_held_by_current_thread()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::tagged::gc) fn check_owner_cons_book_bindable(
         &self,
         owner: super::super::MutatorKey,
@@ -528,7 +527,6 @@ impl<'era> AllStopped<'era> {
         self.registry.check_owner_cons_book_bindable(owner, book_id)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::tagged::gc) fn bind_owner_cons_book(
         &self,
         owner: super::super::MutatorKey,
@@ -549,7 +547,6 @@ impl<'era> AllStopped<'era> {
         self.registry.clear_all_owner_cons_books()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::tagged::gc) fn note_owner_cons_lease_grant(
         &self,
         registration: NonZeroU64,
@@ -559,7 +556,6 @@ impl<'era> AllStopped<'era> {
             .note_owner_cons_lease_grant(registration, lease)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::tagged::gc) fn note_owner_cons_lease_returned(
         &self,
         registration: NonZeroU64,

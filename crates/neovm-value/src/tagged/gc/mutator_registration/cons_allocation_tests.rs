@@ -239,6 +239,9 @@ pub enum ConsAllocationCase {
     OwnerConsReserveDetachedMultithreadedCarveStopGrantProtocol,
     OwnerConsReserveCrossEraSameRegistrationEmptyBookRefusesVerify,
     OwnerConsReserveKeeperFullWalkReturnInvalidatesPreStopClosedBook,
+    OwnerConsReserveBatchGrantPerOwnerOutcomesAndRetireReclaim,
+    OwnerConsReserveYoungLogRefusalRewindsTailAndRecordsNoLease,
+    OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce,
 }
 
 impl ConsAllocationCase {
@@ -301,6 +304,9 @@ impl ConsAllocationCase {
         Self::OwnerConsReserveDetachedMultithreadedCarveStopGrantProtocol,
         Self::OwnerConsReserveCrossEraSameRegistrationEmptyBookRefusesVerify,
         Self::OwnerConsReserveKeeperFullWalkReturnInvalidatesPreStopClosedBook,
+        Self::OwnerConsReserveBatchGrantPerOwnerOutcomesAndRetireReclaim,
+        Self::OwnerConsReserveYoungLogRefusalRewindsTailAndRecordsNoLease,
+        Self::OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce,
     ];
 }
 
@@ -568,6 +574,23 @@ pub(crate) fn run_cons_allocation_test<K, W>(
         }
         ConsAllocationCase::OwnerConsReserveKeeperFullWalkReturnInvalidatesPreStopClosedBook => {
             owner_reserve_cases::owner_cons_reserve_keeper_full_walk_return_invalidates_pre_stop_closed_book(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveBatchGrantPerOwnerOutcomesAndRetireReclaim => {
+            owner_reserve_cases::owner_cons_reserve_batch_grant_per_owner_outcomes_and_retire_reclaim(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveYoungLogRefusalRewindsTailAndRecordsNoLease => {
+            owner_reserve_cases::owner_cons_reserve_young_log_refusal_rewinds_tail_and_records_no_lease(
+                roots_era,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce => {
+            owner_reserve_cases::owner_cons_reserve_detached_pacing_triggers_should_collect_and_folds_once(
                 roots_era,
                 world_roots,
             );

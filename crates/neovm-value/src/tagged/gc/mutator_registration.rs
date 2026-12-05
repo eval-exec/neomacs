@@ -551,7 +551,6 @@ struct ParkLine {
     wake: std::sync::Condvar,
 }
 
-#[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 struct OwnerConsRetireQueue {
     /// Registration-tagged leases currently tracked by this era. Weak handles
@@ -579,7 +578,6 @@ struct Registry {
     /// Registration-tagged leases and retired registrations handed to the
     /// keeper. The owner thread has no heap loan, so blocks are returned by
     /// `EraCore::reclaim_retired_owner_cons` or the next full stop walk.
-    #[cfg(any(test, feature = "test-support"))]
     owner_cons_retire: std::sync::Mutex<OwnerConsRetireQueue>,
 }
 
@@ -587,7 +585,6 @@ impl Registry {
     /// Check under `AllStopped` that `owner` is a live registration in this
     /// registry and is not already bound to a different active cons reserve
     /// book.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn check_owner_cons_book_bindable(
         &self,
         owner: MutatorKey,
@@ -609,7 +606,6 @@ impl Registry {
     /// Bind `owner`'s registration to `book_id` at grant time under
     /// `AllStopped` so `ClosedBook::verify(&owner, ...)` refuses any second
     /// book minted for `owner` while this lease is live.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn bind_owner_cons_book(
         &self,
         owner: MutatorKey,
@@ -666,7 +662,6 @@ impl Registry {
 
     /// Clear `registration`'s active cons book binding after retired-owner
     /// reclaim returns its closed lease.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn clear_owner_cons_book_any(
         &self,
         registration: NonZeroU64,
@@ -686,7 +681,6 @@ impl Registry {
 
     /// Track a registration-tagged lease so `retire_rooted` can check that its
     /// book is closed and queue only owners that hold a lease.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn note_owner_cons_lease_grant(
         &self,
         registration: NonZeroU64,
@@ -710,7 +704,6 @@ impl Registry {
     }
 
     /// Remove a lease returned explicitly by `return_unused_before_sweep`.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn note_owner_cons_lease_returned(&self, registration: NonZeroU64, owner_key: u64) {
         let Ok(mut queue) = self.owner_cons_retire.lock() else {
             return;
@@ -733,7 +726,6 @@ impl Registry {
     }
 
     /// Refuse retirement if this registration still holds an open cons run.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn check_owner_cons_closed(
         &self,
         registration: NonZeroU64,
@@ -758,7 +750,6 @@ impl Registry {
     ///
     /// Refuses with `OpenRegion` when any lease under `registration` still has
     /// an open run. Owners with no live lease are not enqueued.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn note_retired_owner_cons(
         &self,
         registration: std::num::NonZeroU64,
@@ -800,7 +791,6 @@ impl Registry {
 
     /// Clear queued retirements and lease records after a full stop walk
     /// returned every lease on the heap.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn drain_retired_owner_cons_after_full_walk(&self) {
         if let Ok(mut queue) = self.owner_cons_retire.lock() {
             queue.retired.clear();
@@ -1095,7 +1085,6 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                     root_epoch,
                     cons_catalog: super::cons_storage::ConsCatalog::new(heap),
                     symbols,
-                    #[cfg(any(test, feature = "test-support"))]
                     owner_cons_retire: std::sync::Mutex::new(OwnerConsRetireQueue::default()),
                 })),
                 _thread: PhantomData,
@@ -1220,12 +1209,11 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
     ///    owners only bump their own `OwnerAllocRegion` cursors inside their
     ///    own disjoint leased blocks, while the retiring owner already passed
     ///    `Mode::NativeStopped` and closed its book before `retire_rooted`.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cold]
     pub(crate) fn reclaim_retired_owner_cons(&self) -> Result<(), RegistrationError> {
         self.reclaim_retired_owner_cons_as(std::thread::current().id())
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn reclaim_retired_owner_cons_as(
         &self,
         caller: std::thread::ThreadId,
@@ -1295,7 +1283,6 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         Ok(())
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn requeue_retired_owner_cons(
         &self,
         mut front: Vec<std::num::NonZeroU64>,

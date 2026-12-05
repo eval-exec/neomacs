@@ -221,8 +221,39 @@ impl ReserveOwner {
 /// let _ = OwnerEraReserve::for_registration(std::num::NonZeroU64::new(1).unwrap());
 /// ```
 ///
-/// Blocks enter only through `grant_at_stop*` in test-support builds. Fields
-/// are private, so another crate cannot build a grant from raw addresses.
+/// Outside `test-support`, blocks enter only through
+/// `ParallelHeapEra::grant_owner_cons_reserves_stopped` (which requires a live
+/// `&AllStopped`); direct per-book grant methods are not callable from outside
+/// `neovm-value`:
+///
+/// ```compile_fail,E0624
+/// use neovm_value::tagged::gc::{
+///     AllStopped, MeasuredInterval, MutatorKey, OwnerEraReserve, TaggedHeap,
+/// };
+/// fn attempt(
+///     book: &mut OwnerEraReserve,
+///     stopped: &AllStopped<'_>,
+///     heap: &mut TaggedHeap,
+///     owner: MutatorKey,
+/// ) {
+///     let _ = book.grant_at_stop_for_registration(
+///         stopped,
+///         heap,
+///         true,
+///         MeasuredInterval::zero(),
+///         owner,
+///     );
+/// }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use neovm_value::tagged::gc::{AllStopped, MeasuredInterval, OwnerEraReserve, TaggedHeap};
+/// fn attempt(book: &mut OwnerEraReserve, stopped: &AllStopped<'_>, heap: &mut TaggedHeap) {
+///     let _ = book.grant_at_stop(stopped, heap, true, MeasuredInterval::zero());
+/// }
+/// ```
+///
+/// Fields are private, so another crate cannot build a grant from raw addresses.
 ///
 /// The ranges live in a lease the heap table also holds. Dropping a nonempty
 /// book is loud in debug and does not discharge the lease: a stopped keeper
@@ -266,6 +297,26 @@ static_assertions::assert_impl_all!(ClosedConsReserve: Send, Sync);
 static_assertions::assert_not_impl_any!(ClosedConsReserve: Clone, Copy);
 
 impl ClosedConsReserve {
+    /// Full [`MutatorKey`] identity this closed reserve is bound to (`Some`
+    /// for all production reserves created via
+    /// [`OwnerEraReserve::for_registration`] or
+    /// `ParallelHeapEra::grant_owner_cons_reserves_stopped`).
+    #[inline]
+    pub const fn owner_key(&self) -> Option<MutatorKey> {
+        match self.owner {
+            Some(ReserveOwner::Registered(key)) => Some(key),
+            #[cfg(any(test, feature = "test-support"))]
+            Some(ReserveOwner::RawForTest(_)) => None,
+            None => None,
+        }
+    }
+
+    /// Owner registration ID this closed reserve is bound to.
+    #[inline]
+    pub fn registration(&self) -> Option<NonZeroU64> {
+        self.owner.map(ReserveOwner::registration)
+    }
+
     /// Resume exclusive cursor ownership after receiving the book by value.
     pub fn into_active(self) -> OwnerEraReserve {
         let mut carried = self;
@@ -473,8 +524,12 @@ impl OwnerEraReserve {
     /// Same grant, recorded under `owner` so one retire can reclaim it and
     /// binding `self.identity()` on `owner`'s registry entry so no second book
     /// for `owner` can verify while this lease is live.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn grant_at_stop_for_registration(
+    ///
+    /// Stays crate-private (`pub(in crate::tagged::gc)`) in production builds:
+    /// the only public production grant entry is
+    /// `ParallelHeapEra::grant_owner_cons_reserves_stopped`.
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(in crate::tagged::gc) fn grant_at_stop_for_registration(
         &mut self,
         stopped: &AllStopped<'_>,
         heap: &mut TaggedHeap,
@@ -485,7 +540,6 @@ impl OwnerEraReserve {
         self.grant_cons_at_stop(stopped, heap, region_closed, interval, Some(owner))
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn grant_cons_at_stop(
         &mut self,
         stopped: &AllStopped<'_>,
@@ -552,37 +606,57 @@ impl OwnerEraReserve {
             .owner_reserved_blocks()
             .checked_add(cons_blocks)
             .ok_or(ReserveError::Capacity)?;
+        let mut minted = Vec::new();
+        minted
+            .try_reserve(cons_blocks)
+            .map_err(|_| ReserveError::Capacity)?;
+        for _ in 0..cons_blocks {
+            match mint_cons_block(heap) {
+                Ok(block) => minted.push(block),
+                Err(err) => {
+                    for block in &minted {
+                        return_cons_block(heap, block);
+                    }
+                    return Err(err);
+                }
+            }
+        }
         let lease = Arc::new(OwnerConsLease {
             owner_key: heap.cons_allocator.mint_owner_cons_key(),
             registration,
             open_run: std::sync::atomic::AtomicBool::new(false),
             returned: std::sync::atomic::AtomicBool::new(false),
             pending_pacing_conses: std::sync::atomic::AtomicUsize::new(0),
-            blocks: std::sync::Mutex::new(Vec::new()),
+            blocks: std::sync::Mutex::new(minted),
         });
-        lock_blocks(&lease)
-            .try_reserve(cons_blocks)
-            .map_err(|_| ReserveError::Capacity)?;
         if let Some(owner_key) = owner {
-            stopped.bind_owner_cons_book(owner_key, book_id)?;
+            if let Err(err) = stopped.bind_owner_cons_book(owner_key, book_id) {
+                let blocks = take_blocks(&lease);
+                for block in &blocks {
+                    return_cons_block(heap, block);
+                }
+                return Err(err);
+            }
             if let Err(err) = stopped
                 .note_owner_cons_lease_grant(owner_key.registration(), Arc::downgrade(&lease))
             {
                 let _ = stopped.clear_owner_cons_book(owner_key.registration(), book_id);
+                let blocks = take_blocks(&lease);
+                for block in &blocks {
+                    return_cons_block(heap, block);
+                }
                 return Err(err);
             }
         }
+        // Capacity, counter overflow, block minting, and registry binding all
+        // succeeded above; committing the lease to `self` and `heap` is
+        // infallible.
+        for _ in 0..cons_blocks {
+            heap.cons_allocator.credit_owner_reserved_block();
+        }
         self.heap = Some(heap.heap_identity());
         self.cons = Some(Arc::clone(&lease));
-        heap.cons_allocator
-            .insert_owner_cons_lease(Arc::clone(&lease));
-        for _ in 0..cons_blocks {
-            let block = mint_cons_block(heap);
-            // Capacity and counter overflow were checked before minting. Credit
-            // each completed block before the infallible push publishes it.
-            heap.cons_allocator.credit_owner_reserved_block();
-            lock_blocks(&lease).push(block);
-        }
+        heap.cons_allocator.insert_owner_cons_lease(lease);
         self.bump_generation();
         Ok(GrantOutcome {
             cons_blocks,
@@ -634,7 +708,6 @@ impl OwnerEraReserve {
         // or return a partially discharged range twice.
         let cons = take_blocks(lease);
         let owner_key = lease.owner_key;
-        #[cfg(any(test, feature = "test-support"))]
         let registration = lease.registration;
         for block in &cons {
             return_cons_block(heap, block);
@@ -642,14 +715,12 @@ impl OwnerEraReserve {
         fold_pending_pacing(heap, lease);
         heap.cons_allocator.return_owner_reserved_blocks(count);
         heap.cons_allocator.remove_owner_cons_lease(owner_key);
-        #[cfg(any(test, feature = "test-support"))]
         if let Some(registration) = registration {
             stopped.note_owner_cons_lease_returned(registration, owner_key);
         }
         if let Some(reg) = self.registration() {
             stopped.clear_owner_cons_book(reg, self.identity())?;
         }
-        #[cfg(any(test, feature = "test-support"))]
         if self.owner.is_none()
             && let Some(reg) = registration
         {
@@ -959,7 +1030,6 @@ fn panic_if_nonempty_book(lease: Option<&OwnerConsLease>) {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
 fn capped(wanted: usize) -> (usize, bool) {
     if wanted > OWNER_RESERVE_CAP {
         (OWNER_RESERVE_CAP, true)
@@ -968,8 +1038,7 @@ fn capped(wanted: usize) -> (usize, bool) {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-fn mint_cons_block(heap: &mut TaggedHeap) -> ReservedCons {
+fn mint_cons_block(heap: &mut TaggedHeap) -> Result<ReservedCons, ReserveError> {
     if let Some(block_index) = heap
         .cons_blocks
         .iter()
@@ -979,14 +1048,14 @@ fn mint_cons_block(heap: &mut TaggedHeap) -> ReservedCons {
         debug_assert_eq!((first, n), (0, CONS_BLOCK_SIZE));
         let base = heap.cons_blocks[block_index].base_addr();
         let origin = heap.cons_blocks[block_index].cells_ptr() as usize;
-        note_cons_block(heap, origin);
-        return ReservedCons {
+        note_cons_block(heap, origin)?;
+        return Ok(ReservedCons {
             block_index,
             base,
             origin,
             limit: n,
             carve_at: 0,
-        };
+        });
     }
     let (cell, n, source) = heap.reserve_cons_run_in_fresh_block(CONS_BLOCK_SIZE);
     let ConsRegionSource::BlockTail { block: block_index } = source else {
@@ -995,18 +1064,17 @@ fn mint_cons_block(heap: &mut TaggedHeap) -> ReservedCons {
     debug_assert_eq!(n, CONS_BLOCK_SIZE);
     let origin = cell as usize;
     let base = heap.cons_blocks[block_index].base_addr();
-    note_cons_block(heap, origin);
-    ReservedCons {
+    note_cons_block(heap, origin)?;
+    Ok(ReservedCons {
         block_index,
         base,
         origin,
         limit: n,
         carve_at: 0,
-    }
+    })
 }
 
-#[cfg(any(test, feature = "test-support"))]
-fn note_cons_block(heap: &mut TaggedHeap, origin: usize) {
+fn note_cons_block(heap: &mut TaggedHeap, origin: usize) -> Result<(), ReserveError> {
     let identity = heap.heap_identity();
     let base = ConsBlockBase::of_cell(origin as *mut ConsCell);
     let recorded = match heap._satb_layout_reserve.current_young_log_mut() {
@@ -1016,14 +1084,15 @@ fn note_cons_block(heap: &mut TaggedHeap, origin: usize) {
         Ok(log) => heap.cons_allocator.note_carve(base, log).map(|_| ()),
         Err(error) => Err(error),
     };
-    if let Err(error) = recorded {
+    if recorded.is_err() {
         if let Some(block) = heap.cons_blocks.iter_mut().find(|block| {
             block.base_addr() == ConsBlock::block_base_for_ptr(origin as *const ConsCell)
         }) {
             block.rewind_tail(0);
         }
-        panic!("canonical young recording refused an owner cons block: {error:?}");
+        return Err(ReserveError::CollectorBusy);
     }
+    Ok(())
 }
 
 fn return_cons_block(heap: &mut TaggedHeap, reserved: &ReservedCons) {
@@ -1197,13 +1266,21 @@ impl TaggedHeap {
         self.cons_allocator.owner_reserved_blocks() != 0
     }
 
+    /// Aggregate un-folded detached cons pacing bytes across active owner
+    /// leases. Read only at the stopped collect decision
+    /// (`EraCore::should_collect_stopped`), never per allocation.
+    #[cold]
+    pub(in crate::tagged::gc) fn pending_owner_cons_pacing_bytes(&self) -> usize {
+        self.cons_allocator.pending_owner_cons_pacing_bytes()
+    }
+
     /// Backstop for a direct collector entry. Those entries hold only
     /// `&mut TaggedHeap`, so they must not return a lease: the owner may
     /// still be handing the run out. The stop-session entry is
     /// `EraCore::collect_requested`. `gc_safe_point` does not use it: the
-    /// safe point has no `AllStopped`, and `grant_at_stop` stays test-gated,
-    /// so the serial heap's reserve count stays zero until a production
-    /// grant exists.
+    /// safe point has no `AllStopped`, and production owner-cons grants exist
+    /// only while a parallel era owns the collector (which finishes only after
+    /// all leases have been returned).
     pub(in crate::tagged::gc) fn assert_no_owner_cons_reserves(&self) {
         assert!(
             !self.has_owner_cons_reserves(),
@@ -1258,7 +1335,6 @@ impl TaggedHeap {
     /// refuses an open cons run with `RegistrationError::OpenRegion`, and
     /// `take_owner_cons_leases_for_registration` asserts that every matching
     /// lease is closed before taking or rewinding its blocks.
-    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::tagged::gc) fn reclaim_owner_cons_registration(
         &mut self,
         registration: std::num::NonZeroU64,

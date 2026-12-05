@@ -211,6 +211,9 @@ shells! {
     owner_cons_reserve_detached_multithreaded_carve_stop_grant_protocol => OwnerConsReserveDetachedMultithreadedCarveStopGrantProtocol,
     owner_cons_reserve_cross_era_same_registration_empty_book_refuses_verify => OwnerConsReserveCrossEraSameRegistrationEmptyBookRefusesVerify,
     owner_cons_reserve_keeper_full_walk_return_invalidates_pre_stop_closed_book => OwnerConsReserveKeeperFullWalkReturnInvalidatesPreStopClosedBook,
+    owner_cons_reserve_batch_grant_per_owner_outcomes_and_retire_reclaim => OwnerConsReserveBatchGrantPerOwnerOutcomesAndRetireReclaim,
+    owner_cons_reserve_young_log_refusal_rewinds_tail_and_records_no_lease => OwnerConsReserveYoungLogRefusalRewindsTailAndRecordsNoLease,
+    owner_cons_reserve_detached_pacing_triggers_should_collect_and_folds_once => OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce,
 }
 
 #[test]

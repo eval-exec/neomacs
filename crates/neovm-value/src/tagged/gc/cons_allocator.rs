@@ -63,7 +63,6 @@ impl std::ops::Deref for ConsAllocatorOwner {
 impl ConsAllocatorOwner {
     /// Credit one whole stopped-owner block. The granting caller checks the
     /// complete grant's capacity before minting any block.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn credit_owner_reserved_block(&mut self) {
         let allocator = self
             .0
@@ -89,7 +88,6 @@ impl ConsAllocatorOwner {
     }
 
     /// Mint the lease-table key for one grant. The book and the table share it.
-    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(super) fn mint_owner_cons_key(&mut self) -> u64 {
         let allocator = self
             .0
@@ -103,7 +101,6 @@ impl ConsAllocatorOwner {
     }
 
     /// Publish a lease the stopped keeper can walk after the book is gone.
-    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     pub(super) fn insert_owner_cons_lease(&mut self, lease: Arc<OwnerConsLease>) {
         let allocator = self
             .0
@@ -116,7 +113,6 @@ impl ConsAllocatorOwner {
     ///
     /// Asserts that every matching lease has a closed book before removing any
     /// entry so a failed assertion leaves the lease table intact.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn take_owner_cons_leases_for_registration(
         &mut self,
         registration: std::num::NonZeroU64,
@@ -174,6 +170,25 @@ impl ConsAllocatorOwner {
             .owner_cons_leases
             .iter()
             .any(|lease| lease.open_run.load(Ordering::Acquire))
+    }
+
+    /// Aggregate un-folded detached cons pacing debt across active owner
+    /// leases, in bytes.
+    ///
+    /// Read only at the cold stopped collect decision
+    /// (`EraCore::should_collect_stopped`), never per allocation. Walks
+    /// `owner_cons_leases` (`O(active_leases)`) with `Relaxed` loads; under
+    /// `AllStopped` every owner has already published and parked.
+    #[cold]
+    pub(super) fn pending_owner_cons_pacing_bytes(&self) -> usize {
+        let allocator = self.0.as_deref().expect("allocator owner is initialized");
+        allocator
+            .owner_cons_leases
+            .iter()
+            .fold(0usize, |acc, lease| {
+                let conses = lease.pending_pacing_conses.load(Ordering::Relaxed);
+                acc.saturating_add(conses.saturating_mul(std::mem::size_of::<ConsCell>()))
+            })
     }
 
     /// Make [`ConsAllocator::is_poisoned`] stick.
@@ -1292,7 +1307,6 @@ pub(super) struct OwnerConsLease {
     pub(super) owner_key: u64,
     /// `None` for a grant that did not name a registration. Those leases
     /// stay on the full-table stop walk.
-    #[cfg(any(test, feature = "test-support"))]
     pub(super) registration: Option<std::num::NonZeroU64>,
     /// Set while the owning book holds an open carved run (`open_cons.is_some()`).
     /// Cleared after `close_for_stop` or `close_for_stop_detached` refunds the

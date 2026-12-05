@@ -502,6 +502,35 @@ macro_rules! era_operations {
                 self.core.should_collect_stopped(stopped)
             }
 
+            /// Grant closed cons reserves for a batch of registered owners
+            /// during a single [`AllStopped`] stop. See
+            /// [`EraCore::grant_owner_cons_reserves_stopped`].
+            #[cold]
+            #[doc(hidden)]
+            pub fn grant_owner_cons_reserves_stopped(
+                &self,
+                stopped: &AllStopped<'_>,
+                requests: &[(super::MutatorKey, super::super::MeasuredInterval)],
+            ) -> Result<
+                Vec<(
+                    super::MutatorKey,
+                    Result<super::super::ClosedConsReserve, super::super::ReserveError>,
+                )>,
+                CollectionError,
+            > {
+                self.core
+                    .grant_owner_cons_reserves_stopped(stopped, requests)
+            }
+
+            /// Reclaim closed cons leases queued by retired owners on the
+            /// keeper thread without requiring a full GC stop. See
+            /// [`EraCore::reclaim_retired_owner_cons`].
+            #[cold]
+            #[doc(hidden)]
+            pub fn reclaim_retired_owner_cons(&self) -> Result<(), RegistrationError> {
+                self.core.reclaim_retired_owner_cons()
+            }
+
             #[cfg(any(test, feature = "test-support"))]
             #[doc(hidden)]
             pub fn charge_serial_bytes_for_test(

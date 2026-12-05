@@ -511,13 +511,35 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         Ok(super::HeapWord::new(cons.bits()))
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn grant_closed_owner_cons_lease_for_test(
+    /// Grant closed cons reserves for a batch of registered owners during a
+    /// single [`AllStopped`] stop.
+    ///
+    /// Restores the legacy GC image once, attempts a registration-bound grant
+    /// for each `(owner, interval)` in input order, closes serial allocation
+    /// regions, and refreezes the legacy image before returning.
+    ///
+    /// Refusals for individual owners (e.g. `ForeignOwner`, `NotOwnersBook`,
+    /// `CollectorBusy`, `Capacity`) are returned per-entry as
+    /// `Err(ReserveError)` without aborting remaining owners or breaching the
+    /// stop; only era-level infrastructure failures (wrong stop, collector
+    /// borrow/publication failure, legacy image restore/refreeze failure)
+    /// return `Err(CollectionError)`.
+    #[cold]
+    pub(super) fn grant_owner_cons_reserves_stopped(
         &self,
         stopped: &AllStopped<'_>,
-        key: MutatorKey,
-    ) -> Result<(), CollectionError> {
+        requests: &[(MutatorKey, super::super::MeasuredInterval)],
+    ) -> Result<
+        Vec<(
+            MutatorKey,
+            Result<super::super::ClosedConsReserve, super::super::ReserveError>,
+        )>,
+        CollectionError,
+    > {
         self.check_collection(stopped)?;
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
         let legacy_entry = {
             let gate = self.registry().lock_for_keeper()?;
             Arc::clone(
@@ -554,38 +576,87 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             }
             return Err(RegistrationError::from(failure.error).into());
         }
-        let mut book = super::super::OwnerEraReserve::for_registration(key);
-        let granted = book.grant_at_stop_for_registration(
-            stopped,
-            heap,
-            true,
-            super::super::MeasuredInterval::zero(),
-            key,
-        );
+        let mut outcomes = Vec::with_capacity(requests.len());
+        for &(key, interval) in requests {
+            let mut book = super::super::OwnerEraReserve::for_registration(key);
+            let outcome =
+                match book.grant_at_stop_for_registration(stopped, heap, true, interval, key) {
+                    Ok(_) => match book.into_closed() {
+                        Ok(closed) => Ok(closed),
+                        Err((err, mut active)) => {
+                            let _ = active.return_unused_before_sweep(stopped, heap);
+                            Err(err)
+                        }
+                    },
+                    Err(err) => Err(err),
+                };
+            outcomes.push((key, outcome));
+        }
         heap.close_alloc_regions();
         // SAFETY: world-stopped keeper holds exclusive `&mut TaggedHeap`
         // authority with closed allocation regions on this live era's heap.
-        let refrozen =
-            unsafe { PublishedGcImage::from_legacy(heap) }.map_err(RegistrationError::from)?;
-        let mut state = entry_state(&legacy_entry)?;
+        let refrozen = match unsafe { PublishedGcImage::from_legacy(heap) } {
+            Ok(image) => image,
+            Err(err) => {
+                for (_, outcome) in outcomes {
+                    if let Ok(closed) = outcome {
+                        let mut active = closed.into_active();
+                        let _ = active.return_unused_before_sweep(stopped, heap);
+                    }
+                }
+                return Err(RegistrationError::from(err).into());
+            }
+        };
+        let mut state = match entry_state(&legacy_entry) {
+            Ok(state) => state,
+            Err(err) => {
+                std::mem::forget(refrozen);
+                for (_, outcome) in outcomes {
+                    if let Ok(closed) = outcome {
+                        let mut active = closed.into_active();
+                        let _ = active.return_unused_before_sweep(stopped, heap);
+                    }
+                }
+                return Err(err.into());
+            }
+        };
         debug_assert!(state.image.is_none());
         // SAFETY: `refrozen` was just produced by `PublishedGcImage::from_legacy(heap)`
         // for `legacy_entry`'s `(heap, young)` identity during this stop.
-        unsafe {
+        if let Err(failure) = unsafe {
             state
                 .image
                 .install(legacy_entry.key.heap, legacy_entry.young, refrozen)
-        }
-        .map_err(|failure| {
+        } {
             std::mem::forget(failure.image);
-            RegistrationError::from(failure.error)
-        })?;
-        drop(state);
-        granted.map_err(|_| RendezvousError::Publication)?;
-        std::mem::forget(
-            book.into_closed()
-                .map_err(|_| RendezvousError::Publication)?,
-        );
+            drop(state);
+            for (_, outcome) in outcomes {
+                if let Ok(closed) = outcome {
+                    let mut active = closed.into_active();
+                    let _ = active.return_unused_before_sweep(stopped, heap);
+                }
+            }
+            return Err(RegistrationError::from(failure.error).into());
+        }
+        Ok(outcomes)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn grant_closed_owner_cons_lease_for_test(
+        &self,
+        stopped: &AllStopped<'_>,
+        key: MutatorKey,
+    ) -> Result<(), CollectionError> {
+        let outcomes = self.grant_owner_cons_reserves_stopped(
+            stopped,
+            &[(key, super::super::MeasuredInterval::zero())],
+        )?;
+        let (_, outcome) = outcomes
+            .into_iter()
+            .next()
+            .ok_or(RendezvousError::Publication)?;
+        let closed = outcome.map_err(|_| RendezvousError::Publication)?;
+        std::mem::forget(closed);
         Ok(())
     }
 
@@ -638,10 +709,13 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
     ///
     /// Reads the stopped census through `AllStopped::summaries` (F1
     /// `lock_for_keeper`, never transient gate `Busy`), drops that gate guard
-    /// before borrowing `self.collector`, and adds the keeper heap's own
-    /// `bytes_since_gc()` so serial-turn allocation debt also triggers
-    /// collection. Does not call `stopped.trace`, so the caller can follow a
-    /// `true` result with `collect_requested` on the same `AllStopped`.
+    /// before borrowing `self.collector`, and adds both the keeper heap's own
+    /// `bytes_since_gc()` (serial-turn allocation debt) and
+    /// `heap.pending_owner_cons_pacing_bytes()` (un-folded detached owner-cons
+    /// debt, `O(active_leases)` walk read only at this collect decision, never
+    /// per allocation; folded exactly once on lease return). Does not call
+    /// `stopped.trace`, so the caller can follow a `true` result with
+    /// `collect_requested` on the same `AllStopped`.
     #[cold]
     pub(super) fn should_collect_stopped(
         &self,
@@ -660,7 +734,9 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             .as_mut()
             .ok_or(RendezvousError::Publication)?
             .registration_heap_mut();
-        let bytes_since_gc = published_bytes.saturating_add(heap.bytes_since_gc());
+        let bytes_since_gc = published_bytes
+            .saturating_add(heap.bytes_since_gc())
+            .saturating_add(heap.pending_owner_cons_pacing_bytes());
         Ok(bytes_since_gc >= heap.gc_threshold())
     }
 
@@ -672,10 +748,10 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
     /// until a collection or an explicit return. That error is not `Busy`.
     ///
     /// `gc_safe_point` does not call this. It collects the serial `Context`
-    /// heap through `begin_stw_collection` and has no `AllStopped`.
-    /// `grant_at_stop` is test-gated, and nothing else inserts an owner-cons
-    /// lease, so that heap's reserve count stays zero until a production
-    /// grant exists. Wiring the safe point waits for that grant.
+    /// heap through `begin_stw_collection` and has no `AllStopped`. Production
+    /// owner-cons grants enter only through `grant_owner_cons_reserves_stopped`
+    /// while a parallel era is open; an active era excludes direct serial
+    /// `gc_safe_point` collection until the era finishes and returns all leases.
     ///
     /// The body enters the stop session, which returns every leased book
     /// before any collector entry. A direct `TaggedHeap::collect` still hits
@@ -791,7 +867,6 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                 return Err(RendezvousError::Publication);
             }
             stopped.clear_all_owner_cons_books()?;
-            #[cfg(any(test, feature = "test-support"))]
             self.registry().drain_retired_owner_cons_after_full_walk();
         }
         let registry = self.registry();
