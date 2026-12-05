@@ -2847,6 +2847,11 @@ fn s3b_compile_extent_keeps_the_resolved_callee_alive_across_a_rebind_and_collec
     );
     s3b_sum_caller(&mut ctx, "p4-s3b-sum", "p4-s3b-fresh");
     let park = super::owner_local::CompileParkForTest::arm();
+    // A slow owner: held 1.2 s after each give-back, so it reaches its
+    // compile extent well after the one second Main used to wait blind. The
+    // handshake below must wait for the park itself, however long the owner
+    // takes (a loaded CI runner did what this hold does).
+    let _slow_owner = GiveBackHold::arm(1200);
     // (lambda () (p4-s3b-fresh 1) (p4-s3b-sum 0 1) (p4-s3b-mark)
     // (p4-s3b-sum 3000 50)): the owner warms both admission cells (cold
     // admissions take tickets, which Main grants while it waits) and signals
@@ -2865,14 +2870,22 @@ fn s3b_compile_extent_keeps_the_resolved_callee_alive_across_a_rebind_and_collec
         ),
         "t"
     );
-    // Main stays in Lisp (serving the owner's stops) for a second, then
-    // rebinds the callee and collects twice. The owner must have parked in its
-    // compile extent before the rebind: the park time is checked below.
-    let rebind_after = std::time::Instant::now() + std::time::Duration::from_millis(1000);
+    // Main stays in Lisp (`sleep-for` serves the owner's stops and tickets)
+    // until the owner has parked in its compile extent, then rebinds the
+    // callee and collects twice. The rebind must follow the park; the wait is
+    // on the park itself, not on how long the owner usually takes.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while park.parked_at().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the owner reached its compile extent within 120 s"
+        );
+        assert_eq!(eval_printed(&mut ctx, "(progn (sleep-for 0.01) t)"), "t");
+    }
+    let rebind_after = std::time::Instant::now();
     let held = eval_printed(
         &mut ctx,
         "(progn
-           (sleep-for 1.0)
            (fset 'p4-s3b-fresh (p4-bc 257 '(192 135) [0] 2))
            (garbage-collect)
            (garbage-collect)
@@ -2886,7 +2899,7 @@ fn s3b_compile_extent_keeps_the_resolved_callee_alive_across_a_rebind_and_collec
     );
     let parked_at = parked_at.expect("the owner reached its compile extent");
     assert!(
-        parked_at < rebind_after,
+        parked_at <= rebind_after,
         "the owner parked before Main rebound the callee and collected"
     );
     assert_eq!(
