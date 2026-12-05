@@ -306,7 +306,7 @@ fn e54a_row7_mutex_contended_between_baton_and_parallel_owner() {
         },
         move |mut state, mut port, home, control| {
             wait_for_flag(&locked_by_main_p, "locked_by_main");
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("begin");
@@ -403,7 +403,7 @@ fn e54a_row7b_parallel_owner_holds_mutex_baton_wakes_from_era_idle() {
         },
         move |mut state, mut port, home, control| {
             let key = {
-                let (grant, lend) = port.request_turn().ok().expect("turn1");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn1");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("begin1");
@@ -440,7 +440,7 @@ fn e54a_row7b_parallel_owner_holds_mutex_baton_wakes_from_era_idle() {
 
             // Unlock from a fresh serial turn -> D7 wakes idle Baton group!
             let unlock_out = {
-                let (grant, lend) = port.request_turn().ok().expect("turn2");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn2");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("begin2");
@@ -508,7 +508,7 @@ fn e54a_row7c_parallel_mutex_lock_signal_raises_without_acquiring() {
         },
         move |mut state, mut port, home, control| {
             wait_for_flag(&locked_by_main_p, "locked_by_main");
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("begin");
@@ -609,7 +609,7 @@ fn e54a_row8_parallel_condition_wait_restores_recursive_depth_3_across_gc() {
             );
         },
         move |mut state, mut port, home, control| {
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("begin");
@@ -705,7 +705,7 @@ fn e54a_row9a_parallel_condition_notify_wakes_idle_baton_waiter() {
         },
         move |mut state, mut port, home, control| {
             let key = {
-                let (grant, lend) = port.request_turn().ok().expect("turn1");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn1");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("begin1");
@@ -728,7 +728,7 @@ fn e54a_row9a_parallel_condition_notify_wakes_idle_baton_waiter() {
             }
 
             let notify_out = {
-                let (grant, lend) = port.request_turn().ok().expect("turn2");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn2");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("begin2");
@@ -799,7 +799,7 @@ fn e54a_row9b_condition_notify_one_across_kinds_picks_lowest_key() {
             // Create the parallel handle AFTER the Baton worker so
             // `key_baton < key_parallel`.
             wait_for_flag(&baton_worker_waiting_p, "baton_worker_waiting");
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("begin");
@@ -943,7 +943,7 @@ fn e54a_row10_parallel_condition_wait_signal_relocks_saved_depth_before_raising(
             );
         },
         move |mut state, mut port, home, control| {
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("begin");
@@ -1060,7 +1060,7 @@ fn e54a_row11_non_owner_errors_and_release_notify_signal_delivery() {
         },
         move |mut state, mut port, home, control| {
             wait_for_flag(&main_locked_p, "main_locked");
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("begin");
@@ -1200,7 +1200,7 @@ fn e54a_r2_closing_wakes_parked_join_with_shutdown_no_spin() {
         move |mut state, mut port, home, control| {
             let target_key = target_key_peer.lock().unwrap().expect("target key");
             let target_owner = ParallelOwnerControl::register(Arc::clone(control), target_key);
-            let grant = port.request_turn().expect("request turn");
+            let grant = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).expect("request turn");
             let mut turn = begin_turn(&mut state, home, grant, &mut port, standalone)
                 .ok()
                 .expect("begin turn");
@@ -1325,7 +1325,7 @@ fn e54a_r2_closing_wakes_parked_condition_wait_with_shutdown_and_cleanup() {
             );
         },
         move |mut state, mut port, home, control| {
-            let grant = port.request_turn().expect("request turn");
+            let grant = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).expect("request turn");
             let mut turn = begin_turn(&mut state, home, grant, &mut port, standalone)
                 .ok()
                 .expect("begin turn");
@@ -1419,7 +1419,7 @@ fn e54a_r2_current_thread_and_self_mutex_unlock_after_park_reattach() {
             );
         },
         move |mut state, mut port, home, control| {
-            let grant = port.request_turn().expect("request turn");
+            let grant = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).expect("request turn");
             let mut turn = begin_turn(&mut state, home, grant, &mut port, standalone)
                 .ok()
                 .expect("begin turn");
@@ -1563,7 +1563,7 @@ fn e54a_r3_row7d_mutex_lock_empty_condition_stack_pending_signal_no_park_no_acqu
         },
         move |mut state, mut port, home, control| {
             wait_for_flag(&main_locked_p, "main_locked");
-            let grant = port.request_turn().expect("request turn");
+            let grant = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).expect("request turn");
             let mut turn = begin_turn(&mut state, home, grant, &mut port, standalone)
                 .ok()
                 .expect("begin turn");
@@ -1687,7 +1687,7 @@ fn e54a_r3_closing_wakes_condition_wait_during_contended_relock() {
             );
         },
         move |mut state, mut port, home, control| {
-            let grant = port.request_turn().expect("request turn");
+            let grant = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).expect("request turn");
             let mut turn = begin_turn(&mut state, home, grant, &mut port, standalone)
                 .ok()
                 .expect("begin turn");
@@ -1822,7 +1822,7 @@ fn e54a_r3_closing_wakes_parked_mutex_lock_with_shutdown_and_cleanup() {
         },
         move |mut state, mut port, home, control| {
             wait_for_flag(&main_locked_p, "main_locked");
-            let grant = port.request_turn().expect("request turn");
+            let grant = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).expect("request turn");
             let mut turn = begin_turn(&mut state, home, grant, &mut port, standalone)
                 .ok()
                 .expect("begin turn");

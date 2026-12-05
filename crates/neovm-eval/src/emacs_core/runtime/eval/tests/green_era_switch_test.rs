@@ -365,7 +365,7 @@ fn l67b_b43_sleep_for_lets_parallel_owners_run_and_resumes_after() {
             }
             // Give main a moment to enter OS sleep-for, then take a serial turn.
             std::thread::sleep(Duration::from_millis(15));
-            let (grant, lend) = port.request_turn().ok().expect("peer granted during sleep");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("peer granted during sleep");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("peer begins serial turn");
@@ -420,7 +420,7 @@ fn l67b_b43_all_baton_threads_blocked_on_mutex_unlocked_by_parallel_owner_no_dea
             // DeadlockVerdict::Blocked without QD2.
             std::thread::sleep(Duration::from_millis(25));
             let (grant, lend) = port
-                .request_turn()
+                .request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test())
                 .ok()
                 .expect("peer granted while all Baton threads blocked");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
@@ -578,7 +578,7 @@ fn l67b_b43_two_baton_threads_woken_together_send_one_coalesced_baton_request() 
                 std::thread::yield_now();
             }
             std::thread::sleep(Duration::from_millis(25));
-            let (grant, lend) = port.request_turn().ok().expect("peer granted");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("peer granted");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("peer begins");

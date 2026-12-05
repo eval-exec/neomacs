@@ -52,30 +52,23 @@ const ATOMICITY_PRELUDE: &str = r#"(progn
   (fset 'p1-fn-a (p1-bc 257 '(192 135) [101] 2))
   ;; (lambda (_x) 202)
   (fset 'p1-fn-b (p1-bc 257 '(192 135) [202] 2))
-  ;; (lambda (n) (let ((i 0) (bad 0)) (while (< i n) (let ((r (p1-target i)))
-  ;;   (unless (or (= r 101) (= r 202)) (setq bad 1))) (setq i (1+ i))) bad))
+  ;; Returns (+ (if (> bad 0) 100 0) (if (> sa 0) 10 0) (if (> sb 0) 1 0)):
+  ;; 11 proves zero torn values AND both old & new values observed concurrently!
   (fset 'p1-loop-call-target
         (p1-bc 257
-               '(192 137 1 3 87 131 34 0 193 2 33 137 194 85 132 26 0 137 195 85 132 26 0 196 178 2 136 1 84 178 2 130 2 0 135)
-               [0 p1-target 101 202 1]
-               6))
-  ;; (lambda (n fn cell a b) (let ((i 0) (bad 0)) (while (< i n)
-  ;;   (let ((v (funcall fn cell))) (unless (or (= v a) (= v b)) (setq bad 1)))
-  ;;   (setq i (1+ i))) bad))
+               '(192 137 137 137 3 5 87 131 49 0 193 4 33 137 194 85 131 27 0 2 84 178 3 136 130 42 0 137 195 85 131 38 0 136 84 130 42 0 196 178 4 136 3 84 178 4 130 4 0 2 192 86 131 59 0 197 130 60 0 192 2 192 86 131 70 0 198 130 71 0 192 2 192 86 131 81 0 196 130 82 0 192 92 92 135)
+               [0 p1-target 101 202 1 100 10]
+               9))
   (fset 'p1-loop-cons-read
         (p1-bc 1285
-               '(192 137 1 6 7 87 131 35 0 5 5 33 137 5 85 132 27 0 137 4 85 132 27 0 193 178 2 136 1 84 178 2 130 2 0 135)
-               [0 1]
-               10))
-  ;; (lambda (n fn inner-fn cell) (let ((i 0) (bad 0)) (while (< i n)
-  ;;   (let* ((v (funcall fn cell)) (k (funcall inner-fn v)))
-  ;;     (unless (or (= k 11) (= k 21)) (setq bad 1)))
-  ;;   (setq i (1+ i))) bad))
+               '(192 137 137 137 3 6 9 87 131 54 0 6 7 6 7 33 137 6 7 85 131 31 0 2 84 178 3 136 130 47 0 137 6 6 85 131 43 0 136 84 130 47 0 193 178 4 136 3 84 178 4 130 4 0 2 192 86 131 64 0 194 130 65 0 192 2 192 86 131 75 0 195 130 76 0 192 2 192 86 131 86 0 193 130 87 0 192 92 92 135)
+               [0 1 100 10]
+               13))
   (fset 'p1-loop-cons-read-pair
         (p1-bc 1028
-               '(192 137 1 6 6 87 131 39 0 4 3 33 4 1 33 137 193 85 132 30 0 137 194 85 132 30 0 195 178 3 182 2 1 84 178 2 130 2 0 135)
-               [0 11 21 1]
-               10))
+               '(192 137 137 137 3 6 8 87 131 58 0 6 6 5 33 6 6 1 33 137 193 85 131 34 0 3 84 178 4 182 2 130 51 0 137 194 85 131 46 0 182 2 84 130 51 0 195 178 5 182 2 3 84 178 4 130 4 0 2 192 86 131 68 0 196 130 69 0 192 2 192 86 131 79 0 197 130 80 0 192 2 192 86 131 90 0 195 130 91 0 192 92 92 135)
+               [0 11 21 1 100 10]
+               12))
   ;; (lambda (n fn obj) (let ((i 0) (seen 0)) (while (< i n)
   ;;   (if (funcall fn obj) (setq seen (1+ seen))) (setq i (1+ i))) seen))
   (fset 'p1-loop-pred
@@ -136,10 +129,12 @@ fn p1_a1_function_cell_racing_fset_defalias_fmakunbound_under_concurrent_world_t
             &mut ctx,
             r#"(let ((fn-a (symbol-function 'p1-fn-a))
                      (fn-b (symbol-function 'p1-fn-b))
-                     (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 40000) "p1-fn-r1"))
-                     (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 40000) "p1-fn-r2")))
+                     (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 200000) "p1-fn-r1"))
+                     (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 200000) "p1-fn-r2")))
                  (let ((i 0))
-                   (while (< i 4000)
+                   (while (and (< i 50000) (or (thread-live-p t1) (thread-live-p t2)))
+                     (if (= (% i 128) 0)
+                       (thread-yield))
                      (if (= (% i 2) 0)
                          (fset 'p1-target fn-b)
                        (defalias 'p1-target fn-a))
@@ -147,8 +142,8 @@ fn p1_a1_function_cell_racing_fset_defalias_fmakunbound_under_concurrent_world_t
                  (list (thread-join t1) (thread-join t2)))"#,
         );
         assert_eq!(
-            out, "(0 0)",
-            "{label}: function_cell race observed invalid return value: {out}"
+            out, "(11 11)",
+            "{label}: function_cell race must observe zero torn values AND both old & new functions concurrently (got {out})"
         );
         let after = ctx.parallel_turn_stats_snapshot().unwrap();
         assert_eq!(
@@ -165,16 +160,18 @@ fn p1_a1_function_cell_racing_fset_defalias_fmakunbound_under_concurrent_world_t
                  (let ((t1 (neomacs-make-parallel-thread
                              (lambda ()
                                (let ((i 0) (bad 0))
-                                 (while (< i 1500)
+                                 (while (< i 2000)
                                    (condition-case nil
-                                       (let ((r (p1-loop-call-target 20)))
-                                         (unless (= r 0) (setq bad 1)))
+                                       (let ((r (p1-loop-call-target 50)))
+                                         (if (>= r 100) (setq bad 1)))
                                      (void-function nil))
                                    (setq i (1+ i)))
                                  bad))
                              "p1-fn-unbind")))
                    (let ((i 0))
-                     (while (< i 1500)
+                     (while (and (< i 5000) (thread-live-p t1))
+                       (if (= (% i 64) 0)
+                         (thread-yield))
                        (if (= (% i 2) 0)
                            (fmakunbound 'p1-target)
                          (fset 'p1-target fn-a))
@@ -212,13 +209,17 @@ fn p1_a1_cons_field_read_primitives_racing_setcar_setcdr_under_concurrent_world_
     let out = eval_printed(
         &mut ctx,
         r#"(let* ((cell (cons 11 11))
-                  (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 40000 'car cell 11 22) "p1-car"))
-                  (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 40000 'cdr cell 11 22) "p1-cdr"))
-                  (t3 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 40000 'car-safe cell 11 22) "p1-cars"))
-                  (t4 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 40000 'cdr-safe cell 11 22) "p1-cdrs"))
-                  (t5 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 40000 'error-type cell 11 22) "p1-errt")))
+                  (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 200000 'car cell 11 22) "p1-car"))
+                  (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 200000 'cdr cell 11 22) "p1-cdr"))
+                  (t3 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 200000 'car-safe cell 11 22) "p1-cars"))
+                  (t4 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 200000 'cdr-safe cell 11 22) "p1-cdrs"))
+                  (t5 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 200000 'error-type cell 11 22) "p1-errt")))
              (let ((i 0))
-               (while (< i 5000)
+               (while (and (< i 50000)
+                           (or (thread-live-p t1) (thread-live-p t2) (thread-live-p t3)
+                               (thread-live-p t4) (thread-live-p t5)))
+                 (if (= (% i 128) 0)
+                   (thread-yield))
                  (let ((v (if (= (% i 2) 0) 22 11)))
                    (setcar cell v)
                    (setcdr cell v))
@@ -226,8 +227,8 @@ fn p1_a1_cons_field_read_primitives_racing_setcar_setcdr_under_concurrent_world_
              (list (thread-join t1) (thread-join t2) (thread-join t3) (thread-join t4) (thread-join t5)))"#,
     );
     assert_eq!(
-        out, "(0 0 0 0 0)",
-        "ConsFieldRead immediate race observed torn value: {out}"
+        out, "(11 11 11 11 11)",
+        "ConsFieldRead immediate race must observe zero torn values AND both 11 & 22 concurrently: {out}"
     );
     let after = ctx.parallel_turn_stats_snapshot().unwrap();
     assert_eq!(
@@ -241,10 +242,12 @@ fn p1_a1_cons_field_read_primitives_racing_setcar_setcdr_under_concurrent_world_
     let out_heap = eval_printed(
         &mut ctx,
         r#"(let* ((cell (cons (cons 11 12) (cons 11 12)))
-                  (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read-pair 30000 'car 'car cell) "p1-hcar"))
-                  (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read-pair 30000 'cdr 'car cell) "p1-hcdr")))
+                  (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read-pair 150000 'car 'car cell) "p1-hcar"))
+                  (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read-pair 150000 'cdr 'car cell) "p1-hcdr")))
              (let ((i 0))
-               (while (< i 4000)
+               (while (and (< i 40000) (or (thread-live-p t1) (thread-live-p t2)))
+                 (if (= (% i 128) 0)
+                   (thread-yield))
                  (let ((pair (if (= (% i 2) 0) (cons 21 22) (cons 11 12))))
                    (setcar cell pair)
                    (setcdr cell pair))
@@ -252,8 +255,8 @@ fn p1_a1_cons_field_read_primitives_racing_setcar_setcdr_under_concurrent_world_
              (list (thread-join t1) (thread-join t2)))"#,
     );
     assert_eq!(
-        out_heap, "(0 0)",
-        "ConsFieldRead heap-publication race observed torn cons: {out_heap}"
+        out_heap, "(11 11)",
+        "ConsFieldRead heap-publication race must observe zero torn values AND both conses concurrently: {out_heap}"
     );
     let after_heap = ctx.parallel_turn_stats_snapshot().unwrap();
     assert_eq!(
@@ -367,6 +370,8 @@ fn p1_a2_multibyte_string_p_is_world_and_18_header_word_smoke_rows() {
                                cases)))
              (let ((i 0))
                (while (< i 500)
+                 (if (= (% i 32) 0)
+                   (thread-yield))
                  (aset vec 0 i)
                  (aset bv 0 (= (% i 2) 0))
                  (set-char-table-range ct ?a i)
@@ -398,10 +403,10 @@ fn p1_a3_cons_field_read_opcodes_racing_setcar_setcdr_under_concurrent_world_tic
     let _concurrent = ConcurrentWorldTicketGuard::enter();
 
     let opcode_defs = r#"(progn
-        (fset 'p1-op-car      (p1-bc 1028 '(192 137 1 6 6 87 131 35 0 4 64  137 5 85 132 27 0 137 4 85 132 27 0 1 84 178 2 136 1 84 178 2 130 2 0 135) [0] 9))
-        (fset 'p1-op-cdr      (p1-bc 1028 '(192 137 1 6 6 87 131 35 0 4 65  137 5 85 132 27 0 137 4 85 132 27 0 1 84 178 2 136 1 84 178 2 130 2 0 135) [0] 9))
-        (fset 'p1-op-car-safe (p1-bc 1028 '(192 137 1 6 6 87 131 35 0 4 162 137 5 85 132 27 0 137 4 85 132 27 0 1 84 178 2 136 1 84 178 2 130 2 0 135) [0] 9))
-        (fset 'p1-op-cdr-safe (p1-bc 1028 '(192 137 1 6 6 87 131 35 0 4 163 137 5 85 132 27 0 137 4 85 132 27 0 1 84 178 2 136 1 84 178 2 130 2 0 135) [0] 9))
+        (fset 'p1-op-car      (p1-bc 1028 '(192 137 137 137 3 6 8 87 131 52 0 6 6 64  137 6 7 85 131 29 0 2 84 178 3 136 130 45 0 137 6 6 85 131 41 0 136 84 130 45 0 193 178 4 136 3 84 178 4 130 4 0 2 192 86 131 62 0 194 130 63 0 192 2 192 86 131 73 0 195 130 74 0 192 2 192 86 131 84 0 193 130 85 0 192 92 92 135) [0 1 100 10] 12))
+        (fset 'p1-op-cdr      (p1-bc 1028 '(192 137 137 137 3 6 8 87 131 52 0 6 6 65  137 6 7 85 131 29 0 2 84 178 3 136 130 45 0 137 6 6 85 131 41 0 136 84 130 45 0 193 178 4 136 3 84 178 4 130 4 0 2 192 86 131 62 0 194 130 63 0 192 2 192 86 131 73 0 195 130 74 0 192 2 192 86 131 84 0 193 130 85 0 192 92 92 135) [0 1 100 10] 12))
+        (fset 'p1-op-car-safe (p1-bc 1028 '(192 137 137 137 3 6 8 87 131 52 0 6 6 162 137 6 7 85 131 29 0 2 84 178 3 136 130 45 0 137 6 6 85 131 41 0 136 84 130 45 0 193 178 4 136 3 84 178 4 130 4 0 2 192 86 131 62 0 194 130 63 0 192 2 192 86 131 73 0 195 130 74 0 192 2 192 86 131 84 0 193 130 85 0 192 92 92 135) [0 1 100 10] 12))
+        (fset 'p1-op-cdr-safe (p1-bc 1028 '(192 137 137 137 3 6 8 87 131 52 0 6 6 163 137 6 7 85 131 29 0 2 84 178 3 136 130 45 0 137 6 6 85 131 41 0 136 84 130 45 0 193 178 4 136 3 84 178 4 130 4 0 2 192 86 131 62 0 194 130 63 0 192 2 192 86 131 73 0 195 130 74 0 192 2 192 86 131 84 0 193 130 85 0 192 92 92 135) [0 1 100 10] 12))
         (let ((c (cons 11 11)))
           (funcall (p1-thunk 'p1-op-car 1 c 11 22))
           (funcall (p1-thunk 'p1-op-cdr 1 c 11 22))
@@ -420,12 +425,16 @@ fn p1_a3_cons_field_read_opcodes_racing_setcar_setcdr_under_concurrent_world_tic
         let out = eval_printed(
             &mut ctx,
             r#"(let* ((cell (cons 11 11))
-                      (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-op-car      40000 cell 11 22) "p1-op-car"))
-                      (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-op-cdr      40000 cell 11 22) "p1-op-cdr"))
-                      (t3 (neomacs-make-parallel-thread (p1-thunk 'p1-op-car-safe 40000 cell 11 22) "p1-op-cars"))
-                      (t4 (neomacs-make-parallel-thread (p1-thunk 'p1-op-cdr-safe 40000 cell 11 22) "p1-op-cdrs")))
+                      (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-op-car      200000 cell 11 22) "p1-op-car"))
+                      (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-op-cdr      200000 cell 11 22) "p1-op-cdr"))
+                      (t3 (neomacs-make-parallel-thread (p1-thunk 'p1-op-car-safe 200000 cell 11 22) "p1-op-cars"))
+                      (t4 (neomacs-make-parallel-thread (p1-thunk 'p1-op-cdr-safe 200000 cell 11 22) "p1-op-cdrs")))
                  (let ((i 0))
-                   (while (< i 5000)
+                   (while (and (< i 50000)
+                               (or (thread-live-p t1) (thread-live-p t2)
+                                   (thread-live-p t3) (thread-live-p t4)))
+                     (if (= (% i 128) 0)
+                       (thread-yield))
                      (let ((v (if (= (% i 2) 0) 22 11)))
                        (setcar cell v)
                        (setcdr cell v))
@@ -433,8 +442,8 @@ fn p1_a3_cons_field_read_opcodes_racing_setcar_setcdr_under_concurrent_world_tic
                  (list (thread-join t1) (thread-join t2) (thread-join t3) (thread-join t4)))"#,
         );
         assert_eq!(
-            out, "(0 0 0 0)",
-            "{label}: ConsFieldRead opcode race observed torn value: {out}"
+            out, "(11 11 11 11)",
+            "{label}: ConsFieldRead opcode race must observe zero torn values AND both 11 & 22 concurrently: {out}"
         );
         let after = ctx.parallel_turn_stats_snapshot().unwrap();
         assert_eq!(

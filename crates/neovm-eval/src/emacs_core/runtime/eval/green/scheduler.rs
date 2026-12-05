@@ -9812,7 +9812,10 @@ mod tests {
             type CollectReply = ();
             fn give_back(&mut self, _: ReturnedSerialTicket) {}
             fn give_back_to_collect(&mut self, _: ReturnedSerialTicket, _: ()) {}
-            fn request_turn(&mut self) -> Result<(Grant, ()), PortRefusal> {
+            fn request_turn_rootless(
+                &mut self,
+                _: &crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness,
+            ) -> Result<(Grant, ()), PortRefusal> {
                 unreachable!()
             }
             fn refuse(&mut self, _: StoppedSerialTicket, _: ReceiveReason) {}

@@ -9036,9 +9036,10 @@ pub fn builtin_x_create_frame(
         .copied();
     // The parsed parameters are read after this check, which hops on a
     // worker (S3b.1 hop-roots): root their lists.
-    eval.with_host_hop_roots(&[args[0], defaults_value.unwrap_or(Value::NIL)], |eval| {
-        super::display::ensure_daemon_graphical_connection(eval, display)
-    })?;
+    eval.routed_host_hop(
+        &[args[0], defaults_value.unwrap_or(Value::NIL)][..],
+        |eval| super::display::ensure_daemon_graphical_connection(eval, display),
+    )?;
     // GNU xfns.c supplies mode-derived defaults through gui_default_parameter
     // at creation, never through redisplay. Preserve explicit nil/zero and
     // default-frame-alist overrides. Child/minibuffer-only frames have no bars.
@@ -9086,7 +9087,7 @@ pub fn builtin_x_create_frame(
             // ARGS[0] holds freshly consed defaults across this resource
             // query, which hops on a worker (S3b.1 hop-roots).
             let parameters = args[0];
-            let resource = eval.with_host_hop_roots(&[parameters], |eval| {
+            let resource = eval.routed_host_hop(&parameters, |eval| {
                 super::display::builtin_x_get_resource(
                     eval,
                     vec![Value::string("font"), Value::string("Font")],
@@ -9110,7 +9111,7 @@ pub fn builtin_x_create_frame(
     // ARGS[0] now holds freshly consed defaults: root it across a worker's
     // queries and font opening (S3b.1 hop-roots).
     let parameters = args[0];
-    let opening_gui_frame = eval.with_host_hop_roots(&[parameters], |eval| {
+    let opening_gui_frame = eval.routed_host_hop(&parameters, |eval| {
         eval.opening_gui_frame_pending_where_hosted()
     })?;
     // Reopening a daemon GUI from its retained terminal uses native font
@@ -9214,7 +9215,7 @@ fn x_create_frame_routed(
 ) -> EvalResult {
     use neovm_eval::emacs_core::eval::frame_host;
     let parameters = args[0];
-    let answers = eval.with_host_hop_roots(&[parameters], |eval| {
+    let answers = eval.routed_host_hop(&parameters, |eval| {
         let primary_size = eval.primary_window_size_where_hosted()?;
         let parsed = parse_gui_frame_params(Some(&parameters));
         let explicit_font = match parsed.all.get(&intern("font")).copied() {
@@ -10103,7 +10104,7 @@ pub(crate) fn delete_frame_owned(
     // FRAME_VALUE is used by the hooks after these hops, and once the
     // frame is deleted nothing else may hold it: the frame-handle registry
     // is weak (S3b.1 hop-roots).
-    eval.with_host_hop_roots(&[frame_value], |eval| {
+    eval.routed_host_hop(&frame_value, |eval| {
         // A focus-redirect sync defers quit as the releases below do.
         super::frame::sync_gui_frame_focus_redirects(eval)?;
         match super::frame::delete_frame_capturing_geometry(eval.frame_manager_mut(), fid) {

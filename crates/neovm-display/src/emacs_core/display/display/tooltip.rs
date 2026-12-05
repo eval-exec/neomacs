@@ -290,7 +290,7 @@ fn text_runs(
             face.strike_through == Some(true),
         );
         let font = ctx
-            .with_host_hop_roots(&hop_roots, |ctx| {
+            .routed_host_hop(hop_roots.as_slice(), |ctx| {
                 crate::emacs_core::font::frame_font_for_request(
                     ctx,
                     frame,

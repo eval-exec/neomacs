@@ -843,12 +843,15 @@ impl KeeperPort for ChannelPort<'_> {
         });
     }
 
-    fn request_turn(&mut self) -> Result<(Grant, ChannelLend), PortRefusal> {
+    fn request_turn_rootless(
+        &mut self,
+        _witness: &super::serial_park::RootlessTurnWitness,
+    ) -> Result<(Grant, ChannelLend), PortRefusal> {
         // `with_published_receipt_roots` holds `PublishingGuard` across
         // `leave_native()`, `publish_native_owner()`, and enqueuing
-        // `KeeperMsg::Request` in `inbox`. A ticket requested from a serial
-        // park publishes no owner-local roots: the parked Context's private
-        // roots are already in the `TransportRootTable`.
+        // `KeeperMsg::Request` in `inbox`. The typed `RootlessTurnWitness`
+        // proves no unrooted Lisp `Value` is held outside `TransportRootTable`
+        // (PARALLEL-IN-HOSTED-r6 §2.2 X1, §7 A6).
         self.request_turn_with_roots(&[])
     }
 

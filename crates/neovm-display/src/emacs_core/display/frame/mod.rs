@@ -1850,7 +1850,7 @@ pub fn builtin_make_terminal_frame(
             // restored Context via `MainJobRequest::OpenTty`. Root `parameters`
             // (`args[0]` alist) and `frame` across the worker's park so main's
             // GC cannot collect them while serving the job (S3b.3 §2.5).
-            match eval.with_host_hop_roots(&[parameters, frame], |eval| {
+            match eval.routed_host_hop(&[parameters, frame][..], |eval| {
                 eval.open_tty_via_main_job(frame_id, &device, &terminal_type)
             }) {
                 Ok(outcome) => outcome,

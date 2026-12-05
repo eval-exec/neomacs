@@ -530,7 +530,7 @@ pub(crate) fn try_resolve_live_frame_font_request(
     }
     let facts = LiveFrameFontFacts::read(&eval.frame_manager(), frame_id, requested);
     resolve_live_frame_font_with(facts, requested, |request, roots| {
-        eval.with_host_hop_roots(roots, |eval| {
+        eval.routed_host_hop(roots, |eval| {
             Ok(frame_font_for_request(eval, frame_id, request)?
                 .ok()
                 .flatten())
@@ -1162,7 +1162,7 @@ pub(crate) fn resolve_new_frame_font_where_hosted(
     };
     Ok(
         resolve_live_frame_font_with(facts, requested, |request, roots| {
-            eval.with_host_hop_roots(roots, |eval| {
+            eval.routed_host_hop(roots, |eval| {
                 Ok(frame_font_for_request(eval, query_frame, request)?
                     .ok()
                     .flatten())
@@ -3253,7 +3253,7 @@ pub(crate) fn x_list_fonts(
     }
     // SPEC is freshly parsed and read after the FACE's font opening and
     // the listing, which hop on a worker (S3b.1 hop-roots).
-    let entities = eval.with_host_hop_roots(&[spec], |eval| {
+    let entities = eval.routed_host_hop(&spec, |eval| {
         if !terminal_target && args.get(1).is_some_and(|face| !face.is_nil()) {
             let face_arg = args[1];
             let face_view = FrameFaceView::new(eval, frame_id, false);
@@ -4346,8 +4346,9 @@ fn font_info_vector_for_entity(
     let mut roots: Vec<Value> = std::iter::once(*entity)
         .chain(elems.iter().copied())
         .collect();
-    let Some(opened) =
-        eval.with_host_hop_roots(&roots, |eval| routed_entity_metrics(eval, request))?
+    let Some(opened) = eval.routed_host_hop(roots.as_slice(), |eval| {
+        routed_entity_metrics(eval, request)
+    })?
     else {
         return Ok(None);
     };
@@ -4364,7 +4365,7 @@ fn font_info_vector_for_entity(
         None => match file_value.as_utf8_str().map(str::to_owned) {
             Some(file) => {
                 roots.push(file_value);
-                eval.with_host_hop_roots(&roots, |eval| otf_capability_lisp(eval, &file))?
+                eval.routed_host_hop(roots.as_slice(), |eval| otf_capability_lisp(eval, &file))?
             }
             None => Value::NIL,
         },
@@ -5406,7 +5407,7 @@ pub(crate) fn font_get_glyphs(
     };
     let mut roots = args;
     roots.push(selected);
-    let metrics = eval.with_host_hop_roots(&roots, |eval| {
+    let metrics = eval.routed_host_hop(roots.as_slice(), |eval| {
         let encoded = neovm_eval::host_effect::encoded::encode(
             &GlyphMetricsRequestWire::from_request(&request),
         )
@@ -5838,7 +5839,7 @@ fn font_script_matches(
     }
     // ENTRY is read from `script-representative-chars` and walked across
     // one coverage hop per character: root it (S3b.1 hop-roots).
-    eval.with_host_hop_roots(&[entry], |eval| {
+    eval.routed_host_hop(&entry, |eval| {
         font_script_chars_supported(eval, chars, font)
     })
 }

@@ -1322,7 +1322,7 @@ pub fn builtin_display_supports_face_attributes_p(
     let mut face_roots = Vec::new();
     neovm_value::gc_trace::GcTrace::trace_roots(&default_face, &mut face_roots);
     neovm_value::gc_trace::GcTrace::trace_roots(&requested_face, &mut face_roots);
-    let opened = eval.with_host_hop_roots(&face_roots, |eval| {
+    let opened = eval.routed_host_hop(face_roots.as_slice(), |eval| {
         if !graphical_request.supported_where_hosted(eval)? {
             return Ok(None);
         }
@@ -2045,7 +2045,7 @@ pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult
     hop_roots.push(args[0]);
     hop_roots.extend_from_slice(&values);
     let visible_rows = ctx
-        .with_host_hop_roots(&hop_roots, |ctx| {
+        .routed_host_hop(hop_roots.as_slice(), |ctx| {
             ctx.popup_menu_visible_rows_host(x, y, entries.len())
         })?
         .unwrap_or(entries.len())
@@ -2137,7 +2137,7 @@ fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> 
     // root `position` across the hop before `NativePopupSession::run` pushes it
     // onto `specpdl`.
     let visible_rows = ctx
-        .with_host_hop_roots(&[position], |ctx| {
+        .routed_host_hop(&position, |ctx| {
             ctx.popup_menu_visible_rows_host(x, y, entries.len())
         })?
         .unwrap_or(entries.len())

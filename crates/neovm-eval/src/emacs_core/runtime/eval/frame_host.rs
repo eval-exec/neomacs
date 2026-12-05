@@ -546,37 +546,48 @@ impl Context {
         }
     }
 
-    /// Run F, a body that makes host calls, with VALUES rooted while those
-    /// calls hop (S3b.1 hop-roots).
+    /// Run `f`, a body that makes routed host calls, with `held` rooted across
+    /// every park/detach boundary via the single [`EscapeRoots`] trait
+    /// (PARALLEL-IN-HOSTED-r6 §2.2 X1/S5, replacing the deleted
+    /// `with_host_hop_roots`).
     ///
-    /// A routed host call parks this owner and gives up the Baton: other
-    /// threads run, and a collection can run, before the owner reads what
-    /// it kept. The park keeps this owner's roots (its specpdl, scratch
-    /// roots and stack), but a `Value` held only in a Rust local is not one.
-    /// Root every Value F reads after a hop that no argument, Lisp stack slot
-    /// or root already holds. That covers a Value read from mutable shared
-    /// state (frame parameters, face tables, variable values, an object's
-    /// slots), since another thread may replace it, and a Value freshly
-    /// allocated before the hop.
-    ///
-    /// The roots are specpdl entries, removed when F returns, on success or
-    /// error. On main, where host calls do not hop, F runs unrooted as
-    /// before.
-    pub fn with_host_hop_roots<T>(
+    /// A routed host call from a hosted Green worker OR a hosted parallel
+    /// owner parks this owner and releases World access: other threads run,
+    /// and an exact GC collection can run, before the owner resumes. Every
+    /// live `Value` held only in Rust locals across a hop MUST be passed in
+    /// `held: &H` (`H: EscapeRoots + ?Sized`). Values are pinned onto
+    /// `specpdl` roots before `f` runs (so both Green Baton parks and parallel
+    /// `detach_owner_for_collect` publish them into `TransportRootTable`) and
+    /// popped when `f` returns, on success or error. On Main / non-hosted
+    /// sessions where host calls never park, `f` runs directly.
+    pub fn routed_host_hop<H, T>(
         &mut self,
-        values: &[Value],
+        held: &H,
         f: impl FnOnce(&mut Self) -> Result<T, Flow>,
-    ) -> Result<T, Flow> {
-        if !self.is_hosted_green_worker() {
+    ) -> Result<T, Flow>
+    where
+        H: super::parallel_entry::owner_local::EscapeRoots + ?Sized,
+    {
+        if !self.is_hosted_green_worker() && !self.is_hosted_parallel_owner() {
             return f(self);
         }
+        let mut values = Vec::new();
+        held.escape_roots(&mut values);
         let scope = self.save_specpdl_roots();
         for value in values {
-            self.push_specpdl_root(*value);
+            self.push_specpdl_root(value);
         }
         let result = f(self);
         self.restore_specpdl_roots(scope);
         result
+    }
+
+    /// True when this `Context` is a parallel owner executing inside a hosted
+    /// Green session (having a parallel park bridge and a live hosted display
+    /// session on Main).
+    #[inline]
+    pub(crate) fn is_hosted_parallel_owner(&self) -> bool {
+        self.in_active_serial_turn() && self.in_hosted_green_session()
     }
 
     /// Whether the display host has the graphical connection DISPLAY names

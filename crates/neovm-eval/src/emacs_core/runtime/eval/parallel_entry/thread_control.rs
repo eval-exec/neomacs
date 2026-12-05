@@ -29,8 +29,8 @@ use super::serial_detach::{ActiveSerialTurn, HostRefusal};
 #[cfg(test)]
 use super::serial_park::SerialHome;
 use super::serial_park::{
-    KeeperPort, LendGuard, LiveSerial, PortRefusal, SerialRebindFrame, TurnStartRefusal, give_back,
-    receive,
+    KeeperPort, LendGuard, LiveSerial, PortRefusal, RootlessTurnWitness, SerialRebindFrame,
+    TurnStartRefusal, give_back, receive,
 };
 use super::serial_ticket::{LocalSerialOwner, ReceiveReason};
 use super::serial_turn::{OwnerSerialState, SerialHost, TurnRefusal};
@@ -515,6 +515,44 @@ impl Drop for SerialParkScopeGuard {
 /// Keeps `SERIAL_TURN_PARK_SCOPE` completely independent of
 /// `SERIAL_TURN_COLLECT_SCOPE`: callers needing both explicit `(garbage-collect)`
 /// and wait parking (`run_parallel_opt_in_owner`) compose
+#[cfg(test)]
+type BeforeParkRegrantHook = Box<dyn Fn() + Send + Sync>;
+
+#[cfg(test)]
+static BEFORE_PARK_REGRANT_HOOK: std::sync::Mutex<Option<BeforeParkRegrantHook>> =
+    std::sync::Mutex::new(None);
+
+/// Test-only hook (PARALLEL-IN-HOSTED-r6 §2.2 B4a, §5 P1 row 2(c)) invoked
+/// strictly inside the wake-to-regrant window — AFTER `owner_wake` wakes a
+/// parked parallel owner and BEFORE `state.port.request_turn_rootless(...)`
+/// requests its follow-up `SerialTurn` (while `e.roots` is empty and only the
+/// parked `RootBatchLease` in `TransportRootTable` keeps live values rooted).
+#[cfg(test)]
+pub(crate) fn set_before_park_regrant_hook_for_test(
+    hook: Option<BeforeParkRegrantHook>,
+) -> Option<BeforeParkRegrantHook> {
+    let mut slot = BEFORE_PARK_REGRANT_HOOK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    std::mem::replace(&mut *slot, hook)
+}
+
+#[cfg(test)]
+fn invoke_before_park_regrant_hook_for_test() {
+    let hook_present = BEFORE_PARK_REGRANT_HOOK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some();
+    if hook_present {
+        let guard = BEFORE_PARK_REGRANT_HOOK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(hook) = guard.as_ref() {
+            hook();
+        }
+    }
+}
+
 /// `frame.with_collect_scope(...)` and `with_park_scope_on_frame(...)`
 /// explicitly over one `SerialRebindFrame` backed by `Cell::take`/`set`.
 #[cold]
@@ -582,19 +620,18 @@ where
         //    + `GreenRuntime::parked`), detach host, and return the ticket
         //    before blocking. If detach refuses, roll back `Control`'s wait
         //    registration (Blocker 2) while still attached under the ticket.
-        if let Err(refusal) = state
-            .ops
-            .detach_owner_for_collect(ev, epoch)
-            .map(|_snapshot| ())
-        {
-            if registered_wait {
-                control.end_parallel_wait(owner_key);
+        let (_snapshot, park_token) = match state.ops.detach_owner_for_collect(ev, epoch) {
+            Ok(parts) => parts,
+            Err(refusal) => {
+                if registered_wait {
+                    control.end_parallel_wait(owner_key);
+                }
+                frame.put_state(state);
+                return Err(SerialParkFailure::PreDetach(PreDetachParkError::Detach(
+                    refusal,
+                )));
             }
-            frame.put_state(state);
-            return Err(SerialParkFailure::PreDetach(PreDetachParkError::Detach(
-                refusal,
-            )));
-        }
+        };
         let local = state
             .local_slot
             .take()
@@ -634,8 +671,11 @@ where
         // 5. Re-request a fresh serial turn at the ring tail and reattach
         //    (reattach retires the `RootBatchLease`, restores JIT pins, and
         //    restores `DetachedOwner::saved_thread_id`).
+        #[cfg(test)]
+        invoke_before_park_regrant_hook_for_test();
+        let witness = RootlessTurnWitness::parked_in_transport_table(park_token);
         let (grant, guard2) = loop {
-            match state.port.request_turn() {
+            match state.port.request_turn_rootless(&witness) {
                 Ok(granted) => break granted,
                 Err(PortRefusal::Retry) => std::thread::yield_now(),
                 Err(PortRefusal::Poisoned) => {
@@ -849,7 +889,8 @@ impl ConditionSeat for ParallelConditionSeat {
     ) -> Result<(), Flow> {
         ctx.threads
             .set_wait_condvar(key.id(), Some(WaitCondvar::Condition));
-        let res = ctx.parallel_park_in_turn("condition-wait", ParkWait::Condition(condition), None);
+        let res =
+            ctx.parallel_park_in_turn("condition-wait", ParkWait::Condition(condition), &(), None);
         // On non-panicking return (`Ok` or `Err(PreDetach)`/`Err(Shutdown)`),
         // heap TLS is installed (fail-closed `PostDetachParkError` panics
         // straight to `WaitOwner::drop`, Nit 7).
@@ -869,7 +910,7 @@ impl ConditionSeat for ParallelConditionSeat {
     ) -> Result<(), Flow> {
         ctx.threads
             .set_wait_condvar(key.id(), Some(WaitCondvar::Mutex));
-        let res = ctx.parallel_park_in_turn("condition-wait", ParkWait::Mutex(mutex), None);
+        let res = ctx.parallel_park_in_turn("condition-wait", ParkWait::Mutex(mutex), &(), None);
         ctx.threads.set_wait_condvar(key.id(), None);
         let (_k, outcome) = res?;
         if let ParallelWaitOutcome::Deadlock { invariant } = outcome {
@@ -922,6 +963,7 @@ impl Context {
             let (_k, outcome) = guard.ctx.parallel_park_in_turn(
                 "mutex-lock",
                 ParkWait::Mutex(MutexId::new(mutex.native_key())),
+                &(),
                 None,
             )?;
             if let ParallelWaitOutcome::Deadlock { invariant } = outcome {
@@ -1013,10 +1055,11 @@ impl Context {
     ///   a catchable Lisp `Flow::Signal`.
     #[cold]
     #[inline(never)]
-    pub(crate) fn parallel_park_in_turn(
+    pub(crate) fn parallel_park_in_turn<H: super::owner_local::EscapeRoots + ?Sized>(
         &mut self,
         op_name: &str,
         wait: ParkWait,
+        held: &H,
         native_body: Option<Box<dyn FnOnce()>>,
     ) -> Result<(ThreadKey, ParallelWaitOutcome), Flow> {
         // B14a-2: enforce the same `switch_refusal` contract as Baton
@@ -1054,6 +1097,19 @@ impl Context {
             SERIAL_TURN_PARK_SCOPE.with(|slot| slot.set(Some(scope)));
             return Err(flow);
         }
+        // Pin all caller-held Lisp values (PARALLEL-IN-HOSTED-r6 §2.2 X1) onto
+        // `specpdl` roots BEFORE `detach_owner_for_collect` walks
+        // `trace_private_roots`, so every held value is published into
+        // `TransportRootTable` for the full park + wake-to-regrant window.
+        let mut held_roots = Vec::new();
+        held.escape_roots(&mut held_roots);
+        let root_scope = (!held_roots.is_empty()).then(|| {
+            let saved = self.save_specpdl_roots();
+            for value in held_roots {
+                self.push_specpdl_root(value);
+            }
+            saved
+        });
         // SAFETY:
         // - Type pairing & alignment: `scope.bridge` is an `ErasedParkBridge`
         //   constructed exclusively via `ErasedParkBridge::new::<F>(&mut bridge_fn)`,
@@ -1069,13 +1125,20 @@ impl Context {
         //   before invoking `call`, so TLS holds `None` across the entire
         //   dynamic extent of this call and no re-entrant `&mut F` borrow can
         //   coexist.
-        match unsafe { scope.bridge.call(self, wait, native_body) } {
+        let bridge_outcome = unsafe { scope.bridge.call(self, wait, native_body) };
+        match bridge_outcome {
             Ok(outcome) => {
+                if let Some(saved) = root_scope {
+                    self.restore_specpdl_roots(saved);
+                }
                 SERIAL_TURN_PARK_SCOPE.with(|slot| slot.set(Some(scope)));
                 self.check_parallel_shutdown(key)?;
                 Ok((key, outcome))
             }
             Err(SerialParkFailure::PreDetach(error)) => {
+                if let Some(saved) = root_scope {
+                    self.restore_specpdl_roots(saved);
+                }
                 SERIAL_TURN_PARK_SCOPE.with(|slot| slot.set(Some(scope)));
                 Err(error.into_flow())
             }
@@ -1094,7 +1157,8 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn parallel_thread_yield(&mut self) -> EvalResult {
-        let (key, outcome) = self.parallel_park_in_turn("thread-yield", ParkWait::Yield, None)?;
+        let (key, outcome) =
+            self.parallel_park_in_turn("thread-yield", ParkWait::Yield, &(), None)?;
         if let ParallelWaitOutcome::Deadlock { invariant } = outcome {
             return Err(parallel_deadlock_flow(invariant));
         }
@@ -1126,7 +1190,7 @@ impl Context {
             .checked_add(wait_time)
             .unwrap_or_else(|| now + std::time::Duration::from_secs(365 * 86_400));
         let (key, outcome) =
-            self.parallel_park_in_turn("select-wait", ParkWait::Select { wait_end }, None)?;
+            self.parallel_park_in_turn("select-wait", ParkWait::Select { wait_end }, &(), None)?;
         if let ParallelWaitOutcome::Deadlock { invariant } = outcome {
             return Err(parallel_deadlock_flow(invariant));
         }
@@ -1187,6 +1251,7 @@ impl Context {
                     let (_k, outcome) = guard.ctx.parallel_park_in_turn(
                         "thread-join",
                         ParkWait::Join(target_key),
+                        &(),
                         None,
                     )?;
                     if let ParallelWaitOutcome::Deadlock { invariant } = outcome {
@@ -1452,8 +1517,9 @@ pub(crate) fn retire_parallel_owner<'era, A>(
     // can outlive Step 5.
     drop(slab_handle);
 
+    let retire_witness = RootlessTurnWitness::for_test();
     let (grant, guard) = loop {
-        match port.request_turn() {
+        match port.request_turn_rootless(&retire_witness) {
             Ok(granted) => break granted,
             Err(PortRefusal::Retry) => std::thread::yield_now(),
             Err(PortRefusal::Poisoned) => {

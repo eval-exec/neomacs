@@ -276,18 +276,18 @@ impl DetachedSnapshot {
 }
 
 impl super::serial_turn::TurnHostOps<'_, Context> {
-    /// The one way an owner's Context leaves its OS thread for a keeper
-    /// collection or a park inside a ticket: the detach mints the owner's
-    /// [`DetachedSnapshot`] and this returns it. The architecture guard
-    /// `detached_snapshot_funnel_guard_test` keeps this the only caller of
-    /// `detach_serial_owner_for_collect`. Only the serial park and the
-    /// ticket path's thread control call it; an owner-local section takes
-    /// [`Self::detach_owner_for_collect_closed`].
+    /// Detach the owner and publish its private roots into `TransportRootTable`
+    /// for a collection or a park inside a ticket: the detach mints the owner's
+    /// [`DetachedSnapshot`] and [`super::serial_park::ParkRootToken`] and this
+    /// returns both. The architecture guard `detached_snapshot_funnel_guard_test`
+    /// keeps this the only caller of `detach_serial_owner_for_collect`. Only
+    /// the serial park and the ticket path's thread control call it; an
+    /// owner-local section takes [`Self::detach_owner_for_collect_closed`].
     pub(super) fn detach_owner_for_collect(
         &mut self,
         ev: &mut Context,
         epoch: neovm_value::tagged::gc::FacadeEpochRetention,
-    ) -> Result<DetachedSnapshot, HostRefusal> {
+    ) -> Result<(DetachedSnapshot, super::serial_park::ParkRootToken), HostRefusal> {
         self.detach_owner_for_collect_inner(ev, epoch)
     }
 
@@ -300,7 +300,7 @@ impl super::serial_turn::TurnHostOps<'_, Context> {
         ev: &mut Context,
         epoch: neovm_value::tagged::gc::FacadeEpochRetention,
         _closed: &super::owner_book::RegionClosed,
-    ) -> Result<DetachedSnapshot, HostRefusal> {
+    ) -> Result<(DetachedSnapshot, super::serial_park::ParkRootToken), HostRefusal> {
         self.detach_owner_for_collect_inner(ev, epoch)
     }
 
@@ -308,14 +308,23 @@ impl super::serial_turn::TurnHostOps<'_, Context> {
         &mut self,
         ev: &mut Context,
         epoch: neovm_value::tagged::gc::FacadeEpochRetention,
-    ) -> Result<DetachedSnapshot, HostRefusal> {
+    ) -> Result<(DetachedSnapshot, super::serial_park::ParkRootToken), HostRefusal> {
         self.detach_with(|t| ev.detach_serial_owner_for_collect(epoch, t))?;
-        Ok(self
+        let snapshot = self
             .detached()
             .map(DetachedOwner::snapshot)
-            .expect("a successful detach stores its proof"))
+            .expect("a successful detach stores its proof");
+        Ok((
+            snapshot,
+            super::serial_park::ParkRootToken::mint_from_detach(SerialDetachRootSeal(())),
+        ))
     }
 }
+
+/// Module-private capability seal proving the caller has just detached a
+/// serial owner's roots into `TransportRootTable` inside `serial_detach.rs`
+/// (`#20302` Item b).
+pub(super) struct SerialDetachRootSeal(());
 
 /// Why an owner did not leave, or did not come back onto, this OS thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

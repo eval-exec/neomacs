@@ -7243,7 +7243,7 @@ impl crate::emacs_core::eval::Context {
         // Root the incoming Values across the hop: callers such as
         // `TtyMenuHelpUpdate::publish` pass freshly allocated strings and
         // mouse help-echo passes values from mutable buffer/overlay properties.
-        let tooltip_generation = self.with_host_hop_roots(&[help, window, object, pos], |ctx| {
+        let tooltip_generation = self.routed_host_hop(&[help, window, object, pos][..], |ctx| {
             ctx.tooltip_generation_host()
         })?;
         if !help.is_nil() && !help.is_string() {

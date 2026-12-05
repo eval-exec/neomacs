@@ -44,6 +44,11 @@ use super::serial_park::{
 use super::serial_ticket::LocalSerialOwner;
 use super::serial_turn::OwnerSerialState;
 use super::source_jit_backend::{self, SourceJitBackend};
+
+/// Module-private capability seal proving the caller is inside
+/// `live_admission.rs` before any `Context` or Lisp `Value` exists on the
+/// parallel owner OS thread (`#20302` Item b).
+pub(super) struct LiveAdmissionBootstrapSeal(());
 use super::source_jit_cache::{self, SourceJitCache};
 use super::source_jit_compiler::{self, SourceJitCompiler};
 use super::thread_control::{
@@ -1347,8 +1352,11 @@ fn run_parallel_opt_in_owner<'era>(
     let mut port = ChannelPort::new(home.owner, mutator, inbox, grants, publishing_owners);
 
     // Acquire our first SerialSeat BEFORE touching World or constructing Context.
+    let bootstrap_witness = super::serial_park::RootlessTurnWitness::bootstrap_before_context(
+        LiveAdmissionBootstrapSeal(()),
+    );
     let initial_grant = loop {
-        match port.request_turn() {
+        match port.request_turn_rootless(&bootstrap_witness) {
             Ok(granted) => break granted,
             Err(PortRefusal::Retry) => std::thread::yield_now(),
             Err(PortRefusal::Poisoned | PortRefusal::Failed) => {

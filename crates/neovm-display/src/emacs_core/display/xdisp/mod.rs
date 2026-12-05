@@ -2964,7 +2964,7 @@ fn resolve_display_element(
 
     let is_buffer_object = object.is_buffer();
     let mut ran_lisp = false;
-    let outcome = eval.with_host_hop_roots(&hop_roots, |eval| {
+    let outcome = eval.routed_host_hop(hop_roots.as_slice(), |eval| {
         let mut resolved: Option<DisplayElement> = None;
         let mut string_from_display_prop = false;
         let mut tty_fringe_direct_advance = false;
@@ -3430,7 +3430,7 @@ fn image_element_extent(
     // Green worker `image_host_lookup_catalog` yields the Baton, so another
     // thread may remove the buffer/overlay `display` property and trigger GC
     // while `spec` (and any `HashKey::Ptr` derived from it) is still needed.
-    eval.with_host_hop_roots(&[spec], |eval| {
+    eval.routed_host_hop(&spec, |eval| {
         let Some(live_frame) = eval.frame_manager().get(frame) else {
             return Ok(None);
         };

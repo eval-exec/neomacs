@@ -583,3 +583,6 @@ mod architecture_parallel_poll_seam_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/detached_snapshot_funnel_guard_test.rs"]
 mod architecture_detached_snapshot_funnel_guard_test;
+#[cfg(test)]
+#[path = "tests/architecture/rootless_turn_witness_guard_test.rs"]
+mod architecture_rootless_turn_witness_guard_test;

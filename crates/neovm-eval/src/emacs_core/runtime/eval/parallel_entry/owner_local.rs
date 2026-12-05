@@ -220,7 +220,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             .ops
             .detach_owner_for_collect_closed(ev, epoch, &closed)
         {
-            Ok(snapshot) => self.detached = snapshot,
+            Ok((snapshot, _park_token)) => self.detached = snapshot,
             Err(refusal) => return Err((state, PreDetachParkError::Detach(refusal))),
         }
         let local = state
