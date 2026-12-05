@@ -232,14 +232,14 @@ pub(crate) trait VmPoll {
     }
 
     /// Execute pointer-free work (e.g., `nmjit` Cranelift compilation) outside
-    /// `RunAccess` (`Mode::NativeStopped`, publishing `arena`'s roots) so
+    /// `RunAccess` (`Mode::NativeStopped`, publishing `roots`' engine roots) so
     /// concurrent GC STW never blocks on compilation (`R6`).
     ///
     /// Fails closed by default so a future `VmPoll` implementation cannot
     /// silently compile inline under `RunAccess`.
     fn nmjit_run_outside_run_access(
         &mut self,
-        _arena: &FrameArena,
+        _roots: &dyn super::frames::NmjitRootSource,
         _body: &mut dyn FnMut(),
     ) -> Result<(), RendezvousError> {
         Err(RendezvousError::Busy)

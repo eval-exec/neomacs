@@ -37,7 +37,7 @@ use super::effective::{
 };
 use super::engine::CoreOutcome;
 use super::fixnum_kernel::{IntKernel, PrimitiveArm};
-use super::frames::FrameArena;
+use super::frames::{FrameArena, NmjitRootSource};
 use super::vm::{
     ArithOps, ArithRefusal, CallClass, CallEnv, CallEscape, CodeRefusal, EscapeCompletion,
     EscapeWhy, HandlerDelta, NumericClass, RecordDelta, SymbolCallLookup, UnwindCompletion, VmCode,
@@ -345,12 +345,12 @@ impl<S: OwnerSerial> VmPoll for OwnerPoll<S> {
 
     fn nmjit_run_outside_run_access(
         &mut self,
-        arena: &FrameArena,
+        roots: &dyn NmjitRootSource,
         body: &mut dyn FnMut(),
     ) -> Result<(), RendezvousError> {
         let mut section = self.section.borrow_mut();
         let heap = section.heap();
-        let roots = arena_roots(arena, heap)?;
+        let roots = roots.engine_roots(heap)?;
         let _ret = section
             .with_running_mutator(|mutator| mutator.with_native_extent(&roots, |_| body()))??;
         Ok(())
@@ -768,7 +768,7 @@ pub(crate) trait OwnerNmjitPoll {
 
     fn run_outside_run_access(
         &mut self,
-        arena: &FrameArena,
+        roots: &dyn NmjitRootSource,
         body: &mut dyn FnMut(),
     ) -> Result<(), RendezvousError>;
 }
@@ -783,21 +783,23 @@ impl<P: VmPoll> OwnerNmjitPoll for P {
 
     fn run_outside_run_access(
         &mut self,
-        arena: &FrameArena,
+        roots: &dyn NmjitRootSource,
         body: &mut dyn FnMut(),
     ) -> Result<(), RendezvousError> {
-        self.nmjit_run_outside_run_access(arena, body)
+        self.nmjit_run_outside_run_access(roots, body)
     }
 }
 
 /// Optional Slice 3.1 `nmjit` loop execution hook attached to [`OwnerCode`] so
 /// `owner_ports.rs` remains `#![forbid(unsafe_code)]`.
 pub(crate) trait OwnerNmjitDispatch {
+    /// ROOTS is the calling engine's root source (VmExec's [`FrameArena`],
+    /// or the serial owner's `Context`).
     fn try_run_loop(
         &self,
         callee_code: Value,
         args: &[Value],
-        arena: &FrameArena,
+        roots: &dyn NmjitRootSource,
         poll: &mut dyn OwnerNmjitPoll,
     ) -> Option<Result<Value, RendezvousError>>;
 }

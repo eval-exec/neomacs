@@ -27,7 +27,6 @@
 
 use super::super::Context;
 use super::super::green::{Control, Lifecycle, SignalHint, ThreadKey};
-use super::super::parallel_exec::frames::FrameArena;
 use super::super::parallel_exec::owner_ports::{
     CalleeAdmission, FunctionCellRead, OwnerArith, OwnerCode, OwnerEscape, OwnerNmjitDispatch,
     OwnerPlain, OwnerPoll, OwnerSealed, OwnerSerial, admits_owner_local, call_env_now,
@@ -792,7 +791,7 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         &self,
         callee_code: Value,
         args: &[Value],
-        arena: &FrameArena,
+        roots: &dyn super::super::parallel_exec::frames::NmjitRootSource,
         poll: &mut dyn super::super::parallel_exec::owner_ports::OwnerNmjitPoll,
     ) -> Option<Result<Value, RendezvousError>> {
         if !nmjit_enabled() {
@@ -817,7 +816,7 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
                 let mut body = || {
                     result = Some(compile_work());
                 };
-                poll.run_outside_run_access(arena, &mut body)?;
+                poll.run_outside_run_access(roots, &mut body)?;
                 Ok(result.expect("compile body ran inside native extent"))
             }) {
             Ok(Some(dispatch)) => dispatch,
@@ -828,7 +827,7 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
             Err(_) => return None,
         };
         // Re-read `bc` after returning to `Mode::Running` (objects are
-        // non-moving while rooted in `arena`, and this avoids carrying any
+        // non-moving while rooted in the engine's roots, and this avoids carrying any
         // borrow across `with_native_extent`).
         let bc = callee_code.bytecode_data_if_materialized()?;
 
@@ -864,7 +863,7 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
                 // SAFETY: `anchor` was just linked by `nmjit_poll_slow_rust`
                 // on the current owner thread and stays pinned across the poll.
                 unsafe {
-                    arena.publish_scan_with_native_in(heap, anchor, registry_ref, &mut out)?;
+                    roots.publish_with_native(heap, anchor, registry_ref, &mut out)?;
                 }
                 Ok(out)
             };
@@ -888,7 +887,7 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         // the parallel owner holds active `RunAccess`, `rt` + `poll_ctx` +
         // `world_bases` + `self.mutator_entry` stay pinned for the entire call,
         // and `callee_code`/`args` are valid tagged `Value` words rooted in
-        // `FrameArena`.
+        // the calling engine's roots (`roots`).
         let outcome = unsafe {
             self.registry.run_loop_dispatch_outcome(
                 dispatch,
