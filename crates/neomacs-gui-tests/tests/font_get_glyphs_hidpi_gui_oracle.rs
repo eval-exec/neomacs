@@ -5,7 +5,8 @@
 
 use neomacs_gui_tests::{
     DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions, GuiScenario,
-    GuiTestPlan, ProcessGuiCommandRunner, WaylandOutput, WestonDesktop, start_weston_with_desktop,
+    GuiTestPlan, ProcessGuiCommandRunner, WaylandOutput, WestonDesktop, interaction::strip_ansi,
+    start_weston_with_desktop,
 };
 use serde_json::{Value, json};
 use std::{
@@ -216,39 +217,9 @@ fn observe(
         );
         assert_eq!(x["glyph_id"], state["glyphs"][0][3]);
         let trace = format!("{}\n{}", output.stdout, output.stderr);
-        let primary = trace
-            .lines()
-            .find(|line| line.contains(".get_xdg_surface("))
-            .and_then(|line| line.rsplit_once("wl_surface#"))
-            .map(|(_, tail)| tail.split(')').next().unwrap())
-            .expect("primary toplevel wl_surface");
-        assert!(
-            trace.contains("raw=2 effective=2"),
-            "actual native scale discovery: {files:?}"
-        );
-        assert!(
-            trace
-                .lines()
-                .any(|line| line.contains("wl_output#") && line.contains(".scale(2)")),
-            "actual output scale2: {files:?}"
-        );
-        assert!(
-            trace.contains(&format!("wl_surface#{primary}.set_buffer_scale(2)")),
-            "primary surface scale2: {files:?}"
-        );
-        fs::write(
-            artifacts.join("scale-protocol.txt"),
-            trace
-                .lines()
-                .filter(|line| {
-                    line.contains("raw=2 effective=2")
-                        || line.contains(".scale(2)")
-                        || line.contains(".set_buffer_scale(2)")
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
-        .unwrap();
+        let protocol = verify_wayland_scale_protocol_trace(&trace)
+            .unwrap_or_else(|err| panic!("{err}: {files:?}"));
+        fs::write(artifacts.join("scale-protocol.txt"), protocol).unwrap();
     }
     let raster = raster_grid(&files.png);
     let scale = state["frame_scale"].as_f64().unwrap();
@@ -387,4 +358,106 @@ fn opened_font_glyphs_match_layout_and_raster_at_native_scale_two() {
     for observation in &observations {
         assert_one_grid(observation);
     }
+}
+
+/// Extract the numeric object ID and trailing slice after `<object>#<id>` or
+/// `<object>@<id>`. libwayland 1.22 (Ubuntu 24.04 CI) prints `@` while
+/// libwayland 1.23+/1.26 prints `#` (and may colorize lines with ANSI escapes).
+fn wayland_object_id_and_rest<'a>(text: &'a str, object: &str) -> Option<(u32, &'a str)> {
+    let mut search = text;
+    while let Some((_, after_name)) = search.split_once(object) {
+        if let Some(after_sep) = after_name
+            .strip_prefix('#')
+            .or_else(|| after_name.strip_prefix('@'))
+        {
+            let digits = after_sep
+                .bytes()
+                .take_while(|byte| byte.is_ascii_digit())
+                .count();
+            if digits > 0
+                && let Ok(id) = after_sep[..digits].parse::<u32>()
+            {
+                return Some((id, &after_sep[digits..]));
+            }
+        }
+        search = after_name;
+    }
+    None
+}
+
+fn verify_wayland_scale_protocol_trace(trace: &str) -> Result<String, String> {
+    let stripped: Vec<_> = trace.lines().map(strip_ansi).collect();
+    let primary = stripped
+        .iter()
+        .find_map(|line| {
+            let (_, args) = line.split_once(".get_xdg_surface(")?;
+            let (id, rest) = wayland_object_id_and_rest(args, "wl_surface")?;
+            rest.starts_with(')').then_some(id)
+        })
+        .ok_or_else(|| "primary toplevel wl_surface".to_owned())?;
+    if !stripped
+        .iter()
+        .any(|line| line.contains("raw=2 effective=2"))
+    {
+        return Err("actual native scale discovery".to_owned());
+    }
+    if !stripped.iter().any(|line| {
+        wayland_object_id_and_rest(line, "wl_output")
+            .is_some_and(|(_, rest)| rest.starts_with(".scale(2)"))
+    }) {
+        return Err("actual output scale2".to_owned());
+    }
+    if !stripped.iter().any(|line| {
+        wayland_object_id_and_rest(line, "wl_surface")
+            .is_some_and(|(id, rest)| id == primary && rest.starts_with(".set_buffer_scale(2)"))
+    }) {
+        return Err(format!("primary surface {primary} scale2"));
+    }
+    let protocol = stripped
+        .iter()
+        .filter(|line| {
+            line.contains("raw=2 effective=2")
+                || line.contains(".scale(2)")
+                || line.contains(".set_buffer_scale(2)")
+        })
+        .map(AsRef::as_ref)
+        .collect::<Vec<&str>>()
+        .join("\n");
+    Ok(protocol)
+}
+
+#[test]
+fn wayland_scale_protocol_trace_accepts_libwayland_1_22_at_and_1_26_hash_ansi() {
+    let libwayland_1_22 = "\
+[100.001] wl_output@15.scale(2)
+[100.002] -> xdg_wm_base@12.get_xdg_surface(new id xdg_surface@21, wl_surface@20)
+DEBUG raw=2 effective=2
+[100.003] -> wl_surface@20.set_buffer_scale(2)
+";
+    let protocol_1_22 =
+        verify_wayland_scale_protocol_trace(libwayland_1_22).expect("libwayland 1.22 @ format");
+    assert!(protocol_1_22.contains("wl_output@15.scale(2)"));
+    assert!(protocol_1_22.contains("wl_surface@20.set_buffer_scale(2)"));
+
+    let libwayland_1_26_ansi = "\
+\x1b[32m[17:02:50.100]\x1b[0m \x1b[34mwl_output\x1b[35m#15\x1b[36m.scale\x1b[0m(2)
+\x1b[32m[17:02:50.101]\x1b[0m -> \x1b[34mxdg_wm_base\x1b[35m#12\x1b[36m.get_xdg_surface\x1b[0m(new id xdg_surface#21, wl_surface#20)
+DEBUG raw=2 effective=2
+\x1b[32m[17:02:50.102]\x1b[0m -> \x1b[34mwl_surface\x1b[35m#20\x1b[36m.set_buffer_scale\x1b[0m(2)
+";
+    let protocol_1_26 = verify_wayland_scale_protocol_trace(libwayland_1_26_ansi)
+        .expect("libwayland 1.26 # + ANSI format");
+    assert!(protocol_1_26.contains("wl_output#15.scale(2)"));
+    assert!(protocol_1_26.contains("wl_surface#20.set_buffer_scale(2)"));
+
+    let wrong_surface = "\
+[100.001] wl_output@15.scale(2)
+[100.002] -> xdg_wm_base@12.get_xdg_surface(new id xdg_surface@21, wl_surface@20)
+DEBUG raw=2 effective=2
+[100.003] -> wl_surface@2.set_buffer_scale(2)
+";
+    assert!(
+        verify_wayland_scale_protocol_trace(wrong_surface).is_err(),
+        "must not match a different wl_surface ID"
+    );
 }
