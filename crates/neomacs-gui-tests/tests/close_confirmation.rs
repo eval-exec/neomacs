@@ -21,9 +21,19 @@ impl Drop for Editor {
     }
 }
 
+struct VirtualKeyboard(Child);
+impl Drop for VirtualKeyboard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 struct CloseFixture {
-    // Drop the editor before its compositor, including on assertion failure.
+    // Drop the editor and virtual keyboard before their compositor, including
+    // on assertion failure.
     editor: Editor,
+    _keyboard: VirtualKeyboard,
     display: DisplaySession,
     artifacts: PathBuf,
     ipc: PathBuf,
@@ -53,6 +63,20 @@ impl CloseFixture {
                 .find(|e| e.file_name().to_string_lossy().starts_with("sway-ipc."))
                 .map(|e| PathBuf::from(&runtime).join(e.file_name()))
         });
+        // Hold one idle virtual keyboard for the whole session so Sway's
+        // headless `seat0` (`WLR_LIBINPUT_NO_DEVICES=1`) advertises
+        // `WL_SEAT_CAPABILITY_KEYBOARD` before Neomacs binds the seat and keeps
+        // a stable `wl_keyboard` across all `wtype` key injections.
+        let keyboard = VirtualKeyboard(
+            Command::new(std::env::var_os("NEOMACS_GUI_WTYPE").unwrap_or_else(|| "wtype".into()))
+                .args(["-s", "120000"])
+                .envs(display.env().iter().map(|(k, v)| (k, v)))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("install wtype"),
+        );
         let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
             .map(PathBuf::from)
             .unwrap_or_else(|| root.join("target/release/neomacs"));
@@ -77,16 +101,29 @@ impl CloseFixture {
                 .spawn()
                 .expect("run cargo xtask fresh-build --release first"),
         );
-        wait("fixture readiness", &artifacts, || {
-            assert!(
-                editor.0.try_wait().unwrap().is_none(),
-                "editor exited before readiness; {}",
-                artifacts.display()
-            );
-            artifacts.join("ready").exists().then_some(())
-        });
+        let expected_title = if mode == "protected-secondary" {
+            "CLOSE-TEST-SECONDARY"
+        } else {
+            "CLOSE-TEST-PRIMARY"
+        };
+        let pid = editor.0.id();
+        wait(
+            "fixture readiness and Sway titled window",
+            &artifacts,
+            || {
+                assert!(
+                    editor.0.try_wait().unwrap().is_none(),
+                    "editor exited before readiness; {}",
+                    artifacts.display()
+                );
+                (artifacts.join("ready").exists()
+                    && sway_has_focused_titled_window(&ipc, pid, expected_title))
+                .then_some(())
+            },
+        );
         Self {
             editor,
+            _keyboard: keyboard,
             display,
             artifacts,
             ipc,
@@ -94,6 +131,10 @@ impl CloseFixture {
     }
 
     fn frame_command(&self, title: &str, command: &str) {
+        let pid = self.editor.0.id();
+        wait("Sway titled window", &self.artifacts, || {
+            sway_has_titled_window(&self.ipc, pid, title).then_some(())
+        });
         let output = Command::new("swaymsg")
             .arg("-s")
             .arg(&self.ipc)
@@ -158,6 +199,7 @@ impl CloseFixture {
     }
 
     fn observe_input(&self) -> serde_json::Value {
+        let _ = fs::remove_file(self.artifacts.join("responsive"));
         self.keys(&["-M", "ctrl", "-k", "c", "-m", "ctrl", "-k", "t"]);
         wait("editor input after cancellation", &self.artifacts, || {
             serde_json::from_slice(&fs::read(self.artifacts.join("responsive")).ok()?).ok()
@@ -186,8 +228,68 @@ impl CloseFixture {
     }
 }
 
+fn sway_tree_has_window(
+    node: &serde_json::Value,
+    pid: u32,
+    title: &str,
+    require_focused: bool,
+) -> bool {
+    let matches_self = node["pid"].as_u64() == Some(u64::from(pid))
+        && node["name"].as_str() == Some(title)
+        && (!require_focused || node["focused"].as_bool() == Some(true));
+    if matches_self {
+        return true;
+    }
+    for key in ["nodes", "floating_nodes"] {
+        if let Some(children) = node[key].as_array()
+            && children
+                .iter()
+                .any(|child| sway_tree_has_window(child, pid, title, require_focused))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn sway_has_titled_window(ipc: &std::path::Path, pid: u32, title: &str) -> bool {
+    let Ok(output) = Command::new("swaymsg")
+        .arg("-s")
+        .arg(ipc)
+        .args(["-t", "get_tree"])
+        .output()
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let Ok(tree) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return false;
+    };
+    sway_tree_has_window(&tree, pid, title, false)
+}
+
+fn sway_has_focused_titled_window(ipc: &std::path::Path, pid: u32, title: &str) -> bool {
+    let Ok(output) = Command::new("swaymsg")
+        .arg("-s")
+        .arg(ipc)
+        .args(["-t", "get_tree"])
+        .output()
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let Ok(tree) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return false;
+    };
+    sway_tree_has_window(&tree, pid, title, true)
+}
+
 fn wait<T>(label: &str, artifacts: &std::path::Path, mut observe: impl FnMut() -> Option<T>) -> T {
-    let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
+    let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(20));
     loop {
         let log = fs::read_to_string(artifacts.join("neomacs.log")).unwrap_or_default();
         assert!(
