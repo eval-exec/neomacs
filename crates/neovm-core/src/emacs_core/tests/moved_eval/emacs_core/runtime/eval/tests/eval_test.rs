@@ -10766,30 +10766,34 @@ fn set_default_toplevel_nested_and_plain_display_var_published_only_at_outer_unw
         Value::fixnum(9)
     );
 
-    ctx.try_specbind(plain_display, Value::fixnum(5))
-        .expect("bind plain display var for compiled suffix pop");
-    let after_compiled_bind = ctx.redisplay_generation();
-    set_default_toplevel_value(
-        &mut ctx,
-        vec![Value::from_sym_id(plain_display), Value::fixnum(12)],
-    )
-    .expect("set-default-toplevel-value on plain display var (compiled)");
-    assert_eq!(ctx.redisplay_generation(), after_compiled_bind);
+    // The compiled suffix pop only exists in jit builds.
+    #[cfg(feature = "jit")]
+    {
+        ctx.try_specbind(plain_display, Value::fixnum(5))
+            .expect("bind plain display var for compiled suffix pop");
+        let after_compiled_bind = ctx.redisplay_generation();
+        set_default_toplevel_value(
+            &mut ctx,
+            vec![Value::from_sym_id(plain_display), Value::fixnum(12)],
+        )
+        .expect("set-default-toplevel-value on plain display var (compiled)");
+        assert_eq!(ctx.redisplay_generation(), after_compiled_bind);
 
-    ctx.pop_compiled_specpdl_suffix(plain_depth);
-    assert_eq!(
-        ctx.specpdl().len(),
-        plain_depth,
-        "pop_compiled_specpdl_suffix must pop plain SpecBinding::Let directly"
-    );
-    assert!(
-        ctx.redisplay_generation() > after_compiled_bind,
-        "pop_compiled_specpdl_suffix must publish deferred plain display toplevel value"
-    );
-    assert_eq!(
-        ctx.obarray().symbol_value_id_or_nil(plain_display),
-        Value::fixnum(12)
-    );
+        ctx.pop_compiled_specpdl_suffix(plain_depth);
+        assert_eq!(
+            ctx.specpdl().len(),
+            plain_depth,
+            "pop_compiled_specpdl_suffix must pop plain SpecBinding::Let directly"
+        );
+        assert!(
+            ctx.redisplay_generation() > after_compiled_bind,
+            "pop_compiled_specpdl_suffix must publish deferred plain display toplevel value"
+        );
+        assert_eq!(
+            ctx.obarray().symbol_value_id_or_nil(plain_display),
+            Value::fixnum(12)
+        );
+    }
 
     // 3. Negative control: ordinary transient `let` on both display vars
     //    (without `set-default-toplevel-value`) must NOT bump
