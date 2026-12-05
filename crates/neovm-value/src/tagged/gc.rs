@@ -1758,6 +1758,21 @@ impl TaggedHeap {
             && self.mapped_spans.contains_in_bounds(addr)
     }
 
+    /// True if `value` is a mapped (pdump) cons cell covered by the active
+    /// dump barrier window (`partition_dump == true`).
+    ///
+    /// When this returns `true`, every `setcar`/`setcdr` store to `value` —
+    /// whether interpreted, bytecode, or JIT inline — is guaranteed to enter
+    /// `note_heap_write_slow` and trigger any registered mapped-cons watch.
+    #[inline(always)]
+    pub fn is_mapped_cons_value(&self, value: TaggedValue) -> bool {
+        if !self.partition_dump || !value.is_cons() {
+            return false;
+        }
+        let addr = value.bits() & !super::value::TAG_MASK;
+        self.is_mapped_addr(addr)
+    }
+
     /// True if `value` is a mapped (pdump) object, checked exactly against
     /// registered mapped spans (`[dump_addr_lo, dump_addr_hi)` fast-reject +
     /// `mapped_spans` exact membership).

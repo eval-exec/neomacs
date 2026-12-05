@@ -78,6 +78,9 @@ pub fn builtin_make_variable_buffer_local(
         })
     }?;
     eval.mark_user_test_gc_settings_volatile_if_gc_symbol(resolved);
+    if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
+        eval.invalidate_display_var_fingerprint_memo();
+    }
     Ok(result)
 }
 
@@ -671,7 +674,7 @@ pub(crate) fn builtin_kill_local_variable_impl(
             {
                 buf.set_slot_local_flag(slot, false);
                 if let Some(default_value) = default_value {
-                    buf.slots_mut()[offset] = default_value;
+                    buf.set_slot(slot, default_value);
                 }
                 ctx.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer_id, resolved);
             }

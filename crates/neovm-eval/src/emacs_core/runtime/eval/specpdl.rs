@@ -709,7 +709,7 @@ impl Context {
                             resolved, stored, cur_val, alist, bindflag, false,
                         );
                         if let Some(buf) = self.edit.buffers.get_mut(buf_id) {
-                            buf.replace_local_var_alist(new_alist);
+                            buf.replace_local_var_alist(resolved, new_alist);
                         }
                         if self
                             .obarray
@@ -742,7 +742,7 @@ impl Context {
                     if let Some(buf_id) = self.edit.buffers.current_buffer_id()
                         && let Some(buf) = self.edit.buffers.get_mut(buf_id)
                     {
-                        buf.slots_mut()[slot.index()] = stored;
+                        buf.set_slot(slot, stored);
                         local_buffer = Some(buf_id);
                     }
                     stored
@@ -1023,7 +1023,7 @@ impl Context {
                             Err(error) => return Err(forward_store_signal(error, value)),
                         };
                         if let Some(buf) = self.edit.buffers.get_mut(buf_id) {
-                            buf.slots_mut()[off] = stored;
+                            buf.set_slot(slot, stored);
                             // Always-local slots need no flag
                             // change; conditional slots already
                             // have the bit set (has_local check).
@@ -1142,7 +1142,7 @@ impl Context {
                 false,
             );
             if let Some(buf) = self.edit.buffers.get_mut(buf_id) {
-                buf.replace_local_var_alist(new_alist);
+                buf.replace_local_var_alist(resolved, new_alist);
             }
             if self.runtime_binding_has_projection(resolved) {
                 self.publish_projected_binding_write(resolved, stored);
@@ -2142,7 +2142,7 @@ impl Context {
                             false,
                         );
                         if let Some(buf) = self.edit.buffers.get_mut(buffer_id) {
-                            buf.replace_local_var_alist(new_alist);
+                            buf.replace_local_var_alist(sym_id, new_alist);
                         }
                     } else {
                         let _ = self

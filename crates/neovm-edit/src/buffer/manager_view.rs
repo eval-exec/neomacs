@@ -672,7 +672,7 @@ impl<'a> BufferManagerMut<'a> {
 
     #[inline]
     pub fn set_buffer_slot(&mut self, id: BufferId, slot: BufferSlot, value: Value) -> Option<()> {
-        self.manager.get_mut(id)?.slots_mut()[slot.index()] = value;
+        self.manager.get_mut(id)?.set_slot(slot, value);
         Some(())
     }
 
@@ -684,7 +684,7 @@ impl<'a> BufferManagerMut<'a> {
         value: Value,
     ) -> Option<()> {
         let buf = self.manager.get_mut(id)?;
-        buf.slots_mut()[slot.index()] = value;
+        buf.set_slot(slot, value);
         buf.set_slot_local_flag(slot, true);
         Some(())
     }

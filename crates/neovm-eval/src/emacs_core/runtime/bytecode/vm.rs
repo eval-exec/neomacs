@@ -9497,7 +9497,7 @@ impl<'a> Vm<'a> {
                             &where_value,
                         )?;
                         if let Some(buf) = self.ctx.edit.buffers.get_mut(buf_id) {
-                            buf.slots_mut()[offset] = value;
+                            buf.set_slot(slot, value);
                             if flags_idx >= 0 {
                                 buf.set_slot_local_flag(slot, true);
                             }
@@ -9557,7 +9557,7 @@ impl<'a> Vm<'a> {
             );
             // Store back the (possibly extended) alist.
             if let Some(buf) = self.ctx.edit.buffers.get_mut(buf_id) {
-                buf.replace_local_var_alist(new_alist);
+                buf.replace_local_var_alist(resolved, new_alist);
             }
             if self
                 .ctx

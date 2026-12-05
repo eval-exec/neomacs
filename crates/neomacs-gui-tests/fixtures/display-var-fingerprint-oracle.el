@@ -441,6 +441,33 @@
                         res)))))
         (setq-default header-line-format old-default)))
 
+    ;; H5: Attested GNU 31.1 contract for in-place `setcar` on `mode-line-format`
+    ;; (`src/data.c:695-711` sets no redisplay/mode-line flag, so bare
+    ;; `(redisplay)` hits GNU's idle optimization without re-evaluating
+    ;; `mode-line-format` until `(force-mode-line-update)` raises the flag).
+    (let ((b (get-buffer-create "*dvf-h5*")))
+      (switch-to-buffer b)
+      (delete-other-windows)
+      (erase-buffer)
+      (insert "hello world\n")
+      (goto-char (point-min))
+      (setq-local mode-line-format
+                  (list '(:eval (progn (setq dvf-ml1 (1+ dvf-ml1)) " ML-A "))))
+      (redisplay t)
+      (setq dvf-ml1 0)
+      (setcar mode-line-format
+              '(:eval (progn (setq dvf-ml1 (1+ dvf-ml1)) " ML-B ")))
+      (redisplay)
+      (let ((after-plain dvf-ml1))
+        (setq dvf-ml1 0)
+        (force-mode-line-update)
+        (redisplay)
+        (push (list :h5-mode-line-format-setcar
+                    :after-plain after-plain
+                    :after-force dvf-ml1
+                    :formatted (format-mode-line mode-line-format))
+              res)))
+
     (with-temp-file out
       (insert (format "%S\nDVF-ORACLE-PASS\n" (nreverse res)))))
   (kill-emacs 0))

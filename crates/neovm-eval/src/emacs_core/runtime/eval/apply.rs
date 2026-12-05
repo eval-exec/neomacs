@@ -2629,6 +2629,14 @@ impl Context {
     where
         A: Into<LispArgVec>,
     {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.apply_no_reentry_guard(function, args))
+    }
+
+    #[inline]
+    pub(crate) fn apply_no_reentry_guard<A>(&mut self, function: Value, args: A) -> EvalResult
+    where
+        A: Into<LispArgVec>,
+    {
         debug_assert!(
             !self.quit_requested.is_idle_in_read_char(),
             "apply entered while Main is marked idle in read_char (#18052 S4)"
@@ -2655,6 +2663,13 @@ impl Context {
     where
         A: Into<LispArgVec>,
     {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.safe_funcall_inner(function, args))
+    }
+
+    fn safe_funcall_inner<A>(&mut self, function: Value, args: A) -> EvalResult
+    where
+        A: Into<LispArgVec>,
+    {
         let specpdl_count = self.specpdl.len();
         self.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-redisplay"), Value::T)?;
         let condition_stack_base = self.condition_stack_len();
@@ -2672,7 +2687,7 @@ impl Context {
             conditions: Value::T,
             resume: resume.clone(),
         });
-        let result = self.apply(function, args);
+        let result = self.apply_no_reentry_guard(function, args);
         let result = self.dispatch_signal_result_if_needed(result);
         self.truncate_condition_stack(condition_stack_base);
         let result = match result.kinded() {
@@ -2799,6 +2814,13 @@ impl Context {
     /// bytecode VM (via Vm::call_function).
     #[doc(hidden)]
     pub fn funcall_general<A>(&mut self, function: Value, args: A) -> EvalResult
+    where
+        A: Into<LispArgVec>,
+    {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.funcall_general_inner(function, args))
+    }
+
+    fn funcall_general_inner<A>(&mut self, function: Value, args: A) -> EvalResult
     where
         A: Into<LispArgVec>,
     {
@@ -4051,18 +4073,22 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn apply1(&mut self, function: Value, arg0: Value) -> EvalResult {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.apply1_no_reentry_guard(function, arg0))
+    }
+
+    #[inline(never)]
+    pub(crate) fn apply1_no_reentry_guard(&mut self, function: Value, arg0: Value) -> EvalResult {
         debug_assert!(
             !self.quit_requested.is_idle_in_read_char(),
             "apply1 entered while Main is marked idle in read_char (#18052 S4)"
         );
         #[cfg(feature = "jit")]
         if function.veclike_type() == Some(VecLikeType::ByteCode) {
-            return self
-                .with_redisplay_lisp_reentry(|ctx| ctx.apply1_bytecode::<true>(function, arg0));
+            return self.apply1_bytecode::<true>(function, arg0);
         }
         let mut args = LispArgVec::new();
         args.push(arg0);
-        self.apply(function, args)
+        self.apply_no_reentry_guard(function, args)
     }
 
     /// The byte-code in DESIGNATOR's function cell, when DESIGNATOR is a
@@ -4107,7 +4133,7 @@ impl Context {
         designator: Value,
         args: LispArgVec,
     ) -> EvalResult {
-        self.with_redisplay_lisp_reentry(|ctx| ctx.apply_named_bytecode_inner(designator, args))
+        self.apply_named_bytecode_inner(designator, args)
     }
 
     fn apply_named_bytecode_inner(&mut self, designator: Value, args: LispArgVec) -> EvalResult {
@@ -4842,9 +4868,7 @@ impl Context {
         args: impl Into<LispArgVec>,
     ) -> EvalResult {
         let args = args.into();
-        self.with_redisplay_lisp_reentry(|ctx| {
-            ctx.funcall_general_with_root_inner(root, function, args)
-        })
+        self.funcall_general_with_root_inner(root, function, args)
     }
 
     fn funcall_general_with_root_inner(

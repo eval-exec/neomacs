@@ -383,12 +383,12 @@ mod map_resume_capture;
 
 #[inline]
 fn apply0(eval: &mut super::eval::Context, func: Value) -> EvalResult {
-    eval.apply(func, crate::emacs_core::eval::LispArgVec::new())
+    eval.apply_no_reentry_guard(func, crate::emacs_core::eval::LispArgVec::new())
 }
 
 #[inline(always)]
 fn apply1(eval: &mut super::eval::Context, func: Value, arg: Value) -> EvalResult {
-    eval.apply1(func, arg)
+    eval.apply1_no_reentry_guard(func, arg)
 }
 #[doc(hidden)]
 pub fn builtin_apply_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {

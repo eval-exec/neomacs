@@ -5918,13 +5918,15 @@ impl Context {
     /// Evaluate a single Value form and return a public EvalError on failure.
     /// Evaluate a single Value form, mapping Flow errors to EvalError.
     pub fn eval_form(&mut self, form: Value) -> Result<Value, EvalError> {
-        self.debug_assert_outer_door_heap();
-        self.setup_thread_locals();
-        let eval_result = {
-            let mut boundary = special_forms::EvalBoundaryRoots::enter(self);
-            boundary.context().eval_sub(form)
-        };
-        self.finalize_public_eval_result(eval_result)
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.debug_assert_outer_door_heap();
+            ctx.setup_thread_locals();
+            let eval_result = {
+                let mut boundary = special_forms::EvalBoundaryRoots::enter(ctx);
+                boundary.context().eval_sub(form)
+            };
+            ctx.finalize_public_eval_result(eval_result)
+        })
     }
 
     #[doc(hidden)]
@@ -5942,17 +5944,24 @@ impl Context {
     /// Legacy eval_value: delegates to eval_sub inside one evaluation
     /// boundary (GNU `Feval`: the frame's temp roots die when it returns).
     pub fn eval_value(&mut self, value: &Value) -> EvalResult {
-        self.debug_assert_outer_door_heap();
-        if !neovm_value::tagged::gc::tagged_heap_is_current(&self.tagged_heap) {
-            self.setup_thread_locals();
-        }
-        let mut boundary = special_forms::EvalBoundaryRoots::enter(self);
-        boundary.context().eval_sub(*value)
+        let form = *value;
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.debug_assert_outer_door_heap();
+            if !neovm_value::tagged::gc::tagged_heap_is_current(&ctx.tagged_heap) {
+                ctx.setup_thread_locals();
+            }
+            let mut boundary = special_forms::EvalBoundaryRoots::enter(ctx);
+            boundary.context().eval_sub(form)
+        })
     }
 
     /// Evaluate all forms in a source string and return per-form results.
     /// Uses the Value-native reader.
     pub fn eval_str_each(&mut self, source: &str) -> Vec<Result<Value, EvalError>> {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.eval_str_each_inner(source))
+    }
+
+    fn eval_str_each_inner(&mut self, source: &str) -> Vec<Result<Value, EvalError>> {
         self.debug_assert_outer_door_heap();
         self.setup_thread_locals();
         let forms = match super::value_reader::read_all(source, self.variables()) {
@@ -6012,11 +6021,10 @@ impl Context {
             .and_then(|fwd| fwd.as_buffer_obj_fwd())
             && let Some(buf_id) = self.edit.buffers.current_buffer_id()
         {
-            let offset = buf_fwd.slot_index();
-            if let Some(buf) = self.edit.buffers.get_mut(buf_id)
-                && let Some(offset) = offset.below(buf.slots().len())
+            if let Some(slot) = buf_fwd.buffer_slot()
+                && let Some(buf) = self.edit.buffers.get_mut(buf_id)
             {
-                buf.slots_mut()[offset] = value;
+                buf.set_slot(slot, value);
                 self.refresh_gc_runtime_settings_after_change_by_id(sym_id);
                 let resolved =
                     builtins::resolve_variable_alias_id_in_obarray(&self.obarray, sym_id)
@@ -6988,7 +6996,7 @@ pub(super) fn store_runtime_binding(
             || let_shadows_buffer_binding_p_in_state(specpdl, buffers, sym_id),
         );
         if let Some(buf) = buffers.get_mut(buf_id) {
-            buf.replace_local_var_alist(new_alist);
+            buf.replace_local_var_alist(sym_id, new_alist);
         }
         return Some(buf_id);
     }

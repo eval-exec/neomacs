@@ -918,8 +918,11 @@ impl Context {
     pub fn setup_thread_locals_inner<const SNAPSHOT_TERMINAL_IDS: bool>(&mut self) {
         // Root-based install (see `AliasableBox`): the slot must survive
         // every later `&mut` reborrow this Context takes through its view.
+        let already_current = neovm_value::tagged::gc::tagged_heap_is_current(&self.tagged_heap);
         self.tagged_heap.install_tagged_heap();
-        self.invalidate_display_var_fingerprint_memo();
+        if !already_current {
+            self.invalidate_display_var_fingerprint_memo();
+        }
         neovm_text::emacs_core::ccl::install_ccl_registry_handle(&self.ccl_registry);
         neovm_text::emacs_core::charset::install_charset_registry_handle(&self.charset_registry);
         crate::emacs_core::eval::lifecycle::install_font_registry_handle(&self.font_registry);

@@ -302,7 +302,7 @@ pub(crate) fn resume_mapping(
         ctx.depth -= 1;
         ctx.finish_traced_call(bt, result)
     } else {
-        ctx.apply1(state.function, item)
+        ctx.apply1_no_reentry_guard(state.function, item)
     };
     let mapped = match callback_result {
         Ok(value) => {

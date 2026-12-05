@@ -1719,7 +1719,7 @@ impl Context {
             Err(error) => return Err(super::forward_store_signal(error, value)),
         };
         if let Some(buf) = self.edit.buffers.get_mut(buffer) {
-            buf.slots_mut()[off] = stored;
+            buf.set_slot(slot, stored);
         }
         if self.runtime_binding_has_projection(resolved) {
             self.publish_projected_binding_write(resolved, stored);

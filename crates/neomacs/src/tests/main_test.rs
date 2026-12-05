@@ -11727,3 +11727,62 @@ fn f1_jit_inline_in_place_mutations_on_display_vars_seen_out_of_pass() {
         "F1: JIT inline string aset on wrap-prefix must be seen by buffer_display_var_fingerprint"
     );
 }
+
+#[test]
+fn mapped_pdump_display_var_jit_inline_setcdr_invalidates_tier2_fingerprint() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("bootstrap -Q evaluator");
+    let buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("initial *scratch* buffer");
+
+    // Compile and warm a JIT `setcdr` helper so subsequent calls execute the
+    // JIT inline cons-store barrier against a mapped pdump cons cell.
+    eval.eval_str(
+        "(progn
+           (require 'bytecomp)
+           (fset 'dvf-mapped-jit-setcdr
+                 (byte-compile (lambda (cell val) (setcdr cell val) val)))
+           (let ((probe (cons 'a 'b)))
+             (dotimes (_ 120)
+               (dvf-mapped-jit-setcdr probe 'c))))",
+    )
+    .expect("compile and warm dvf-mapped-jit-setcdr");
+
+    let head_cell = eval
+        .eval_str("(car fringe-cursor-alist)")
+        .expect("grab mapped fringe-cursor-alist entry");
+    let fp0 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.buffer_display_var_fingerprint(buf),
+        fp0,
+        "warm Tier 2 lookup must match initial fingerprint"
+    );
+
+    // 1. Mutate the mapped pdump cons cell with a symbol value via JIT setcdr.
+    eval.apply(
+        Value::symbol("dvf-mapped-jit-setcdr"),
+        vec![head_cell, Value::symbol("hollow-rectangle")],
+    )
+    .expect("JIT inline setcdr (symbol) on mapped fringe-cursor-alist");
+    let fp1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp1, fp0,
+        "JIT inline setcdr (symbol) on mapped pdump fringe-cursor-alist must invalidate Tier 2"
+    );
+
+    // 2. Mutate the same mapped pdump cons cell with a fixnum value (must STILL
+    //    bypass the fixnum card-mark filter via the dump barrier window).
+    eval.apply(
+        Value::symbol("dvf-mapped-jit-setcdr"),
+        vec![head_cell, Value::fixnum(42)],
+    )
+    .expect("JIT inline setcdr (fixnum) on mapped fringe-cursor-alist");
+    let fp2 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp2, fp1,
+        "JIT inline setcdr (fixnum) on mapped pdump fringe-cursor-alist must invalidate Tier 2"
+    );
+}

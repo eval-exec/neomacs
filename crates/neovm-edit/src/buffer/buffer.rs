@@ -1287,6 +1287,27 @@ pub fn variable_affects_display_by_sym_id(sym_id: SymId) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether `slot` backs a display-affecting buffer variable.
+///
+/// Computed once as a 64-bit mask from [`BUFFER_SLOT_INFO`] and
+/// [`variable_affects_display_by_sym_id`] so hot slot writes check display
+/// relevance in a single bit test.
+#[inline]
+pub fn buffer_slot_affects_display(slot: BufferSlot) -> bool {
+    static DISPLAY_SLOT_MASK: OnceLock<u64> = OnceLock::new();
+    let mask = *DISPLAY_SLOT_MASK.get_or_init(|| {
+        debug_assert!(BUFFER_SLOT_COUNT <= 64);
+        let mut bits = 0u64;
+        for info in BUFFER_SLOT_INFO {
+            if variable_affects_display_by_sym_id(intern(info.name)) {
+                bits |= 1u64 << (info.offset.index() as u32);
+            }
+        }
+        bits
+    });
+    (mask & (1u64 << (slot.index() as u32))) != 0
+}
+
 /// Whether a `let` bind/unwind/thread-switch transition on `sym_id` must call
 /// `invalidate_redisplay()` (derived from
 /// [`neovm_value::display_vocab::WindowLayoutVariable::invalidates_redisplay_on_let`]).
@@ -2449,12 +2470,14 @@ pub struct Buffer {
     /// Phase 10D wires the bitmap up; Phase 10A-C only used the
     /// always-local arm.
     pub(crate) local_flags: u64,
-    /// Monotonic per-buffer write epoch bumped whenever any buffer slot,
-    /// `local_flags` bit, or `local_var_alist` binding is mutated directly on
-    /// this buffer (including Rust-side `set_buffer_local`, `slots_mut`,
-    /// `buffer-swap-text`, and default-slot propagation). Derived runtime
-    /// invalidation state for `DisplayVarFingerprintMemo` (not dumped).
-    local_var_write_epoch: u64,
+    /// Monotonic per-buffer write epoch bumped ONLY when a display-affecting
+    /// buffer slot, `local_flags` bit, or `local_var_alist` binding is mutated
+    /// on this buffer (or on whole-buffer local reset/kill/unscoped `slots_mut`).
+    /// Non-display buffer-local writes (`font-lock-*`, `treesit-*`,
+    /// `syntax-ppss-*`, etc.) leave this epoch untouched so
+    /// `DisplayVarFingerprintMemo` Tier 2 stays warm across edits. Derived
+    /// runtime invalidation state (not dumped).
+    display_var_write_epoch: u64,
     /// Overlays attached to the buffer.
     pub(crate) overlays: OverlayList,
     /// GNU `BUF_OVERLAY_MODIFF`: incremented when live overlay ranges or
@@ -2602,12 +2625,14 @@ pub struct Buffer {
     /// Phase 10D wires the bitmap up; Phase 10A-C only used the
     /// always-local arm.
     pub(crate) local_flags: u64,
-    /// Monotonic per-buffer write epoch bumped whenever any buffer slot,
-    /// `local_flags` bit, or `local_var_alist` binding is mutated directly on
-    /// this buffer (including Rust-side `set_buffer_local`, `slots_mut`,
-    /// `buffer-swap-text`, and default-slot propagation). Derived runtime
-    /// invalidation state for `DisplayVarFingerprintMemo` (not dumped).
-    local_var_write_epoch: u64,
+    /// Monotonic per-buffer write epoch bumped ONLY when a display-affecting
+    /// buffer slot, `local_flags` bit, or `local_var_alist` binding is mutated
+    /// on this buffer (or on whole-buffer local reset/kill/unscoped `slots_mut`).
+    /// Non-display buffer-local writes (`font-lock-*`, `treesit-*`,
+    /// `syntax-ppss-*`, etc.) leave this epoch untouched so
+    /// `DisplayVarFingerprintMemo` Tier 2 stays warm across edits. Derived
+    /// runtime invalidation state (not dumped).
+    display_var_write_epoch: u64,
     /// Overlays attached to the buffer.
     pub(crate) overlays: OverlayList,
     /// GNU `BUF_OVERLAY_MODIFF`: incremented when live overlay ranges or
@@ -2747,8 +2772,10 @@ impl Buffer {
             &mut self.slots[slot.index()],
             &mut other.slots[slot.index()],
         );
-        self.bump_local_var_write_epoch();
-        other.bump_local_var_write_epoch();
+        if buffer_slot_affects_display(slot) {
+            self.bump_display_var_write_epoch();
+            other.bump_display_var_write_epoch();
+        }
     }
 
     fn swap_owned_text_state_with(&mut self, other: &mut Self) {
@@ -2939,7 +2966,7 @@ impl Buffer {
             // through to `Context::buffer_defaults` until a write or
             // `make-local-variable` flips the bit.
             local_flags: 0,
-            local_var_write_epoch: 0,
+            display_var_write_epoch: 0,
             overlays: OverlayList::new(),
             overlay_modified_tick: 1,
             overlay_digest_cache: std::cell::Cell::new(None),
@@ -2979,7 +3006,7 @@ impl Buffer {
             modtime_size: parts.modtime_size,
             slots: parts.slots,
             local_flags: parts.local_flags,
-            local_var_write_epoch: 0,
+            display_var_write_epoch: 0,
             overlays: parts.overlays,
             overlay_modified_tick: parts.overlay_modified_tick,
             overlay_digest_cache: std::cell::Cell::new(None),
@@ -3011,19 +3038,29 @@ impl Buffer {
     /// this method and must use [`LocalVariableBindings::retain_bindings`],
     /// which cannot leave the derived index stale.
     #[doc(hidden)]
-    pub fn replace_local_var_alist(&mut self, alist: SetInternalAlist) {
+    pub fn replace_local_var_alist(&mut self, resolved_sym: SymId, alist: SetInternalAlist) {
         self.local_var_alist.replace_alist(alist.into_value());
-        self.bump_local_var_write_epoch();
+        if variable_affects_display_by_sym_id(resolved_sym) {
+            self.bump_display_var_write_epoch();
+        }
     }
 
     #[inline]
-    pub fn local_var_write_epoch(&self) -> u64 {
-        self.local_var_write_epoch
+    pub fn display_var_write_epoch(&self) -> u64 {
+        self.display_var_write_epoch
     }
 
     #[inline]
-    fn bump_local_var_write_epoch(&mut self) {
-        self.local_var_write_epoch = self.local_var_write_epoch.wrapping_add(1);
+    pub fn bump_display_var_write_epoch(&mut self) {
+        self.display_var_write_epoch = self.display_var_write_epoch.wrapping_add(1);
+    }
+
+    #[inline]
+    pub fn set_slot(&mut self, slot: BufferSlot, value: Value) {
+        self.slots[slot.index()] = value;
+        if buffer_slot_affects_display(slot) {
+            self.bump_display_var_write_epoch();
+        }
     }
 
     pub fn slot_values_snapshot(&self) -> [Value; BUFFER_SLOT_COUNT] {
@@ -3149,7 +3186,7 @@ impl Buffer {
         self.name = Value::NIL;
         self.local_var_alist.replace_alist(Value::NIL);
         self.local_flags = 0;
-        self.bump_local_var_write_epoch();
+        self.bump_display_var_write_epoch();
         self.keymap = Value::NIL;
         self.overlays.delete_all_overlays();
         // GNU free_buffer_text releases bytes, not MODIFF/SAVE_MODIFF.
@@ -3202,7 +3239,9 @@ impl Buffer {
         } else {
             self.local_flags &= !bit;
         }
-        self.bump_local_var_write_epoch();
+        if buffer_slot_affects_display(slot) {
+            self.bump_display_var_write_epoch();
+        }
     }
 
     // -- Slot accessors for the four hardcoded fields targeted by
@@ -3312,9 +3351,10 @@ impl Buffer {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn set_multibyte_value(&mut self, v: bool) {
         self.text.set_multibyte(v);
-        self.slots[BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS.index()] =
-            if v { Value::T } else { Value::NIL };
-        self.bump_local_var_write_epoch();
+        self.set_slot(
+            BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS,
+            if v { Value::T } else { Value::NIL },
+        );
     }
 
     // -- Point queries -------------------------------------------------------
@@ -5610,8 +5650,8 @@ impl Buffer {
             self.slots[info.offset.index()] = value;
             if info.local_flags_idx >= 0 {
                 self.set_slot_local_flag(info.offset, true);
-            } else {
-                self.bump_local_var_write_epoch();
+            } else if buffer_slot_affects_display(info.offset) {
+                self.bump_display_var_write_epoch();
             }
             return;
         }
@@ -5623,14 +5663,15 @@ impl Buffer {
             return;
         }
         self.local_var_alist.set(sym_id, value);
-        self.bump_local_var_write_epoch();
+        if variable_affects_display_by_sym_id(sym_id) {
+            self.bump_display_var_write_epoch();
+        }
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn set_buffer_local_void_by_sym_id(&mut self, sym_id: SymId) {
         if let Some(info) = lookup_buffer_slot_by_sym_id(sym_id) {
-            self.slots[info.offset.index()] = Value::NIL;
-            self.bump_local_var_write_epoch();
+            self.set_slot(info.offset, Value::NIL);
             return;
         }
         if sym_id == buffer_undo_list_sym() {
@@ -5639,7 +5680,9 @@ impl Buffer {
             return;
         }
         self.local_var_alist.remove(sym_id);
-        self.bump_local_var_write_epoch();
+        if variable_affects_display_by_sym_id(sym_id) {
+            self.bump_display_var_write_epoch();
+        }
     }
 
     /// Drop a per-buffer binding. Returns the previous binding if
@@ -5656,7 +5699,9 @@ impl Buffer {
         }
         let existing = self.local_var_alist.value(sym_id)?;
         self.local_var_alist.remove(sym_id);
-        self.bump_local_var_write_epoch();
+        if variable_affects_display_by_sym_id(sym_id) {
+            self.bump_display_var_write_epoch();
+        }
         Some(RuntimeBindingValue::Bound(existing))
     }
 
@@ -5780,7 +5825,7 @@ impl Buffer {
             obarray.reset_blv_cache_to_default(id);
             BindingRetention::Drop
         });
-        self.bump_local_var_write_epoch();
+        self.bump_display_var_write_epoch();
 
         // GNU `reset_buffer_local_variables` also clears the
         // buffer's local keymap (`buffer.c:1337`).
@@ -7583,8 +7628,7 @@ impl BufferManager {
                 buffer.slots[slot.index()].is_nil()
             };
             if unset {
-                buffer.slots[slot.index()] = value;
-                buffer.bump_local_var_write_epoch();
+                buffer.set_slot(slot, value);
             }
         }
     }
@@ -9434,8 +9478,7 @@ impl BufferManager {
             // Conditional slot: propagate to non-local buffers.
             for buf in self.storage_mut().buffers.values_mut() {
                 if !buf.slot_local_flag(info.offset) {
-                    buf.slots[info.offset.index()] = value;
-                    buf.bump_local_var_write_epoch();
+                    buf.set_slot(info.offset, value);
                 }
             }
         }
@@ -9713,7 +9756,7 @@ impl Buffer {
     }
     #[inline]
     pub fn slots_mut(&mut self) -> &mut [neovm_value::value::Value; BUFFER_SLOT_COUNT] {
-        self.bump_local_var_write_epoch();
+        self.bump_display_var_write_epoch();
         &mut self.slots
     }
     #[inline]

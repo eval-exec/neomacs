@@ -1046,7 +1046,11 @@ impl Context {
     #[doc(hidden)]
     pub fn invalidate_redisplay(&mut self) {
         tracing::debug!(target: "neomacs::redisplay_sig", "invalidate_redisplay");
-        self.invalidate_display_var_fingerprint_memo();
+        // Clear only the Tier 1 per-pass memo; keep Tier 2's incremental
+        // immutable-prefix cache warm across text/overlay edits and ordinary
+        // redisplay invalidations (display-var writes bump
+        // `display_var_change_count` / `Buffer::display_var_write_epoch`).
+        self.invalidate_display_var_fingerprint_pass_memo();
         self.redisplay_generation = self.redisplay_generation.wrapping_add(1);
         *self.last_redisplay_signature = None;
     }
@@ -1082,7 +1086,7 @@ impl Context {
 
     #[doc(hidden)]
     pub fn mark_buffer_body_redisplay(&mut self, buffer: BufferId) {
-        self.invalidate_display_var_fingerprint_memo();
+        self.invalidate_display_var_fingerprint_pass_memo();
         let entry = self.body_redisplay_by_buffer.entry(buffer).or_default();
         entry.body = entry.body.wrapping_add(1);
     }
@@ -1323,7 +1327,9 @@ impl Context {
         resolved: SymId,
     ) {
         if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
-            self.invalidate_display_var_fingerprint_memo();
+            if let Some(buf) = self.edit.buffers.get_mut(buffer) {
+                buf.bump_display_var_write_epoch();
+            }
             self.invalidate_redisplay();
             if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved) {
                 self.gnu_mark_buffer_chrome_cache(buffer);
@@ -1406,13 +1412,19 @@ impl Context {
                 );
             }
             super::redisplay_hooks::prepare_pending_gui_glyph_matrices(eval);
-            let before_signature = eval.redisplay_signature();
+            let sig_debug =
+                tracing::enabled!(target: "neomacs::redisplay_sig", tracing::Level::DEBUG);
+            let before_signature = if eval.last_redisplay_signature.is_some() || sig_debug {
+                Some(eval.redisplay_signature())
+            } else {
+                None
+            };
             // A pending exact echo-area resize (GNU `resize_echo_area_exactly`)
             // must still drive a redisplay even when the visible signature is
             // otherwise unchanged: the message text can be identical while the
             // mini-window is still grown from a previous longer message and needs
             // to shrink back to fit. Don't skip while the request is pending.
-            if tracing::enabled!(target: "neomacs::redisplay_sig", tracing::Level::DEBUG) {
+            if sig_debug && let Some(before_signature) = before_signature.as_ref() {
                 let captured: Vec<String> = before_signature
                     .frame
                     .as_ref()
@@ -1444,16 +1456,17 @@ impl Context {
                     eval.last_redisplay_signature.is_some()
                 );
             }
-            if tracing::enabled!(target: "neomacs::redisplay_sig", tracing::Level::DEBUG)
+            if sig_debug
                 && let Some(last) = eval.last_redisplay_signature.as_ref()
-                && *last != before_signature
+                && let Some(before_signature) = before_signature.as_ref()
+                && *last != *before_signature
             {
                 // P3.5 C0: which part of the visible state moved since the last
                 // redisplay -- the question behind every redisplay that could
                 // have been skipped and was not.
                 tracing::debug!(
                     target: "neomacs::redisplay_sig",
-                    moved = ?last.moved_fields(&before_signature),
+                    moved = ?last.moved_fields(before_signature),
                     "signature moved"
                 );
             }
@@ -1466,7 +1479,8 @@ impl Context {
             // redisplay, which is what an unchanged visible state means here, and
             // t otherwise (GNU's per-window list is not tracked). The skip check
             // then reads the state the hooks left.
-            let unchanged = eval.last_redisplay_signature.as_ref() == Some(&before_signature);
+            let unchanged = before_signature.is_some()
+                && eval.last_redisplay_signature.as_ref() == before_signature.as_ref();
             let pre_all = !unchanged || current_matrices_cleared || retry_all_windows;
             eval.run_pre_redisplay_function(if pre_all { Value::T } else { Value::NIL });
             // GNU xdisp.c:17494-17499: snapshot `sw = XWINDOW (selected_window)`
@@ -1824,10 +1838,10 @@ impl Context {
                 layout,
                 window_end: state.window_end,
                 old_point: state.old_point,
-                window_display_table: self.window_skip_display_table_fingerprint(
-                    frame.id,
+                window_display_table: self.window_skip_display_table_fingerprint_for_value(
                     window_id,
                     state.buffer_id,
+                    window.display().map(|display| display.display_table),
                 ),
                 buffer: self.redisplay_buffer_signature_for_window(window_id, state.buffer_id),
             });

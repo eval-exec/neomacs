@@ -2689,6 +2689,65 @@ fn note_cons_write_slow(
 }
 
 /// The barrier's outlined part: build the record and ask the heap.
+/// 256-bit Bloom filter of mapped (pdump) cons-cell addresses currently folded
+/// into `DisplayVarFingerprintMemo`'s Tier 2 immutable prefix.
+///
+/// Every mapped cons write — interpreted, bytecode, or JIT inline (even for
+/// fixnum values) — is unconditionally covered by `barrier_window()`
+/// (`BarrierWindow::span(dump_addr_lo, dump_addr_hi)` or `BarrierWindow::ALL`)
+/// and therefore enters `note_heap_write_slow`. Checking this Bloom filter on
+/// that cold path bumps `DISPLAY_WATCHED_MAPPED_CONS_EPOCH` on any mutation to
+/// a watched mapped display-variable cons cell with zero overhead on ordinary
+/// heap `setcar`/`setcdr`.
+static DISPLAY_WATCHED_MAPPED_CONS_BLOOM: [std::sync::atomic::AtomicU64; 4] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+/// Monotonic epoch bumped whenever a `setcar`/`setcdr` mutates a mapped cons
+/// cell whose address matches `DISPLAY_WATCHED_MAPPED_CONS_BLOOM`.
+static DISPLAY_WATCHED_MAPPED_CONS_EPOCH: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[inline(always)]
+fn mapped_display_cons_bloom_slot_and_bit(addr: usize) -> (usize, u64) {
+    let h = (addr >> 4).wrapping_mul(0x9e37_79b9_7f4a_7c15usize);
+    let idx = (h >> 56) & 3;
+    let bit = 1u64 << ((h >> 50) & 63);
+    (idx, bit)
+}
+
+/// Register a mapped (pdump) cons-cell address so any subsequent `setcar` or
+/// `setcdr` on that cell bumps [`display_watched_mapped_cons_epoch`].
+#[inline(always)]
+pub fn watch_mapped_display_cons_addr(addr: usize) {
+    let (idx, bit) = mapped_display_cons_bloom_slot_and_bit(addr);
+    if (DISPLAY_WATCHED_MAPPED_CONS_BLOOM[idx].load(std::sync::atomic::Ordering::Relaxed) & bit)
+        == 0
+    {
+        DISPLAY_WATCHED_MAPPED_CONS_BLOOM[idx].fetch_or(bit, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Current epoch of in-place mutations to watched mapped display-var conses.
+#[inline(always)]
+pub fn display_watched_mapped_cons_epoch() -> u64 {
+    DISPLAY_WATCHED_MAPPED_CONS_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[inline(always)]
+fn note_mapped_cons_write_if_display_watched(owner: TaggedValue) {
+    let addr = owner.bits() & !crate::tagged::value::TAG_MASK;
+    let (idx, bit) = mapped_display_cons_bloom_slot_and_bit(addr);
+    if (DISPLAY_WATCHED_MAPPED_CONS_BLOOM[idx].load(std::sync::atomic::Ordering::Relaxed) & bit)
+        != 0
+    {
+        DISPLAY_WATCHED_MAPPED_CONS_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
 #[cold]
 #[inline(never)]
 fn note_heap_write_slow(
@@ -2699,6 +2758,9 @@ fn note_heap_write_slow(
 ) {
     #[cfg(any(test, feature = "test-support"))]
     BARRIER_SLOW_CALLS.with(|calls| calls.set(calls.get() + 1));
+    if matches!(kind, HeapWriteKind::ConsCar | HeapWriteKind::ConsCdr) {
+        note_mapped_cons_write_if_display_watched(owner);
+    }
     let record = HeapWriteRecord {
         owner,
         kind,

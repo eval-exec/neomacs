@@ -478,7 +478,7 @@ pub fn set_current_case_table_for_buffer_in_state(
     // plus the implicit consistency between extras[0..2] and the other
     // 3 case tables. The case-table slot is always-local
     // (`local_flags_idx == -1`), so no flag bit needs setting.
-    buf.slots_mut()[BUFFER_SLOT_CASE_TABLE.index()] = table;
+    buf.set_slot(BUFFER_SLOT_CASE_TABLE, table);
     Ok(())
 }
 

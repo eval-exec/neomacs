@@ -1327,3 +1327,186 @@ fn direct_buffer_local_and_slot_mutations_invalidate_tier1_and_tier2_memo() {
         "direct set_buffer_default_slot must invalidate Tier 2 on non-local buffers"
     );
 }
+
+#[test]
+fn incremental_tier2_stays_warm_across_non_display_writes_and_handles_in_place_mutations() {
+    use crate::emacs_core::eval::data::window_state::{Frame, Window};
+    use neovm_edit::emacs_core::display_metrics::{Rect, WindowId};
+    use neovm_value::display_vocab::FrameId;
+
+    let mut eval = new_eval();
+    let buf1 = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("initial buffer");
+    let buf2 = eval.edit.buffers.create_buffer("*dvf-inc-other*");
+
+    // Seed Tier 2 for both buffers.
+    let fp1_0 = eval.buffer_display_var_fingerprint(buf1);
+    let fp2_0 = eval.buffer_display_var_fingerprint(buf2);
+    assert!(matches!(fp1_0, DisplayVarFingerprint::Cached(_)));
+    assert!(matches!(fp2_0, DisplayVarFingerprint::Cached(_)));
+    let epoch1_0 = eval
+        .edit
+        .buffers
+        .get(buf1)
+        .unwrap()
+        .display_var_write_epoch();
+    let epoch2_0 = eval
+        .edit
+        .buffers
+        .get(buf2)
+        .unwrap()
+        .display_var_write_epoch();
+
+    // 1. Non-display buffer-local writes (unslotted `make-local-variable`/`set`
+    //    + slotted `major-mode`), `invalidate_redisplay()`,
+    //    `mark_buffer_body_redisplay()`, `setup_thread_locals()`, and
+    //    `eval_form()` must NOT bump `display_var_write_epoch` or evict Tier 2.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'dvf-non-display-var-a) 1)
+           (set (make-local-variable 'dvf-non-display-var-b) '(alpha beta))
+           (setq dvf-non-display-var-a 2)
+           (set (make-local-variable 'major-mode) 'text-mode)
+           (let ((dvf-non-display-var-a 99)) dvf-non-display-var-a))",
+    )
+    .expect("non-display local writes");
+    eval.invalidate_redisplay();
+    eval.mark_buffer_body_redisplay(buf1);
+    eval.setup_thread_locals();
+    let form = eval.eval_str("'(+ 1 2)").expect("build form");
+    assert_eq!(eval.eval_form(form).expect("eval_form"), Value::fixnum(3));
+
+    assert_eq!(
+        eval.edit
+            .buffers
+            .get(buf1)
+            .unwrap()
+            .display_var_write_epoch(),
+        epoch1_0,
+        "non-display local writes must not bump Buffer::display_var_write_epoch"
+    );
+    let hits_before = eval.display_var_fingerprint_tier2_hits_for_test();
+    assert_eq!(eval.buffer_display_var_fingerprint(buf1), fp1_0);
+    assert_eq!(eval.buffer_display_var_fingerprint(buf2), fp2_0);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_before + 2,
+        "Tier 2 must stay warm across non-display writes, invalidate_redisplay, and eval_form"
+    );
+
+    // 2. Buffer-local display-var write in buf1 bumps ONLY buf1's epoch;
+    //    buf2's Tier 2 slot stays warm when buf1 misses.
+    eval.eval_str("(set (make-local-variable 'display-line-numbers) t)")
+        .expect("set local display-line-numbers");
+    assert_ne!(
+        eval.edit
+            .buffers
+            .get(buf1)
+            .unwrap()
+            .display_var_write_epoch(),
+        epoch1_0,
+        "display-var local write must bump buf1 display_var_write_epoch"
+    );
+    assert_eq!(
+        eval.edit
+            .buffers
+            .get(buf2)
+            .unwrap()
+            .display_var_write_epoch(),
+        epoch2_0,
+        "display-var local write in buf1 must not bump buf2 display_var_write_epoch"
+    );
+    let fp1_1 = eval.buffer_display_var_fingerprint(buf1);
+    assert_ne!(fp1_1, fp1_0);
+
+    // 3. In-place `setcar` on `mode-line-format` (TruthyOnly in body
+    //    fingerprint, matching GNU 31.1 where Fsetcar sets no redisplay flag)
+    //    keeps Tier 2 warm and preserves the body fingerprint, while in-place
+    //    `setcdr` on `face-remapping-alist` and `aset` on `window-display-table`
+    //    are still caught immediately (including across pass-memo Lisp reentry).
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'mode-line-format) (list \"ML-A\"))
+           (set (make-local-variable 'face-remapping-alist)
+                (list (cons 'default '(:height 2.0)))))",
+    )
+    .expect("seed mutable mode-line-format and face-remapping-alist");
+    let fp_ml_0 = eval.buffer_display_var_fingerprint(buf1);
+    let hits_ml = eval.display_var_fingerprint_tier2_hits_for_test();
+    eval.eval_str("(setcar mode-line-format \"ML-B\")")
+        .expect("in-place setcar on mode-line-format");
+    let fp_ml_1 = eval.buffer_display_var_fingerprint(buf1);
+    assert_eq!(
+        fp_ml_1, fp_ml_0,
+        "in-place setcar on mode-line-format must preserve body TruthyOnly fingerprint"
+    );
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_ml + 1,
+        "in-place setcar on mode-line-format must hit Tier 2 without a full walk"
+    );
+
+    eval.enter_display_var_fingerprint_memo_raw();
+    let fp_fr_0 = eval.buffer_display_var_fingerprint(buf1);
+    let fr_form = eval
+        .eval_str("'(setcdr (car face-remapping-alist) '(:height 1.0))")
+        .expect("build setcdr form");
+    eval.eval_form(fr_form).expect("eval_form setcdr");
+    let fp_fr_1 = eval.buffer_display_var_fingerprint(buf1);
+    eval.exit_display_var_fingerprint_memo_raw();
+    assert_ne!(
+        fp_fr_1, fp_fr_0,
+        "in-place setcdr on face-remapping-alist via eval_form must invalidate pass memo and change fingerprint"
+    );
+
+    // 4. `window_display_table_fingerprint` Tier 1 pass memo caches within a
+    //    pass and invalidates on Lisp re-entry (`eval_form` doing in-place `aset`).
+    let fid = FrameId(201);
+    let wid = WindowId(2011);
+    let bounds = Rect::new(0.0, 0.0, 640.0, 480.0);
+    let frame = Frame::new(
+        fid,
+        Value::string("WDT-PASS"),
+        0,
+        640,
+        480,
+        Window::new_leaf(wid, buf1, bounds),
+        WindowId(2012),
+    );
+    eval.frames.frames.insert(fid, frame);
+    eval.frames.selected = Some(fid);
+    let dt = eval
+        .eval_str(
+            "(let ((dt (make-char-table 'display-table)))
+               (aset dt ?a (vector ?x ?x))
+               (setq test-wdt-pass dt)
+               dt)",
+        )
+        .expect("make display-table");
+    if let Some(window) = eval
+        .frames
+        .get_mut(fid)
+        .and_then(|f| f.find_window_mut(wid))
+        .and_then(|w| w.display_mut())
+    {
+        window.display_table = dt;
+    }
+    eval.enter_display_var_fingerprint_memo_raw();
+    let wdt_0 = eval.window_display_table_fingerprint(fid, wid);
+    assert!(matches!(wdt_0, DisplayVarFingerprint::Cached(_)));
+    assert_eq!(eval.window_display_table_fingerprint(fid, wid), wdt_0);
+    let aset_form = eval
+        .eval_str("'(aset test-wdt-pass ?a (vector ?y))")
+        .expect("build window-display-table aset form");
+    eval.eval_form(aset_form)
+        .expect("in-place aset on window-display-table");
+    let wdt_1 = eval.window_display_table_fingerprint(fid, wid);
+    eval.exit_display_var_fingerprint_memo_raw();
+    assert_ne!(
+        wdt_1, wdt_0,
+        "window_display_table_fingerprint pass memo must invalidate on Lisp reentry aset"
+    );
+}
