@@ -4,7 +4,7 @@ use std::{
     str,
 };
 
-#[path = "pgo_instrumentation.rs"]
+#[path = "src/build_info/pgo_instrumentation.rs"]
 mod pgo_instrumentation;
 pub(crate) use pgo_instrumentation::PgoInstrumentation;
 

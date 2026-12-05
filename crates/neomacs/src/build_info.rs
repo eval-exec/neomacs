@@ -7,7 +7,6 @@
 
 use std::{fmt::Write, num::NonZeroU32};
 
-#[path = "../pgo_instrumentation.rs"]
 mod pgo_instrumentation;
 use pgo_instrumentation::PgoInstrumentation;
 
