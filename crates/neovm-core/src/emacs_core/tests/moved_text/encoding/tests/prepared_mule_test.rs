@@ -97,42 +97,24 @@ fn encode_prepared(source: &LispString) -> Vec<u8> {
 }
 
 fn install_overlapping_charsets() -> (neovm_value::intern::SymId, neovm_value::intern::SymId) {
-    let mut snapshot = snapshot_charset_registry();
-    let template = snapshot
-        .charsets
-        .iter()
-        .find(|info| info.name == intern("latin-iso8859-1"))
-        .expect("preseeded Latin charset")
-        .clone();
     let mut names = Vec::new();
     for (index, first_code) in [33, 34].into_iter().enumerate() {
-        let mut info: neovm_text::emacs_core::charset::CharsetInfoSnapshot = template.clone();
-        info.name = intern(if index == 0 {
+        let name = if index == 0 {
             "neovm-mule-first"
         } else {
             "neovm-mule-second"
-        });
-        info.id = 900 + index as i64;
-        info.emacs_mule_id = Some(150 + index as i64);
-        info.code_space = [first_code, 126, 0, 0, 0, 0, 0, 0];
-        info.min_code = first_code;
-        info.max_code = 126;
-        info.iso_final_char = None;
-        info.unified_p = false;
-        info.unify_map = Value::NIL;
-        info.method = CharsetMethodSnapshot::Offset(0x1f300);
-        info.plist = vec![(intern(":name"), Value::from_sym_id(info.name))];
-        names.push(info.name);
-        snapshot.priority.push(info.name);
-        snapshot
-            .priority_identities
-            .as_mut()
-            .expect("modern snapshot")
-            .push(info.name);
-        snapshot.emacs_mule_order.push(info.name);
-        snapshot.charsets.push(info);
+        };
+        let mut args = vec![Value::NIL; 17];
+        args[0] = Value::symbol(name);
+        args[1] = Value::fixnum(1);
+        args[2] = Value::vector(vec![Value::fixnum(first_code), Value::fixnum(126)]);
+        args[7] = Value::fixnum(150 + index as i64);
+        args[11] = Value::fixnum(0x1f300);
+        args[16] = Value::list(vec![Value::symbol(":name"), Value::symbol(name)]);
+        neovm_text::emacs_core::charset::builtin_define_charset_internal(args)
+            .expect("define overlapping fixture charset");
+        names.push(intern(name));
     }
-    restore_charset_registry(snapshot);
     (names[0], names[1])
 }
 

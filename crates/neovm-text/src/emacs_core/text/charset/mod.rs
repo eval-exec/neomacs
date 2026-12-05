@@ -5,8 +5,8 @@
 //! for compatibility but map through to the Unicode code-point space.
 //!
 //! The `CharsetRegistry` stores known charset names, IDs, and plists.
-//! It is initialized with the standard charsets: ascii, unicode,
-//! unicode-bmp, latin-iso8859-1, emacs, and eight-bit.
+//! It is initialized with GNU's five C charsets: ascii, iso-8859-1, unicode,
+//! emacs, and eight-bit. Lisp defines the remaining charsets during loadup.
 
 use crate::emacs_core::text_host::TextHost;
 use neovm_edit::buffer::{EmacsBytePos, LispCharPos1};
@@ -29,7 +29,16 @@ use prepared_mule::CharsetEncoder;
 pub(crate) use prepared_mule::EmacsMuleEncoder;
 
 #[cfg(test)]
+mod allocator_tests;
+#[cfg(test)]
 mod mule_table_tests;
+
+// GNU charset.c:1127-1148 bounds the table's count by both int and fixnum.
+const MAX_CHARSET_COUNT: i64 = if Value::MOST_POSITIVE_FIXNUM < i32::MAX as i64 {
+    Value::MOST_POSITIVE_FIXNUM
+} else {
+    i32::MAX as i64
+};
 
 const RAW_BYTE_SENTINEL_MIN: u32 = 0xE080;
 const RAW_BYTE_SENTINEL_MAX: u32 = 0xE0FF;
@@ -501,6 +510,9 @@ pub struct CharsetRegistry {
     // Keyed by SymId: small, dense, and probed twice per decoded or
     // encoded character, so the hash is the fast one.
     charsets: rustc_hash::FxHashMap<SymId, CharsetInfo>,
+    /// Numeric physical slots, independent of public aliases and wire IDs.
+    /// Derived from real physical membership on restore; never serialized.
+    physical_ids: Vec<Option<SymId>>,
     /// Name → attribute vector captured at `define-charset-alias` (or the
     /// name's own vector). The identity is the `charset_table` key. Sharing a
     /// `plist` index is GNU sharing the attribute vector; redefinition installs
@@ -514,10 +526,10 @@ pub struct CharsetRegistry {
     priority: Vec<SymId>,
     /// GNU's ordered charset-ID list, represented by stable physical
     /// definition keys. Alias lookup may replace a public name's meaning but
-    /// never changes an existing identity in this list. This private mirror
-    /// serves only Mule ordering; the public priority-list behavior is kept
-    /// separate. Its existing per-mutator registry owns these plain symbol
-    /// IDs and snapshots/restores them with its own runtime state.
+    /// never changes an existing identity in this list. Its membership also
+    /// reconstructs the numeric physical index; its order is only priority.
+    /// The per-mutator registry snapshots/restores these plain symbol IDs
+    /// with its own runtime state.
     priority_identities: Vec<SymId>,
     /// GNU's `Vemacs_mule_charset_list`: new Mule definitions append, while
     /// `set-charset-priority` reorders its existing members. This can differ
@@ -572,6 +584,8 @@ pub struct CharsetRegistry {
     // Keyed by SymId: small, dense, and probed twice per decoded or
     // encoded character, so the hash is the fast one.
     pub(crate) charsets: rustc_hash::FxHashMap<SymId, CharsetInfo>,
+    /// See the production-struct comment. Sparse holes support raw fixtures.
+    physical_ids: Vec<Option<SymId>>,
     /// Name → attribute vector captured at `define-charset-alias` (or the
     /// name's own vector). See the production-struct comment.
     bindings: rustc_hash::FxHashMap<SymId, CharsetBinding>,
@@ -582,10 +596,10 @@ pub struct CharsetRegistry {
     pub(crate) priority: Vec<SymId>,
     /// GNU's ordered charset-ID list, represented by stable physical
     /// definition keys. Alias lookup may replace a public name's meaning but
-    /// never changes an existing identity in this list. This private mirror
-    /// serves only Mule ordering; the public priority-list behavior is kept
-    /// separate. Its existing per-mutator registry owns these plain symbol
-    /// IDs and snapshots/restores them with its own runtime state.
+    /// never changes an existing identity in this list. Its membership also
+    /// reconstructs the numeric physical index; its order is only priority.
+    /// The per-mutator registry snapshots/restores these plain symbol IDs
+    /// with its own runtime state.
     priority_identities: Vec<SymId>,
     /// GNU's `Vemacs_mule_charset_list`: new Mule definitions append, while
     /// `set-charset-priority` reorders its existing members. This can differ
@@ -669,6 +683,7 @@ impl CharsetRegistry {
     fn build(materialize_plists: bool) -> Self {
         let mut reg = Self {
             charsets: rustc_hash::FxHashMap::default(),
+            physical_ids: Vec::new(),
             bindings: rustc_hash::FxHashMap::default(),
             plists: Vec::new(),
             aliases: rustc_hash::FxHashMap::default(),
@@ -685,7 +700,7 @@ impl CharsetRegistry {
             iso2022_epoch: 0,
             coding_iso2022_epochs: rustc_hash::FxHashMap::default(),
             coding_iso2022_members: rustc_hash::FxHashMap::default(),
-            next_id: 256, // start above the Emacs built-in range
+            next_id: 0,
         };
         reg.init_standard_charsets(materialize_plists);
         // GNU's dumped Emacs has only `ascii` preferred by default (the locale
@@ -706,6 +721,7 @@ impl CharsetRegistry {
     fn empty() -> Self {
         Self {
             charsets: rustc_hash::FxHashMap::default(),
+            physical_ids: Vec::new(),
             bindings: rustc_hash::FxHashMap::default(),
             plists: Vec::new(),
             aliases: rustc_hash::FxHashMap::default(),
@@ -722,7 +738,7 @@ impl CharsetRegistry {
             iso2022_epoch: 0,
             coding_iso2022_epochs: rustc_hash::FxHashMap::default(),
             coding_iso2022_members: rustc_hash::FxHashMap::default(),
-            next_id: 256,
+            next_id: 0,
         }
     }
 
@@ -821,11 +837,6 @@ impl CharsetRegistry {
             .unwrap_or(identity)
     }
 
-    /// True when `name` already has a hash entry (GNU `hash_index >= 0`).
-    fn has_binding(&self, name: SymId) -> bool {
-        self.bindings.contains_key(&name)
-    }
-
     fn prepare_defined_plist(info: &mut CharsetInfo) {
         if let Some(plist) = info.plist.as_mut_vec() {
             let dim_sym = intern(":dimension");
@@ -841,7 +852,7 @@ impl CharsetRegistry {
     /// overwrites `charset_table[id]` (`charset.c:1114-1154`). Only that name's
     /// hash slot receives the new attribute vector. The ordered list gains an
     /// entry only the first time this identity appears there.
-    fn define_charset(&mut self, mut info: CharsetInfo) {
+    fn define_charset(&mut self, mut info: CharsetInfo) -> Result<(), Flow> {
         Self::prepare_defined_plist(&mut info);
         let name = info.name;
         let supplementary_p = info.supplementary_p;
@@ -884,9 +895,13 @@ impl CharsetRegistry {
                     self.emacs_mule_order.push(identity);
                 }
             }
-            return;
+            return Ok(());
         }
-        self.register_inner(info, true);
+        // Only a new hash entry consumes a physical slot. A Mule wire byte
+        // is a separate designation (charset.c:1114-1154,1181-1185).
+        info.id = self.alloc_id()?;
+        self.register_inner(info);
+        Ok(())
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1030,10 +1045,10 @@ impl CharsetRegistry {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn register(&mut self, info: CharsetInfo) {
-        self.register_inner(info, true);
+        self.register_inner(info);
     }
 
-    fn register_inner(&mut self, mut info: CharsetInfo, add_ordered: bool) {
+    fn register_inner(&mut self, mut info: CharsetInfo) {
         // Ensure the plist includes :dimension so that Elisp
         // charset-dimension (which reads the plist) returns a value.
         // GNU define-charset includes :dimension in the plist
@@ -1052,6 +1067,17 @@ impl CharsetRegistry {
         // the new key does not become a second ordered-list member.
         let prior = self.resolve_name(name);
         let keep_public_identity = prior != name && self.charsets.contains_key(&prior);
+        let existing_physical = self.priority_identities.contains(&name);
+        if !keep_public_identity || existing_physical {
+            // Raw register is the C-builtin/test-fixture seam. Explicit sparse
+            // IDs reserve slots, but replacing a physical slot cannot move it.
+            if let Some(old) = self.charsets.get(&name)
+                && existing_physical
+            {
+                info.id = old.id;
+            }
+            self.index_physical_id(name, info.id);
+        }
         // GNU `new_definition_p` is a hash miss (`charset.c:1114-1148`). Only
         // that first definition with an ISO final joins `Viso_2022_charset_list`.
         let new_definition =
@@ -1074,23 +1100,21 @@ impl CharsetRegistry {
         // to `Vcharset_ordered_list` (charset.c:1191-1219).  This is what makes
         // `charset-priority-list` return the full registered set in definition
         // order. Only add a charset the first time it enters the ordered list.
-        if add_ordered {
-            let resolved = if keep_public_identity { prior } else { name };
-            if !self.priority.contains(&resolved) {
-                self.add_to_ordered(resolved, supplementary_p);
-            }
-            if !self.priority_identities.contains(&resolved) {
-                self.add_to_identity_order(resolved, supplementary_p);
-                // GNU appends Mule members on first definition, even when
-                // the ordinary priority list inserts before supplementary
-                // charsets (charset.c:1181-1189).
-                if self
-                    .charsets
-                    .get(&resolved)
-                    .is_some_and(|info| info.emacs_mule_id.is_some())
-                {
-                    self.emacs_mule_order.push(resolved);
-                }
+        let resolved = if keep_public_identity { prior } else { name };
+        if !self.priority.contains(&resolved) {
+            self.add_to_ordered(resolved, supplementary_p);
+        }
+        if !self.priority_identities.contains(&resolved) {
+            self.add_to_identity_order(resolved, supplementary_p);
+            // GNU appends Mule members on first definition, even when
+            // the ordinary priority list inserts before supplementary
+            // charsets (charset.c:1181-1189).
+            if self
+                .charsets
+                .get(&resolved)
+                .is_some_and(|info| info.emacs_mule_id.is_some())
+            {
+                self.emacs_mule_order.push(resolved);
             }
         }
     }
@@ -1137,11 +1161,63 @@ impl CharsetRegistry {
         }
     }
 
-    /// Allocate the next auto-incrementing charset ID.
-    fn alloc_id(&mut self) -> i64 {
+    /// Reserve the next physical slot before committing a new definition.
+    fn alloc_id(&mut self) -> Result<i64, Flow> {
         let id = self.next_id;
-        self.next_id += 1;
-        id
+        if !(0..MAX_CHARSET_COUNT).contains(&id) {
+            return Err(neovm_value::error::memory_exhausted_error());
+        }
+        let length = id as usize + 1;
+        self.physical_ids
+            .try_reserve(length.saturating_sub(self.physical_ids.len()))
+            .map_err(|_| neovm_value::error::memory_exhausted_error())?;
+        self.next_id = id + 1;
+        Ok(id)
+    }
+
+    /// Index trusted C definitions, explicit raw fixtures, or validated
+    /// snapshot members. Distinct real identities may never share a slot.
+    /// Alias mirrors never call this method. Sparse fixtures reserve their
+    /// claimed IDs so later ordinary allocations cannot collide with them.
+    fn index_physical_id(&mut self, identity: SymId, id: i64) {
+        assert!(
+            (0..MAX_CHARSET_COUNT).contains(&id),
+            "invalid physical charset ID"
+        );
+        let index = id as usize;
+        if self.physical_ids.len() <= index {
+            self.physical_ids.resize(index + 1, None);
+        }
+        assert!(
+            self.physical_ids[index].is_none_or(|stored| stored == identity),
+            "distinct physical charsets share an ID"
+        );
+        self.physical_ids[index] = Some(identity);
+        self.next_id = self.next_id.max(id + 1);
+    }
+
+    fn physical_identity(&self, id: i64) -> Option<SymId> {
+        let index = usize::try_from(id).ok()?;
+        self.physical_ids.get(index).copied().flatten()
+    }
+
+    fn rebuild_physical_ids(&mut self) {
+        let frontier = self.next_id;
+        assert!(
+            (0..=MAX_CHARSET_COUNT).contains(&frontier),
+            "invalid charset frontier"
+        );
+        self.physical_ids.clear();
+        // Priority can reorder these identities but cannot change physical
+        // membership. Public bindings and snapshot alias clones cannot supply
+        // that membership: even a name rebound as an alias keeps its old slot.
+        for index in 0..self.priority_identities.len() {
+            let identity = self.priority_identities[index];
+            let id = self.charsets[&identity].id;
+            assert!(id < frontier, "physical charset lies beyond its frontier");
+            self.index_physical_id(identity, id);
+        }
+        assert_eq!(self.next_id, frontier);
     }
 
     /// Return true if a charset with the given name exists.
@@ -1757,6 +1833,7 @@ impl CharsetRegistry {
         };
         let mut registry = Self {
             charsets,
+            physical_ids: Vec::new(),
             bindings,
             plists,
             aliases,
@@ -1805,6 +1882,7 @@ impl CharsetRegistry {
                 })
                 .collect();
         }
+        registry.rebuild_physical_ids();
         registry
     }
 
@@ -2327,13 +2405,7 @@ pub(crate) fn charset_physical_id(identity: SymId) -> Option<i64> {
 
 /// Charset symbol whose internal id is `id`, if one is registered.
 pub(crate) fn charset_sym_by_id(id: i64) -> Option<SymId> {
-    CHARSET_REGISTRY.with(|slot| {
-        slot.borrow()
-            .charsets
-            .iter()
-            .find(|(_, info)| info.id == id)
-            .map(|(name, _)| *name)
-    })
+    CHARSET_REGISTRY.with(|slot| slot.borrow().physical_identity(id))
 }
 
 /// Physical charset key stored on `name`'s binding.
@@ -3796,18 +3868,9 @@ fn builtin_define_charset_internal_with_symbols(args: Vec<Value>, mode: SymbolMo
 
     CHARSET_REGISTRY.with(|slot| {
         let mut reg = slot.borrow_mut();
-        // An existing hash entry keeps its id (charset.c:1114-1124).
-        // Allocating on that path would burn an id the table never stores.
-        let id = if reg.has_binding(name) {
-            0
-        } else if let Some(mule_id) = emacs_mule_id {
-            mule_id
-        } else {
-            reg.alloc_id()
-        };
-
         let info = CharsetInfo {
-            id,
+            // define_charset owns allocation, including alias redefinitions.
+            id: 0,
             name,
             dimension,
             code_space,
@@ -3824,8 +3887,8 @@ fn builtin_define_charset_internal_with_symbols(args: Vec<Value>, mode: SymbolMo
             method,
             plist: CharsetPlist::Set(plist),
         };
-        reg.define_charset(info);
-    });
+        reg.define_charset(info)
+    })?;
 
     Ok(Value::NIL)
 }

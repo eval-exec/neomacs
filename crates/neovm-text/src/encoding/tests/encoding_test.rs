@@ -6,6 +6,19 @@ use neovm_value::error::{FlowKind, FlowResultExt as _};
 
 use neovm_value::value::{Value, get_string_text_properties_for_value};
 
+fn define_test_latin_charset() {
+    // mule-conf.el:118, installed only by tests requiring this Lisp charset.
+    crate::emacs_core::charset::builtin_define_charset_internal(charset_define_args(
+        "latin-iso8859-1",
+        &[32, 127],
+        Value::fixnum(65),
+        None,
+        Some(129),
+        160,
+    ))
+    .unwrap();
+}
+
 #[test]
 fn raw_text_downgrade_preserves_selected_raw_text_alias_identity() {
     crate::test_utils::init_test_tracing();
@@ -762,6 +775,7 @@ fn charset_alias_keeps_captured_vector_and_redefine_splits_plist() {
     }
     let _reset = Reset;
     reset_charset_registry();
+    define_test_latin_charset();
 
     let id_of = |name: &'static str| {
         builtin_charset_id_internal(vec![Value::symbol(name)])
@@ -952,6 +966,7 @@ fn iso2022_designation_uses_table_identity_and_replays_unsafe() {
     }
     let _reset = Reset;
     reset_charset_registry();
+    define_test_latin_charset();
 
     let spec = Iso2022Spec {
         initial: [Some(intern("ascii")), None, None, None],
@@ -1243,6 +1258,7 @@ fn iso2022_rejects_a_charset_the_coding_system_does_not_list() {
 
     let _reset = CharsetReset;
     reset_charset_registry();
+    define_test_latin_charset();
     builtin_declare_equiv_charset(vec![
         Value::fixnum(1),
         Value::fixnum(94),
@@ -1451,6 +1467,7 @@ fn iso2022_define_captures_charset_identity() {
 
     let _reset = CharsetReset;
     reset_charset_registry();
+    define_test_latin_charset();
     builtin_define_charset_alias(vec![
         Value::symbol("latin-probe"),
         Value::symbol("latin-iso8859-1"),
@@ -2148,6 +2165,7 @@ fn iso2022_c1_resets_g0_before_the_next_graphic() {
 
     let _reset = CharsetReset;
     reset_charset_registry();
+    define_test_latin_charset();
     builtin_define_charset_internal(charset_define_args(
         "cr-g0",
         &[33, 126],
@@ -3031,6 +3049,9 @@ fn multibyte_decode_segmenter_distinguishes_raw_byte8_from_literal_chars() {
 #[test]
 fn iso2022_preserves_ctext_extended_segments_as_raw_bytes() {
     crate::test_utils::init_test_tracing();
+    let _reset = CharsetReset;
+    crate::emacs_core::charset::reset_charset_registry();
+    define_test_latin_charset();
     let spec = crate::emacs_core::coding::Iso2022Spec {
         initial: [
             Some(intern("ascii")),

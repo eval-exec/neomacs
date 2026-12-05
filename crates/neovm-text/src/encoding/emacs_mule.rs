@@ -432,6 +432,16 @@ mod tests {
     fn init() {
         crate::test_utils::init_test_tracing();
         crate::emacs_core::charset::reset_charset_registry();
+        // Latin is a Lisp charset, not one of GNU's five C definitions.
+        // Install the mule-conf.el:118 shape used by these scalar fixtures.
+        let mut args = vec![Value::NIL; 17];
+        args[0] = Value::symbol("latin-iso8859-1");
+        args[1] = Value::fixnum(1);
+        args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
+        args[5] = Value::fixnum(65);
+        args[7] = Value::fixnum(129);
+        args[11] = Value::fixnum(160);
+        crate::emacs_core::charset::builtin_define_charset_internal(args).unwrap();
     }
 
     fn internal(codes: &[u32]) -> Vec<u8> {
