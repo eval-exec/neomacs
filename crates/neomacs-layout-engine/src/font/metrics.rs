@@ -1005,6 +1005,8 @@ pub struct FontMetricsService {
     device_faces: std::cell::RefCell<crate::font::probe::DeviceFaceCache>,
     #[cfg(target_os = "macos")]
     coretext_faces: crate::font_backend::CoreTextFaceCache,
+    #[cfg(windows)]
+    directwrite_faces: crate::font_backend::DirectWriteFaceCache,
     /// Connection-wide opened-font metrics. Unbound workers and isolated
     /// services measure fonts without changing any graphical display.
     display_identity: Option<GraphicalDisplayIdentity>,
@@ -1393,6 +1395,8 @@ impl FontMetricsService {
             device_faces: Default::default(),
             #[cfg(target_os = "macos")]
             coretext_faces: Default::default(),
+            #[cfg(windows)]
+            directwrite_faces: Default::default(),
             face_metrics_mru: Vec::with_capacity(FACE_METRICS_MRU_CAP),
             char_cache: HashMap::default(),
             metrics_cache: HashMap::default(),
@@ -2013,7 +2017,12 @@ impl FontMetricsService {
             self.coretext_faces
                 .glyph_text_metrics(identity, font_size, characters)
         }
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(windows)]
+        {
+            self.directwrite_faces
+                .glyph_text_metrics(identity, font_size, characters)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             let _ = (identity, font_size, characters);
             Err("this target has no exact opened-font glyph metric backend".to_owned())
@@ -5242,6 +5251,8 @@ impl FontMetricsService {
         self.device_faces.get_mut().clear();
         #[cfg(target_os = "macos")]
         self.coretext_faces.clear();
+        #[cfg(windows)]
+        self.directwrite_faces.clear();
         self.coverage_bitmap_fonts.clear();
         self.ascii_cache.clear();
         self.face_metrics_mru.clear();
@@ -5589,6 +5600,10 @@ mod device_glyph_advance_tests;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "metrics/tests/coretext_glyph_metrics_test.rs"]
 mod coretext_glyph_metrics_tests;
+
+#[cfg(all(test, windows))]
+#[path = "metrics/tests/directwrite_glyph_metrics_test.rs"]
+mod directwrite_glyph_metrics_tests;
 
 #[cfg(test)]
 #[path = "metrics/tests/opened_font_display_test.rs"]

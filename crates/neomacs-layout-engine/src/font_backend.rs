@@ -33,6 +33,10 @@ pub(crate) use macos::CoreTextFaceCache;
 pub(crate) use macos::{ProcessFontRegistration, exact_coretext_face_opens};
 #[cfg(windows)]
 pub use windows::DirectWriteBackend;
+#[cfg(windows)]
+pub(crate) use windows::DirectWriteFaceCache;
+#[cfg(all(test, windows))]
+pub(crate) use windows::exact_directwrite_face_opens;
 
 /// A non-empty platform font-family name.
 ///
