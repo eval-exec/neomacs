@@ -289,7 +289,7 @@ fn pentry_catalog_parallel_tables_are_dense_and_canonical() {
             ParallelClass::Scalar => scalar += 1,
         }
     }
-    assert_eq!((world, sealed, scalar), (1_658, 41, 34));
+    assert_eq!((world, sealed, scalar), (1_659, 40, 34));
     eprintln!(
         "parallel catalog: entries={} world={} sealed={} scalar={} typed_variants={} declarations={}",
         INVENTORY.len(),
@@ -436,8 +436,8 @@ fn pentry_catalog_parallel_gate_rejects_a_class_flip() {
         canonical_parallel_error(&flipped_rows, &flipped_declarations),
         Err(ParallelCatalogError::CountMismatch {
             what: "canonical Sealed names",
-            expected: 41,
-            found: 39
+            expected: 40,
+            found: 38
         })
     ));
 

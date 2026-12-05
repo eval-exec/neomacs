@@ -30,13 +30,13 @@
 use super::super::owner_bindings::{
     Channel, OwnerBindingRecord, OwnerRecordId, SlotState, UndoTarget,
 };
-use super::dispatch::{opcode_slot, primitive_slot_by_name};
+use super::dispatch::{AdmissionContext, admits_owner_slot, opcode_slot, primitive_slot_by_name};
 use super::effective::{
     EraId, OwnerSlots, OwnerSlotsMut, PlainAccess, PlainAccessError, PlainAdmission, PlainRefusal,
     ShapeGeneration,
 };
 use super::engine::CoreOutcome;
-use super::fixnum_kernel::{IntKernel, PrimitiveArm};
+use super::fixnum_kernel::{ConsFieldKernel, IntKernel, PrimitiveArm};
 use super::frames::{FrameArena, NmjitRootSource};
 use super::vm::{
     ArithOps, ArithRefusal, CallClass, CallEnv, CallEscape, CodeRefusal, EscapeCompletion,
@@ -55,9 +55,7 @@ use crate::emacs_core::eval::world::poll::{
     PollOutcome, poll_nmjit_safepoint, poll_serial_request, poll_vm_back_edge, poll_vm_call,
 };
 use crate::emacs_core::jit::parallel::NmjitPollStatus;
-use crate::emacs_core::subr::effect_schema::{
-    DispatchSlot, ParallelArm, SealedAuthority, WorldSplit,
-};
+use crate::emacs_core::subr::effect_schema::{ParallelArm, SealedAuthority, WorldSplit};
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::forward::TlsIndex;
 use neovm_value::intern::SymId;
@@ -152,11 +150,11 @@ fn arena_roots(arena: &FrameArena, heap: HeapIdentity) -> Result<Vec<SharedRoot>
     Ok(out)
 }
 
-/// Every opcode of `bc` runs owner-locally in this cut: Scalar, numeric
-/// arithmetic, `Return`, or `Call(n)` (classified at run time), and the
-/// function captures no environment. Everything else keeps today's ticket
-/// path. The callee of an admitted `Call` is scanned the same way by
-/// [`OwnerCode::classify_call`].
+/// Every opcode of `bc` runs owner-locally under the single canonical
+/// [`admits_owner_slot`] predicate (`AdmissionContext::Opcode`) or is
+/// `Op::Call(n)` (classified dynamically by [`OwnerCode::classify_call`]),
+/// and the function captures no environment. Everything else keeps the
+/// ticketed path.
 pub(crate) fn admits_owner_local(bc: &ByteCodeFunction) -> bool {
     if bc.env().is_some() {
         return false;
@@ -176,7 +174,7 @@ fn ops_admit_owner_local(ops: &[Op]) -> bool {
         {
             return true;
         }
-        ops_admit_owner_local_op(op)
+        matches!(op, Op::Call(_)) || admits_owner_slot(opcode_slot(op), AdmissionContext::Opcode)
     })
 }
 
@@ -187,16 +185,6 @@ fn ops_admit_owner_local(ops: &[Op]) -> bool {
 pub(crate) static ADMIT_CONS_LIST_FOR_TEST: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-fn ops_admit_owner_local_op(op: &Op) -> bool {
-    match opcode_slot(op).arm {
-        ParallelArm::Scalar => true,
-        ParallelArm::World(WorldSplit::Arith(_)) => true,
-        ParallelArm::World(WorldSplit::Return(_)) => true,
-        ParallelArm::World(WorldSplit::Escape) => matches!(op, Op::Call(_)),
-        ParallelArm::Sealed(_) | ParallelArm::World(WorldSplit::PlainVar(_)) => false,
-    }
-}
-
 /// The generation of [`admits_owner_local`]'s accepted set. Bump it in the
 /// same commit that widens or narrows that set (an opcode arm, the
 /// environment rule, an admission context): every answer memoized in a
@@ -204,7 +192,7 @@ fn ops_admit_owner_local_op(op: &Op) -> bool {
 /// and the callee takes the cold-admission ticket again instead of running
 /// under the old rule.
 pub(crate) const OWNER_ADMISSION_POLICY: OwnerAdmissionGeneration =
-    OwnerAdmissionGeneration::new(1);
+    OwnerAdmissionGeneration::new(2);
 
 /// Test-only override of [`OWNER_ADMISSION_POLICY`]: `0` means the const.
 /// A process-wide static, not TLS: nextest runs each test in its own process.
@@ -761,12 +749,32 @@ impl VmPlain for OwnerPlain {
     }
 }
 
-/// No sealed cons opcode is admitted in this cut.
+/// Sealed cons-field reads (`Car`, `Cdr`, `CarSafe`, `CdrSafe`) run
+/// owner-locally via atomic `Acquire` loads (PARALLEL-IN-HOSTED-r6 §7 A1/A3).
+/// Cons writes and cons allocation remain refused by [`admits_owner_slot`].
 pub(crate) struct OwnerSealed;
 
 impl VmSealed for OwnerSealed {
-    fn read_cons_field(&mut self, _: &mut Context, _: &'static str, _: &[Value]) -> CoreOutcome {
-        CoreOutcome::MissingCore
+    fn read_cons_field(
+        &mut self,
+        ctx: &mut Context,
+        name: &'static str,
+        args: &[Value],
+    ) -> CoreOutcome {
+        let Some(&arg) = args.first() else {
+            return CoreOutcome::MissingCore;
+        };
+        let res = match name {
+            "car" | "error-type" => crate::emacs_core::builtins::builtin_car_1_owner(ctx, arg),
+            "cdr" => crate::emacs_core::builtins::builtin_cdr_1_owner(ctx, arg),
+            "car-safe" => crate::emacs_core::builtins::builtin_car_safe_1_owner(ctx, arg),
+            "cdr-safe" => crate::emacs_core::builtins::builtin_cdr_safe_1_owner(ctx, arg),
+            _ => return CoreOutcome::MissingCore,
+        };
+        match res {
+            Ok(v) => CoreOutcome::Value(v),
+            Err(flow) => CoreOutcome::Signal(flow),
+        }
     }
     fn write_cons_field(&mut self, _: &mut Context, _: &'static str, _: &[Value]) -> CoreOutcome {
         CoreOutcome::MissingCore
@@ -781,32 +789,12 @@ pub(crate) trait FunctionCellRead {
     fn function_cell(&self, sym: SymId) -> Option<Value>;
 }
 
-/// Whether the catalog arm of a primitive may run on a detached owner in
-/// this cut (phase 4 slice 2 item 2): a Scalar arm, or a Sealed read of one
-/// immutable header word or one cons field. Excluded: `ConsAllocation`
-/// (an owner between tickets has no allocation region), `ConsFieldWrite`
-/// (the generational barrier from a detached owner is its own proof),
-/// `HashRead` and `CanonicalSymbol` (no primitive carries them today; the
-/// day one does, its proof is read here).
-pub(crate) const fn admits_owner_primitive(slot: DispatchSlot) -> bool {
-    match slot.arm {
-        ParallelArm::Scalar => true,
-        ParallelArm::Sealed(SealedAuthority::HeaderWord | SealedAuthority::ConsFieldRead) => true,
-        ParallelArm::Sealed(
-            SealedAuthority::ConsFieldWrite
-            | SealedAuthority::ConsAllocation
-            | SealedAuthority::HashRead
-            | SealedAuthority::CanonicalSymbol,
-        ) => false,
-        ParallelArm::World(_) => false,
-    }
-}
-
 /// Programs and call classification for the owner (the production
 /// `EntryCode`): a frame's code is its materialized bytecode; `Call(n)` is
 /// classified by the production classifier and, when owner-local, the
-/// callee is scanned by [`admits_owner_local`] so a callee outside the cut
-/// escapes to the serial `funcall` instead of pushing a frame. A callee that
+/// callee is scanned by [`admits_owner_local`] (delegating to
+/// [`admits_owner_slot`]) so a callee outside the cut escapes to the serial
+/// `funcall` instead of pushing a frame. A callee that
 /// is a subr whose catalog arm [`admits_owner_primitive`] runs owner-locally
 /// through its production `SubrFn` ([`CallClass::Primitive`]).
 /// Object-safe bridge combining safepoint polling and outside-`RunAccess`
@@ -899,8 +887,13 @@ impl<F: FunctionCellRead> OwnerCode<F> {
                 let name =
                     neovm_value::intern::resolve_name(neovm_value::intern::symbol_name_id(sym));
                 let slot = primitive_slot_by_name(name)?;
-                if admits_owner_primitive(slot) {
-                    return Some(PrimitiveArm::Direct);
+                if admits_owner_slot(slot, AdmissionContext::Primitive) {
+                    return match slot.arm {
+                        ParallelArm::Sealed(SealedAuthority::ConsFieldRead) => {
+                            ConsFieldKernel::for_name(name).map(PrimitiveArm::ConsField)
+                        }
+                        _ => Some(PrimitiveArm::Direct),
+                    };
                 }
                 match slot.arm {
                     ParallelArm::World(WorldSplit::Arith(_)) => {
@@ -988,8 +981,8 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
                     .is_some_and(admits_owner_local) =>
             {
                 // Single shared admission predicate across interpreter and
-                // `nmjit` (`F2`): functions touching World conses (`Op::Cdr`)
-                // or other non-owner-local ops escape cleanly to a serial turn.
+                // `nmjit` (`F2`): functions containing any non-admitted opcode
+                // under `admits_owner_slot` escape cleanly to a serial turn.
                 CallClass::Escape(CallEscape::Ineligible)
             }
             // `debug-on-next-call` and compiler overrides were refused
@@ -1020,6 +1013,7 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
             // as `NotByteCode` and the serial builtin computes the float, the
             // bignum or GNU's error data. Nothing ran, so nothing re-runs.
             PrimitiveArm::Fixnum(kernel) => kernel.run(args).map(Ok),
+            PrimitiveArm::ConsField(kernel) => kernel.run(args).map(Ok),
             PrimitiveArm::Direct => {
                 let callee = ResolvedBuiltinCallee::from_subr_value(subr).or_else(|| {
                     subr.as_bare_symbol_id()

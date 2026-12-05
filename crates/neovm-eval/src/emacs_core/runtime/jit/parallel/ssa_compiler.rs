@@ -95,6 +95,9 @@ pub(crate) struct SsaCompileOptions {
     /// `green_yield`). Also forces `needs_world_heap = true` so parallel owners
     /// (which cannot read `obarray` outside a ticket) deopt cleanly at pc=0.
     pub(crate) inlines_sqrt: bool,
+    /// Memory ordering for cons `car`/`cdr` loads (`MainPlain` on Main,
+    /// `OwnerAtomic` on parallel owners; `#20299` Item 1).
+    pub(crate) cons_read_order: super::loop_compiler::ConsReadOrder,
 }
 
 impl SsaCompileOptions {
@@ -104,11 +107,20 @@ impl SsaCompileOptions {
             emit_polls: true,
             compile_itu_seq: None,
             inlines_sqrt: false,
+            cons_read_order: super::loop_compiler::ConsReadOrder::MainPlain,
         }
     }
 
     pub(crate) const fn with_inlines_sqrt(mut self, inlines_sqrt: bool) -> Self {
         self.inlines_sqrt = inlines_sqrt;
+        self
+    }
+
+    pub(crate) const fn with_cons_read_order(
+        mut self,
+        cons_read_order: super::loop_compiler::ConsReadOrder,
+    ) -> Self {
+        self.cons_read_order = cons_read_order;
         self
     }
 }
@@ -321,7 +333,16 @@ impl SsaBuildSnapshot {
 
     /// Run the `opt` passes and Cranelift codegen without dereferencing any
     /// Lisp heap object or holding `RunAccess`.
-    pub(crate) fn compile(mut self) -> Result<CompiledLoopCode, ParallelCompileError> {
+    pub(crate) fn compile(self) -> Result<CompiledLoopCode, ParallelCompileError> {
+        self.compile_with_order(super::loop_compiler::ConsReadOrder::MainPlain)
+    }
+
+    /// Variant of [`Self::compile`] specifying whether cons `car`/`cdr` reads
+    /// emit plain Main loads or owner-path `atomic_load`s (`#20299` Item 1).
+    pub(crate) fn compile_with_order(
+        mut self,
+        cons_read_order: super::loop_compiler::ConsReadOrder,
+    ) -> Result<CompiledLoopCode, ParallelCompileError> {
         let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
         if self.func.osr.is_some() {
             let _ = passes::osr_entry::run(&mut self.func);
@@ -337,7 +358,8 @@ impl SsaBuildSnapshot {
         let _ = passes::float_lift::unbox_floats(&mut self.func);
 
         let mut opts = SsaCompileOptions::for_source_constants(self.source_constants_len)
-            .with_inlines_sqrt(used_sqrt);
+            .with_inlines_sqrt(used_sqrt)
+            .with_cons_read_order(cons_read_order);
         opts.compile_itu_seq = Some(self.compile_itu_seq);
         compile_opt_ssa_with_direct_calls(
             &self.func,
@@ -360,6 +382,15 @@ pub(crate) fn compile_bytecode_ssa(
     feedback: &[crate::emacs_core::jit::NumericFeedback],
 ) -> Result<CompiledLoopCode, ParallelCompileError> {
     SsaBuildSnapshot::capture(bc, feedback)?.compile()
+}
+
+#[cfg(test)]
+pub(crate) fn compile_bytecode_ssa_with_order(
+    bc: &ByteCodeFunction,
+    feedback: &[crate::emacs_core::jit::NumericFeedback],
+    cons_read_order: super::loop_compiler::ConsReadOrder,
+) -> Result<CompiledLoopCode, ParallelCompileError> {
+    SsaBuildSnapshot::capture(bc, feedback)?.compile_with_order(cons_read_order)
 }
 
 /// Compile a verified, pointer-free [`ir::Func`] directly into a finalized
@@ -575,7 +606,7 @@ fn compile_opt_ssa_with_direct_calls(
     let target_config = module.target_config();
     let mut deopt_descs = Vec::new();
     let mut fb_ctx = FunctionBuilderContext::new();
-    {
+    let emitted_cons_reads = {
         let mut fb = FunctionBuilder::new(&mut context.func, &mut fb_ctx);
         let mut lower = SsaLowerer::new(
             &mut fb,
@@ -597,8 +628,10 @@ fn compile_opt_ssa_with_direct_calls(
             &mut deopt_descs,
         )?;
         lower.emit_all()?;
+        let emitted_cons_reads = lower.emitted_cons_reads;
         fb.finalize(target_config);
-    }
+        emitted_cons_reads
+    };
 
     #[cfg(test)]
     let ir_text = context.func.display().to_string();
@@ -680,6 +713,7 @@ fn compile_opt_ssa_with_direct_calls(
         compiled_optional,
         min_constants_len,
         false,
+        emitted_cons_reads,
         true,
         options.inlines_sqrt,
         has_polls && options.emit_polls,
@@ -1275,6 +1309,7 @@ struct SsaLowerer<'a, 'b> {
     /// pre-mutation and retries the callee from pc 0, and a caller cannot
     /// resume framelessly after a call (`S3'` / `N4`).
     has_side_effect: bool,
+    emitted_cons_reads: bool,
 }
 
 impl<'a, 'b> SsaLowerer<'a, 'b> {
@@ -1399,6 +1434,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .insts
                 .iter()
                 .any(|inst| opcode_has_side_effect(&inst.op)),
+            emitted_cons_reads: false,
         })
     }
 
@@ -2213,6 +2249,24 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         Ok(self.fb.block_params(merge)[0])
     }
 
+    fn emit_cons_field_load(&mut self, tagged_cons: ClifValue, offset: i32) -> ClifValue {
+        self.emitted_cons_reads = true;
+        let disp = offset - TAG_CONS as i32;
+        match self.options.cons_read_order {
+            super::loop_compiler::ConsReadOrder::MainPlain => {
+                self.fb
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), tagged_cons, disp)
+            }
+            super::loop_compiler::ConsReadOrder::OwnerAtomic => {
+                let addr = self.fb.ins().iadd_imm(tagged_cons, disp as i64);
+                self.fb
+                    .ins()
+                    .atomic_load(types::I64, MemFlagsData::trusted(), addr)
+            }
+        }
+    }
+
     fn emit_car_cdr(
         &mut self,
         arg: ir::Value,
@@ -2223,11 +2277,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         let v = self.use_val(arg);
         let ty = self.val_ty(arg);
         if ty.is_subset(opt_types::TypeSet::CONS) {
-            let ptr = self.fb.ins().iadd_imm(v, -(TAG_CONS as i64));
-            return Ok(self
-                .fb
-                .ins()
-                .load(types::I64, MemFlagsData::trusted(), ptr, offset));
+            return Ok(self.emit_cons_field_load(v, offset));
         }
 
         let tag = self.fb.ins().band_imm(v, TAG_MASK as i64);
@@ -2241,11 +2291,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .brif(is_cons, cons_blk, &[], non_cons_blk, &[]);
 
         self.fb.switch_to_block(cons_blk);
-        let ptr = self.fb.ins().iadd_imm(v, -(TAG_CONS as i64));
-        let loaded = self
-            .fb
-            .ins()
-            .load(types::I64, MemFlagsData::trusted(), ptr, offset);
+        let loaded = self.emit_cons_field_load(v, offset);
         self.fb.ins().jump(merge_blk, &[BlockArg::Value(loaded)]);
 
         self.fb.switch_to_block(non_cons_blk);

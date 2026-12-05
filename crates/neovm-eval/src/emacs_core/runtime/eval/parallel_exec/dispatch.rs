@@ -13,7 +13,7 @@ use crate::emacs_core::subr::effect_catalog::{
     inventory, leaf_dispatch_slot, opcode_dispatch_slot, primitive_dispatch,
 };
 use crate::emacs_core::subr::effect_schema::{
-    DispatchSlot, FastPathReentry, ParallelArm, WorldSplit,
+    DispatchSlot, FastPathReentry, ParallelArm, SealedAuthority, WorldSplit,
 };
 use crate::emacs_core::subr::leaf::LeafId;
 
@@ -54,17 +54,59 @@ pub(crate) fn primitive_slot_by_name(name: &str) -> Option<DispatchSlot> {
         .and_then(primitive_slot)
 }
 
-/// Whether an arm may run inside the owner without the serial escape (it may
-/// still signal, which is a Flow under §2.4). `World(Escape)` never does; a
-/// typed World split may run only after its runtime guard admits it.
-#[allow(dead_code)] // E4-S0 is dormant; stage 1's executor consumes it.
-pub(crate) const fn admits_owner_local(slot: DispatchSlot) -> bool {
-    match slot.arm {
-        ParallelArm::Scalar | ParallelArm::Sealed(_) => true,
-        ParallelArm::World(WorldSplit::Escape) => false,
-        ParallelArm::World(
-            WorldSplit::Return(_) | WorldSplit::PlainVar(_) | WorldSplit::Arith(_),
+/// Context in which [`admits_owner_slot`] evaluates a [`DispatchSlot`]
+/// (PARALLEL-IN-HOSTED-r6 §7 A4).
+///
+/// Primitives such as `*`, `/`, `logand`, and `ash` carry
+/// `ParallelArm::World(WorldSplit::Arith(_))` slots in `effect_inventory.inc`;
+/// admitting `World(Arith)` for bytecode opcodes MUST NOT admit those
+/// primitives via direct `Call`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AdmissionContext {
+    Opcode,
+    Primitive,
+}
+
+/// The single canonical owner-local admission predicate shared by every
+/// parallel-owner execution engine (serial VM `owner_mode.rs`, interim
+/// `VmExec`, tree-walker, and `nmjit`) (PARALLEL-IN-HOSTED-r6 §2.1, §7 A3,
+/// §7 A4).
+///
+/// - `ParallelArm::Scalar`: admitted in both contexts.
+/// - `ParallelArm::Sealed(ConsFieldRead)`: admitted in both contexts (A1/A3:
+///   backed by `Acquire` atomic cons loads paired with `Release` writers).
+/// - `ParallelArm::Sealed(HeaderWord)`: admitted for primitives (the 18
+///   audited immutable type-tag/header predicates; `multibyte-string-p` is
+///   `World` per A2).
+/// - `ParallelArm::World(Arith(_) | Return(_))`: admitted for bytecode
+///   opcodes only (`AdmissionContext::Opcode`); arithmetic primitives stay
+///   gated through `IntKernel` / ticketed dispatch (A4).
+/// - Every other `Sealed(_)` (`ConsFieldWrite`, `ConsAllocation`, `HashRead`,
+///   `CanonicalSymbol`) and `World(PlainVar(_) | Escape)` is refused.
+pub(crate) const fn admits_owner_slot(slot: DispatchSlot, ctx: AdmissionContext) -> bool {
+    match (slot.arm, ctx) {
+        (ParallelArm::Scalar, _) => true,
+        (ParallelArm::Sealed(SealedAuthority::ConsFieldRead), _) => true,
+        (ParallelArm::Sealed(SealedAuthority::HeaderWord), AdmissionContext::Primitive) => true,
+        (ParallelArm::Sealed(SealedAuthority::HeaderWord), AdmissionContext::Opcode) => false,
+        (
+            ParallelArm::Sealed(
+                SealedAuthority::ConsFieldWrite
+                | SealedAuthority::ConsAllocation
+                | SealedAuthority::HashRead
+                | SealedAuthority::CanonicalSymbol,
+            ),
+            _,
+        ) => false,
+        (
+            ParallelArm::World(WorldSplit::Arith(_) | WorldSplit::Return(_)),
+            AdmissionContext::Opcode,
         ) => true,
+        (
+            ParallelArm::World(WorldSplit::Arith(_) | WorldSplit::Return(_)),
+            AdmissionContext::Primitive,
+        ) => false,
+        (ParallelArm::World(WorldSplit::PlainVar(_) | WorldSplit::Escape), _) => false,
     }
 }
 

@@ -994,10 +994,10 @@ impl FunctionCellRead for ObarrayCells {
     fn function_cell(&self, sym: SymId) -> Option<Value> {
         // SAFETY: the pointer was taken from the owner's attached `Context`
         // under a ticket and the World outlives every owner OS thread (the
-        // keeper's scope joins them before the era ends). The read happens
-        // between tickets; see `OwnerLocalSection::obarray` for why no
-        // writer runs then today, and the M3 obligation that replaces it.
-        unsafe { (*self.0).symbol_function_id(sym) }
+        // keeper's scope joins them before the era ends). `symbol_function_id_atomic`
+        // performs one `Acquire` atomic load of `LispSymbol::function` (pairing
+        // with every writer's `Release` store, PARALLEL-IN-HOSTED-r6 §7 A1).
+        unsafe { (*self.0).symbol_function_id_atomic(sym) }
     }
 }
 
@@ -1076,10 +1076,44 @@ pub(super) fn take_call_escapes_for_test() -> Vec<super::super::parallel_exec::v
     )
 }
 
+/// Test-only: temporarily disable `nmjit` loop execution so TSan race rows
+/// stay pinned to TSan-instrumented Rust interpreter paths (never silently
+/// jumping into uninstrumented Cranelift JIT code).
+#[cfg(all(test, feature = "jit"))]
+static DISABLE_NMJIT_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// RAII guard pinning `nmjit_enabled()` to `false` for the duration of a test
+/// (ref-counted by saved previous state; safe under nextest per-test processes).
+#[cfg(all(test, feature = "jit"))]
+pub(super) struct DisableNmjitForTest {
+    prev: bool,
+}
+
+#[cfg(all(test, feature = "jit"))]
+impl DisableNmjitForTest {
+    pub(super) fn arm() -> Self {
+        Self {
+            prev: DISABLE_NMJIT_FOR_TEST.swap(true, Ordering::AcqRel),
+        }
+    }
+}
+
+#[cfg(all(test, feature = "jit"))]
+impl Drop for DisableNmjitForTest {
+    fn drop(&mut self) {
+        DISABLE_NMJIT_FOR_TEST.store(self.prev, Ordering::Release);
+    }
+}
+
 /// Whether Slice 3.1 `nmjit` loop execution is enabled (default: on; disable
 /// with `NEOVM_NMJIT=0` for differential benchmarks).
 #[cfg(feature = "jit")]
 pub(crate) fn nmjit_enabled() -> bool {
+    #[cfg(test)]
+    if DISABLE_NMJIT_FOR_TEST.load(Ordering::Acquire) {
+        return false;
+    }
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {
         std::env::var_os("NEOVM_NMJIT").as_deref() != Some(std::ffi::OsStr::new("0"))

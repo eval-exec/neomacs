@@ -928,7 +928,7 @@ Primitive	move-point-visually	World	World	None	None
 Primitive	move-to-column	World	World	None	None
 Primitive	move-to-window-line	World	World	None	None
 Primitive	multibyte-char-to-unibyte	World	World	None	None
-Primitive	multibyte-string-p	World	Sealed(HeaderWord)	None	None
+Primitive	multibyte-string-p	World	World	None	None
 Primitive	mutex-lock	World	World	None	None
 Primitive	mutex-name	World	World	None	None
 Primitive	mutex-unlock	World	World	None	None

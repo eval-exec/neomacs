@@ -16,7 +16,8 @@
 //! object, or when the registry itself is dropped at terminal era teardown.
 #[cfg(feature = "jit")]
 use super::loop_compiler::{
-    CompiledLoopCode, NmjitLoopClassification, NmjitLoopEntry, NmjitLoopPlan, classify_nmjit_loop,
+    CompiledLoopCode, ConsReadOrder, NmjitLoopClassification, NmjitLoopEntry, NmjitLoopPlan,
+    classify_nmjit_loop,
 };
 use super::runtime_v2::{
     DeoptDesc, DirectCallSpec, NmjitLoopExit, NmjitRunOutcome, OwnerRuntimeV2,
@@ -130,6 +131,7 @@ enum NmjitBgPayload {
 #[cfg(feature = "jit")]
 struct NmjitBgJob {
     source_id: u64,
+    cons_read_order: ConsReadOrder,
     rt_arc: Option<neovm_value::value::jit_runtime::Runtime>,
     /// Optional `(function_epoch_word_ptr, enqueued_function_epoch)` snapshot
     /// (`N1`): before installing a background-compiled leaf, the worker checks
@@ -197,11 +199,27 @@ pub(crate) struct NmjitLoopDispatch {
     is_direct_call_leaf: bool,
     direct_call_specs_addr: usize,
     direct_call_specs_len: usize,
+    cons_read_order: ConsReadOrder,
+    has_cons_reads: bool,
     id: NmjitLeafId,
 }
 
 #[cfg(feature = "jit")]
 impl NmjitLoopDispatch {
+    #[inline(always)]
+    pub(crate) fn cons_read_order(self) -> ConsReadOrder {
+        self.cons_read_order
+    }
+
+    /// True iff this compiled leaf is valid for a caller requiring `order`:
+    /// a leaf that emits ZERO cons reads produces bit-for-bit identical machine
+    /// code under `MainPlain` and `OwnerAtomic` and shares lock-free across
+    /// Main and parallel owners without recompilation.
+    #[inline(always)]
+    pub(crate) fn matches_cons_read_order(self, order: ConsReadOrder) -> bool {
+        !self.has_cons_reads || self.cons_read_order == order
+    }
+
     #[inline(always)]
     pub(crate) fn entry_addr(self) -> usize {
         self.entry as usize
@@ -369,9 +387,22 @@ struct RetiredEntry {
     handle_idx: Option<usize>,
 }
 
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct LoopSourceKey {
+    source_id: u64,
+    cons_read_order: ConsReadOrder,
+}
+
+#[cfg(not(feature = "jit"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct LoopSourceKey {
+    source_id: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoopOrderEntry {
-    Source(u64),
+    Source(LoopSourceKey),
     #[cfg(feature = "jit")]
     Osr(OsrCacheKey),
 }
@@ -380,11 +411,12 @@ struct RegistryState {
     next_id: u64,
     active: HashMap<NmjitLeafId, RegisteredLeaf>,
     retired: Vec<RetiredEntry>,
-    /// Map from monotonic per-template `RuntimeState::compiled_id` (`u64`,
-    /// never a GC heap pointer or `Value::bits()`) to its active compiled loop
-    /// id, pinned fast-dispatch handle pointer, and compiled `patched_prefix`
-    /// width (`S2` / Item 6(a) / `R7`).
-    by_source_id: HashMap<u64, (NmjitLeafId, u64, usize)>,
+    /// Map from `(source_id, cons_read_order)` (`u64` monotonic template id +
+    /// Main plain vs Owner atomic cons-read flavor; never a GC heap pointer or
+    /// `Value::bits()`) to its active compiled loop id, pinned fast-dispatch
+    /// handle pointer, and compiled `patched_prefix` width (`S2` / Item 6(a) /
+    /// `R7` / `#20299` Item 1).
+    by_source_id: HashMap<LoopSourceKey, (NmjitLeafId, u64, usize)>,
     /// Unified FIFO eviction order of ALL active compiled loops (both function
     /// entries and Main-side OSR entries), bounded by `max_compiled_loops`
     /// (default [`MAX_COMPILED_LOOPS`]) so total executable code memory stays
@@ -507,7 +539,7 @@ struct NmjitRegistryCore {
     /// parallel owners, Main, and the background compiler worker (`R6` / `S1` /
     /// `Slice 3.2c`).
     #[cfg(feature = "jit")]
-    compiling_sources: Mutex<HashSet<u64>>,
+    compiling_sources: Mutex<HashSet<LoopSourceKey>>,
     /// Deduplicates concurrent OSR compiles of the same `(source_id, target_pc,
     /// stack_depth)` key (`Slice 3.3b`).
     #[cfg(feature = "jit")]
@@ -555,9 +587,9 @@ impl NmjitRegistryCore {
             };
             if let Some(old_leaf) = state.active.remove(&old_id) {
                 match entry {
-                    LoopOrderEntry::Source(old_source_id) => {
-                        state.by_source_id.retain(|&sid, (existing_id, _, _)| {
-                            !(sid == old_source_id && *existing_id == old_id)
+                    LoopOrderEntry::Source(old_source_key) => {
+                        state.by_source_id.retain(|&sk, (existing_id, _, _)| {
+                            !(sk == old_source_key && *existing_id == old_id)
                         });
                         evicted_source = true;
                     }
@@ -589,6 +621,34 @@ impl NmjitRegistryCore {
         fresh_epoch
     }
 
+    #[cfg(feature = "jit")]
+    fn publish_loop_slot_if_compatible(
+        rt: &neovm_value::value::jit_runtime::RuntimeState,
+        handle_ptr: u64,
+        epoch: u32,
+        cons_read_order: ConsReadOrder,
+    ) {
+        if epoch == 0 {
+            return;
+        }
+        // Main's lock-free fast slot prioritizes `MainPlain` so shared
+        // Main+Owner functions never force Main onto slow-path lookups; pure
+        // owner functions still populate the fast slot with `OwnerAtomic`.
+        if cons_read_order == ConsReadOrder::OwnerAtomic
+            && let NmjitLoopSlotProbe::Compiled(existing_ptr) = rt.probe_nmjit_loop_slot(epoch)
+        {
+            // SAFETY: seqlock verified `epoch` matches an active handle owned by `self`.
+            let existing = unsafe { *(existing_ptr as *const NmjitLoopDispatch) };
+            if existing.cons_read_order == ConsReadOrder::MainPlain {
+                return;
+            }
+        }
+        // SAFETY: `handle_ptr >= 2` points to a pinned `Box<NmjitLoopDispatch>`
+        // owned by `self.state.dispatch_handles`; `set_nmjit_loop_slot_word`
+        // serializes cross-registry publications internally.
+        let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
+    }
+
     /// Install a compiled loop leaf under `self.state` lock, enforcing S2/S3/S4
     /// ineligibility + prefix re-checks and bounded FIFO eviction. Shared
     /// identically by inline sync compilation and the background worker.
@@ -596,11 +656,16 @@ impl NmjitRegistryCore {
     fn install_compiled_loop(
         &self,
         source_id: u64,
+        cons_read_order: ConsReadOrder,
         rt_arc: Option<&neovm_value::value::jit_runtime::RuntimeState>,
         compiled: CompiledLoopCode,
         compiled_prefix: usize,
         from_bg_worker: bool,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
+        let source_key = LoopSourceKey {
+            source_id,
+            cons_read_order,
+        };
         let mut state = self
             .state
             .lock()
@@ -625,15 +690,12 @@ impl NmjitRegistryCore {
             }
         }
         if let Some(&(existing_id, handle_ptr, existing_prefix)) =
-            state.by_source_id.get(&source_id)
+            state.by_source_id.get(&source_key)
             && state.active.contains_key(&existing_id)
         {
             if existing_prefix >= compiled_prefix {
-                if epoch != 0
-                    && let Some(rt) = rt_arc
-                {
-                    // SAFETY: pinned `Box<NmjitLoopDispatch>` owned by `self`.
-                    let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
+                if let Some(rt) = rt_arc {
+                    Self::publish_loop_slot_if_compatible(rt, handle_ptr, epoch, cons_read_order);
                 }
                 // SAFETY: `self.state` write lock is held (`state`), preventing
                 // `reclaim_with_grace` from freeing any entry in
@@ -645,7 +707,7 @@ impl NmjitRegistryCore {
             // `note_patched_prefix` widened the dynamic constant prefix (`R7`):
             // retire the stale leaf for stop-bound grace reclamation before
             // installing the freshly compiled leaf.
-            state.by_source_id.remove(&source_id);
+            state.by_source_id.remove(&source_key);
             if let Some(old_leaf) = state.active.remove(&existing_id) {
                 state.loop_order.retain(|&(_, id)| id != existing_id);
                 let old_handle_idx = state.active_handle_idx.remove(&existing_id);
@@ -688,6 +750,8 @@ impl NmjitRegistryCore {
             is_direct_call_leaf: compiled.is_direct_call_leaf(),
             direct_call_specs_addr,
             direct_call_specs_len,
+            cons_read_order,
+            has_cons_reads: compiled.has_cons_reads(),
             id: leaf_id,
         };
         let boxed = Box::new(dispatch);
@@ -704,17 +768,12 @@ impl NmjitRegistryCore {
         state.active.insert(leaf_id, RegisteredLeaf::Loop(compiled));
         state
             .by_source_id
-            .insert(source_id, (leaf_id, handle_ptr, compiled_prefix));
+            .insert(source_key, (leaf_id, handle_ptr, compiled_prefix));
         state
             .loop_order
-            .push_back((LoopOrderEntry::Source(source_id), leaf_id));
-        if epoch != 0
-            && let Some(rt) = rt_arc
-        {
-            // SAFETY: `handle_ptr >= 2` points to `boxed` owned by `state.dispatch_handles`
-            // for the lifetime of `self`; `set_nmjit_loop_slot_word` serializes
-            // cross-registry publications internally.
-            let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
+            .push_back((LoopOrderEntry::Source(source_key), leaf_id));
+        if let Some(rt) = rt_arc {
+            Self::publish_loop_slot_if_compatible(rt, handle_ptr, epoch, cons_read_order);
         }
         Ok(Some(dispatch))
     }
@@ -791,6 +850,8 @@ impl NmjitRegistryCore {
             is_direct_call_leaf: compiled.is_direct_call_leaf(),
             direct_call_specs_addr,
             direct_call_specs_len,
+            cons_read_order: ConsReadOrder::MainPlain,
+            has_cons_reads: compiled.has_cons_reads(),
             id: leaf_id,
         };
         let boxed = Box::new(dispatch);
@@ -821,7 +882,7 @@ impl NmjitRegistryCore {
     ) {
         struct BgJobFinishGuard<'a> {
             core: &'a NmjitRegistryCore,
-            source_id: u64,
+            source_key: LoopSourceKey,
             osr_key: Option<OsrCacheKey>,
         }
         impl Drop for BgJobFinishGuard<'_> {
@@ -837,7 +898,7 @@ impl NmjitRegistryCore {
                         .compiling_sources
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .remove(&self.source_id);
+                        .remove(&self.source_key);
                 }
                 let prev = self.core.bg_pending.fetch_sub(1, Ordering::AcqRel);
                 if prev <= 1 {
@@ -856,9 +917,13 @@ impl NmjitRegistryCore {
                 NmjitBgPayload::Osr { key, .. } => Some(*key),
                 NmjitBgPayload::LoopPlan { .. } | NmjitBgPayload::Ssa(_) => None,
             };
+            let cons_read_order = job.cons_read_order;
             let _guard = BgJobFinishGuard {
                 core: &core,
-                source_id: job.source_id,
+                source_key: LoopSourceKey {
+                    source_id: job.source_id,
+                    cons_read_order,
+                },
                 osr_key,
             };
             if core.bg_closing.load(Ordering::Acquire) {
@@ -873,14 +938,17 @@ impl NmjitRegistryCore {
                 NmjitBgPayload::LoopPlan {
                     plan,
                     patched_prefix,
-                } => CompiledLoopCode::compile(&plan).map(|code| (code, patched_prefix, false)),
+                } => CompiledLoopCode::compile_with_order(&plan, cons_read_order)
+                    .map(|code| (code, patched_prefix, false)),
                 NmjitBgPayload::Ssa(snap) => {
                     let prefix = snap.dynamic_prefix;
-                    snap.compile().map(|code| (code, prefix, true))
+                    snap.compile_with_order(cons_read_order)
+                        .map(|code| (code, prefix, true))
                 }
                 NmjitBgPayload::Osr { snap, .. } => {
                     let prefix = snap.dynamic_prefix;
-                    snap.compile().map(|code| (code, prefix, true))
+                    snap.compile_with_order(ConsReadOrder::MainPlain)
+                        .map(|code| (code, prefix, true))
                 }
             };
             match result {
@@ -920,6 +988,7 @@ impl NmjitRegistryCore {
                     } else {
                         core.install_compiled_loop(
                             job.source_id,
+                            cons_read_order,
                             job.rt_arc.as_deref(),
                             code,
                             prefix,
@@ -1291,7 +1360,13 @@ impl NmjitCodeRegistry {
         &self,
         bc: &ByteCodeFunction,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
-        self.lookup_or_compile_loop_fast_with_decode(bc, false, None, |f| Ok(f()))
+        self.lookup_or_compile_loop_fast_with_decode(
+            bc,
+            false,
+            ConsReadOrder::OwnerAtomic,
+            None,
+            |f| Ok(f()),
+        )
     }
 
     /// Parallel-owner variant of [`Self::lookup_or_compile_loop_fast`]: on the
@@ -1312,7 +1387,13 @@ impl NmjitCodeRegistry {
         )
             -> Result<Result<CompiledLoopCode, ParallelCompileError>, RendezvousError>,
     {
-        self.lookup_or_compile_loop_fast_with_decode(bc, false, None, run_compile)
+        self.lookup_or_compile_loop_fast_with_decode(
+            bc,
+            false,
+            ConsReadOrder::OwnerAtomic,
+            None,
+            run_compile,
+        )
     }
 
     /// Main-thread entry point allowing lazy `.elc` opcode decoding on the cold
@@ -1325,7 +1406,13 @@ impl NmjitCodeRegistry {
         bc: &ByteCodeFunction,
         enqueued_function_epoch: Option<(usize, u64)>,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
-        self.lookup_or_compile_loop_fast_with_decode(bc, true, enqueued_function_epoch, |f| Ok(f()))
+        self.lookup_or_compile_loop_fast_with_decode(
+            bc,
+            true,
+            ConsReadOrder::MainPlain,
+            enqueued_function_epoch,
+            |f| Ok(f()),
+        )
     }
 
     /// Main-thread OSR lookup/compile keyed by `(source_id, target_pc,
@@ -1419,6 +1506,7 @@ impl NmjitCodeRegistry {
         {
             let job = NmjitBgJob {
                 source_id,
+                cons_read_order: ConsReadOrder::MainPlain,
                 rt_arc: rt_arc.clone(),
                 enqueued_function_epoch,
                 payload: NmjitBgPayload::Osr {
@@ -1588,6 +1676,7 @@ impl NmjitCodeRegistry {
         &self,
         bc: &ByteCodeFunction,
         allow_decode: bool,
+        cons_read_order: ConsReadOrder,
         enqueued_function_epoch: Option<(usize, u64)>,
         run_compile: F,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError>
@@ -1622,7 +1711,13 @@ impl NmjitCodeRegistry {
                     // `dispatch_epoch` (and a running reader blocks
                     // `AllStopped`), so `ptr` stays valid for this read.
                     let dispatch = unsafe { *(ptr as *const NmjitLoopDispatch) };
-                    return Ok(Some(dispatch));
+                    if dispatch.matches_cons_read_order(cons_read_order) {
+                        return Ok(Some(dispatch));
+                    }
+                    // Fast slot carries the other cons-reading flavor (e.g.
+                    // `MainPlain` when an owner needs `OwnerAtomic` for a
+                    // cons-reading function); resolve/compile our flavor in
+                    // `by_source_id`.
                 }
                 NmjitLoopSlotProbe::Unclassified => {
                     if !bc.is_nmjit_ssa_candidate_memo() {
@@ -1652,7 +1747,13 @@ impl NmjitCodeRegistry {
                 NmjitLoopSlotProbe::Stale => {}
             }
         }
-        self.compile_or_publish_loop_slow(bc, allow_decode, enqueued_function_epoch, run_compile)
+        self.compile_or_publish_loop_slow(
+            bc,
+            allow_decode,
+            cons_read_order,
+            enqueued_function_epoch,
+            run_compile,
+        )
     }
 
     #[cfg(feature = "jit")]
@@ -1662,6 +1763,7 @@ impl NmjitCodeRegistry {
         &self,
         bc: &ByteCodeFunction,
         allow_decode: bool,
+        cons_read_order: ConsReadOrder,
         enqueued_function_epoch: Option<(usize, u64)>,
         run_compile: F,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError>
@@ -1672,16 +1774,16 @@ impl NmjitCodeRegistry {
             -> Result<Result<CompiledLoopCode, ParallelCompileError>, RendezvousError>,
     {
         use crate::emacs_core::bytecode::ByteCodeFunctionExt as _;
-        /// RAII guard removing `source_id` from `compiling_sources` on every
-        /// exit (success, error, or panic).
+        /// RAII guard removing `(source_id, cons_read_order)` from
+        /// `compiling_sources` on every exit (success, error, or panic).
         struct InFlightGuard<'a> {
-            set: &'a Mutex<HashSet<u64>>,
-            source_id: u64,
+            set: &'a Mutex<HashSet<LoopSourceKey>>,
+            source_key: LoopSourceKey,
         }
         impl Drop for InFlightGuard<'_> {
             fn drop(&mut self) {
                 let mut s = self.set.lock().unwrap_or_else(|e| e.into_inner());
-                s.remove(&self.source_id);
+                s.remove(&self.source_key);
             }
         }
 
@@ -1693,8 +1795,9 @@ impl NmjitCodeRegistry {
                 return Ok(None);
             }
             // `S4`: If a background compile is already in flight for this
-            // template, bail out BEFORE re-running `classify_nmjit_loop`,
-            // `bytecode_ssa_candidate_quick`, or locking `state`.
+            // `(source_id, cons_read_order)`, bail out BEFORE re-running
+            // `classify_nmjit_loop`, `bytecode_ssa_candidate_quick`, or locking
+            // `state`.
             if self.core.bg_pending.load(Ordering::Relaxed) > 0 {
                 let sid = rt.compiled_id_word();
                 if sid != 0
@@ -1703,7 +1806,10 @@ impl NmjitCodeRegistry {
                         .compiling_sources
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .contains(&sid)
+                        .contains(&LoopSourceKey {
+                            source_id: sid,
+                            cons_read_order,
+                        })
                 {
                     return Ok(None);
                 }
@@ -1742,48 +1848,80 @@ impl NmjitCodeRegistry {
         let rt_arc = bc.runtime();
         let lazy_arc = bc.lazy_gnu_code().clone();
         let source_id = bc.jit_runtime().compiled_id_or_assign();
+        let source_key = LoopSourceKey {
+            source_id,
+            cons_read_order,
+        };
         let cur_patched_prefix = bc.jit_runtime().patched_prefix();
         {
             let state = self.read_state_blocking()?;
-            if let Some(&(existing_id, handle_ptr, compiled_prefix)) =
-                state.by_source_id.get(&source_id)
-                && state.active.contains_key(&existing_id)
-                && compiled_prefix >= cur_patched_prefix
-            {
+            let other_order = match cons_read_order {
+                ConsReadOrder::MainPlain => ConsReadOrder::OwnerAtomic,
+                ConsReadOrder::OwnerAtomic => ConsReadOrder::MainPlain,
+            };
+            let other_key = LoopSourceKey {
+                source_id,
+                cons_read_order: other_order,
+            };
+            let matched = state
+                .by_source_id
+                .get(&source_key)
+                .copied()
+                .filter(|&(existing_id, _, compiled_prefix)| {
+                    state.active.contains_key(&existing_id) && compiled_prefix >= cur_patched_prefix
+                })
+                .map(|(_, handle_ptr, _)| {
+                    // SAFETY: `self.core.state` lock is held (`state`),
+                    // preventing `reclaim_with_grace` from freeing any entry
+                    // in `state.dispatch_handles`.
+                    let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
+                    (handle_ptr, dispatch)
+                })
+                .or_else(|| {
+                    let &(existing_id, handle_ptr, compiled_prefix) =
+                        state.by_source_id.get(&other_key)?;
+                    if !state.active.contains_key(&existing_id)
+                        || compiled_prefix < cur_patched_prefix
+                    {
+                        return None;
+                    }
+                    // SAFETY: `self.core.state` lock is held (`state`),
+                    // preventing `reclaim_with_grace` from freeing any entry
+                    // in `state.dispatch_handles`.
+                    let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
+                    (!dispatch.has_cons_reads).then_some((handle_ptr, dispatch))
+                });
+            if let Some((handle_ptr, dispatch)) = matched {
                 let epoch = self.core.dispatch_epoch.load(Ordering::Acquire);
-                if epoch != 0
-                    && let Some(rt) = rt_arc.as_deref()
-                {
-                    // SAFETY: `handle_ptr` points to a pinned `Box<NmjitLoopDispatch>`
-                    // owned by `self`; `set_nmjit_loop_slot_word` serializes
-                    // cross-registry publications internally.
-                    let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
+                if let Some(rt) = rt_arc.as_deref() {
+                    NmjitRegistryCore::publish_loop_slot_if_compatible(
+                        rt,
+                        handle_ptr,
+                        epoch,
+                        dispatch.cons_read_order,
+                    );
                 }
-                // SAFETY: `self.core.state` lock is held (`state`), preventing
-                // `reclaim_with_grace` from freeing any entry in
-                // `state.dispatch_handles`, so `handle_ptr` points to a live
-                // pinned `Box<NmjitLoopDispatch>`.
-                let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
                 return Ok(Some(dispatch));
             }
         }
         // Non-blocking compile deduplication (`S1`): NEVER block on another
-        // thread's compile. If `source_id` is already in flight, immediately
-        // return `Ok(None)` so this caller runs the bytecode VM for this call
-        // while the single winner compiles and publishes.
+        // thread's compile. If `(source_id, cons_read_order)` is already in
+        // flight, immediately return `Ok(None)` so this caller runs the
+        // bytecode VM for this call while the single winner compiles and
+        // publishes.
         {
             let mut in_flight = self
                 .core
                 .compiling_sources
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if !in_flight.insert(source_id) {
+            if !in_flight.insert(source_key) {
                 return Ok(None);
             }
         }
         let in_flight_guard = InFlightGuard {
             set: &self.core.compiling_sources,
-            source_id,
+            source_key,
         };
 
         // Heat-gated non-blocking background compile queue (`Slice 3.2c`):
@@ -1820,6 +1958,7 @@ impl NmjitCodeRegistry {
             };
             let job = NmjitBgJob {
                 source_id,
+                cons_read_order,
                 rt_arc: rt_arc.clone(),
                 enqueued_function_epoch,
                 payload,
@@ -1843,7 +1982,7 @@ impl NmjitCodeRegistry {
                 #[cfg(test)]
                 self.core.invoke_test_compile_hook(source_id);
                 let p = plan_cell.take().expect("compile work invoked once");
-                CompiledLoopCode::compile(&p)
+                CompiledLoopCode::compile_with_order(&p, cons_read_order)
             };
             let code = match run_compile(&mut work) {
                 Ok(Ok(code)) => code,
@@ -1884,7 +2023,7 @@ impl NmjitCodeRegistry {
                 #[cfg(test)]
                 self.core.invoke_test_compile_hook(source_id);
                 let snap = snap_cell.take().expect("ssa compile work invoked once");
-                snap.compile()
+                snap.compile_with_order(cons_read_order)
             };
             let code = match run_compile(&mut work) {
                 Ok(Ok(code)) => {
@@ -1913,6 +2052,7 @@ impl NmjitCodeRegistry {
         let _keep_in_flight = in_flight_guard;
         self.core.install_compiled_loop(
             source_id,
+            cons_read_order,
             rt_arc.as_deref(),
             compiled,
             compiled_prefix,
@@ -1934,23 +2074,29 @@ impl NmjitCodeRegistry {
             return false;
         };
         let mut retired_any = false;
-        if let Some((leaf_id, handle_ptr, _)) = state.by_source_id.remove(&source_id)
-            && let Some(leaf) = state.active.remove(&leaf_id)
-        {
-            state.loop_order.retain(|&(_, id)| id != leaf_id);
-            if let Some(rt) = bc.runtime().as_deref() {
-                rt.clear_nmjit_loop_slot_for_retire(handle_ptr);
+        for cons_read_order in [ConsReadOrder::MainPlain, ConsReadOrder::OwnerAtomic] {
+            let source_key = LoopSourceKey {
+                source_id,
+                cons_read_order,
+            };
+            if let Some((leaf_id, handle_ptr, _)) = state.by_source_id.remove(&source_key)
+                && let Some(leaf) = state.active.remove(&leaf_id)
+            {
+                state.loop_order.retain(|&(_, id)| id != leaf_id);
+                if let Some(rt) = bc.runtime().as_deref() {
+                    rt.clear_nmjit_loop_slot_for_retire(handle_ptr);
+                }
+                self.core
+                    .dispatch_epoch
+                    .store(alloc_nmjit_dispatch_epoch(), Ordering::Release);
+                let handle_idx = state.active_handle_idx.remove(&leaf_id);
+                state.retired.push(RetiredEntry {
+                    id: leaf_id,
+                    leaf,
+                    handle_idx,
+                });
+                retired_any = true;
             }
-            self.core
-                .dispatch_epoch
-                .store(alloc_nmjit_dispatch_epoch(), Ordering::Release);
-            let handle_idx = state.active_handle_idx.remove(&leaf_id);
-            state.retired.push(RetiredEntry {
-                id: leaf_id,
-                leaf,
-                handle_idx,
-            });
-            retired_any = true;
         }
         let osr_keys: Vec<OsrCacheKey> = state
             .osr_by_key
@@ -2055,19 +2201,28 @@ impl NmjitCodeRegistry {
             let Ok(mut state) = self.write_state_blocking() else {
                 return false;
             };
-            let Some((cur_leaf_id, _, _)) = state.by_source_id.remove(&source_id) else {
+            let mut retired_any = false;
+            for cons_read_order in [ConsReadOrder::MainPlain, ConsReadOrder::OwnerAtomic] {
+                let source_key = LoopSourceKey {
+                    source_id,
+                    cons_read_order,
+                };
+                if let Some((cur_leaf_id, _, _)) = state.by_source_id.remove(&source_key)
+                    && let Some(leaf) = state.active.remove(&cur_leaf_id)
+                {
+                    state.loop_order.retain(|&(_, id)| id != cur_leaf_id);
+                    let handle_idx = state.active_handle_idx.remove(&cur_leaf_id);
+                    state.retired.push(RetiredEntry {
+                        id: cur_leaf_id,
+                        leaf,
+                        handle_idx,
+                    });
+                    retired_any = true;
+                }
+            }
+            if !retired_any {
                 return false;
-            };
-            let Some(leaf) = state.active.remove(&cur_leaf_id) else {
-                return false;
-            };
-            state.loop_order.retain(|&(_, id)| id != cur_leaf_id);
-            let handle_idx = state.active_handle_idx.remove(&cur_leaf_id);
-            state.retired.push(RetiredEntry {
-                id: cur_leaf_id,
-                leaf,
-                handle_idx,
-            });
+            }
             self.core
                 .retired_count
                 .store(state.retired.len(), Ordering::Release);
@@ -2091,21 +2246,37 @@ impl NmjitCodeRegistry {
     /// thread mid-compile for non-blocking loser tests (`S1`).
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn insert_in_flight_for_test(&self, source_id: u64) {
-        self.core
+        let mut set = self
+            .core
             .compiling_sources
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(source_id);
+            .unwrap_or_else(|e| e.into_inner());
+        set.insert(LoopSourceKey {
+            source_id,
+            cons_read_order: ConsReadOrder::MainPlain,
+        });
+        set.insert(LoopSourceKey {
+            source_id,
+            cons_read_order: ConsReadOrder::OwnerAtomic,
+        });
     }
 
     /// Test-only: release `source_id` from `compiling_sources`.
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn remove_in_flight_for_test(&self, source_id: u64) {
-        self.core
+        let mut set = self
+            .core
             .compiling_sources
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&source_id);
+            .unwrap_or_else(|e| e.into_inner());
+        set.remove(&LoopSourceKey {
+            source_id,
+            cons_read_order: ConsReadOrder::MainPlain,
+        });
+        set.remove(&LoopSourceKey {
+            source_id,
+            cons_read_order: ConsReadOrder::OwnerAtomic,
+        });
     }
 
     /// Test-only: number of slots allocated in `dispatch_handles` (`N5` slot reuse proof).
@@ -2230,7 +2401,10 @@ impl NmjitCodeRegistry {
             NmjitLoopSlotProbe::Compiled(ptr) => {
                 // SAFETY: seqlock verified `epoch` before & after reading `ptr`;
                 // caller holds a live execution authority blocking `AllStopped`.
-                Some(unsafe { *(ptr as *const NmjitLoopDispatch) })
+                let dispatch = unsafe { *(ptr as *const NmjitLoopDispatch) };
+                dispatch
+                    .matches_cons_read_order(ConsReadOrder::MainPlain)
+                    .then_some(dispatch)
             }
             _ => None,
         }
@@ -2316,6 +2490,8 @@ impl NmjitCodeRegistry {
                         is_direct_call_leaf: code.is_direct_call_leaf(),
                         direct_call_specs_addr,
                         direct_call_specs_len,
+                        cons_read_order: ConsReadOrder::MainPlain,
+                        has_cons_reads: code.has_cons_reads(),
                         id,
                     }
                 }

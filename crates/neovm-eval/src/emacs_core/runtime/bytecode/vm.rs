@@ -3727,7 +3727,10 @@ impl<'a> Vm<'a> {
                         Some(CallEscape::CompilerOverrides),
                     );
                 }
-                match self.ctx.obarray.symbol_function_id(sym_id) {
+                // PARALLEL-IN-HOSTED-r6 §7 A1: detached owner-mode call
+                // resolution MUST read `LispSymbol::function` atomically
+                // (`Acquire`), pairing with every writer's `Release` store.
+                match self.ctx.obarray.symbol_function_id_atomic(sym_id) {
                     Some(cell) => match ResolvedByteCodeCallee::from_live_function_cell(cell) {
                         Some(callee) => self.owner_bytecode_call_target(callee, nargs),
                         None => builtin(cell),
@@ -7696,6 +7699,17 @@ impl<'a> Vm<'a> {
                                             // under the ticket.
                                             owner_value = kernel.run(&stk!()[args_start..]);
                                         }
+                                        PrimitiveArm::ConsField(kernel) => {
+                                            // Atomic `Acquire` cons-field read
+                                            // for parallel owners (`#20299`
+                                            // Item 1); `None` is a non-list
+                                            // error case delegated to the
+                                            // serial builtin under a ticket.
+                                            owner_value = kernel.run(&stk!()[args_start..]);
+                                            if owner_value.is_none() {
+                                                escape = CallEscape::PrimitiveSignaled;
+                                            }
+                                        }
                                         PrimitiveArm::Direct => {
                                             // The UNDISPATCHED builtin call, as
                                             // VmExec's `call_builtin_subr_on_context`:
@@ -8576,12 +8590,18 @@ impl<'a> Vm<'a> {
                             stk!().last_mut().unwrap()
                         };
                         if !observe_collections && top.is_cons() {
-                            *top = top.cons_car_unobserved();
+                            *top = if OWNER {
+                                top.cons_car_atomic()
+                            } else {
+                                top.cons_car_unobserved()
+                            };
                             continue;
                         }
                         if top.is_cons() {
                             *top = if observe_collections {
-                                Self::cons_car_observed(*top)
+                                Self::cons_car_observed::<OWNER>(*top)
+                            } else if OWNER {
+                                top.cons_car_atomic()
                             } else {
                                 top.cons_car_unobserved()
                             };
@@ -8609,12 +8629,18 @@ impl<'a> Vm<'a> {
                             stk!().last_mut().unwrap()
                         };
                         if !observe_collections && top.is_cons() {
-                            *top = top.cons_cdr_unobserved();
+                            *top = if OWNER {
+                                top.cons_cdr_atomic()
+                            } else {
+                                top.cons_cdr_unobserved()
+                            };
                             continue;
                         }
                         if top.is_cons() {
                             *top = if observe_collections {
-                                Self::cons_cdr_observed(*top)
+                                Self::cons_cdr_observed::<OWNER>(*top)
+                            } else if OWNER {
+                                top.cons_cdr_atomic()
                             } else {
                                 top.cons_cdr_unobserved()
                             };
@@ -8634,7 +8660,9 @@ impl<'a> Vm<'a> {
                         let top = stk!().last_mut().unwrap();
                         *top = if top.is_cons() {
                             if observe_collections {
-                                Self::cons_car_observed(*top)
+                                Self::cons_car_observed::<OWNER>(*top)
+                            } else if OWNER {
+                                top.cons_car_atomic()
                             } else {
                                 top.cons_car_unobserved()
                             }
@@ -8646,7 +8674,9 @@ impl<'a> Vm<'a> {
                         let top = stk!().last_mut().unwrap();
                         *top = if top.is_cons() {
                             if observe_collections {
-                                Self::cons_cdr_observed(*top)
+                                Self::cons_cdr_observed::<OWNER>(*top)
+                            } else if OWNER {
+                                top.cons_cdr_atomic()
                             } else {
                                 top.cons_cdr_unobserved()
                             }
@@ -12904,16 +12934,24 @@ impl<'a> Vm<'a> {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn cons_car_observed(value: Value) -> Value {
-        value.cons_car()
+    pub fn cons_car_observed<const OWNER: bool>(value: Value) -> Value {
+        if OWNER {
+            value.cons_car_atomic()
+        } else {
+            value.cons_car()
+        }
     }
 
     /// Same capture and cons-admission contract as [`Self::cons_car_observed`].
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn cons_cdr_observed(value: Value) -> Value {
-        value.cons_cdr()
+    pub fn cons_cdr_observed<const OWNER: bool>(value: Value) -> Value {
+        if OWNER {
+            value.cons_cdr_atomic()
+        } else {
+            value.cons_cdr()
+        }
     }
 
     /// GNU inline-opcode semantics: call the primitive on the operand-stack

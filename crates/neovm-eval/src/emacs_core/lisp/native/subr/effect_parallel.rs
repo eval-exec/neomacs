@@ -44,7 +44,7 @@ const ARITH_SPLIT: &str = "E4 rev2 R6: numeric (fixnum/float/bignum) operands ru
 /// `IntKernel`); it never calls the builtin itself between tickets.
 const INT_LOGOP_SPLIT: &str = "Phase 4 slice 2 item 2b: fixnum operands with a fixnum result run owner-local through the owner's integer kernel; a bignum operand, a non-integer or an out-of-range shift is the builtin under a ticket.";
 
-/// The checked-in canonical classification: 38 Sealed declarations (the
+/// The checked-in canonical classification: 37 Sealed declarations (the
 /// other 3 canonical Sealed names are aliases that inherit), 33 Scalar
 /// declarations (1 canonical Scalar alias inherits), and 42 typed variants.
 #[allow(dead_code)] // Cold E1 catalog; the scanner/tests read it.
@@ -187,7 +187,9 @@ pub(crate) const ADMITTED: &[ParallelDeclaration] = &[
         variant: None,
         evidence: CANONICAL_SYMBOL,
     },
-    // Immutable header/type-tag reads (19).
+    // Immutable header/type-tag reads (18; `multibyte-string-p` is classified
+    // `ParallelClass::World` per PARALLEL-IN-HOSTED-r6 §7 A2 because it reads
+    // mutable `LispString::size_byte`).
     ParallelDeclaration {
         kind: CatalogKind::Primitive,
         name: "arrayp",
@@ -261,13 +263,6 @@ pub(crate) const ADMITTED: &[ParallelDeclaration] = &[
     ParallelDeclaration {
         kind: CatalogKind::Primitive,
         name: "module-function-p",
-        class: ParallelClass::Sealed(SealedAuthority::HeaderWord),
-        variant: None,
-        evidence: HEADER_WORD,
-    },
-    ParallelDeclaration {
-        kind: CatalogKind::Primitive,
-        name: "multibyte-string-p",
         class: ParallelClass::Sealed(SealedAuthority::HeaderWord),
         variant: None,
         evidence: HEADER_WORD,
@@ -894,9 +889,9 @@ pub(crate) const POST_P3_WORLD_REGISTRATIONS: &[&str] = &[
 /// Canonical P3 totals over the 1,718 classified names (18 retired `TierI::*`
 /// opcodes removed with `tier_i`).
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
-pub(crate) const CANONICAL_WORLD_NAMES: usize = 1_643;
+pub(crate) const CANONICAL_WORLD_NAMES: usize = 1_644;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
-pub(crate) const CANONICAL_SEALED_NAMES: usize = 41;
+pub(crate) const CANONICAL_SEALED_NAMES: usize = 40;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const CANONICAL_SCALAR_NAMES: usize = 34;
 
@@ -912,22 +907,22 @@ pub(crate) const EXPECTED_LEAF_ENTRIES: usize = 23;
 #[allow(dead_code)] // Read by the architecture gate.
 pub(crate) const EXPECTED_ALIAS_ENTRIES: usize = 31;
 
-/// Declared-class counts over the generated table: 38 declared Sealed + the
+/// Declared-class counts over the generated table: 37 declared Sealed + the
 /// 3 Sealed aliases, 33 declared Scalar + the 1 Scalar alias, and the rest
 /// World (the 12 dual leaf/opcode entries repeat a classified name).
 #[allow(dead_code)] // Read by the architecture gate.
-pub(crate) const EXPECTED_SEALED_ENTRIES: usize = 41;
+pub(crate) const EXPECTED_SEALED_ENTRIES: usize = 40;
 #[allow(dead_code)] // Read by the architecture gate.
 pub(crate) const EXPECTED_SCALAR_ENTRIES: usize = 34;
 #[allow(dead_code)] // Read by the architecture gate.
-pub(crate) const EXPECTED_WORLD_ENTRIES: usize = 1_658;
+pub(crate) const EXPECTED_WORLD_ENTRIES: usize = 1_659;
 
 /// Exact canonical dispatch-arm expectations over the 1,718 names. The
 /// canonical P3 class stays World for the typed splits; these counts name the
 /// ARM each canonical name resolves to, so a projection or count drift fails
 /// the closed-world gate.
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
-pub(crate) const EXPECTED_WORLD_ESCAPE_NAMES: usize = 1_601;
+pub(crate) const EXPECTED_WORLD_ESCAPE_NAMES: usize = 1_602;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const EXPECTED_RETURN_SPLIT_NAMES: usize = 1;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
@@ -943,7 +938,7 @@ pub(crate) const EXPECTED_CANNOT_REENTER_NAMES: usize = 5;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const EXPECTED_CANONICAL_NAMES: usize = 1_718;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
-pub(crate) const EXPECTED_SEALED_DECLARATIONS: usize = 38;
+pub(crate) const EXPECTED_SEALED_DECLARATIONS: usize = 37;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.
 pub(crate) const EXPECTED_SCALAR_DECLARATIONS: usize = 33;
 #[allow(dead_code)] // Read by the architecture gate and catalog tests.

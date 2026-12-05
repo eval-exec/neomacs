@@ -1,0 +1,449 @@
+//! PARALLEL-IN-HOSTED-r6 §5 P1 row 3(a) + §7 A1/A2/A4/A7:
+//! Live turn-free atomicity rows under the test-only out-of-stop World-ticket
+//! hook (`set_allow_concurrent_world_ticket_for_test`), plus A2's
+//! `multibyte-string-p` World reclassification and the 18 immutable
+//! `HeaderWord` smoke rows.
+
+use crate::emacs_core::eval::parallel_entry::keeper_driver::set_allow_concurrent_world_ticket_for_test;
+use crate::emacs_core::eval::parallel_exec::dispatch::primitive_slot_by_name;
+use crate::emacs_core::eval::{Context, ThreadingMode};
+use crate::emacs_core::print::print_value;
+use crate::emacs_core::subr::effect_schema::{ParallelArm, SealedAuthority, WorldSplit};
+
+struct ConcurrentWorldTicketGuard {
+    prev: bool,
+}
+
+impl ConcurrentWorldTicketGuard {
+    fn enter() -> Self {
+        Self {
+            prev: set_allow_concurrent_world_ticket_for_test(true),
+        }
+    }
+}
+
+impl Drop for ConcurrentWorldTicketGuard {
+    fn drop(&mut self) {
+        set_allow_concurrent_world_ticket_for_test(self.prev);
+    }
+}
+
+fn green_context() -> Context {
+    let mut ctx =
+        Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+    ctx.start_green_threads()
+        .expect("start Green threads on Main");
+    ctx
+}
+
+fn eval_printed(ctx: &mut Context, src: &str) -> String {
+    let val = ctx
+        .eval_str(src)
+        .unwrap_or_else(|err| panic!("eval failed for `{src}`: {err:?}"));
+    print_value(&val)
+}
+
+const ATOMICITY_PRELUDE: &str = r#"(progn
+  (fset 'p1-bc (lambda (arglist bytes consts depth)
+                 (make-byte-code arglist (apply #'unibyte-string bytes) consts depth)))
+  ;; Compiled with attested GNU Emacs 31.1 (a360712c9d, lexical-binding: t):
+  ;; (lambda (_x) 101)
+  (fset 'p1-fn-a (p1-bc 257 '(192 135) [101] 2))
+  ;; (lambda (_x) 202)
+  (fset 'p1-fn-b (p1-bc 257 '(192 135) [202] 2))
+  ;; (lambda (n) (let ((i 0) (bad 0)) (while (< i n) (let ((r (p1-target i)))
+  ;;   (unless (or (= r 101) (= r 202)) (setq bad 1))) (setq i (1+ i))) bad))
+  (fset 'p1-loop-call-target
+        (p1-bc 257
+               '(192 137 1 3 87 131 34 0 193 2 33 137 194 85 132 26 0 137 195 85 132 26 0 196 178 2 136 1 84 178 2 130 2 0 135)
+               [0 p1-target 101 202 1]
+               6))
+  ;; (lambda (n fn cell a b) (let ((i 0) (bad 0)) (while (< i n)
+  ;;   (let ((v (funcall fn cell))) (unless (or (= v a) (= v b)) (setq bad 1)))
+  ;;   (setq i (1+ i))) bad))
+  (fset 'p1-loop-cons-read
+        (p1-bc 1285
+               '(192 137 1 6 7 87 131 35 0 5 5 33 137 5 85 132 27 0 137 4 85 132 27 0 193 178 2 136 1 84 178 2 130 2 0 135)
+               [0 1]
+               10))
+  ;; (lambda (n fn inner-fn cell) (let ((i 0) (bad 0)) (while (< i n)
+  ;;   (let* ((v (funcall fn cell)) (k (funcall inner-fn v)))
+  ;;     (unless (or (= k 11) (= k 21)) (setq bad 1)))
+  ;;   (setq i (1+ i))) bad))
+  (fset 'p1-loop-cons-read-pair
+        (p1-bc 1028
+               '(192 137 1 6 6 87 131 39 0 4 3 33 4 1 33 137 193 85 132 30 0 137 194 85 132 30 0 195 178 3 182 2 1 84 178 2 130 2 0 135)
+               [0 11 21 1]
+               10))
+  ;; (lambda (n fn obj) (let ((i 0) (seen 0)) (while (< i n)
+  ;;   (if (funcall fn obj) (setq seen (1+ seen))) (setq i (1+ i))) seen))
+  (fset 'p1-loop-pred
+        (p1-bc 771
+               '(192 137 1 5 87 131 22 0 3 3 33 131 15 0 84 1 84 178 2 130 2 0 135)
+               [0]
+               7))
+  (fset 'p1-thunk
+        (lambda (fn &rest args)
+          (let* ((n (length args))
+                 (bytes (let ((out nil) (k 0))
+                          (while (<= k n)
+                            (setq out (cons (+ 192 k) out) k (1+ k)))
+                          (nreverse (cons 135 (cons (+ 32 n) out))))))
+            (p1-bc 0 bytes (apply #'vector fn args) (+ n 2)))))
+  ;; Mirror `lisp/subr.el` alias for `error-type` in bare unit Contexts (direct subr).
+  (fset 'error-type (symbol-function 'car))
+  ;; Warm iterative admission cells for all bytecode helpers on Main.
+  (fset 'p1-target (symbol-function 'p1-fn-a))
+  (funcall (p1-thunk 'p1-fn-a 0))
+  (funcall (p1-thunk 'p1-fn-b 0))
+  (funcall (p1-thunk 'p1-loop-call-target 1))
+  (funcall (p1-thunk 'p1-loop-cons-read 1 'car (cons 11 11) 11 22))
+  (funcall (p1-thunk 'p1-loop-cons-read-pair 1 'car 'car (cons (cons 11 12) (cons 11 12))))
+  (funcall (p1-thunk 'p1-loop-pred 1 'vectorp [1]))
+  t)"#;
+
+/// P1 row 3(a)(1) / A1: `ObarrayCells::function_cell` (`Call(sym)`) racing
+/// concurrent World `fset` / `defalias` / `fmakunbound` under the out-of-stop
+/// hook (`set_allow_concurrent_world_ticket_for_test`).
+///
+/// Before A1, `ObarrayCells::function_cell` reads `symbol.function_unbound`
+/// and `symbol.function.get()` with plain loads while Main writes them via
+/// `set_symbol_function_id_for` / `fmakunbound_id` -> RED under TSan.
+/// After A1, `ObarrayCells::function_cell` uses one `Acquire` atomic load of
+/// `symbol.function` (relying on `LispSymbol::function_unbound`'s NIL invariant)
+/// -> GREEN under TSan, zero torn values, zero escapes during `fset` loop.
+#[test]
+fn p1_a1_function_cell_racing_fset_defalias_fmakunbound_under_concurrent_world_ticket() {
+    let _concurrent = ConcurrentWorldTicketGuard::enter();
+    for (label, force_serial) in [("vmexec", false), ("serial-vm-owner-mode", true)] {
+        let _serial = force_serial.then(super::owner_local::ForceSerialOwnerForTest::arm);
+        let mut ctx = green_context();
+        assert_eq!(eval_printed(&mut ctx, ATOMICITY_PRELUDE), "t");
+        ctx.ensure_live_parallel_era().unwrap();
+
+        // Phase 1: fset / defalias alternation while 2 detached owners call `p1-target`
+        // purely owner-locally (`escapes == 0`).
+        assert_eq!(
+            eval_printed(
+                &mut ctx,
+                "(progn (fset 'p1-target (symbol-function 'p1-fn-a)) t)"
+            ),
+            "t"
+        );
+        let before = ctx.parallel_turn_stats_snapshot().unwrap();
+        let out = eval_printed(
+            &mut ctx,
+            r#"(let ((fn-a (symbol-function 'p1-fn-a))
+                     (fn-b (symbol-function 'p1-fn-b))
+                     (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 40000) "p1-fn-r1"))
+                     (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-call-target 40000) "p1-fn-r2")))
+                 (let ((i 0))
+                   (while (< i 4000)
+                     (if (= (% i 2) 0)
+                         (fset 'p1-target fn-b)
+                       (defalias 'p1-target fn-a))
+                     (setq i (1+ i))))
+                 (list (thread-join t1) (thread-join t2)))"#,
+        );
+        assert_eq!(
+            out, "(0 0)",
+            "{label}: function_cell race observed invalid return value: {out}"
+        );
+        let after = ctx.parallel_turn_stats_snapshot().unwrap();
+        assert_eq!(
+            after.escapes, before.escapes,
+            "{label}: fset/defalias reader loop must stay purely turn-free (before={before:?}, after={after:?})"
+        );
+
+        // Phase 2: fmakunbound / fset alternation — every call either returns 101
+        // or signals `void-function`, never a torn value or crash.
+        let out_unbind = eval_printed(
+            &mut ctx,
+            r#"(let ((fn-a (symbol-function 'p1-fn-a)))
+                 (fset 'p1-target fn-a)
+                 (let ((t1 (neomacs-make-parallel-thread
+                             (lambda ()
+                               (let ((i 0) (bad 0))
+                                 (while (< i 1500)
+                                   (condition-case nil
+                                       (let ((r (p1-loop-call-target 20)))
+                                         (unless (= r 0) (setq bad 1)))
+                                     (void-function nil))
+                                   (setq i (1+ i)))
+                                 bad))
+                             "p1-fn-unbind")))
+                   (let ((i 0))
+                     (while (< i 1500)
+                       (if (= (% i 2) 0)
+                           (fmakunbound 'p1-target)
+                         (fset 'p1-target fn-a))
+                       (setq i (1+ i))))
+                   (thread-join t1)))"#,
+        );
+        assert_eq!(
+            out_unbind, "0",
+            "{label}: fmakunbound/fset race observed non-void invalid outcome: {out_unbind}"
+        );
+        ctx.green_teardown();
+    }
+}
+
+/// P1 row 3(a)(3) / A1: All 5 turn-free `ConsFieldRead` primitives (`car`,
+/// `cdr`, `car-safe`, `cdr-safe`, `error-type`) racing concurrent World
+/// `setcar` / `setcdr` under the out-of-stop hook (both immediate fixnums and
+/// freshly allocated conses dereferenced by the reader).
+///
+/// Before A1, `cons_car*` / `cons_cdr*` use plain `ConsWord::get()` /
+/// `ConsCdrWord::get()` while `set_car` / `set_cdr` use `store_atomic()` ->
+/// RED under TSan.
+/// After A1, `cons_car*` / `cons_cdr*` use `load_atomic()` (`Ordering::Acquire`)
+/// pairing with `store_atomic()` (`Ordering::Release`) -> GREEN under TSan.
+#[test]
+fn p1_a1_cons_field_read_primitives_racing_setcar_setcdr_under_concurrent_world_ticket() {
+    let _concurrent = ConcurrentWorldTicketGuard::enter();
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, ATOMICITY_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+
+    // 1. Immediate fixnum alternation for all 5 ConsFieldRead primitives
+    // (`car`, `cdr`, `car-safe`, `cdr-safe`, `error-type`).
+    let before = ctx.parallel_turn_stats_snapshot().unwrap();
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let* ((cell (cons 11 11))
+                  (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 40000 'car cell 11 22) "p1-car"))
+                  (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 40000 'cdr cell 11 22) "p1-cdr"))
+                  (t3 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 40000 'car-safe cell 11 22) "p1-cars"))
+                  (t4 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 40000 'cdr-safe cell 11 22) "p1-cdrs"))
+                  (t5 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read 40000 'error-type cell 11 22) "p1-errt")))
+             (let ((i 0))
+               (while (< i 5000)
+                 (let ((v (if (= (% i 2) 0) 22 11)))
+                   (setcar cell v)
+                   (setcdr cell v))
+                 (setq i (1+ i))))
+             (list (thread-join t1) (thread-join t2) (thread-join t3) (thread-join t4) (thread-join t5)))"#,
+    );
+    assert_eq!(
+        out, "(0 0 0 0 0)",
+        "ConsFieldRead immediate race observed torn value: {out}"
+    );
+    let after = ctx.parallel_turn_stats_snapshot().unwrap();
+    assert_eq!(
+        after.escapes, before.escapes,
+        "ConsFieldRead immediate readers must stay purely turn-free (before={before:?}, after={after:?})"
+    );
+
+    // 2. Freshly allocated heap conses published via `setcar` / `setcdr` and
+    // immediately dereferenced by detached readers (Acquire/Release publication proof).
+    let before_heap = ctx.parallel_turn_stats_snapshot().unwrap();
+    let out_heap = eval_printed(
+        &mut ctx,
+        r#"(let* ((cell (cons (cons 11 12) (cons 11 12)))
+                  (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read-pair 30000 'car 'car cell) "p1-hcar"))
+                  (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-loop-cons-read-pair 30000 'cdr 'car cell) "p1-hcdr")))
+             (let ((i 0))
+               (while (< i 4000)
+                 (let ((pair (if (= (% i 2) 0) (cons 21 22) (cons 11 12))))
+                   (setcar cell pair)
+                   (setcdr cell pair))
+                 (setq i (1+ i))))
+             (list (thread-join t1) (thread-join t2)))"#,
+    );
+    assert_eq!(
+        out_heap, "(0 0)",
+        "ConsFieldRead heap-publication race observed torn cons: {out_heap}"
+    );
+    let after_heap = ctx.parallel_turn_stats_snapshot().unwrap();
+    assert_eq!(
+        after_heap.escapes, before_heap.escapes,
+        "ConsFieldRead heap-publication readers must stay purely turn-free (before={before_heap:?}, after={after_heap:?})"
+    );
+    ctx.green_teardown();
+}
+
+/// P1 row 3(a)(2) / A2:
+/// - `multibyte-string-p` MUST be reclassified to `ParallelClass::World`
+///   (reads mutable `LispString::size_byte`) and escape to a serial ticket.
+/// - All 18 remaining `Sealed(HeaderWord)` primitives read strictly immutable
+///   type tags / headers; run them as concurrent smoke rows under
+///   `set_allow_concurrent_world_ticket_for_test` + TSan.
+#[test]
+fn p1_a2_multibyte_string_p_is_world_and_18_header_word_smoke_rows() {
+    let mb_slot = primitive_slot_by_name("multibyte-string-p")
+        .expect("multibyte-string-p must be in effect inventory");
+    assert_eq!(
+        mb_slot.arm,
+        ParallelArm::World(WorldSplit::Escape),
+        "A2: multibyte-string-p reads mutable size_byte and must be classified World(Escape)"
+    );
+
+    const IMMUTABLE_HEADER_WORD_PRIMS: [&str; 18] = [
+        "arrayp",
+        "bool-vector-p",
+        "bufferp",
+        "byte-code-function-p",
+        "char-table-p",
+        "closurep",
+        "hash-table-p",
+        "integerp",
+        "interpreted-function-p",
+        "markerp",
+        "module-function-p",
+        "numberp",
+        "sequencep",
+        "subrp",
+        "symbol-with-pos-p",
+        "user-ptrp",
+        "vector-or-char-table-p",
+        "vectorp",
+    ];
+    for name in IMMUTABLE_HEADER_WORD_PRIMS {
+        let slot = primitive_slot_by_name(name)
+            .unwrap_or_else(|| panic!("{name} must be in effect inventory"));
+        assert_eq!(
+            slot.arm,
+            ParallelArm::Sealed(SealedAuthority::HeaderWord),
+            "A2 audit: {name} reads immutable header/tag only"
+        );
+    }
+
+    let _concurrent = ConcurrentWorldTicketGuard::enter();
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, ATOMICITY_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+
+    // Verify `multibyte-string-p` escapes cleanly to a serial ticket.
+    let before_mb = ctx.parallel_turn_stats_snapshot().unwrap();
+    let mb_seen = eval_printed(
+        &mut ctx,
+        r#"(let* ((s (copy-sequence "é"))
+                  (th (neomacs-make-parallel-thread (p1-thunk 'p1-loop-pred 20 'multibyte-string-p s) "p1-mb")))
+             (thread-join th))"#,
+    );
+    assert_eq!(mb_seen, "20");
+    let after_mb = ctx.parallel_turn_stats_snapshot().unwrap();
+    assert!(
+        after_mb.escapes > before_mb.escapes,
+        "A2: multibyte-string-p must escape to a serial ticket (before={before_mb:?}, after={after_mb:?})"
+    );
+
+    // Smoke rows for all 18 immutable HeaderWord primitives running concurrently
+    // with World mutations on vectors, char-tables, hash-tables, buffers, and markers.
+    let before_smoke = ctx.parallel_turn_stats_snapshot().unwrap();
+    let smoke_out = eval_printed(
+        &mut ctx,
+        r#"(let* ((vec (vector 1 2 3))
+                  (bv (make-bool-vector 8 t))
+                  (ct (make-char-table 'generic nil))
+                  (ht (make-hash-table))
+                  (buf (get-buffer-create " *p1-a2-buf*"))
+                  (mk (save-current-buffer (set-buffer buf) (point-marker)))
+                  (bc (symbol-function 'p1-fn-a))
+                  (sub (symbol-function 'car))
+                  (cases (list (cons 'arrayp vec)
+                               (cons 'bool-vector-p bv)
+                               (cons 'bufferp buf)
+                               (cons 'byte-code-function-p bc)
+                               (cons 'char-table-p ct)
+                               (cons 'closurep bc)
+                               (cons 'hash-table-p ht)
+                               (cons 'integerp 42)
+                               (cons 'interpreted-function-p (lambda () 1))
+                               (cons 'markerp mk)
+                               (cons 'module-function-p sub)
+                               (cons 'numberp 42)
+                               (cons 'sequencep vec)
+                               (cons 'subrp sub)
+                               (cons 'symbol-with-pos-p 'foo)
+                               (cons 'user-ptrp sub)
+                               (cons 'vector-or-char-table-p ct)
+                               (cons 'vectorp vec)))
+                  (ths (mapcar (lambda (pair)
+                                 (neomacs-make-parallel-thread
+                                   (p1-thunk 'p1-loop-pred 1000 (car pair) (cdr pair))
+                                   "p1-hw-smoke"))
+                               cases)))
+             (let ((i 0))
+               (while (< i 500)
+                 (aset vec 0 i)
+                 (aset bv 0 (= (% i 2) 0))
+                 (set-char-table-range ct ?a i)
+                 (puthash i i ht)
+                 (save-current-buffer
+                   (set-buffer buf)
+                   (insert "a")
+                   (set-marker mk (point)))
+                 (setq i (1+ i))))
+             (save-current-buffer (set-buffer buf) (erase-buffer))
+             (length (mapcar #'thread-join ths)))"#,
+    );
+    assert_eq!(smoke_out, "18");
+    let after_smoke = ctx.parallel_turn_stats_snapshot().unwrap();
+    assert_eq!(
+        after_smoke.escapes, before_smoke.escapes,
+        "all 18 immutable HeaderWord smoke rows must stay turn-free (before={before_smoke:?}, after={after_smoke:?})"
+    );
+    ctx.green_teardown();
+}
+
+/// P1 row 3(a)(3) / A1 + A3: All 4 widened `ConsFieldRead` opcodes (`Op::Car`,
+/// `Op::Cdr`, `Op::CarSafe`, `Op::CdrSafe`) racing concurrent World `setcar` /
+/// `setcdr` under `set_allow_concurrent_world_ticket_for_test` + TSan, tested
+/// on BOTH the serial VM owner mode (`ForceSerialOwnerForTest`) and the
+/// `VmExec` (`OwnerSealed`) path.
+#[test]
+fn p1_a3_cons_field_read_opcodes_racing_setcar_setcdr_under_concurrent_world_ticket() {
+    let _concurrent = ConcurrentWorldTicketGuard::enter();
+
+    let opcode_defs = r#"(progn
+        (fset 'p1-op-car      (p1-bc 1028 '(192 137 1 6 6 87 131 35 0 4 64  137 5 85 132 27 0 137 4 85 132 27 0 1 84 178 2 136 1 84 178 2 130 2 0 135) [0] 9))
+        (fset 'p1-op-cdr      (p1-bc 1028 '(192 137 1 6 6 87 131 35 0 4 65  137 5 85 132 27 0 137 4 85 132 27 0 1 84 178 2 136 1 84 178 2 130 2 0 135) [0] 9))
+        (fset 'p1-op-car-safe (p1-bc 1028 '(192 137 1 6 6 87 131 35 0 4 162 137 5 85 132 27 0 137 4 85 132 27 0 1 84 178 2 136 1 84 178 2 130 2 0 135) [0] 9))
+        (fset 'p1-op-cdr-safe (p1-bc 1028 '(192 137 1 6 6 87 131 35 0 4 163 137 5 85 132 27 0 137 4 85 132 27 0 1 84 178 2 136 1 84 178 2 130 2 0 135) [0] 9))
+        (let ((c (cons 11 11)))
+          (funcall (p1-thunk 'p1-op-car 1 c 11 22))
+          (funcall (p1-thunk 'p1-op-cdr 1 c 11 22))
+          (funcall (p1-thunk 'p1-op-car-safe 1 c 11 22))
+          (funcall (p1-thunk 'p1-op-cdr-safe 1 c 11 22)))
+        t)"#;
+
+    let run_race = |label: &str, force_serial: bool| {
+        let _serial = force_serial.then(super::owner_local::ForceSerialOwnerForTest::arm);
+        let mut ctx = green_context();
+        assert_eq!(eval_printed(&mut ctx, ATOMICITY_PRELUDE), "t");
+        assert_eq!(eval_printed(&mut ctx, opcode_defs), "t");
+        ctx.ensure_live_parallel_era().unwrap();
+
+        let before = ctx.parallel_turn_stats_snapshot().unwrap();
+        let out = eval_printed(
+            &mut ctx,
+            r#"(let* ((cell (cons 11 11))
+                      (t1 (neomacs-make-parallel-thread (p1-thunk 'p1-op-car      40000 cell 11 22) "p1-op-car"))
+                      (t2 (neomacs-make-parallel-thread (p1-thunk 'p1-op-cdr      40000 cell 11 22) "p1-op-cdr"))
+                      (t3 (neomacs-make-parallel-thread (p1-thunk 'p1-op-car-safe 40000 cell 11 22) "p1-op-cars"))
+                      (t4 (neomacs-make-parallel-thread (p1-thunk 'p1-op-cdr-safe 40000 cell 11 22) "p1-op-cdrs")))
+                 (let ((i 0))
+                   (while (< i 5000)
+                     (let ((v (if (= (% i 2) 0) 22 11)))
+                       (setcar cell v)
+                       (setcdr cell v))
+                     (setq i (1+ i))))
+                 (list (thread-join t1) (thread-join t2) (thread-join t3) (thread-join t4)))"#,
+        );
+        assert_eq!(
+            out, "(0 0 0 0)",
+            "{label}: ConsFieldRead opcode race observed torn value: {out}"
+        );
+        let after = ctx.parallel_turn_stats_snapshot().unwrap();
+        assert_eq!(
+            after.escapes, before.escapes,
+            "{label}: ConsFieldRead opcodes must stay purely turn-free under A3 (before={before:?}, after={after:?})"
+        );
+        ctx.green_teardown();
+    };
+
+    run_race("serial-vm-owner-mode", true);
+    run_race("vmexec-owner-sealed", false);
+}

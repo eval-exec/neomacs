@@ -386,7 +386,7 @@ fn p4s2_2_subr_object_designator_and_its_errors_match_main() {
 }
 
 /// Slice 2 item 2, generated differential: EVERY primitive the inventory
-/// admits (the production predicate `admits_owner_primitive` over the
+/// admits (the unified predicate `admits_owner_slot(..., Primitive)` over the
 /// catalog, not a hand list, so a newly declared arm is tested the day it is
 /// declared) is called on Main and on an owner with the same argument sets,
 /// 0 to 2 arguments of mixed classes, and the value or the error data must
@@ -394,8 +394,9 @@ fn p4s2_2_subr_object_designator_and_its_errors_match_main() {
 /// same form through their escape and must be equal too.
 #[test]
 fn p4s2_2_every_admitted_primitive_matches_main_on_an_owner() {
-    use crate::emacs_core::eval::parallel_exec::dispatch::primitive_slot_by_name;
-    use crate::emacs_core::eval::parallel_exec::owner_ports::admits_owner_primitive;
+    use crate::emacs_core::eval::parallel_exec::dispatch::{
+        AdmissionContext, admits_owner_slot, primitive_slot_by_name,
+    };
     use crate::emacs_core::subr::effect_catalog::inventory;
     use crate::emacs_core::subr::effect_schema::{CatalogKind, ParallelClass};
     let mut admitted = Vec::new();
@@ -407,7 +408,7 @@ fn p4s2_2_every_admitted_primitive_matches_main_on_an_owner() {
         let Some(slot) = primitive_slot_by_name(entry.name) else {
             continue;
         };
-        if admits_owner_primitive(slot) {
+        if admits_owner_slot(slot, AdmissionContext::Primitive) {
             admitted.push(entry.name);
         } else if matches!(entry.class, ParallelClass::Sealed(_)) {
             sealed_excluded.push(entry.name);
@@ -1501,16 +1502,13 @@ fn p4s2_3_depth_arm_floor_raise_runs_under_the_ticket() {
 /// A MAIN-PATH GUARD, not an owner-mode row. `(car (+ 1.0 2.0))` signals
 /// `(wrong-type-argument listp 3.0)`, and GNU's `Bcar` signals with the
 /// argument still TOP (bytecode.c `TOP = Fcar (TOP)`). The serial VM used
-/// to pop it first. The body's `car` opcode is Sealed, so admission refuses
-/// this thread function: it runs under the ticket through `ev.apply`, on
-/// the serial VM's Main path. It pins that stack shape there, with eight
-/// owners signalling while Main parks, collects and allocates floats under
-/// the give-back hold; the last error recorded must still carry 3.0.
-///
-/// In owner mode, an admitted body cannot hold a fresh value at a `car`
-/// until owner-local allocation exists: every fresh value is born under a
-/// ticket and carried by its give-back. That slice owns the owner-mode
-/// RED-first row for this site.
+/// to pop it first. Under Phase 2 P1 A3 (`admits_owner_slot`), `Op::Car` is
+/// admitted owner-locally alongside A1's atomic cons loads, so this thread
+/// function now executes directly on the serial VM's owner-mode path: the
+/// fresh float from `+` stays on the published operand stack while `Op::Car`
+/// signals through `vm_try!` under a ticket, with eight owners signalling
+/// while Main parks, collects and allocates floats under the give-back hold;
+/// the last error recorded must still carry 3.0.
 #[test]
 fn p4s2_3_car_error_datum_built_from_a_fresh_owner_value_survives() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
@@ -1875,13 +1873,15 @@ fn owner_engine_for_an_admitted_loop_is_the_serial_vm_in_every_build() {
 }
 
 /// Defines `p4-s2a-loop`, `p4-s2a-ident` (admitted) and `p4-s2a-carf`
-/// (`car` is Sealed: refused). `p4-s2a-loop` is `p4-loop-floatp`'s bytes with
-/// the callee constant replaced: `(lambda (n x) (let ((acc 0) (i 0)) (while
-/// (< i n) (if (CALLEE x) (setq acc (1+ acc))) (setq i (1+ i))) acc))`, one
-/// `Call(1)` of CALLEE per iteration.
+/// (runs the World `length` opcode `71` — refused in owner mode; under
+/// Phase 2 P1 A3, `car` is now owner-admitted with atomic cons loads).
+/// `p4-s2a-loop` is `p4-loop-floatp`'s bytes with the callee constant
+/// replaced: `(lambda (n x) (let ((acc 0) (i 0)) (while (< i n) (if
+/// (CALLEE x) (setq acc (1+ acc))) (setq i (1+ i))) acc))`, one `Call(1)`
+/// of CALLEE per iteration.
 const S2A_PRELUDE: &str = r#"(progn
   (fset 'p4-s2a-ident (p4-bc 257 '(137 135) [] 2))
-  (fset 'p4-s2a-carf (p4-bc 257 '(137 64 135) [] 2))
+  (fset 'p4-s2a-carf (p4-bc 257 '(137 71 135) [] 2))
   (fset 'p4-s2a-mk (lambda (callee)
      (p4-bc 514 '(192 137 137 4 87 131 22 0 193 3 33 131 18 0 1 84 178 2 84 130 2 0 1 135) (vector 0 callee) 6)))
   (fset 'p4-s2a-loop (p4-s2a-mk 'p4-s2a-ident))
@@ -1955,11 +1955,11 @@ fn s2a_owner_admission_is_memoized_per_callee_and_per_policy_generation() {
 }
 
 /// S2a: a refused callee stays refused after its memo exists. `p4-s2a-carf`
-/// runs the Sealed `car` opcode: its first call warms the memo (false) under
-/// one cold-admission ticket, and every call, that one included, then runs
-/// as the serial call under a ticket (`Ineligible`), never as an iterative
-/// owner frame. A memo that answered `true` would install it: no
-/// `Ineligible` escapes.
+/// runs the World `length` opcode (refused in owner mode): its first call
+/// warms the memo (false) under one cold-admission ticket, and every call,
+/// that one included, then runs as the serial call under a ticket
+/// (`Ineligible`), never as an iterative owner frame. A memo that answered
+/// `true` would install it: no `Ineligible` escapes.
 #[test]
 fn s2a_refused_callee_stays_on_the_ticket_path_after_its_memo_is_written() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
@@ -2072,9 +2072,10 @@ fn s2a_owner_admission_memo_publishes_across_threads() {
 /// - `p4-s2b-redef`: `(lambda () (+ (p4-s2b-g) (progn (fset 'p4-s2b-g
 ///   p4-s2b-ten-fn) (p4-s2b-g))))`: the owner redefines its own callee
 ///   between two calls (the `fset` is a World subr: a ticket).
-/// - `p4-s2b-h`: `(lambda (x) (car x))` (Sealed `car`: never owner-admitted,
-///   but iterative-enterable on Main). `p4-s2b-w`: `(lambda (x) (p4-s2b-h x)
-///   (car x))`, also refused, so it runs as the serial call under a ticket
+/// - `p4-s2b-h`: `(lambda (x) (length x))` (World `length`: never
+///   owner-admitted, but iterative-enterable on Main; under Phase 2 P1 A3,
+///   `car` is now owner-admitted). `p4-s2b-w`: `(lambda (x) (p4-s2b-h x)
+///   (length x))`, also refused, so it runs as the serial call under a ticket
 ///   and calls `p4-s2b-h` from a nested Main-mode run on the owner's `Vm`.
 ///   `p4-s2b-body`: `(lambda (x) (p4-s2b-w x) (p4-s2b-h x))`, admitted.
 const S2B_PRELUDE: &str = r#"(progn
@@ -2084,8 +2085,8 @@ const S2B_PRELUDE: &str = r#"(progn
   (fset 'p4-s2b-ten (p4-bc 0 '(192 135) [10] 1))
   (fset 'p4-s2b-spin (p4-bc 0 '(192 193 32 132 16 0 137 194 87 131 16 0 84 130 1 0 135) [0 p4-s2b-f 20000000] 3))
   (fset 'p4-s2b-redef (p4-bc 0 '(192 32 193 192 194 34 136 192 32 92 135) (vector 'p4-s2b-g 'fset (symbol-function 'p4-s2b-ten)) 4))
-  (fset 'p4-s2b-h (p4-bc 257 '(137 64 135) [] 2))
-  (fset 'p4-s2b-w (p4-bc 257 '(192 1 33 136 137 64 135) [p4-s2b-h] 3))
+  (fset 'p4-s2b-h (p4-bc 257 '(137 71 135) [] 2))
+  (fset 'p4-s2b-w (p4-bc 257 '(192 1 33 136 137 71 135) [p4-s2b-h] 3))
   (fset 'p4-s2b-body (p4-bc 257 '(192 1 33 136 193 1 33 135) [p4-s2b-w p4-s2b-h] 3))
   t)"#;
 
@@ -2206,17 +2207,18 @@ fn s2b_owner_primitive_plan_is_recorded_under_the_resolution_clock() {
 /// `recent_interpreter_call` slot proves a callee iterative-enterable, not
 /// owner-admissible. The owner calls the refused `p4-s2b-w`, which runs as
 /// the serial call under a ticket on the owner's own `Vm`; its nested
-/// Main-mode run calls `p4-s2b-h` (which runs the Sealed `car`). The owner
-/// then calls `p4-s2b-h` itself: it must take the ticket path (`Ineligible`)
-/// like `p4-s2b-w`, never run as an owner frame. An owner that consulted
-/// Main's slot would install it: one `Ineligible` instead of two.
+/// Main-mode run calls `p4-s2b-h` (which runs the World `length` opcode).
+/// The owner then calls `p4-s2b-h` itself: it must take the ticket path
+/// (`Ineligible`) like `p4-s2b-w`, never run as an owner frame. An owner
+/// that consulted Main's slot would install it: one `Ineligible` instead of
+/// two.
 #[test]
 fn s2b_owner_call_cache_is_not_mains_slot() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_s2b_prelude();
-    assert_eq!(eval_printed(&mut ctx, "(p4-s2b-body '(5))"), "5");
+    assert_eq!(eval_printed(&mut ctx, "(p4-s2b-body '(1 2 3 4 5))"), "5");
     let _ = super::owner_local::take_call_escapes_for_test();
-    let out = eval_printed(&mut ctx, "(p4-run 'p4-s2b-body '(5))");
+    let out = eval_printed(&mut ctx, "(p4-run 'p4-s2b-body '(1 2 3 4 5))");
     assert_eq!(out, "(5 t)");
     let escapes = super::owner_local::take_call_escapes_for_test();
     assert_eq!(

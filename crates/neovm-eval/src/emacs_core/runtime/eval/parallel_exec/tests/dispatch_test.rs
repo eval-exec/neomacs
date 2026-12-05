@@ -110,11 +110,78 @@ fn reentry_axis_is_folded_into_the_same_generated_rows() {
 
 #[test]
 fn owner_local_admission_is_typed() {
-    assert!(admits_owner_local(opcode_slot(&Op::Car)));
-    assert!(admits_owner_local(opcode_slot(&Op::Add1)));
-    assert!(admits_owner_local(opcode_slot(&Op::Return)));
-    assert!(!admits_owner_local(opcode_slot(&Op::Call(0))));
-    assert!(!admits_owner_local(
-        primitive_slot_by_name("sleep-for").expect("sleep-for")
+    // Opcodes (A3 + A4): Scalar, ConsFieldRead, Arith, and Return are admitted;
+    // ConsFieldWrite, ConsAllocation, PlainVar, and Escape are refused.
+    assert!(admits_owner_slot(
+        opcode_slot(&Op::Car),
+        AdmissionContext::Opcode
+    ));
+    assert!(admits_owner_slot(
+        opcode_slot(&Op::Cdr),
+        AdmissionContext::Opcode
+    ));
+    assert!(admits_owner_slot(
+        opcode_slot(&Op::CarSafe),
+        AdmissionContext::Opcode
+    ));
+    assert!(admits_owner_slot(
+        opcode_slot(&Op::CdrSafe),
+        AdmissionContext::Opcode
+    ));
+    assert!(admits_owner_slot(
+        opcode_slot(&Op::Add1),
+        AdmissionContext::Opcode
+    ));
+    assert!(admits_owner_slot(
+        opcode_slot(&Op::Return),
+        AdmissionContext::Opcode
+    ));
+    assert!(!admits_owner_slot(
+        opcode_slot(&Op::Setcar),
+        AdmissionContext::Opcode
+    ));
+    assert!(!admits_owner_slot(
+        opcode_slot(&Op::Cons),
+        AdmissionContext::Opcode
+    ));
+    assert!(!admits_owner_slot(
+        opcode_slot(&Op::VarRef(0)),
+        AdmissionContext::Opcode
+    ));
+    assert!(!admits_owner_slot(
+        opcode_slot(&Op::Call(0)),
+        AdmissionContext::Opcode
+    ));
+
+    // Primitives (A2 + A4): Scalar, HeaderWord (18 immutable predicates), and
+    // ConsFieldRead are admitted; World(Arith) primitives (`*`, `/`, `logand`,
+    // `ash`), `multibyte-string-p` (A2), and `World(Escape)` are refused.
+    assert!(admits_owner_slot(
+        primitive_slot_by_name("car").expect("car"),
+        AdmissionContext::Primitive
+    ));
+    assert!(admits_owner_slot(
+        primitive_slot_by_name("vectorp").expect("vectorp"),
+        AdmissionContext::Primitive
+    ));
+    for arith_prim in ["*", "/", "logand", "ash"] {
+        assert!(
+            !admits_owner_slot(
+                primitive_slot_by_name(arith_prim).expect(arith_prim),
+                AdmissionContext::Primitive
+            ),
+            "A4: World(Arith) primitive `{arith_prim}` must NOT be admitted via AdmissionContext::Primitive"
+        );
+    }
+    assert!(
+        !admits_owner_slot(
+            primitive_slot_by_name("multibyte-string-p").expect("multibyte-string-p"),
+            AdmissionContext::Primitive
+        ),
+        "A2: multibyte-string-p must be World, not admitted"
+    );
+    assert!(!admits_owner_slot(
+        primitive_slot_by_name("sleep-for").expect("sleep-for"),
+        AdmissionContext::Primitive
     ));
 }

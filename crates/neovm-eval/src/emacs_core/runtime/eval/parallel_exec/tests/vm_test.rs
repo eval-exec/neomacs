@@ -9,7 +9,7 @@ use super::backtrace::{
     BacktraceDebugError, BacktraceDebugUpdate, OwnerBacktraceEntry, OwnerBacktraceView,
     OwnerStopState, StoppedOwnerBacktrace,
 };
-use super::dispatch::{admits_owner_local, opcode_slot};
+use super::dispatch::{AdmissionContext, admits_owner_slot, opcode_slot};
 use super::effective::{
     EraId, OwnerSlots, OwnerSlotsMut, PlainAccess, PlainAccessError, PlainAdmission, PlainRefusal,
     ShapeGeneration, restore_taken_binding, take_top_binding,
@@ -1806,15 +1806,19 @@ fn vm_the_dispatch_table_and_the_inventory_agree_on_all_89_opcodes() {
                 );
             }
         }
-        // The stage-1 accessor admits every typed World split and no bare
-        // escape; this executor runs `Arith(Numeric)` through the port when
-        // no operand is a marker and the Plain variable opcodes through the
-        // Plain port when the admission mints a key, and escapes every other
-        // World arm.
+        // The unified `admits_owner_slot(..., AdmissionContext::Opcode)` admits
+        // Scalar, ConsFieldRead (A1/A3), Arith, and Return, and refuses
+        // ConsFieldWrite, ConsAllocation, PlainVar, and Escape (A4).
+        let expected_admitted = matches!(
+            slot.arm,
+            ParallelArm::Scalar
+                | ParallelArm::Sealed(SealedAuthority::ConsFieldRead)
+                | ParallelArm::World(WorldSplit::Arith(_) | WorldSplit::Return(_))
+        );
         assert_eq!(
-            admits_owner_local(slot),
-            !matches!(slot.arm, ParallelArm::World(WorldSplit::Escape)),
-            "{name}: admits_owner_local"
+            admits_owner_slot(slot, AdmissionContext::Opcode),
+            expected_admitted,
+            "{name}: admits_owner_slot(Opcode)"
         );
     }
     assert_eq!(

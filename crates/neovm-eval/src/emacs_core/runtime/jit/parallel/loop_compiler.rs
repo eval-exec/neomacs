@@ -33,6 +33,23 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module, default_libcall_names};
 
+/// Memory ordering for cons `car`/`cdr` loads emitted by `nmjit` (`#20299`
+/// Item 1).
+///
+/// Main is the sole cons writer, so Main-compiled entries emit plain `load`
+/// instructions (preserving Cranelift alias analysis / redundant-load
+/// elimination and aarch64 offset-folded `ldr`). Parallel owners can read cons
+/// cells concurrently with Main's `Release` stores, so owner-compiled entries
+/// emit `atomic_load`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum ConsReadOrder {
+    /// Main thread: sole cons writer, plain `load`.
+    #[default]
+    MainPlain,
+    /// Parallel owner: concurrent with Main's `Release` cons stores, `atomic_load`.
+    OwnerAtomic,
+}
+
 use super::ParallelCompileError;
 use super::runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
@@ -278,6 +295,7 @@ pub(crate) struct CompiledLoopCode {
     optional_nargs: usize,
     min_constants_len: usize,
     is_cons_listlen: bool,
+    has_cons_reads: bool,
     supports_mid_body_deopt: bool,
     inlines_sqrt: bool,
     has_polls: bool,
@@ -339,6 +357,11 @@ impl CompiledLoopCode {
     }
 
     #[inline]
+    pub(crate) fn has_cons_reads(&self) -> bool {
+        self.has_cons_reads
+    }
+
+    #[inline]
     pub(crate) fn supports_mid_body_deopt(&self) -> bool {
         self.supports_mid_body_deopt
     }
@@ -389,6 +412,7 @@ impl CompiledLoopCode {
         optional_nargs: usize,
         min_constants_len: usize,
         is_cons_listlen: bool,
+        has_cons_reads: bool,
         supports_mid_body_deopt: bool,
         inlines_sqrt: bool,
         has_polls: bool,
@@ -409,6 +433,7 @@ impl CompiledLoopCode {
             optional_nargs,
             min_constants_len,
             is_cons_listlen,
+            has_cons_reads,
             supports_mid_body_deopt,
             inlines_sqrt,
             has_polls,
@@ -455,6 +480,13 @@ impl CompiledLoopCode {
     /// `preserve_frame_pointers = true`, manual cold-only `UserStackMap`,
     /// `CallConv::PreserveAll` trampoline).
     pub(crate) fn compile(plan: &NmjitLoopPlan) -> Result<Self, ParallelCompileError> {
+        Self::compile_with_order(plan, ConsReadOrder::MainPlain)
+    }
+
+    pub(crate) fn compile_with_order(
+        plan: &NmjitLoopPlan,
+        cons_read_order: ConsReadOrder,
+    ) -> Result<Self, ParallelCompileError> {
         debug_assert!(
             plan.is_pure_before_deopt(),
             "Slice 3.1 nmjit deopt re-runs from bytecode pc 0 and requires plans to be side-effect-free before every deopt point (N3)"
@@ -544,6 +576,7 @@ impl CompiledLoopCode {
                 *acc_init,
                 *poll_mode,
                 *loop_header_pc,
+                cons_read_order,
             ),
         };
 
@@ -602,6 +635,7 @@ impl CompiledLoopCode {
             optional_nargs: 0,
             min_constants_len: plan.min_constants_len(),
             is_cons_listlen,
+            has_cons_reads: is_cons_listlen,
             supports_mid_body_deopt: false,
             inlines_sqrt: false,
             has_polls: !safepoints.is_empty(),
@@ -1256,6 +1290,7 @@ fn emit_uncounted_cons_listlen(
     acc_init: ConstSource,
     poll_mode: UncountedPollMode,
     loop_header_pc: usize,
+    cons_read_order: ConsReadOrder,
 ) -> Vec<DeoptDesc> {
     let mut fb_ctx = FunctionBuilderContext::new();
     let mut b = FunctionBuilder::new(func, &mut fb_ctx);
@@ -1366,6 +1401,21 @@ fn emit_uncounted_cons_listlen(
 
     // Helper: check `(val & TAG_MASK) == TAG_CONS` and load `cdr` at `[val - TAG_CONS + CONS_CDR_OFFSET]`.
     let cdr_disp = CONS_CDR_OFFSET - (TAG_CONS as i32);
+    let emit_cdr_load = |b: &mut FunctionBuilder<'_>,
+                         ptr: cranelift_codegen::ir::Value|
+     -> cranelift_codegen::ir::Value {
+        match cons_read_order {
+            ConsReadOrder::MainPlain => {
+                b.ins()
+                    .load(types::I64, MemFlagsData::trusted(), ptr, cdr_disp)
+            }
+            ConsReadOrder::OwnerAtomic => {
+                let addr = b.ins().iadd_imm(ptr, cdr_disp as i64);
+                b.ins()
+                    .atomic_load(types::I64, MemFlagsData::trusted(), addr)
+            }
+        }
+    };
 
     b.switch_to_block(hdr);
     let p = b.use_var(v_p);
@@ -1377,9 +1427,7 @@ fn emit_uncounted_cons_listlen(
 
     b.switch_to_block(step0);
     b.seal_block(step0);
-    let p1 = b
-        .ins()
-        .load(types::I64, MemFlagsData::trusted(), p, cdr_disp);
+    let p1 = emit_cdr_load(&mut b, p);
     let c1 = b.ins().iadd_imm(cnt, 1);
     b.def_var(v_p, p1);
     b.def_var(v_cnt, c1);
@@ -1408,9 +1456,7 @@ fn emit_uncounted_cons_listlen(
 
             b.switch_to_block(s1);
             b.seal_block(s1);
-            let p2 = b
-                .ins()
-                .load(types::I64, MemFlagsData::trusted(), p1, cdr_disp);
+            let p2 = emit_cdr_load(&mut b, p1);
             let c2 = b.ins().iadd_imm(c1, 1);
             b.def_var(v_p, p2);
             b.def_var(v_cnt, c2);
@@ -1420,9 +1466,7 @@ fn emit_uncounted_cons_listlen(
 
             b.switch_to_block(s2);
             b.seal_block(s2);
-            let p3 = b
-                .ins()
-                .load(types::I64, MemFlagsData::trusted(), p2, cdr_disp);
+            let p3 = emit_cdr_load(&mut b, p2);
             let c3 = b.ins().iadd_imm(c2, 1);
             b.def_var(v_p, p3);
             b.def_var(v_cnt, c3);
@@ -1432,9 +1476,7 @@ fn emit_uncounted_cons_listlen(
 
             b.switch_to_block(s3);
             b.seal_block(s3);
-            let p4 = b
-                .ins()
-                .load(types::I64, MemFlagsData::trusted(), p3, cdr_disp);
+            let p4 = emit_cdr_load(&mut b, p3);
             let c4 = b.ins().iadd_imm(c3, 1);
             b.def_var(v_p, p4);
             b.def_var(v_cnt, c4);

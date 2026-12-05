@@ -4313,6 +4313,21 @@ impl Obarray {
         }
     }
 
+    /// Turn-free atomic read of a symbol's function cell for parallel owners
+    /// (PARALLEL-IN-HOSTED-r6 §7 A1).
+    ///
+    /// Performs ONE `Acquire` atomic load of `LispSymbol::function` (pairing
+    /// with every writer's `Release` `store_atomic`) and does NOT read the
+    /// plain `function_unbound` flag, relying on `LispSymbol::function_unbound`'s
+    /// proven invariant (`true => function == Value::NIL`, `cell.rs:498-506`).
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn symbol_function_id_atomic(&self, id: SymId) -> Option<Value> {
+        let symbol = self.slot(id)?;
+        let func = symbol.function.load_atomic();
+        if func.is_nil() { None } else { Some(func) }
+    }
+
     /// Get the function cell of a symbol from its Value representation.
     /// Uses the SymId directly, which works correctly for both interned
     /// and uninterned symbols (unlike `symbol_function(name)` which

@@ -13,11 +13,75 @@
 use neovm_value::tagged::value::TaggedValue;
 use neovm_value::value::Value;
 
+/// Atomic `Acquire` cons-field reader kernels for parallel owners (`#20299`
+/// Item 1). Main is the sole cons writer and keeps plain `ConsCellView` loads
+/// in `cons_list.rs`; parallel owners dispatch `ConsFieldRead` primitives
+/// (`car`, `cdr`, `car-safe`, `cdr-safe`, `error-type`) through this arm.
+/// `None` means a non-list argument for `car`/`cdr` (escaping to the serial
+/// builtin under a ticket for GNU's exact `wrong-type-argument listp` signal).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConsFieldKernel {
+    Car,
+    Cdr,
+    CarSafe,
+    CdrSafe,
+}
+
+impl ConsFieldKernel {
+    pub(crate) fn for_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "car" | "error-type" => Self::Car,
+            "cdr" => Self::Cdr,
+            "car-safe" => Self::CarSafe,
+            "cdr-safe" => Self::CdrSafe,
+            _ => return None,
+        })
+    }
+
+    #[inline(always)]
+    pub(crate) fn run(self, args: &[Value]) -> Option<Value> {
+        let &arg = args.first()?;
+        match self {
+            Self::Car => {
+                if arg.is_cons() {
+                    Some(arg.cons_car_atomic())
+                } else if arg.is_nil() {
+                    Some(Value::NIL)
+                } else {
+                    None
+                }
+            }
+            Self::Cdr => {
+                if arg.is_cons() {
+                    Some(arg.cons_cdr_atomic())
+                } else if arg.is_nil() {
+                    Some(Value::NIL)
+                } else {
+                    None
+                }
+            }
+            Self::CarSafe => Some(if arg.is_cons() {
+                arg.cons_car_atomic()
+            } else {
+                Value::NIL
+            }),
+            Self::CdrSafe => Some(if arg.is_cons() {
+                arg.cons_cdr_atomic()
+            } else {
+                Value::NIL
+            }),
+        }
+    }
+}
+
 /// How an admitted subr runs owner-locally.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PrimitiveArm {
-    /// The production `SubrFn` on the arguments (Scalar, Sealed reads).
+    /// The production `SubrFn` on the arguments (Scalar, HeaderWord reads).
     Direct,
+    /// Atomic `Acquire` cons-field reader (`car`, `cdr`, `car-safe`,
+    /// `cdr-safe`, `error-type`) so Main's builtins stay plain loads.
+    ConsField(ConsFieldKernel),
     /// The owner's fixnum kernel (the numeric split: `+`, `logand`, ...);
     /// anything outside the fixnum case is the builtin under a ticket.
     Fixnum(IntKernel),
