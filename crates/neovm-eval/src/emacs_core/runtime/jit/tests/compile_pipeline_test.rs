@@ -197,10 +197,14 @@ const AARCH64_ADDRESS_RUN: &str = "movaddr";
 /// Fold every aarch64 `movz` + `movk`... run that builds a runtime address
 /// (see [`is_runtime_address`]) into one `movaddr xN, #ADDR` line. aarch64 has
 /// no 64-bit immediate move, so a baked address arrives as 16-bit halves that
-/// no hex mask sees, and an address with a zero half takes one move fewer:
-/// two compiles of one body baking different boxes differ only there. A run
-/// building any other constant is left alone, so a changed constant still
-/// shows.
+/// no hex mask sees, and an address with a zero half takes one move fewer.
+/// Note: on aarch64 a shorter `movz`/`movk` sequence also shifts VCode
+/// instruction spans fed to `regalloc2`, which can change callee-saved
+/// register assignment between two compiles baking different heap boxes; tests
+/// proving lowering identity across separate compiles should compare
+/// [`mask_runtime_addresses`] over [`captured_clif`] rather than post-regalloc
+/// disassembly. A run building any other constant is left alone, so a changed
+/// constant still shows.
 fn mask_aarch64_address_materialization(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
