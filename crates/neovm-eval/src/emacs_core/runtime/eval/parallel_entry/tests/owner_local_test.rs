@@ -2314,3 +2314,130 @@ fn s2d_kernel_calls_with_more_than_eight_operands_match_main_on_an_owner() {
     );
     ctx.green_teardown();
 }
+
+/// Regression row: a parallel owner executing a compiled `nmjit` loop across
+/// `fset` retirement + multiple `(garbage-collect)` stops must NEVER have its
+/// active executable mapping unmapped while the owner is still executing or
+/// parked inside `on_poll`, must defer reclamation while the owner runs, and
+/// must reclaim the retired leaf on the stop after the owner exits.
+#[cfg(feature = "jit")]
+#[test]
+fn nmjit_owner_stop_keeps_retired_native_code_while_running() {
+    let mut ctx = with_prelude();
+    let _ = eval_printed(
+        &mut ctx,
+        r#"(progn
+  (fset 'p4-g1-sum (p4-bc 514 '(192 137 137 4 87 131 19 0 193 3 33 2 92 178 2 84 130 2 0 1 135) [0 p4-loop-rem] 6))
+  (setq p4-g1-started nil)
+  (fset 'p4-g1-mark (lambda () (setq p4-g1-started t)))
+  (fset 'p4-g1-replaced (lambda (_m) 'replaced))
+  (thread-join (neomacs-make-parallel-thread (lambda () 'era-open) "g1-era")))"#,
+    );
+    let grace_before = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats before");
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let ((th (neomacs-make-parallel-thread
+                       (p4-bc 0 '(192 193 194 34 136 195 32 136 196 197 33 135)
+                              [p4-g1-sum 1001 1 p4-g1-mark p4-loop-rem 1073741824] 3)
+                       "g1-repro")))
+             (while (null p4-g1-started) (sleep-for 0.001))
+             (sleep-for 0.01)
+             (garbage-collect)
+             (fset 'p4-loop-rem (symbol-function 'p4-g1-replaced))
+             (make-list 4000 'churn) (garbage-collect)
+             (make-list 4000 'churn2) (garbage-collect)
+             (list (thread-join th) (neomacs-thread-parallel-p th)))"#,
+    );
+    assert_eq!(out, "(136902082560 t)");
+    let grace_after_join = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats after join");
+    assert!(
+        grace_after_join.busy_deferrals >= grace_before.busy_deferrals + 2,
+        "stops 2 and 3 must defer reclamation while the owner runs retired nmjit code: before={grace_before:?} after_join={grace_after_join:?}"
+    );
+    // Once the owner has exited the retired compiled frame, the next stop
+    // must reclaim the retired mapping (no permanent leak).
+    let _ = eval_printed(&mut ctx, "(garbage-collect)");
+    let grace_after_reclaim = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats after reclaim");
+    assert!(
+        grace_after_reclaim.nmjit_leaves_reclaimed > grace_before.nmjit_leaves_reclaimed,
+        "retired nmjit leaf must be reclaimed after owner exits: before={grace_before:?} after_reclaim={grace_after_reclaim:?}"
+    );
+    let reg_stats = ctx
+        .live_era_nmjit_registry()
+        .expect("live nmjit registry")
+        .stats()
+        .expect("nmjit registry stats");
+    assert_eq!(
+        reg_stats.retired, 0,
+        "no retired nmjit leaves may remain after post-exit GC: {reg_stats:?}"
+    );
+    ctx.green_teardown();
+}
+
+/// Regression row: a parallel owner mid-loop inside a retired `nmjit` kernel
+/// survives THREE distinct `(garbage-collect)` stops (each deferring
+/// reclamation via pinned native anchor) and returns the exact result, after
+/// which a post-exit stop reclaims the retired mapping.
+#[cfg(feature = "jit")]
+#[test]
+fn nmjit_owner_mid_loop_survives_retire_and_three_stops() {
+    let mut ctx = with_prelude();
+    let _ = eval_printed(
+        &mut ctx,
+        r#"(progn
+  (fset 'p4-g1-3s-sum (p4-bc 514 '(192 137 137 4 87 131 19 0 193 3 33 2 92 178 2 84 130 2 0 1 135) [0 p4-loop-rem] 6))
+  (setq p4-g1-3s-started nil)
+  (fset 'p4-g1-3s-mark (lambda () (setq p4-g1-3s-started t)))
+  (fset 'p4-g1-3s-replaced (lambda (_m) 'replaced))
+  (thread-join (neomacs-make-parallel-thread (lambda () 'era-open) "g1-3s-era")))"#,
+    );
+    let grace_before = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats before");
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let ((th (neomacs-make-parallel-thread
+                       (p4-bc 0 '(192 193 194 34 136 195 32 136 196 197 33 135)
+                              [p4-g1-3s-sum 1001 1 p4-g1-3s-mark p4-loop-rem 1073741824] 3)
+                       "g1-three-stops")))
+             (while (null p4-g1-3s-started) (sleep-for 0.001))
+             (sleep-for 0.01)
+             (fset 'p4-loop-rem (symbol-function 'p4-g1-3s-replaced))
+             (make-list 4000 'churn1) (garbage-collect)
+             (make-list 4000 'churn2) (garbage-collect)
+             (make-list 4000 'churn3) (garbage-collect)
+             (list (thread-join th) (neomacs-thread-parallel-p th)))"#,
+    );
+    assert_eq!(out, "(136902082560 t)");
+    let grace_after_join = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats after join");
+    assert!(
+        grace_after_join.busy_deferrals >= grace_before.busy_deferrals + 3,
+        "all three stops must defer reclamation while the owner runs retired nmjit code: before={grace_before:?} after_join={grace_after_join:?}"
+    );
+    let _ = eval_printed(&mut ctx, "(garbage-collect)");
+    let grace_after_reclaim = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats after reclaim");
+    assert!(
+        grace_after_reclaim.nmjit_leaves_reclaimed > grace_before.nmjit_leaves_reclaimed,
+        "retired nmjit leaf must be reclaimed after owner exits: before={grace_before:?} after_reclaim={grace_after_reclaim:?}"
+    );
+    let reg_stats = ctx
+        .live_era_nmjit_registry()
+        .expect("live nmjit registry")
+        .stats()
+        .expect("nmjit registry stats");
+    assert_eq!(
+        reg_stats.retired, 0,
+        "no retired nmjit leaves may remain after post-exit GC: {reg_stats:?}"
+    );
+    ctx.green_teardown();
+}

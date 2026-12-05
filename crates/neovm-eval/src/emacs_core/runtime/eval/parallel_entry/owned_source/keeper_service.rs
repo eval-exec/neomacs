@@ -93,6 +93,12 @@ pub(crate) struct KeeperEra<'service, 'heap> {
     era: &'service ParallelHeapEra<'heap, Baton>,
     nmjit_registry: Arc<NmjitCodeRegistry>,
     grace_stats: Arc<EraGraceStats>,
+    /// Last `AllStopped` epoch on which `reclaim_grace_stopped` already minted
+    /// a receipt and ran reclamation, preventing a single stop (e.g.
+    /// `collect_stopped` followed by `with_batch` on the same `AllStopped`)
+    /// from running a duplicate grace pass that would clear one-shot
+    /// `live_on_stopped_stacks` and double-count deferrals.
+    last_grace_reclaim_epoch: std::cell::Cell<Option<std::num::NonZeroU64>>,
 }
 
 impl<'service, 'heap> KeeperEra<'service, 'heap> {
@@ -102,6 +108,7 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
             era,
             nmjit_registry: Arc::new(NmjitCodeRegistry::for_era_heap(era.heap_identity())),
             grace_stats: Arc::new(EraGraceStats::default()),
+            last_grace_reclaim_epoch: std::cell::Cell::new(None),
         }
     }
 
@@ -129,6 +136,10 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
     ///   retained for a later stop;
     /// - `Poisoned` fails closed and retains all retired tables and mappings.
     pub(crate) fn reclaim_grace_stopped(&self, stopped: &mut AllStopped<'_>) {
+        let epoch = stopped.epoch();
+        if self.last_grace_reclaim_epoch.get() == Some(epoch) {
+            return;
+        }
         let mut receipt = match stopped.mint_grace_receipt() {
             Ok(receipt) => receipt,
             Err(RendezvousError::Busy) => {
@@ -153,6 +164,7 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
                 return;
             }
         };
+        self.last_grace_reclaim_epoch.set(Some(epoch));
         self.grace_stats
             .receipts_minted
             .fetch_add(1, Ordering::Relaxed);

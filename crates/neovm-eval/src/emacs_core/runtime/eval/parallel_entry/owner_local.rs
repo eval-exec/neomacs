@@ -847,6 +847,18 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         let mut poll_error: Option<RendezvousError> = None;
         let mut on_poll = |rt_ref: &mut OwnerRuntimeV2, _ret_pc: usize| -> NmjitPollStatus {
             let anchor = rt_ref.last_anchor();
+            // SAFETY: `anchor` was just linked by `nmjit_poll_slow_rust` on
+            // the current owner thread and stays pinned on this stack frame
+            // until `on_poll` returns (before `NativeAnchorScope::drop`
+            // unlinks it). Pinning in `registry_ref` guarantees that every
+            // `reclaim_with_grace` pass across any stop occurring while this
+            // owner is parked inside `poll.safepoint` walks `anchor` and keeps
+            // its compiled frames mapped (matching Main's `on_poll` in
+            // `apply.rs`).
+            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
+                poll_error = Some(RendezvousError::Poisoned);
+                return NmjitPollStatus::Error;
+            };
             let mut build_roots = |heap: HeapIdentity| -> Result<Vec<SharedRoot>, RendezvousError> {
                 let mut out = Vec::new();
                 // SAFETY: `anchor` was just linked by `nmjit_poll_slow_rust`
