@@ -1,0 +1,180 @@
+//! Review regressions for translated file insertion, callbacks, targets and undo.
+//! Pinned GNU a360712c9d27; all cases were observed RED on frozen Neo656.
+use crate::common::assert_oracle_parity_expect;
+use expect_test::expect;
+
+#[test]
+fn emacs_mule_translation_file_open_uses_live_buffer_annotation_coordinates() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defun neomacs-mule-r2-file-props (text)
+  (let ((position 0) runs)
+    (while (< position (length text))
+      (let ((next (next-property-change position text (length text)))
+            (plist (text-properties-at position text)))
+        (when plist (push (list position next plist) runs))
+        (setq position next)))
+    (nreverse runs)))
+(defun neomacs-mule-r2-open-at-point (file suffix)
+  (with-temp-buffer
+    (set-buffer-multibyte t)
+    (insert "PRE" suffix)
+    (goto-char 4)
+    (let* ((result (condition-case err
+                       (list 'file (nth 1 (insert-file-contents file)))
+                     (error (list 'error err))))
+           (text (buffer-substring (point-min) (point-max))))
+      (list suffix result (string-to-list text)
+            (neomacs-mule-r2-file-props text) (point)))))
+(let* ((file (make-temp-file "neomacs-mule-r2-file-open-"))
+       (table (make-char-table 'translation-table))
+       (enable-character-translation t)
+       (coding-system-for-read 'emacs-mule-unix)
+       (standard-translation-table-for-decode table))
+  (aset table ?a '(([?a ?b] . ?Z)))
+  (unwind-protect
+      (progn
+        (let ((coding-system-for-write 'no-conversion))
+          (write-region (unibyte-string ?a ?b #x81 #xe9) nil file nil 'silent))
+        (list (list 'physical-file-bytes (nth 7 (file-attributes file)))
+              (neomacs-mule-r2-open-at-point file "SUFFIX")
+              (neomacs-mule-r2-open-at-point file "")))
+    (delete-file file))))"###,
+        expect![[
+            r###""OK ((physical-file-bytes 4) (\"SUFFIX\" (file 2) (80 82 69 90 233 83 85 70 70 73 88) ((5 6 (charset latin-iso8859-1))) 4) (\"\" (error (args-out-of-range 6 7)) (80 82 69 90 233) nil 4))""###
+        ]],
+    );
+}
+
+const HOOK_UNDO_R2_HELPERS: &str = r###"(defun dispfix-r2-props (s)
+  (let ((i 0) (len (length s)) (res nil))
+    (while (< i len)
+      (let ((next (or (next-property-change i s) len))
+            (plist (text-properties-at i s)))
+        (when plist (push (list i next plist) res))
+        (setq i next)))
+    (nreverse res)))
+(defun dispfix-r2-table ()
+  (let ((tbl (make-char-table 'translation-table)))
+    (aset tbl ?a '(([?a] . [?P ?Q]))) tbl))
+(defun dispfix-r2-after-change-end (beg end oldlen)
+  (put-text-property beg end 'face 'bold)
+  (save-excursion (goto-char end) (insert "!")))
+(defun dispfix-r2-after-change-start (beg end oldlen)
+  (put-text-property beg end 'face 'bold)
+  (save-excursion (goto-char beg) (insert "!")))
+(defun dispfix-r2-hook-case (region at-start)
+  (with-temp-buffer
+    (insert "PRE")
+    (let* ((from (point))
+           (source (concat (unibyte-string #xff) "abc"))
+           (enable-character-translation t)
+           (standard-translation-table-for-decode (dispfix-r2-table)))
+      (when region (insert source))
+      (let ((to (point)))
+        (insert "SUF")
+        (goto-char from)
+        (add-hook 'after-change-functions (if at-start #'dispfix-r2-after-change-start #'dispfix-r2-after-change-end) nil t)
+        (let ((result (if region
+                          (decode-coding-region from to 'emacs-mule-unix)
+                        (decode-coding-string source 'emacs-mule-unix nil (current-buffer)))))
+          (let ((text (buffer-string)))
+            (list (if region 'region 'buffer) result (point)
+                  (string-to-list text) (dispfix-r2-props text))))))))
+(defun dispfix-r2-undo (entries)
+  (mapcar (lambda (entry)
+            (if (and (consp entry) (eq (car entry) t))
+                '(t . TIME) entry))
+          entries))
+(defun dispfix-r2-undo-case ()
+  (with-temp-buffer
+    (insert "OLD")
+    (set-buffer-modified-p nil)
+    (buffer-enable-undo)
+    (setq buffer-undo-list nil)
+    (goto-char 4)
+    (undo-boundary)
+    (goto-char 1)
+    (let* ((enable-character-translation t)
+           (standard-translation-table-for-decode (dispfix-r2-table))
+           (result (decode-coding-string (concat (unibyte-string #xff) "abc")
+                                         'emacs-mule-unix nil (current-buffer))))
+      (list 'undo result (point) (string-to-list (buffer-string))
+            (dispfix-r2-undo buffer-undo-list)))))
+"###;
+
+#[test]
+fn emacs_mule_translation_region_after_change_properties_and_end_insert_survive() {
+    let form = format!("(progn\n{HOOK_UNDO_R2_HELPERS}\n(dispfix-r2-hook-case t nil)\n)");
+    assert_oracle_parity_expect(
+        &form,
+        expect![[
+            r###""OK (region 5 4 (80 82 69 4194303 80 81 98 99 33 83 85 70) ((3 8 (face bold))))""###
+        ]],
+    );
+}
+
+#[test]
+fn emacs_mule_translation_buffer_after_change_properties_and_end_insert_survive() {
+    let form = format!("(progn\n{HOOK_UNDO_R2_HELPERS}\n(dispfix-r2-hook-case nil nil)\n)");
+    assert_oracle_parity_expect(
+        &form,
+        expect![[
+            r###""OK (buffer 5 4 (80 82 69 4194303 80 81 98 99 33 83 85 70) ((3 8 (face bold))))""###
+        ]],
+    );
+}
+
+#[test]
+fn emacs_mule_translation_region_after_change_interior_edit_survives() {
+    let form = format!("(progn\n{HOOK_UNDO_R2_HELPERS}\n(dispfix-r2-hook-case t t)\n)");
+    assert_oracle_parity_expect(
+        &form,
+        expect![[
+            r###""OK (region 5 4 (80 82 69 33 4194303 80 81 98 99 83 85 70) ((4 9 (face bold))))""###
+        ]],
+    );
+}
+
+#[test]
+fn emacs_mule_translation_buffer_after_change_interior_edit_survives() {
+    let form = format!("(progn\n{HOOK_UNDO_R2_HELPERS}\n(dispfix-r2-hook-case nil t)\n)");
+    assert_oracle_parity_expect(
+        &form,
+        expect![[
+            r###""OK (buffer 5 4 (80 82 69 33 4194303 80 81 98 99 83 85 70) ((4 9 (face bold))))""###
+        ]],
+    );
+}
+
+#[test]
+fn emacs_mule_translation_buffer_undo_boundary_does_not_add_point() {
+    let form = format!("(progn\n{HOOK_UNDO_R2_HELPERS}\n(dispfix-r2-undo-case)\n)");
+    assert_oracle_parity_expect(
+        &form,
+        expect![[r###""OK (undo 5 1 (4194303 80 81 98 99 79 76 68) ((1 . 6) (t . TIME)))""###]],
+    );
+}
+
+#[test]
+fn emacs_mule_translation_non_character_targets_keep_matched_consumption() {
+    assert_oracle_parity_expect(
+        r###"(mapcar
+  (lambda (target)
+    (let ((table (make-char-table 'translation-table)))
+      (aset table ?a (list (cons [?a ?b] target)))
+      (let ((standard-translation-table-for-decode table)
+            (enable-character-translation t))
+        (list target
+              (string-to-list
+               (decode-coding-string (concat (unibyte-string #xff) "abcd")
+                                     'emacs-mule-unix))
+              (string-to-list
+               (decode-coding-string (concat (unibyte-string #xc3 #xa9) "abcd")
+                                     'utf-8-unix))))))
+  '("Q" non-character-target t (?X ?Y)))"###,
+        expect![[
+            r###""OK ((\"Q\" (4194303 97 99 100) (233 97 99 100)) (non-character-target (4194303 97 99 100) (233 97 99 100)) (t (4194303 97 99 100) (233 97 99 100)) ((88 89) (4194303 97 99 100) (233 97 99 100)))""###
+        ]],
+    );
+}
