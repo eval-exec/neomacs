@@ -210,6 +210,26 @@ impl SsaBuildSnapshot {
         bc: &ByteCodeFunction,
         feedback: &[crate::emacs_core::jit::NumericFeedback],
     ) -> Result<Self, ParallelCompileError> {
+        Self::capture_inner(bc, None, feedback)
+    }
+
+    /// Capture a GC-independent OSR SSA build snapshot for loop header
+    /// `(target_pc, stack_depth)` (`Slice 3.3b`). Fails closed if `target_pc`
+    /// is not a valid CFG header with exact entry depth `stack_depth`.
+    pub(crate) fn capture_osr(
+        bc: &ByteCodeFunction,
+        target_pc: usize,
+        stack_depth: usize,
+        feedback: &[crate::emacs_core::jit::NumericFeedback],
+    ) -> Result<Self, ParallelCompileError> {
+        Self::capture_inner(bc, Some((target_pc, stack_depth)), feedback)
+    }
+
+    fn capture_inner(
+        bc: &ByteCodeFunction,
+        osr_target: Option<(usize, usize)>,
+        feedback: &[crate::emacs_core::jit::NumericFeedback],
+    ) -> Result<Self, ParallelCompileError> {
         // Snapshot the ITU invalidation sequence while holding `RunAccess` /
         // `BatonWorldTurn` (`S6`) so any invalidation during out-of-RunAccess
         // compilation is caught by `Opcode::ItuGuard`.
@@ -244,6 +264,26 @@ impl SsaBuildSnapshot {
             params.native_arity(),
         )
         .map_err(|e| ParallelCompileError::Define(format!("cfg analyze failed: {e:?}")))?;
+        let osr = match osr_target {
+            Some((target_pc, stack_depth)) => {
+                if stack_depth > u16::MAX as usize || target_pc > u32::MAX as usize {
+                    return Err(ParallelCompileError::Define(
+                        "OSR target_pc or stack_depth out of range".into(),
+                    ));
+                }
+                if cfg.entry_depth.get(&target_pc).copied() != Some(stack_depth) {
+                    return Err(ParallelCompileError::Define(
+                        "OSR stack_depth does not match CFG entry depth".into(),
+                    ));
+                }
+                Some(ir::OsrEntry {
+                    entry_pc: target_pc as u32,
+                    depth: stack_depth,
+                    header: ir::Block(0),
+                })
+            }
+            None => None,
+        };
         let bits: Vec<ir::ValueBits> = constants
             .iter()
             .copied()
@@ -256,7 +296,7 @@ impl SsaBuildSnapshot {
             params,
             dynamic_prefix,
             fused: None,
-            osr: None,
+            osr,
         })
         .map_err(|e| ParallelCompileError::Define(format!("opt build failed: {e:?}")))?;
         let sqrt_sites = collect_sqrt_call_pcs(&func, constants);
@@ -274,10 +314,18 @@ impl SsaBuildSnapshot {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn into_func_for_test(self) -> ir::Func {
+        self.func
+    }
+
     /// Run the `opt` passes and Cranelift codegen without dereferencing any
     /// Lisp heap object or holding `RunAccess`.
     pub(crate) fn compile(mut self) -> Result<CompiledLoopCode, ParallelCompileError> {
         let _ = passes::reps_lift::run(&mut self.func, &self.feedback);
+        if self.func.osr.is_some() {
+            let _ = passes::osr_entry::run(&mut self.func);
+        }
         let float_stats = passes::float_lift::run(&mut self.func, &self.feedback, &self.sqrt_sites);
         let used_sqrt = float_stats.as_ref().is_ok_and(|s| s.lifted_sqrt > 0);
         let _ = passes::fold::run(&mut self.func);
@@ -323,6 +371,25 @@ pub(crate) fn compile_opt_ssa(
     compile_opt_ssa_with_direct_calls(func, options, Vec::new(), &HashMap::new())
 }
 
+/// Entry-point kind for a compiled `nmjit` SSA function (`Slice 3.3b`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompiledEntryKind {
+    /// Normal bytecode function entry at `pc = 0`.
+    FunctionEntry,
+    /// On-Stack Replacement entry at loop header `(entry_pc, depth)`.
+    /// Frameless pc-0 `DeoptReason::Fallback` is forbidden by construction:
+    /// every in-body deopt site must carry a real `ir::FrameId`.
+    OsrEntry { entry_pc: u32, depth: u16 },
+}
+
+/// Typed deopt emission target: OSR functions may only construct
+/// [`DeoptTarget::Frame`], never [`DeoptTarget::FramelessFallback`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeoptTarget {
+    Frame(ir::FrameId),
+    FramelessFallback,
+}
+
 fn compile_opt_ssa_with_direct_calls(
     func: &ir::Func,
     options: SsaCompileOptions,
@@ -331,11 +398,18 @@ fn compile_opt_ssa_with_direct_calls(
 ) -> Result<CompiledLoopCode, ParallelCompileError> {
     func.verify()
         .map_err(|e| ParallelCompileError::Define(format!("opt IR verify failed: {e:?}")))?;
-    if func.osr.is_some() {
-        return Err(ParallelCompileError::Define(
-            "OSR entry functions are deferred to Slice 3.3".into(),
-        ));
-    }
+    let entry_kind = match &func.osr {
+        None => CompiledEntryKind::FunctionEntry,
+        Some(osr) => {
+            let depth = u16::try_from(osr.depth).map_err(|_| {
+                ParallelCompileError::Define("OSR entry depth exceeds u16::MAX".into())
+            })?;
+            CompiledEntryKind::OsrEntry {
+                entry_pc: osr.entry_pc,
+                depth,
+            }
+        }
+    };
     if !func.sink_recipes.owners.is_empty() {
         return Err(ParallelCompileError::Define(
             "sink recipes are deferred to Slice 3.5".into(),
@@ -348,11 +422,12 @@ fn compile_opt_ssa_with_direct_calls(
     }
 
     let (min_constants_len, mut needs_world_heap, has_polls, has_calls) =
-        validate_ssa_func(func, options.source_constants_len)?;
-    // If `sqrt` was inlined, require Main's `world_heap != null` (parallel
-    // owners cannot validate `'sqrt`'s obarray cell outside a ticket and
-    // safely deopt at pc=0 before any side effects).
-    needs_world_heap |= options.inlines_sqrt;
+        validate_ssa_func(func, options.source_constants_len, entry_kind)?;
+    // If `sqrt` was inlined or this is a Main-only OSR entry, require Main's
+    // `world_heap != null` (parallel owners pass `world_heap == null` and
+    // reject cleanly before executing any iteration).
+    needs_world_heap |=
+        options.inlines_sqrt || matches!(entry_kind, CompiledEntryKind::OsrEntry { .. });
     let poll_roots = compute_poll_roots(func);
     let max_poll_roots = poll_roots.values().map(Vec::len).max().unwrap_or(0);
     let has_itu_guard = func
@@ -515,6 +590,7 @@ fn compile_opt_ssa_with_direct_calls(
             direct_call_by_pc,
             needs_world_heap,
             has_calls,
+            entry_kind,
             &poll_roots,
             max_poll_roots,
             compile_itu_seq,
@@ -572,21 +648,43 @@ fn compile_opt_ssa_with_direct_calls(
         append_perf_map_entry(code_start, code_len, "nmjit_ssa_kernel");
     }
 
+    if matches!(entry_kind, CompiledEntryKind::OsrEntry { .. }) {
+        for desc in &deopt_descs {
+            if desc.reason == DeoptReason::OsrEntryRejected {
+                continue;
+            }
+            if !desc.resumable || desc.frames.len() != 1 || desc.reason == DeoptReason::Fallback {
+                return Err(ParallelCompileError::Define(
+                    "OSR compiled function emitted a non-resumable, multi-frame, or Fallback deopt descriptor"
+                        .into(),
+                ));
+            }
+        }
+    }
+
     // SAFETY: finalized signature matches `NmjitLoopEntry` verbatim.
     let entry = unsafe { FinalizedLoopEntry { code: code_ptr }.call };
+
+    let (compiled_nargs, compiled_optional, osr_entry) = match entry_kind {
+        CompiledEntryKind::FunctionEntry => (func.arity.required, func.arity.optional, None),
+        CompiledEntryKind::OsrEntry { entry_pc, depth } => {
+            (usize::from(depth), 0, Some((entry_pc, depth)))
+        }
+    };
 
     Ok(CompiledLoopCode::from_compiled_parts(
         entry,
         code_start,
         code_end,
-        func.arity.required,
-        func.arity.optional,
+        compiled_nargs,
+        compiled_optional,
         min_constants_len,
         false,
         true,
         options.inlines_sqrt,
         has_polls && options.emit_polls,
         has_calls,
+        osr_entry,
         if has_calls {
             direct_call_specs
         } else {
@@ -617,6 +715,7 @@ fn clif_type_for_rep(rep: ir::Rep) -> Result<types::Type, ParallelCompileError> 
 fn validate_ssa_func(
     func: &ir::Func,
     source_constants_len: usize,
+    entry_kind: CompiledEntryKind,
 ) -> Result<(usize, bool, bool, bool), ParallelCompileError> {
     for val in &func.values {
         if !matches!(val.def, ir::ValueDef::Alias(_)) {
@@ -671,25 +770,27 @@ fn validate_ssa_func(
             // `TypeTest(SYMBOL|OTHER_SYMBOL)` and `Eq` are permitted and emit
             // non-resumable `DeoptReason::Fallback` (`deopt_id = 0`) on
             // `SymbolWithPos`.
-            let requires_explicit_frame = matches!(
-                inst.op,
-                ir::Opcode::FixAdd { checked: true }
-                    | ir::Opcode::FixSub { checked: true }
-                    | ir::Opcode::FixMul { checked: true }
-                    | ir::Opcode::FixDiv
-                    | ir::Opcode::FixRem
-                    | ir::Opcode::CheckType(_)
-                    | ir::Opcode::CheckNonZero
-                    | ir::Opcode::CheckBounds
-                    | ir::Opcode::CheckEq(_)
-                    | ir::Opcode::CheckNoOverflow
-                    | ir::Opcode::UnboxF64
-                    | ir::Opcode::StoreVecElem
-                    | ir::Opcode::ItuGuard(_)
-                    | ir::Opcode::Poll
-                    | ir::Opcode::Opaque(_)
-                    | ir::Opcode::OpaqueBool(_)
-            );
+            let requires_explicit_frame =
+                matches!(
+                    inst.op,
+                    ir::Opcode::FixAdd { checked: true }
+                        | ir::Opcode::FixSub { checked: true }
+                        | ir::Opcode::FixMul { checked: true }
+                        | ir::Opcode::FixDiv
+                        | ir::Opcode::FixRem
+                        | ir::Opcode::CheckType(_)
+                        | ir::Opcode::CheckNonZero
+                        | ir::Opcode::CheckBounds
+                        | ir::Opcode::CheckEq(_)
+                        | ir::Opcode::CheckNoOverflow
+                        | ir::Opcode::UnboxF64
+                        | ir::Opcode::StoreVecElem
+                        | ir::Opcode::ItuGuard(_)
+                        | ir::Opcode::Poll
+                        | ir::Opcode::Opaque(_)
+                        | ir::Opcode::OpaqueBool(_)
+                ) || (matches!(entry_kind, CompiledEntryKind::OsrEntry { .. })
+                    && matches!(inst.op, ir::Opcode::TypeTest(_) | ir::Opcode::Eq));
             if requires_explicit_frame && inst.frame.is_none() {
                 return Err(ParallelCompileError::Define(format!(
                     "deopting SSA opcode {:?} missing FrameId",
@@ -734,9 +835,26 @@ fn validate_ssa_func(
                     min_constants_len = min_constants_len.max(*idx as usize + 1);
                 }
                 ir::Opcode::Arg(idx) => {
+                    if matches!(entry_kind, CompiledEntryKind::OsrEntry { .. }) {
+                        return Err(ParallelCompileError::Define(
+                            "Opcode::Arg is invalid in an OSR entry function".into(),
+                        ));
+                    }
                     if (*idx as usize) >= func.arity.native_arity() {
                         return Err(ParallelCompileError::Define(
                             "arg index out of range".into(),
+                        ));
+                    }
+                }
+                ir::Opcode::OsrSlot(idx) => {
+                    let CompiledEntryKind::OsrEntry { depth, .. } = entry_kind else {
+                        return Err(ParallelCompileError::Define(
+                            "Opcode::OsrSlot is only valid in an OSR entry function".into(),
+                        ));
+                    };
+                    if *idx >= depth {
+                        return Err(ParallelCompileError::Define(
+                            "OSR slot index out of range".into(),
                         ));
                     }
                 }
@@ -1148,6 +1266,7 @@ struct SsaLowerer<'a, 'b> {
     err_blk: ClifBlock,
     signal_blk: ClifBlock,
     arity_deopt_blk: ClifBlock,
+    entry_kind: CompiledEntryKind,
     /// True if this function contains any side-effecting opcode: native
     /// mutation (`StoreVecElem`, `Opaque(Op::Aset | Op::Setcar | Op::Setcdr |
     /// Op::VarSet(_))`) or any Lisp call (`CallGeneral`, `DirectCall`).
@@ -1173,6 +1292,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         direct_call_by_pc: &'a HashMap<u32, usize>,
         needs_world_heap: bool,
         has_calls: bool,
+        entry_kind: CompiledEntryKind,
         poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
         max_poll_roots: usize,
         compile_itu_seq: Option<u64>,
@@ -1274,6 +1394,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             err_blk,
             signal_blk,
             arity_deopt_blk,
+            entry_kind,
             has_side_effect: func
                 .insts
                 .iter()
@@ -1328,18 +1449,29 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         self.fb.def_var(self.v_nargs, nargs);
         self.fb.def_var(self.v_out_result, out_result);
 
-        // Arity check: required <= nargs <= required + optional.
-        let min_args = self.func.arity.required as i64;
-        let max_args = (self.func.arity.required + self.func.arity.optional) as i64;
-        let too_few = self
-            .fb
-            .ins()
-            .icmp_imm(IntCC::UnsignedLessThan, nargs, min_args);
-        let too_many = self
-            .fb
-            .ins()
-            .icmp_imm(IntCC::UnsignedGreaterThan, nargs, max_args);
-        let bad_arity = self.fb.ins().bor(too_few, too_many);
+        // Prologue entry check:
+        // - `FunctionEntry`: `required <= nargs <= required + optional`
+        // - `OsrEntry { depth, .. }`: exact `nargs == depth`
+        let bad_arity = match self.entry_kind {
+            CompiledEntryKind::FunctionEntry => {
+                let min_args = self.func.arity.required as i64;
+                let max_args = (self.func.arity.required + self.func.arity.optional) as i64;
+                let too_few = self
+                    .fb
+                    .ins()
+                    .icmp_imm(IntCC::UnsignedLessThan, nargs, min_args);
+                let too_many = self
+                    .fb
+                    .ins()
+                    .icmp_imm(IntCC::UnsignedGreaterThan, nargs, max_args);
+                self.fb.ins().bor(too_few, too_many)
+            }
+            CompiledEntryKind::OsrEntry { depth, .. } => {
+                self.fb
+                    .ins()
+                    .icmp_imm(IntCC::NotEqual, nargs, i64::from(depth))
+            }
+        };
         let after_arity = self.fb.create_block();
         self.fb
             .ins()
@@ -1427,17 +1559,24 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .iconst(types::I32, NmjitLoopExit::Signal as i64);
         self.fb.ins().return_(&[sig_ret]);
 
-        // Prologue arity-mismatch deopt block (non-resumable pc-0 fallback).
+        // Prologue entry-rejection deopt block:
+        // - `FunctionEntry`: non-resumable pc-0 `DeoptReason::Fallback`.
+        // - `OsrEntry`: non-resumable `DeoptReason::OsrEntryRejected` (zero
+        //   loop iterations ran; caller resumes at `target_pc`, never `pc = 0`).
+        let prologue_reason = match self.entry_kind {
+            CompiledEntryKind::FunctionEntry => DeoptReason::Fallback,
+            CompiledEntryKind::OsrEntry { .. } => DeoptReason::OsrEntryRejected,
+        };
         let arity_deopt_id = self.alloc_deopt_id();
         self.deopt_descs.push(DeoptDesc {
             id: arity_deopt_id,
-            reason: DeoptReason::Fallback,
+            reason: prologue_reason,
             resumable: false,
             frames: Vec::new(),
         });
         self.fb.switch_to_block(self.arity_deopt_blk);
         let rt_val = self.fb.use_var(self.v_rt);
-        emit_deopt_return(self.fb, rt_val, arity_deopt_id, DeoptReason::Fallback, &[]);
+        emit_deopt_return(self.fb, rt_val, arity_deopt_id, prologue_reason, &[]);
 
         self.fb.seal_all_blocks();
         Ok(())
@@ -1563,6 +1702,28 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         Ok(())
     }
 
+    fn resolve_deopt_target(
+        &self,
+        frame: Option<ir::FrameId>,
+    ) -> Result<DeoptTarget, ParallelCompileError> {
+        match frame {
+            Some(fid) => Ok(DeoptTarget::Frame(fid)),
+            None => {
+                if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. }) {
+                    return Err(ParallelCompileError::Define(
+                        "frameless Fallback deopt forbidden in OSR entry function".into(),
+                    ));
+                }
+                if self.has_side_effect {
+                    return Err(ParallelCompileError::Define(
+                        "frameless Fallback deopt forbidden in side-effecting function".into(),
+                    ));
+                }
+                Ok(DeoptTarget::FramelessFallback)
+            }
+        }
+    }
+
     /// Create a cold deopt block that materializes `frame` and returns
     /// `NmjitLoopExit::Deopt`, without leaving the caller's current block.
     fn create_cold_deopt_block(
@@ -1570,29 +1731,23 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         frame: Option<ir::FrameId>,
         reason: DeoptReason,
     ) -> Result<ClifBlock, ParallelCompileError> {
+        let target = self.resolve_deopt_target(frame)?;
         let saved = self.fb.current_block().expect("active block");
         let cold = self.fb.create_block();
         self.fb.set_cold_block(cold);
         self.fb.switch_to_block(cold);
-        if let Some(fid) = frame {
-            let deopt_id = self.alloc_deopt_id();
-            self.emit_deopt_here_with_id(fid, reason, deopt_id)?;
-        } else {
-            // `S3'` / `N4`: A frameless `DeoptReason::Fallback` MUST NEVER appear
-            // in a function classified side-effecting by the fail-closed
-            // `opcode_has_side_effect` allowlist, because `DirectCall` treats
-            // `Fallback` as pre-mutation and a caller cannot resume framelessly
-            // after a mutation or call. Refuse compilation gracefully (never panic).
-            if self.has_side_effect {
-                return Err(ParallelCompileError::Define(
-                    "frameless Fallback deopt forbidden in side-effecting function".into(),
-                ));
+        match target {
+            DeoptTarget::Frame(fid) => {
+                let deopt_id = self.alloc_deopt_id();
+                self.emit_deopt_here_with_id(fid, reason, deopt_id)?;
             }
-            // R1: Frameless deopts MUST NEVER emit a resumable descriptor or
-            // resume mid-body with an empty operand stack — emit a clean
-            // `DeoptReason::Fallback` (`deopt_id = 0`) so Main re-runs from pc 0.
-            let rt_val = self.fb.use_var(self.v_rt);
-            emit_deopt_return(self.fb, rt_val, 0, DeoptReason::Fallback, &[]);
+            DeoptTarget::FramelessFallback => {
+                // R1: Frameless deopts MUST NEVER emit a resumable descriptor or
+                // resume mid-body with an empty operand stack — emit a clean
+                // `DeoptReason::Fallback` (`deopt_id = 0`) so Main re-runs from pc 0.
+                let rt_val = self.fb.use_var(self.v_rt);
+                emit_deopt_return(self.fb, rt_val, 0, DeoptReason::Fallback, &[]);
+            }
         }
         self.fb.switch_to_block(saved);
         Ok(cold)
@@ -2145,6 +2300,16 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 );
                 Some(word)
             }
+            ir::Opcode::OsrSlot(idx) => {
+                let args_ptr = self.fb.use_var(self.v_args_ptr);
+                let word = self.fb.ins().load(
+                    types::I64,
+                    MemFlagsData::trusted(),
+                    args_ptr,
+                    (*idx as i32) * 8,
+                );
+                Some(word)
+            }
             ir::Opcode::Arg(idx) => {
                 let i = *idx as usize;
                 let args_ptr = self.fb.use_var(self.v_args_ptr);
@@ -2271,6 +2436,16 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let status = self.fb.inst_results(call)[0];
                 let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
                 self.guard_deopt_if(failed, inst.frame, DeoptReason::TypeOrOverflow)?;
+                if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. }) {
+                    let rt_ptr = self.fb.use_var(self.v_rt);
+                    let one = self.fb.ins().iconst(types::I32, 1);
+                    self.fb.ins().store(
+                        MemFlagsData::trusted(),
+                        one,
+                        rt_ptr,
+                        OwnerRuntimeV2::OFF_OSR_PROGRESS,
+                    );
+                }
                 inst.result.map(|_| item)
             }
             ir::Opcode::BoolToLisp => {
@@ -2589,6 +2764,16 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 None
             }
             ir::Opcode::Poll => {
+                if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. }) {
+                    let rt_ptr = self.fb.use_var(self.v_rt);
+                    let one = self.fb.ins().iconst(types::I32, 1);
+                    self.fb.ins().store(
+                        MemFlagsData::trusted(),
+                        one,
+                        rt_ptr,
+                        OwnerRuntimeV2::OFF_OSR_PROGRESS,
+                    );
+                }
                 if self.options.emit_polls {
                     self.emit_poll_safepoint(inst_id, inst.frame)?;
                 }

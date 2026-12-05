@@ -134,6 +134,46 @@ static TEST_NMJIT_FORCE_CALL_ERROR_AFTER: std::sync::atomic::AtomicUsize =
 static TEST_NMJIT_FORCE_GC_BEFORE_CALL: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// Outcome of a Main-thread `nmjit` OSR attempt (`Slice 3.3b`).
+#[cfg(feature = "jit")]
+pub(crate) enum NmjitOsrMainRun {
+    /// Background compilation is in flight (or just enqueued); keep interpreting
+    /// and retry on a later back-edge wrap.
+    Pending,
+    /// OSR did not transfer (ineligible, prologue guard rejected before any
+    /// loop iteration, or era closed); latch `osr_tried` and stay interpreted.
+    NoTransfer,
+    /// Native OSR completed the bytecode frame and produced its return value.
+    Returned(Value),
+    /// Native OSR exited via a Lisp signal/throw/quit flow (propagated directly
+    /// with zero legacy TLS stash).
+    Flow(Flow),
+    /// Native OSR deopted mid-body with an exact frame-ful bytecode state.
+    DeoptAt {
+        pc: usize,
+        operands: Vec<Value>,
+        handler_depth: usize,
+        retry_allowed: bool,
+    },
+}
+
+#[cfg(feature = "jit")]
+enum NmjitMainRunResult {
+    Returned(Value),
+    Flow(Flow),
+    DeoptAt {
+        pc: usize,
+        operands: Vec<Value>,
+        handler_depth: usize,
+    },
+    EntryFallback,
+    /// Cold `maybe_quit()` ran Lisp before native entry pinned an anchor; the
+    /// previously-probed `dispatch` may have been retired and reclaimed, so we
+    /// never dereference it. Callers fall back cleanly with GC-relocated args
+    /// (and OSR allows retrying on a later back-edge wrap).
+    RetryAfterQuit,
+}
+
 impl Context {
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn arm_nmjit_poll_relocate_and_deopt_for_test(new_func: Value, new_arg0: Value) {
@@ -2818,16 +2858,23 @@ impl Context {
     /// `SIGTERM` -> `kill-emacs`, and open-era `RingWaiter` / closing), or a
     /// static always-nonzero word while `throw-on-input` is bound
     /// (`while-no-input`) so circular lists interrupt identically to GNU.
+    /// Execute a compiled Main-thread `nmjit` dispatch (either function entry
+    /// or Main-side OSR, `Slice 3.1`–`Slice 3.3b`).
+    ///
+    /// Caller owns `bytecode_stack_position` charging (`run_nmjit_dispatch_on_main`
+    /// charges for a fresh call; `run_nmjit_osr_on_main` reuses the active
+    /// interpreter frame's charge).
     #[cfg(feature = "jit")]
     #[cold]
     #[inline(never)]
-    fn run_nmjit_dispatch_on_main(
+    fn execute_nmjit_main_dispatch(
         &mut self,
         dispatch: crate::emacs_core::jit::parallel::NmjitLoopDispatch,
         bc_data: &super::super::bytecode::ByteCodeFunction,
         args: &mut [Value],
         func_value: &mut Value,
-    ) -> Option<EvalResult> {
+        is_osr: bool,
+    ) -> NmjitMainRunResult {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
             DeoptReason, DirectCallSpec, MAX_DIRECT_CALL_SLOTS, NativeFrameAnchor, NmjitCallStatus,
@@ -2901,33 +2948,50 @@ impl Context {
         if dispatch.inlines_sqrt()
             && (!self.sqrt_primitive_active() || self.depth >= self.max_depth)
         {
-            return None;
+            return NmjitMainRunResult::EntryFallback;
         }
         // Read all open-era handles in one cache access BEFORE `maybe_quit()` (`N2`).
-        let (registry, waiter, turn_stats, active_native_anchors) = {
-            let era_cache = self.cached_nmjit_era.as_deref()?;
-            (
-                std::sync::Arc::clone(&era_cache.registry),
-                era_cache.ring_waiter.as_ref().map(std::sync::Arc::clone),
-                std::sync::Arc::clone(&era_cache.turn_stats),
-                std::sync::Arc::clone(&era_cache.active_native_anchors),
-            )
-        };
-        if !self.maybe_quit_hot_ok()
-            && let Err(flow) = self.maybe_quit()
-        {
-            return Some(Err(flow));
-        }
-        // Charge the bytecode frame stack budget identically to `Vm::execute`
-        // so deep recursion hits GNU's `"Bytecode stack overflow"` before
-        // entering native code or resuming mid-body (`R7`).
-        let Some(saved_bc_stack_pos) =
-            super::super::bytecode::vm::charge_bytecode_frame(self, bc_data.max_stack().get())
+        let Some((registry, waiter, turn_stats, active_native_anchors)) =
+            self.cached_nmjit_era.as_deref().map(|era_cache| {
+                (
+                    std::sync::Arc::clone(&era_cache.registry),
+                    era_cache.ring_waiter.as_ref().map(std::sync::Arc::clone),
+                    std::sync::Arc::clone(&era_cache.turn_stats),
+                    std::sync::Arc::clone(&era_cache.active_native_anchors),
+                )
+            })
         else {
-            return Some(Err(signal(
-                "error",
-                vec![Value::string("Bytecode stack overflow")],
-            )));
+            return NmjitMainRunResult::EntryFallback;
+        };
+        // Cold `maybe_quit()` safety boundary: `maybe_quit()` can invoke
+        // arbitrary Lisp (e.g. signal handlers or hooks) that may call
+        // `defalias` + `(garbage-collect)` and reclaim `dispatch` BEFORE
+        // native code pins its `NativeFrameAnchor`. Root `*func_value` and
+        // `args` in `bc_buf` across `maybe_quit()`, write back any GC-moved
+        // values, then verify `dispatch.id()` is still active in `registry`
+        // (and `sqrt` guard still holds) before dereferencing `dispatch`
+        // (preserving `while-no-input` native execution while closing the UAF
+        // window completely).
+        let bc_data = if !self.maybe_quit_hot_ok() {
+            let q_base = self.bc_buf.len();
+            self.bc_buf.push(*func_value);
+            self.bc_buf.extend_from_slice(args);
+            let q_res = self.maybe_quit();
+            *func_value = self.bc_buf[q_base];
+            args.copy_from_slice(&self.bc_buf[q_base + 1..q_base + 1 + args.len()]);
+            self.bc_buf.truncate(q_base);
+            if let Err(flow) = q_res {
+                return NmjitMainRunResult::Flow(flow);
+            }
+            if !registry.is_leaf_active(dispatch.id())
+                || (dispatch.inlines_sqrt()
+                    && (!self.sqrt_primitive_active() || self.depth >= self.max_depth))
+            {
+                return NmjitMainRunResult::RetryAfterQuit;
+            }
+            func_value.get_bytecode_data().unwrap_or(bc_data)
+        } else {
+            bc_data
         };
         let _witness = NmjitExecutionWitness::BatonWorldTurn;
         let poll_word_ptr = if self.throw_on_input_bound() || !self.maybe_quit_hot_ok() {
@@ -3411,6 +3475,20 @@ impl Context {
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
 
+        // Publish OSR transfer visibility BEFORE entering native code so any
+        // concurrent Lisp callback (`on_poll -> green_yield` or `on_call`)
+        // observes the live OSR frame in `neomacs-parallel-stats`; rolled back
+        // below if the prologue rejects (`OsrEntryRejected`), dispatch errs, or
+        // an entry/header guard deopts before any loop progress occurs.
+        if is_osr {
+            turn_stats
+                .nmjit_osr_transfers
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            turn_stats
+                .nmjit_dispatches
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+
         // SAFETY: `dispatch` came from `registry` in the live open era, Main
         // holds `BatonWorldTurn`, `rt` + `poll_ctx` + `world_bases` + `waiter`
         // stay pinned for the entire call, and `func_value`/`args` are rooted
@@ -3426,6 +3504,7 @@ impl Context {
         };
         rt.clear_world_heap();
         let direct_call_executed = rt.direct_call_executed != 0;
+        let osr_progress = rt.osr_progress != 0;
         drop(rt);
         drop(poll_ctx);
         let _ = (on_resume_callee_deopt, on_call, on_poll);
@@ -3441,7 +3520,36 @@ impl Context {
         self.bc_buf.truncate(saved_bc_buf);
         let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
 
-        if matches!(
+        let rollback_osr_witness = || {
+            turn_stats
+                .nmjit_osr_transfers
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            turn_stats
+                .nmjit_dispatches
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        };
+        if is_osr {
+            // Roll back `:nmjit-osr-transfers` unless native OSR actually
+            // completed (`Returned`/`ReturnedF64`), made in-body native
+            // progress (`osr_progress`: reached a back-edge `Poll` or
+            // completed a vector mutation), observed a safepoint poll, or
+            // executed a Lisp call. Entry-block or iteration-0 header-guard
+            // deopts never fire the witness vacuously.
+            let osr_executed = match outcome {
+                Ok(NmjitRunOutcome::Returned(_) | NmjitRunOutcome::ReturnedF64(_)) => true,
+                Ok(NmjitRunOutcome::Deopt) => {
+                    deopt_out.reason != DeoptReason::OsrEntryRejected as u32
+                        && (osr_progress || local_poll_hits > 0 || any_call_occurred)
+                }
+                Ok(NmjitRunOutcome::Signal | NmjitRunOutcome::Error) => {
+                    osr_progress || local_poll_hits > 0 || any_call_occurred || poll_flow.is_some()
+                }
+                Err(_) => false,
+            };
+            if !osr_executed {
+                rollback_osr_witness();
+            }
+        } else if matches!(
             outcome,
             Ok(NmjitRunOutcome::Returned(_) | NmjitRunOutcome::ReturnedF64(_))
         ) || local_poll_hits > 0
@@ -3451,19 +3559,19 @@ impl Context {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(flow) = poll_flow {
-            self.bytecode_stack_position = saved_bc_stack_pos;
-            return Some(Err(flow));
+            return NmjitMainRunResult::Flow(flow);
         }
         match outcome {
-            Ok(NmjitRunOutcome::Returned(result)) => {
-                self.bytecode_stack_position = saved_bc_stack_pos;
-                Some(Ok(result))
-            }
+            Ok(NmjitRunOutcome::Returned(result)) => NmjitMainRunResult::Returned(result),
             Ok(NmjitRunOutcome::ReturnedF64(f)) => {
-                self.bytecode_stack_position = saved_bc_stack_pos;
-                Some(Ok(Value::make_float(f)))
+                NmjitMainRunResult::Returned(Value::make_float(f))
             }
             Ok(NmjitRunOutcome::Deopt) => {
+                if is_osr && deopt_out.reason == DeoptReason::OsrEntryRejected as u32 {
+                    // OSR prologue rejected before executing any loop
+                    // instruction (zero side effects).
+                    return NmjitMainRunResult::EntryFallback;
+                }
                 // Count only real runtime deopts (excluding `InterruptOrClosing`
                 // and `Fallback`/arity fallbacks) toward per-source retirement
                 // and negative caching (`R6` / `S4`).
@@ -3486,7 +3594,7 @@ impl Context {
                     // SAFETY: `deopt_out` was populated by the just-returned
                     // `nmjit` frame; Main holds BatonWorldTurn and may box any
                     // `UnboxedF64SpillSlot` via `Value::make_float`.
-                    if let Ok(frames) = unsafe {
+                    if let Ok(mut frames) = unsafe {
                         resolve_deopt_frames_with_float_box(
                             &desc,
                             0,
@@ -3496,51 +3604,175 @@ impl Context {
                         )
                     } && frames.len() == 1
                     {
-                        let frame = &frames[0];
-                        let specpdl_base = self.specpdl.len();
-                        let condition_stack_base = self.condition_stack.len();
-                        let mut vm = super::super::bytecode::Vm::from_context(self);
-                        let resumed = vm.run_resumed_frame_latched(
-                            bc_data,
-                            *func_value,
-                            frame.bytecode_pc,
-                            &frame.operands,
-                            frame.handler_depth as usize,
-                            &[],
-                            specpdl_base,
-                            condition_stack_base,
-                            true,
-                        );
-                        self.bytecode_stack_position = saved_bc_stack_pos;
-                        return Some(resumed);
+                        let frame = frames.remove(0);
+                        return NmjitMainRunResult::DeoptAt {
+                            pc: frame.bytecode_pc,
+                            operands: frame.operands,
+                            handler_depth: frame.handler_depth as usize,
+                        };
                     }
+                }
+                if is_osr {
+                    // Hard invariant (`Slice 3.3b`): every OSR in-body deopt
+                    // MUST carry a resumable frame; never silently fall back
+                    // and re-execute loop iterations.
+                    debug_assert!(
+                        false,
+                        "nmjit OSR in-body deopt without resumable frame (deopt_id={}, reason={})",
+                        deopt_out.deopt_id, deopt_out.reason
+                    );
+                    return NmjitMainRunResult::Flow(signal(
+                        "error",
+                        vec![Value::string(
+                            "nmjit: OSR mid-body deopt resume unavailable",
+                        )],
+                    ));
                 }
                 // `S3`: If any Lisp call already ran during this native frame,
                 // never fall back to pc 0 and re-execute side effects; fail
                 // closed if mid-body resume could not reconstruct the frame.
                 if any_call_occurred {
-                    self.bytecode_stack_position = saved_bc_stack_pos;
-                    return Some(Err(signal(
+                    return NmjitMainRunResult::Flow(signal(
                         "error",
                         vec![Value::string(
                             "nmjit: mid-body deopt resume unavailable after call",
                         )],
-                    )));
+                    ));
                 }
                 // Pure pc-0 deopt (Slice 3.1 `N3`, prologue arity fallback, or
-                // frameless fallback): restore stack charge and re-run from pc 0.
-                self.bytecode_stack_position = saved_bc_stack_pos;
-                None
+                // frameless fallback): caller restores stack charge and re-runs
+                // from pc 0.
+                NmjitMainRunResult::EntryFallback
             }
             Ok(NmjitRunOutcome::Error | NmjitRunOutcome::Signal) | Err(_) => {
-                // `S3`: Never map an `Error`/`Signal` native exit to `None`
+                // `S3`: Never map an `Error`/`Signal` native exit to fallback
                 // (which would silently re-run from pc 0 after side effects);
                 // always fail closed.
-                self.bytecode_stack_position = saved_bc_stack_pos;
-                Some(Err(signal(
+                NmjitMainRunResult::Flow(signal(
                     "error",
                     vec![Value::string("nmjit: unrecoverable native execution error")],
-                )))
+                ))
+            }
+        }
+    }
+
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    fn run_nmjit_dispatch_on_main(
+        &mut self,
+        dispatch: crate::emacs_core::jit::parallel::NmjitLoopDispatch,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+        args: &mut [Value],
+        func_value: &mut Value,
+    ) -> Option<EvalResult> {
+        // Charge the bytecode frame stack budget identically to `Vm::execute`
+        // so deep recursion hits GNU's `"Bytecode stack overflow"` before
+        // entering native code or resuming mid-body (`R7`).
+        let Some(saved_bc_stack_pos) =
+            super::super::bytecode::vm::charge_bytecode_frame(self, bc_data.max_stack().get())
+        else {
+            return Some(Err(signal(
+                "error",
+                vec![Value::string("Bytecode stack overflow")],
+            )));
+        };
+        let result = self.execute_nmjit_main_dispatch(dispatch, bc_data, args, func_value, false);
+        let out = match result {
+            NmjitMainRunResult::Returned(val) => Some(Ok(val)),
+            NmjitMainRunResult::Flow(flow) => Some(Err(flow)),
+            NmjitMainRunResult::DeoptAt {
+                pc,
+                operands,
+                handler_depth,
+            } => {
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
+                let specpdl_base = self.specpdl.len();
+                let condition_stack_base = self.condition_stack.len();
+                let mut vm = super::super::bytecode::Vm::from_context(self);
+                let resumed = vm.run_resumed_frame_latched(
+                    bc_data,
+                    *func_value,
+                    pc,
+                    &operands,
+                    handler_depth,
+                    &[],
+                    specpdl_base,
+                    condition_stack_base,
+                    true,
+                );
+                Some(resumed)
+            }
+            NmjitMainRunResult::EntryFallback | NmjitMainRunResult::RetryAfterQuit => None,
+        };
+        self.bytecode_stack_position = saved_bc_stack_pos;
+        out
+    }
+
+    /// Look up or compile and run a Main-side `nmjit` OSR entry at loop header
+    /// `(target_pc, self.bc_buf.len() - frame_base)` (`Slice 3.3b`).
+    ///
+    /// Probes the OSR registry BEFORE copying `bc_buf[frame_base..]` so
+    /// `Pending`/`Ineligible` back-edge wraps perform zero heap allocation.
+    /// Called ONLY from Main's `Vm::nmjit_osr_transfer` (`!OWNER`).
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn run_nmjit_osr_on_main(
+        &mut self,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+        target_pc: usize,
+        frame_base: usize,
+        func_value: &mut Value,
+    ) -> NmjitOsrMainRun {
+        use crate::emacs_core::jit::parallel::NmjitOsrProbe;
+
+        let Some(registry) = self
+            .cached_nmjit_era
+            .as_deref()
+            .map(|era| std::sync::Arc::clone(&era.registry))
+        else {
+            return NmjitOsrMainRun::NoTransfer;
+        };
+        let snapshot_len = self.bc_buf.len().saturating_sub(frame_base);
+        let enqueued_function_epoch = Some((
+            self.obarray.function_epoch_word_ptr() as usize,
+            self.obarray.function_epoch(),
+        ));
+        let dispatch = match registry.lookup_or_compile_osr_on_main(
+            bc_data,
+            target_pc,
+            snapshot_len,
+            enqueued_function_epoch,
+        ) {
+            Ok(NmjitOsrProbe::Compiled(d)) => d,
+            Ok(NmjitOsrProbe::Pending) => return NmjitOsrMainRun::Pending,
+            Ok(NmjitOsrProbe::Ineligible) | Err(_) => return NmjitOsrMainRun::NoTransfer,
+        };
+        if snapshot_len != dispatch.nargs()
+            || bc_data.constants().len() < dispatch.min_constants_len()
+        {
+            return NmjitOsrMainRun::NoTransfer;
+        }
+        let mut snapshot: Vec<Value> = self.bc_buf[frame_base..].to_vec();
+        match self.execute_nmjit_main_dispatch(dispatch, bc_data, &mut snapshot, func_value, true) {
+            NmjitMainRunResult::Returned(val) => NmjitOsrMainRun::Returned(val),
+            NmjitMainRunResult::Flow(flow) => NmjitOsrMainRun::Flow(flow),
+            NmjitMainRunResult::RetryAfterQuit => NmjitOsrMainRun::Pending,
+            NmjitMainRunResult::EntryFallback => NmjitOsrMainRun::NoTransfer,
+            NmjitMainRunResult::DeoptAt {
+                pc,
+                operands,
+                handler_depth,
+            } => {
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
+                let retry_allowed = !registry.is_osr_entry_cached(bc_data, target_pc, snapshot_len);
+                NmjitOsrMainRun::DeoptAt {
+                    pc,
+                    operands,
+                    handler_depth,
+                    retry_allowed,
+                }
             }
         }
     }

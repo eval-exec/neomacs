@@ -2462,7 +2462,11 @@ fn nmjit_n5_n6_fmakunbound_defalias_hook_and_dispatch_handle_slot_reuse() {
         ),
         "4950"
     );
-    assert_eq!(registry.stats().unwrap().active, 1);
+    // With Slice 3.3b Main-side OSR (Sync mode under cfg(test)),
+    // `(s31-n6-hooked 40000)` compiles an OSR leaf and `(s31-n6-hooked 100)`
+    // compiles the function-entry leaf (deterministic 2 active leaves for one
+    // bytecode template); `defalias` must retire BOTH of them.
+    assert_eq!(registry.stats().unwrap().active, 2);
     assert_eq!(
         eval_printed(
             &mut ctx,
@@ -2474,7 +2478,7 @@ fn nmjit_n5_n6_fmakunbound_defalias_hook_and_dispatch_handle_slot_reuse() {
         "s31-n6-hooked"
     );
     assert_eq!(registry.stats().unwrap().active, 0);
-    assert_eq!(registry.stats().unwrap().retired, 1);
+    assert_eq!(registry.stats().unwrap().retired, 2);
     let _ = eval_printed(&mut ctx, "(garbage-collect)");
     assert_eq!(registry.stats().unwrap().retired, 0);
 

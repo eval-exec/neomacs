@@ -94,12 +94,37 @@ pub(crate) struct NmjitBgStats {
 }
 
 #[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct OsrCacheKey {
+    pub(crate) source_id: u64,
+    pub(crate) target_pc: u32,
+    pub(crate) stack_depth: u16,
+}
+
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy)]
+pub(crate) enum NmjitOsrProbe {
+    /// Compiled OSR entry ready to invoke for `(source_id, target_pc, stack_depth)`.
+    Compiled(NmjitLoopDispatch),
+    /// Background compilation is in flight (or just enqueued); keep interpreting
+    /// and retry on a later back-edge wrap.
+    Pending,
+    /// This `(source_id, target_pc, stack_depth)` is ineligible for OSR; latch
+    /// `osr_tried = true` for this frame.
+    Ineligible,
+}
+
+#[cfg(feature = "jit")]
 enum NmjitBgPayload {
     LoopPlan {
         plan: NmjitLoopPlan,
         patched_prefix: usize,
     },
     Ssa(SsaBuildSnapshot),
+    Osr {
+        key: OsrCacheKey,
+        snap: SsaBuildSnapshot,
+    },
 }
 
 #[cfg(feature = "jit")]
@@ -344,6 +369,13 @@ struct RetiredEntry {
     handle_idx: Option<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoopOrderEntry {
+    Source(u64),
+    #[cfg(feature = "jit")]
+    Osr(OsrCacheKey),
+}
+
 struct RegistryState {
     next_id: u64,
     active: HashMap<NmjitLeafId, RegisteredLeaf>,
@@ -353,9 +385,22 @@ struct RegistryState {
     /// id, pinned fast-dispatch handle pointer, and compiled `patched_prefix`
     /// width (`S2` / Item 6(a) / `R7`).
     by_source_id: HashMap<u64, (NmjitLeafId, u64, usize)>,
-    /// FIFO eviction order of active compiled loops (bounded by
-    /// `max_compiled_loops`, default [`MAX_COMPILED_LOOPS`]).
-    loop_order: VecDeque<(u64, NmjitLeafId)>,
+    /// Unified FIFO eviction order of ALL active compiled loops (both function
+    /// entries and Main-side OSR entries), bounded by `max_compiled_loops`
+    /// (default [`MAX_COMPILED_LOOPS`]) so total executable code memory stays
+    /// strictly bounded per era.
+    loop_order: VecDeque<(LoopOrderEntry, NmjitLeafId)>,
+    /// Active Main-side OSR compiled entries keyed by `(source_id, target_pc,
+    /// stack_depth)` (`Slice 3.3b`). Stored in `active`/`retired` alongside
+    /// function entries so `find_loop_by_pc`, `pin_native_anchor`, and
+    /// `reclaim_with_grace` protect OSR mappings uniformly.
+    #[cfg(feature = "jit")]
+    osr_by_key: HashMap<OsrCacheKey, (NmjitLeafId, u64, usize)>,
+    /// Negatively cached OSR entries (compile failure or `NMJIT_MAX_DEOPTS`
+    /// exceeded). Scoped per `(source_id, target_pc, stack_depth)` so failing
+    /// one OSR point never poisons regular function-entry compilation.
+    #[cfg(feature = "jit")]
+    osr_ineligible: HashSet<OsrCacheKey>,
     max_compiled_loops: usize,
     /// Pinned fast-dispatch handles kept allocated across retire/evict until
     /// `reclaim_with_grace(&mut EraGraceReceipt)` (`AllStopped`) proves zero
@@ -463,6 +508,10 @@ struct NmjitRegistryCore {
     /// `Slice 3.2c`).
     #[cfg(feature = "jit")]
     compiling_sources: Mutex<HashSet<u64>>,
+    /// Deduplicates concurrent OSR compiles of the same `(source_id, target_pc,
+    /// stack_depth)` key (`Slice 3.3b`).
+    #[cfg(feature = "jit")]
+    compiling_osr_keys: Mutex<HashSet<OsrCacheKey>>,
     /// Set `true` during era teardown before joining the background worker.
     #[cfg(feature = "jit")]
     bg_closing: AtomicBool,
@@ -494,6 +543,50 @@ impl NmjitRegistryCore {
         if let Some(mut f) = hook {
             f(source_id);
         }
+    }
+
+    #[cfg(feature = "jit")]
+    fn evict_oldest_loops_locked(&self, state: &mut RegistryState) -> Option<u32> {
+        let mut evicted_any = false;
+        let mut evicted_source = false;
+        while state.loop_order.len() >= state.max_compiled_loops {
+            let Some((entry, old_id)) = state.loop_order.pop_front() else {
+                break;
+            };
+            if let Some(old_leaf) = state.active.remove(&old_id) {
+                match entry {
+                    LoopOrderEntry::Source(old_source_id) => {
+                        state.by_source_id.retain(|&sid, (existing_id, _, _)| {
+                            !(sid == old_source_id && *existing_id == old_id)
+                        });
+                        evicted_source = true;
+                    }
+                    LoopOrderEntry::Osr(old_key) => {
+                        state.osr_by_key.retain(|&k, (existing_id, _, _)| {
+                            !(k == old_key && *existing_id == old_id)
+                        });
+                    }
+                }
+                let old_handle_idx = state.active_handle_idx.remove(&old_id);
+                state.retired.push(RetiredEntry {
+                    id: old_id,
+                    leaf: old_leaf,
+                    handle_idx: old_handle_idx,
+                });
+                evicted_any = true;
+            }
+        }
+        let mut fresh_epoch = None;
+        if evicted_source {
+            let e = alloc_nmjit_dispatch_epoch();
+            self.dispatch_epoch.store(e, Ordering::Release);
+            fresh_epoch = Some(e);
+        }
+        if evicted_any {
+            self.retired_count
+                .store(state.retired.len(), Ordering::Release);
+        }
+        fresh_epoch
     }
 
     /// Install a compiled loop leaf under `self.state` lock, enforcing S2/S3/S4
@@ -569,31 +662,10 @@ impl NmjitRegistryCore {
             }
         }
         // Bounded-memory FIFO eviction (Item 3(c)): retire oldest compiled loop
-        // when at capacity so executable code memory stays bounded per era.
-        let mut evicted_any = false;
-        while state.loop_order.len() >= state.max_compiled_loops {
-            let Some((old_source_id, old_id)) = state.loop_order.pop_front() else {
-                break;
-            };
-            if let Some(old_leaf) = state.active.remove(&old_id) {
-                state.by_source_id.retain(|&sid, (existing_id, _, _)| {
-                    !(sid == old_source_id && *existing_id == old_id)
-                });
-                let old_handle_idx = state.active_handle_idx.remove(&old_id);
-                state.retired.push(RetiredEntry {
-                    id: old_id,
-                    leaf: old_leaf,
-                    handle_idx: old_handle_idx,
-                });
-                evicted_any = true;
-            }
-        }
-        if evicted_any {
-            let fresh_epoch = alloc_nmjit_dispatch_epoch();
-            self.dispatch_epoch.store(fresh_epoch, Ordering::Release);
+        // or OSR leaf when at capacity so executable code memory stays bounded
+        // per era.
+        if let Some(fresh_epoch) = self.evict_oldest_loops_locked(&mut state) {
             epoch = fresh_epoch;
-            self.retired_count
-                .store(state.retired.len(), Ordering::Release);
         }
 
         let id = NonZeroU64::new(state.next_id).ok_or(NmjitRegistryError::Exhausted)?;
@@ -633,7 +705,9 @@ impl NmjitRegistryCore {
         state
             .by_source_id
             .insert(source_id, (leaf_id, handle_ptr, compiled_prefix));
-        state.loop_order.push_back((source_id, leaf_id));
+        state
+            .loop_order
+            .push_back((LoopOrderEntry::Source(source_id), leaf_id));
         if epoch != 0
             && let Some(rt) = rt_arc
         {
@@ -645,6 +719,101 @@ impl NmjitRegistryCore {
         Ok(Some(dispatch))
     }
 
+    /// Install a compiled Main-side OSR leaf under `self.state` lock,
+    /// enforcing per-key ineligibility, dynamic-prefix freshness, and bounded
+    /// FIFO eviction (`Slice 3.3b`). Shared by sync and background OSR compiles.
+    #[cfg(feature = "jit")]
+    fn install_compiled_osr(
+        &self,
+        key: OsrCacheKey,
+        rt_arc: Option<&neovm_value::value::jit_runtime::RuntimeState>,
+        compiled: CompiledLoopCode,
+        compiled_prefix: usize,
+        from_bg_worker: bool,
+    ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| NmjitRegistryError::Poisoned)?;
+        if from_bg_worker && self.bg_closing.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        if state.osr_ineligible.contains(&key) {
+            return Ok(None);
+        }
+        if let Some(rt) = rt_arc
+            && rt.patched_prefix() > compiled_prefix
+        {
+            return Ok(None);
+        }
+        if let Some(&(existing_id, handle_ptr, existing_prefix)) = state.osr_by_key.get(&key)
+            && state.active.contains_key(&existing_id)
+        {
+            if existing_prefix >= compiled_prefix {
+                // SAFETY: `self.state` lock is held (`state`), preventing
+                // `reclaim_with_grace` from freeing any entry in
+                // `state.dispatch_handles`.
+                let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
+                return Ok(Some(dispatch));
+            }
+            state.osr_by_key.remove(&key);
+            if let Some(old_leaf) = state.active.remove(&existing_id) {
+                state.loop_order.retain(|&(_, id)| id != existing_id);
+                let old_handle_idx = state.active_handle_idx.remove(&existing_id);
+                state.retired.push(RetiredEntry {
+                    id: existing_id,
+                    leaf: old_leaf,
+                    handle_idx: old_handle_idx,
+                });
+                self.retired_count
+                    .store(state.retired.len(), Ordering::Release);
+            }
+        }
+        let _ = self.evict_oldest_loops_locked(&mut state);
+
+        let id = NonZeroU64::new(state.next_id).ok_or(NmjitRegistryError::Exhausted)?;
+        state.next_id = state
+            .next_id
+            .checked_add(1)
+            .ok_or(NmjitRegistryError::Exhausted)?;
+        let leaf_id = NmjitLeafId(id);
+        // SAFETY: `compiled` is being inserted into `state.active` below and
+        // stays alive until stop-bound grace reclamation proves zero live frames.
+        let (direct_call_specs_addr, direct_call_specs_len) = compiled.direct_call_specs_raw();
+        let dispatch = NmjitLoopDispatch {
+            entry: unsafe { compiled.raw_entry() },
+            nargs: compiled.nargs(),
+            optional_nargs: compiled.optional_nargs(),
+            min_constants_len: compiled.min_constants_len(),
+            is_cons_listlen: compiled.is_cons_listlen(),
+            supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
+            inlines_sqrt: compiled.inlines_sqrt(),
+            is_direct_call_leaf: compiled.is_direct_call_leaf(),
+            direct_call_specs_addr,
+            direct_call_specs_len,
+            id: leaf_id,
+        };
+        let boxed = Box::new(dispatch);
+        let handle_ptr = std::ptr::from_ref(boxed.as_ref()) as u64;
+        let handle_idx = if let Some(idx) = state.free_dispatch_handles.pop() {
+            state.dispatch_handles[idx] = Some(boxed);
+            idx
+        } else {
+            let idx = state.dispatch_handles.len();
+            state.dispatch_handles.push(Some(boxed));
+            idx
+        };
+        state.active_handle_idx.insert(leaf_id, handle_idx);
+        state.active.insert(leaf_id, RegisteredLeaf::Loop(compiled));
+        state
+            .osr_by_key
+            .insert(key, (leaf_id, handle_ptr, compiled_prefix));
+        state
+            .loop_order
+            .push_back((LoopOrderEntry::Osr(key), leaf_id));
+        Ok(Some(dispatch))
+    }
+
     #[cfg(feature = "jit")]
     fn run_bg_worker_loop(
         core: Arc<NmjitRegistryCore>,
@@ -653,14 +822,23 @@ impl NmjitRegistryCore {
         struct BgJobFinishGuard<'a> {
             core: &'a NmjitRegistryCore,
             source_id: u64,
+            osr_key: Option<OsrCacheKey>,
         }
         impl Drop for BgJobFinishGuard<'_> {
             fn drop(&mut self) {
-                self.core
-                    .compiling_sources
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&self.source_id);
+                if let Some(key) = self.osr_key {
+                    self.core
+                        .compiling_osr_keys
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&key);
+                } else {
+                    self.core
+                        .compiling_sources
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&self.source_id);
+                }
                 let prev = self.core.bg_pending.fetch_sub(1, Ordering::AcqRel);
                 if prev <= 1 {
                     let _lock = self
@@ -674,9 +852,14 @@ impl NmjitRegistryCore {
         }
 
         while let Ok(job) = rx.recv() {
+            let osr_key = match &job.payload {
+                NmjitBgPayload::Osr { key, .. } => Some(*key),
+                NmjitBgPayload::LoopPlan { .. } | NmjitBgPayload::Ssa(_) => None,
+            };
             let _guard = BgJobFinishGuard {
                 core: &core,
                 source_id: job.source_id,
+                osr_key,
             };
             if core.bg_closing.load(Ordering::Acquire) {
                 continue;
@@ -692,6 +875,10 @@ impl NmjitRegistryCore {
                     patched_prefix,
                 } => CompiledLoopCode::compile(&plan).map(|code| (code, patched_prefix, false)),
                 NmjitBgPayload::Ssa(snap) => {
+                    let prefix = snap.dynamic_prefix;
+                    snap.compile().map(|code| (code, prefix, true))
+                }
+                NmjitBgPayload::Osr { snap, .. } => {
                     let prefix = snap.dynamic_prefix;
                     snap.compile().map(|code| (code, prefix, true))
                 }
@@ -714,27 +901,41 @@ impl NmjitRegistryCore {
                         }
                         .load(Ordering::Acquire);
                         if current_epoch != enqueued_epoch {
+                            // Back off heat on epoch discard so a still-running
+                            // OSR loop waits a full warm window instead of
+                            // re-capturing SSA on every 256 back-edges.
+                            if osr_key.is_some()
+                                && let Some(rt) = job.rt_arc.as_deref()
+                            {
+                                rt.heat_ref().store(0, Ordering::Relaxed);
+                            }
                             continue;
                         }
                     }
                     if mark_feedback_consumed && let Some(rt) = job.rt_arc.as_deref() {
                         rt.note_numeric_feedback_consumed();
                     }
-                    if core
-                        .install_compiled_loop(
+                    let installed = if let Some(key) = osr_key {
+                        core.install_compiled_osr(key, job.rt_arc.as_deref(), code, prefix, true)
+                    } else {
+                        core.install_compiled_loop(
                             job.source_id,
                             job.rt_arc.as_deref(),
                             code,
                             prefix,
                             true,
                         )
-                        .is_ok_and(|opt| opt.is_some())
-                    {
+                    };
+                    if installed.is_ok_and(|opt| opt.is_some()) {
                         core.bg_completed.fetch_add(1, Ordering::Release);
                     }
                 }
                 Err(_) => {
-                    if let Some(rt) = job.rt_arc.as_deref() {
+                    if let Some(key) = osr_key {
+                        if let Ok(mut state) = core.state.lock() {
+                            state.osr_ineligible.insert(key);
+                        }
+                    } else if let Some(rt) = job.rt_arc.as_deref() {
                         rt.mark_nmjit_loop_ineligible();
                     }
                 }
@@ -791,6 +992,10 @@ impl NmjitCodeRegistry {
                     retired: Vec::new(),
                     by_source_id: HashMap::new(),
                     loop_order: VecDeque::new(),
+                    #[cfg(feature = "jit")]
+                    osr_by_key: HashMap::new(),
+                    #[cfg(feature = "jit")]
+                    osr_ineligible: HashSet::new(),
                     max_compiled_loops: MAX_COMPILED_LOOPS,
                     #[cfg(feature = "jit")]
                     dispatch_handles: Vec::new(),
@@ -807,6 +1012,8 @@ impl NmjitCodeRegistry {
                 dispatch_epoch: AtomicU32::new(initial_epoch),
                 #[cfg(feature = "jit")]
                 compiling_sources: Mutex::new(HashSet::new()),
+                #[cfg(feature = "jit")]
+                compiling_osr_keys: Mutex::new(HashSet::new()),
                 #[cfg(feature = "jit")]
                 bg_closing: AtomicBool::new(false),
                 #[cfg(feature = "jit")]
@@ -1119,6 +1326,188 @@ impl NmjitCodeRegistry {
         enqueued_function_epoch: Option<(usize, u64)>,
     ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
         self.lookup_or_compile_loop_fast_with_decode(bc, true, enqueued_function_epoch, |f| Ok(f()))
+    }
+
+    /// Main-thread OSR lookup/compile keyed by `(source_id, target_pc,
+    /// stack_depth)` (`Slice 3.3b`).
+    ///
+    /// Never writes to `RuntimeState::nmjit_loop_slot` (which is reserved for
+    /// function-entry calls) and never marks the whole function ineligible when
+    /// one OSR point fails to compile or exceeds `NMJIT_MAX_DEOPTS`.
+    #[cfg(feature = "jit")]
+    pub(crate) fn lookup_or_compile_osr_on_main(
+        &self,
+        bc: &ByteCodeFunction,
+        target_pc: usize,
+        stack_depth: usize,
+        enqueued_function_epoch: Option<(usize, u64)>,
+    ) -> Result<NmjitOsrProbe, NmjitRegistryError> {
+        use crate::emacs_core::bytecode::ByteCodeFunctionExt as _;
+        struct OsrInFlightGuard<'a> {
+            set: &'a Mutex<HashSet<OsrCacheKey>>,
+            key: OsrCacheKey,
+        }
+        impl Drop for OsrInFlightGuard<'_> {
+            fn drop(&mut self) {
+                self.set
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&self.key);
+            }
+        }
+
+        if target_pc > u32::MAX as usize || stack_depth > u16::MAX as usize {
+            return Ok(NmjitOsrProbe::Ineligible);
+        }
+        if crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc).is_none() {
+            let _ = bc.executable_ops();
+        }
+        let rt_arc = bc.runtime();
+        let source_id = bc.jit_runtime().compiled_id_or_assign();
+        let cur_patched_prefix = bc.jit_runtime().patched_prefix();
+        let key = OsrCacheKey {
+            source_id,
+            target_pc: target_pc as u32,
+            stack_depth: stack_depth as u16,
+        };
+        {
+            let state = self.read_state_blocking()?;
+            if state.osr_ineligible.contains(&key) {
+                return Ok(NmjitOsrProbe::Ineligible);
+            }
+            if let Some(&(existing_id, handle_ptr, compiled_prefix)) = state.osr_by_key.get(&key)
+                && state.active.contains_key(&existing_id)
+                && compiled_prefix >= cur_patched_prefix
+            {
+                // SAFETY: `self.core.state` lock is held (`state`), preventing
+                // `reclaim_with_grace` from freeing any entry in
+                // `state.dispatch_handles`.
+                let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
+                return Ok(NmjitOsrProbe::Compiled(dispatch));
+            }
+        }
+        {
+            let mut in_flight = self
+                .core
+                .compiling_osr_keys
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if !in_flight.insert(key) {
+                return Ok(NmjitOsrProbe::Pending);
+            }
+        }
+        let in_flight_guard = OsrInFlightGuard {
+            set: &self.core.compiling_osr_keys,
+            key,
+        };
+        let ops_len = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+            .map_or(0, |ops| ops.len());
+        let feedback: Vec<crate::emacs_core::jit::NumericFeedback> = (0..ops_len)
+            .map(|pc| bc.jit_runtime().numeric_feedback(pc))
+            .collect();
+        let snapshot = match SsaBuildSnapshot::capture_osr(bc, target_pc, stack_depth, &feedback) {
+            Ok(snap) => snap,
+            Err(_) => {
+                if let Ok(mut state) = self.write_state_blocking() {
+                    state.osr_ineligible.insert(key);
+                }
+                return Ok(NmjitOsrProbe::Ineligible);
+            }
+        };
+        if self.effective_bg_mode() == NmjitBgMode::Background
+            && !self.core.bg_closing.load(Ordering::Acquire)
+        {
+            let job = NmjitBgJob {
+                source_id,
+                rt_arc: rt_arc.clone(),
+                enqueued_function_epoch,
+                payload: NmjitBgPayload::Osr {
+                    key,
+                    snap: snapshot,
+                },
+            };
+            if self.submit_bg_job(job) {
+                // Ownership of the `compiling_osr_keys` slot transfers to
+                // `BgJobFinishGuard` on the background worker.
+                std::mem::forget(in_flight_guard);
+            } else if let Some(rt) = rt_arc.as_deref() {
+                // Queue-full backoff: reset heat to 0 so Main waits a full warm
+                // window instead of re-capturing `SsaBuildSnapshot::capture_osr`
+                // on every 256 back-edges while the 64-slot bg queue drains.
+                rt.heat_ref().store(0, Ordering::Relaxed);
+            }
+            return Ok(NmjitOsrProbe::Pending);
+        }
+        #[cfg(test)]
+        self.core.invoke_test_compile_hook(source_id);
+        let snap_prefix = snapshot.dynamic_prefix;
+        let compiled = match snapshot.compile() {
+            Ok(code) => {
+                if let Some(rt) = rt_arc.as_deref() {
+                    rt.note_numeric_feedback_consumed();
+                }
+                code
+            }
+            Err(_) => {
+                if let Ok(mut state) = self.write_state_blocking() {
+                    state.osr_ineligible.insert(key);
+                }
+                return Ok(NmjitOsrProbe::Ineligible);
+            }
+        };
+        let _keep_in_flight = in_flight_guard;
+        match self.core.install_compiled_osr(
+            key,
+            rt_arc.as_deref(),
+            compiled,
+            snap_prefix,
+            false,
+        )? {
+            Some(dispatch) => Ok(NmjitOsrProbe::Compiled(dispatch)),
+            None => Ok(NmjitOsrProbe::Ineligible),
+        }
+    }
+
+    /// True if `id` is still in `state.active` (not retired or reclaimed).
+    /// Used on the cold `!maybe_quit_hot_ok()` pre-entry path to prove a
+    /// previously probed `NmjitLoopDispatch` was not retired and reclaimed by
+    /// Lisp running inside `maybe_quit()` before native code pinned its anchor.
+    #[cfg(feature = "jit")]
+    pub(crate) fn is_leaf_active(&self, id: NmjitLeafId) -> bool {
+        self.read_state_blocking()
+            .is_ok_and(|state| state.active.contains_key(&id))
+    }
+
+    /// True if an active compiled OSR entry is currently cached for `(bc,
+    /// target_pc, stack_depth)` and has not been negatively cached.
+    #[cfg(feature = "jit")]
+    pub(crate) fn is_osr_entry_cached(
+        &self,
+        bc: &ByteCodeFunction,
+        target_pc: usize,
+        stack_depth: usize,
+    ) -> bool {
+        if target_pc > u32::MAX as usize || stack_depth > u16::MAX as usize {
+            return false;
+        }
+        let Some(source_id) = bc.runtime().as_ref().and_then(|rt| rt.compiled_id()) else {
+            return false;
+        };
+        let key = OsrCacheKey {
+            source_id,
+            target_pc: target_pc as u32,
+            stack_depth: stack_depth as u16,
+        };
+        let Ok(state) = self.read_state_blocking() else {
+            return false;
+        };
+        if state.osr_ineligible.contains(&key) {
+            return false;
+        }
+        state
+            .osr_by_key
+            .get(&key)
+            .is_some_and(|&(id, _, _)| state.active.contains_key(&id))
     }
 
     #[cfg(all(test, feature = "jit"))]
@@ -1544,29 +1933,52 @@ impl NmjitCodeRegistry {
         let Ok(mut state) = self.write_state_blocking() else {
             return false;
         };
-        let Some((leaf_id, handle_ptr, _)) = state.by_source_id.remove(&source_id) else {
-            return false;
-        };
-        let Some(leaf) = state.active.remove(&leaf_id) else {
-            return false;
-        };
-        state.loop_order.retain(|&(_, id)| id != leaf_id);
-        if let Some(rt) = bc.runtime().as_deref() {
-            rt.clear_nmjit_loop_slot_for_retire(handle_ptr);
+        let mut retired_any = false;
+        if let Some((leaf_id, handle_ptr, _)) = state.by_source_id.remove(&source_id)
+            && let Some(leaf) = state.active.remove(&leaf_id)
+        {
+            state.loop_order.retain(|&(_, id)| id != leaf_id);
+            if let Some(rt) = bc.runtime().as_deref() {
+                rt.clear_nmjit_loop_slot_for_retire(handle_ptr);
+            }
+            self.core
+                .dispatch_epoch
+                .store(alloc_nmjit_dispatch_epoch(), Ordering::Release);
+            let handle_idx = state.active_handle_idx.remove(&leaf_id);
+            state.retired.push(RetiredEntry {
+                id: leaf_id,
+                leaf,
+                handle_idx,
+            });
+            retired_any = true;
         }
-        self.core
-            .dispatch_epoch
-            .store(alloc_nmjit_dispatch_epoch(), Ordering::Release);
-        let handle_idx = state.active_handle_idx.remove(&leaf_id);
-        state.retired.push(RetiredEntry {
-            id: leaf_id,
-            leaf,
-            handle_idx,
-        });
-        self.core
-            .retired_count
-            .store(state.retired.len(), Ordering::Release);
-        true
+        let osr_keys: Vec<OsrCacheKey> = state
+            .osr_by_key
+            .keys()
+            .copied()
+            .filter(|k| k.source_id == source_id)
+            .collect();
+        for key in osr_keys {
+            if let Some((leaf_id, _, _)) = state.osr_by_key.remove(&key)
+                && let Some(leaf) = state.active.remove(&leaf_id)
+            {
+                state.loop_order.retain(|&(_, id)| id != leaf_id);
+                let handle_idx = state.active_handle_idx.remove(&leaf_id);
+                state.retired.push(RetiredEntry {
+                    id: leaf_id,
+                    leaf,
+                    handle_idx,
+                });
+                retired_any = true;
+            }
+        }
+        state.osr_ineligible.retain(|k| k.source_id != source_id);
+        if retired_any {
+            self.core
+                .retired_count
+                .store(state.retired.len(), Ordering::Release);
+        }
+        retired_any
     }
 
     /// Record a real runtime deopt on `leaf_id`; once the leaf reaches
@@ -1574,22 +1986,57 @@ impl NmjitCodeRegistry {
     /// then retire ONLY this source's leaf (per-source retirement, WITHOUT
     /// re-minting the era-wide `dispatch_epoch`, so every other compiled
     /// function stays on its lock-free fast path; `R6` / `S4`).
+    ///
+    /// For OSR entries (`Slice 3.3b`), marks ONLY that `(source_id, target_pc,
+    /// stack_depth)` key ineligible and retires ONLY that OSR leaf without
+    /// poisoning regular function-entry compilation.
     #[cfg(feature = "jit")]
     pub(crate) fn record_deopt_and_maybe_retire(
         &self,
         leaf_id: NmjitLeafId,
         bc: &ByteCodeFunction,
     ) -> bool {
-        let count = {
+        let (count, osr_entry) = {
             let Ok(state) = self.read_state_blocking() else {
                 return false;
             };
             match state.active.get(&leaf_id) {
-                Some(RegisteredLeaf::Loop(code)) => code.record_deopt(),
+                Some(RegisteredLeaf::Loop(code)) => (code.record_deopt(), code.osr_entry()),
                 _ => return false,
             }
         };
         if count >= NMJIT_MAX_DEOPTS {
+            if let Some((target_pc, stack_depth)) = osr_entry {
+                let Some(source_id) = bc.runtime().as_ref().and_then(|rt| rt.compiled_id()) else {
+                    return false;
+                };
+                let key = OsrCacheKey {
+                    source_id,
+                    target_pc,
+                    stack_depth,
+                };
+                let Ok(mut state) = self.write_state_blocking() else {
+                    return false;
+                };
+                state.osr_ineligible.insert(key);
+                let Some((cur_leaf_id, _, _)) = state.osr_by_key.remove(&key) else {
+                    return false;
+                };
+                let Some(leaf) = state.active.remove(&cur_leaf_id) else {
+                    return false;
+                };
+                state.loop_order.retain(|&(_, id)| id != cur_leaf_id);
+                let handle_idx = state.active_handle_idx.remove(&cur_leaf_id);
+                state.retired.push(RetiredEntry {
+                    id: cur_leaf_id,
+                    leaf,
+                    handle_idx,
+                });
+                self.core
+                    .retired_count
+                    .store(state.retired.len(), Ordering::Release);
+                return true;
+            }
             // 1. Force-mark `bc`'s per-template slot and `LazyGnuCode` memo
             //    absorbing `INELIGIBLE` FIRST so no concurrent reader can enter
             //    or recompile it (`S4`).
@@ -1666,6 +2113,14 @@ impl NmjitCodeRegistry {
     pub(crate) fn dispatch_handle_capacity_for_test(&self) -> usize {
         self.read_state_blocking()
             .map(|state| state.dispatch_handles.len())
+            .unwrap_or(0)
+    }
+
+    /// Test-only: number of negatively cached OSR entries in `osr_ineligible`.
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn osr_ineligible_len_for_test(&self) -> usize {
+        self.read_state_blocking()
+            .map(|state| state.osr_ineligible.len())
             .unwrap_or(0)
     }
 
@@ -2222,6 +2677,10 @@ impl NmjitCodeRegistry {
         state
             .loop_order
             .retain(|&(_, existing_id)| existing_id != id);
+        #[cfg(feature = "jit")]
+        state
+            .osr_by_key
+            .retain(|_, (existing_id, _, _)| *existing_id != id);
         // Re-mint `dispatch_epoch` before releasing `state` so per-function
         // `RuntimeState::nmjit_loop_slot` readers immediately treat retired
         // entries as stale (`S2` / `F3`).

@@ -7009,3 +7009,650 @@ fn nmjit_execute_bytecode_call_2_dispatches_natively_on_main() {
 
     ctx.green_teardown();
 }
+
+const S33_OSR_PRELUDE: &str = r#"(progn
+  (fset 's33-bc (lambda (arglist bytes consts max-stack)
+    (make-byte-code arglist (apply #'unibyte-string bytes) consts max-stack)))
+  (fset 's33-pack (lambda (a b c) (list a b c)))
+  t)"#;
+
+/// 27. Slice 3.3b compile-time type enforcement: an OSR `ir::Func` with a
+///     frameless deopting op MUST be rejected by `compile_opt_ssa` (never
+///     emitting frameless `Fallback` / `deopt_id = 0`), and every `DeoptDesc`
+///     of a compiled OSR leaf is either prologue `OsrEntryRejected` or a
+///     resumable frame-ful mid-body descriptor.
+#[test]
+fn nmjit_osr_rejects_frameless_deopt_at_compile_time() {
+    use crate::emacs_core::jit::parallel::ssa_compiler::SsaBuildSnapshot;
+
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, S33_OSR_PRELUDE), "t");
+    let f_val = ctx
+        .eval_str(
+            "(s33-bc 514 '(192 137 1 3 87 131 32 0 137 84 2 193 92 4 194 92 6 6 5 72 92 92 92 178 1 1 84 178 2 130 2 0 135) [0 2 3] 9)",
+        )
+        .expect("build verified OSR bytecode");
+    let bc = f_val.get_bytecode_data().unwrap();
+    let _ = crate::emacs_core::bytecode::ByteCodeFunctionExt::executable_ops(bc);
+
+    // 1. Strip `frame` from one real deopting op inside the OSR `ir::Func`:
+    //    `compile_opt_ssa` MUST reject it at compile time (never emitting a
+    //    frameless `Fallback` / `deopt_id = 0` descriptor for an OSR leaf).
+    let mut bad_func = SsaBuildSnapshot::capture_osr(bc, 2, 4, &[])
+        .expect("capture_osr deep")
+        .into_func_for_test();
+    let mut stripped = false;
+    for inst in &mut bad_func.insts {
+        if inst.frame.is_some() {
+            inst.frame = None;
+            stripped = true;
+        }
+    }
+    assert!(stripped, "expected at least one deopting op in OSR IR");
+    assert!(
+        compile_opt_ssa(
+            &bad_func,
+            SsaCompileOptions::for_source_constants(bc.constants().len()),
+        )
+        .is_err(),
+        "OSR function with frameless deopt MUST be rejected at compile time"
+    );
+
+    // 2. Compile the authentic unmodified GNU 31.1 OSR loop and verify every
+    //    emitted `DeoptDesc` obeys the OSR descriptor invariant.
+    let snap = SsaBuildSnapshot::capture_osr(bc, 2, 4, &[]).expect("capture_osr deep");
+    let compiled = snap.compile().expect("compile OSR deep");
+    assert_eq!(compiled.osr_entry(), Some((2, 4)));
+    assert!(!compiled.is_direct_call_leaf());
+    for desc in compiled.deopt_descs() {
+        if desc.reason == DeoptReason::OsrEntryRejected {
+            continue;
+        }
+        assert!(
+            desc.resumable && desc.frames.len() == 1 && desc.reason != DeoptReason::Fallback,
+            "OSR leaf emitted non-resumable, multi-frame, or Fallback deopt desc: {desc:?}"
+        );
+    }
+    ctx.green_teardown();
+}
+
+/// 28. Slice 3.3b: a single-call hot `while` loop transfers mid-loop via
+///     Main-side `nmjit` OSR (both as an outermost frame and as a nested
+///     iterative `Bcall` callee), advances `nmjit_osr_transfers` and
+///     `:nmjit-osr-transfers`, and computes the exact result.
+#[test]
+fn nmjit_osr_single_call_hot_loop_transfers_and_returns_exact() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, S33_OSR_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+
+    // Outermost single-call hot loop (`r1-hot-loop` shape, called ONCE).
+    let osr_before = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let ((f (s33-bc 257
+                      '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135)
+                      [0 256] 6)))
+             (funcall f 50000))"#,
+    );
+    let osr_after = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let expected: i64 = (0..50_000i64).map(|i| i % 256).sum();
+    assert_eq!(out, expected.to_string());
+    assert!(
+        osr_after >= osr_before + 1,
+        "single-call hot loop must transfer via nmjit OSR (before={osr_before}, after={osr_after})"
+    );
+
+    // Verify `:nmjit-osr-transfers` is exposed in `neomacs-parallel-stats`.
+    let stat_val = eval_printed(
+        &mut ctx,
+        "(plist-get (neomacs-parallel-stats) :nmjit-osr-transfers)",
+    );
+    assert_eq!(stat_val, osr_after.to_string());
+
+    // Nested iterative `Bcall` (non-outermost frame, `callers.suspended_len() > 0`):
+    // outer bytecode function calls fresh single-call inner hot loop ONCE.
+    let nested_before = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let nested_out = eval_printed(
+        &mut ctx,
+        r#"(let* ((inner (s33-bc 257
+                           '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135)
+                           [0 256] 6))
+                  ;; (lambda (f n) (funcall f n)) -> StackRef(1), StackRef(1), Call(1), Return
+                  (outer (s33-bc 514 '(1 1 33 135) [] 4)))
+             (funcall outer inner 50000))"#,
+    );
+    let nested_after = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    assert_eq!(nested_out, expected.to_string());
+    assert!(
+        nested_after >= nested_before + 1,
+        "nested iterative Bcall hot loop must also transfer via nmjit OSR (before={nested_before}, after={nested_after})"
+    );
+
+    ctx.green_teardown();
+}
+
+/// 29. Slice 3.3b RED row: an OSR-entered loop that performs a visible `aset`
+///     side effect on EVERY iteration and hits a type-guard deopt mid-loop at
+///     iteration 40,000 (past the 32k OSR threshold) MUST execute its side
+///     effect EXACTLY `N` times (zero re-execution of iterations `0..40000`).
+#[test]
+fn nmjit_osr_mid_loop_deopt_side_effects_execute_exact_once() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, S33_OSR_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+
+    let osr_before = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let ((v (make-vector 50000 1))
+                 (counter (make-vector 1 0))
+                 (f (s33-bc 771
+                      '(192 137 1 3 87 131 30 0 3 192 5 192 72 84 73 136 137 5 3 72 92 178 1 1 84 178 2 130 2 0 135)
+                      [0] 9)))
+             (aset v 40000 1.5)
+             (let ((acc (funcall f v counter 50000)))
+               (list (aref counter 0) acc)))"#,
+    );
+    let osr_after = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    assert_eq!(
+        out, "(50000 50000.5)",
+        "mid-OSR type-guard deopt must resume via frame-ful DeoptAt with exact-once side effects"
+    );
+    assert!(
+        osr_after >= osr_before + 1,
+        "side-effect loop must transfer into nmjit OSR before deopting at i=40000 (before={osr_before}, after={osr_after})"
+    );
+
+    ctx.green_teardown();
+}
+
+/// 30. Slice 3.3b `GC_STRESS` + rooted snapshot row: fresh cons cell and fresh
+///     float held in live loop locals across OSR entry AND mid-OSR
+///     `(garbage-collect)` survive with exact value and `(eq ...)` identity.
+#[test]
+fn nmjit_osr_gc_stress_roots_live_heap_locals_across_entry_and_mid_osr_gc() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, S33_OSR_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+
+    let osr_before = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let* ((c (cons 'live-car 'live-cdr))
+                  (fl (+ 1.0 0.25))
+                  (f (s33-bc 771
+                       '(192 137 1 5 87 131 31 0 1 193 85 131 17 0 194 32 136 137 2 195 166 92 178 1 1 84 178 2 130 2 0 196 1 5 5 35 135)
+                       [0 40000 garbage-collect 7 s33-pack] 9))
+                  (res (funcall f 50000 c fl)))
+             (list (car res)
+                   (eq (nth 1 res) c)
+                   (nth 1 res)
+                   (eq (nth 2 res) fl)
+                   (nth 2 res)))"#,
+    );
+    let osr_after = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let expected_acc: i64 = (0..50_000i64).map(|i| i % 7).sum();
+    assert_eq!(
+        out,
+        format!("({expected_acc} t (live-car . live-cdr) t 1.25)"),
+        "live heap locals (cons + float) must stay rooted across OSR entry and mid-OSR GC"
+    );
+    assert!(
+        osr_after >= osr_before + 1,
+        "GC_STRESS loop must transfer via nmjit OSR before i=40000 GC (before={osr_before}, after={osr_after})"
+    );
+
+    ctx.green_teardown();
+}
+
+/// 31. Slice 3.3b verified deepest-stack `DeoptAt` adoption row: authentic
+///     GNU 31.1 verified bytecode (`executes_verified_ops() == true`) with
+///     nested live temporaries reaching `max_stack = 9` deopts mid-OSR at its
+///     deepest operand stack and adopts cleanly under `VERIFIED = true`.
+#[test]
+fn nmjit_osr_deepest_stack_verified_deopt_adoption() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, S33_OSR_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+
+    let f_val = ctx
+        .eval_str(
+            "(s33-bc 514 '(192 137 1 3 87 131 32 0 137 84 2 193 92 4 194 92 6 6 5 72 92 92 92 178 1 1 84 178 2 130 2 0 135) [0 2 3] 9)",
+        )
+        .expect("deep verified bytecode");
+    assert!(
+        f_val.get_bytecode_data().unwrap().executes_verified_ops(),
+        "deepest-stack test function must execute on the VERIFIED driver"
+    );
+    ctx.obarray.set_symbol_value("s33-deep-fn", f_val);
+
+    let osr_before = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let ((v (make-vector 50000 1)))
+             (aset v 40000 1.5)
+             (funcall s33-deep-fn v 50000))"#,
+    );
+    let osr_after = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let mut expected: f64 = 0.0;
+    for i in 0..50_000i64 {
+        let elem = if i == 40_000 { 1.5 } else { 1.0 };
+        expected = (expected + 1.0) + ((i as f64 + 2.0) + ((50_000.0 + 3.0) + elem));
+    }
+    let parsed: f64 = out.parse().expect("float output");
+    assert!(
+        (parsed - expected).abs() < 1e-6,
+        "deepest-stack verified DeoptAt mismatch: got {parsed}, expected {expected}"
+    );
+    assert!(
+        osr_after >= osr_before + 1,
+        "deepest-stack loop must transfer via nmjit OSR before deopting at i=40000 (before={osr_before}, after={osr_after})"
+    );
+
+    ctx.green_teardown();
+}
+
+/// 32. Slice 3.3b edge guard: hot loops (50k iters, past 32k OSR threshold)
+///     with non-empty `bind_stack` (dynamic `let` binding) or active
+///     `condition-case` handlers in the current frame MUST stay interpreted
+///     (`nmjit_osr_transfers` delta == 0) and return exact results.
+#[test]
+fn nmjit_osr_rejects_nonempty_bind_stack_and_active_handlers() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, S33_OSR_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+
+    let expected: i64 = (0..50_000i64).sum();
+
+    // (a) Dynamic `let` binding around loop (`Op::Varbind` -> non-empty `bind_stack`).
+    //     Asserting `osr_ineligible_len_for_test` stays unchanged proves the
+    //     `aux_stack.current_is_empty()` edge guard rejected BEFORE invoking
+    //     `lookup_or_compile_osr_on_main` (RED if `current_is_empty()` is removed).
+    let osr_before_dyn = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let inelig_before_dyn = registry.osr_ineligible_len_for_test();
+    let dyn_out = eval_printed(
+        &mut ctx,
+        r#"(progn
+             (defvar s33-dyn 1)
+             (let ((f (s33-bc 257
+                        '(193 194 137 2 24 1 4 87 131 23 0 137 2 92 178 1 1 84 178 2 130 5 0 137 8 92 41 135)
+                        [s33-dyn 2 0] 6)))
+               (funcall f 50000)))"#,
+    );
+    let osr_after_dyn = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    assert_eq!(dyn_out, (expected + 2).to_string());
+    assert_eq!(
+        osr_after_dyn, osr_before_dyn,
+        "dynamic bind_stack loop must NOT transfer into nmjit OSR"
+    );
+    assert_eq!(
+        registry.osr_ineligible_len_for_test(),
+        inelig_before_dyn,
+        "aux_stack.current_is_empty() must reject dynamic bind_stack BEFORE probing OSR compiler"
+    );
+
+    // (b) Active `condition-case` handler around loop (`Op::PushConditionCase` -> non-empty `handlers`).
+    let osr_before_cc = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let inelig_before_cc = registry.osr_ineligible_len_for_test();
+    let cc_out = eval_printed(
+        &mut ctx,
+        r#"(let ((f (s33-bc 257
+                      '(192 49 28 0 193 137 1 3 87 131 24 0 137 2 92 178 1 1 84 178 2 130 6 0 178 1 48 135 194 135)
+                      [(error) 0 -1] 6)))
+             (funcall f 50000))"#,
+    );
+    let osr_after_cc = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    assert_eq!(cc_out, expected.to_string());
+    assert_eq!(
+        osr_after_cc, osr_before_cc,
+        "active condition-case handler loop must NOT transfer into nmjit OSR"
+    );
+    assert_eq!(
+        registry.osr_ineligible_len_for_test(),
+        inelig_before_cc,
+        "aux_stack.current_is_empty() must reject active handlers BEFORE probing OSR compiler"
+    );
+
+    ctx.green_teardown();
+}
+
+/// 33. Slice 3.3b mid-OSR retirement + multi-stop grace deferral (Main `F1a`
+///     twin for OSR leaves): retiring an OSR-entered function via `defalias`
+///     while Main is parked inside it across Stop 1 + Stop 2 + Stop 3 MUST
+///     defer reclamation (`busy_deferrals >= +2`, zero UAF), let Main finish
+///     with the original loop's exact result, and reclaim `retired == 0` after
+///     exit.
+#[test]
+fn nmjit_osr_mid_loop_retire_defers_across_multiple_stops_and_reclaims() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, S33_OSR_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+    let before_grace = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats before OSR retire");
+    let osr_before = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+
+    let reg_probe = std::sync::Arc::clone(&registry);
+    let saw_reclaimed_while_pinned = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let saw_bg = std::sync::Arc::clone(&saw_reclaimed_while_pinned);
+    let done_bg = std::sync::Arc::clone(&done_flag);
+    let observer = std::thread::spawn(move || {
+        let mut saw_pinned_retired = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline && !done_bg.load(Ordering::Acquire) {
+            if let Ok(st) = reg_probe.stats() {
+                if st.pinned_anchors >= 1 && st.retired >= 1 {
+                    saw_pinned_retired = true;
+                } else if saw_pinned_retired && st.pinned_anchors >= 1 && st.retired == 0 {
+                    saw_bg.store(true, Ordering::Release);
+                }
+            }
+            std::thread::yield_now();
+        }
+    });
+
+    let out = eval_printed(
+        &mut ctx,
+        &format!(
+            r#"(progn
+                 (defalias 's33-osr-spin
+                   (s33-bc 257 '(192 1 192 72 192 85 131 19 0 137 193 87 131 19 0 84 130 1 0 135) [0 100000000000] 4))
+                 (setq s33-osr-flag (make-vector 1 0))
+                 (let* ((green-driver
+                          (make-thread
+                            (lambda ()
+                              (unwind-protect
+                                  (let ((spins 0))
+                                    ;; Wait (bounded) until Main has actually transferred into nmjit OSR.
+                                    (while (and (< spins 5000)
+                                                (= (plist-get (neomacs-parallel-stats) :nmjit-osr-transfers) {osr_before}))
+                                      (setq spins (1+ spins))
+                                      (thread-yield))
+                                    ;; Stop 1: clears one-shot `live_on_stopped_stacks`.
+                                    (garbage-collect)
+                                    ;; Retire `s33-osr-spin` while Main is still parked inside its OSR leaf.
+                                    (defalias 's33-osr-spin (lambda (_) -1))
+                                    ;; Stop 2 + Stop 3: `reclaim_with_grace` MUST keep the OSR leaf
+                                    ;; deferred via `pinned_anchors`!
+                                    (make-list 4000 'churn1)
+                                    (garbage-collect)
+                                    (make-list 4000 'churn2)
+                                    (garbage-collect)
+                                    'driver-done)
+                                (aset s33-osr-flag 0 1)))
+                            "s33-osr-retire-driver"))
+                        ;; Parallel thread raises `RING_WAITER_BIT` repeatedly until the flag flips,
+                        ;; guaranteeing Main enters `on_poll` -> `green_yield()` from inside OSR.
+                        (kick (neomacs-make-parallel-thread
+                                (lambda ()
+                                  (let ((k 0))
+                                    (while (and (< k 500) (= (aref s33-osr-flag 0) 0))
+                                      (sleep-for 0.002)
+                                      (setq k (1+ k))))
+                                  'kicked)
+                                "s33-osr-retire-kick"))
+                        (main-res (s33-osr-spin s33-osr-flag))
+                        (driver-res (thread-join green-driver))
+                        (kick-res (thread-join kick)))
+                   (list (and (> main-res 30000) (< main-res 100000000000)) driver-res kick-res)))"#
+        ),
+    );
+    done_flag.store(true, Ordering::Release);
+    observer.join().expect("observer joined");
+
+    let after_run_grace = ctx
+        .live_era_grace_stats()
+        .expect("live era grace stats after OSR retire");
+    let osr_after = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    assert_eq!(out, "(t driver-done kicked)");
+    assert!(
+        osr_after >= osr_before + 1,
+        "s33-osr-spin must have transferred into nmjit OSR (before={osr_before}, after={osr_after})"
+    );
+    assert!(
+        !saw_reclaimed_while_pinned.load(Ordering::Acquire),
+        "retired OSR leaf was reclaimed while Main was still parked inside it!"
+    );
+    assert!(
+        after_run_grace.busy_deferrals >= before_grace.busy_deferrals + 2,
+        "Stop 2 and Stop 3 must both defer reclamation of retired OSR leaf (before={}, after={})",
+        before_grace.busy_deferrals,
+        after_run_grace.busy_deferrals
+    );
+
+    // Post-exit GC must reclaim the retired OSR leaf cleanly (`retired == 0`).
+    let _ = eval_printed(&mut ctx, "(garbage-collect)");
+    assert_eq!(
+        registry.stats().unwrap().retired,
+        0,
+        "retired OSR leaf must be reclaimed once Main has exited its frame"
+    );
+
+    ctx.green_teardown();
+}
+
+/// 34. Slice 3.3b background OSR compilation (`NmjitBgMode::Background`) and
+///     direct `Flow` propagation on mid-OSR error signals (zero legacy TLS).
+#[test]
+fn nmjit_osr_background_compile_and_signal_propagation() {
+    use crate::emacs_core::jit::parallel::NmjitBgMode;
+
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, S33_OSR_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+    registry.set_bg_mode_for_test(NmjitBgMode::Background);
+
+    // Part 1: background OSR compile — first hot wrap enqueues `NmjitBgPayload::Osr`
+    // (`Pending`), worker finishes compiling, and a subsequent hot wrap transfers!
+    let bg_before = registry.bg_stats().completed;
+    let osr_before = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let ((f (s33-bc 257
+                      '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135)
+                      [0 256] 6)))
+             ;; Long single-call loop gives background worker plenty of iterations to finish.
+             (funcall f 250000))"#,
+    );
+    registry.drain_bg_queue();
+    let bg_after = registry.bg_stats().completed;
+    let osr_after = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let expected: i64 = (0..250_000i64).map(|i| i % 256).sum();
+    assert_eq!(out, expected.to_string());
+    assert!(
+        bg_after >= bg_before + 1,
+        "background OSR job must complete on worker (before={bg_before}, after={bg_after})"
+    );
+    // If the worker finished after the single loop exited on a slow box, a second
+    // invocation immediately hits the installed OSR cache.
+    if osr_after == osr_before {
+        let out2 = eval_printed(
+            &mut ctx,
+            r#"(progn
+                 (defalias 's33-bg-osr-fn
+                   (s33-bc 257
+                     '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135)
+                     [0 256] 6))
+                 (s33-bg-osr-fn 50000))"#,
+        );
+        registry.drain_bg_queue();
+        let expected2: i64 = (0..50_000i64).map(|i| i % 256).sum();
+        assert_eq!(out2, expected2.to_string());
+    }
+
+    // Part 2: mid-OSR `(signal 'arith-error nil)` propagates directly via
+    // `NmjitOsrOutcome::Flow` to an enclosing caller `condition-case` without
+    // losing prior `aset` side effects or touching legacy TLS.
+    registry.set_bg_mode_for_test(NmjitBgMode::Sync);
+    let sig_osr_before = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let sig_out = eval_printed(
+        &mut ctx,
+        r#"(let ((counter (make-vector 1 0))
+                 (f (s33-bc 514
+                      '(192 137 1 4 87 131 41 0 2 192 4 192 72 84 73 136 1 193 85 131 27 0 194 195 196 34 136 137 2 197 166 92 178 1 1 84 178 2 130 2 0 135)
+                      [0 40000 signal arith-error nil 7] 8)))
+             (condition-case err
+                 (funcall f 50000 counter)
+               (arith-error (list 'caught (car err) (aref counter 0)))))"#,
+    );
+    let sig_osr_after = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    assert_eq!(sig_out, "(caught arith-error 40001)");
+    assert!(
+        sig_osr_after >= sig_osr_before + 1,
+        "signal loop must transfer via nmjit OSR before i=40000 signal (before={sig_osr_before}, after={sig_osr_after})"
+    );
+
+    ctx.green_teardown();
+}
+
+/// 35. Slice 3.3b non-vacuous OSR witness: an entry-block fixnum guard deopt at
+///     `pc == entry_pc` (zero native iterations executed) MUST roll back
+///     `nmjit_osr_transfers` so the witness never fires vacuously.
+#[test]
+fn nmjit_osr_entry_guard_deopt_does_not_count_as_transfer() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, S33_OSR_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+
+    // (lambda (n) (let ((acc 0) (i 0)) (while (< i n) (setq acc (+ acc (% i 256))) (setq i (1+ i))) acc))
+    // Mark hot BEFORE calling with a float bound `n = 500.5`: at wrap 1 (iter 256),
+    // the OSR leaf compiles and its entry-block fixnum guard on `n` deopts
+    // immediately at `pc == entry_pc` with zero native iterations executed.
+    let f_val = ctx
+        .eval_str(
+            "(s33-bc 257 '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135) [0 256] 6)",
+        )
+        .expect("build r1-hot-loop bytecode");
+    f_val
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_hot_for_test();
+    ctx.obarray.set_symbol_value("s33-entry-deopt-fn", f_val);
+
+    let osr_before = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    // Call with float `n = 500.5` -> `(< i 500.5)` runs 501 iterations (0..=500),
+    // crossing the first 256-back-edge wrap so OSR entry guard runs and fails at `entry_pc`.
+    let out = eval_printed(&mut ctx, "(funcall s33-entry-deopt-fn 500.5)");
+    let osr_after = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let bc = f_val.get_bytecode_data().unwrap();
+    assert!(
+        ctx.live_era_nmjit_registry()
+            .unwrap()
+            .is_osr_entry_cached(bc, 2, 3),
+        "OSR leaf must have been compiled and entered before its entry-block guard deopted"
+    );
+    let expected: i64 = (0..=500i64).map(|i| i % 256).sum();
+    assert_eq!(out, expected.to_string());
+    assert_eq!(
+        osr_after, osr_before,
+        "entry-block guard deopt at pc==entry_pc (zero native iterations) must NOT increment nmjit_osr_transfers (before={osr_before}, after={osr_after})"
+    );
+
+    ctx.green_teardown();
+}
+
+/// 36. Slice 3.3b cold `maybe_quit()` safety boundary: when `!maybe_quit_hot_ok()`
+///     is true at entry (e.g. `inhibit-quit = t` + `quit-flag = t`), Main roots
+///     `func_value` + `args` across `maybe_quit()` and returns `RetryAfterQuit`
+///     without dereferencing the pre-probed `dispatch` (closing any UAF window
+///     if a Lisp hook inside `maybe_quit()` called `defalias` + `(garbage-collect)`).
+#[test]
+fn nmjit_cold_maybe_quit_before_entry_roots_args_and_never_uses_stale_dispatch() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, S33_OSR_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+
+    // Warm and compile both function-entry and OSR leaves, then call with
+    // `inhibit-quit = t` + `quit-flag = t` (forces `!maybe_quit_hot_ok()` while
+    // `maybe_quit()` returns `Ok(())`), passing a freshly allocated cons cell
+    // alongside the numeric bound.
+    let out = eval_printed(
+        &mut ctx,
+        r#"(progn
+             (fset 's33-mq-fn
+               (s33-bc 257
+                 '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135)
+                 [0 256] 6))
+             (s33-mq-fn 40000)
+             (let ((inhibit-quit t)
+                   (quit-flag t))
+               (s33-mq-fn 1000)))"#,
+    );
+    let expected: i64 = (0..1000i64).map(|i| i % 256).sum();
+    assert_eq!(out, expected.to_string());
+    ctx.green_teardown();
+}

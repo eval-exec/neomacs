@@ -566,3 +566,119 @@ fn nmjit_oracle_background_default_compiles_and_matches_gnu() {
         "expected default NEOVM_NMJIT_BG=on open-era arm to publish and execute >= 1 nmjit dispatch, got {dispatches} (witness={witness:?})"
     );
 }
+
+fn assert_nmjit_osr_oracle_row(form: &str, min_osr_transfers: u64, expected: expect_test::Expect) {
+    let dir = tempfile::tempdir().expect("nmjit osr oracle witness tempdir");
+    let witness_path = dir
+        .path()
+        .join("osr-witness.txt")
+        .to_string_lossy()
+        .into_owned();
+    let arm: &[(&str, &str)] = &[
+        ("NEOVM_THREADS", "green"),
+        ("NEOVM_NMJIT_ERA", "1"),
+        ("NEOVM_NMJIT_BG", "off"),
+        ("NEOVM_NMJIT_WITNESS", witness_path.as_str()),
+    ];
+    let wrapped = format!(
+        r#"(progn
+             {NMJIT_ERA_PRELUDE}
+             (let ((s33-osr-before
+                     (if (and (getenv "NEOVM_NMJIT_ERA")
+                              (fboundp 'neomacs-parallel-stats))
+                         (or (plist-get (funcall 'neomacs-parallel-stats) :nmjit-osr-transfers) 0)
+                       0)))
+               (prog1
+                   {form}
+                 (when (and (getenv "NEOVM_NMJIT_ERA")
+                            (fboundp 'neomacs-parallel-stats))
+                   (let* ((path (getenv "NEOVM_NMJIT_WITNESS"))
+                          (after (or (plist-get (funcall 'neomacs-parallel-stats) :nmjit-osr-transfers) 0))
+                          (delta (- after s33-osr-before)))
+                     (when path
+                       (with-temp-file path
+                         (insert (format "nmjit_osr_delta=%s\n" delta)))))))))"#
+    );
+
+    common::assert_oracle_parity_under_envs_expect(&wrapped, &[arm], expected);
+
+    if std::env::var("NEOVM_ORACLE_MODE").as_deref() == Ok("refresh") {
+        return;
+    }
+
+    let witness = std::fs::read_to_string(&witness_path).unwrap_or_else(|err| {
+        panic!("nmjit osr oracle arm left no witness at {witness_path} ({err})")
+    });
+    let delta: u64 = witness
+        .lines()
+        .find_map(|line| line.strip_prefix("nmjit_osr_delta="))
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or_else(|| panic!("malformed nmjit osr witness: {witness:?}"));
+    assert!(
+        delta >= min_osr_transfers,
+        "expected Neomacs open-era arm to execute >= {min_osr_transfers} nmjit OSR transfers around form, got {delta} (witness={witness:?})"
+    );
+}
+
+/// Slice 3.3b oracle parity row: single-call top-level compiled `while` loop
+/// (`r1-hot-loop` body) transfers mid-loop into `nmjit` OSR on Main and matches
+/// GNU Emacs 31.1 exactly.
+#[test]
+fn nmjit_oracle_osr_single_call_hot_loop() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_nmjit_osr_oracle_row(
+        r##"
+(let ((f (make-byte-code 257
+           (apply #'unibyte-string '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135))
+           [0 256] 6)))
+  ;; Single invocation: never reaches call-entry heat threshold, MUST tier up via Main OSR.
+  (funcall f 50000))
+"##,
+        1,
+        expect_test::expect![[r#""OK 6367960""#]],
+    );
+}
+
+/// Slice 3.3b oracle parity row: OSR-entered loop with per-iteration `aset`
+/// side effects deopts mid-loop on a float element at i=40000 (past 32k OSR
+/// threshold) and resumes via frame-ful `DeoptAt` with exact-once side-effect
+/// count matching GNU 31.1.
+#[test]
+fn nmjit_oracle_osr_mid_loop_side_effect_deopt() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_nmjit_osr_oracle_row(
+        r##"
+(let ((v (make-vector 50000 1))
+      (counter (make-vector 1 0))
+      (f (make-byte-code 771
+           (apply #'unibyte-string '(192 137 1 3 87 131 30 0 3 192 5 192 72 84 73 136 137 5 3 72 92 178 1 1 84 178 2 130 2 0 135))
+           [0] 9)))
+  (aset v 40000 1.5)
+  (let ((acc (funcall f v counter 50000)))
+    (list (aref counter 0) acc)))
+"##,
+        1,
+        expect_test::expect![[r#""OK (50000 50000.5)""#]],
+    );
+}
+
+/// Slice 3.3b oracle parity row: mid-OSR `(signal 'arith-error nil)` at i=40000
+/// propagates directly to an enclosing caller `condition-case` with exact prior
+/// `aset` side-effect count matching GNU 31.1.
+#[test]
+fn nmjit_oracle_osr_mid_loop_error_signal_caught() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_nmjit_osr_oracle_row(
+        r##"
+(let ((counter (make-vector 1 0))
+      (f (make-byte-code 514
+           (apply #'unibyte-string '(192 137 1 4 87 131 41 0 2 192 4 192 72 84 73 136 1 193 85 131 27 0 194 195 196 34 136 137 2 197 166 92 178 1 1 84 178 2 130 2 0 135))
+           [0 40000 signal arith-error nil 7] 8)))
+  (condition-case err
+      (funcall f 50000 counter)
+    (arith-error (list 'caught (car err) (aref counter 0)))))
+"##,
+        1,
+        expect_test::expect![[r#""OK (caught arith-error 40001)""#]],
+    );
+}

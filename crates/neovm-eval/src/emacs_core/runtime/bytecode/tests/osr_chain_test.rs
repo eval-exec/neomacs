@@ -518,7 +518,7 @@ fn verified_osr_precise_deopt_finishes_on_the_checked_driver() {
         OsrOutcome::Interpret { pc, .. } => {
             panic!("verified precise deopt resumed in place at pc {pc}")
         }
-        OsrOutcome::Exited => panic!("verified precise deopt exited instead of returning"),
+        OsrOutcome::Flow(_) => panic!("verified precise deopt exited instead of returning"),
     };
     assert!(mapped.cons_car().is_bignum());
     assert_eq!(mapped.cons_cdr().cons_car(), Value::fixnum(6));
@@ -624,7 +624,7 @@ fn verified_osr_hof_lazy_body_installs_in_place() {
     let OsrOutcome::Interpret { pc: next, .. } = outcome else {
         let kind = match outcome {
             OsrOutcome::Returned(_) => "returned",
-            OsrOutcome::Exited => "exited",
+            OsrOutcome::Flow(_) => "exited",
             OsrOutcome::Interpret { .. } => "interpret",
         };
         panic!("a verified lazy HOF deopt must install in place ({kind})");

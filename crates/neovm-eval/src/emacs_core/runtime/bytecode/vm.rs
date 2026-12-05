@@ -1183,9 +1183,8 @@ enum OsrOutcome {
     Interpret { pc: usize, retry: OsrRetry },
     /// The function ran to completion, with this value.
     Returned(Value),
-    /// The function exited nonlocally; the flow is stashed
-    /// ([`crate::emacs_core::jit::compile::take_pending_flow`]).
-    Exited,
+    /// The function exited nonlocally via a direct `Flow`.
+    Flow(Flow),
 }
 
 /// One-word immutable code handle for the function executed by a frame.
@@ -1595,6 +1594,13 @@ impl InterpreterFrameAuxStack {
             suspended: std::mem::ManuallyDrop::new(suspended),
             _owner: std::marker::PhantomData,
         }
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn current_is_empty(&self) -> bool {
+        self.current_occupancy == InterpreterFrameAuxOccupancy::KnownEmpty
+            || self.current.is_empty()
     }
 
     #[doc(hidden)]
@@ -5504,7 +5510,7 @@ impl<'a> Vm<'a> {
         aux_stack: &mut InterpreterFrameAuxStack,
     ) -> OsrOutcome {
         use crate::emacs_core::jit::cache::OsrProbe;
-        use crate::emacs_core::jit::compile::{DeoptResume, NativeRun, stash_pending_flow};
+        use crate::emacs_core::jit::compile::{DeoptResume, NativeRun, take_pending_flow};
         // The OSR leaf is compiling in the background (`jit::bg`): interpret
         // on, and look again at the next hot wrap; no snapshot, no latch.
         if crate::emacs_core::jit::cache::osr_compile_in_flight(func, target) {
@@ -5537,7 +5543,11 @@ impl<'a> Vm<'a> {
                     Value::from_bits(bits)
                 });
             }
-            OsrProbe::Ran(NativeRun::Signal) => return OsrOutcome::Exited,
+            OsrProbe::Ran(NativeRun::Signal) => {
+                return OsrOutcome::Flow(
+                    take_pending_flow().expect("an OSR exit stashes its flow"),
+                );
+            }
             OsrProbe::Ran(NativeRun::DeoptAt(resume)) => resume,
             OsrProbe::Ran(NativeRun::Deopt) | OsrProbe::NoTransfer => {
                 return OsrOutcome::Interpret {
@@ -5647,10 +5657,7 @@ impl<'a> Vm<'a> {
                             OsrRetry::Allowed
                         },
                     },
-                    Err(flow) => {
-                        stash_pending_flow(flow);
-                        OsrOutcome::Exited
-                    }
+                    Err(flow) => OsrOutcome::Flow(flow),
                 };
             }
             self.ctx.bc_buf.truncate(frame_base);
@@ -5739,10 +5746,116 @@ impl<'a> Vm<'a> {
             )
         }) {
             Ok(value) => OsrOutcome::Returned(value),
-            Err(flow) => {
-                stash_pending_flow(flow);
-                OsrOutcome::Exited
-            }
+            Err(flow) => OsrOutcome::Flow(flow),
+        }
+    }
+
+    /// Main-side `nmjit` OSR transfer at hot back-edge `target` (`Slice 3.3b`).
+    ///
+    /// Called ONLY from `!OWNER` (`Main`) under an open parallel era when the
+    /// active frame has empty `bind_stack` and `handlers`. Probes the OSR
+    /// registry BEFORE allocating any operand snapshot, executes the compiled
+    /// OSR leaf via `Context::run_nmjit_osr_on_main`, and returns `OsrOutcome`
+    /// directly without legacy TLS.
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    fn nmjit_osr_transfer<const VERIFIED: bool>(
+        &mut self,
+        func: &ByteCodeFunction,
+        frame_base: usize,
+        target: usize,
+        aux_stack: &InterpreterFrameAuxStack,
+        callers: &InterpreterCallerStack,
+    ) -> OsrOutcome {
+        use super::super::eval::NmjitOsrMainRun;
+
+        if !aux_stack.current_is_empty() {
+            return OsrOutcome::Interpret {
+                pc: target,
+                retry: OsrRetry::Latch,
+            };
+        }
+        let mut func_value = if callers.suspended_len() == 0 {
+            self.ctx
+                .bc_frames
+                .last()
+                .map(|f| f.fun)
+                .unwrap_or(Value::NIL)
+        } else {
+            let slot = callers.active().caller_return.stack_after_call();
+            self.ctx.bc_buf.get(slot).copied().unwrap_or(Value::NIL)
+        };
+        if !func_value
+            .get_bytecode_data()
+            .is_some_and(|b| std::ptr::eq(b, func))
+        {
+            return OsrOutcome::Interpret {
+                pc: target,
+                retry: OsrRetry::Latch,
+            };
+        }
+        let entry_spec_depth = self.ctx.specpdl.len();
+        let entry_cond_depth = self.ctx.condition_stack_len();
+        let (pc, operands, handler_depth, retry_allowed) =
+            match self
+                .ctx
+                .run_nmjit_osr_on_main(func, target, frame_base, &mut func_value)
+            {
+                NmjitOsrMainRun::Pending => {
+                    return OsrOutcome::Interpret {
+                        pc: target,
+                        retry: OsrRetry::Allowed,
+                    };
+                }
+                NmjitOsrMainRun::NoTransfer => {
+                    return OsrOutcome::Interpret {
+                        pc: target,
+                        retry: OsrRetry::Latch,
+                    };
+                }
+                NmjitOsrMainRun::Returned(val) => return OsrOutcome::Returned(val),
+                NmjitOsrMainRun::Flow(flow) => return OsrOutcome::Flow(flow),
+                NmjitOsrMainRun::DeoptAt {
+                    pc,
+                    operands,
+                    handler_depth,
+                    retry_allowed,
+                } => (pc, operands, handler_depth, retry_allowed),
+            };
+        let handler_shape_matches = handler_depth == 0
+            && self.ctx.specpdl.len() == entry_spec_depth
+            && self.ctx.condition_stack_len() == entry_cond_depth
+            && operands.len() <= func.max_stack().get();
+        let depth_matches =
+            !VERIFIED || Self::resume_trusts_stack_proof(func, pc, operands.len(), handler_depth);
+        if handler_shape_matches && depth_matches {
+            self.ctx.bc_buf.truncate(frame_base);
+            self.ctx.bc_buf.extend_from_slice(&operands);
+            return OsrOutcome::Interpret {
+                pc,
+                retry: if retry_allowed {
+                    OsrRetry::Allowed
+                } else {
+                    OsrRetry::Latch
+                },
+            };
+        }
+        match self.ctx.grow_eval_stack(|ctx| {
+            Vm::from_context(ctx).run_resumed_frame_latched(
+                func,
+                func_value,
+                pc,
+                &operands,
+                handler_depth,
+                &[],
+                entry_spec_depth,
+                entry_cond_depth,
+                !retry_allowed,
+            )
+        }) {
+            Ok(val) => OsrOutcome::Returned(val),
+            Err(flow) => OsrOutcome::Flow(flow),
         }
     }
 
@@ -6446,36 +6559,40 @@ impl<'a> Vm<'a> {
                             // switch, then the heat load.
                             #[cfg(feature = "jit")]
                             if !osr_tried
-                                && !self.ctx.legacy_jit_withdrawn()
                                 && crate::emacs_core::jit::jit_osr_on()
-                                && crate::emacs_core::jit::jit_runtime_enabled()
                                 && func.jit_runtime().is_hot()
                             {
-                                publish_phase!();
-                                match self
-                                    .osr_transfer::<VERIFIED>(func, frame_base, target, aux_stack)
-                                {
-                                    OsrOutcome::Interpret { pc, retry } => {
-                                        // Not transferred, a plain deopt, or a precise
-                                        // deopt installed in place: this frame's state
-                                        // is current. Interpret on from `pc`; retry
-                                        // only after an invalidation.
-                                        osr_tried = retry == OsrRetry::Latch;
-                                        rejoin_phase_checked!();
-                                        pc_local = pc;
-                                    }
-                                    OsrOutcome::Returned(value) => {
-                                        // Cold OSR exit: the native run left the
-                                        // context authoritative; rearm the cursor
-                                        // for the shared completion path.
-                                        rejoin_phase!();
-                                        complete_value!(value);
-                                    }
-                                    OsrOutcome::Exited => {
-                                        let flow =
-                                            crate::emacs_core::jit::compile::take_pending_flow()
-                                                .expect("an OSR exit stashes its flow");
-                                        resume_flow!(flow)
+                                let legacy_ok = !self.ctx.legacy_jit_withdrawn()
+                                    && crate::emacs_core::jit::jit_runtime_enabled();
+                                let nmjit_ok = !OWNER
+                                    && !legacy_ok
+                                    && self.ctx.legacy_jit_withdrawn()
+                                    && self.ctx.cached_nmjit_era.is_some()
+                                    && self.bytecode_tier_policy
+                                        != BytecodeTierPolicy::InterpreterOnly
+                                    && super::super::eval::parallel_entry::owner_local::nmjit_enabled();
+                                if legacy_ok || nmjit_ok {
+                                    publish_phase!();
+                                    let outcome = if legacy_ok {
+                                        self.osr_transfer::<VERIFIED>(
+                                            func, frame_base, target, aux_stack,
+                                        )
+                                    } else {
+                                        self.nmjit_osr_transfer::<VERIFIED>(
+                                            func, frame_base, target, aux_stack, callers,
+                                        )
+                                    };
+                                    match outcome {
+                                        OsrOutcome::Interpret { pc, retry } => {
+                                            osr_tried = retry == OsrRetry::Latch;
+                                            rejoin_phase_checked!();
+                                            pc_local = pc;
+                                        }
+                                        OsrOutcome::Returned(value) => {
+                                            rejoin_phase!();
+                                            complete_value!(value);
+                                        }
+                                        OsrOutcome::Flow(flow) => resume_flow!(flow),
                                     }
                                 }
                             }

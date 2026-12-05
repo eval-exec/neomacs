@@ -121,7 +121,9 @@ pub(crate) use registry::{
     NmjitRegistryStats, PinnedNativeAnchorGuard,
 };
 #[cfg(feature = "jit")]
-pub(crate) use registry::{NmjitBcallProbe, NmjitBgMode, NmjitBgStats, NmjitLoopDispatch};
+pub(crate) use registry::{
+    NmjitBcallProbe, NmjitBgMode, NmjitBgStats, NmjitLoopDispatch, NmjitOsrProbe, OsrCacheKey,
+};
 pub(crate) use runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
     InterleavedDepthGuard, LeafCallGuard, MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS,

@@ -2441,3 +2441,59 @@ fn nmjit_owner_mid_loop_survives_retire_and_three_stops() {
     );
     ctx.green_teardown();
 }
+
+/// Structural `!OWNER` exclusion for Main-side `nmjit` OSR (`Slice 3.3b`):
+/// a parallel owner running a single-call hot loop in `Vm::run_loop` under
+/// `ForceSerialOwnerForTest` inside an open era MUST NEVER transfer into
+/// `nmjit_osr_transfer` (`nmjit_osr_transfers` delta == 0) and computes the
+/// exact result, whereas Main executing the same single-call loop transfers
+/// (`nmjit_osr_transfers` delta >= 1).
+#[cfg(feature = "jit")]
+#[test]
+fn nmjit_osr_excluded_on_parallel_owner() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    ctx.ensure_live_parallel_era().unwrap();
+
+    let expected: i64 = (0..50_000i64).map(|i| i % 256).sum();
+    let before_owner = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let owner_out = eval_printed(
+        &mut ctx,
+        "(let ((f (p4-bc 257 '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135) [0 256] 6)))
+           (p4-run f 50000))",
+    );
+    let after_owner = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    assert_eq!(owner_out, format!("({expected} t)"));
+    assert_eq!(
+        after_owner, before_owner,
+        "OWNER=true parallel owner must NEVER enter Main-side nmjit_osr_transfer (before={before_owner}, after={after_owner})"
+    );
+
+    // Identical single-call hot loop on Main (`OWNER=false`) MUST transfer.
+    let before_main = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    let main_out = eval_printed(
+        &mut ctx,
+        "(let ((f (p4-bc 257 '(192 137 137 3 87 131 19 0 1 1 193 166 92 178 2 84 130 2 0 1 135) [0 256] 6)))
+           (funcall f 50000))",
+    );
+    let after_main = ctx
+        .parallel_turn_stats_snapshot()
+        .unwrap()
+        .nmjit_osr_transfers;
+    assert_eq!(main_out, expected.to_string());
+    assert!(
+        after_main >= before_main + 1,
+        "Main single-call hot loop must transfer via nmjit OSR (before={before_main}, after={after_main})"
+    );
+
+    ctx.green_teardown();
+}

@@ -282,6 +282,7 @@ pub(crate) struct CompiledLoopCode {
     inlines_sqrt: bool,
     has_polls: bool,
     has_calls: bool,
+    osr_entry: Option<(u32, u16)>,
     direct_call_specs: Box<[DirectCallSpec]>,
     deopt_count: std::sync::atomic::AtomicU32,
     safepoints: Vec<SafepointEntry>,
@@ -342,12 +343,17 @@ impl CompiledLoopCode {
         self.supports_mid_body_deopt
     }
 
-    /// True iff this compiled leaf has NO safepoint polls and NO calls, so
-    /// another `nmjit` kernel can invoke it via the zero-spill `DirectCall`
-    /// fast path (`Slice 3.2c`).
+    /// True iff this compiled leaf has NO safepoint polls, NO calls, and is
+    /// not an OSR entry, so another `nmjit` kernel can invoke it via the
+    /// zero-spill `DirectCall` fast path (`Slice 3.2c`).
     #[inline]
     pub(crate) fn is_direct_call_leaf(&self) -> bool {
-        !self.has_polls && !self.has_calls
+        !self.has_polls && !self.has_calls && self.osr_entry.is_none()
+    }
+
+    #[inline]
+    pub(crate) fn osr_entry(&self) -> Option<(u32, u16)> {
+        self.osr_entry
     }
 
     #[inline]
@@ -387,6 +393,7 @@ impl CompiledLoopCode {
         inlines_sqrt: bool,
         has_polls: bool,
         has_calls: bool,
+        osr_entry: Option<(u32, u16)>,
         direct_call_specs: Vec<DirectCallSpec>,
         safepoints: Vec<SafepointEntry>,
         deopt_descs: Vec<DeoptDesc>,
@@ -406,6 +413,7 @@ impl CompiledLoopCode {
             inlines_sqrt,
             has_polls,
             has_calls,
+            osr_entry,
             direct_call_specs: direct_call_specs.into_boxed_slice(),
             deopt_count: std::sync::atomic::AtomicU32::new(0),
             safepoints,
@@ -598,6 +606,7 @@ impl CompiledLoopCode {
             inlines_sqrt: false,
             has_polls: !safepoints.is_empty(),
             has_calls: false,
+            osr_entry: None,
             direct_call_specs: Box::new([]),
             deopt_count: std::sync::atomic::AtomicU32::new(0),
             safepoints,

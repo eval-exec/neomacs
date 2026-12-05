@@ -330,6 +330,10 @@ pub(crate) enum DeoptReason {
     InterruptOrClosing = 2,
     /// Call-depth or unsupported dynamic edge.
     Fallback = 3,
+    /// OSR entry-time prologue rejection (e.g. `nargs != osr.depth` or
+    /// `world_heap == null`) BEFORE any loop iteration ran; caller resumes
+    /// interpreting cleanly at `target_pc` without replaying from `pc = 0`.
+    OsrEntryRejected = 4,
 }
 
 /// Where a bytecode operand or local value lives at a deopt point.
@@ -517,7 +521,11 @@ pub(crate) struct OwnerRuntimeV2 {
     pub(crate) deopt_out: *mut NmjitDeoptOut,
     /// Offset 56: checked-leaf nesting counter (`#17866`).
     pub(crate) leaf_depth: AtomicU32,
-    pub(crate) _pad_status: u32,
+    /// Offset 60: set to `1` by OSR-entry native code once it completes at
+    /// least one loop back-edge (`Opcode::Poll`) or observable post-guard
+    /// vector store (`Opcode::StoreVecElem`). Read on Main exit so entry-block
+    /// or iteration-0 header-guard deopts never count as an OSR transfer.
+    pub(crate) osr_progress: u32,
     /// Offset 64: status written by `nmjit_poll_slow_rust` because
     /// `CallConv::PreserveAll` preserves every register including `RAX`/`X0`
     /// and therefore takes void return (`JIT-MODERN-r1` Q3).
@@ -555,6 +563,7 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_NATIVE_DEPTH: i32 = offset_of!(Self, native_depth) as i32;
     pub(crate) const OFF_DEPTH_LIMIT: i32 = offset_of!(Self, depth_limit) as i32;
     pub(crate) const OFF_DEOPT_OUT: i32 = offset_of!(Self, deopt_out) as i32;
+    pub(crate) const OFF_OSR_PROGRESS: i32 = offset_of!(Self, osr_progress) as i32;
     pub(crate) const OFF_LAST_POLL_STATUS: i32 = offset_of!(Self, last_poll_status) as i32;
     pub(crate) const OFF_CALLEE_FUNC: i32 = offset_of!(Self, callee_func) as i32;
     pub(crate) const OFF_CALLEE_CONSTANTS_PTR: i32 = offset_of!(Self, callee_constants_ptr) as i32;
@@ -586,7 +595,7 @@ impl OwnerRuntimeV2 {
             registry: std::ptr::from_ref(registry),
             deopt_out: std::ptr::from_mut(deopt_out),
             leaf_depth: AtomicU32::new(0),
-            _pad_status: 0,
+            osr_progress: 0,
             last_poll_status: NmjitPollStatus::Continue as i64,
             callee_func: Value::NIL.bits() as u64,
             callee_constants_ptr: std::ptr::null(),

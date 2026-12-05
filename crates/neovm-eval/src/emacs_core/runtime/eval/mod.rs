@@ -7975,6 +7975,8 @@ pub(crate) use var_fast::var_cache_carrier_reset_probe_for_test;
 mod special_forms;
 
 mod apply;
+#[cfg(feature = "jit")]
+pub(crate) use apply::NmjitOsrMainRun;
 pub(crate) mod assoc_predicate;
 mod sort_predicate;
 

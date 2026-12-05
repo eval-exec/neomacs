@@ -656,6 +656,8 @@ pub(crate) struct TurnStats {
     pub(crate) owner_local_dispatches: sync::atomic::AtomicU64,
     /// Native `nmjit` kernel entries executed turn-free on parallel owners or Main.
     pub(crate) nmjit_dispatches: sync::atomic::AtomicU64,
+    /// Main-side `nmjit` on-stack replacement (OSR) transfers executed (`Slice 3.3b`).
+    pub(crate) nmjit_osr_transfers: sync::atomic::AtomicU64,
     /// Safepoint `on_poll` invocations observed inside compiled `nmjit` loops (`F3`).
     pub(crate) nmjit_poll_hits: sync::atomic::AtomicU64,
     /// Call transitions (`on_call`) observed from compiled `nmjit` frames.
@@ -713,6 +715,7 @@ pub(crate) struct TurnStatsSnapshot {
     pub(crate) world_turns_lent: u64,
     pub(crate) owner_local_dispatches: u64,
     pub(crate) nmjit_dispatches: u64,
+    pub(crate) nmjit_osr_transfers: u64,
     pub(crate) nmjit_poll_hits: u64,
     pub(crate) nmjit_call_transitions: u64,
     pub(crate) escapes: u64,
@@ -789,6 +792,7 @@ impl TurnStats {
             world_turns_lent: self.world_turns_lent.load(Relaxed),
             owner_local_dispatches: self.owner_local_dispatches.load(Relaxed),
             nmjit_dispatches: self.nmjit_dispatches.load(Relaxed),
+            nmjit_osr_transfers: self.nmjit_osr_transfers.load(Relaxed),
             nmjit_poll_hits: self.nmjit_poll_hits.load(Relaxed),
             nmjit_call_transitions: self.nmjit_call_transitions.load(Relaxed),
             escapes: self.escapes.load(Relaxed),

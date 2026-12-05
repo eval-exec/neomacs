@@ -187,6 +187,8 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         count(stats.owner_local_dispatches),
         Value::keyword_by_name(":nmjit-dispatches"),
         count(stats.nmjit_dispatches),
+        Value::keyword_by_name(":nmjit-osr-transfers"),
+        count(stats.nmjit_osr_transfers),
         Value::keyword_by_name(":nmjit-poll-hits"),
         count(stats.nmjit_poll_hits),
         Value::keyword_by_name(":nmjit-call-transitions"),
