@@ -408,35 +408,129 @@ std::cfg_select! {
         }
 
         const DEVICE_FACE_CACHE_CAP: usize = 32;
+        const DEVICE_SIZE_CACHE_CAP: usize = 32;
 
-        struct SizedDeviceFace {
+        // FreeType 2 `<freetype/ftsizes.h>` functions compiled into core
+        // `ftbase` (`ftobjs.c`), not exposed directly by `freetype-sys`.
+        unsafe extern "C" {
+            fn FT_New_Size(
+                face: freetype::freetype_sys::FT_Face,
+                size: *mut freetype::freetype_sys::FT_Size,
+            ) -> freetype::freetype_sys::FT_Error;
+            fn FT_Done_Size(
+                size: freetype::freetype_sys::FT_Size,
+            ) -> freetype::freetype_sys::FT_Error;
+            fn FT_Activate_Size(
+                size: freetype::freetype_sys::FT_Size,
+            ) -> freetype::freetype_sys::FT_Error;
+        }
+
+        /// Owned FreeType `FT_Size` attached to a parent `CachedDeviceFace`.
+        ///
+        /// Safety invariant: every `OwnedFtSize` must be dropped while its
+        /// parent `freetype::Face` is still alive. `CachedDeviceFace` enforces
+        /// this by declaring `sizes` before `face` (Rust drops fields in
+        /// declaration order).
+        struct OwnedFtSize(freetype::freetype_sys::FT_Size);
+
+        impl OwnedFtSize {
+            fn new(face: &mut freetype::Face) -> Result<Self, DeviceFontProbeError> {
+                let mut raw: freetype::freetype_sys::FT_Size = std::ptr::null_mut();
+                // SAFETY: `face.raw_mut()` points to a live, uniquely borrowed
+                // `FT_FaceRec`; `raw` is a valid out-pointer that `FT_New_Size`
+                // initializes on return 0.
+                let status = unsafe { FT_New_Size(std::ptr::from_mut(face.raw_mut()), &mut raw) };
+                if status != 0 {
+                    return Err(freetype::Error::from(status).into());
+                }
+                debug_assert!(!raw.is_null());
+                Ok(Self(raw))
+            }
+
+            fn activate(&self) -> Result<(), DeviceFontProbeError> {
+                // SAFETY: `self.0` belongs to the enclosing live `FT_Face`.
+                let status = unsafe { FT_Activate_Size(self.0) };
+                if status != 0 {
+                    return Err(freetype::Error::from(status).into());
+                }
+                Ok(())
+            }
+        }
+
+        impl Drop for OwnedFtSize {
+            fn drop(&mut self) {
+                // SAFETY: `CachedDeviceFace` drops `sizes` before `face`, so
+                // the parent `FT_Face` is still alive. FreeType's `FT_Done_Size`
+                // unlinks `self.0` from `face->sizes_list` and resets
+                // `face->size` to a remaining size if active.
+                unsafe {
+                    let _ = FT_Done_Size(self.0);
+                }
+            }
+        }
+
+        struct CachedDeviceFace {
             file: String,
             selector: FreeTypeFaceSelector,
             weight: DeviceFontWeight,
-            size: DeviceFontPixelSize,
+            // Drop order: every `OwnedFtSize` must call `FT_Done_Size` before
+            // `face` calls `FT_Done_Face`.
+            sizes: std::collections::VecDeque<(DeviceFontPixelSize, OwnedFtSize)>,
             face: freetype::Face,
         }
 
-        impl SizedDeviceFace {
+        impl CachedDeviceFace {
             fn matches(&self, request: &ExactDeviceFontRequest<'_>) -> bool {
                 self.file == request.file
                     && self.selector == request.selector
                     && self.weight == request.weight
-                    && self.size == request.size
+            }
+
+            /// Activate the `FT_Size` for `size`, creating and sizing it once
+            /// on a miss. Returns `Ok(true)` iff a new `FT_Size` was created.
+            fn activate_size(
+                &mut self,
+                size: DeviceFontPixelSize,
+            ) -> Result<bool, DeviceFontProbeError> {
+                if let Some(index) = self.sizes.iter().position(|(cached, _)| *cached == size) {
+                    let entry = self
+                        .sizes
+                        .remove(index)
+                        .expect("matched FT_Size is present");
+                    self.sizes.push_front(entry);
+                    self.sizes[0].1.activate()?;
+                    return Ok(false);
+                }
+                let ft_size = OwnedFtSize::new(&mut self.face)?;
+                ft_size.activate()?;
+                self.face.set_pixel_sizes(size.get(), size.get())?;
+                if self.sizes.len() == DEVICE_SIZE_CACHE_CAP {
+                    self.sizes.pop_back();
+                }
+                self.sizes.push_front((size, ft_size));
+                Ok(true)
             }
         }
 
-        /// Exact sized faces owned by one layout font service.
+        /// Unscaled faces owned by one layout font service, each sharing one
+        /// `FT_Face` across cached per-pixel-size `FT_Size` objects.
         #[derive(Default)]
         pub(crate) struct DeviceFaceCache {
             // Keep faces before their library so they are dropped first.
-            faces: std::collections::VecDeque<SizedDeviceFace>,
+            faces: std::collections::VecDeque<CachedDeviceFace>,
             library: Option<Library>,
+            #[cfg(test)]
+            size_creates: usize,
         }
 
         impl DeviceFaceCache {
             pub(crate) fn clear(&mut self) {
                 self.faces.clear();
+            }
+
+            #[cfg(test)]
+            pub(crate) fn total_cached_sizes(&self) -> usize {
+                self.faces.iter().map(|face| face.sizes.len()).sum()
             }
 
             pub(crate) fn glyph_advance(
@@ -496,24 +590,38 @@ std::cfg_select! {
                 request: &ExactDeviceFontRequest<'_>,
             ) -> Result<&freetype::Face, DeviceFontProbeError> {
                 if let Some(index) = self.faces.iter().position(|face| face.matches(request)) {
-                    let face = self.faces.remove(index).expect("matched face is present");
-                    self.faces.push_front(face);
+                    let mut cached = self.faces.remove(index).expect("matched face is present");
+                    let created = cached.activate_size(request.size);
+                    self.faces.push_front(cached);
+                    let created = created?;
+                    #[cfg(test)]
+                    if created {
+                        self.size_creates += 1;
+                    }
+                    let _ = created;
                 } else {
                     if self.library.is_none() {
                         self.library = Some(Library::init()?);
                     }
                     let library = self.library.as_ref().expect("library was initialized");
-                    let face = open_device_face(library, request)?;
-                    if self.faces.len() == DEVICE_FACE_CACHE_CAP {
-                        self.faces.pop_back();
-                    }
-                    self.faces.push_front(SizedDeviceFace {
+                    let face = open_unscaled_device_face(library, request)?;
+                    let mut cached = CachedDeviceFace {
                         file: request.file.to_owned(),
                         selector: request.selector,
                         weight: request.weight,
-                        size: request.size,
+                        sizes: std::collections::VecDeque::new(),
                         face,
-                    });
+                    };
+                    let created = cached.activate_size(request.size)?;
+                    if self.faces.len() == DEVICE_FACE_CACHE_CAP {
+                        self.faces.pop_back();
+                    }
+                    self.faces.push_front(cached);
+                    #[cfg(test)]
+                    if created {
+                        self.size_creates += 1;
+                    }
+                    let _ = created;
                 }
                 Ok(&self.faces[0].face)
             }
@@ -534,11 +642,12 @@ std::cfg_select! {
             measure: impl FnOnce(&freetype::Face, LoadFlag) -> Result<T, DeviceFontProbeError>,
         ) -> Result<T, DeviceFontProbeError> {
             let library = Library::init()?;
-            let face = open_device_face(&library, request)?;
+            let mut face = open_unscaled_device_face(&library, request)?;
+            face.set_pixel_sizes(request.size.get(), request.size.get())?;
             measure(&face, device_load_flags(request)?)
         }
 
-        fn open_device_face(
+        fn open_unscaled_device_face(
             library: &Library,
             request: &ExactDeviceFontRequest<'_>,
         ) -> Result<freetype::Face, DeviceFontProbeError> {
@@ -552,7 +661,6 @@ std::cfg_select! {
                 DeviceFontWeight::Explicit(weight) => apply_wght_axis_checked(library, &mut face, weight)?,
                 DeviceFontWeight::LegacyBestEffort(weight) => apply_wght_axis(library, &mut face, weight),
             }
-            face.set_pixel_sizes(request.size.get(), request.size.get())?;
             Ok(face)
         }
 

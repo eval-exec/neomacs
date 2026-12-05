@@ -214,9 +214,12 @@ fn per_glyph_device_path_remeasures_with_new_flags_after_policy_edge() {
         GraphicalDisplayIdentity, geometry::DeviceScale,
     };
 
-    let file = neomacs_test_fonts::noto_sans_variable();
+    // Use TrueType-hinted proportional DejaVu Sans so Full/Slight/None produce
+    // distinct advances on both FreeType 2.13.2 (bundled / Ubuntu CI) and newer
+    // system FreeType builds.
+    let file = neomacs_test_fonts::dejavu_2_37().sans_regular();
     let catalog = test_catalog::TestFontCatalog::from_files(&[file])
-        .expect("pinned proportional Noto Sans")
+        .expect("pinned proportional DejaVu Sans")
         .to_native_fontconfig();
     let mut service = catalog.metrics_service();
     let display = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::Wayland);
@@ -229,33 +232,35 @@ fn per_glyph_device_path_remeasures_with_new_flags_after_policy_edge() {
 
     let chars = ['W', 'm', 'i', 'α', 'β'];
     let policies = [
-        DesktopFontHinting::Full,
-        DesktopFontHinting::Slight,
-        DesktopFontHinting::None,
-        DesktopFontHinting::Full,
+        (DesktopFontAntialias::Grayscale, DesktopFontHinting::Full),
+        (DesktopFontAntialias::Grayscale, DesktopFontHinting::Slight),
+        (DesktopFontAntialias::Grayscale, DesktopFontHinting::None),
+        (DesktopFontAntialias::None, DesktopFontHinting::Full),
+        (DesktopFontAntialias::Grayscale, DesktopFontHinting::Full),
     ];
     let mut saw_policy_difference = false;
     let mut first_widths: std::collections::HashMap<(u32, char), f32> =
         std::collections::HashMap::new();
 
-    for (step, hinting) in policies.into_iter().enumerate() {
+    for (step, (antialias, hinting)) in policies.into_iter().enumerate() {
         if step > 0 {
             display.observe_font_render_options(DesktopFontRenderOptions {
-                antialias: DesktopFontAntialias::Grayscale,
+                antialias,
                 hinting,
                 ..Default::default()
             });
             let update = service.synchronize_font_catalog();
             assert!(
                 update.rendering_changed,
-                "policy edge step {step} ({hinting:?}) must invalidate layout font caches"
+                "policy edge step {step} ({antialias:?}/{hinting:?}) must invalidate layout font caches"
             );
         }
         for pixels in 8..=20 {
-            let selection = RealizedFaceFontSelection::new("Noto Sans", 400, false, pixels as f32);
+            let selection =
+                RealizedFaceFontSelection::new("DejaVu Sans", 400, false, pixels as f32);
             let font = service
                 .materialized_font_for_realized_face_char('α', selection)
-                .expect("materialized proportional Noto Sans face");
+                .expect("materialized proportional DejaVu Sans face");
             assert_eq!(font.font.identity.file_path.as_deref(), file.to_str());
             assert!(matches!(
                 font.font.glyph_advance,
