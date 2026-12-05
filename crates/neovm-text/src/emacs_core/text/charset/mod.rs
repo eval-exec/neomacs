@@ -840,8 +840,7 @@ impl CharsetRegistry {
     /// A name already in the hash keeps the id in its current vector and
     /// overwrites `charset_table[id]` (`charset.c:1114-1154`). Only that name's
     /// hash slot receives the new attribute vector. The ordered list gains an
-    /// entry only the first time this identity appears there, so a preseeded
-    /// charset still takes its Lisp definition's priority position.
+    /// entry only the first time this identity appears there.
     fn define_charset(&mut self, mut info: CharsetInfo) {
         Self::prepare_defined_plist(&mut info);
         let name = info.name;
@@ -963,25 +962,6 @@ impl CharsetRegistry {
         eight_bit.method = CharsetMethod::Offset(0x3FFF80);
         self.register_builtin(eight_bit, materialize_plists);
 
-        // unicode-bmp and latin-iso8859-1 are *Lisp* charsets in GNU
-        // (mule-conf.el).  neomacs pre-seeds them so the runtime can use them
-        // before loadup, but they must enter the ordered list only when
-        // mule-conf.el's `define-charset` runs (at GNU's position), so register
-        // them WITHOUT adding to the ordered list here.
-        let mut bmp = Self::make_default(144, "unicode-bmp");
-        bmp.dimension = 2;
-        bmp.code_space = [0, 255, 0, 255, 0, 0, 0, 0];
-        bmp.max_code = 0xFFFF;
-        self.register_builtin_preseed(bmp, materialize_plists);
-
-        let mut latin1 = Self::make_default(5, "latin-iso8859-1");
-        latin1.code_space = [32, 127, 0, 0, 0, 0, 0, 0];
-        latin1.min_code = 32;
-        latin1.method = CharsetMethod::Offset(160);
-        latin1.iso_final_char = Some(65); // ISO final char 'A'
-        latin1.emacs_mule_id = Some(129);
-        self.register_builtin_preseed(latin1, materialize_plists);
-
         self.define_alias(intern("ucs"), intern("unicode"));
     }
 
@@ -993,22 +973,7 @@ impl CharsetRegistry {
     /// appends `:docstring`/`:short-name`/`:long-name` via put-charset-property.
     /// Charsets created from Lisp `define-charset` keep the plist they were
     /// defined with, so they go through the plain `register`.
-    fn register_builtin(&mut self, info: CharsetInfo, materialize_plists: bool) {
-        self.register_builtin_impl(info, true, materialize_plists);
-    }
-
-    /// Like `register_builtin`, but pre-seeds the charset without adding it to
-    /// the ordered/priority list (it is added when mule-conf.el redefines it).
-    fn register_builtin_preseed(&mut self, info: CharsetInfo, materialize_plists: bool) {
-        self.register_builtin_impl(info, false, materialize_plists);
-    }
-
-    fn register_builtin_impl(
-        &mut self,
-        mut info: CharsetInfo,
-        add_ordered: bool,
-        materialize_plists: bool,
-    ) {
+    fn register_builtin(&mut self, mut info: CharsetInfo, materialize_plists: bool) {
         // The canonical plist holds Lisp `Value`s (the `:code-space` vector
         // allocates on the tagged heap). `CharsetRegistry` is a thread-local
         // lazily built on whatever thread first needs it — including the GUI
@@ -1021,11 +986,7 @@ impl CharsetRegistry {
         if matches!(info.plist, CharsetPlist::Unmaterialized) && materialize_plists {
             info.plist = CharsetPlist::Set(Self::canonical_builtin_plist(&info));
         }
-        if add_ordered {
-            self.register(info);
-        } else {
-            self.register_preseed(info);
-        }
+        self.register(info);
     }
 
     /// GNU's C-level `define_charset_internal` plist (charset.c:1268-1273):
@@ -1072,15 +1033,6 @@ impl CharsetRegistry {
         self.register_inner(info, true);
     }
 
-    /// Insert a charset into the `charsets` map WITHOUT touching the ordered
-    /// (priority) list.  Used to pre-seed charsets that the runtime needs
-    /// before loadup but that mule-conf.el *redefines* (latin-iso8859-1,
-    /// unicode-bmp): their ordered-list slot must come from that later Lisp
-    /// `define-charset`, at GNU's position, not from the pre-seed.
-    fn register_preseed(&mut self, info: CharsetInfo) {
-        self.register_inner(info, false);
-    }
-
     fn register_inner(&mut self, mut info: CharsetInfo, add_ordered: bool) {
         // Ensure the plist includes :dimension so that Elisp
         // charset-dimension (which reads the plist) returns a value.
@@ -1121,11 +1073,7 @@ impl CharsetRegistry {
         // GNU's `Fdefine_charset_internal` appends every NEWLY-defined charset
         // to `Vcharset_ordered_list` (charset.c:1191-1219).  This is what makes
         // `charset-priority-list` return the full registered set in definition
-        // order.  Only add a charset the first time it enters the ordered list:
-        // some charsets (latin-iso8859-1, unicode-bmp) are pre-seeded in the
-        // `charsets` map but are *redefined* from mule-conf.el — their first
-        // appearance in the ordered list is at that (re)definition, matching
-        // GNU where they are pure Lisp charsets.
+        // order. Only add a charset the first time it enters the ordered list.
         if add_ordered {
             let resolved = if keep_public_identity { prior } else { name };
             if !self.priority.contains(&resolved) {
@@ -1135,8 +1083,7 @@ impl CharsetRegistry {
                 self.add_to_identity_order(resolved, supplementary_p);
                 // GNU appends Mule members on first definition, even when
                 // the ordinary priority list inserts before supplementary
-                // charsets (charset.c:1181-1189). Preseeded Lisp charsets enter
-                // here at their actual definition, preserving loadup order.
+                // charsets (charset.c:1181-1189).
                 if self
                     .charsets
                     .get(&resolved)
@@ -3251,8 +3198,7 @@ pub fn builtin_sort_charsets_in_state<H: TextHost>(eval: &mut H, args: Vec<Value
                         )
                     })?;
                 let identity = registry.resolve_name(name);
-                // GNU's list holds every defined charset. A charset that is
-                // only preseeded here, and not defined yet, ranks last.
+                // GNU's list holds every defined physical charset.
                 let rank = registry
                     .priority_identities
                     .iter()
