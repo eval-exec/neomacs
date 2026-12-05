@@ -38,7 +38,11 @@ runs:
         set -euo pipefail
         cache_dir="${{ inputs.cache-dir }}"
         mkdir -p "$cache_dir"
-        key=$(python3 scripts/ci/prefetch-font-fixtures.py --workspace "$GITHUB_WORKSPACE" --print-cache-key)
+        py=python3
+        if ! "$py" --version >/dev/null 2>&1; then
+          py=python
+        fi
+        key=$("$py" scripts/ci/prefetch-font-fixtures.py --workspace "$GITHUB_WORKSPACE" --print-cache-key)
         echo "key=${key}" >> "$GITHUB_OUTPUT"
         echo "NEOMACS_FONT_FIXTURE_CACHE=${cache_dir}" >> "$GITHUB_ENV"
 
@@ -61,5 +65,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        python3 scripts/ci/prefetch-font-fixtures.py --workspace "$GITHUB_WORKSPACE"
+        py=python3
+        if ! "$py" --version >/dev/null 2>&1; then
+          py=python
+        fi
+        "$py" scripts/ci/prefetch-font-fixtures.py --workspace "$GITHUB_WORKSPACE"
         echo "NEOMACS_FONT_FIXTURE_OFFLINE=1" >> "$GITHUB_ENV"

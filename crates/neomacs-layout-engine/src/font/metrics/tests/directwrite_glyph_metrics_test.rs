@@ -1,6 +1,41 @@
+//! Windows DirectWrite exact opened-font glyph metrics tests (#938 follow-up C 2/2).
+//!
+//! GNU Emacs 31.1 Windows comparison is UNATTESTED (no Windows oracle profile exists
+//! in `scripts/ci/`). Every assertion below is explicitly non-tautological:
+//! - (a) Structural, sign, coverage, cache, and refusal assertions (missing CJK /
+//!   astral / out-of-Unicode -> `None`, inkless space, zero-advance combining mark
+//!   with signed negative descent, `wght` 700 != 400, 32-entry LRU reuse/eviction,
+//!   and strict failure on unreplayable realizations).
+//! - (b) Independent SFNT provenance via `ttf_parser::Face::parse` on the raw pinned
+//!   font bytes (independent of DirectWrite): exact cmap glyph indices and GNU's
+//!   `round(advance * font_size / designUnitsPerEm)` formula (`src/w32dwrite.c:764-846`).
+
 use super::*;
 use crate::font_backend::exact_directwrite_face_opens;
 use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
+
+fn sfnt_glyph_index(path: &std::path::Path, ch: char) -> u32 {
+    let bytes = std::fs::read(path).expect("read pinned SFNT bytes");
+    let face = ttf_parser::Face::parse(&bytes, 0).expect("parse pinned SFNT");
+    u32::from(
+        face.glyph_index(ch)
+            .unwrap_or_else(|| panic!("pinned SFNT missing {ch:?}"))
+            .0,
+    )
+}
+
+fn sfnt_expected_rounded_advance(path: &std::path::Path, ch: char, font_size: f32) -> f32 {
+    let bytes = std::fs::read(path).expect("read pinned SFNT bytes");
+    let face = ttf_parser::Face::parse(&bytes, 0).expect("parse pinned SFNT");
+    let gid = face
+        .glyph_index(ch)
+        .unwrap_or_else(|| panic!("pinned SFNT missing {ch:?}"));
+    let hor_advance = face
+        .glyph_hor_advance(gid)
+        .unwrap_or_else(|| panic!("pinned SFNT missing hor_advance for {ch:?}"));
+    let upem = f32::from(face.units_per_em());
+    (f32::from(hor_advance) * font_size / upem).round()
+}
 
 fn directwrite_file_identity(
     path: &std::path::Path,
@@ -32,14 +67,24 @@ fn directwrite_opened_identity_glyph_metrics_preserve_ink_coverage_and_reuse() {
     assert_eq!(metrics.len(), characters.len());
 
     let x = metrics[0].expect("x glyph");
-    assert_eq!(x.code, 91, "DejaVu Sans Mono glyph index for 'x'");
-    assert!(x.extents.advance_px > 0.0);
+    assert_eq!(x.code, sfnt_glyph_index(file, 'x'));
+    assert_eq!(x.code, 91, "DejaVu Sans Mono SFNT cmap glyph index for 'x'");
+    assert_eq!(
+        x.extents.advance_px,
+        sfnt_expected_rounded_advance(file, 'x', 16.0),
+        "GNU w32dwrite.c:824-846 rounded advance from independent SFNT design metrics"
+    );
     assert!(x.extents.rbearing_px > x.extents.lbearing_px);
     assert!(x.extents.ascent_px > 0.0);
     assert!(x.extents.descent_px >= 0.0);
 
     let space = metrics[1].expect("space is a present glyph without ink");
-    assert!(space.extents.advance_px > 0.0);
+    assert_eq!(space.code, sfnt_glyph_index(file, ' '));
+    assert_eq!(
+        space.extents.advance_px,
+        sfnt_expected_rounded_advance(file, ' ', 16.0),
+        "space advance from independent SFNT design metrics"
+    );
     assert_eq!(space.extents.lbearing_px, space.extents.rbearing_px);
     assert_eq!(space.extents.ascent_px, 0.0);
     assert_eq!(space.extents.descent_px, 0.0);
@@ -109,7 +154,8 @@ fn directwrite_opened_identity_glyph_metrics_keep_zero_advance_signed_ink_and_as
         .font_glyph_metrics_in_identity(&identity, 14.0, &[0x0301])
         .expect("combining mark metrics");
     let mark = metrics[0].expect("zero advance does not mean missing");
-    assert_eq!(mark.code, 708, "FreeSerif glyph index for U+0301");
+    assert_eq!(mark.code, sfnt_glyph_index(file, '\u{0301}'));
+    assert_eq!(mark.code, 708, "FreeSerif SFNT cmap glyph index for U+0301");
     assert_eq!(mark.extents.advance_px, 0.0);
     assert!(
         mark.extents.lbearing_px < 0.0,
@@ -131,8 +177,16 @@ fn directwrite_opened_identity_glyph_metrics_keep_zero_advance_signed_ink_and_as
         .font_glyph_metrics_in_identity(&identity, 14.0, &[0x1D400, 0x1F9FF])
         .expect("astral scalar metrics");
     let math_a = astral[0].expect("FreeSerif covers astral U+1D400");
-    assert_eq!(math_a.code, 6950, "FreeSerif glyph index for U+1D400");
-    assert!(math_a.extents.advance_px > 0.0);
+    assert_eq!(math_a.code, sfnt_glyph_index(file, '\u{1D400}'));
+    assert_eq!(
+        math_a.code, 6950,
+        "FreeSerif SFNT cmap glyph index for U+1D400"
+    );
+    assert_eq!(
+        math_a.extents.advance_px,
+        sfnt_expected_rounded_advance(file, '\u{1D400}', 14.0),
+        "astral U+1D400 advance from independent SFNT design metrics"
+    );
     assert!(math_a.extents.ascent_px > 0.0);
     assert!(
         astral[1].is_none(),
