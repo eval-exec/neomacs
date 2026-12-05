@@ -9,7 +9,7 @@ use crate::font_backend::{
 };
 use freetype::face::LoadFlag;
 use neomacs_display_protocol::geometry::DeviceScale;
-use neomacs_font_materializer::fontconfig::FontconfigContext;
+use neomacs_font_materializer::fontconfig::{FontconfigContext, PolicyLookup};
 use neomacs_font_materializer::{GlyphTextExtents, GlyphTextMetrics};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -132,17 +132,17 @@ impl FontBackend for PolicyBackend {
         self.catalog.list_candidates(query)
     }
 
-    fn render_options(
+    fn render_policy(
         &self,
         file: &str,
         selector: u32,
         size: f32,
         weight: Option<f32>,
-    ) -> Option<neomacs_font_materializer::fontconfig::FontRenderOptions> {
+    ) -> PolicyLookup {
         self.queries.policy.fetch_add(1, Ordering::Relaxed);
         match &self.policy {
-            NativePolicy::Unavailable => None,
-            NativePolicy::Config(config) => config.render_options(file, selector, size, weight),
+            NativePolicy::Unavailable => PolicyLookup::Unavailable,
+            NativePolicy::Config(config) => config.render_policy(file, selector, size, weight),
         }
     }
 
@@ -175,6 +175,22 @@ fn isolated_policy(file: &Path, rules: &str) -> TestFontconfig {
     let family = FontFamilyName::new("FreeSerif").unwrap();
     TestFontconfig::with_pattern_rules(&[file.to_path_buf()], &family, &family, &family, rules)
         .unwrap()
+}
+
+fn desktop(
+    service: &mut FontMetricsService,
+    hinting: neomacs_display_protocol::DesktopFontHinting,
+) {
+    use neomacs_display_protocol::{
+        DesktopFontAntialias, DesktopFontRenderOptions, GraphicalBackend,
+    };
+    let display = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::Wayland);
+    display.observe_font_render_options(DesktopFontRenderOptions {
+        antialias: DesktopFontAntialias::Grayscale,
+        hinting,
+        ..Default::default()
+    });
+    service.set_display_identity(display);
 }
 
 /// Independent same-build FT face: the explicitly specified target does not
@@ -250,6 +266,11 @@ fn opened_font_policy_absence_uses_exact_system_policy_without_substitution() {
         LoadFlag::TARGET_LIGHT.bits()
     );
     let expected = reference(b, CHARACTERS, LoadFlag::TARGET_LIGHT);
+    let full_expected = reference(b, CHARACTERS, LoadFlag::TARGET_NORMAL);
+    assert_ne!(
+        expected, full_expected,
+        "the fixture must distinguish hinting targets"
+    );
     assert_ne!(
         expected,
         reference(a, CHARACTERS, LoadFlag::TARGET_LIGHT),
@@ -294,9 +315,26 @@ fn opened_font_policy_absence_uses_exact_system_policy_without_substitution() {
         selected
             .font_glyph_metrics_in_identity(&identity, 16.0, CHARACTERS)
             .unwrap(),
-        reference(b, CHARACTERS, LoadFlag::TARGET_NORMAL)
+        full_expected
     );
     assert_eq!(selected_queries.selection.load(Ordering::Relaxed), 0);
+
+    desktop(
+        &mut selected,
+        neomacs_display_protocol::DesktopFontHinting::Slight,
+    );
+    let applied = crate::font::resolver::desktop_policy_applications();
+    assert_eq!(
+        selected
+            .font_glyph_metrics_in_identity(&identity, 16.0, CHARACTERS)
+            .unwrap(),
+        expected
+    );
+    assert_eq!(
+        crate::font::resolver::desktop_policy_applications() - applied,
+        1,
+        "native policy receives desktop overrides exactly once"
+    );
 
     // A genuine native-authority refusal must not become a successful system
     // retry. This mirrors the existing materializer embolden refusal fixture.
@@ -310,11 +348,21 @@ fn opened_font_policy_absence_uses_exact_system_policy_without_substitution() {
             .is_none()
     );
     let (mut refusal, refusal_queries) = service(&catalog, NativePolicy::Config(refused));
+    desktop(
+        &mut refusal,
+        neomacs_display_protocol::DesktopFontHinting::Full,
+    );
+    let applied = crate::font::resolver::desktop_policy_applications();
     assert!(
         refusal
             .font_glyph_metrics_in_identity(&identity, 16.0, CHARACTERS)
             .is_err(),
         "system success cannot erase an authoritative synthesis refusal"
+    );
+    assert_eq!(
+        crate::font::resolver::desktop_policy_applications() - applied,
+        0,
+        "a native refusal never reaches desktop overrides or fallback"
     );
     assert_eq!(refusal_queries.selection.load(Ordering::Relaxed), 0);
 
@@ -382,5 +430,23 @@ fn opened_font_policy_absence_uses_exact_system_policy_without_substitution() {
         expected
     );
     assert_eq!(crate::font::probe::exact_face_opens() - before, 2);
+    assert_eq!(queries.selection.load(Ordering::Relaxed), 0);
+
+    desktop(
+        &mut service,
+        neomacs_display_protocol::DesktopFontHinting::Full,
+    );
+    let applied = crate::font::resolver::desktop_policy_applications();
+    assert_eq!(
+        service
+            .font_glyph_metrics_in_identity(&identity, 16.0, CHARACTERS)
+            .unwrap(),
+        full_expected
+    );
+    assert_eq!(
+        crate::font::resolver::desktop_policy_applications() - applied,
+        1,
+        "system fallback receives desktop overrides exactly once"
+    );
     assert_eq!(queries.selection.load(Ordering::Relaxed), 0);
 }

@@ -347,6 +347,46 @@ pub struct FontRenderOptions {
     lcd_filter: Filter,
 }
 
+/// Policy supplied by one Fontconfig authority. Only an unavailable query is
+/// eligible for a caller's alternative authority; a refusal must be retained.
+#[derive(Clone, Copy, Debug)]
+pub enum PolicyLookup {
+    Provided(FontRenderOptions),
+    Unavailable,
+    Refused(PolicyRefusal),
+}
+
+impl PolicyLookup {
+    /// Preserve the success-only API for callers that do not retry elsewhere.
+    pub fn into_options(self) -> Option<FontRenderOptions> {
+        match self {
+            Self::Provided(options) => Some(options),
+            Self::Unavailable | Self::Refused(_) => None,
+        }
+    }
+}
+
+/// An exact request or native realization that this materializer cannot replay.
+#[derive(Clone, Copy, Debug, thiserror::Error, PartialEq, Eq)]
+pub enum PolicyRefusal {
+    #[error("font path contains a NUL byte")]
+    InvalidPath,
+    #[error("font selector cannot be represented by Fontconfig")]
+    InvalidSelector,
+    #[error("font weight must be finite and between 1 and 1000")]
+    InvalidWeight,
+    #[error("synthetic bold rendering cannot be replayed")]
+    SyntheticBold,
+    #[error("font matrix transformation cannot be replayed")]
+    Transform,
+    #[error("unsupported Fontconfig hintstyle {0}")]
+    UnsupportedHintstyle(i32),
+    #[error("unsupported Fontconfig rgba {0}")]
+    UnsupportedRgba(i32),
+    #[error("unsupported Fontconfig lcdfilter {0}")]
+    UnsupportedLcdFilter(i32),
+}
+
 #[derive(Clone, Copy, Debug)]
 enum FontMetricMode {
     Alpha,
@@ -547,7 +587,7 @@ impl<'a> FontconfigContext<'a> {
                 fontdb::Style::Oblique => 110,
             },
         )?;
-        self.prepare_options(pattern)
+        self.prepare_options(pattern).into_options()
     }
 
     /// Read attributes of the exact selected file/selector; the returned match
@@ -569,22 +609,40 @@ impl<'a> FontconfigContext<'a> {
         size: f32,
         weight: Option<f32>,
     ) -> Option<FontRenderOptions> {
-        let file = CString::new(file.as_os_str().as_bytes()).ok()?;
+        self.policy_for_file_with_weight(file, selector, size, weight)
+            .into_options()
+    }
+
+    /// Resolve policy without erasing a deliberate refusal into absence.
+    /// The matched pattern supplies rendering options, never a replacement file.
+    pub fn policy_for_file_with_weight(
+        &self,
+        file: &Path,
+        selector: u32,
+        size: f32,
+        weight: Option<f32>,
+    ) -> PolicyLookup {
+        let Ok(file) = CString::new(file.as_os_str().as_bytes()) else {
+            return PolicyLookup::Refused(PolicyRefusal::InvalidPath);
+        };
+        let Ok(selector) = i32::try_from(selector) else {
+            return PolicyLookup::Refused(PolicyRefusal::InvalidSelector);
+        };
         let mut count = 0;
         // SAFETY: terminated filename and writable count; a successful query
         // returns a new pattern uniquely owned by its RAII guard.
-        let pattern = Pattern(NonNull::new(unsafe {
-            fc::FcFreeTypeQuery(
-                file.as_ptr().cast(),
-                i32::try_from(selector).ok()?,
-                ptr::null_mut(),
-                &mut count,
-            )
-        })?);
-        pattern.double(c"pixelsize", size.into())?;
+        let Some(pattern) = NonNull::new(unsafe {
+            fc::FcFreeTypeQuery(file.as_ptr().cast(), selector, ptr::null_mut(), &mut count)
+        }) else {
+            return PolicyLookup::Unavailable;
+        };
+        let pattern = Pattern(pattern);
+        if pattern.double(c"pixelsize", size.into()).is_none() {
+            return PolicyLookup::Unavailable;
+        }
         if let Some(weight) = weight {
             if !weight.is_finite() || !(1.0..=1000.0).contains(&weight) {
-                return None;
+                return PolicyLookup::Refused(PolicyRefusal::InvalidWeight);
             }
             // FcFreeTypeQuery describes the file's default/named instance,
             // while the caller replays this explicit weight. Keeping Regular's
@@ -606,31 +664,39 @@ impl<'a> FontconfigContext<'a> {
             }
             // SAFETY: the pattern is owned; weight conversion is pure.
             unsafe { fc::FcPatternDel(pattern.raw(), c"weight".as_ptr()) };
-            pattern.integer(c"weight", unsafe {
-                FcWeightFromOpenType(weight.round() as i32)
-            })?;
+            if pattern
+                .integer(c"weight", unsafe {
+                    FcWeightFromOpenType(weight.round() as i32)
+                })
+                .is_none()
+            {
+                return PolicyLookup::Unavailable;
+            }
         }
 
         self.prepare_options(pattern)
     }
 
-    fn prepare_options(&self, pattern: Pattern) -> Option<FontRenderOptions> {
+    fn prepare_options(&self, pattern: Pattern) -> PolicyLookup {
         // SAFETY: pattern is live and owned; null config means Fontconfig's
         // current configuration. Defaults/substitution do not open our font.
         unsafe {
             if fc::FcConfigSubstitute(self.raw, pattern.raw(), fc::FcMatchPattern) == 0 {
-                return None;
+                return PolicyLookup::Unavailable;
             }
             fc::FcDefaultSubstitute(pattern.raw());
         }
         let mut result = fc::FcResultNoMatch;
         // SAFETY: a successful match returns a separately owned pattern. It
         // supplies rendering options only: font bytes/index above remain exact.
-        let matched = Pattern(NonNull::new(unsafe {
-            fc::FcFontMatch(self.raw, pattern.raw(), &mut result)
-        })?);
+        let Some(matched) =
+            NonNull::new(unsafe { fc::FcFontMatch(self.raw, pattern.raw(), &mut result) })
+        else {
+            return PolicyLookup::Unavailable;
+        };
+        let matched = Pattern(matched);
         if result != fc::FcResultMatch {
-            return None;
+            return PolicyLookup::Unavailable;
         }
         // Reproduce ftfont_fix_match's rendering-only overrides. In particular,
         // the query's false hinting/antialias and explicit hintstyle survive a
@@ -648,12 +714,12 @@ impl<'a> FontconfigContext<'a> {
                 .or_else(|| matched.get_integer(name))
         };
         // Matrix synthesis and emboldening require another replay contract.
-        if pattern.boolean(c"embolden") == Some(true)
-            || matched.boolean(c"embolden") == Some(true)
-            || pattern.has_transform()
-            || matched.has_transform()
+        if pattern.boolean(c"embolden") == Some(true) || matched.boolean(c"embolden") == Some(true)
         {
-            return None;
+            return PolicyLookup::Refused(PolicyRefusal::SyntheticBold);
+        }
+        if pattern.has_transform() || matched.has_transform() {
+            return PolicyLookup::Refused(PolicyRefusal::Transform);
         }
         let hinting = if !flag(c"hinting", true) {
             Hinting::None
@@ -663,33 +729,37 @@ impl<'a> FontconfigContext<'a> {
                 1 => Hinting::Slight,
                 2 => Hinting::Medium,
                 3 => Hinting::Full,
-                _ => return None,
+                value => {
+                    return PolicyLookup::Refused(PolicyRefusal::UnsupportedHintstyle(value));
+                }
             }
         };
         let rgba = integer(c"rgba").unwrap_or(0);
-        Some(FontRenderOptions {
+        let horizontal_lcd = match rgba {
+            0..=2 => true,
+            3..=5 => false,
+            value => return PolicyLookup::Refused(PolicyRefusal::UnsupportedRgba(value)),
+        };
+        let lcd_filter = match integer(c"lcdfilter").unwrap_or(1) {
+            0 => Filter::None,
+            1 => Filter::Default,
+            2 => Filter::Light,
+            3 => Filter::Legacy,
+            value => return PolicyLookup::Refused(PolicyRefusal::UnsupportedLcdFilter(value)),
+        };
+        PolicyLookup::Provided(FontRenderOptions {
             hinting,
             antialias: flag(c"antialias", true),
             // Unlike hinting/hintstyle, ftfont_fix_match does not override
             // the prepared font's autohint value with the query's value.
             autohint: matched.boolean(c"autohint").unwrap_or(false),
-            horizontal_lcd: match rgba {
-                0..=2 => true,
-                3..=5 => false,
-                _ => return None,
-            },
+            horizontal_lcd,
             metrics_mode: MetricPolicy::Pattern(match rgba {
                 1 | 2 => FontMetricMode::HorizontalSubpixel,
                 3 | 4 => FontMetricMode::VerticalSubpixel,
                 _ => FontMetricMode::Alpha,
             }),
-            lcd_filter: match integer(c"lcdfilter").unwrap_or(1) {
-                0 => Filter::None,
-                1 => Filter::Default,
-                2 => Filter::Light,
-                3 => Filter::Legacy,
-                _ => return None,
-            },
+            lcd_filter,
         })
     }
 }

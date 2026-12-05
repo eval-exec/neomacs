@@ -555,22 +555,31 @@ pub trait FontBackend: Send {
     }
 
     /// Native render policy uses the same catalog authority as selection.
+    /// Only an unavailable provider permits another authority to supply policy.
     #[cfg(target_os = "linux")]
-    fn render_options(
+    fn render_policy(
         &self,
         file: &str,
         selector: u32,
         size: f32,
         weight: Option<f32>,
-    ) -> Option<neomacs_font_materializer::fontconfig::FontRenderOptions> {
+    ) -> neomacs_font_materializer::fontconfig::PolicyLookup {
+        use neomacs_font_materializer::fontconfig::{FontconfigContext, PolicyLookup};
         #[cfg(test)]
         if let crate::font::metrics::test_catalog::TestFontCatalogSource::Fixture(catalog) =
             self.test_catalog()
         {
-            return catalog.render_options(file, selector, size, weight);
+            return catalog.render_policy(file, selector, size, weight);
         }
-        neomacs_font_materializer::fontconfig::FontconfigContext::system()?
-            .options_for_file_with_weight(std::path::Path::new(file), selector, size, weight)
+        match FontconfigContext::system() {
+            Some(context) => context.policy_for_file_with_weight(
+                std::path::Path::new(file),
+                selector,
+                size,
+                weight,
+            ),
+            None => PolicyLookup::Unavailable,
+        }
     }
 
     fn match_font_spec(&self, query: &FontCandidateQuery) -> FontDriverMatch {

@@ -149,6 +149,29 @@ impl<'a> ExactDeviceFontRequest<'a> {
         self
     }
 
+    /// Resolve policy for this exact file, selector, physical size and weight.
+    /// The system match supplies rendering options; it cannot replace the face.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn system_render_policy(
+        &self,
+    ) -> neomacs_font_materializer::fontconfig::PolicyLookup {
+        use neomacs_font_materializer::fontconfig::{FontconfigContext, PolicyLookup};
+        let Some(context) = FontconfigContext::system() else {
+            return PolicyLookup::Unavailable;
+        };
+        context.policy_for_file_with_weight(
+            std::path::Path::new(self.file),
+            self.selector.0,
+            self.size.get() as f32,
+            match self.weight {
+                DeviceFontWeight::Default => None,
+                DeviceFontWeight::Explicit(weight) | DeviceFontWeight::LegacyBestEffort(weight) => {
+                    Some(weight)
+                }
+            },
+        )
+    }
+
     fn from_identity(
         identity: &'a ResolvedFontIdentity,
         size: crate::font_backend::FontSelectionSize,
@@ -534,12 +557,8 @@ std::cfg_select! {
         }
 
         fn device_load_flags(request: &ExactDeviceFontRequest<'_>) -> Result<LoadFlag, DeviceFontProbeError> {
-            let options = request.options.or_else(|| {
-                FontconfigContext::system()?.options_for_file_with_weight(
-                    std::path::Path::new(request.file), request.selector.0, request.size.get() as f32,
-                    match request.weight { DeviceFontWeight::Default => None, DeviceFontWeight::Explicit(weight) | DeviceFontWeight::LegacyBestEffort(weight) => Some(weight) },
-                )
-            }).ok_or(DeviceFontProbeError::RenderOptionsUnavailable)?;
+            let options = request.options.or_else(|| request.system_render_policy().into_options())
+                .ok_or(DeviceFontProbeError::RenderOptionsUnavailable)?;
             Ok(options.metrics_load_flags())
         }
 

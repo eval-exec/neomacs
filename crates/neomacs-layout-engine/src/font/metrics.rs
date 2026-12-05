@@ -1997,6 +1997,7 @@ impl FontMetricsService {
     ) -> Result<Vec<Option<neomacs_font_materializer::GlyphTextMetrics>>, String> {
         #[cfg(target_os = "linux")]
         {
+            use neomacs_font_materializer::fontconfig::PolicyLookup;
             if !font_size.is_finite() || font_size <= 0.0 {
                 return Err("opened font pixel size must be finite and positive".to_owned());
             }
@@ -2004,9 +2005,21 @@ impl FontMetricsService {
             let size = crate::font_backend::FontSelectionSize::new(font_size, scale);
             let request = crate::font::probe::ExactDeviceFontRequest::new(identity, size)
                 .map_err(|error| error.to_string())?;
-            let options = self
-                .native_render_options(identity, size)
-                .ok_or_else(|| "selected font rendering policy is unavailable".to_owned())?;
+            let unavailable = || "selected font rendering policy is unavailable".to_owned();
+            let policy = self
+                .native_render_policy(identity, size)
+                .map_err(|error| error.to_string())?;
+            let options = match policy {
+                PolicyLookup::Provided(options) => options,
+                PolicyLookup::Unavailable => match request.system_render_policy() {
+                    PolicyLookup::Provided(options) => options,
+                    PolicyLookup::Unavailable | PolicyLookup::Refused(_) => {
+                        return Err(unavailable());
+                    }
+                },
+                PolicyLookup::Refused(_) => return Err(unavailable()),
+            };
+            let options = self.apply_desktop_font_render_options(options);
             self.device_faces
                 .get_mut()
                 .glyph_text_metrics(&request.with_render_options(options), characters, scale)
@@ -2424,18 +2437,37 @@ impl FontMetricsService {
         identity: &ResolvedFontIdentity,
         size: crate::font_backend::FontSelectionSize,
     ) -> Option<neomacs_font_materializer::fontconfig::FontRenderOptions> {
-        self.font_resolver
-            .render_options(
-                identity.file_path.as_deref()?,
-                identity.freetype_selector()?,
-                size.rounded_device_px() as f32,
-                identity
-                    .variation_coords
-                    .iter()
-                    .find(|coord| coord.tag() == u32::from_be_bytes(*b"wght"))
-                    .map(|coord| coord.value()),
-            )
+        self.native_render_policy(identity, size)
+            .ok()?
+            .into_options()
             .map(|options| self.apply_desktop_font_render_options(options))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn native_render_policy(
+        &self,
+        identity: &ResolvedFontIdentity,
+        size: crate::font_backend::FontSelectionSize,
+    ) -> Result<
+        neomacs_font_materializer::fontconfig::PolicyLookup,
+        crate::font::probe::DeviceFontProbeError,
+    > {
+        use crate::font::probe::DeviceFontProbeError;
+        Ok(self.font_resolver.render_policy(
+            identity
+                .file_path
+                .as_deref()
+                .ok_or(DeviceFontProbeError::MissingFile)?,
+            identity
+                .freetype_selector()
+                .ok_or(DeviceFontProbeError::UnsupportedBackend(identity.backend))?,
+            size.rounded_device_px() as f32,
+            identity
+                .variation_coords
+                .iter()
+                .find(|coord| coord.tag() == u32::from_be_bytes(*b"wght"))
+                .map(|coord| coord.value()),
+        ))
     }
 
     fn probe_resolved_font_device_ascii_advances(

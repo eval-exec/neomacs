@@ -234,16 +234,16 @@ impl TestFontCatalog {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn render_options(
+    pub(crate) fn render_policy(
         &self,
         file: &str,
         selector: u32,
         size: f32,
         weight: Option<f32>,
-    ) -> Option<neomacs_font_materializer::fontconfig::FontRenderOptions> {
+    ) -> neomacs_font_materializer::fontconfig::PolicyLookup {
         self.0
             .native_config
-            .render_options(file, selector, size, weight)
+            .render_policy(file, selector, size, weight)
     }
 
     fn backend(&self) -> Box<dyn FontBackend> {

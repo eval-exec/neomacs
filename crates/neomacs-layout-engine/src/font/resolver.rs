@@ -354,7 +354,7 @@ pub struct FontResolver {
     render_options_cache: Mutex<
         HashMap<
             (String, u32, u32, Option<u32>),
-            Option<neomacs_font_materializer::fontconfig::FontRenderOptions>,
+            neomacs_font_materializer::fontconfig::PolicyLookup,
         >,
     >,
     primary_cache: Mutex<HashMap<PrimaryCacheKey, Option<PlatformFontMatch>>>,
@@ -435,6 +435,19 @@ impl FontResolver {
         size: f32,
         weight: Option<f32>,
     ) -> Option<neomacs_font_materializer::fontconfig::FontRenderOptions> {
+        self.render_policy(file, selector, size, weight)
+            .into_options()
+    }
+
+    /// Raw native policy, retaining final refusals across the cache boundary.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn render_policy(
+        &self,
+        file: &str,
+        selector: u32,
+        size: f32,
+        weight: Option<f32>,
+    ) -> neomacs_font_materializer::fontconfig::PolicyLookup {
         let key = (
             file.to_owned(),
             selector,
@@ -446,7 +459,7 @@ impl FontResolver {
         {
             return *options;
         }
-        let options = self.backend.render_options(file, selector, size, weight);
+        let options = self.backend.render_policy(file, selector, size, weight);
         if let Ok(mut cache) = self.render_options_cache.lock() {
             cache.insert(key, options);
         }
@@ -2536,6 +2549,8 @@ pub(crate) fn apply_desktop_font_render_options(
     options: neomacs_font_materializer::fontconfig::FontRenderOptions,
     desktop_render_options: Option<neomacs_display_protocol::DesktopFontRenderOptions>,
 ) -> neomacs_font_materializer::fontconfig::FontRenderOptions {
+    #[cfg(test)]
+    DESKTOP_POLICY_APPLICATIONS.set(DESKTOP_POLICY_APPLICATIONS.get() + 1);
     match desktop_render_options {
         Some(preferences) => options.for_pgtk(
             neomacs_font_materializer::fontconfig::SurfaceFontOptions::from_desktop_options(
@@ -2544,6 +2559,16 @@ pub(crate) fn apply_desktop_font_render_options(
         ),
         None => options,
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    static DESKTOP_POLICY_APPLICATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn desktop_policy_applications() -> usize {
+    DESKTOP_POLICY_APPLICATIONS.get()
 }
 
 #[cfg(test)]
