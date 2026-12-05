@@ -211,6 +211,7 @@ fn two_window_context() -> (Context, FrameId, WindowId, WindowId, BufferId, Buff
     });
     frame.tree.set_root(root_id);
     frame.selected_window = w1;
+    frame.window_system = Some(Value::symbol("neomacs"));
     frame.redisplay_requested = false;
     frame.garbaged = false;
     eval.frames.frames.insert(fid, frame);
@@ -408,6 +409,7 @@ fn invisible_frame_window_mark_does_not_defeat_legacy_idle_fast_exit() {
         Window::new_leaf(hidden_w, b1, Rect::new(0.0, 0.0, 200.0, 84.0)),
         hidden_mini,
     );
+    hidden.window_system = Some(Value::symbol("neomacs"));
     hidden.visibility = FrameVisibility::Invisible;
     hidden.redisplay_requested = false;
     hidden.garbaged = false;
