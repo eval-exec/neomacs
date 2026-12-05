@@ -2402,12 +2402,15 @@ impl Iso2022DecodeState {
 /// ISO-2022 retains its designations and UTF-8 retains its initial-signature
 /// decision. A priority walk can also change the reported id without replacing
 /// the original undecided decoder. Incomplete characters travel separately as
-/// `coding->carryover`, represented by [`SourceConsumed`]. UTF-16 endianness and
-/// `emacs-mule` composition status remain outside this continuation.
+/// `coding->carryover`, represented by [`SourceConsumed`]. Mule composition
+/// parser and pending work-buffer state contain only plain data; Lisp values
+/// are materialized by the producer and never retained in decoder state.
+/// UTF-16 endianness remains outside this continuation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CodingDecoderState {
     iso_2022: Iso2022DecodeState,
     utf8_signature: Utf8SignatureState,
+    emacs_mule: emacs_mule::State,
     effective_decoder: EffectiveDecoder,
 }
 
@@ -6332,9 +6335,12 @@ fn decode_non_hook_bytes_core<H: TextHost>(
             // The same, through lisp/language/china-util.el.
             Some(DecodedSource::whole(decode_via_hz(bytes, gb2312), bytes))
         } else if codecs.emacs_mule {
+            let last_block = run.flushes_last_block();
             let (decoded, tail) = emacs_mule::decode(
                 mule_source.unwrap_or(emacs_mule::Source::ExternalBytes(bytes)),
                 dos_eol,
+                last_block,
+                &mut run.decoder_state(&mut scratch).emacs_mule,
             );
             mule_tail = Some(tail);
             Some(decoded)

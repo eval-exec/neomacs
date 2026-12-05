@@ -2372,6 +2372,12 @@ pub(crate) fn charset_id_of(name: SymId) -> Option<i64> {
     CHARSET_REGISTRY.with(|slot| slot.borrow().id(name))
 }
 
+/// Numeric ID of a captured physical definition, without public alias lookup.
+/// Mule's annotated work buffer stores this ID even if its name is rebound.
+pub(crate) fn charset_physical_id(identity: SymId) -> Option<i64> {
+    CHARSET_REGISTRY.with(|slot| slot.borrow().charsets.get(&identity).map(|info| info.id))
+}
+
 /// Charset symbol whose internal id is `id`, if one is registered.
 pub(crate) fn charset_sym_by_id(id: i64) -> Option<SymId> {
     CHARSET_REGISTRY.with(|slot| {

@@ -77,7 +77,7 @@ fn expect_composition_components(arg: Value) -> Result<(), Flow> {
     }
 }
 
-fn composition_property(
+pub(crate) fn composition_property(
     start: i64,
     end: i64,
     components: Value,

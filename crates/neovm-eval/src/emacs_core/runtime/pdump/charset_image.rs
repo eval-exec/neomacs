@@ -8,7 +8,7 @@
 //! tables. The charset identity and byte-width slots preserve definition
 //! history, including slots that a later redefinition no longer names.
 //! This is a hard cutover with whole pdump format 62: older dumps must be
-//! regenerated with `cargo xtask fresh-build --release`.
+//! regenerated with `cargo xtask fresh-build --profile release-fast`.
 
 use bytemuck::{Pod, Zeroable};
 

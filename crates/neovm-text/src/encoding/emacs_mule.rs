@@ -2,8 +2,8 @@
 //!
 //! GNU coding.c:2302-2543 resets the active charset for every charbuf call.
 //! Its integer workspace counts characters and charset packets, not source
-//! bytes or raw/literal segments. Composition parsing and translation
-//! carryover are separate, pre-existing limitations of this decoder.
+//! bytes or raw/literal segments. Composition status carries plain pending
+//! tokens across conversion chunks; translation carryover remains separate.
 
 use super::{DecodedSource, DosEolLookahead, SourceConsumed};
 use crate::emacs_core::charset::{
@@ -16,6 +16,9 @@ use neovm_value::emacs_char::{
 };
 use neovm_value::intern::{SymId, intern};
 use neovm_value::value::{StringTextPropertyRun, Value};
+
+mod composition;
+pub(super) use composition::State;
 
 const MAX_WORKSPACE_UNITS: usize = 0x4000;
 const MAX_ANNOTATION_HEADER_UNITS: usize = 5;
@@ -50,9 +53,19 @@ struct Cursor<'a> {
 
 impl Cursor<'_> {
     fn next(&mut self) -> Option<InputChar> {
+        match self.source {
+            Source::ExternalBytes(_) => self.next_for::<false>(),
+            Source::InternalMultibyte(_) => self.next_for::<true>(),
+        }
+    }
+
+    /// The scalar loop fixes this mode once for the whole original source.
+    /// Composition readers can still dispatch through `next` after handoff.
+    #[inline]
+    fn next_for<const INTERNAL: bool>(&mut self) -> Option<InputChar> {
         let bytes = self.source.physical_bytes();
         let byte = *bytes.get(self.pos)?;
-        if matches!(self.source, Source::ExternalBytes(_)) || byte < 0x80 {
+        if !INTERNAL || byte < 0x80 {
             self.pos += 1;
             return Some(InputChar::Byte(byte));
         }
@@ -65,8 +78,8 @@ impl Cursor<'_> {
         })
     }
 
-    fn byte(&mut self) -> Result<u8, ParseError> {
-        match self.next() {
+    fn byte_for<const INTERNAL: bool>(&mut self) -> Result<u8, ParseError> {
+        match self.next_for::<INTERNAL>() {
             Some(InputChar::Byte(byte)) => Ok(byte),
             Some(InputChar::Literal(_)) => Err(ParseError::Invalid),
             None => Err(ParseError::Incomplete),
@@ -82,11 +95,13 @@ enum ParseError {
 /// GNU's emacs_mule_char helper rereads from src_base, including after a DOS
 /// peek. A literal at this helper's start uses charset table slot zero;
 /// a literal in a position-byte slot instead invalidates the leading byte.
-fn parse_character(
+fn parse_character<const INTERNAL: bool>(
     cursor: &mut Cursor<'_>,
     eight_bit: SymId,
 ) -> Result<(u32, Option<SymId>), ParseError> {
-    let first = cursor.next().ok_or(ParseError::Incomplete)?;
+    let first = cursor
+        .next_for::<INTERNAL>()
+        .ok_or(ParseError::Incomplete)?;
     let byte = match first {
         InputChar::Literal(code) => {
             return Ok((
@@ -112,20 +127,20 @@ fn parse_character(
         }
         2 => (i64::from(byte), 1),
         3 if matches!(byte, 0x9A | 0x9B) => {
-            let id = cursor.byte()?;
+            let id = cursor.byte_for::<INTERNAL>()?;
             if id < 0xA0 {
                 return Err(ParseError::Invalid);
             }
             (i64::from(id), 1)
         }
         3 => (i64::from(byte), 2),
-        4 => (i64::from(cursor.byte()?), 2),
+        4 => (i64::from(cursor.byte_for::<INTERNAL>()?), 2),
         _ => return Err(ParseError::Invalid),
     };
     let (charset, _) = charset_by_emacs_mule_id(id).ok_or(ParseError::Invalid)?;
     let mut code = 0i64;
     for _ in 0..dimension {
-        let position = cursor.byte()?;
+        let position = cursor.byte_for::<INTERNAL>()?;
         if position < 0xA0 {
             return Err(ParseError::Invalid);
         }
@@ -226,7 +241,56 @@ struct Peek {
     start: usize,
 }
 
-pub(super) fn decode<'a>(source: Source<'a>, eol: DosEolLookahead) -> (DecodedSource, Tail<'a>) {
+/// An idle scalar decode has already read a top-level composition starter.
+/// Keep the original whole source and current charbuf accounting together.
+/// `iteration_start` precedes a directly read starter but follows one returned
+/// by DOS lookahead; recovery must restore that exact checkpoint.
+struct MarkerPrefix<'a> {
+    cursor: Cursor<'a>,
+    output: Output,
+    iteration_start: usize,
+}
+
+enum PlainResult<'a> {
+    Completed(DecodedSource, Tail<'a>),
+    Marker(MarkerPrefix<'a>),
+}
+
+pub(super) fn decode<'a>(
+    source: Source<'a>,
+    eol: DosEolLookahead,
+    last_block: bool,
+    state: &mut State,
+) -> (DecodedSource, Tail<'a>) {
+    // Ordinary input stays on the scalar loop. Only an actual top-level raw
+    // starter transfers its decoded prefix into the composition parser.
+    if state.is_idle() {
+        let plain = match source {
+            Source::ExternalBytes(bytes) => decode_plain::<false>(bytes, eol),
+            Source::InternalMultibyte(bytes) => decode_plain::<true>(bytes, eol),
+        };
+        match plain {
+            PlainResult::Completed(decoded, tail) => (decoded, tail),
+            PlainResult::Marker(prefix) => {
+                composition::decode_after_prefix(prefix, eol, last_block, state)
+            }
+        }
+    } else {
+        composition::decode(source, eol, last_block, state)
+    }
+}
+
+// Keep the measured scalar function boundary: fat-LTO inlining into the
+// stateful dispatcher enlarges the loop frame and its per-character code.
+#[inline(never)]
+fn decode_plain<const INTERNAL: bool>(bytes: &[u8], eol: DosEolLookahead) -> PlainResult<'_> {
+    // Both the reader mode and the Source retained by a marker/Tail are fixed
+    // here. No runtime source-kind test belongs in the scalar character loop.
+    let source = if INTERNAL {
+        Source::InternalMultibyte(bytes)
+    } else {
+        Source::ExternalBytes(bytes)
+    };
     // ALLOC_CONVERSION_WORK_AREA reserves three maximum annotation headers
     // and one extra character within its fixed-size integer work area.
     let budget = source
@@ -252,7 +316,7 @@ pub(super) fn decode<'a>(source: Source<'a>, eol: DosEolLookahead) -> (DecodedSo
         let next = if let Some(buffered) = peek.take() {
             Some(InputChar::Byte(buffered.byte))
         } else {
-            cursor.next()
+            cursor.next_for::<INTERNAL>()
         };
         let Some(next) = next else { break };
         match next {
@@ -260,7 +324,7 @@ pub(super) fn decode<'a>(source: Source<'a>, eol: DosEolLookahead) -> (DecodedSo
             InputChar::Byte(byte) if byte < 0x80 => {
                 if byte == b'\r' && eol == DosEolLookahead::Required {
                     let peek_start = cursor.pos;
-                    match cursor.next() {
+                    match cursor.next_for::<INTERNAL>() {
                         Some(InputChar::Byte(byte)) => {
                             peek = Some(Peek {
                                 byte,
@@ -280,15 +344,19 @@ pub(super) fn decode<'a>(source: Source<'a>, eol: DosEolLookahead) -> (DecodedSo
                 output.normal(u32::from(byte), None);
             }
             InputChar::Byte(0x80) => {
-                // Composition parsing is a pre-existing, separately tracked
-                // gap. Keep its starter on the existing raw-byte path.
-                output.append(unibyte_to_char(0x80));
+                // The byte was read once, including when it came from a saved
+                // DOS peek. Do not close charset metadata or replay the prefix.
+                return PlainResult::Marker(MarkerPrefix {
+                    cursor,
+                    output,
+                    iteration_start: start,
+                });
             }
             InputChar::Byte(_) => {
                 // GNU calls emacs_mule_char at src_base. For a high DOS peek,
                 // src_base is AFTER the saved byte, so that byte is discarded.
                 cursor.pos = start;
-                match parse_character(&mut cursor, eight_bit) {
+                match parse_character::<INTERNAL>(&mut cursor, eight_bit) {
                     Ok((code, charset)) => output.normal(code, charset),
                     Err(ParseError::Incomplete) => {
                         cursor.pos = start;
@@ -296,7 +364,7 @@ pub(super) fn decode<'a>(source: Source<'a>, eol: DosEolLookahead) -> (DecodedSo
                     }
                     Err(ParseError::Invalid) => {
                         cursor.pos = start;
-                        match cursor.next() {
+                        match cursor.next_for::<INTERNAL>() {
                             Some(InputChar::Byte(byte)) => output.append(unibyte_to_char(byte)),
                             Some(InputChar::Literal(code)) => output.append(code),
                             None => break,
@@ -311,7 +379,7 @@ pub(super) fn decode<'a>(source: Source<'a>, eol: DosEolLookahead) -> (DecodedSo
         Source::ExternalBytes(bytes) => Source::ExternalBytes(&bytes[cursor.pos..]),
         Source::InternalMultibyte(bytes) => Source::InternalMultibyte(&bytes[cursor.pos..]),
     };
-    (
+    PlainResult::Completed(
         DecodedSource {
             bytes: output.bytes,
             runs: output.runs,
@@ -357,6 +425,10 @@ impl Tail<'_> {
 mod tests {
     use super::*;
 
+    fn decode_once(source: Source<'_>, eol: DosEolLookahead) -> (DecodedSource, Tail<'_>) {
+        decode(source, eol, true, &mut State::default())
+    }
+
     fn init() {
         crate::test_utils::init_test_tracing();
         crate::emacs_core::charset::reset_charset_registry();
@@ -401,8 +473,8 @@ mod tests {
         init();
         let raw = [0x81, 0xE9, 0x9E, 0xFF];
         let expanded = internal(&raw.map(unibyte_to_char));
-        let (short, _) = decode(Source::ExternalBytes(&raw), DosEolLookahead::NotRequired);
-        let (wide, _) = decode(
+        let (short, _) = decode_once(Source::ExternalBytes(&raw), DosEolLookahead::NotRequired);
+        let (wide, _) = decode_once(
             Source::InternalMultibyte(&expanded),
             DosEolLookahead::NotRequired,
         );
@@ -437,7 +509,7 @@ mod tests {
             u32::from(b'A'),
             unibyte_to_char(0xFF),
         ]);
-        let (decoded, _) = decode(
+        let (decoded, _) = decode_once(
             Source::InternalMultibyte(&bytes),
             DosEolLookahead::NotRequired,
         );
@@ -453,7 +525,7 @@ mod tests {
         init();
         let bytes = internal(&[unibyte_to_char(0x81)]);
         let source = Source::InternalMultibyte(&bytes);
-        let (mut decoded, tail) = decode(source, DosEolLookahead::NotRequired);
+        let (mut decoded, tail) = decode_once(source, DosEolLookahead::NotRequired);
         assert_eq!(decoded.consumed.bytes(), 0);
         assert!(decoded.bytes.is_empty());
         assert!(decoded.runs.is_empty());
@@ -466,7 +538,7 @@ mod tests {
     fn invalid_position_is_reexamined_as_ascii_after_the_raw_lead() {
         init();
         let bytes = [0x81, 0xE9, 0x81, b'A', 0xFF];
-        let (decoded, _) = decode(Source::ExternalBytes(&bytes), DosEolLookahead::NotRequired);
+        let (decoded, _) = decode_once(Source::ExternalBytes(&bytes), DosEolLookahead::NotRequired);
         assert_eq!(codes(&decoded.bytes), vec![233, 0x3FFF81, 65, 0x3FFFFF]);
         assert_eq!(ranges(&decoded), vec![(0, 2, intern("latin-iso8859-1"))]);
     }
@@ -476,7 +548,7 @@ mod tests {
         init();
         let mut bytes = vec![0x81, 0xE9];
         bytes.extend(std::iter::repeat_n(0xFF, 40000));
-        let (decoded, _) = decode(Source::ExternalBytes(&bytes), DosEolLookahead::NotRequired);
+        let (decoded, _) = decode_once(Source::ExternalBytes(&bytes), DosEolLookahead::NotRequired);
         assert_eq!(codes(&decoded.bytes).len(), 40001);
         assert_eq!(
             ranges(&decoded),
@@ -491,7 +563,7 @@ mod tests {
             (&b"\r\xffZ"[..], vec![13, 90]),
             (&b"\r\x81\xe9Z"[..], vec![13, 0x3FFFE9, 90]),
         ] {
-            let (decoded, _) = decode(Source::ExternalBytes(bytes), DosEolLookahead::Required);
+            let (decoded, _) = decode_once(Source::ExternalBytes(bytes), DosEolLookahead::Required);
             assert_eq!(codes(&decoded.bytes), expected);
             assert_eq!(decoded.consumed.bytes(), bytes.len());
         }
@@ -501,7 +573,8 @@ mod tests {
     fn dos_literal_lookahead_is_consumed_without_being_buffered() {
         init();
         let bytes = internal(&[13, 233, 90]);
-        let (decoded, _) = decode(Source::InternalMultibyte(&bytes), DosEolLookahead::Required);
+        let (decoded, _) =
+            decode_once(Source::InternalMultibyte(&bytes), DosEolLookahead::Required);
         assert_eq!(codes(&decoded.bytes), vec![13, 90]);
         assert_eq!(decoded.consumed.bytes(), bytes.len());
     }
@@ -512,7 +585,8 @@ mod tests {
         let mut bytes = vec![b'A'; 16367];
         bytes.push(b'\r');
         bytes.extend(internal(&[unibyte_to_char(0xFF), 90]));
-        let (decoded, _) = decode(Source::InternalMultibyte(&bytes), DosEolLookahead::Required);
+        let (decoded, _) =
+            decode_once(Source::InternalMultibyte(&bytes), DosEolLookahead::Required);
         let chars = codes(&decoded.bytes);
         assert_eq!(chars.len(), 16370);
         assert_eq!(&chars[16367..], &[13, 0x3FFFFF, 90]);
@@ -522,7 +596,7 @@ mod tests {
     #[test]
     fn empty_source_terminates_without_an_annotation() {
         init();
-        let (decoded, _) = decode(Source::ExternalBytes(&[]), DosEolLookahead::NotRequired);
+        let (decoded, _) = decode_once(Source::ExternalBytes(&[]), DosEolLookahead::NotRequired);
         assert!(decoded.bytes.is_empty());
         assert!(decoded.runs.is_empty());
         assert_eq!(decoded.consumed.bytes(), 0);
