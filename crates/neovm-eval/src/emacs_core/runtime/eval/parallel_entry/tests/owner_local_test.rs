@@ -226,22 +226,29 @@ fn p4s1b_row_a_scalar_loop_runs_owner_locally_with_full_turn_free_share() {
 }
 
 /// Row (b): N owners run the loop concurrently; every result is the serial
-/// result and every owner was admitted.
+/// result and every owner was admitted. The counters are read before Main
+/// computes its reference: Main's own native calls feed the same era
+/// counters, so only the owners run in the measured window.
 #[test]
 fn p4s1b_row_b_four_owners_run_owner_locally_and_agree() {
     let mut ctx = with_prelude();
     let out = eval_printed(
         &mut ctx,
-        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 100000) \"p4s1b-b\"))
-                           '(1 2 3 4)))
-                (vals (mapcar #'thread-join ths)))
-           (list (mapcar #'neomacs-thread-parallel-p ths)
-                 (mapcar (lambda (v) (= v (p4-loop-rem 100000))) vals)))",
+        "(progn
+           (setq p4s1b-b-ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 100000) \"p4s1b-b\"))
+                                     '(1 2 3 4)))
+           (setq p4s1b-b-vals (mapcar #'thread-join p4s1b-b-ths))
+           (mapcar #'neomacs-thread-parallel-p p4s1b-b-ths))",
     );
-    assert_eq!(out, "((t t t t) (t t t t))");
+    assert_eq!(out, "(t t t t)");
     let stats = ctx
         .parallel_turn_stats_snapshot()
         .expect("an open era has counters");
+    let agree = eval_printed(
+        &mut ctx,
+        "(let ((main (p4-loop-rem 100000))) (mapcar (lambda (v) (= v main)) p4s1b-b-vals))",
+    );
+    assert_eq!(agree, "(t t t t)");
     if stats.nmjit_dispatches > 0 {
         assert!(stats.nmjit_dispatches >= 4, "{stats:?}");
     } else {
@@ -1832,42 +1839,37 @@ fn p4s2_3_trap_on_a_vmexec_owner_signals_the_invalid_bytecode_main_signals() {
     ctx.green_teardown();
 }
 
-/// Lead #18805 conditions 1-2: the owner engine is chosen once, from the
-/// entry's verification and the era's nmjit capability. An nmjit-capable
-/// era keeps its owners on VmExec (77el's tier-up); otherwise a verified
-/// body runs on the serial VM, and an unverified one on VmExec.
+/// INTERPRETER step (3) S3c: the owner engine is chosen once, from the
+/// entry's verification alone. A verified body runs on the serial VM (with
+/// the era's nmjit runner when the era runs nmjit), an unverified one on
+/// VmExec; `NEOVM_OWNER_INTERPRETER=vmexec` puts every body on VmExec.
 #[test]
-fn owner_engine_selection_prefers_an_nmjit_era_then_the_serial_vm() {
+fn owner_engine_selection_puts_verified_bodies_on_the_serial_vm() {
     use super::owner_local::OwnerEngine;
-    let serial = if super::owner_local::vmexec_knob() {
+    let verified = if super::owner_local::vmexec_knob() {
         OwnerEngine::VmExec
     } else {
         OwnerEngine::SerialVm
     };
-    assert_eq!(OwnerEngine::select(true, false), serial);
-    assert_eq!(OwnerEngine::select(true, true), OwnerEngine::VmExecNmjit);
-    assert_eq!(OwnerEngine::select(false, true), OwnerEngine::VmExecNmjit);
-    assert_eq!(OwnerEngine::select(false, false), OwnerEngine::VmExec);
+    assert_eq!(OwnerEngine::select(true), verified);
+    assert_eq!(OwnerEngine::select(false), OwnerEngine::VmExec);
 }
 
-/// The selection as the era makes it, with no test override: the unit
-/// runtime's era runs nmjit for its owners when the crate is built with
-/// `jit` (the default), so an admitted loop runs on VmExec; built without
-/// it, the same loop runs on the serial VM's owner mode, as shipped.
+/// The selection as the era makes it, with no test override: an admitted
+/// loop runs on the serial VM's owner mode in every build, including `jit`
+/// builds whose era runs nmjit (S3c; before it, such an era kept its owners
+/// on VmExec). Only the control knob moves it to VmExec.
 #[test]
-fn owner_engine_for_an_admitted_loop_follows_the_era_capability() {
+fn owner_engine_for_an_admitted_loop_is_the_serial_vm_in_every_build() {
     let mut ctx = with_prelude();
     let before = super::owner_local::serial_owner_runs_for_test();
     let out = eval_printed(&mut ctx, "(p4-run 'p4-loop-rem 1000)");
     assert_eq!(out, "(124716 t)");
     let serial_runs = super::owner_local::serial_owner_runs_for_test() - before;
-    if cfg!(feature = "jit") || super::owner_local::vmexec_knob() {
-        assert_eq!(
-            serial_runs, 0,
-            "an nmjit-capable era keeps its owners on VmExec"
-        );
+    if super::owner_local::vmexec_knob() {
+        assert_eq!(serial_runs, 0, "the control knob puts owners on VmExec");
     } else {
-        assert_eq!(serial_runs, 1, "without nmjit the serial VM runs the owner");
+        assert_eq!(serial_runs, 1, "the serial VM runs the owner");
     }
     ctx.green_teardown();
 }
