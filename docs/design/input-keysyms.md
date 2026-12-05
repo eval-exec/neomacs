@@ -66,7 +66,7 @@ Windows needs the same correction at the toolkit boundary. Ctrl+Alt is AltGr
 only when `w32-recognize-altgr` is non-nil and left Ctrl plus right Alt select
 the layout's AltGr level (`src/w32fns.c:4876-4883`); every other Ctrl/Alt
 chord is two command modifiers, and `ToUnicode` returns no character for such
-a chord. The winit fork's `patch` branch builds the logical key from the
+a chord. The winit fork's `neomacs` branch builds the logical key from the
 layout's value with only Shift and CapsLock applied, which is what GNU's w32
 backend uses for a non-letter chord (`src/w32fns.c:4900-4915`); a composition
 the layout does have still wins when the chord really is AltGr.
