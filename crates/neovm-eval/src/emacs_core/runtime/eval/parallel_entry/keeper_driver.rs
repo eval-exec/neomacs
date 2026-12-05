@@ -150,6 +150,8 @@ impl<'k, 'service, 'heap> KeeperOps for &'k KeeperEra<'service, 'heap> {
     ) -> Result<CollectionReport, RendezvousError> {
         let report = self.collect_requested(stopped)?;
         self.reclaim_grace_stopped(stopped);
+        #[cfg(test)]
+        self.grant_test_owner_reserves(stopped);
         Ok(report)
     }
 

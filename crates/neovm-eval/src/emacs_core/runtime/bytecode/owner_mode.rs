@@ -154,6 +154,11 @@ pub(crate) trait OwnerVmPort {
     /// policy in force, so the next classification between tickets reads it.
     fn warm_callee(&mut self, code: &ByteCodeFunction);
 
+    /// A new cons `(CAR . CDR)` from the owner's allocation book, between
+    /// tickets (ALLOCATION A1). `None`: the book missed (and asked for a
+    /// reserve), so the caller takes the ticket and allocates serially.
+    fn alloc_cons(&mut self, car: Value, cdr: Value) -> Option<Value>;
+
     /// Whether the era runs `nmjit` for this owner (INTERPRETER step (3)).
     #[cfg(feature = "jit")]
     fn has_nmjit(&self) -> bool;

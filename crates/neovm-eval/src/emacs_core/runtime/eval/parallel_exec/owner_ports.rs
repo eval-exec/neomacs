@@ -157,13 +157,32 @@ pub(crate) fn admits_owner_local(bc: &ByteCodeFunction) -> bool {
 
 /// The instruction half of [`admits_owner_local`]: what the memo records.
 fn ops_admit_owner_local(ops: &[Op]) -> bool {
-    ops.iter().all(|op| match opcode_slot(op).arm {
+    ops.iter().all(|op| {
+        #[cfg(test)]
+        if ADMIT_CONS_LIST_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed)
+            && matches!(op, Op::Cons | Op::List(_))
+        {
+            return true;
+        }
+        ops_admit_owner_local_op(op)
+    })
+}
+
+/// Test-only (ALLOCATION A1): admit `Cons` and `List` owner-locally so rows
+/// reach the serial owner's bump arms before A3 widens the policy. Rows that
+/// set it pin the serial engine; set it before the body is first admitted.
+#[cfg(test)]
+pub(crate) static ADMIT_CONS_LIST_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn ops_admit_owner_local_op(op: &Op) -> bool {
+    match opcode_slot(op).arm {
         ParallelArm::Scalar => true,
         ParallelArm::World(WorldSplit::Arith(_)) => true,
         ParallelArm::World(WorldSplit::Return(_)) => true,
         ParallelArm::World(WorldSplit::Escape) => matches!(op, Op::Call(_)),
         ParallelArm::Sealed(_) | ParallelArm::World(WorldSplit::PlainVar(_)) => false,
-    })
+    }
 }
 
 /// The generation of [`admits_owner_local`]'s accepted set. Bump it in the

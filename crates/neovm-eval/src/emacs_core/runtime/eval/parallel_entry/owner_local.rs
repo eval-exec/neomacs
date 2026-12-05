@@ -111,6 +111,16 @@ pub(super) struct OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     book: OwnerAlloc,
 }
 
+/// The owner's book: no grants in production until A2b; armed test rows get
+/// a mailbox the keeper fills at its stops.
+fn new_owner_book(key: neovm_value::tagged::gc::MutatorKey) -> OwnerAlloc {
+    #[cfg(test)]
+    if super::owner_book::test_grants::enabled() {
+        return OwnerAlloc::with_channel(key, super::owner_book::test_grants::channel_for(key));
+    }
+    OwnerAlloc::for_owner(key)
+}
+
 /// A publication whose book would not close: the owner is detached and
 /// cannot signal, so this fails closed like the other post-detach refusals.
 fn fail_closed_book(error: BookCloseError, at: &str) -> ! {
@@ -153,7 +163,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             polls_since_lifecycle_check: 0,
             detached: DetachedSnapshot::default(),
             stats,
-            book: OwnerAlloc::for_owner(owner_key),
+            book: new_owner_book(owner_key),
         };
         // The owner's first detach: no ticketed work has run, nothing is
         // held outside the Context.
@@ -210,11 +220,19 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             .expect("live serial turn holds its seat and guard before the owner-local section");
         give_back(seat, local, state.port, CarriedRoots::Roots(roots));
         guard.disarm();
+        #[cfg(test)]
+        self.book
+            .note_spot_for_test(super::owner_book::test_grants::Spot::GiveBackWindow);
         #[cfg(any(test, feature = "test-support"))]
         {
             let hold = OWNER_GIVEBACK_HOLD_MILLIS_FOR_TEST.load(Ordering::Relaxed);
             if hold != 0 {
-                std::thread::sleep(std::time::Duration::from_millis(hold));
+                // A row that places a grant in this window (ALLOCATION A1)
+                // re-enters as soon as it is bound.
+                let until = Instant::now() + std::time::Duration::from_millis(hold);
+                while Instant::now() < until && !self.book.give_back_hold_done_for_test() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
             }
         }
         self.record(EscapePhase::DetachGiveBack, started.elapsed());
@@ -228,6 +246,9 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             }
         }
         self.record(EscapePhase::EnterRunning, started.elapsed());
+        #[cfg(test)]
+        self.book
+            .note_spot_for_test(super::owner_book::test_grants::Spot::Running);
         self.phase = Phase::Local(state);
         Ok(())
     }
@@ -351,8 +372,43 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         let closed = self
             .close_book()
             .unwrap_or_else(|error| fail_closed_book(error, "leave"));
+        #[cfg(test)]
+        self.book
+            .note_spot_for_test(super::owner_book::test_grants::Spot::Exiting);
+        #[cfg(test)]
+        self.wait_for_exit_grant_for_test(ev, &closed);
         let roots = OwnerRoots::new(ev, self.heap, &[], &closed);
         self.leave(ev, roots.as_slice(), outcome);
+    }
+
+    /// A row that grants only at `Exiting` (ALLOCATION A1) holds the leaving
+    /// owner here, after its book's last close and before its final ticket
+    /// request, until a grant is bound for it. The owner keeps polling with
+    /// that close's proof, so Main's collection parks it here and binds the
+    /// grant; no later miss or close takes it.
+    #[cfg(test)]
+    fn wait_for_exit_grant_for_test(&mut self, ev: &mut Context, closed: &RegionClosed) {
+        if !super::owner_book::test_grants::exit_handshake_armed() {
+            return;
+        }
+        let heap = self.heap;
+        let deadline = Instant::now() + std::time::Duration::from_secs(120);
+        while !self.book.grant_waiting_for_test() {
+            assert!(
+                Instant::now() < deadline,
+                "a grant reached the leaving owner within 120 s"
+            );
+            let polled = self.with_running_mutator(closed, |mutator| {
+                poll_vm_back_edge(mutator, || {
+                    Ok(OwnerRoots::new(ev, heap, &[], closed).into_vec())
+                })
+            });
+            assert!(
+                matches!(polled, Ok(Ok(_))),
+                "the leaving owner's poll was refused: {polled:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     /// GNU `post_acquire_global_lock` (thread.c:146-154) for an owner whose
@@ -746,6 +802,11 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
 
     fn warm_callee(&mut self, code: &ByteCodeFunction) {
         code.warm_owner_admission();
+    }
+
+    #[inline(always)]
+    fn alloc_cons(&mut self, car: Value, cdr: Value) -> Option<Value> {
+        self.section.borrow_mut().book.alloc_cons(car, cdr)
     }
 
     fn lifecycle_closing(&mut self) -> bool {

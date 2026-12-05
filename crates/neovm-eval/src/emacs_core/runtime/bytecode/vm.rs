@@ -3405,6 +3405,13 @@ impl<'a> Vm<'a> {
         self.owner.is_some() && !self.owner_attached
     }
 
+    /// Owner mode, between tickets: a cons from the owner's allocation book,
+    /// or `None` for the ticket path (ALLOCATION A1).
+    #[inline(always)]
+    fn owner_alloc_cons(&mut self, car: Value, cdr: Value) -> Option<Value> {
+        self.owner.as_mut()?.alloc_cons(car, cdr)
+    }
+
     /// Owner mode: take a ticket before a World arm (the serial path runs
     /// attached), carrying the values CARRIED holds outside the published
     /// operand prefix across the request. The owner stays detached until the
@@ -8654,8 +8661,22 @@ impl<'a> Vm<'a> {
                         // The Context owns the heap: allocate through it
                         // directly instead of Value::cons's thread-local
                         // heap lookup (a TLS access per cons on the hottest
-                        // allocation opcode).
-                        stk!()[len - 2] = self.ctx.tagged_heap.alloc_cons(car_val, cdr_val);
+                        // allocation opcode). A detached owner allocates from
+                        // its book instead; on a miss it takes the ticket, with
+                        // both operands still on the published prefix
+                        // (ALLOCATION A1).
+                        let cons = if OWNER && self.owner_mode_active() {
+                            match self.owner_alloc_cons(car_val, cdr_val) {
+                                Some(cons) => cons,
+                                None => vm_try!(Ok::<Value, Flow>(
+                                    self.ctx.tagged_heap.alloc_cons(car_val, cdr_val)
+                                )),
+                            }
+                        } else {
+                            self.ctx.tagged_heap.alloc_cons(car_val, cdr_val)
+                        };
+                        let len = stk!().len();
+                        stk!()[len - 2] = cons;
                         stk!().pop();
                     }
                     Op::List(n) => {
@@ -8665,7 +8686,41 @@ impl<'a> Vm<'a> {
                         // GNU bytecode.c:BlistN keeps operands on the bytecode
                         // stack and calls Flist(n, &TOP).  Keep the same stack
                         // rooting discipline here and build from the live slice.
-                        let result = self.ctx.tagged_heap.list_from_slice(&stk!()[start..]);
+                        // A detached owner builds from the tail out of its book;
+                        // on any miss the partial list (unreferenced) is
+                        // dropped and the whole list is built under one ticket
+                        // (ALLOCATION A1).
+                        let owner_list = if OWNER && self.owner_mode_active() {
+                            let mut tail = Value::NIL;
+                            let mut built = true;
+                            for index in (start..stk!().len()).rev() {
+                                let item = stk!()[index];
+                                match self.owner_alloc_cons(item, tail) {
+                                    Some(cons) => tail = cons,
+                                    None => {
+                                        built = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if built {
+                                Some(tail)
+                            } else {
+                                // `vm_try!` publishes the cursor first: the
+                                // operands are then the published prefix of
+                                // `bc_buf`, at the same indices.
+                                Some(vm_try!(Ok::<Value, Flow>({
+                                    let ctx = &mut *self.ctx;
+                                    ctx.tagged_heap.list_from_slice(&ctx.bc_buf[start..])
+                                })))
+                            }
+                        } else {
+                            None
+                        };
+                        let result = match owner_list {
+                            Some(list) => list,
+                            None => self.ctx.tagged_heap.list_from_slice(&stk!()[start..]),
+                        };
                         stk!().truncate(start);
                         stk_push!(result);
                     }

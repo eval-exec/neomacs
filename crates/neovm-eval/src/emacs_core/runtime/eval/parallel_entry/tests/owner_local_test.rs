@@ -2922,3 +2922,508 @@ fn s3b_compile_extent_keeps_the_resolved_callee_alive_across_a_rebind_and_collec
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
+
+/// ALLOCATION A1 rows admit `Cons`/`List` owner-locally (A3 does that for
+/// production) for as long as this guard lives.
+struct AdmitConsListForTest;
+
+impl AdmitConsListForTest {
+    fn arm() -> Self {
+        super::super::parallel_exec::owner_ports::ADMIT_CONS_LIST_FOR_TEST
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for AdmitConsListForTest {
+    fn drop(&mut self) {
+        super::super::parallel_exec::owner_ports::ADMIT_CONS_LIST_FOR_TEST
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The A1 bodies, byte-compiled by GNU Emacs 31.1:
+/// - p4-a1-cons: (lambda (n) (let ((acc nil) (i 0)) (while (< i n) (setq acc
+///   (cons i acc)) (setq i (1+ i))) acc))
+/// - p4-a1-list: the same with (setq acc (list i i acc))
+/// - p4-a1-keep: (lambda (n) (let ((keep (cons 7 8)) (sum 0) (i 0)) (while (<
+///   i n) (setq sum (+ sum (% i 7))) (setq i (1+ i))) (cons sum keep)))
+/// - p4-a1-keepcall: p4-a1-keep with (setq sum (+ sum (p4-loop-rem 50)))
+/// - p4-a1-conserr: p4-a1-cons ending in (car n) instead of acc, so the
+///   owner signals wrong-type-argument after its conses.
+/// - p4-a1-consgc: p4-a1-cons with (garbage-collect) as the first form. The
+///   owner's own collection runs under its ticket and grants its mailbox (it
+///   wants a reserve from birth); the give-back after that ticket takes the
+///   grant, so its conses bump from the book until a collection returns
+///   the lease.
+fn a1_define(ctx: &mut Context) {
+    assert_eq!(
+        eval_printed(
+            ctx,
+            "(progn
+               (fset 'p4-a1-cons (p4-bc 257 '(192 193 137 3 87 131 17 0 137 2 66 178 2 84 130 2 0 1 135) [nil 0] 5))
+               (fset 'p4-a1-list (p4-bc 257 '(192 193 137 3 87 131 18 0 137 1 3 69 178 2 84 130 2 0 1 135) [nil 0] 6))
+               (fset 'p4-a1-keep (p4-bc 257 '(192 193 66 194 137 137 4 87 131 22 0 1 1 192 166 92 178 2 84 130 5 0 1 3 66 135) [7 8 0] 7))
+               (fset 'p4-a1-keepcall (p4-bc 257 '(192 193 66 194 137 137 4 87 131 22 0 1 195 196 33 92 178 2 84 130 5 0 1 3 66 135) [7 8 0 p4-loop-rem 50] 7))
+               (fset 'p4-a1-conserr (p4-bc 257 '(192 193 137 3 87 131 17 0 137 2 66 178 2 84 130 2 0 2 64 135) [nil 0] 5))
+               (fset 'p4-a1-consgc (p4-bc 257 '(192 32 136 193 194 137 3 87 131 20 0 137 2 66 178 2 84 130 5 0 1 135) [garbage-collect nil 0] 5))
+               t)"
+        ),
+        "t"
+    );
+}
+
+/// Run a granted row's BODY, then stop granting and collect so the era
+/// returns every owner lease (retired books included) before anything is
+/// asserted. A failing BODY is caught first: its panic resumes only after
+/// that collection, so a red row never leaves a lease for the era's finish
+/// (which would abort the test binary from a destructor).
+fn a1_granted_row(
+    ctx: &mut Context,
+    grants: &super::owner_book::test_grants::Arm,
+    body: impl FnOnce(&mut Context),
+) {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(&mut *ctx)));
+    grants.stop_granting();
+    let collected = eval_printed(ctx, "(progn (garbage-collect) t)");
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+    assert_eq!(collected, "t");
+    assert_eq!(
+        grants.uncarvable(),
+        0,
+        "a book took a grant it held but could not carve ({} taken, {} returned before use)",
+        grants.taken(),
+        grants.returned_before_use()
+    );
+}
+
+/// Main serves the owners from Lisp (`sleep-for` lends their tickets) until
+/// DONE holds, for at most 120 s.
+fn a1_serve_until(ctx: &mut Context, what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "{what} within 120 s");
+        assert_eq!(eval_printed(ctx, "(progn (sleep-for 0.001) t)"), "t");
+    }
+}
+
+/// Bind one grant in an owner's give-back window, deterministically (the
+/// row arms `grant_only_at(GiveBackWindow)` and a long give-back hold that
+/// ends when the grant is bound): wait until an owner is held in its
+/// window, collect once (that stop grants only owners in the window), then
+/// wait until a book hands out a cons, collecting nothing meanwhile so no
+/// stop can return the lease before its first carve.
+fn a1_grant_in_window(ctx: &mut Context, grants: &super::owner_book::test_grants::Arm) {
+    use super::owner_book::test_grants::Spot;
+    a1_serve_until(ctx, "an owner held in its give-back window", || {
+        grants.owner_at(Spot::GiveBackWindow)
+    });
+    let bumps = grants.book_bumps();
+    let window = grants.window_grants();
+    assert_eq!(eval_printed(ctx, "(progn (garbage-collect) t)"), "t");
+    assert!(
+        grants.window_grants() > window,
+        "the collection bound a grant in the owner's give-back window"
+    );
+    a1_serve_until(
+        ctx,
+        "a book handed out a cons from the window grant",
+        || grants.book_bumps() > bumps,
+    );
+}
+
+/// ALLOCATION A1, the A2b obligation (owner: gcfix): every book a section
+/// retires, with whatever lease it still holds, must be returned before
+/// `era.finish()`, or the era finishes with `OwnerReserveHeld` and
+/// `live_admission`'s "keeper era finished cleanly" expect fires in
+/// production. This row runs on the production channel (no test mailbox):
+/// owners cons and end, one normally and one by its own error after its
+/// conses (GNU 31.1, attested oracle: `thread-join` returns nil and
+/// `thread-last-error` is `(wrong-type-argument listp 300)`), and the era
+/// must then finish cleanly at teardown, with no collection in between to
+/// return anything. Under `NoGrants` no book ever holds a
+/// reserve, so it passes trivially today; once A2b grants reserves, the
+/// same row fails unless retired leases are returned before the finish.
+#[test]
+fn a1_the_era_finishes_cleanly_after_owners_retire_their_books() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((done (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 300) \"a1-retire\"))
+               (failed (neomacs-make-parallel-thread (p4-thunk 'p4-a1-conserr 300) \"a1-retire-error\")))
+           (list (equal (thread-join done) (p4-a1-cons 300))
+                 (thread-join failed)
+                 (thread-last-error t)))",
+    );
+    assert_eq!(out, "(t nil (wrong-type-argument listp 300))");
+    let _ = super::owner_local::take_call_escapes_for_test();
+    // The assertion: the era's finish (inside teardown) is clean.
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A1 under `NoGrants` (production until A2b): an owner cons
+/// with no reserve misses its book and takes the ticket, every time. A1 is a
+/// production no-op: the same body allocates serially, once per cons, and
+/// returns Main's list.
+#[test]
+fn a1_with_no_grants_every_owner_cons_takes_the_ticket() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((r (p4-run 'p4-a1-cons 300)))
+           (prog1 (list (equal (car r) (p4-a1-cons 300)) (car (cdr r))) (garbage-collect)))",
+    );
+    assert_eq!(out, "(t t)");
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(
+        stats.tickets_granted >= 300,
+        "every cons took a ticket: {stats:?}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A1 with a granted reserve. The test keeper binds one grant
+/// in the owner's entry give-back window (a handshake: the owner is held
+/// there until Main's collection grants it), and Main collects nothing more
+/// until the owner is done. The owner's conses then bump from that book
+/// until its block is spent; the rest take tickets. The lists are Main's.
+#[test]
+fn a1_granted_owner_conses_bump_from_the_book() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let grants = super::owner_book::test_grants::Arm::arm();
+    grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
+    let _hold = GiveBackHold::arm(120_000);
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    a1_granted_row(&mut ctx, &grants, |ctx| {
+        for (body, n) in [("p4-a1-cons", 3000), ("p4-a1-list", 150)] {
+            grants.rearm_window();
+            let before = ctx
+                .parallel_turn_stats_snapshot()
+                .map_or(0, |stats| stats.tickets_granted);
+            let bumps = grants.book_bumps();
+            assert_eq!(
+                eval_printed(
+                    ctx,
+                    &format!(
+                        "(progn (setq p4-a1-th (neomacs-make-parallel-thread (p4-thunk '{body} {n}) \"a1-bump\")) t)"
+                    ),
+                ),
+                "t"
+            );
+            a1_grant_in_window(ctx, &grants);
+            let out = eval_printed(ctx, &format!("(equal (thread-join p4-a1-th) ({body} {n}))"));
+            assert_eq!(out, "t", "{body}");
+            let stats = ctx
+                .parallel_turn_stats_snapshot()
+                .expect("an open era has counters");
+            let conses = if body == "p4-a1-cons" { n } else { 3 * n };
+            let bumped = grants.book_bumps() - bumps;
+            assert!(
+                bumped >= conses / 2 && stats.tickets_granted - before < conses / 2,
+                "{body}: most conses bumped from the book ({bumped} bumps, {} tickets for {conses} conses): {stats:?}",
+                stats.tickets_granted - before
+            );
+        }
+    });
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A1: a grant bound while the owner sits out a stop in the
+/// give-back window (its turn given back, not yet re-entered) reaches its
+/// book. Handshake: the owner is held in its entry window until Main's one
+/// collection binds the grant (the test keeper grants only owners in that
+/// window); nothing on the way back from the window takes a grant, so the
+/// owner's next miss or close must, because a close verifies against the
+/// binding. A book that took grants only on the return of a poll park or a
+/// ticket fails closed there with `NotOwnersBook`.
+#[test]
+fn a1_a_grant_bound_in_the_give_back_window_reaches_the_book() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let grants = super::owner_book::test_grants::Arm::arm();
+    grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
+    let _hold = GiveBackHold::arm(120_000);
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    a1_granted_row(&mut ctx, &grants, |ctx| {
+        assert_eq!(
+            eval_printed(
+                ctx,
+                "(progn (setq p4-a1-th (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 600) \"a1-window\")) t)"
+            ),
+            "t"
+        );
+        a1_grant_in_window(ctx, &grants);
+        assert_eq!(
+            eval_printed(ctx, "(equal (thread-join p4-a1-th) (p4-a1-cons 600))"),
+            "t"
+        );
+        assert!(
+            grants.window_grants() >= 1 && grants.taken() >= 1,
+            "the owner's book took the window grant ({} in the window, {} taken)",
+            grants.window_grants(),
+            grants.taken()
+        );
+    });
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A1: an owner whose book never held a reserve still retires it,
+/// so the channel unregisters the owner's mailbox. Nothing is granted (the
+/// keeper hook is off from the start), and the owner never conses. A book
+/// that skipped the retire when it held no reserve left a dead mailbox
+/// entry, still wanting a reserve, for an owner that no longer exists.
+#[test]
+fn a1_an_owner_that_never_held_a_reserve_unregisters_its_mailbox() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let grants = super::owner_book::test_grants::Arm::arm();
+    grants.stop_granting();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 1000) \"a1-never\")))
+           (equal (thread-join th) (p4-loop-rem 1000)))",
+    );
+    assert_eq!(out, "t");
+    assert_eq!(grants.grants(), 0, "nothing was granted");
+    assert_eq!(
+        grants.live_mailboxes(),
+        0,
+        "the exited owner's book unregistered its mailbox"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A1: a grant bound by a stop on the owner's exit path, after
+/// its book's last take, leaves with the book. Handshake: the leaving owner
+/// waits at `Exiting` (its book closed for the last time), polling with
+/// that close's proof, until a grant is bound for it; Main collects once,
+/// which parks the owner at that poll and grants it (the test keeper grants
+/// only owners at `Exiting`). No later miss or close can take that grant; retiring the
+/// book must drain it and unregister the mailbox. The owner never conses,
+/// so its book never held a reserve.
+#[test]
+fn a1_a_grant_bound_on_the_exit_path_leaves_with_the_book() {
+    use super::owner_book::test_grants::Spot;
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let grants = super::owner_book::test_grants::Arm::arm();
+    grants.grant_only_at(Spot::Exiting);
+    let mut ctx = with_prelude();
+    a1_granted_row(&mut ctx, &grants, |ctx| {
+        assert_eq!(
+            eval_printed(
+                ctx,
+                "(progn (setq p4-a1-th (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 1000) \"a1-exit\")) t)"
+            ),
+            "t"
+        );
+        a1_serve_until(ctx, "the owner waiting at Exiting", || {
+            grants.owner_at(Spot::Exiting)
+        });
+        assert_eq!(eval_printed(ctx, "(progn (garbage-collect) t)"), "t");
+        assert_eq!(
+            eval_printed(ctx, "(equal (thread-join p4-a1-th) (p4-loop-rem 1000))"),
+            "t"
+        );
+        assert!(
+            grants.grants() >= 1,
+            "the collection granted the owner on its exit path"
+        );
+        assert_eq!(
+            grants.waiting_grants(),
+            0,
+            "no granted reserve is left waiting in a mailbox"
+        );
+        assert_eq!(
+            grants.live_mailboxes(),
+            0,
+            "the exited owner's book unregistered its mailbox"
+        );
+        assert!(
+            grants.retired() as u64 >= grants.grants(),
+            "every granted reserve came back through the retire ({} retired, {} granted)",
+            grants.retired(),
+            grants.grants()
+        );
+    });
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Start the owner of FORM (bound to `p4-a1-th`), place its grant in its
+/// entry give-back window (the kept `(cons 7 8)` is its first cons after it
+/// re-enters, so it bumps from that grant), then run Main's collections
+/// with SURVIVE, which leaves the kept cell in `p4-a1-kept` and prints
+/// EXPECT. The kept cell must be one the book handed out.
+fn a1_kept_cell_row(
+    ctx: &mut Context,
+    grants: &super::owner_book::test_grants::Arm,
+    start: &str,
+    survive: &str,
+    expect: &str,
+) {
+    assert_eq!(eval_printed(ctx, start), "t");
+    a1_grant_in_window(ctx, grants);
+    assert_eq!(eval_printed(ctx, survive), expect);
+    let kept = ctx.eval_str("p4-a1-kept").expect("the kept cell");
+    assert!(
+        grants.bumped(kept),
+        "the kept (7 . 8) came out of the owner's book ({} grants, {} in the window, {} taken, {} returned before use, {} bumps)",
+        grants.grants(),
+        grants.window_grants(),
+        grants.taken(),
+        grants.returned_before_use(),
+        grants.book_bumps()
+    );
+}
+
+/// ALLOCATION A1: a cons the owner bumped out of its book, held only on the
+/// owner's stack, survives Main's collections. The kept `(7 . 8)` is placed
+/// in the book by a window handshake; the owner then loops long enough for
+/// several of Main's 50 ms collections while Main collects and allocates
+/// conses. Every stop's publication closes the book first and publishes the
+/// stack; a missing close or a stale root would let the sweep reclaim the
+/// cell and Main's allocations reuse it, and minting the closed-book proof
+/// without closing aborts this row.
+#[test]
+fn a1_owner_born_cons_survives_main_collections() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let grants = super::owner_book::test_grants::Arm::arm();
+    grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
+    grants.record_bumps();
+    let _hold = GiveBackHold::arm(120_000);
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    a1_granted_row(&mut ctx, &grants, |ctx| {
+        a1_kept_cell_row(
+            ctx,
+            &grants,
+            "(progn (setq p4-a1-th (neomacs-make-parallel-thread (p4-thunk 'p4-a1-keep 5000000) \"a1-keep\")) t)",
+            "(let ((collected 0) (junk nil))
+               (while (progn (setq junk (cons (make-list 64 collected) junk))
+                             (garbage-collect) (setq collected (1+ collected))
+                             (thread-live-p p4-a1-th))
+                 (sleep-for 0.05))
+               (let ((r (thread-join p4-a1-th)))
+                 (setq p4-a1-kept (cdr r))
+                 (list (> collected 0) (cdr r) (= (car r) (car (p4-a1-keep 5000000))))))",
+            "(t (7 . 8) t)",
+        );
+    });
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A1, the fifth close point: an owner that has bumped a cons
+/// out of its book (placed there by a window handshake) then calls a hot
+/// compiled loop natively. The native extent publishes the owner's roots at
+/// every safepoint and during the compile, so `try_nmjit` closes the book
+/// first (a `ContextNmjitRoots` cannot be built without the proof). Main
+/// collects throughout; the cons survives and the sum is Main's.
+#[cfg(feature = "jit")]
+#[test]
+fn a1_owner_cons_survives_collections_during_a_native_call() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let grants = super::owner_book::test_grants::Arm::arm();
+    grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
+    grants.record_bumps();
+    let _hold = GiveBackHold::arm(120_000);
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    a1_granted_row(&mut ctx, &grants, |ctx| {
+        a1_kept_cell_row(
+            ctx,
+            &grants,
+            "(progn (setq p4-a1-th (neomacs-make-parallel-thread (p4-thunk 'p4-a1-keepcall 400000) \"a1-native\")) t)",
+            "(let ((collected 0) (junk nil))
+               (while (progn (setq junk (cons (make-list 64 collected) junk))
+                             (garbage-collect) (setq collected (1+ collected))
+                             (thread-live-p p4-a1-th))
+                 (sleep-for 0.05))
+               (let ((r (thread-join p4-a1-th)))
+                 (setq p4-a1-kept (cdr r))
+                 (list (> collected 0) (cdr r) (car r) (thread-last-error t))))",
+            "(t (7 . 8) 490000000 nil)",
+        );
+    });
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    assert!(
+        stats.nmjit_dispatches >= 1,
+        "the owner ran the loop natively: {stats:?}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A1 under concurrency (the TSan stimulus): eight owners cons
+/// out of their books while Main collects and allocates; every list is
+/// Main's. The first owner Main finds in its give-back window gets a grant
+/// by handshake (owners held there until it is bound), and Main waits for
+/// that book's first cons before it starts collecting, so the books are
+/// exercised every run; later collections grant and return leases freely.
+#[test]
+fn a1_eight_owners_cons_while_main_collects() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let grants = super::owner_book::test_grants::Arm::arm();
+    grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
+    let _hold = GiveBackHold::arm(120_000);
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    a1_granted_row(&mut ctx, &grants, |ctx| {
+        assert_eq!(
+            eval_printed(
+                ctx,
+                "(progn (setq p4-a1-ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 1000) \"a1-many\"))
+                                                '(1 2 3 4 5 6 7 8)))
+                        t)"
+            ),
+            "t"
+        );
+        a1_grant_in_window(ctx, &grants);
+        assert_eq!(
+            eval_printed(
+                ctx,
+                "(let ((expect (p4-a1-cons 1000)))
+                   (while (memq t (mapcar #'thread-live-p p4-a1-ths))
+                     (garbage-collect)
+                     (sleep-for 0.002))
+                   (mapcar (lambda (th) (equal (thread-join th) expect)) p4-a1-ths))"
+            ),
+            "(t t t t t t t t)"
+        );
+        assert!(
+            grants.grants() >= 1 && grants.book_bumps() >= 1,
+            "the owners' books handed out conses ({} grants, {} taken, {} returned before use, {} bumps)",
+            grants.grants(),
+            grants.taken(),
+            grants.returned_before_use(),
+            grants.book_bumps()
+        );
+    });
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}

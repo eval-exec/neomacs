@@ -396,6 +396,13 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
         self.era.owns_heap_word_for_test(stopped, proof)
     }
 
+    /// ALLOCATION A1 test grants: fill armed owners' test mailboxes at this
+    /// stop (`owner_book::test_grants`).
+    #[cfg(test)]
+    pub(crate) fn grant_test_owner_reserves(&self, stopped: &AllStopped<'_>) {
+        super::super::owner_book::test_grants::grant_pending(self.era, stopped);
+    }
+
     #[cfg(test)]
     pub(crate) fn grant_closed_owner_cons_lease_for_test(
         &self,

@@ -367,6 +367,36 @@ impl OwnerAllocRegion {
         take(&self.cons_cur, &self.cons_lim, CONS_STRIDE)
     }
 
+    /// The next cell of the open run, initialized as `(CAR . CDR)`. `None`
+    /// when the run is exhausted or closed (the miss is the caller's carve
+    /// or ticket; this function does not refill).
+    #[inline(always)]
+    pub fn alloc_cons(
+        &self,
+        car: crate::tagged::value::TaggedValue,
+        cdr: crate::tagged::value::TaggedValue,
+    ) -> Option<crate::tagged::value::TaggedValue> {
+        use crate::tagged::header::{ConsCdrWord, ConsWord};
+        let cell = self.take_cons_cell()? as *mut ConsCell;
+        // SAFETY: `take_cons_cell` handed out this cell exclusively. An open
+        // cons run is installed only by `OwnerEraReserve::carve_cons` /
+        // `carve_cons_detached` from a live, cell-aligned `ConsBlock` that
+        // belongs to this owner until `close_for_stop*` returns the tail, and
+        // this region is `!Send`, so no other thread reaches the cell. A plain
+        // whole-cell write with no barrier is sound because open-era
+        // collections stop the world and `return_leased_owner_cons_reserves`
+        // returns every owner lease before any mark starts: no mark ever runs
+        // while an owner bumps into its run (gcfix #19953 Q-C). Both words are
+        // written before the value exists.
+        unsafe {
+            cell.write(ConsCell {
+                car: ConsWord::new(car),
+                cdr_or_next: ConsCdrWord::new(cdr),
+            });
+            Some(crate::tagged::value::TaggedValue::from_cons_ptr(cell))
+        }
+    }
+
     /// Refund the unused cons tail and leave the book closed.
     ///
     /// Only a publication that precedes a stop calls this. A poll that does
@@ -474,5 +504,60 @@ fn cons_source_open(cons: ConsRegionSource) -> bool {
     match cons {
         ConsRegionSource::Closed => false,
         ConsRegionSource::FreeListRun | ConsRegionSource::BlockTail { .. } => true,
+    }
+}
+
+#[cfg(test)]
+mod alloc_cons_tests {
+    use super::*;
+    use crate::tagged::header::{ConsCdrWord, ConsWord};
+    use crate::tagged::value::TaggedValue;
+
+    /// `alloc_cons` hands out the open run's cells in order, each written as
+    /// the requested `(car . cdr)`, and misses once the run is exhausted or
+    /// the region is closed (ALLOCATION A1, gcfix #19966).
+    #[test]
+    fn alloc_cons_fills_the_open_run_then_misses() {
+        const CELLS: usize = 4;
+        let mut storage: Vec<ConsCell> = (0..CELLS)
+            .map(|_| ConsCell {
+                car: ConsWord::new(TaggedValue::NIL),
+                cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
+            })
+            .collect();
+        let first = storage.as_mut_ptr() as usize;
+        let mut region = OwnerAllocRegion::new();
+        region.install_cons_block_tail(first, CELLS, 0);
+        let mut handed = Vec::new();
+        for i in 0..CELLS as i64 {
+            let cons = region
+                .alloc_cons(TaggedValue::fixnum(i), TaggedValue::fixnum(i * 10))
+                .expect("the run has a cell");
+            handed.push(cons);
+        }
+        assert!(
+            region
+                .alloc_cons(TaggedValue::NIL, TaggedValue::NIL)
+                .is_none(),
+            "an exhausted run misses"
+        );
+        for (i, cons) in handed.iter().enumerate() {
+            let i = i as i64;
+            assert_eq!(cons.cons_car(), TaggedValue::fixnum(i));
+            assert_eq!(cons.cons_cdr(), TaggedValue::fixnum(i * 10));
+            assert_eq!(
+                cons.as_cons_ptr().map(|cell| cell as usize),
+                Some(first + i as usize * CONS_STRIDE),
+                "cells come out of the run in order"
+            );
+        }
+        let _ = region.close_for_stop();
+        assert!(
+            region
+                .alloc_cons(TaggedValue::NIL, TaggedValue::NIL)
+                .is_none(),
+            "a closed region misses"
+        );
+        drop(storage);
     }
 }
