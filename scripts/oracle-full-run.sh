@@ -8,36 +8,22 @@
 # reproducible replacement for ad-hoc "cargo nextest run" batches: it fixes
 # the binary (release pdump, never debug), the oracle mode (VERIFY, so the
 # host's own GNU is spawned instead of comparing against a stored expectation
-# recorded on another OS), the frozen-clock interposer, and the two-phase
-# scheduling the GC-stress tests need.
+# recorded on another OS), and the frozen-clock interposer. Every engine-matrix
+# arm is an independent test under the ordinary oracle watchdog.
 #
 # Environment:
-#   NEOVM_FORCE_ORACLE_PATH  GNU Emacs 31.1 binary to use.  Defaults to
-#                            `emacs` on PATH.  The run refuses any other
-#                            version: the canonical reference is the
-#                            emacs-31.1 tag a360712c9d272d950d8d8255ef74570f7e90b7d9.
-#   NEOVM_BINARY_PATH        Release Neomacs binary.  Defaults to
+#   NEOVM_FORCE_ORACLE_PATH  Pinned GNU Emacs 31.1 binary; defaults to emacs.
+#   NEOVM_BINARY_PATH        Optimized pdump Neomacs binary; defaults to
 #                            $CARGO_TARGET_DIR/release-fast/neomacs (or
-#                            target/release-fast/neomacs).  Must have a .pdump next
-#                            to it; debug binaries are rejected.
-#   NEOVM_ORACLE_MODE        Oracle mode; defaults to `verify` and may not be
-#                            `snapshot` here (see below).
-#   NEOVM_LIBFAKETIME_SO     libfaketime shared object for the frozen-clock
-#                            oracle tests (the nix devShell exports it).
-#   ORACLE_FULL_PHASE        both (default), 1 or 2.  Run one phase at a time
-#                            to keep a remote job inside its slot's time cap;
-#                            phase 2 reuses the binaries phase 1 built.
-#
-# Phases:
-#   1. Every oracle test except the 15 GC-stress matrix tests, default profile.
-#   2. Those 15 tests under the `oracle-slow` nextest profile: same 2400s
-#      watchdog as the default-profile override, at the profile's full
-#      parallelism (no test reserves pool slots).
-#      Measured: one such test takes 857s with the release binary in VERIFY
-#      mode, so the group is ~3.6 CPU-hours; phase 2 runs it in tens of minutes.
+#                            target/release-fast/neomacs).
+#   NEOVM_ORACLE_MODE        Defaults to verify; snapshot is refused.
+#   NEOVM_LIBFAKETIME_SO     libfaketime library for frozen-clock tests.
+#   ORACLE_FULL_PHASE        both (default) runs the whole package once.
+#                            Legacy 1/2 selectors run the non-matrix/matrix
+#                            subsets, both with the ordinary default profile.
 #
 # Outputs, in LOGDIR (default target/oracle-full-run/<UTC timestamp>):
-#   header.txt, phase1.log, phase2.log, summary.txt
+#   header.txt, selected phase log(s), summary.txt
 set -u
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -68,7 +54,7 @@ case "$binary" in
     */debug/*)
         die "NEOVM_BINARY_PATH=$binary is a debug binary. The oracle recipe requires the release pdump binary: debug builds have no pdump, boot through loadup (10-30x slower) and SIGABRT on arm64 deep recursion." ;;
 esac
-[ -f "$binary.pdump" ] || die "no pdump at $binary.pdump; build with 'cargo xtask fresh-build --profile release-fast' and point NEOVM_BINARY_PATH at its release/neomacs"
+[ -f "$binary.pdump" ] || die "no pdump at $binary.pdump; build with 'cargo xtask fresh-build --profile release-fast' and point NEOVM_BINARY_PATH at its release-fast/neomacs"
 
 # --- frozen clock ----------------------------------------------------------
 [ -n "${NEOVM_LIBFAKETIME_SO:-}" ] || die "NEOVM_LIBFAKETIME_SO is unset; the frozen-clock oracle tests need libfaketime (run inside 'nix develop', or set it to the shared object)"
@@ -97,7 +83,7 @@ export NEOVM_ORACLE_MODE="$mode"
 export TMPDIR="${TMPDIR:-/tmp}"
 export RUST_LOG="${RUST_LOG:-error}"
 
-slow_filter='package(neovm-oracle-tests) and (test(inlined_call_semantics::) or test(backtrace_frame_semantics::oracle_inline_) or test(debug_on_next_call::oracle_inline_))'
+matrix_filter='package(neovm-oracle-tests) and (test(inlined_call_semantics::) or test(backtrace_frame_semantics::oracle_inline_) or test(debug_on_next_call::oracle_inline_) or test(closure::fixed_slot_speculation_public::))'
 
 # --- fresh-build attestation ----------------------------------------------
 # The binary and the Lisp tree it loads must come from the SAME
@@ -133,7 +119,7 @@ fi
     echo "# binary  $binary ($(sha256sum "$binary" | cut -d' ' -f1))"
     echo "# pdump   $binary.pdump ($(sha256sum "$binary.pdump" | cut -d' ' -f1))"
     echo "# mode    $mode"
-    echo "# slow    $slow_filter"
+    echo "# matrix  $matrix_filter"
 } | tee "$logdir/header.txt"
 
 phase="${ORACLE_FULL_PHASE:-both}"
@@ -143,28 +129,36 @@ case "$phase" in
 esac
 rc1=0
 rc2=0
+logs=()
 
-if [ "$phase" = "both" ] || [ "$phase" = "1" ]; then
-    echo "# phase 1/2: whole oracle package minus the GC-stress slow group"
-    cargo nextest run -p neovm-oracle-tests --no-fail-fast \
-        -E "not ($slow_filter)" \
+if [ "$phase" = "both" ]; then
+    echo "# whole oracle package: default profile, independently scheduled matrix arms"
+    cargo nextest run --cargo-profile release-fast --profile default --user-config-file none \
+        -p neovm-oracle-tests --no-fail-fast -E 'package(neovm-oracle-tests)' \
         --final-status-level slow 2>&1 | tee "$logdir/phase1.log"
     rc1=${PIPESTATUS[0]}
-fi
-
-if [ "$phase" = "both" ] || [ "$phase" = "2" ]; then
-    echo "# phase 2/2: GC-stress slow group (profile oracle-slow)"
-    cargo nextest run -p neovm-oracle-tests --no-fail-fast --profile oracle-slow \
-        -E "$slow_filter" \
+    logs+=("$logdir/phase1.log")
+elif [ "$phase" = "1" ]; then
+    echo "# legacy phase 1: non-matrix tests, default profile"
+    cargo nextest run --cargo-profile release-fast --profile default --user-config-file none \
+        -p neovm-oracle-tests --no-fail-fast -E "not ($matrix_filter)" \
+        --final-status-level slow 2>&1 | tee "$logdir/phase1.log"
+    rc1=${PIPESTATUS[0]}
+    logs+=("$logdir/phase1.log")
+else
+    echo "# legacy phase 2: independent matrix arms, default profile"
+    cargo nextest run --cargo-profile release-fast --profile default --user-config-file none \
+        -p neovm-oracle-tests --no-fail-fast -E "$matrix_filter" \
         --final-status-level all 2>&1 | tee "$logdir/phase2.log"
     rc2=${PIPESTATUS[0]}
+    logs+=("$logdir/phase2.log")
 fi
 
 {
     echo "# oracle-full-run summary"
     echo "# end     $(date -u +%FT%TZ)"
     echo "# phase1_rc=$rc1 phase2_rc=$rc2"
-    grep -hE "^ +Summary|tests run:" "$logdir"/phase*.log 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | tail -4
+    grep -hE "^ +Summary|tests run:" "${logs[@]}" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | tail -4
 } | tee "$logdir/summary.txt"
 
 [ "$rc1" -eq 0 ] && [ "$rc2" -eq 0 ]

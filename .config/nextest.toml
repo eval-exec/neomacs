@@ -159,19 +159,8 @@ slow-timeout = { period = "120s", terminate-after = 1 }
 filter = 'package(neovm-core) and (test(expanded_cache_replay_preserves_nadvice_eval_and_compile_helpers) or test(expanded_cache_replay_preserves_oclosure_define_class_registration))'
 slow-timeout = { period = "1200s", terminate-after = 1 }
 
-# The inlined-call matrix tests run the full engine matrix: GNU once and
-# Neomacs once per ~39 env row, so one test is ~40 subprocess runs.  Six of
-# those rows set NEOVM_GC_STRESS=1, and stress mode collects at EVERY
-# allocation-bearing safe point, so those rows cost the number of Lisp safe
-# points the form executes (~0.7 ms per collection).  240s leaves ample room
-# for full parallel execution alongside the rest of the oracle suite without
-# serializing the entire 24-thread pool for ~4 minutes.  The filter covers
-# every test that calls inlined_call_semantics::check: the module itself,
-# backtrace_frame_semantics' oracle_inline_o1/o2, and debug_on_next_call's
-# oracle_inline_o3/o4.
-[[profile.default.overrides]]
-filter = 'package(neovm-oracle-tests) and (test(inlined_call_semantics::) or test(backtrace_frame_semantics::oracle_inline_) or test(debug_on_next_call::oracle_inline_))'
-slow-timeout = { period = "240s", terminate-after = 1 }
+# Every inline-call matrix arm is a separate test, using the ordinary
+# 60s oracle watchdog below. No aggregate-matrix allowance is needed.
 
 # The generative window-tree property replays whole operation SEQUENCES in both
 # engines, so one "test" is hundreds of paired subprocess runs — the 60s
@@ -222,20 +211,6 @@ success-output = "immediate-final"
 [[profile.default.overrides]]
 filter = 'package(neovm-core) and test(=emacs_core::process::tests::call_process_program_resolution_errors_match_gnu_report_file_error)'
 slow-timeout = { period = "30s", terminate-after = 1, grace-period = "0s" }
-
-# The whole-host oracle recipe (scripts/oracle-full-run.sh) runs the 15
-# GC-stress matrix tests as a separate slow group, with the same
-# evidence-based 240s watchdog as the default-profile override.  No test
-# reserves pool slots; the group runs at the profile's full parallelism.
-# Only the recipe selects this profile; a plain `cargo nextest run` keeps the
-# default-profile behavior.
-[profile.oracle-slow]
-test-threads = 24
-slow-timeout = { period = "240s", terminate-after = 1, grace-period = "0s" }
-
-[[profile.oracle-slow.overrides]]
-filter = 'package(neovm-oracle-tests) and (test(inlined_call_semantics::) or test(backtrace_frame_semantics::oracle_inline_) or test(debug_on_next_call::oracle_inline_))'
-slow-timeout = { period = "240s", terminate-after = 1 }
 
 # ThreadSanitizer profile used by `scripts/ci/run-tsan-parallel-rows.sh`:
 # overrides `profile.default`'s 8GB RLIMIT_AS wrapper because TSan requires

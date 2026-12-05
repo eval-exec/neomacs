@@ -3,8 +3,8 @@
 `scripts/oracle-full-run.sh` runs the complete `neovm-oracle-tests` package
 once, on one host, against that host's own pinned GNU Emacs. It is the
 reproducible form of the ad-hoc oracle batches: same binary class, same oracle
-mode, same watchdog sizing, and the same two-phase scheduling for the
-GC-stress tests.
+mode, ordinary parallel package scheduling, and independently scheduled
+engine-matrix arms.
 
 ```sh
 # inside nix develop (provides NEOVM_LIBFAKETIME_SO), at a batch tip that has
@@ -13,7 +13,9 @@ scripts/oracle-full-run.sh [LOGDIR]
 ```
 
 `LOGDIR` defaults to `target/oracle-full-run/<UTC timestamp>` and receives
-`header.txt`, `phase1.log`, `phase2.log` and `summary.txt`.
+`header.txt`, the selected phase log(s), and `summary.txt`. The default
+whole-package run writes `phase1.log`; the legacy phase-2 selector writes
+`phase2.log`.
 
 ## Required configuration
 
@@ -125,48 +127,46 @@ now packages `target/release-fast/neomacs.fresh-build-stamp` beside the binary a
 its pdump, and every unpack step asserts the stamp is there. The harness check
 is a no-op there and refuses only a sync-stripped or hand-assembled tree.
 
-## Two-phase scheduling and the GC-stress slow group
+## Historical aggregate-fixture measurements
 
-Fifteen oracle tests run `inlined_call_semantics::check()`, which evaluates a
-~39-row engine matrix including six `NEOVM_GC_STRESS=1` rows. Stress mode
+Before the matrix was split, fifteen oracle tests ran the aggregate
+`inlined_call_semantics::check()`, which evaluated a 39-row engine matrix
+including six `NEOVM_GC_STRESS=1` rows. The following measurements describe
+those historical aggregate fixtures, not current runtime forecasts. Stress mode
 collects at **every allocation-bearing safe point**, so those rows cost the
 number of Lisp safe points the form executes. That cost is a property of the
 **tree**: on a correctly fresh-built tree (byte-compiled Lisp — the
-attestation below refuses anything else) all 15 tests measured **28.8-48.2 s
+attestation below refuses anything else) all 15 historical tests measured **28.8-48.2 s
 each on treeroot** in VERIFY mode, **15/15 in 100.2 s** with six running
 concurrently. On a source-only tree (no `.elc`, the state a sync accident
-produces) the same tests take **857 s** locally, because loading
+produces) the same tests took **857 s** locally, because loading
 `bytecomp.el` as source executes ~279k extra safe points; that is exactly the
 tree state the fresh-build attestation now refuses, so it is not the case the
 watchdog must cover.
 
 The per-collection cost was measured independently and is linear: 1k/10k/50k
-conses under stress take 1.2/7.8/34.8 s, i.e. ~0.70/0.73/0.69 ms per
+conses under stress took 1.2/7.8/34.8 s, i.e. ~0.70/0.73/0.69 ms per
 allocation-bearing safe point, independent of JIT on/off, JIT threshold,
 compile size and compile count; a perf profile attributes >95% of it to GC
 root seeding and marking, not the Lisp workload. (`NEOVM_JIT=0` runs the same
 rows identically; `NEOVM_GC_STRESS_MAJOR_EVERY=1000000` removes ~42% of the
 cost by eliminating the every-8th major.)
 
-The default profile gives the 15 tests a **240 s** watchdog (5x the
-measured fresh-built worst 48.2 s, with room for contention and slower hosts)
-and runs them in parallel with the rest of the suite; no test reserves the
-whole pool. The recipe splits them out:
+## Independent matrix arms and package scheduling
 
-1. **Phase 1** — everything else, default profile.
-2. **Phase 2** — the 15 tests under the `oracle-slow` profile: same 240 s
-   watchdog, at the profile's full parallelism (no test reserves pool
-   slots).
+The aggregate matrix fixtures described by those historical measurements have
+been split. Each of the 18 fixtures now declares 39 independently scheduled
+arm tests, preserving its original form, warmups, expectation and environment
+vectors. Every arm uses the ordinary **60 s** oracle watchdog. The obsolete
+240 s aggregate allowance and `oracle-slow` profile have been removed.
 
-`ORACLE_FULL_PHASE=1` or `=2` runs a single phase, which keeps a remote job
-inside its host slot's time cap; phase 2 reuses the test binaries phase 1
-built.  Phase 1's nextest "skipped" count is exactly the `-E`-filtered slow
-group (15 tests), not feature skips: `cargo nextest list` with the slow filter
-returns those 15 names and the complement returns 39709, so the package's
-39724 tests are provably covered as 39709 (phase 1) + 15 (phase 2). The exact slow-group filter is the same in `.config/nextest.toml` and
-the script: the `inlined_call_semantics::` module,
-`backtrace_frame_semantics::oracle_inline_` (o1/o2), and
-`debug_on_next_call::oracle_inline_` (o3/o4).
+The recipe's default (`ORACLE_FULL_PHASE=both`) runs the entire oracle package
+once with the default nextest profile. The legacy selectors remain available:
+`ORACLE_FULL_PHASE=1` selects the non-matrix complement, and `=2` selects the
+702 matrix arms. Both subsets use the same default profile; their filters are
+disjoint and together cover the package. They do not reserve pool slots or
+serialize tests. The matrix selector covers `inlined_call_semantics`, the
+inlined backtrace/debugger fixtures, and `fixed_slot_speculation_public`.
 
 ## Per-family watchdogs
 
@@ -176,12 +176,11 @@ that sized each one in its comment. The rule that matters when editing them:
 must sit above the package-wide `package(neovm-oracle-tests)` rule (60 s
 single-form hang watchdog). The heavy oracle families currently overridden
 are minimax, ucs-normalize / mixed-int-float / consp-atom-listp, the full
-regex sweep, the window-tree generative test, treesit grammar loading, and the
-GC-stress matrix group.
+regex sweep, the window-tree generative test, and treesit grammar loading.
 
 Watchdog sizing is evidence-based: derive it from the measured release time
 and leave a bounded margin large enough for contention, not an open-ended
-value. `--final-status-level slow` in phase 1 lists every test that crossed
+value. `--final-status-level slow` in the full-package run lists every test that crossed
 the 60 s slow threshold with its duration, which is the measurement to use
 when a new family needs an override.
 
@@ -202,11 +201,10 @@ Watchdog sizing must not treat any of the engine rows as vacuous.
 
 ## Limitations
 
-- The GC-stress group is dominated by collect-at-every-safe-point cost that is
-  inherent to the stress mode, not a superlinear engine bug. Until the matrix
-  or the stress mode changes, phase 2 is a tens-of-minutes cost on a whole
-  host and a multi-hour cost when serialized. Trimming duplicate GC-stress
-  rows is a coverage decision for the oracle owners, not a watchdog change.
+- Independent arms preserve all stress work. Current run durations must come
+  from measurements of this scheduling; the historical aggregate timings
+  above do not predict current package or per-arm durations.
 - A run with a non-31.1 `emacs` is refused; use the pinned build.
-- The script does not build anything. Run `cargo xtask fresh-build --profile release-fast`
+- The script compiles test binaries through nextest, but does not fresh-build
+  the runtime. Run `cargo xtask fresh-build --profile release-fast`
   first at the batch tip, and keep the tree and its pdump matched.

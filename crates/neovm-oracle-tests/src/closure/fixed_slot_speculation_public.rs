@@ -7,11 +7,10 @@
 //! lread.c:5150-5169 invokes mapatoms callbacks; eval.c:1947-1985 runs the signal
 //! hook before handler search. Expectations were observed on the checked oracle.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
-// Keep each of the original 39 environments independently scheduled, with its
-// own ordinary test deadline and GNU comparison. The form and warmups are shared.
-const MAPATOMS_FORM: &str = r###"(progn
+#[cfg(test)]
+mod fixed_slot_speculation_mapatoms_compiled_callback_keeps_original_native_frame {
+    crate::inlined_call_semantics::matrix_arms!(
+        r###"(progn
  (require 'bytecomp)
  (defvar fixed-spec-seen nil)
  (defalias 'fixed-spec-callback
@@ -32,183 +31,14 @@ const MAPATOMS_FORM: &str = r###"(progn
        (list (car fixed-spec-seen) (cadr fixed-spec-seen)
              (length (cddr fixed-spec-seen))
              (eq (nth 2 fixed-spec-seen) #'fixed-spec-callback)
-             (eq (nth 3 fixed-spec-seen) table))))))"###;
-
-macro_rules! mapatoms_arm {
-    ($name:ident, $index:expr) => {
-        #[test]
-        fn $name() {
-            return_if_neovm_enable_oracle_proptest_not_set!();
-            crate::inlined_call_semantics::check_arm(
-                MAPATOMS_FORM,
-                expect_test::expect![[r#""OK ((t mapatoms 1 t) (t mapatoms 2 t t))""#]],
-                $index,
-            );
-        }
-    };
+             (eq (nth 3 fixed-spec-seen) table))))))"###,
+        expect_test::expect![[r#""OK ((t mapatoms 1 t) (t mapatoms 2 t t))""#]],
+    );
 }
 
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_mask000_preserves_native_frame,
-    0
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_mask001_preserves_native_frame,
-    1
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_mask010_preserves_native_frame,
-    2
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_mask011_preserves_native_frame,
-    3
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_mask100_preserves_native_frame,
-    4
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_mask101_preserves_native_frame,
-    5
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_mask110_preserves_native_frame,
-    6
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_mask111_preserves_native_frame,
-    7
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_jit_off_preserves_native_frame,
-    8
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_slow_spec_preserves_native_frame,
-    9
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_deopt_preserves_native_frame,
-    10
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_gc_preserves_native_frame,
-    11
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_off_deopt_gc_preserves_native_frame,
-    12
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_mask000_preserves_native_frame,
-    13
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_mask001_preserves_native_frame,
-    14
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_mask010_preserves_native_frame,
-    15
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_mask011_preserves_native_frame,
-    16
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_mask100_preserves_native_frame,
-    17
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_mask101_preserves_native_frame,
-    18
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_mask110_preserves_native_frame,
-    19
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_mask111_preserves_native_frame,
-    20
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_jit_off_preserves_native_frame,
-    21
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_slow_spec_preserves_native_frame,
-    22
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_deopt_preserves_native_frame,
-    23
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_gc_preserves_native_frame,
-    24
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_named_deopt_gc_preserves_native_frame,
-    25
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_mask000_preserves_native_frame,
-    26
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_mask001_preserves_native_frame,
-    27
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_mask010_preserves_native_frame,
-    28
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_mask011_preserves_native_frame,
-    29
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_mask100_preserves_native_frame,
-    30
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_mask101_preserves_native_frame,
-    31
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_mask110_preserves_native_frame,
-    32
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_mask111_preserves_native_frame,
-    33
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_jit_off_preserves_native_frame,
-    34
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_slow_spec_preserves_native_frame,
-    35
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_deopt_preserves_native_frame,
-    36
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_gc_preserves_native_frame,
-    37
-);
-mapatoms_arm!(
-    fixed_slot_speculation_mapatoms_all_deopt_gc_preserves_native_frame,
-    38
-);
-
-#[test]
-fn fixed_slot_speculation_garbage_collect_preserves_residual_heap_payload() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    crate::inlined_call_semantics::check(
+#[cfg(test)]
+mod fixed_slot_speculation_garbage_collect_preserves_residual_heap_payload {
+    crate::inlined_call_semantics::matrix_arms!(
         r###"(progn
  (require 'bytecomp)
  (defalias 'fixed-spec-gc
@@ -221,10 +51,9 @@ fn fixed_slot_speculation_garbage_collect_preserves_residual_heap_payload() {
     );
 }
 
-#[test]
-fn fixed_slot_speculation_signal_compiled_hook_keeps_original_arguments() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    crate::inlined_call_semantics::check(
+#[cfg(test)]
+mod fixed_slot_speculation_signal_compiled_hook_keeps_original_arguments {
+    crate::inlined_call_semantics::matrix_arms!(
         r###"(progn
  (require 'bytecomp)
  (defvar fixed-spec-signal-seen nil)

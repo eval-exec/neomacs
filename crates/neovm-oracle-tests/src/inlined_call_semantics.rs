@@ -10,8 +10,6 @@
 //! Refresh only from the pinned GNU reference with `NEOVM_ORACLE_MODE=refresh
 //! UPDATE_EXPECT=1`. No expected transcript is authored by hand.
 
-use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
-
 /// Each subprocess owns its Lisp mutator state. This matrix is local test
 /// configuration and neither stores Lisp values nor assumes a shared mutator.
 /// The first-compile diagnostic makes eligible named regions execute even
@@ -62,18 +60,12 @@ fn environment_matrix() -> Vec<Vec<(&'static str, &'static str)>> {
     assert_eq!(
         matrix.len(),
         39,
-        "update the independently scheduled mapatoms rows when changing matrix cardinality"
+        "update the independently scheduled matrix rows when changing matrix cardinality"
     );
     matrix
 }
 
-pub(crate) fn check(form: &str, expect: expect_test::Expect) {
-    let matrix = environment_matrix();
-    let envs: Vec<_> = matrix.iter().map(Vec::as_slice).collect();
-    crate::common::assert_oracle_parity_under_envs_expect(form, &envs, expect);
-}
-
-/// Run one independently scheduled row with the same configuration as `check`.
+/// Run one independently scheduled row from the shared environment matrix.
 pub(crate) fn check_arm(form: &str, expect: expect_test::Expect, index: usize) {
     let matrix = environment_matrix();
     let arm = matrix.get(index).unwrap_or_else(|| {
@@ -85,6 +77,63 @@ pub(crate) fn check_arm(form: &str, expect: expect_test::Expect, index: usize) {
     crate::common::assert_oracle_parity_under_envs_expect(form, &[arm.as_slice()], expect);
 }
 
+// Static test functions let nextest schedule and time each original environment.
+macro_rules! matrix_arm {
+    ($name:ident, $index:expr, $form:expr, $expect:expr) => {
+        #[test]
+        fn $name() {
+            $crate::common::return_if_neovm_enable_oracle_proptest_not_set!();
+            $crate::inlined_call_semantics::check_arm($form, $expect, $index);
+        }
+    };
+}
+pub(crate) use matrix_arm;
+
+macro_rules! matrix_arms {
+    ($form:expr, $expect:expr $(,)?) => {
+        $crate::inlined_call_semantics::matrix_arm!(off_mask000, 0, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_mask001, 1, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_mask010, 2, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_mask011, 3, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_mask100, 4, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_mask101, 5, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_mask110, 6, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_mask111, 7, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_jit_off, 8, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_slow_spec, 9, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_deopt, 10, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_gc, 11, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(off_deopt_gc, 12, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_mask000, 13, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_mask001, 14, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_mask010, 15, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_mask011, 16, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_mask100, 17, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_mask101, 18, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_mask110, 19, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_mask111, 20, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_jit_off, 21, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_slow_spec, 22, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_deopt, 23, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_gc, 24, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(named_deopt_gc, 25, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_mask000, 26, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_mask001, 27, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_mask010, 28, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_mask011, 29, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_mask100, 30, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_mask101, 31, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_mask110, 32, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_mask111, 33, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_jit_off, 34, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_slow_spec, 35, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_deopt, 36, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_gc, 37, $form, $expect);
+        $crate::inlined_call_semantics::matrix_arm!(all_deopt_gc, 38, $form, $expect);
+    };
+}
+pub(crate) use matrix_arms;
+
 /// O5: the depth failure from compiled Bcall is an `error`, with floor
 /// raising below 100. Both a dynamic binding and a global assignment reach
 /// the same call tree; unwinding restores a usable session.
@@ -93,10 +142,9 @@ pub(crate) fn check_arm(form: &str, expect: expect_test::Expect, index: usize) {
 /// (`src/eval.c:2604-2608`): all four slots read 100 after the failed nesting
 /// attempt, on the JIT-compiled call paths this matrix warms as well as the
 /// interpreter. The signal hook sees the same frame as GNU.
-#[test]
-fn oracle_inline_o5_depth_limit_bound_global_and_floor() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_o5_depth_limit_bound_global_and_floor {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defvar inline-o5-seen nil)
   (defalias 'inline-o5-capture
@@ -143,10 +191,9 @@ fn oracle_inline_o5_depth_limit_bound_global_and_floor() {
 /// in mapcar1 distinguish `error` from `excessive-lisp-nesting`.
 /// The 99 case observes GNU's visible floor: `max-lisp-eval-depth` reads 100
 /// after the depth signal unwinds.
-#[test]
-fn oracle_inline_o6_mapc_depth_limit_uses_funcall_error() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_o6_mapc_depth_limit_uses_funcall_error {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defalias 'inline-o6
     (byte-compile (lambda (n)
@@ -169,10 +216,9 @@ fn oracle_inline_o6_mapc_depth_limit_uses_funcall_error() {
 /// O7: the activation keeps its old byte-code object after its symbol's
 /// function cell is changed by an out-call. The following call sees the
 /// new cell, including after a GC between the rewrite and the return.
-#[test]
-fn oracle_inline_o7_self_redefinition_finishes_old_activation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_o7_self_redefinition_finishes_old_activation {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defvar inline-o7-armed nil)
   (defalias 'inline-o7-rewrite
@@ -193,10 +239,9 @@ fn oracle_inline_o7_self_redefinition_finishes_old_activation() {
 
 /// O8: a named callback advised midway through a list uses the wrapper on
 /// the next element. Both mapping operations share GNU's mapcar1 loop.
-#[test]
-fn oracle_inline_o8_advice_add_mid_mapping_loop() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_o8_advice_add_mid_mapping_loop {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defvar inline-o8-log nil)
   (defvar inline-o8-armed nil)
@@ -226,10 +271,9 @@ fn oracle_inline_o8_advice_add_mid_mapping_loop() {
 /// O9: signal hooks and handler-bind run before unwinding. GNU's Car
 /// opcode does not create a car frame; the compiled callee and its callers
 /// are still visible from both observers.
-#[test]
-fn oracle_inline_o9_signal_hook_and_handler_bind_frames() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_o9_signal_hook_and_handler_bind_frames {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defvar inline-o9-log nil)
   (defalias 'inline-o9-frames
@@ -265,10 +309,9 @@ fn oracle_inline_o9_signal_hook_and_handler_bind_frames() {
 
 /// O10: setq itself does not poll. The following bytecode call boundary
 /// observes quit before its function body, and cleanup restores the flag.
-#[test]
-fn oracle_inline_o10_quit_set_inside_callee_at_next_call() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_o10_quit_set_inside_callee_at_next_call {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defvar inline-o10-armed nil)
   (defvar inline-o10-log nil)
@@ -293,10 +336,9 @@ fn oracle_inline_o10_quit_set_inside_callee_at_next_call() {
 /// O11: Flength rejects circular and dotted lists before the first
 /// callback. A callback-shortened list stops early and mapc returns the
 /// original (now mutated) sequence.
-#[test]
-fn oracle_inline_o11_map_list_validation_and_callback_shortening() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_o11_map_list_validation_and_callback_shortening {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defalias 'inline-o11
     (byte-compile (lambda (kind mode)
@@ -327,10 +369,9 @@ fn oracle_inline_o11_map_list_validation_and_callback_shortening() {
 
 /// O12: a throw from a callback leaves mapping immediately and unwinds
 /// the callback's dynamic binding through each suspended inline frame.
-#[test]
-fn oracle_inline_o12_throw_from_mapc_lambda_unwinds_bindings() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_o12_throw_from_mapc_lambda_unwinds_bindings {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defvar inline-o12-special 'outer)
   (defalias 'inline-o12
@@ -355,10 +396,9 @@ fn oracle_inline_o12_throw_from_mapc_lambda_unwinds_bindings() {
 /// O13: mapcar stages callback results in slots, then conses exactly one
 /// result cell per element. Only the first memory-use-counts list's seven
 /// conses join the 1000-element result delta.
-#[test]
-fn oracle_inline_o13_mapcar_memory_use_counts_cons_delta() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_o13_mapcar_memory_use_counts_cons_delta {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defalias 'inline-o13
     (byte-compile (lambda (xs k)
@@ -376,10 +416,9 @@ fn oracle_inline_o13_mapcar_memory_use_counts_cons_delta() {
 /// O14: boxing and resumed stacks preserve object identity, while two
 /// separately computed equal floats remain eql but not eq. Captured
 /// floats and conses retain identity through both constant and closure calls.
-#[test]
-fn oracle_inline_o14_float_and_cons_identity_through_calls() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_o14_float_and_cons_identity_through_calls {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defalias 'inline-o14-inner (byte-compile (lambda (x) x)))
   (defalias 'inline-o14-middle (byte-compile (lambda (x) (inline-o14-inner x))))
@@ -405,10 +444,9 @@ fn oracle_inline_o14_float_and_cons_identity_through_calls() {
 /// GNU implements debug-on-entry by installing before advice in the
 /// function cell (`lisp/emacs-lisp/debug.el`). A previously inlined pure
 /// callee must consult the replacement cell and expose its named frame.
-#[test]
-fn oracle_inline_named_debug_on_entry_after_native_warmup() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    check(
+#[cfg(test)]
+mod oracle_inline_named_debug_on_entry_after_native_warmup {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (require 'debug)
   (defvar inline-named-debug-log nil)
