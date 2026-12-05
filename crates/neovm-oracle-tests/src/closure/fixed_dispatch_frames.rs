@@ -211,3 +211,108 @@ fn fixed_dispatch_held_entries_keep_healthy_nil_defaults() {
         ]],
     );
 }
+
+// Source-derived expectations, UNATTESTED until an explicit VERIFY run.
+// GNU eval.c:2585-2594 looks in lexical bindings even when FORM is NIL.
+// Fixed eval.c:2686-2689 therefore evaluates omitted NIL slots in that world.
+#[test]
+fn fixed_dispatch_nil_suffix_respects_lexical_nil_shadow() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    crate::common::assert_oracle_parity_under_envs_expect(
+        r##"(list
+  (eval '(substring "abc") '((nil . 1)))
+  (condition-case err
+      (eval '(intern "itu-fd-nil-shadow-invalid") '((nil . 42)))
+    (error err))
+  (let* ((obarray (make-vector 7 0))
+         (symbol
+          (eval '(intern (progn (garbage-collect) "itu-fd-nil-shadow"))
+                (list (cons nil obarray)))))
+    (list (symbol-name symbol)
+          (eq symbol (intern "itu-fd-nil-shadow" obarray)))))"##,
+        &[
+            &[("NEOVM_ITU", "off"), ("NEOVM_JIT", "off")],
+            &[("NEOVM_ITU", "off"), ("NEOVM_JIT", "on")],
+            &[("NEOVM_ITU", "on"), ("NEOVM_JIT", "off")],
+            &[("NEOVM_ITU", "on"), ("NEOVM_JIT", "on")],
+        ],
+        expect_test::expect![[
+            r#""OK (\"\" (wrong-type-argument obarrayp 42) (\"itu-fd-nil-shadow\" t))""#
+        ]],
+    );
+}
+
+// Source-derived expectations, UNATTESTED until an explicit VERIFY run.
+// GNU eval.c:2686-2689 reads the live CDR after each child. An atom is an
+// error only if another physical slot tries to take its CAR.
+#[test]
+fn fixed_dispatch_live_nil_suffix_and_improper_tail_boundaries() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r##"(progn
+  (defvar itu-fd-boundary-code nil)
+  (list
+   (progn
+     (setq itu-fd-boundary-code
+           (list 'substring
+                 '(progn
+                    (setcdr (cdr itu-fd-boundary-code) nil)
+                    "abcdef")
+                 '(error "detached optional FROM")
+                 '(error "detached optional TO")))
+     (eval itu-fd-boundary-code t))
+   (progn
+     (setq itu-fd-boundary-code
+           (list 'substring
+                 '(progn
+                    (setcdr (cdr itu-fd-boundary-code) 'bad-tail)
+                    "abc")))
+     (condition-case err (eval itu-fd-boundary-code t) (error err)))
+   (progn
+     (setq itu-fd-boundary-code
+           (list 'substring "abc" 0
+                 '(progn
+                    (setcdr (cdddr itu-fd-boundary-code) 'unused-tail)
+                    2)))
+     (eval itu-fd-boundary-code t))
+   (progn
+     (setq itu-fd-boundary-code
+           (list 'substring "abc" 0
+                 '(progn
+                    (setcdr (cdddr itu-fd-boundary-code)
+                            '((error "beyond fixed width")))
+                    2)))
+     (eval itu-fd-boundary-code t))))"##,
+        expect_test::expect![[
+            r#""OK (\"abcdef\" (wrong-type-argument listp bad-tail) \"ab\" \"ab\")""#
+        ]],
+    );
+}
+
+#[test]
+fn fixed_dispatch_wrong_arity_preserves_count_and_skips_argument_effects() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r##"(progn
+  (defvar itu-fd-arity-effects nil)
+  (setq itu-fd-arity-effects nil)
+  (fset 'itu-fd-arity-alias (symbol-function 'cons))
+  (unwind-protect
+      (list
+       (condition-case err
+           (cons (progn (push 'too-few itu-fd-arity-effects) 1))
+         (error err))
+       (condition-case err
+           (cons (progn (push 'too-many itu-fd-arity-effects) 1) 2 3)
+         (error err))
+       (condition-case err
+           (itu-fd-arity-alias
+            (progn (push 'alias itu-fd-arity-effects) 1) 2 3)
+         (error err))
+       itu-fd-arity-effects)
+    (fmakunbound 'itu-fd-arity-alias)))"##,
+        expect_test::expect![[
+            r#""OK ((wrong-number-of-arguments cons 1) (wrong-number-of-arguments cons 3) (wrong-number-of-arguments itu-fd-arity-alias 3) nil)""#
+        ]],
+    );
+}
