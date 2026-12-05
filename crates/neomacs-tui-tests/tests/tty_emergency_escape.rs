@@ -1913,7 +1913,6 @@ fn controlling_tty_buffer_local_non_current_letlocal_unbind_matches_gnu() {
             wait_for_file(&ready2, &mut session, Duration::from_secs(20)),
             "{name} never reached Case 2 ready2"
         );
-        std::thread::sleep(Duration::from_millis(50));
         session.send(b"\x07");
         assert!(
             wait_for_file(&result, &mut session, Duration::from_secs(20)),
