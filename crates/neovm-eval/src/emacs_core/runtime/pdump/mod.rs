@@ -189,7 +189,8 @@ use neovm_value::value;
 //   in a pre-pass over every buffer's intrusive chain and records the
 //   buffer's mark marker id, so marker positions, insertion types and the
 //   mark round-trip. `DumpBufferManager::next_marker_id` is gone.
-const FORMAT_VERSION: u32 = 61;
+// v62: charset section carries GNU emacs_mule_charset/emacs_mule_bytes tables.
+const FORMAT_VERSION: u32 = 62;
 
 const FINGERPRINT_PLACEHOLDER: [u8; 32] = *b"NEOMACS_PDUMP_FINGERPRINT_SLOT!!";
 

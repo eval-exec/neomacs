@@ -4,18 +4,11 @@
 //! moves Neomacs' dump mirror out of RuntimeState bincode and into explicit
 //! tables with stable method tags.
 //!
-//! Section version 2 keeps the version-1 header and appends the optional Mule
-//! order as a count followed by symbol ids. Version 3 adds the physical-ID
-//! order and authoritative alias pairs, preserving a definition even if an
-//! alias overwrites its public name. Version 4 adds the ISO designation winners
-//! (`iso-charset` table) as a count of (dimension, chars-96?, final char,
-//! symbol) entries. Version 5 adds published charset names, binding slot ids,
-//! and the plist slots those ids index. Sharing is the slot id, so a dump does
-//! not need the Lisp cons to stay eq. Version 6 appends the ISO-2022 member
-//! list and the cached `charset-plist` object of each slot, including an atom
-//! that is not a pair list. The reader accepts versions 1/2/3/4/5, whose
-//! missing metadata is reconstructed at registry load. No file-level pdump
-//! version or JIT ABI change is needed for this compatible section.
+//! Section version 7 carries GNU's two independent 256-entry Mule decode
+//! tables. The charset identity and byte-width slots preserve definition
+//! history, including slots that a later redefinition no longer names.
+//! This is a hard cutover with whole pdump format 62: older dumps must be
+//! regenerated with `cargo xtask fresh-build --release`.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -28,7 +21,8 @@ pub(crate) use super::types::{
 };
 
 const CHARSET_MAGIC: [u8; 16] = *b"NEOCHARSET\0\0\0\0\0\0";
-const CHARSET_FORMAT_VERSION: u32 = 6;
+const CHARSET_FORMAT_VERSION: u32 = 7;
+const MULE_TABLE_LEN: usize = 256;
 const ABSENT_EMACS_MULE_ORDER: u64 = u64::MAX;
 
 #[repr(C)]
@@ -104,6 +98,7 @@ pub(crate) fn charset_section_bytes(registry: &DumpCharsetRegistry) -> Result<Ve
         "charset iso-2022 members",
     )?;
     write_optional_plist_lisp(&mut bytes, &registry.plist_lisp)?;
+    write_mule_tables(&mut bytes, &registry.emacs_mule_tables)?;
 
     let payload_len = bytes.len() - HEADER_SIZE;
     let header = CharsetHeader {
@@ -157,78 +152,54 @@ pub(crate) fn load_charset_section(section: &[u8]) -> Result<DumpCharsetRegistry
     for _ in 0..header.priority_string_count {
         priority.push(read_string(&mut cursor)?);
     }
-    let emacs_mule_order_syms = if header.version >= 2 {
-        read_optional_symbols(&mut cursor, "emacs-mule order symbols")?
-    } else {
+    let emacs_mule_order_syms = read_optional_symbols(&mut cursor, "emacs-mule order symbols")?;
+    let priority_identity_syms = read_optional_symbols(&mut cursor, "charset identity symbols")?;
+    let count = cursor.read_u64("charset alias pair count")?;
+    let alias_syms = if count == ABSENT_EMACS_MULE_ORDER {
         None
-    };
-    let (priority_identity_syms, alias_syms) = if header.version >= 3 {
-        let identities = read_optional_symbols(&mut cursor, "charset identity symbols")?;
-        let count = cursor.read_u64("charset alias pair count")?;
-        let aliases = if count == ABSENT_EMACS_MULE_ORDER {
-            None
-        } else {
-            let count = to_usize(count, "charset alias pair count")?;
-            if count > cursor.remaining() / (2 * std::mem::size_of::<u32>()) {
-                return Err(DumpError::ImageFormatError(
-                    "charset alias pairs exceed payload".into(),
-                ));
-            }
-            let mut pairs = Vec::with_capacity(count);
-            for _ in 0..count {
-                pairs.push((
-                    DumpSymId(cursor.read_u32("charset alias")?),
-                    DumpSymId(cursor.read_u32("charset alias target")?),
-                ));
-            }
-            Some(pairs)
-        };
-        (identities, aliases)
     } else {
-        (None, None)
-    };
-    let iso_designation_syms = if header.version >= 4 {
-        let count = cursor.read_u64("charset ISO designation count")?;
-        if count == ABSENT_EMACS_MULE_ORDER {
-            None
-        } else {
-            let count = to_usize(count, "charset ISO designation count")?;
-            // dimension (8) + chars96 (1) + final char (8) + symbol (4).
-            if count > cursor.remaining() / 21 {
-                return Err(DumpError::ImageFormatError(
-                    "charset ISO designations exceed payload".into(),
-                ));
-            }
-            let mut entries = Vec::with_capacity(count);
-            for _ in 0..count {
-                let dimension = cursor.read_i64("charset ISO dimension")?;
-                let chars96 = cursor.read_bool("charset ISO chars-96 flag")?;
-                let final_char = cursor.read_i64("charset ISO final char")?;
-                let name = DumpSymId(cursor.read_u32("charset ISO designation name")?);
-                entries.push(((dimension, chars96, final_char), name));
-            }
-            Some(entries)
+        let count = to_usize(count, "charset alias pair count")?;
+        if count > cursor.remaining() / (2 * std::mem::size_of::<u32>()) {
+            return Err(DumpError::ImageFormatError(
+                "charset alias pairs exceed payload".into(),
+            ));
         }
-    } else {
+        let mut pairs = Vec::with_capacity(count);
+        for _ in 0..count {
+            pairs.push((
+                DumpSymId(cursor.read_u32("charset alias")?),
+                DumpSymId(cursor.read_u32("charset alias target")?),
+            ));
+        }
+        Some(pairs)
+    };
+    let count = cursor.read_u64("charset ISO designation count")?;
+    let iso_designation_syms = if count == ABSENT_EMACS_MULE_ORDER {
         None
-    };
-    let (published_names, binding_slots, plist_slots) = if header.version >= 5 {
-        (
-            read_optional_sym_pairs(&mut cursor, "charset published names")?,
-            read_optional_bindings(&mut cursor)?,
-            read_optional_plist_slots(&mut cursor)?,
-        )
     } else {
-        (None, None, None)
+        let count = to_usize(count, "charset ISO designation count")?;
+        // dimension (8) + chars96 (1) + final char (8) + symbol (4).
+        if count > cursor.remaining() / 21 {
+            return Err(DumpError::ImageFormatError(
+                "charset ISO designations exceed payload".into(),
+            ));
+        }
+        let mut entries = Vec::with_capacity(count);
+        for _ in 0..count {
+            let dimension = cursor.read_i64("charset ISO dimension")?;
+            let chars96 = cursor.read_bool("charset ISO chars-96 flag")?;
+            let final_char = cursor.read_i64("charset ISO final char")?;
+            let name = DumpSymId(cursor.read_u32("charset ISO designation name")?);
+            entries.push(((dimension, chars96, final_char), name));
+        }
+        Some(entries)
     };
-    let (iso2022_members, plist_lisp) = if header.version >= 6 {
-        (
-            read_optional_symbols(&mut cursor, "charset iso-2022 members")?,
-            read_optional_plist_lisp(&mut cursor)?,
-        )
-    } else {
-        (None, None)
-    };
+    let published_names = read_optional_sym_pairs(&mut cursor, "charset published names")?;
+    let binding_slots = read_optional_bindings(&mut cursor)?;
+    let plist_slots = read_optional_plist_slots(&mut cursor)?;
+    let iso2022_members = read_optional_symbols(&mut cursor, "charset iso-2022 members")?;
+    let plist_lisp = read_optional_plist_lisp(&mut cursor)?;
+    let emacs_mule_tables = read_mule_tables(&mut cursor)?;
 
     if !cursor.is_empty() {
         return Err(DumpError::ImageFormatError(format!(
@@ -242,6 +213,7 @@ pub(crate) fn load_charset_section(section: &[u8]) -> Result<DumpCharsetRegistry
         priority_syms,
         priority,
         emacs_mule_order_syms,
+        emacs_mule_tables,
         priority_identity_syms,
         alias_syms,
         iso_designation_syms,
@@ -252,6 +224,57 @@ pub(crate) fn load_charset_section(section: &[u8]) -> Result<DumpCharsetRegistry
         plist_lisp,
         next_id: header.next_id,
     })
+}
+
+/// Fixed-size source tables: each slot keeps its historical physical
+/// charset identity and byte width, including widths in unmapped slots.
+fn write_mule_tables(
+    out: &mut Vec<u8>,
+    (names, widths): &(Vec<Option<DumpSymId>>, Vec<u8>),
+) -> Result<(), DumpError> {
+    if names.len() != MULE_TABLE_LEN || widths.len() != MULE_TABLE_LEN {
+        return Err(DumpError::SerializationError(
+            "Mule tables must each contain 256 entries".into(),
+        ));
+    }
+    write_u64(out, MULE_TABLE_LEN as u64);
+    for (name, width) in names.iter().zip(widths) {
+        write_bool(out, name.is_some());
+        if let Some(name) = name {
+            write_u32(out, name.0);
+        }
+        write_u8(out, *width);
+    }
+    Ok(())
+}
+
+fn read_mule_tables(
+    cursor: &mut Cursor<'_>,
+) -> Result<(Vec<Option<DumpSymId>>, Vec<u8>), DumpError> {
+    if cursor.read_u64("Mule table length")? != MULE_TABLE_LEN as u64 {
+        return Err(DumpError::ImageFormatError(
+            "Mule tables must each contain 256 entries".into(),
+        ));
+    }
+    // Every slot has at least the presence flag and width byte. Check before
+    // allocating; mapped slots additionally require a symbol id.
+    if cursor.remaining() < 2 * MULE_TABLE_LEN {
+        return Err(DumpError::ImageFormatError(
+            "Mule tables exceed charset payload".into(),
+        ));
+    }
+    let mut names = Vec::with_capacity(MULE_TABLE_LEN);
+    let mut widths = Vec::with_capacity(MULE_TABLE_LEN);
+    for _ in 0..MULE_TABLE_LEN {
+        let name = if cursor.read_bool("Mule charset present")? {
+            Some(DumpSymId(cursor.read_u32("Mule charset identity")?))
+        } else {
+            None
+        };
+        names.push(name);
+        widths.push(cursor.read_u8("Mule byte width")?);
+    }
+    Ok((names, widths))
 }
 
 fn write_optional_symbols(
@@ -489,7 +512,7 @@ fn read_header(section: &[u8]) -> Result<CharsetHeader, DumpError> {
             "charset section has bad magic".into(),
         ));
     }
-    if !matches!(header.version, 1 | 2 | 3 | 4 | 5 | 6) {
+    if header.version != CHARSET_FORMAT_VERSION {
         return Err(DumpError::UnsupportedVersion(header.version));
     }
     if header.header_size != HEADER_SIZE as u32 {
@@ -808,6 +831,16 @@ pub(crate) fn empty_charset_registry() -> DumpCharsetRegistry {
         priority_syms: Vec::new(),
         priority: Vec::new(),
         emacs_mule_order_syms: None,
+        emacs_mule_tables: (
+            vec![None; MULE_TABLE_LEN],
+            (0..MULE_TABLE_LEN)
+                .map(|index| match index {
+                    0x9A | 0x9B => 3,
+                    0x9C | 0x9D => 4,
+                    _ => 1,
+                })
+                .collect(),
+        ),
         priority_identity_syms: None,
         alias_syms: None,
         iso_designation_syms: None,

@@ -4764,6 +4764,15 @@ pub(crate) fn dump_charset_registry(encoder: &mut DumpEncoder) -> DumpCharsetReg
                 .map(dump_sym_id)
                 .collect(),
         ),
+        emacs_mule_tables: (
+            snapshot
+                .emacs_mule_tables
+                .0
+                .into_iter()
+                .map(|name| name.map(dump_sym_id))
+                .collect(),
+            snapshot.emacs_mule_tables.1.to_vec(),
+        ),
         priority_identity_syms: snapshot
             .priority_identities
             .map(|names| names.into_iter().map(dump_sym_id).collect()),
@@ -7414,6 +7423,20 @@ pub(crate) fn load_charset_registry(decoder: &mut LoadDecoder, dcr: &DumpCharset
             .as_ref()
             .map(|names| names.iter().map(load_sym_id).collect())
             .unwrap_or_default(),
+        emacs_mule_tables: (
+            dcr.emacs_mule_tables
+                .0
+                .iter()
+                .map(|name| name.as_ref().map(load_sym_id))
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("charset image validates 256 Mule charset slots"),
+            dcr.emacs_mule_tables
+                .1
+                .clone()
+                .try_into()
+                .expect("charset image validates 256 Mule byte-width slots"),
+        ),
         priority_identities: dcr
             .priority_identity_syms
             .as_ref()

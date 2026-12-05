@@ -1238,6 +1238,10 @@ pub struct DumpCharsetRegistry {
     /// None reconstructs their Mule membership from global priority order.
     #[serde(default)]
     pub emacs_mule_order_syms: Option<Vec<DumpSymId>>,
+    /// Exact GNU `emacs_mule_charset` and `emacs_mule_bytes` tables. Both
+    /// vectors contain 256 entries, including old slots retained after a
+    /// redefinition. Charset section 7 requires these tables.
+    pub emacs_mule_tables: (Vec<Option<DumpSymId>>, Vec<u8>),
     /// Stable physical-ID order and authoritative alias lookup metadata.
     /// Missing fields preserve materialized-alias sections from versions 1/2.
     #[serde(default)]

@@ -29,6 +29,7 @@ fn overlapping_registry() -> DumpCharsetRegistry {
         priority_syms: Vec::new(),
         priority: vec!["mule-section-newer".into(), "mule-section-older".into()],
         emacs_mule_order_syms: Some(vec![DumpSymId(42), DumpSymId(43)]),
+        emacs_mule_tables: empty_charset_registry().emacs_mule_tables,
         priority_identity_syms: Some(vec![DumpSymId(43), DumpSymId(42)]),
         alias_syms: Some(vec![(DumpSymId(42), DumpSymId(43))]),
         iso_designation_syms: Some(vec![((2, false, 65), DumpSymId(43))]),
@@ -45,7 +46,7 @@ fn overlapping_registry() -> DumpCharsetRegistry {
 fn charset_section_mule_order_round_trip_keeps_definition_chronology() {
     let registry = overlapping_registry();
     let bytes = charset_section_bytes(&registry).expect("encode overlapping registry");
-    assert_eq!(read_header(&bytes).expect("header").version, 6);
+    assert_eq!(read_header(&bytes).expect("header").version, 7);
     let decoded = load_charset_section(&bytes).expect("decode overlapping registry");
     assert_eq!(
         decoded.emacs_mule_order_syms,
@@ -62,138 +63,85 @@ fn charset_section_mule_order_round_trip_keeps_definition_chronology() {
 }
 
 #[test]
-fn charset_section_accepts_legacy_and_derives_mule_priority() {
-    crate::test_utils::init_test_tracing();
-    let _context = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+fn charset_section_mule_tables_keep_overwrites_and_old_slot_widths() {
     let mut registry = overlapping_registry();
-    registry.emacs_mule_order_syms = None;
-    registry.priority_identity_syms = None;
-    registry.alias_syms = None;
-    registry.iso_designation_syms = None;
-    let mut bytes = charset_section_bytes(&registry).expect("encode registry");
-    // Recreate the exact version-1 layout: identical header/records, without
-    // versions 2/3/4's final optional metadata. No GNU oracle bytes are involved.
-    assert_eq!(
-        &bytes[bytes.len() - 8..],
-        &ABSENT_EMACS_MULE_ORDER.to_ne_bytes()
-    );
-    // Versions 2 through 6 each end with an ABSENT marker when the optional
-    // metadata is missing: mule order, identities, aliases, ISO winners,
-    // published names, binding slots, plist slots, ISO-2022 members, plist
-    // lisp.
-    bytes.truncate(bytes.len() - 72);
-    let mut header = read_header(&bytes).expect("version-6 header");
-    header.version = 1;
-    header.payload_len -= 72;
-    bytes[..HEADER_SIZE].copy_from_slice(bytemuck::bytes_of(&header));
-    let decoded = load_charset_section(&bytes).expect("read legacy charset section");
-    assert!(decoded.emacs_mule_order_syms.is_none());
-    assert_eq!(format!("{decoded:?}"), format!("{registry:?}"));
+    // Definition history: A owns private id 251, B overwrites it, then A
+    // overwrites B. A later moves to direct id 150 and dimension 2. GNU
+    // retains id 251 -> A and its old width 3; neither the current definition
+    // (dimension 2, id 150) nor the priority/Mule lists can reconstruct it.
+    registry.charsets[0].dimension = 2;
+    registry.charsets[0].emacs_mule_id = Some(150);
+    registry.charsets[1].dimension = 2;
+    registry.charsets[1].emacs_mule_id = Some(251);
+    let (names, widths) = &mut registry.emacs_mule_tables;
+    names[251] = Some(DumpSymId(42));
+    widths[251] = 3;
+    names[150] = Some(DumpSymId(42));
+    widths[150] = 3;
 
-    let heap = super::super::types::DumpTaggedHeap {
-        objects: Vec::new(),
-        mapped_cons: Vec::new(),
-        mapped_floats: Vec::new(),
-        mapped_strings: Vec::new(),
-        mapped_veclikes: Vec::new(),
-        mapped_slots: Vec::new(),
-    };
-    let mut decoder = super::super::convert::LoadDecoder::new(&heap);
-    super::super::convert::load_charset_registry(&mut decoder, &decoded);
-    let snapshot = neovm_text::emacs_core::charset::snapshot_charset_registry();
-    assert_eq!(snapshot.emacs_mule_order, snapshot.priority);
-    let expected = decoded
-        .charsets
-        .iter()
-        .find(|info| !info.supplementary_p)
-        .expect("ordinary fixture");
-    assert_eq!(
-        neovm_text::emacs_core::charset::prepared_mule::EmacsMuleEncoder::new()
-            .encode_char(0x1f300),
-        Some((
-            expected.emacs_mule_id.expect("Mule fixture"),
-            expected.dimension,
-            expected.min_code
-        ))
-    );
+    let bytes = charset_section_bytes(&registry).expect("encode historical Mule slots");
+    let decoded = load_charset_section(&bytes).expect("decode historical Mule slots");
+    let (names, widths) = &decoded.emacs_mule_tables;
+    assert_eq!(names.len(), 256);
+    assert_eq!(widths.len(), 256);
+    assert_eq!(names[251], Some(DumpSymId(42)));
+    assert_eq!(widths[251], 3);
+    assert_eq!(names[150], Some(DumpSymId(42)));
+    assert_eq!(widths[150], 3);
+    assert_eq!(names[0x9A], None);
+    assert_eq!(widths[0x9A], 3);
+    assert_eq!(names[0x9D], None);
+    assert_eq!(widths[0x9D], 4);
+    assert_eq!(decoded.emacs_mule_tables, registry.emacs_mule_tables);
 }
 
 #[test]
-fn charset_section_accepts_version_two_without_identity_alias_metadata() {
-    let registry = overlapping_registry();
-    let mut bytes = charset_section_bytes(&registry).expect("encode registry");
-    // v3 adds count + two identity symbols and count + one alias pair; v4
-    // adds count + one ISO designation entry (8 + 1 + 8 + 4 bytes).
-    // v3 identities and aliases, v4 ISO entry, three v5 ABSENT markers, and
-    // two v6 ABSENT markers.
-    let trailer_len = 8 + 2 * 4 + 8 + 2 * 4 + 8 + 21 + 24 + 16;
-    bytes.truncate(bytes.len() - trailer_len);
-    let mut header = read_header(&bytes).expect("version-4 header");
-    header.version = 2;
-    header.payload_len -= trailer_len as u64;
-    bytes[..HEADER_SIZE].copy_from_slice(bytemuck::bytes_of(&header));
-    let decoded = load_charset_section(&bytes).expect("read version-2 section");
-    assert_eq!(
-        decoded.emacs_mule_order_syms,
-        registry.emacs_mule_order_syms
-    );
-    assert_eq!(decoded.priority, registry.priority);
-    assert!(decoded.priority_identity_syms.is_none());
-    assert!(decoded.alias_syms.is_none());
-    assert!(decoded.iso_designation_syms.is_none());
+fn charset_section_rejects_versions_without_required_mule_tables() {
+    let original = charset_section_bytes(&empty_charset_registry()).expect("encode registry");
+    for version in 1..7 {
+        let mut bytes = original.clone();
+        let mut header = read_header(&bytes).expect("current header");
+        header.version = version;
+        bytes[..HEADER_SIZE].copy_from_slice(bytemuck::bytes_of(&header));
+        assert!(
+            matches!(load_charset_section(&bytes), Err(DumpError::UnsupportedVersion(v)) if v == version)
+        );
+    }
 }
 
 #[test]
-fn charset_section_accepts_version_three_without_iso_designations() {
-    let registry = overlapping_registry();
-    let mut bytes = charset_section_bytes(&registry).expect("encode registry");
-    // v4 ISO entry, three v5 ABSENT markers, and two v6 ABSENT markers.
-    let trailer_len = 8 + 21 + 24 + 16;
-    bytes.truncate(bytes.len() - trailer_len);
-    let mut header = read_header(&bytes).expect("version-4 header");
-    header.version = 3;
-    header.payload_len -= trailer_len as u64;
-    bytes[..HEADER_SIZE].copy_from_slice(bytemuck::bytes_of(&header));
-    let decoded = load_charset_section(&bytes).expect("read version-3 section");
-    assert_eq!(decoded.alias_syms, registry.alias_syms);
-    assert!(decoded.iso_designation_syms.is_none());
-    assert!(decoded.binding_slots.is_none());
-}
+fn charset_section_rejects_malformed_mule_tables() {
+    for (names, widths) in [(255, 256), (256, 255), (257, 256)] {
+        let mut registry = empty_charset_registry();
+        registry.emacs_mule_tables = (vec![None; names], vec![1; widths]);
+        assert!(matches!(
+            charset_section_bytes(&registry),
+            Err(DumpError::SerializationError(_))
+        ));
+    }
 
-#[test]
-fn charset_section_accepts_version_four_without_plist_slot_ids() {
-    let registry = overlapping_registry();
-    let mut bytes = charset_section_bytes(&registry).expect("encode registry");
-    // Three v5 ABSENT markers plus two v6 ABSENT markers.
-    let trailer_len = 24 + 16;
-    bytes.truncate(bytes.len() - trailer_len);
-    let mut header = read_header(&bytes).expect("version-6 header");
-    header.version = 4;
-    header.payload_len -= trailer_len as u64;
-    bytes[..HEADER_SIZE].copy_from_slice(bytemuck::bytes_of(&header));
-    let decoded = load_charset_section(&bytes).expect("read version-4 section");
-    assert_eq!(decoded.iso_designation_syms, registry.iso_designation_syms);
-    assert!(decoded.published_names.is_none());
-    assert!(decoded.binding_slots.is_none());
-    assert!(decoded.plist_slots.is_none());
-}
+    let original = charset_section_bytes(&empty_charset_registry()).expect("encode registry");
+    // The empty required trailer has a count plus 256 (presence, width)
+    // pairs; a malformed count must fail before allocation.
+    let table_offset = original.len() - (8 + 2 * 256);
+    for count in [0, 255, 257, u64::MAX] {
+        let mut bytes = original.clone();
+        bytes[table_offset..table_offset + 8].copy_from_slice(&count.to_ne_bytes());
+        assert!(matches!(
+            load_charset_section(&bytes),
+            Err(DumpError::ImageFormatError(_))
+        ));
+    }
 
-#[test]
-fn charset_section_accepts_version_five_without_member_or_lisp_trailer() {
-    let registry = overlapping_registry();
-    let mut bytes = charset_section_bytes(&registry).expect("encode registry");
-    // Two ABSENT markers: ISO-2022 members and cached plist objects.
-    let trailer_len = 16;
-    bytes.truncate(bytes.len() - trailer_len);
-    let mut header = read_header(&bytes).expect("version-6 header");
-    header.version = 5;
-    header.payload_len -= trailer_len as u64;
+    let mut bytes = original;
+    bytes.pop();
+    let mut header = read_header(&bytes).expect("current header");
+    header.payload_len -= 1;
     bytes[..HEADER_SIZE].copy_from_slice(bytemuck::bytes_of(&header));
-    let decoded = load_charset_section(&bytes).expect("read version-5 section");
-    assert_eq!(decoded.iso_designation_syms, registry.iso_designation_syms);
-    assert!(decoded.iso2022_members.is_none());
-    assert!(decoded.plist_lisp.is_none());
-    assert!(decoded.published_names.is_none());
+    assert!(matches!(
+        load_charset_section(&bytes),
+        Err(DumpError::ImageFormatError(_))
+    ));
 }
 
 #[test]

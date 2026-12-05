@@ -8,6 +8,8 @@
 //! |---|---|---|
 //! | `NEOVM_EMACS_MULE_PREPARED` | off | Prepare emacs-mule encoder candidates once per conversion, honoring charset priority. |
 
+mod emacs_mule;
+
 use crate::emacs_core::coding::codec_view::{
     BootstrapCodecRecipe, CodecBom, CodecEndian, RegisteredCodingView, SingleByteCodec,
 };
@@ -4347,62 +4349,6 @@ fn encode_via_emacs_mule_prepared_with_default(
 }
 
 /// Decode emacs-mule to Emacs internal bytes.
-/// GNU `decode_coding_emacs_mule` (src/coding.c:2280-2545).
-///
-/// Its leading code is followed by `ONE_MORE_BYTE` per position byte
-/// (`emacs_mule_char`, :1750-1830), so a source that stops inside one leaves
-/// the character for the next read.
-fn decode_via_emacs_mule(bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
-    // Decode a charset character: read `dim` position bytes, strip the high
-    // bit, look the code up in the charset.  `None` means the leading code is
-    // not a charset this build knows; `Err` means the source ran out.
-    fn read_charset(
-        id: i64,
-        unit: &mut UnitReader<'_>,
-    ) -> Result<Option<(u32, SymId)>, NoMoreSource> {
-        let Some((cs, dim)) = crate::emacs_core::charset::charset_by_emacs_mule_id(id) else {
-            return Ok(None);
-        };
-        let dim = dim.clamp(1, 2) as usize;
-        let position = unit.take(dim)?;
-        let mut code = 0i64;
-        for byte in position {
-            code = (code << 8) | i64::from(byte & 0x7F);
-        }
-        Ok(crate::emacs_core::charset::charset_decode_char(cs, code).map(|ch| (ch as u32, cs)))
-    }
-
-    decode_units(bytes, eol, |unit, sink| {
-        let b = unit.byte()?;
-        if b < 0x80 {
-            sink.push(u32::from(b), None);
-            return Ok(());
-        }
-        if (0x9A..=0x9D).contains(&b) {
-            // Private leading code: next byte is the charset's emacs-mule id.
-            let id = unit.byte()?;
-            return match read_charset(i64::from(id), unit)? {
-                Some((ch, _)) => {
-                    sink.push(ch, None);
-                    Ok(())
-                }
-                None => invalid_code(unit, sink),
-            };
-        }
-        if (0x81..=0x99).contains(&b) {
-            // Direct leading code == the charset's emacs-mule id.
-            return match read_charset(i64::from(b), unit)? {
-                Some((ch, _)) => {
-                    sink.push(ch, None);
-                    Ok(())
-                }
-                None => invalid_code(unit, sink),
-            };
-        }
-        invalid_code(unit, sink)
-    })
-}
-
 /// If `coding` is an ISO-2022 coding system that uses escape-sequence
 /// designations and/or 7-bit output (iso-2022-jp/cn/kr, the 7bit / 8bit-ss2
 /// variants, compound-text/ctext), return its designation state + charset list.
@@ -5864,8 +5810,6 @@ fn decode_raw_bytes_segment<H: TextHost>(
         Some(DecodedSource::whole(decode_via_utf7(bytes, imap), bytes))
     } else if let Some(gb2312) = codecs.hz {
         Some(DecodedSource::whole(decode_via_hz(bytes, gb2312), bytes))
-    } else if codecs.emacs_mule {
-        Some(decode_via_emacs_mule(bytes, dos_eol))
     } else if codecs.no_conv_multibyte {
         Some(DecodedSource::whole(
             decode_raw_text_multibyte(bytes),
@@ -5939,6 +5883,10 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
     dst_multibyte: bool,
     run: &mut CodingRun<'_>,
 ) -> Result<(DecodedCoreText, RuntimeCodingSystem), neovm_value::error::Flow> {
+    debug_assert!(
+        !codecs.emacs_mule,
+        "Mule decoding requires the original whole-source view"
+    );
     let decoded_eol = runtime_coding_eol(ctx.coding_systems(), coding);
     let dos_eol = if matches!(decoded_eol, EolType::Dos)
         && ctx.eol_conversion() == crate::emacs_core::coding::EolConversion::Enabled
@@ -6108,10 +6056,11 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
     ))
 }
 
-/// Raw input or the exact borrowed file source returned by read selection.
+/// Raw input, detector-bound file input, or an original Mule source view.
 enum DecodeInput<'a> {
     Raw(&'a [u8]),
     FileGap(crate::emacs_core::coding::read_detection::DetectedFileInput<'a>),
+    EmacsMule(emacs_mule::Source<'a>),
 }
 
 impl<'a> DecodeInput<'a> {
@@ -6119,6 +6068,7 @@ impl<'a> DecodeInput<'a> {
         match self {
             Self::Raw(bytes) => bytes,
             Self::FileGap(input) => input.bytes(),
+            Self::EmacsMule(source) => source.physical_bytes(),
         }
     }
 }
@@ -6296,6 +6246,13 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     nocopy_source: Option<Value>,
 ) -> Result<(DecodedCoreText, RuntimeCodingSystem), neovm_value::error::Flow> {
     let bytes = input.bytes();
+    // Keep this view before consuming FileGap's detector evidence below. Only
+    // Mule string/region callers supply internal multibyte storage; raw file
+    // and process callers retain their ordinary external-byte view.
+    let mule_source = match &input {
+        DecodeInput::EmacsMule(source) => Some(*source),
+        DecodeInput::Raw(_) | DecodeInput::FileGap(_) => None,
+    };
     let skips_decode_translation = effective_decoder == EffectiveDecoder::RetainedUndecided
         || codecs.custom_raw_text
         || matches!(codecs.fallback, NativeFallback::RawText)
@@ -6360,6 +6317,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     };
 
     let mut scratch = CodingDecoderState::default();
+    let mut mule_tail = None;
     let decoded =
         if effective_decoder == EffectiveDecoder::RetainedUndecided || codecs.custom_raw_text {
             Some(decode_raw_text_source(bytes, dos_eol))
@@ -6374,7 +6332,12 @@ fn decode_non_hook_bytes_core<H: TextHost>(
             // The same, through lisp/language/china-util.el.
             Some(DecodedSource::whole(decode_via_hz(bytes, gb2312), bytes))
         } else if codecs.emacs_mule {
-            Some(decode_via_emacs_mule(bytes, dos_eol))
+            let (decoded, tail) = emacs_mule::decode(
+                mule_source.unwrap_or(emacs_mule::Source::ExternalBytes(bytes)),
+                dos_eol,
+            );
+            mule_tail = Some(tail);
+            Some(decoded)
         } else if codecs.no_conv_multibyte {
             Some(DecodedSource::whole(
                 decode_raw_text_multibyte(bytes),
@@ -6437,13 +6400,17 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                     .runs
                     .retain(|prop_run| prop_run.start < prop_run.end);
             }
-            let tail = &bytes[decoded.consumed.bytes()..];
             if run.flushes_last_block() {
                 // GNU `decode_coding`'s `CODING_MODE_LAST_BLOCK` arm
                 // (src/coding.c:7434-7462): what no decoder could consume
                 // is produced as characters, ASCII as itself and anything
                 // else as an eight-bit character (with `translation_table = Qnil`).
-                flush_last_block_into(&mut decoded.bytes, tail);
+                if let Some(tail) = mule_tail {
+                    tail.flush_into(&mut decoded.bytes);
+                } else {
+                    let tail = &bytes[decoded.consumed.bytes()..];
+                    flush_last_block_into(&mut decoded.bytes, tail);
+                }
             }
             if file_gap_ascii_opt {
                 decoded.runs.clear();
@@ -7008,46 +6975,66 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
                         }
                     })
             };
-            let (decoded, updated_reported) =
-                if lisp_string_has_literal_multibyte_chars(source_lisp_str) {
-                    let skips_decode_translation = effective_decoder
-                        == EffectiveDecoder::RetainedUndecided
-                        || codecs.custom_raw_text
-                        || matches!(codecs.fallback, NativeFallback::RawText)
-                        || Some(resolve_sym(codecs.coding_type)) == Some("raw-text");
-                    let decode_translation = if skips_decode_translation {
-                        crate::emacs_core::coding::ResolvedTranslationTables::empty()
-                    } else {
-                        crate::emacs_core::coding::ResolvedTranslationTables::resolve_registered(
-                            ctx, coding, false,
-                        )
-                    };
-                    decode_multibyte_literal_source_core(
-                        ctx,
-                        source_lisp_str,
-                        coding,
-                        reported_coding,
-                        effective_decoder,
-                        &codecs,
-                        &decode_translation,
-                        core_dst_multibyte,
-                        run,
-                    )?
+            let (decoded, updated_reported) = if codecs.emacs_mule {
+                // GNU sizes its work area from the selected source's
+                // original physical extent. Byte8 collapse and literal
+                // segment assembly would discard that information.
+                let source = if source_lisp_str.is_multibyte() {
+                    emacs_mule::Source::InternalMultibyte(source_lisp_str.as_bytes())
                 } else {
-                    let source_bytes = lisp_string_coding_source_bytes(source_lisp_str);
-                    decode_non_hook_bytes_core(
-                        ctx,
-                        DecodeInput::Raw(&source_bytes),
-                        coding,
-                        reported_coding,
-                        effective_decoder,
-                        &codecs,
-                        entry,
-                        core_dst_multibyte,
-                        run,
-                        nocopy_source,
-                    )?
+                    emacs_mule::Source::ExternalBytes(source_lisp_str.as_bytes())
                 };
+                decode_non_hook_bytes_core(
+                    ctx,
+                    DecodeInput::EmacsMule(source),
+                    coding,
+                    reported_coding,
+                    effective_decoder,
+                    &codecs,
+                    entry,
+                    core_dst_multibyte,
+                    run,
+                    nocopy_source,
+                )?
+            } else if lisp_string_has_literal_multibyte_chars(source_lisp_str) {
+                let skips_decode_translation = effective_decoder
+                    == EffectiveDecoder::RetainedUndecided
+                    || codecs.custom_raw_text
+                    || matches!(codecs.fallback, NativeFallback::RawText)
+                    || Some(resolve_sym(codecs.coding_type)) == Some("raw-text");
+                let decode_translation = if skips_decode_translation {
+                    crate::emacs_core::coding::ResolvedTranslationTables::empty()
+                } else {
+                    crate::emacs_core::coding::ResolvedTranslationTables::resolve_registered(
+                        ctx, coding, false,
+                    )
+                };
+                decode_multibyte_literal_source_core(
+                    ctx,
+                    source_lisp_str,
+                    coding,
+                    reported_coding,
+                    effective_decoder,
+                    &codecs,
+                    &decode_translation,
+                    core_dst_multibyte,
+                    run,
+                )?
+            } else {
+                let source_bytes = lisp_string_coding_source_bytes(source_lisp_str);
+                decode_non_hook_bytes_core(
+                    ctx,
+                    DecodeInput::Raw(&source_bytes),
+                    coding,
+                    reported_coding,
+                    effective_decoder,
+                    &codecs,
+                    entry,
+                    core_dst_multibyte,
+                    run,
+                    nocopy_source,
+                )?
+            };
             reported_coding = updated_reported;
             let decoded_value = decoded.into_value();
             if let Some(hook) = dedicated_hook {

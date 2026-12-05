@@ -8,6 +8,8 @@ mod decode_multibyte;
 mod default_char;
 mod definition_publication;
 mod detection_state;
+mod emacs_mule_charset;
+mod emacs_mule_charset_matrix;
 mod eol_decode_matrix;
 mod file_utf8_carry_semantics;
 mod find_coding_systems;

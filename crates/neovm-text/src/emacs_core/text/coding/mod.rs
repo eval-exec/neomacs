@@ -5734,15 +5734,9 @@ fn latin_extra_code_p(c: u8) -> bool {
 
 /// `emacs_mule_bytes[c]`: bytes consumed by an emacs-mule leading code
 /// (coding.c:11725 + charset.c:1183).  Built from the charset registry's
-/// emacs-mule ids; default 1.
+/// historical definition writes and initial defaults.
 fn emacs_mule_bytes(c: u8) -> i32 {
-    // Private composition leading codes (charset.h:538).
-    match c {
-        0x9A | 0x9B => return 3,
-        0x9C | 0x9D => return 4,
-        _ => {}
-    }
-    super::charset::emacs_mule_leading_code_bytes(c).unwrap_or(1)
+    i32::from(super::charset::emacs_mule_leading_code_bytes(c))
 }
 
 /// A source cursor implementing GNU's `ONE_MORE_BYTE` semantics (coding.c:633).

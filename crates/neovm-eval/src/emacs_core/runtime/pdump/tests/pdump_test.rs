@@ -172,6 +172,57 @@ fn test_restore_active_runtime_after_clone_reinstalls_live_charset_registry() {
 }
 
 #[test]
+fn test_pdump_round_trip_preserves_mule_table_definition_history() {
+    use neovm_text::emacs_core::charset::{
+        builtin_define_charset_internal, reset_charset_registry, snapshot_charset_registry,
+    };
+
+    crate::test_utils::init_test_tracing();
+    reset_charset_registry();
+    let eval = Context::new(crate::test_utils::unit_runtime());
+    let define = |name: &'static str, dimension: i64, mule_id: i64| {
+        let mut args = vec![Value::NIL; 17];
+        args[0] = Value::symbol(name);
+        args[1] = Value::fixnum(dimension);
+        args[2] = Value::vector(
+            (0..dimension)
+                .flat_map(|_| [Value::fixnum(33), Value::fixnum(126)])
+                .collect(),
+        );
+        args[7] = Value::fixnum(mule_id);
+        args[11] = Value::fixnum(0x1f300);
+        builtin_define_charset_internal(args).expect("define Mule charset");
+    };
+    define("pdump-mule-history-a", 1, 251);
+    define("pdump-mule-history-b", 2, 251);
+    define("pdump-mule-history-a", 1, 251);
+    let a = intern("pdump-mule-history-a");
+    let winner = snapshot_charset_registry().emacs_mule_tables;
+    assert_eq!(winner.0[251], Some(a));
+    assert_eq!(winner.1[251], 3);
+
+    // Moving A to a direct id with a new dimension leaves the old private
+    // slot and its width intact. Neither list order nor current metadata
+    // can reconstruct both historical tables after a dump reload.
+    define("pdump-mule-history-a", 2, 150);
+    let expected = snapshot_charset_registry().emacs_mule_tables;
+    assert_eq!(expected.0[251], Some(a));
+    assert_eq!(expected.1[251], 3);
+    assert_eq!(expected.0[150], Some(a));
+    assert_eq!(expected.1[150], 3);
+
+    let dir = tempfile::tempdir().expect("temporary dump directory");
+    let path = dir.path().join("mule-history.pdump");
+    dump_to_file(&eval, &path).expect("dump historical Mule tables");
+    drop(eval);
+    let _restored = load_from_dump_with_proof(&path, crate::test_utils::unit_runtime())
+        .expect("reload historical Mule tables");
+    let actual = snapshot_charset_registry().emacs_mule_tables;
+    assert_eq!(actual.0, expected.0);
+    assert_eq!(actual.1, expected.1);
+}
+
+#[test]
 fn test_dump_buffers_use_symbol_ids_for_buffer_local_bindings() {
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
