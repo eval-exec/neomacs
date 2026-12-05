@@ -116,7 +116,7 @@ fn wayland_font_preferences_reopen_metrics_without_reloading_exact_fonts() {
                 "aggregate/vertical probes must apply the connection options"
             );
             let ascii = service
-                .probe_resolved_font_device_ascii_advances(&identity, size as f32)
+                .probe_opened_font_ascii_advances(&identity, size as f32)
                 .unwrap();
             for ch in 32_u8..127 {
                 assert_eq!(

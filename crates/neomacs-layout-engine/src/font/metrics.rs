@@ -540,12 +540,9 @@ struct LayoutFontHandle {
     selector_slant: FontSlant,
     source: LayoutFontSource,
     px_metrics: Option<ObservedFontPxMetrics>,
-    /// GNU-compatible per-glyph advances observed at the frame's physical
-    /// device size.  Stored separately from logical aggregate metrics so the
-    /// coordinate domains cannot be mixed accidentally.
-    device_ascii_advances: Option<std::sync::Arc<crate::font::probe::DeviceAsciiAdvances>>,
-    #[cfg(target_os = "linux")]
-    render_options: Option<neomacs_font_materializer::fontconfig::FontRenderOptions>,
+    /// Advances measured in the opened font's identity-CTM pixel grid.
+    /// Raster surface scale does not change these logical layout distances.
+    opened_ascii_advances: Option<std::sync::Arc<crate::font::probe::DeviceAsciiAdvances>>,
 }
 
 /// Aggregate metrics retain their origin through materialization: table
@@ -1997,29 +1994,16 @@ impl FontMetricsService {
     ) -> Result<Vec<Option<neomacs_font_materializer::GlyphTextMetrics>>, String> {
         #[cfg(target_os = "linux")]
         {
-            use neomacs_font_materializer::fontconfig::PolicyLookup;
             if !font_size.is_finite() || font_size <= 0.0 {
                 return Err("opened font pixel size must be finite and positive".to_owned());
             }
             let scale = neomacs_display_protocol::geometry::DeviceScale::ONE;
-            let size = crate::font_backend::FontSelectionSize::new(font_size, scale);
+            let size = Self::opened_font_metric_size(font_size);
             let request = crate::font::probe::ExactDeviceFontRequest::new(identity, size)
                 .map_err(|error| error.to_string())?;
-            let unavailable = || "selected font rendering policy is unavailable".to_owned();
-            let policy = self
-                .native_render_policy(identity, size)
+            let options = self
+                .exact_metric_render_options(identity, size, &request)
                 .map_err(|error| error.to_string())?;
-            let options = match policy {
-                PolicyLookup::Provided(options) => options,
-                PolicyLookup::Unavailable => match request.system_render_policy() {
-                    PolicyLookup::Provided(options) => options,
-                    PolicyLookup::Unavailable | PolicyLookup::Refused(_) => {
-                        return Err(unavailable());
-                    }
-                },
-                PolicyLookup::Refused(_) => return Err(unavailable()),
-            };
-            let options = self.apply_desktop_font_render_options(options);
             self.device_faces
                 .get_mut()
                 .glyph_text_metrics(&request.with_render_options(options), characters, scale)
@@ -2180,6 +2164,15 @@ impl FontMetricsService {
 
     pub fn selection_size(&self, font_size: f32) -> crate::font_backend::FontSelectionSize {
         crate::font_backend::FontSelectionSize::new(font_size, self.device_scale)
+    }
+
+    /// GNU measures advances using the opened font's identity CTM, even when
+    /// the surface needs a higher-resolution raster of those positioned glyphs.
+    fn opened_font_metric_size(font_size: f32) -> crate::font_backend::FontSelectionSize {
+        crate::font_backend::FontSelectionSize::new(
+            font_size,
+            neomacs_display_protocol::geometry::DeviceScale::ONE,
+        )
     }
 
     /// Turn a fontdb face into the same durable identity vocabulary used by
@@ -2431,7 +2424,7 @@ impl FontMetricsService {
         )
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(test, target_os = "linux"))]
     fn native_render_options(
         &self,
         identity: &ResolvedFontIdentity,
@@ -2470,26 +2463,52 @@ impl FontMetricsService {
         ))
     }
 
-    fn probe_resolved_font_device_ascii_advances(
+    /// The same exact realization and policy drive public glyph metrics and
+    /// ordinary layout advances. Only unavailable policy permits a system
+    /// retry; a native refusal remains final before desktop overrides.
+    #[cfg(target_os = "linux")]
+    fn exact_metric_render_options(
+        &self,
+        identity: &ResolvedFontIdentity,
+        size: crate::font_backend::FontSelectionSize,
+        request: &crate::font::probe::ExactDeviceFontRequest<'_>,
+    ) -> Result<
+        neomacs_font_materializer::fontconfig::FontRenderOptions,
+        crate::font::probe::DeviceFontProbeError,
+    > {
+        use crate::font::probe::DeviceFontProbeError;
+        use neomacs_font_materializer::fontconfig::PolicyLookup;
+        let raw = match self.native_render_policy(identity, size)? {
+            PolicyLookup::Provided(options) => options,
+            PolicyLookup::Unavailable => match request.system_render_policy() {
+                PolicyLookup::Provided(options) => options,
+                PolicyLookup::Unavailable | PolicyLookup::Refused(_) => {
+                    return Err(DeviceFontProbeError::RenderOptionsUnavailable);
+                }
+            },
+            PolicyLookup::Refused(_) => return Err(DeviceFontProbeError::RenderOptionsUnavailable),
+        };
+        Ok(self.apply_desktop_font_render_options(raw))
+    }
+
+    fn probe_opened_font_ascii_advances(
         &self,
         identity: &ResolvedFontIdentity,
         font_size: f32,
     ) -> Option<std::sync::Arc<crate::font::probe::DeviceAsciiAdvances>> {
-        let request = crate::font::probe::ExactDeviceFontRequest::for_ascii(
-            identity,
-            self.selection_size(font_size),
-        )
-        .ok()?;
+        let size = Self::opened_font_metric_size(font_size);
+        let request = crate::font::probe::ExactDeviceFontRequest::for_ascii(identity, size).ok()?;
         #[cfg(target_os = "linux")]
         let request = request.with_render_options(
-            self.native_render_options(identity, self.selection_size(font_size))?,
+            self.exact_metric_render_options(identity, size, &request)
+                .ok()?,
         );
         crate::font::probe::probe_device_ascii_advances_for_request(&request)
             .ok()
             .map(std::sync::Arc::new)
     }
 
-    /// GNU ftcrfont_glyph_extents uses the opened device-size metric for
+    /// GNU ftcrfont_glyph_extents uses the opened identity-CTM metric for
     /// ordinary non-ASCII glyphs too. The existing character/cluster caches
     /// own the final answer. This service retains the sized native faces.
     #[cfg(target_os = "linux")]
@@ -2503,21 +2522,18 @@ impl FontMetricsService {
                 return None;
             }
         }
-        let measured = ExactDeviceFontRequest::new(
-            &materialized.font.identity,
-            self.selection_size(materialized.font.pixel_size),
-        )
-        .and_then(|request| {
-            let options = materialized
-                .render_options
-                .ok_or(crate::font::probe::DeviceFontProbeError::RenderOptionsUnavailable)?;
-            self.device_faces
-                .borrow_mut()
-                .glyph_advance(&request.with_render_options(options), ch)
-        });
+        let size = Self::opened_font_metric_size(materialized.font.pixel_size);
+        let measured =
+            ExactDeviceFontRequest::new(&materialized.font.identity, size).and_then(|request| {
+                let options =
+                    self.exact_metric_render_options(&materialized.font.identity, size, &request)?;
+                self.device_faces
+                    .borrow_mut()
+                    .glyph_advance(&request.with_render_options(options), ch)
+            });
         match measured {
             Ok(DeviceGlyphProbe::Present(advance)) => {
-                Some(advance.logical_advance(self.device_scale))
+                Some(advance.logical_advance(neomacs_display_protocol::geometry::DeviceScale::ONE))
             }
             Ok(DeviceGlyphProbe::MissingGlyph) => None,
             Err(error) => {
@@ -3570,8 +3586,7 @@ impl FontMetricsService {
                 line_height: metrics.height.max(1) as f32,
             })
             .or_else(|| self.font_metrics_from_selected_face(font_id, font_size));
-        let device_ascii_advances =
-            self.probe_resolved_font_device_ascii_advances(&identity, font_size);
+        let opened_ascii_advances = self.probe_opened_font_ascii_advances(&identity, font_size);
         let replay = FontReplay::Swash { asset };
         let glyph_advance = resolved_font_advance(spacing, px_metrics, &replay);
         self.observe_opened_font_vertical_metrics(vertical);
@@ -3594,18 +3609,13 @@ impl FontMetricsService {
                 spacing: entity_spacing,
             }
         });
-        #[cfg(target_os = "linux")]
-        let render_options =
-            self.native_render_options(&font.identity, self.selection_size(font.pixel_size));
         Some(LayoutFontHandle {
             font,
             resolution: FontResolutionSource::FacePrimary,
             selector_slant,
             source: LayoutFontSource::Swash(font_id),
             px_metrics: observed_px_metrics,
-            device_ascii_advances,
-            #[cfg(target_os = "linux")]
-            render_options,
+            opened_ascii_advances,
         })
     }
 
@@ -3673,9 +3683,7 @@ impl FontMetricsService {
             selector_slant,
             source: LayoutFontSource::FreeTypeBitmap(opened),
             px_metrics: Some(ObservedFontPxMetrics::Native(px_metrics)),
-            device_ascii_advances: None,
-            #[cfg(target_os = "linux")]
-            render_options: None,
+            opened_ascii_advances: None,
         })
     }
 
@@ -4198,18 +4206,13 @@ impl FontMetricsService {
                         .and_then(|matched| matched.metadata.spacing),
                 }
             });
-        #[cfg(target_os = "linux")]
-        let render_options =
-            self.native_render_options(&font.identity, self.selection_size(font.pixel_size));
         Some(LayoutFontHandle {
             font,
             resolution: FontResolutionSource::FontsetFallback,
             selector_slant,
             source: LayoutFontSource::Swash(font_id),
             px_metrics: observed_px_metrics,
-            device_ascii_advances: None,
-            #[cfg(target_os = "linux")]
-            render_options,
+            opened_ascii_advances: None,
         })
     }
 
@@ -4852,21 +4855,24 @@ impl FontMetricsService {
         }
         if let Some(device_advances) = materialized
             .as_ref()
-            .and_then(|font| font.device_ascii_advances.as_deref())
+            .and_then(|font| font.opened_ascii_advances.as_deref())
         {
             debug_assert_eq!(
                 device_advances.device_pixel_size(),
-                self.selection_size(font_size).rounded_device_px(),
-                "cached device advances must belong to this realized size"
+                Self::opened_font_metric_size(font_size).rounded_device_px(),
+                "cached advances must belong to the opened font's identity-CTM size"
             );
             let space_width = device_advances
-                .logical_advance(' ', self.device_scale)
+                .logical_advance(' ', neomacs_display_protocol::geometry::DeviceScale::ONE)
                 .unwrap_or(font_size * 0.6);
             widths[..32].fill(space_width);
             widths[127] = space_width;
             for byte in 32u8..127 {
                 widths[usize::from(byte)] = device_advances
-                    .logical_advance(char::from(byte), self.device_scale)
+                    .logical_advance(
+                        char::from(byte),
+                        neomacs_display_protocol::geometry::DeviceScale::ONE,
+                    )
                     .unwrap_or(space_width);
             }
             return widths;
