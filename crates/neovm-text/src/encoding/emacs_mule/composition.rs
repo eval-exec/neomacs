@@ -4,7 +4,12 @@
 //! while producing a completed work buffer and then belong to its output runs.
 
 use super::*;
+use neovm_value::error::Flow;
+use neovm_value::intern::SymbolMode;
+
+mod translate;
 use neovm_edit::buffer::{CharLen, CharPos0, CharRange, TextPropertyTable};
+pub(in crate::encoding) use translate::TranslationDestination;
 
 /// A complete old MSEQ for control two collides with GNU's -2 sentinel but
 /// leaves coding->result SUCCESS; actual source exhaustion does not.
@@ -276,6 +281,8 @@ struct Work {
     entries: Option<Vec<Entry>>,
     properties: Option<TextPropertyTable>,
     logical_offset: usize,
+    /// Set by this decoder invocation, not by old translation carryover.
+    annotated: bool,
 }
 
 impl Work {
@@ -293,12 +300,18 @@ impl Work {
             entries: None,
             properties: None,
             logical_offset,
+            annotated: false,
         }
     }
 
     fn push(&mut self, entry: Entry) {
         self.out.used += entry.weight();
         self.entries.get_or_insert_with(Vec::new).push(entry);
+    }
+
+    fn push_annotation(&mut self, entry: Entry) {
+        self.annotated = true;
+        self.push(entry);
     }
 
     fn ordinary(&mut self, code: u32, charset: Option<SymId>) {
@@ -338,7 +351,7 @@ impl Work {
             self.out.close_charset();
         } else if let Some((identity, start)) = self.out.active.take() {
             if self.entries.is_some() {
-                self.push(Entry::Charset {
+                self.push_annotation(Entry::Charset {
                     chars: self.logical_offset - start,
                     identity,
                 });
@@ -575,7 +588,7 @@ fn start_composition(source: &mut Reader<'_>, work: &mut Work) -> Result<Parser,
         _ => return Err(ReadError::Invalid),
     };
     let index = work.entries.as_ref().map_or(0, Vec::len);
-    work.push(Entry::Composition(Header {
+    work.push_annotation(Entry::Composition(Header {
         method,
         chars,
         bytes,
@@ -759,8 +772,12 @@ fn accept(
     Ok(())
 }
 
-fn flush(last_block: bool, parser: &mut Option<Parser>, work: &mut Work) -> Option<Pending> {
-    let pending = if last_block {
+fn detach_pending(
+    last_block: bool,
+    parser: &mut Option<Parser>,
+    work: &mut Work,
+) -> Option<Pending> {
+    if last_block {
         maybe_finish(parser, work);
         None
     } else {
@@ -774,19 +791,99 @@ fn flush(last_block: bool, parser: &mut Option<Parser>, work: &mut Work) -> Opti
             parser.start = 0;
             Pending { parser, entries }
         })
-    };
+    }
+}
+
+fn flush(last_block: bool, parser: &mut Option<Parser>, work: &mut Work) -> Option<Pending> {
+    let pending = detach_pending(last_block, parser, work);
     // GNU detaches composition carryover before adding this final packet.
     work.close_charset();
     work.project();
     work.out.used = 0;
+    work.annotated = false;
     work.logical_offset = work.out.chars;
     pending
 }
 
 fn install(pending: Pending, work: &mut Work) -> Parser {
-    work.out.used = pending.entries.iter().map(Entry::weight).sum();
+    work.out.used += pending.entries.iter().map(Entry::weight).sum::<usize>();
+    work.annotated = true;
     work.entries = Some(pending.entries);
     pending.parser
+}
+
+/// The shared parser has static refill policies; the ordinary decoder does
+/// not gain an optional destination or a per-character translation branch.
+trait Production {
+    type Error;
+    fn flush(
+        &mut self,
+        last_block: bool,
+        parser: &mut Option<Parser>,
+        work: &mut Work,
+    ) -> Result<Option<Pending>, Self::Error>;
+    fn finish(&mut self, work: &mut Work) -> Result<(), Self::Error>;
+    fn take_pending_on_error(&mut self) -> Option<Pending> {
+        None
+    }
+}
+
+fn produce_refill<P: Production>(
+    production: &mut P,
+    last_block: bool,
+    parser: &mut Option<Parser>,
+    work: &mut Work,
+    state: &mut State,
+) -> Result<Option<Pending>, P::Error> {
+    match production.flush(last_block, parser, work) {
+        Ok(pending) => Ok(pending),
+        Err(error) => {
+            state.pending = production.take_pending_on_error();
+            Err(error)
+        }
+    }
+}
+
+struct Untranslated;
+
+impl Production for Untranslated {
+    type Error = std::convert::Infallible;
+
+    fn flush(
+        &mut self,
+        last_block: bool,
+        parser: &mut Option<Parser>,
+        work: &mut Work,
+    ) -> Result<Option<Pending>, Self::Error> {
+        Ok(flush(last_block, parser, work))
+    }
+
+    fn finish(&mut self, _work: &mut Work) -> Result<(), Self::Error> {
+        Ok(())
+    }
+}
+
+/// Active translation stages ordinary and composition input through the same
+/// parser. Qt carryover belongs to this call's producer, never `State`.
+#[allow(clippy::too_many_arguments, reason = "source, persistent parser and per-conversion destination policy are separate")]
+pub(in crate::encoding) fn decode_translated<'a>(
+    source: Source<'a>,
+    eol: DosEolLookahead,
+    last_block: bool,
+    state: &mut State,
+    table: &crate::emacs_core::coding::ResolvedTranslationTables,
+    mode: SymbolMode,
+    origin: i64,
+    destination: Option<&mut dyn TranslationDestination>,
+) -> Result<(DecodedSource, Tail<'a>), Flow> {
+    let reader = Reader {
+        cursor: Cursor { source, pos: 0 },
+        chars: 0,
+    };
+    let mut work = Work::new(source.physical_bytes().len());
+    work.entries = Some(Vec::new());
+    let production = translate::Producer::new(table, mode, origin, destination);
+    decode_with_producer(reader, work, None, eol, last_block, state, production)
 }
 
 pub(super) fn decode<'a>(
@@ -830,13 +927,28 @@ pub(super) fn decode_after_prefix<'a>(
 }
 
 fn decode_with_work<'a>(
+    reader: Reader<'a>,
+    work: Work,
+    starter: Option<(usize, usize)>,
+    eol: DosEolLookahead,
+    last_block: bool,
+    state: &mut State,
+) -> (DecodedSource, Tail<'a>) {
+    match decode_with_producer(reader, work, starter, eol, last_block, state, Untranslated) {
+        Ok(decoded) => decoded,
+        Err(never) => match never {},
+    }
+}
+
+fn decode_with_producer<'a, P: Production>(
     mut reader: Reader<'a>,
     mut work: Work,
     mut starter: Option<(usize, usize)>,
     eol: DosEolLookahead,
     last_block: bool,
     state: &mut State,
-) -> (DecodedSource, Tail<'a>) {
+    mut production: P,
+) -> Result<(DecodedSource, Tail<'a>), P::Error> {
     let source = reader.cursor.source;
     let original_budget = source
         .physical_bytes()
@@ -857,10 +969,14 @@ fn decode_with_work<'a>(
             if let Some((_, checkpoint)) = peek.take() {
                 reader.restore(checkpoint);
             }
-            let pending = flush(last_block, &mut parser, &mut work);
-            if pending.as_ref().is_some_and(|pending| {
-                pending.entries.iter().map(Entry::weight).sum::<usize>() >= budget
-            }) {
+            let pending =
+                produce_refill(&mut production, last_block, &mut parser, &mut work, state)?;
+            if work.out.used
+                + pending.as_ref().map_or(0, |pending| {
+                    pending.entries.iter().map(Entry::weight).sum::<usize>()
+                })
+                >= budget
+            {
                 // GNU aborts or stalls if carryover fills the whole new work
                 // area. Preserve owned state and the unconsumed input instead
                 // of looping without progress or extending the GNU budget.
@@ -942,7 +1058,7 @@ fn decode_with_work<'a>(
                 // LAST finalizes this composition (coding.c:7400-7418). The
                 // complete MSEQ is reconsidered with no active composition.
                 reader.restore(start);
-                flush(true, &mut parser, &mut work);
+                produce_refill(&mut production, true, &mut parser, &mut work, state)?;
             }
             Err(ReadError::Incomplete | ReadError::OldComponentTwo) => {
                 // With non-LAST pending state, the complete -2 collision
@@ -962,10 +1078,14 @@ fn decode_with_work<'a>(
             }
         }
     }
-    state.pending = deferred.or_else(|| flush(last_block, &mut parser, &mut work));
+    state.pending = match deferred {
+        Some(pending) => Some(pending),
+        None => produce_refill(&mut production, last_block, &mut parser, &mut work, state)?,
+    };
+    production.finish(&mut work)?;
     let remaining = match source {
         Source::ExternalBytes(bytes) => Source::ExternalBytes(&bytes[reader.cursor.pos..]),
         Source::InternalMultibyte(bytes) => Source::InternalMultibyte(&bytes[reader.cursor.pos..]),
     };
-    (work.finish(reader.cursor.pos), Tail { remaining })
+    Ok((work.finish(reader.cursor.pos), Tail { remaining }))
 }

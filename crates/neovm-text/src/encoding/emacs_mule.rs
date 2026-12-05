@@ -19,6 +19,7 @@ use neovm_value::value::{StringTextPropertyRun, Value};
 
 mod composition;
 pub(super) use composition::State;
+pub(super) use composition::{TranslationDestination, decode_translated};
 
 const MAX_WORKSPACE_UNITS: usize = 0x4000;
 const MAX_ANNOTATION_HEADER_UNITS: usize = 5;
