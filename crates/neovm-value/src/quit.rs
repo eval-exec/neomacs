@@ -908,18 +908,43 @@ pub enum LeafQuitPoll {
     AbortForTtyEmergencyEscape,
 }
 
-/// Poll GNU `maybe_quit()`'s live decision for a pure-Rust leaf without needing
-/// `&mut Context` (#18052 r9 Items 1+3).
+/// Single-load global fast path: true only when at least one `QuitRequest`
+/// in this process currently holds a `QUIT_REQUEST_UNIT` in
+/// [`ASYNC_ATTENTION`] (bits `8..32`).
 ///
-/// Fast path: keyed strictly on `owned_pending() == 0` (1 atomic load; also
-/// zero while any press is suspended in `Context::quit_suspensions`).
-/// Cold slow path (only when an unsuspended press is pending): queries the live
-/// `(inhibit-quit, raw quit-flag)` hook at decision time and delegates to
+/// Mirrors GNU's `QUIT` macro (`src/lisp.h:3897-3901`): one relaxed global
+/// load, zero TLS lookup and zero `RefCell` borrow when no `C-g` is pending.
+/// Immune to `ProfilerTick` (bit 0), `OsSignal` (bit 1), and open-era
+/// `RingWaiter` units (bits `32..64`).
+#[doc(hidden)]
+#[inline(always)]
+pub fn any_quit_request_raised() -> bool {
+    (ASYNC_ATTENTION.load() & !0xFF) != 0
+}
+
+/// Poll GNU `maybe_quit()`'s live decision for a pure-Rust leaf without needing
+/// `&mut Context` (#18052 r9 Items 1+3, #20153).
+///
+/// Fast path: ONE relaxed load of [`ASYNC_ATTENTION`] bits `8..32`
+/// (`any_quit_request_raised() == false` -> `Continue` with zero TLS/RefCell
+/// overhead).
+/// Cold slow path (only when at least one `QuitRequest` is raised in this
+/// process): checks this thread's `owned_pending()`; if non-zero, queries the
+/// live `(inhibit-quit, raw quit-flag)` hook at decision time and delegates to
 /// [`decide_pending_quit`] (or returns `AbortForQuit` in standalone no-Context
 /// unit tests).
 #[doc(hidden)]
-#[inline]
+#[inline(always)]
 pub fn poll_quit_for_leaf() -> LeafQuitPoll {
+    if !any_quit_request_raised() {
+        return LeafQuitPoll::Continue;
+    }
+    poll_quit_for_leaf_from_tls()
+}
+
+#[cold]
+#[inline(never)]
+fn poll_quit_for_leaf_from_tls() -> LeafQuitPoll {
     QUIT_REQUESTED_TLS.with(|cell| {
         let borrow = cell.borrow();
         let Some(req) = borrow.as_ref() else {
@@ -976,23 +1001,44 @@ pub fn quit_pending() -> bool {
 /// Fast-path atomic read of this owner's pending `C-g` count for a pure-Rust
 /// leaf that runs zero Lisp (`RegexQuitControl::poll_abort`).
 ///
-/// Inside one pure-Rust matcher call, `(inhibit-quit, raw quit-flag)` cannot
-/// change; only `owned_pending` can advance asynchronously when a new `C-g`
-/// lands from the input bridge. Remembering the last `Continue` count on the
-/// stack-scoped `RegexQuitControl` keeps backtracking under `inhibit-quit = t`
-/// with 1 pending `C-g` on the 1-load fast path while still invoking the live
-/// decision-time hook once per call and on every newly arrived `C-g`.
+/// Guarded by [`any_quit_request_raised`] (one relaxed load of
+/// [`ASYNC_ATTENTION`] bits `8..32`), so when no `C-g` is pending in the
+/// process it returns `0` without touching `QUIT_REQUESTED_TLS` or `RefCell`
+/// (#20153). Inside one pure-Rust matcher call, `(inhibit-quit, raw quit-flag)`
+/// cannot change; only `owned_pending` can advance asynchronously when a new
+/// `C-g` lands from the input bridge. Remembering the last `Continue` count on
+/// the stack-scoped `RegexQuitControl` keeps backtracking under
+/// `inhibit-quit = t` with 1 pending `C-g` off the live hook while still
+/// invoking it once per call and on every newly arrived `C-g`.
 #[doc(hidden)]
-#[inline]
+#[inline(always)]
 pub fn owned_pending_for_leaf() -> u32 {
+    if !any_quit_request_raised() {
+        return 0;
+    }
+    owned_pending_for_leaf_slow()
+}
+
+#[cold]
+#[inline(never)]
+fn owned_pending_for_leaf_slow() -> u32 {
     QUIT_REQUESTED_TLS.with(|cell| cell.borrow().as_ref().map_or(0, QuitRequest::owned_pending))
 }
 
 /// Used by `quit-flag`'s forwarding descriptor (`LispObjFwd::get` and
 /// `ThreadProjectionDescriptor::project_quit_flag_read`): returns `true` iff
 /// the active owner owns at least one pending `C-g` press (`owned_pending != 0`).
-#[inline]
+#[inline(always)]
 pub(crate) fn quit_flag_projected_for_current_owner() -> bool {
+    if !any_quit_request_raised() {
+        return false;
+    }
+    quit_flag_projected_for_current_owner_slow()
+}
+
+#[cold]
+#[inline(never)]
+fn quit_flag_projected_for_current_owner_slow() -> bool {
     QUIT_REQUESTED_TLS
         .try_with(|cell| {
             cell.borrow()

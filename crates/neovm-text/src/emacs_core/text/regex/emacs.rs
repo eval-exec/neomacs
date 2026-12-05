@@ -1431,8 +1431,21 @@ impl RegexQuitControl {
         self.tty_emergency_escaped
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn poll_abort(&mut self) -> bool {
+        // Single-load global fast path (#20153): one relaxed load of
+        // `ASYNC_ATTENTION` bits `8..32` (`QUIT_REQUEST_UNIT`). Zero TLS
+        // lookup or `RefCell` borrow in `re_match_loop` when no `C-g` is
+        // pending anywhere in the process.
+        if !neovm_value::quit::any_quit_request_raised() {
+            return false;
+        }
+        self.poll_abort_with_pending()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn poll_abort_with_pending(&mut self) -> bool {
         let pending = neovm_value::quit::owned_pending_for_leaf();
         if pending == 0 || pending == self.continued_pending {
             return false;

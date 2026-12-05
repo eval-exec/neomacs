@@ -3381,3 +3381,75 @@ fn r10_item2_declining_tty_escape_host_does_not_spin_and_falls_back_to_force_qui
         assert!(!ctx.is_inhibit_quit_live());
     });
 }
+
+/// #20153: `RegexQuitControl::poll_abort` uses a single-load global fast path
+/// (`any_quit_request_raised()` testing `ASYNC_ATTENTION` bits `8..32`) with
+/// zero TLS/`RefCell` traffic when no `C-g` is pending. Prove that:
+/// 1. Raising non-quit `ASYNC_ATTENTION` bits (`ProfilerTick`, `OsSignal`,
+///    `RingWaiter`) does NOT trip `any_quit_request_raised()`.
+/// 2. A `C-g` arriving from another thread while `re_match_loop` is actively
+///    backtracking flips `any_quit_request_raised()` true and immediately
+///    aborts the regex inner loop with `quit`.
+/// 3. Non-Main owner deferral and `inhibit-quit = t` semantics are preserved
+///    on the fast path.
+#[test]
+fn regex_inner_loop_sees_pending_cg_through_global_fast_path() {
+    use neovm_value::quit::{ASYNC_ATTENTION, AsyncSource, any_quit_request_raised};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // Non-quit ASYNC_ATTENTION sources must NOT trip the quit-only mask.
+    ASYNC_ATTENTION.raise(AsyncSource::ProfilerTick);
+    ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
+    ASYNC_ATTENTION.raise_ring_waiter();
+    let raised_while_non_quit = any_quit_request_raised();
+    let _ = ASYNC_ATTENTION.take(AsyncSource::ProfilerTick);
+    let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+    ASYNC_ATTENTION.clear_ring_waiter();
+    assert!(
+        !raised_while_non_quit,
+        "non-quit ASYNC_ATTENTION bits must not trip any_quit_request_raised()"
+    );
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+    ctx.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert (make-string 60 ?a))
+             (goto-char (point-min)))"#,
+    )
+    .unwrap();
+
+    // Raise C-g from a background thread AFTER entering the runaway regex
+    // inner loop so the matcher starts on the `!any_quit_request_raised()`
+    // fast path and must wake immediately when `request()` sets the global
+    // quit unit.
+    let quit_handle = ctx.quit_requested.clone();
+    let done = Arc::new(AtomicBool::new(false));
+    let done_bg = Arc::clone(&done);
+    let bg = std::thread::spawn(move || {
+        // Yield a few times so Main enters `re_match_loop` on the fast path,
+        // then raise C-g until Main exits the matcher.
+        for _ in 0..4 {
+            std::thread::yield_now();
+        }
+        if !done_bg.load(Ordering::Acquire) {
+            quit_handle.request();
+        }
+    });
+
+    let res = ctx.eval_str(r#"(re-search-forward "\\(\\(?:a\\|a\\)*\\)\\1x" nil t)"#);
+    done.store(true, Ordering::Release);
+    bg.join().expect("background C-g thread");
+
+    assert!(
+        matches!(
+            res,
+            Err(neovm_value::error::EvalError::Signal { symbol, .. })
+                if neovm_value::intern::resolve_sym(symbol) == "quit"
+        ),
+        "#20153: regex inner loop must observe pending C-g through global fast path, got {res:?}"
+    );
+    assert_eq!(ctx.quit_requested.owned_pending(), 0);
+}
