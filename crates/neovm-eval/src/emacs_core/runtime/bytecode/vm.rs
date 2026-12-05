@@ -6199,18 +6199,45 @@ impl<'a> Vm<'a> {
             stacks.suspended,
         );
 
-        // One driver source, two monomorphizations: the VERIFIED instance
-        // drops the per-push capacity guard on the strength of the decode-time
-        // `verify_stack_effects` proof; everything else runs the checked
-        // instance with today's exact behavior. Chosen once per driver entry.
+        // Select ITU tracking from actual activation, not the process mode.
+        // An ITU activation enters a nested VM and pops before this driver
+        // resumes; iterative bytecode calls do not push ITU activations. Thus
+        // this entry fact remains valid through calls, returns and cleanup.
+        // Inactive drivers erase both call-site tracking hooks at compile time.
+        // An ITU-3 entry guard can reuse this same activation classification.
+        let itu_active = !self.ctx.itu.active_frames_is_empty();
+        // VERIFIED removes per-push capacity guards using `verify_stack_effects`.
+        // Checked serial, verified serial and verified owner drivers each have
+        // active/inactive instances. Only inactive verified serial is inlined
+        // into run_loop; all three active copies stay behind the boundary below.
         // The checked monomorph is a separate cold function. Inlining both
         // into `run_loop` was one spill of the verified fetch; after the
         // split the fetch still reloads the ops pointer and rematerializes
         // the jump table. The verified driver stays inlined here.
-        let result = if owner_mode {
+        let result = if itu_active {
+            if owner_mode {
+                self.run_itu_interpreter::<true, true>(
+                    &mut callers,
+                    &mut aux_stack,
+                    &mut quitcounter,
+                )
+            } else if trust_stack_proof && entry_func.executes_verified_ops() {
+                self.run_itu_interpreter::<true, false>(
+                    &mut callers,
+                    &mut aux_stack,
+                    &mut quitcounter,
+                )
+            } else {
+                self.run_itu_interpreter::<false, false>(
+                    &mut callers,
+                    &mut aux_stack,
+                    &mut quitcounter,
+                )
+            }
+        } else if owner_mode {
             self.run_owner_interpreter(&mut callers, &mut aux_stack, &mut quitcounter)
         } else if trust_stack_proof && entry_func.executes_verified_ops() {
-            self.run_interpreter_driver::<true, false>(
+            self.run_interpreter_driver::<true, false, false>(
                 &mut callers,
                 &mut aux_stack,
                 &mut quitcounter,
@@ -6243,7 +6270,7 @@ impl<'a> Vm<'a> {
         aux_stack: &mut InterpreterFrameAuxStack,
         driver_quitcounter: &mut u8,
     ) -> EvalResult {
-        self.run_interpreter_driver::<false, false>(callers, aux_stack, driver_quitcounter)
+        self.run_interpreter_driver::<false, false, false>(callers, aux_stack, driver_quitcounter)
     }
 
     /// Owner-mode driver (INTERPRETER-r0 step 1), out of line from
@@ -6256,9 +6283,33 @@ impl<'a> Vm<'a> {
         aux_stack: &mut InterpreterFrameAuxStack,
         driver_quitcounter: &mut u8,
     ) -> EvalResult {
-        let result =
-            self.run_interpreter_driver::<true, true>(callers, aux_stack, driver_quitcounter);
+        let result = self.run_interpreter_driver::<true, true, false>(
+            callers,
+            aux_stack,
+            driver_quitcounter,
+        );
         self.owner_flush_counters();
+        result
+    }
+
+    /// Activated ITU driver copies stay out of the inactive verified driver's
+    /// protected inline body, just like checked and owner execution. A mode
+    /// override cannot disable tracking for an activation that is still live.
+    #[inline(never)]
+    fn run_itu_interpreter<const VERIFIED: bool, const OWNER: bool>(
+        &mut self,
+        callers: &mut InterpreterCallerStack,
+        aux_stack: &mut InterpreterFrameAuxStack,
+        driver_quitcounter: &mut u8,
+    ) -> EvalResult {
+        let result = self.run_interpreter_driver::<VERIFIED, OWNER, true>(
+            callers,
+            aux_stack,
+            driver_quitcounter,
+        );
+        if OWNER {
+            self.owner_flush_counters();
+        }
         result
     }
 
@@ -6282,7 +6333,7 @@ impl<'a> Vm<'a> {
     /// `setup_frame`/`Breturn` jumps; the inner loop remains opcode dispatch.
     #[inline(always)]
     #[doc(hidden)]
-    fn run_interpreter_driver<const VERIFIED: bool, const OWNER: bool>(
+    fn run_interpreter_driver<const VERIFIED: bool, const OWNER: bool, const ITU_ACTIVE: bool>(
         &mut self,
         callers: &mut InterpreterCallerStack,
         aux_stack: &mut InterpreterFrameAuxStack,
@@ -7345,7 +7396,7 @@ impl<'a> Vm<'a> {
                         // sets `quit-flag` immediately before a call: the callee
                         // must not run.
                         poll_quit!(bc_position);
-                        if !self.ctx.itu.active_frames_is_empty() {
+                        if ITU_ACTIVE {
                             self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
                         }
                         // GNU `bytecode.c:795-799`: Bcall records its frame and
@@ -9045,7 +9096,7 @@ impl<'a> Vm<'a> {
                         // straight off the stack) and leaves the rest to the
                         // generic by-symbol dispatch.
                         use crate::emacs_core::eval::InlineSubrKind;
-                        if !self.ctx.itu.active_frames_is_empty() {
+                        if ITU_ACTIVE {
                             self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
                         }
                         let inline = crate::emacs_core::eval::inline_subr(*sym);

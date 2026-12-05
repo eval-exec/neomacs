@@ -368,3 +368,83 @@ fn eligibility_refuses_macros_eval_edebug_and_captured_env() {
     assert_eq!(ctx.itu_compiled_count_for_test(), 0);
     assert!(ctx.itu_stats_for_test().refused >= 4);
 }
+
+fn require_itu_call_pc(ctx: &mut Context) -> EvalResult {
+    let frame = ctx.itu.active_frames.last().expect("nested ITU activation");
+    assert!(frame.bc_frame_base.is_some(), "hidden frame entered the VM");
+    assert!(
+        frame.active_pc.is_some(),
+        "ITU call site recorded before native entry"
+    );
+    Ok(Value::T)
+}
+
+fn require_no_itu_activation(ctx: &mut Context) -> EvalResult {
+    assert!(
+        ctx.itu.active_frames_is_empty(),
+        "child activation retired before parent resumes"
+    );
+    Ok(Value::T)
+}
+
+fn disable_itu_mode_in_active_frame(ctx: &mut Context) -> EvalResult {
+    ctx.set_itu_mode_for_test(Some(ItuMode::Off));
+    // Clear the prior call's marker so the next call must publish its own PC.
+    ctx.itu
+        .active_frames
+        .last_mut()
+        .expect("live activation")
+        .active_pc = None;
+    Ok(Value::NIL)
+}
+
+#[test]
+fn bytecode_driver_reenters_with_itu_and_resumes_without_activation() {
+    use crate::emacs_core::subr::SubrSpec;
+    let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    ctx.register_subr(SubrSpec::fixed0("itu-entry-pc-probe", require_itu_call_pc));
+    ctx.register_subr(SubrSpec::fixed0(
+        "itu-idle-probe",
+        require_no_itu_activation,
+    ));
+    eval_str(
+        &mut ctx,
+        r#"(progn
+        (setq debug-on-error t)
+        (fset 'itu-entry-child (eval '(function (lambda () (itu-entry-pc-probe))) t)))"#,
+    );
+    // An ordinary bytecode driver starts without ITU. Its first Bcall enters
+    // an ITU child; after return its second Bcall must see no child activation.
+    let out = eval_str(
+        &mut ctx,
+        r#"(funcall
+        (make-byte-code 0 "\300\040\210\301\040\207"
+                        [itu-entry-child itu-idle-probe] 1))"#,
+    );
+    assert_eq!(out, "t");
+    assert!(ctx.itu_stats_for_test().compiled >= 1);
+    assert!(ctx.itu.active_frames_is_empty());
+}
+
+#[test]
+fn bytecode_driver_keeps_live_itu_tracking_after_mode_override_off() {
+    use crate::emacs_core::subr::SubrSpec;
+    let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    ctx.register_subr(SubrSpec::fixed0("itu-entry-pc-probe", require_itu_call_pc));
+    ctx.register_subr(SubrSpec::fixed0(
+        "itu-entry-disable",
+        disable_itu_mode_in_active_frame,
+    ));
+    let out = eval_str(
+        &mut ctx,
+        r#"(progn
+        (setq debug-on-error t)
+        (fset 'itu-entry-changing
+              (eval '(function (lambda () (itu-entry-disable) (itu-entry-pc-probe))) t))
+        (itu-entry-changing))"#,
+    );
+    assert_eq!(out, "t");
+    assert_eq!(ctx.itu.mode(), ItuMode::Off);
+    assert!(ctx.itu_stats_for_test().compiled >= 1);
+    assert!(ctx.itu.active_frames_is_empty());
+}
