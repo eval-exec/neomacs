@@ -686,6 +686,7 @@ impl DisplayFrameExt for Frame {
     /// minibuffer follows by the sum rule in
     /// [`Frame::reposition_minibuffer_below_root`].
     fn set_window_layout_text_size(&mut self, cols: i64, text_lines: i64) {
+        self.clear_pending_delayed_size_change();
         let char_width = self.char_width.max(1.0);
         let char_height = self.char_height.max(1.0);
         let top_margin = self.frame_top_margin();
@@ -723,6 +724,7 @@ impl DisplayFrameExt for Frame {
     /// realizing the current top margin even for an initial batch-frame tree.
     /// Ordinary initial batch geometry intentionally retains its (0, 0) root.
     fn reconcile_restored_window_configuration_geometry(&mut self) {
+        self.clear_pending_delayed_size_change();
         let root_bounds = self.restored_window_configuration_root_bounds();
         // Everything read off `self` is gathered before the tree is borrowed
         // mutably; each was previously a direct field read that could sit
@@ -1268,6 +1270,7 @@ impl DisplayFrameExt for Frame {
         let plan = FramePixelwiseResizePlan::compute(self, width, height);
         if plan.is_noop(self) {
             self.clear_pending_gui_resize();
+            self.clear_pending_delayed_size_change();
             self.tty_device_size = None;
             return;
         }
@@ -1276,6 +1279,7 @@ impl DisplayFrameExt for Frame {
             self.tty_posn_pool_can_repartition = false;
         }
         self.clear_pending_gui_resize();
+        self.clear_pending_delayed_size_change();
         self.tty_device_size = None;
         self.width = plan.width;
         self.height = plan.height;
@@ -3908,8 +3912,18 @@ fn minibuffer_matches_placement(frame: &Frame, expected: Option<MinibufferPlacem
     }
 }
 
+fn expected_tty_root_top_line(frame: &Frame, root_bounds: Rect) -> Option<i64> {
+    (frame.effective_window_system().is_none() && frame.displays_chrome)
+        .then(|| (root_bounds.y / frame.char_height.max(1.0)).round() as i64)
+}
+
 fn window_area_geometry_matches(frame: &Frame, root_bounds: Rect) -> bool {
     if !window_subtree_bounds_match(&frame.tree, frame.tree.root_id(), root_bounds) {
+        return false;
+    }
+    if let Some(expected_top) = expected_tty_root_top_line(frame, root_bounds)
+        && frame.root_window().top_line() != expected_top
+    {
         return false;
     }
     let expected_mini = frame
@@ -3932,8 +3946,12 @@ fn apply_window_area_bounds(frame: &mut Frame, root_bounds: Rect) {
     // mutably, and reading `frame.char_*` through that borrow is what the
     // old direct field access did not have to worry about.
     let (char_width, char_height) = (frame.char_width, frame.char_height);
+    let expected_top = expected_tty_root_top_line(frame, root_bounds);
     let root = frame.tree.root_id();
     resize_window_subtree(&mut frame.tree, root, root_bounds);
+    if let Some(top_line) = expected_top {
+        frame.root_window_mut().set_top_line(top_line);
+    }
     sync_window_character_edges_from_bounds(&mut frame.tree, root, char_width, char_height);
     frame.reposition_minibuffer_below_root();
 }
@@ -4095,8 +4113,9 @@ impl FramePixelwiseResizePlan {
                 0
             };
             let frame_lines = (total_terminal_lines - top_margin).max(1);
-            let minibuffer_lines = i64::from(frame.minibuffer_leaf.is_some());
-            let text_lines = (frame_lines - minibuffer_lines).max(1);
+            // GNU `Fframe_text_lines` (`src/frame.c:4458`) returns `FRAME_LINES (f)`,
+            // which includes the minibuffer and excludes the top margin.
+            let text_lines = frame_lines;
             FrameSizeParamPlan::TtyTopLevel {
                 cols,
                 frame_lines,
@@ -4132,6 +4151,8 @@ impl FramePixelwiseResizePlan {
     fn is_noop(&self, frame: &Frame) -> bool {
         !self.native_size_changed
             && window_subtree_bounds_match(&frame.tree, frame.tree.root_id(), self.root_bounds)
+            && expected_tty_root_top_line(frame, self.root_bounds)
+                .is_none_or(|top_line| frame.root_window().top_line() == top_line)
             && minibuffer_matches_placement(frame, self.minibuffer_target)
             && window_character_edges_match_bounds(
                 &frame.tree,

@@ -6094,7 +6094,7 @@ pub unsafe fn run(mode: RuntimeMode) {
                 .filter(|_| startup.daemon.is_none())
             {
                 frame.displays_chrome = true;
-                frame.sync_window_area_bounds();
+                frame.resize_pixelwise(frame.width, frame.height);
             }
 
             // Connect the evaluator at the original post-frontend step.

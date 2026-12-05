@@ -34,6 +34,7 @@ mod pixel_measurement;
 mod process_plist_isolation;
 mod process_send_encoding;
 mod stalled_tls;
+mod tty_deferred_bar_resize_oracle;
 mod tty_emergency_escape;
 
 #[cfg(test)]

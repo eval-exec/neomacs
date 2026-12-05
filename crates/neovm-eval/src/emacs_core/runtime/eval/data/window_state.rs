@@ -1337,6 +1337,18 @@ pub struct PendingGuiResize {
     pub delivery: GuiResizeDelivery,
 }
 
+/// Pending delayed frame size change queued by GNU `change_frame_size(..., delay = true)`
+/// (`src/dispnew.c:6697-6714`), such as TTY `set_menu_bar_lines` and
+/// `set_tab_bar_lines` (`src/frame.c:244-246, 279-280`), applied by
+/// `Context::do_pending_window_change` at the start of redisplay
+/// (`src/xdisp.c:17485`) or interactive echo-area message (`src/xdisp.c:12681`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct PendingDelayedFrameResize {
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Expiration bound for a dispatched GUI resize request (`Sent`).
 ///
 /// Derived from GNU's `x-wait-for-event-timeout` at dispatch time (`nil` or
@@ -3848,6 +3860,9 @@ pub struct Frame {
     /// Logical GUI resize requested via frame parameters but not yet committed
     /// to the live host window.
     pub pending_gui_resize: Option<PendingGuiResize>,
+    /// Delayed native frame resize queued by `change_frame_size(..., delay = true)`
+    /// (GNU `f->new_size_p` + `(f->new_width, f->new_height)` at `src/dispnew.c:6710-6713`).
+    pub pending_delayed_size_change: Option<PendingDelayedFrameResize>,
     /// Explicit TTY device grid size (`FrameCols`/`FrameRows` in GNU
     /// `src/frame.c:1053,1088`), updated by non-`pretend` `set-frame-size`,
     /// `set-frame-width`, and `set-frame-height` on a live top-level TTY
@@ -8013,6 +8028,7 @@ impl Frame {
             font_ascent: 16.0,
             device_scale_factor: 1.0,
             pending_gui_resize: None,
+            pending_delayed_size_change: None,
             tty_device_size: None,
             last_gui_resize_request_id: None,
             presentation_state: FramePresentationState::default(),
@@ -8165,6 +8181,18 @@ impl Frame {
     pub fn active_pending_gui_resize(&self) -> Option<PendingGuiResize> {
         self.pending_gui_resize
             .filter(|pending| !pending.is_expired())
+    }
+
+    /// Queue a delayed frame size change (GNU `change_frame_size_1(..., delay = true)`,
+    /// `src/dispnew.c:6710-6713`).
+    pub fn queue_delayed_size_change(&mut self, width: u32, height: u32) {
+        self.pending_delayed_size_change = Some(PendingDelayedFrameResize { width, height });
+    }
+
+    /// Clear any pending delayed frame size change (GNU `change_frame_size_1(..., delay = false)`,
+    /// `src/dispnew.c:6720-6722`).
+    pub fn clear_pending_delayed_size_change(&mut self) {
+        self.pending_delayed_size_change = None;
     }
 
     /// Committed logical/pixel text dimensions derived from the frame's

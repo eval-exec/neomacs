@@ -2318,7 +2318,7 @@ pub fn builtin_frame_parameters(
     let height = if frame_uses_window_system_pixels(frame) {
         gui_frame_height_parameter(frame)
     } else if frame_is_top_level_non_window(frame) {
-        Value::fixnum(frame_realized_lines(frame))
+        tty_frame_height_parameter(frame)
     } else {
         frame
             .fixed_parameter(crate::window::FrameQueryParam::Height)
@@ -2767,6 +2767,7 @@ fn modify_frame_parameters_rooted(
     let mut matrix_geometry_changed = false;
     let mut chrome_resize = None;
     let mut fullscreen_changed = false;
+    let mut sync_other_non_window_bars = false;
     let mut pending_redisplay_effect = FrameParamRedisplayEffect::None;
 
     for item in items.into_iter().rev() {
@@ -2782,25 +2783,35 @@ fn modify_frame_parameters_rooted(
                     pair_cdr,
                     chrome_resize.as_ref(),
                 )?;
-                if matches!(
-                    key_name,
-                    "internal-border-width"
-                        | "right-divider-width"
-                        | "bottom-divider-width"
-                        | "left-fringe"
-                        | "right-fringe"
-                        | "vertical-scroll-bars"
-                        | "horizontal-scroll-bars"
-                        | "scroll-bar-width"
-                        | "scroll-bar-height"
-                        | "menu-bar-lines"
-                        | "tool-bar-lines"
-                        | "tab-bar-lines"
-                ) && eval
-                    .frame_manager()
-                    .get(fid)
-                    .and_then(|frame| frame.parameter(key_name))
-                    != Some(pair_cdr)
+                if matches!(key_name, "tool-bar-lines" | "compact-bar-lines") {
+                    sync_other_non_window_bars = true;
+                }
+                let is_deferred_tty_bar_param =
+                    matches!(key_name, "menu-bar-lines" | "tab-bar-lines")
+                        && eval.frame_manager().get(fid).is_some_and(|frame| {
+                            !frame_uses_window_system_pixels(frame) && frame.displays_chrome
+                        });
+                if !is_deferred_tty_bar_param
+                    && matches!(
+                        key_name,
+                        "internal-border-width"
+                            | "right-divider-width"
+                            | "bottom-divider-width"
+                            | "left-fringe"
+                            | "right-fringe"
+                            | "vertical-scroll-bars"
+                            | "horizontal-scroll-bars"
+                            | "scroll-bar-width"
+                            | "scroll-bar-height"
+                            | "menu-bar-lines"
+                            | "tool-bar-lines"
+                            | "tab-bar-lines"
+                    )
+                    && eval
+                        .frame_manager()
+                        .get(fid)
+                        .and_then(|frame| frame.parameter(key_name))
+                        != Some(pair_cdr)
                 {
                     matrix_geometry_changed = true;
                 }
@@ -3230,6 +3241,75 @@ fn modify_frame_parameters_rooted(
                                 }
                                 mark_frame_cursor_type_changed(eval, fid);
                             }
+                            FrameParamKey::Known(FrameParam::MenuBarLines)
+                                if eval.frame_manager().get(fid).is_some_and(|frame| {
+                                    !frame_uses_window_system_pixels(frame) && frame.displays_chrome
+                                }) =>
+                            {
+                                // GNU `set_menu_bar_lines` (`src/frame.c:222-249`):
+                                // on TTY frames, child frames force 0 and top-level
+                                // frames clamp positive counts to 1 (Bug#77015);
+                                // a change queues `change_frame_size(..., delay=true)`
+                                // instead of resizing windows synchronously.
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    let char_height =
+                                        (frame.char_height.max(1.0).round() as u32).max(1);
+                                    let old_lines = frame.menu_bar_height / char_height;
+                                    let new_lines: u32 =
+                                        if frame.parent_frame.as_frame_id().is_some() {
+                                            0
+                                        } else if pair_cdr.as_int().is_some_and(|n| n > 0) {
+                                            1
+                                        } else {
+                                            0
+                                        };
+                                    frame.set_known_parameter(
+                                        FrameParam::MenuBarLines,
+                                        Value::fixnum(i64::from(new_lines)),
+                                    );
+                                    frame.menu_bar_height = new_lines.saturating_mul(char_height);
+                                    if new_lines != old_lines {
+                                        frame.queue_delayed_size_change(frame.width, frame.height);
+                                    }
+                                }
+                            }
+                            FrameParamKey::Known(FrameParam::TabBarLines)
+                                if eval.frame_manager().get(fid).is_some_and(|frame| {
+                                    !frame_uses_window_system_pixels(frame) && frame.displays_chrome
+                                }) =>
+                            {
+                                // GNU `set_tab_bar_lines` (`src/frame.c:266-282`):
+                                // on TTY frames, update `FRAME_TAB_BAR_LINES` /
+                                // `FRAME_TAB_BAR_HEIGHT` and queue a delayed resize
+                                // via `change_frame_size(..., delay=true)` when the
+                                // line count changes.
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    let minibuf_only = frame.minibuffer_leaf.is_none()
+                                        && frame.minibuffer_window.is_some();
+                                    if !minibuf_only {
+                                        let char_height =
+                                            (frame.char_height.max(1.0).round() as u32).max(1);
+                                        let old_lines = frame.tab_bar_height / char_height;
+                                        let new_lines: u32 = pair_cdr
+                                            .as_int()
+                                            .filter(|&n| n >= 0 && n <= i64::from(i32::MAX))
+                                            .unwrap_or(0)
+                                            as u32;
+                                        frame.set_known_parameter(
+                                            FrameParam::TabBarLines,
+                                            Value::fixnum(i64::from(new_lines)),
+                                        );
+                                        frame.tab_bar_height =
+                                            new_lines.saturating_mul(char_height);
+                                        if new_lines != old_lines {
+                                            frame.queue_delayed_size_change(
+                                                frame.width,
+                                                frame.height,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
                             key => {
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
                                     frame.set_parameter_key(key, pair_cdr);
@@ -3247,8 +3327,12 @@ fn modify_frame_parameters_rooted(
         }
     }
     if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-        frame.sync_tab_bar_height_from_parameters();
-        frame.sync_bar_heights_from_parameters();
+        if frame_uses_window_system_pixels(frame) || !frame.displays_chrome {
+            frame.sync_tab_bar_height_from_parameters();
+            frame.sync_bar_heights_from_parameters();
+        } else if sync_other_non_window_bars {
+            frame.sync_bar_heights_from_parameters();
+        }
     }
 
     let mut requested_width =
@@ -4072,6 +4156,19 @@ pub(crate) fn frame_icon_name_parameter_value(value: &Value) -> Option<Value> {
 }
 
 /// `(frame-parameter FRAME PARAMETER)` -> value or nil.
+fn tty_frame_height_parameter(frame: &crate::window::Frame) -> Value {
+    // GNU `Fframe_parameters` (`src/frame.c:4141-4143`): when a delayed size
+    // change is pending (`f->new_size_p && f->new_height >= 0`), report
+    // `f->new_height / FRAME_LINE_HEIGHT (f)`; otherwise report committed
+    // `FRAME_LINES (f)`.
+    if let Some(pending) = frame.pending_delayed_size_change {
+        let char_height = frame.char_height.max(1.0);
+        Value::fixnum(((pending.height as f32) / char_height).floor().max(1.0) as i64)
+    } else {
+        Value::fixnum(frame_realized_lines(frame))
+    }
+}
+
 pub(crate) fn frame_parameter_value(
     frame: &crate::window::Frame,
     param_key: FrameParamKey,
@@ -4160,9 +4257,7 @@ pub(crate) fn frame_parameter_value(
         // for top-level non-window frames, even after their parameter alist has
         // stored requested size values.
         "width" if frame_is_top_level_non_window(frame) => Value::fixnum(frame.columns() as i64),
-        "height" if frame_is_top_level_non_window(frame) => {
-            Value::fixnum(frame_realized_lines(frame))
-        }
+        "height" if frame_is_top_level_non_window(frame) => tty_frame_height_parameter(frame),
         "width" if frame_uses_window_system_pixels(frame) => gui_frame_width_parameter(frame),
         "width" => frame
             .fixed_parameter(crate::window::FrameQueryParam::Width)

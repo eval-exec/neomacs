@@ -1379,6 +1379,7 @@ impl Context {
         loop {
             let visible_frames_before = eval.visible_redisplay_frame_count();
             eval.sync_pending_resize_events();
+            eval.do_pending_window_change(true);
             let cleared_garbaged = eval.take_garbaged_frames();
             let current_matrices_cleared = !cleared_garbaged.is_empty();
             eval.gnu_prune_dead_owners();
@@ -1494,7 +1495,8 @@ impl Context {
                 }
                 let visible_frames_changed =
                     eval.visible_redisplay_frame_count() != visible_frames_before;
-                let pending_resize_applied = eval.sync_pending_resize_events_for_redisplay();
+                let pending_resize_applied = eval.sync_pending_resize_events_for_redisplay()
+                    | eval.do_pending_window_change(true);
                 let selected_window_changed =
                     eval.gnu_selected_window() != selected_window_after_pre;
                 if (visible_frames_changed || pending_resize_applied || selected_window_changed)
@@ -1645,7 +1647,8 @@ impl Context {
             // bounds, or `selected_window` changed after `prepare_menu_bars`.
             let visible_frames_changed =
                 eval.visible_redisplay_frame_count() != visible_frames_before;
-            let pending_resize_applied = eval.sync_pending_resize_events_for_redisplay();
+            let pending_resize_applied = eval.sync_pending_resize_events_for_redisplay()
+                | eval.do_pending_window_change(true);
             let selected_window_changed = eval.gnu_selected_window() != selected_window_after_pre;
             if (visible_frames_changed || pending_resize_applied || selected_window_changed)
                 && end_of_pass_retries < super::redisplay_hooks::MAX_END_OF_PASS_RETRIES

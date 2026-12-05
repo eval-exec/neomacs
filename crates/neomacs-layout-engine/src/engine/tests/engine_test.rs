@@ -33176,6 +33176,11 @@ fn layout_frame_rust_shrinks_frame_tab_bar_from_stale_reserved_height() {
             .create_frame("layout-tab-bar-stale-height", 640, 220, buf_id);
     {
         let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        // GNU `redisplay_tab_bar` (`src/xdisp.c:21520-21549`, `15020-15075`)
+        // only auto-resizes tab-bar height via `change_tab_bar_height_hook`
+        // on GUI (`FRAME_WINDOW_P`) frames; TTY frames use `display_tab_bar`
+        // and keep their reserved `tab-bar-lines` rows.
+        frame.set_window_system(Some(Value::symbol("neomacs")));
         frame.tab_bar_height = 120;
         frame.sync_window_area_bounds();
     }
@@ -33239,6 +33244,64 @@ fn layout_frame_rust_shrinks_frame_tab_bar_from_stale_reserved_height() {
     assert!(
         !requests.lock().expect("requests lock").is_empty(),
         "expected at least one tab-bar image realization request"
+    );
+}
+
+#[test]
+fn tty_tab_bar_preserves_explicit_multi_row_reserved_height() {
+    let mut eval =
+        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+    apply_runtime_startup_state(&mut eval).expect("runtime startup state");
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+        buf.insert("body line\n");
+    }
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("tty-tab-bar-multi-row", 80, 24, buf_id);
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.set_window_system(None);
+        frame.char_width = 1.0;
+        frame.char_height = 1.0;
+        frame
+            .parameters
+            .insert(Value::symbol("menu-bar-lines"), Value::fixnum(0));
+        frame
+            .parameters
+            .insert(Value::symbol("tab-bar-lines"), Value::fixnum(5));
+        frame.sync_menu_bar_height_from_parameters();
+        frame.tab_bar_height = 5;
+        frame.sync_window_area_bounds();
+    }
+    eval.store_variable_by_name("layout-target-frame", Value::make_frame(frame_id.0));
+    eval.eval_str(
+        r#"
+          (require 'tab-bar)
+          (setq tab-bar-format (list (lambda () "TAB1")))
+          (select-frame layout-target-frame nil)
+        "#,
+    )
+    .expect("configure TTY tab-bar format");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    // GNU `src/xdisp.c:21544-21548` + `14671-14761` (`display_tab_bar`) never
+    // runs `change_tab_bar_height_hook` on TTY frames, so explicit multi-row
+    // `tab-bar-lines` stays reserved even when the rendered tab-bar text fits
+    // on one line.
+    assert_eq!(
+        eval.frame_manager()
+            .get(frame_id)
+            .expect("frame")
+            .tab_bar_height,
+        5
     );
 }
 

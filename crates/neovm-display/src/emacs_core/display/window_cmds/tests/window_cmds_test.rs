@@ -5281,8 +5281,33 @@ fn modify_frame_parameters_tab_bar_lines_reflows_root_window_tree() {
         out[0]
     );
 
+    // GNU `set_tab_bar_lines` (`src/frame.c:266-282`) on a non-window frame
+    // updates `FRAME_TAB_BAR_HEIGHT` immediately and queues
+    // `change_frame_size(..., delay=true)`, deferring window-tree reflow until
+    // `do_pending_window_change` runs at redisplay start (`src/xdisp.c:17485`).
+    {
+        let frame = ev.frame_manager().get(fid).expect("frame should exist");
+        assert_eq!(frame.tab_bar_height, 20);
+        assert_eq!(
+            frame.pending_delayed_size_change,
+            Some(
+                neovm_eval::emacs_core::eval::data::window_state::PendingDelayedFrameResize {
+                    width: 800,
+                    height: 600,
+                }
+            )
+        );
+        assert_eq!(
+            *frame.root_window().bounds(),
+            crate::window::Rect::new(0.0, 0.0, 800.0, 584.0)
+        );
+    }
+
+    assert!(ev.do_pending_window_change(true));
+
     let frame = ev.frame_manager().get(fid).expect("frame should exist");
     assert_eq!(frame.tab_bar_height, 20);
+    assert_eq!(frame.pending_delayed_size_change, None);
     assert_eq!(
         *frame.root_window().bounds(),
         crate::window::Rect::new(0.0, 20.0, 800.0, 564.0)
@@ -5290,6 +5315,61 @@ fn modify_frame_parameters_tab_bar_lines_reflows_root_window_tree() {
     assert_eq!(
         *frame.minibuffer_leaf.as_ref().expect("minibuffer").bounds(),
         crate::window::Rect::new(0.0, 584.0, 800.0, 16.0)
+    );
+}
+
+#[test]
+fn modify_frame_parameters_tty_menu_bar_lines_defers_and_clamps_like_gnu() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    let fid = ev.frame_manager_mut().create_frame("F1", 120, 40, buf);
+    {
+        let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        frame.char_width = 1.0;
+        frame.char_height = 1.0;
+        if let Some(mini) = frame.minibuffer_leaf.as_mut() {
+            mini.set_bounds(crate::window::Rect::new(0.0, 39.0, 120.0, 1.0));
+        }
+        frame.set_known_parameter(FrameParam::MenuBarLines, Value::fixnum(1));
+        frame.menu_bar_height = 1;
+        frame.displays_chrome = true;
+        frame.resize_pixelwise(120, 40);
+    }
+
+    // Clamping 2 -> 1 on TTY is a no-op and queues no delayed resize.
+    let out =
+        ev.eval_str_each("(modify-frame-parameters (selected-frame) '((menu-bar-lines . 2)))");
+    assert!(out[0].is_ok());
+    {
+        let frame = ev.frame_manager().get(fid).expect("frame");
+        assert_eq!(frame.parameter("menu-bar-lines"), Some(Value::fixnum(1)));
+        assert_eq!(frame.pending_delayed_size_change, None);
+    }
+
+    // Turning menu bar off queues a delayed resize without resizing yet.
+    let out =
+        ev.eval_str_each("(modify-frame-parameters (selected-frame) '((menu-bar-lines . 0)))");
+    assert!(out[0].is_ok());
+    {
+        let frame = ev.frame_manager().get(fid).expect("frame");
+        assert_eq!(frame.parameter("menu-bar-lines"), Some(Value::fixnum(0)));
+        assert_eq!(frame.menu_bar_height, 0);
+        assert!(frame.pending_delayed_size_change.is_some());
+        assert_eq!(frame.root_window().top_line(), 1);
+        assert_eq!(
+            *frame.root_window().bounds(),
+            crate::window::Rect::new(0.0, 1.0, 120.0, 38.0)
+        );
+    }
+
+    assert!(ev.do_pending_window_change(true));
+    let frame = ev.frame_manager().get(fid).expect("frame");
+    assert_eq!(frame.pending_delayed_size_change, None);
+    assert_eq!(frame.root_window().top_line(), 0);
+    assert_eq!(
+        *frame.root_window().bounds(),
+        crate::window::Rect::new(0.0, 0.0, 120.0, 39.0)
     );
 }
 

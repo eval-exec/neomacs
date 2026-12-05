@@ -532,6 +532,9 @@ pub fn display_message_nolog(
             EchoMessageSetResult::EchoArea(displayed) => {
                 ctx.ensure_echo_area_buffers();
                 ctx.set_current_message(Some(displayed.clone()));
+                // GNU `message3_nolog` (`src/xdisp.c:12681, 12683`) calls
+                // `do_pending_window_change (false)` around echo-area display.
+                ctx.do_pending_window_change(false);
                 if ctx.gnu_redisplay_hooks_policy_enabled() {
                     ctx.gnu_display_message_geometry_flow()?;
                 }
@@ -604,10 +607,11 @@ fn clear_echo_area_and_report_to_stderr(ctx: &mut super::eval::Context) -> EvalR
     );
     let cleared = ctx.clear_echo_area_message();
     if !ctx.noninteractive() {
-        if ctx.gnu_redisplay_hooks_policy_enabled()
-            && cleared == super::eval::EchoMessageClearResult::ClearEchoArea
-        {
-            ctx.gnu_display_message_geometry_flow()?;
+        if cleared == super::eval::EchoMessageClearResult::ClearEchoArea {
+            ctx.do_pending_window_change(false);
+            if ctx.gnu_redisplay_hooks_policy_enabled() {
+                ctx.gnu_display_message_geometry_flow()?;
+            }
         }
         return Ok(Value::NIL);
     }

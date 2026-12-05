@@ -248,6 +248,12 @@ pub struct RedisplayHookOwnership {
     accepted_serial: u64,
 }
 
+impl RedisplayHookOwnership {
+    pub(super) fn is_active(&self) -> bool {
+        self.active.is_active()
+    }
+}
+
 /// Historical layout whose `active` word was a `bool`. `RedisplayActiveOwner`
 /// keeps that word's size and alignment, and this record keeps every later
 /// field at the same offset. The check is a production invariant: the test
@@ -1725,6 +1731,7 @@ impl RedisplayTransaction<'_> {
         loop {
             let visible_frames_before = self.eval.visible_redisplay_frame_count();
             self.eval.sync_pending_resize_events();
+            self.eval.do_pending_window_change(true);
             let cleared_garbaged = self.eval.take_garbaged_frames();
             let current_matrices_cleared = !cleared_garbaged.is_empty();
             self.eval.gnu_prune_dead_owners();
@@ -1844,7 +1851,8 @@ impl RedisplayTransaction<'_> {
                 if visible_frames_changed {
                     self.eval.gnu_mark_windows_all();
                 }
-                let pending_resize_applied = self.eval.sync_pending_resize_events_for_redisplay();
+                let pending_resize_applied = self.eval.sync_pending_resize_events_for_redisplay()
+                    | self.eval.do_pending_window_change(true);
                 let selected_window_changed =
                     self.eval.gnu_selected_window() != selected_window_after_pre;
                 if (visible_frames_changed || pending_resize_applied || selected_window_changed)
@@ -1967,7 +1975,8 @@ impl RedisplayTransaction<'_> {
             if visible_frames_changed {
                 self.eval.gnu_mark_windows_all();
             }
-            let pending_resize_applied = self.eval.sync_pending_resize_events_for_redisplay();
+            let pending_resize_applied = self.eval.sync_pending_resize_events_for_redisplay()
+                | self.eval.do_pending_window_change(true);
             let selected_window_changed =
                 self.eval.gnu_selected_window() != selected_window_after_pre;
             if (visible_frames_changed || pending_resize_applied || selected_window_changed)

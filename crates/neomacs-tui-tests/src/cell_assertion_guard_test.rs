@@ -154,13 +154,16 @@ struct CellAssertionPin {
 /// After adding `tty_emergency_escape.rs::controlling_tty_buffer_local_non_current_letlocal_unbind_matches_gnu`
 /// (`PtyStreamOrLifecycle`):
 /// `min_total = 1191, min_text_and_cells = 1004, text_and_face = 2, text_only = 185, blocked_chrome_divergence = 0`.
+/// After adding `tty_deferred_bar_resize_oracle.rs::tty_menu_bar_and_tab_bar_resizes_defer_until_redisplay_like_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1192, min_text_and_cells = 1004, text_and_face = 2, text_only = 186, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1191,
+        min_total: 1192,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 185,
+        text_only: 186,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1115,6 +1118,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "tty_color_approximate_matches_gnu_over_the_whole_rgb_cube",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp tty-color-approximate 5,832-sample RGB sweep against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_deferred_bar_resize_oracle.rs",
+        test: "tty_menu_bar_and_tab_bar_resizes_defer_until_redisplay_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY deferred menu-bar/tab-bar resize geometry oracle against GNU",
     },
     NonCellAllowance {
         file: "tests/tty_emergency_escape.rs",

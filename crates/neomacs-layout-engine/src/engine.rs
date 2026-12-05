@@ -3726,7 +3726,9 @@ impl LayoutEngine {
                 }
                 Some(TabBarRender::Empty) | None => None,
             };
-            if let Some(actual_tab_bar_height) = measured_tab_bar_height {
+            if window_system.is_some()
+                && let Some(actual_tab_bar_height) = measured_tab_bar_height
+            {
                 if actual_tab_bar_height != tab_bar_height
                     && attempt_mode == FrameAttemptMode::Converging
                 {

@@ -3542,6 +3542,61 @@ impl crate::emacs_core::eval::Context {
         self.sync_pending_resize_events_inner().1
     }
 
+    /// Apply any delayed frame size changes queued by GNU `change_frame_size(..., delay = true)`
+    /// (`src/dispnew.c:6665-6690`, `do_pending_window_change`).
+    ///
+    /// `safe` mirrors GNU's `safe` parameter: when `false`, returns immediately
+    /// while a redisplay pass is already in progress.
+    ///
+    /// Returns `true` when at least one frame's window geometry changed.
+    #[doc(hidden)]
+    pub fn do_pending_window_change(&mut self, safe: bool) -> bool {
+        if !safe && (self.gnu_redisplay_hooks.is_active() || self.world_redisplay_held_by_other()) {
+            return false;
+        }
+        let mut changed_frames = Vec::new();
+        loop {
+            let mut applied_any = false;
+            let frame_ids = self.frames.frame_list();
+            for fid in frame_ids {
+                let Some(frame) = self.frames.get_mut(fid) else {
+                    continue;
+                };
+                let Some(pending) = frame.pending_delayed_size_change.take() else {
+                    continue;
+                };
+                applied_any = true;
+                let old_root_bounds = *frame.root_window().bounds();
+                let old_top_line = frame.root_window().top_line();
+                crate::emacs_core::eval::lifecycle::resize_frame_pixelwise_with_buffer_constraints(
+                    frame,
+                    &self.edit.buffers,
+                    pending.width,
+                    pending.height,
+                );
+                if (*frame.root_window().bounds() != old_root_bounds
+                    || frame.root_window().top_line() != old_top_line)
+                    && !changed_frames.contains(&fid)
+                {
+                    changed_frames.push(fid);
+                }
+            }
+            if !applied_any {
+                break;
+            }
+        }
+        for fid in &changed_frames {
+            super::redisplay_hooks::adjust_gui_glyph_matrices(self, *fid, false);
+            if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
+                self.gnu_mark_frame_redisplay(*fid);
+                self.gnu_mark_frame_window_change(*fid);
+            } else {
+                self.invalidate_redisplay();
+            }
+        }
+        !changed_frames.is_empty()
+    }
+
     fn sync_pending_resize_events_inner(&mut self) -> (bool, bool) {
         if self.command_loop.keyboard.pending_input_events.is_empty()
             && !self.has_host_input()
