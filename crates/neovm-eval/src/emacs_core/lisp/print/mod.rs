@@ -901,6 +901,7 @@ fn bind_unreadable_printer_default(
     // (print.c:143-151). The default cell is what that bind saves.
     let old = context.default_value_only(symbol).unwrap_or(Value::UNBOUND);
     context.push_specpdl_with(|| SpecBinding::LetDefault {
+        display_dirty_on_unwind: false,
         sym_id: symbol,
         old_value: SavedBindingValue::from_plain(old),
         buffer_id: SavedBufferId::from_option(None),

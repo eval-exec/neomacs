@@ -10691,6 +10691,408 @@ fn set_default_toplevel_saved_buffer_default_is_published_on_unwind() {
 }
 
 #[test]
+fn set_default_toplevel_nested_and_plain_display_var_published_only_at_outer_unwind() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::test_utils::new_context();
+    ctx.setup_thread_locals();
+
+    // 1. Nested `let` on buffer-default display var (`truncate-lines`):
+    //    `set-default-toplevel-value` targets the outermost binding (GNU
+    //    `default_toplevel_binding`, eval.c:747), so unwinding the inner
+    //    `let` must NOT bump `redisplay_generation`; unwinding the outer
+    //    `let` MUST bump it.
+    let trunc = intern("truncate-lines");
+    let outer_depth = ctx.specpdl().len();
+    ctx.try_specbind(trunc, Value::T)
+        .expect("outer bind truncate-lines");
+    let inner_depth = ctx.specpdl().len();
+    ctx.try_specbind(trunc, Value::fixnum(1))
+        .expect("inner bind truncate-lines");
+    let after_binds = ctx.redisplay_generation();
+
+    let updated_trunc = Value::symbol("vm-nested-restored-truncate-lines");
+    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(trunc), updated_trunc])
+        .expect("set-default-toplevel-value inside nested let");
+    assert_eq!(ctx.redisplay_generation(), after_binds);
+
+    ctx.unbind_to(inner_depth);
+    assert_eq!(
+        ctx.redisplay_generation(),
+        after_binds,
+        "unwinding inner let must not publish deferred outer toplevel default yet"
+    );
+
+    ctx.unbind_to(outer_depth);
+    assert!(
+        ctx.redisplay_generation() > after_binds,
+        "unwinding outer let must publish deferred toplevel display default"
+    );
+    assert_eq!(
+        super::super::data::default_value(&mut ctx, vec![Value::from_sym_id(trunc)])
+            .expect("restored truncate-lines default"),
+        updated_trunc
+    );
+
+    // 2. Plain (non-localized, non-forwarded, untrapped) display var
+    //    (`header-line-indent-width` -> `SpecBinding::Let`) via
+    //    `set-default-toplevel-value` must also publish when popped directly
+    //    by BOTH `pop_simple_specpdl_suffix` AND `pop_compiled_specpdl_suffix`.
+    let plain_display = intern("header-line-indent-width");
+    ctx.obarray_mut()
+        .set_symbol_value_id(plain_display, Value::fixnum(0));
+    let plain_depth = ctx.specpdl().len();
+    ctx.try_specbind(plain_display, Value::fixnum(4))
+        .expect("bind plain display var");
+    let after_plain_bind = ctx.redisplay_generation();
+    set_default_toplevel_value(
+        &mut ctx,
+        vec![Value::from_sym_id(plain_display), Value::fixnum(9)],
+    )
+    .expect("set-default-toplevel-value on plain display var");
+    assert_eq!(ctx.redisplay_generation(), after_plain_bind);
+
+    ctx.pop_simple_specpdl_suffix(plain_depth);
+    assert_eq!(
+        ctx.specpdl().len(),
+        plain_depth,
+        "pop_simple_specpdl_suffix must pop plain SpecBinding::Let directly"
+    );
+    assert!(
+        ctx.redisplay_generation() > after_plain_bind,
+        "pop_simple_specpdl_suffix must publish deferred plain display toplevel value"
+    );
+    assert_eq!(
+        ctx.obarray().symbol_value_id_or_nil(plain_display),
+        Value::fixnum(9)
+    );
+
+    ctx.try_specbind(plain_display, Value::fixnum(5))
+        .expect("bind plain display var for compiled suffix pop");
+    let after_compiled_bind = ctx.redisplay_generation();
+    set_default_toplevel_value(
+        &mut ctx,
+        vec![Value::from_sym_id(plain_display), Value::fixnum(12)],
+    )
+    .expect("set-default-toplevel-value on plain display var (compiled)");
+    assert_eq!(ctx.redisplay_generation(), after_compiled_bind);
+
+    ctx.pop_compiled_specpdl_suffix(plain_depth);
+    assert_eq!(
+        ctx.specpdl().len(),
+        plain_depth,
+        "pop_compiled_specpdl_suffix must pop plain SpecBinding::Let directly"
+    );
+    assert!(
+        ctx.redisplay_generation() > after_compiled_bind,
+        "pop_compiled_specpdl_suffix must publish deferred plain display toplevel value"
+    );
+    assert_eq!(
+        ctx.obarray().symbol_value_id_or_nil(plain_display),
+        Value::fixnum(12)
+    );
+
+    // 3. Negative control: ordinary transient `let` on both display vars
+    //    (without `set-default-toplevel-value`) must NOT bump
+    //    `redisplay_generation`, and no stale flag remains on specpdl.
+    let gen_before_ordinary = ctx.redisplay_generation();
+    ctx.try_specbind(trunc, Value::NIL)
+        .expect("ordinary let bind truncate-lines");
+    ctx.try_specbind(plain_display, Value::fixnum(2))
+        .expect("ordinary let bind plain display var");
+    ctx.unbind_to(outer_depth);
+    assert_eq!(
+        ctx.redisplay_generation(),
+        gen_before_ordinary,
+        "ordinary transient let on display vars must not bump redisplay_generation"
+    );
+    assert_eq!(ctx.specpdl().len(), outer_depth);
+}
+
+#[test]
+fn set_default_toplevel_thread_switch_does_not_misattribute_other_thread_index() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::test_utils::new_context();
+    ctx.setup_thread_locals();
+
+    let trunc = intern("truncate-lines");
+    let gc_thresh = intern("gc-cons-threshold");
+    let throw_on_input = intern("throw-on-input");
+
+    let initial_gc_threshold = 900_000i64;
+    ctx.eval_str(&format!("(setq gc-cons-threshold {initial_gc_threshold})"))
+        .expect("set initial gc-cons-threshold");
+    let outer_tag = Value::symbol("vm-main-throw-tag");
+    ctx.eval_str("(setq throw-on-input 'vm-main-throw-tag)")
+        .expect("set initial throw-on-input");
+    assert_eq!(ctx.gc_threshold(), initial_gc_threshold as usize);
+    assert_eq!(ctx.cached_throw_on_input_for_test(), outer_tag);
+
+    // Worker binds `truncate-lines` at specpdl index `k = 0`, rewrites its
+    // saved toplevel value, then suspends (yielding to Main).
+    let worker_base = ctx.specpdl().len();
+    assert_eq!(worker_base, 0);
+    ctx.try_specbind(trunc, Value::T)
+        .expect("worker bind truncate-lines");
+    let worker_restored = Value::symbol("vm-worker-restored-truncate-lines");
+    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(trunc), worker_restored])
+        .expect("worker set-default-toplevel-value");
+    let suspended_worker = ctx
+        .suspend_dynamic_bindings_for_thread_switch()
+        .expect("suspend worker bindings");
+
+    // Main now has an empty specpdl (`len == 0`) and binds `gc-cons-threshold`
+    // at the exact same specpdl index `0`, then `throw-on-input` at index `0`
+    // as well. Unwinding Main's bindings must publish Main's own GC / quit
+    // mirrors and must NOT spuriously bump `redisplay_generation`.
+    assert_eq!(ctx.specpdl().len(), 0);
+    let gen_before_main_lets = ctx.redisplay_generation();
+
+    ctx.try_specbind(gc_thresh, Value::fixnum(2_400_000))
+        .expect("main bind gc-cons-threshold at index 0");
+    assert_eq!(ctx.gc_threshold(), 2_400_000);
+    ctx.unbind_to(0);
+    assert_eq!(
+        ctx.gc_threshold(),
+        initial_gc_threshold as usize,
+        "Main's unwind of gc-cons-threshold at index 0 must publish its own GC mirror"
+    );
+    assert_eq!(
+        ctx.redisplay_generation(),
+        gen_before_main_lets,
+        "Main's unwind at index 0 must not consume the suspended worker's display flag"
+    );
+
+    let inner_tag = Value::symbol("vm-main-inner-tag");
+    ctx.try_specbind(throw_on_input, inner_tag)
+        .expect("main bind throw-on-input at index 0");
+    assert_eq!(ctx.cached_throw_on_input_for_test(), inner_tag);
+    ctx.unbind_to(0);
+    assert_eq!(ctx.specpdl().len(), 0);
+    assert_eq!(
+        ctx.cached_throw_on_input_for_test(),
+        outer_tag,
+        "Main's unwind of throw-on-input at index 0 must publish its own mirror"
+    );
+    assert_eq!(
+        ctx.redisplay_generation(),
+        gen_before_main_lets,
+        "Main's throw-on-input unwind must not bump redisplay_generation"
+    );
+
+    // Also exercise `pop_simple_specpdl_suffix` at colliding index 0 on a
+    // plain projected symbol (`header-line-indent-width`): ordinary transient
+    // `let` must restore it directly without bumping `redisplay_generation`.
+    let plain_display = intern("header-line-indent-width");
+    ctx.obarray_mut()
+        .set_symbol_value_id(plain_display, Value::fixnum(1));
+    let gen_before_plain = ctx.redisplay_generation();
+    ctx.try_specbind(plain_display, Value::fixnum(6))
+        .expect("main bind plain display var at index 0");
+    ctx.pop_simple_specpdl_suffix(0);
+    assert_eq!(ctx.specpdl().len(), 0);
+    assert_eq!(
+        ctx.obarray().symbol_value_id_or_nil(plain_display),
+        Value::fixnum(1)
+    );
+    assert_eq!(
+        ctx.redisplay_generation(),
+        gen_before_plain,
+        "Main's plain suffix pop at index 0 must not inherit the suspended worker's dirty flag"
+    );
+
+    // Resume the worker and unwind its own binding: its carried
+    // `display_dirty_on_unwind` flag must now publish the deferred default.
+    ctx.resume_dynamic_bindings_for_thread_switch(suspended_worker)
+        .expect("resume worker bindings");
+    let gen_before_worker_unwind = ctx.redisplay_generation();
+    ctx.unbind_to(worker_base);
+    assert!(
+        ctx.redisplay_generation() > gen_before_worker_unwind,
+        "worker's own unwind must bump redisplay_generation after thread switch"
+    );
+    assert_eq!(
+        super::super::data::default_value(&mut ctx, vec![Value::from_sym_id(trunc)])
+            .expect("worker restored truncate-lines default"),
+        worker_restored
+    );
+    assert_eq!(ctx.specpdl().len(), worker_base);
+}
+
+#[test]
+fn set_default_toplevel_watcher_inside_unwind_cannot_steal_or_bump_on_signal() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::test_utils::new_context();
+    ctx.setup_thread_locals();
+
+    // Case 1: An `unlet` watcher binds and unbinds another display variable at
+    // the exact same popped specpdl slot. It must not steal the outer entry's
+    // `display_dirty_on_unwind` flag; once the outer restore finishes,
+    // `redisplay_generation` must bump.
+    ctx.eval_str(
+        r#"(progn
+             (setq vm-unlet-watcher-ran nil)
+             (fset 'vm-unlet-nested-bind-watcher
+                   (lambda (_sym _newval op _where)
+                     (if (eq op 'unlet)
+                         (progn
+                           (setq vm-unlet-watcher-ran t)
+                           (let ((tab-width 2))
+                             tab-width)))))
+             (setq header-line-indent-width 0)
+             (add-variable-watcher 'header-line-indent-width 'vm-unlet-nested-bind-watcher))"#,
+    )
+    .expect("install non-signalling unlet watcher");
+
+    let sym = intern("header-line-indent-width");
+    let depth = ctx.specpdl().len();
+    ctx.try_specbind(sym, Value::fixnum(3))
+        .expect("bind watched plain display var");
+    let after_bind = ctx.redisplay_generation();
+    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(sym), Value::fixnum(7)])
+        .expect("rewrite saved toplevel value of watched display var");
+    assert_eq!(ctx.redisplay_generation(), after_bind);
+
+    ctx.unbind_to_result(depth)
+        .expect("unwind with nested-binding unlet watcher");
+    assert_eq!(
+        ctx.eval_str("vm-unlet-watcher-ran").expect("watcher flag"),
+        Value::T
+    );
+    assert_eq!(ctx.obarray().symbol_value_id_or_nil(sym), Value::fixnum(7));
+    assert!(
+        ctx.redisplay_generation() > after_bind,
+        "watcher binding/unbinding at the same specpdl index must not steal the outer dirty flag"
+    );
+
+    // Case 2: An `unlet` watcher that signals aborts before restoring the
+    // saved value, so `redisplay_generation` must NOT bump without a restore.
+    ctx.eval_str(
+        r#"(progn
+             (remove-variable-watcher 'header-line-indent-width 'vm-unlet-nested-bind-watcher)
+             (fset 'vm-unlet-signal-watcher
+                   (lambda (_sym _newval op _where)
+                     (if (eq op 'unlet)
+                         (error "watcher-abort"))))
+             (add-variable-watcher 'header-line-indent-width 'vm-unlet-signal-watcher))"#,
+    )
+    .expect("install signalling unlet watcher");
+
+    ctx.try_specbind(sym, Value::fixnum(11))
+        .expect("bind display var with signalling watcher");
+    let after_bind_sig = ctx.redisplay_generation();
+    set_default_toplevel_value(&mut ctx, vec![Value::from_sym_id(sym), Value::fixnum(19)])
+        .expect("rewrite saved toplevel value before signalling unwind");
+    assert_eq!(ctx.redisplay_generation(), after_bind_sig);
+
+    let err = ctx.unbind_to_result(depth);
+    assert!(err.is_err(), "signalling unlet watcher must propagate");
+    assert_eq!(
+        ctx.obarray().symbol_value_id_or_nil(sym),
+        Value::fixnum(11),
+        "signalling watcher must abort before restoring the saved value"
+    );
+    assert_eq!(
+        ctx.redisplay_generation(),
+        after_bind_sig,
+        "signalling watcher must not bump redisplay_generation without a restore"
+    );
+    assert_eq!(ctx.specpdl().len(), depth);
+}
+
+#[test]
+fn set_buffer_local_toplevel_value_display_var_published_only_on_local_unwind() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = crate::test_utils::new_context();
+    ctx.setup_thread_locals();
+
+    let buf_a = ctx.edit.buffers.create_buffer("vm-bltv-a");
+    let buf_b = ctx.edit.buffers.create_buffer("vm-bltv-b");
+    ctx.set_current_buffer_unrecorded(buf_b)
+        .expect("select buf_b");
+    ctx.eval_str("(progn (make-local-variable 'truncate-lines) (setq truncate-lines nil))")
+        .expect("make truncate-lines local in buf_b");
+
+    let trunc = intern("truncate-lines");
+    let outer_depth = ctx.specpdl().len();
+    ctx.try_specbind(trunc, Value::T)
+        .expect("outer local bind truncate-lines in buf_b");
+    let inner_depth = ctx.specpdl().len();
+    ctx.try_specbind(trunc, Value::fixnum(2))
+        .expect("inner local bind truncate-lines in buf_b");
+
+    // Switch to another buffer and rewrite buf_b's saved outer local value via
+    // `set-buffer-local-toplevel-value`.
+    ctx.set_current_buffer_unrecorded(buf_a)
+        .expect("select buf_a");
+    let after_binds = ctx.redisplay_generation();
+    let updated_local = Value::symbol("vm-restored-local-truncate-lines");
+    neovm_eval::emacs_core::custom::builtin_set_buffer_local_toplevel_value(
+        &mut ctx,
+        vec![
+            Value::from_sym_id(trunc),
+            updated_local,
+            Value::make_buffer(buf_b),
+        ],
+    )
+    .expect("set-buffer-local-toplevel-value");
+    assert_eq!(
+        ctx.redisplay_generation(),
+        after_binds,
+        "rewriting only the saved LetLocal value must not invalidate redisplay yet"
+    );
+
+    ctx.unbind_to(inner_depth);
+    assert_eq!(
+        ctx.redisplay_generation(),
+        after_binds,
+        "unwinding inner LetLocal must not publish outer rewritten value yet"
+    );
+
+    ctx.unbind_to(outer_depth);
+    assert!(
+        ctx.redisplay_generation() > after_binds,
+        "unwinding outer LetLocal must bump redisplay_generation"
+    );
+    assert_eq!(
+        ctx.eval_str("(buffer-local-value 'truncate-lines (get-buffer \"vm-bltv-b\"))")
+            .expect("restored local value in buf_b"),
+        updated_local
+    );
+
+    // Negative control: if the local binding is killed inside the `let`,
+    // GNU's Flocal_variable_p guard skips restoration and unwind must NOT
+    // resurrect the value or bump redisplay_generation.
+    ctx.set_current_buffer_unrecorded(buf_b)
+        .expect("reselect buf_b");
+    ctx.try_specbind(trunc, Value::T)
+        .expect("bind local truncate-lines before kill");
+    neovm_eval::emacs_core::custom::builtin_set_buffer_local_toplevel_value(
+        &mut ctx,
+        vec![
+            Value::from_sym_id(trunc),
+            Value::symbol("vm-killed-local-never-restored"),
+            Value::make_buffer(buf_b),
+        ],
+    )
+    .expect("rewrite saved LetLocal before kill-local-variable");
+    ctx.eval_str("(kill-local-variable 'truncate-lines)")
+        .expect("kill local truncate-lines inside let");
+    let gen_after_kill = ctx.redisplay_generation();
+    ctx.unbind_to(outer_depth);
+    assert_eq!(
+        ctx.redisplay_generation(),
+        gen_after_kill,
+        "unwinding a LetLocal whose local was killed must not bump redisplay_generation"
+    );
+    assert_eq!(
+        ctx.eval_str("(local-variable-p 'truncate-lines)")
+            .expect("local-variable-p after unwind"),
+        Value::NIL
+    );
+    assert_eq!(ctx.specpdl().len(), outer_depth);
+}
+
+#[test]
 fn inherited_buffer_default_let_reports_set_watch_operations_like_gnu() {
     crate::test_utils::init_test_tracing();
     assert_eq!(

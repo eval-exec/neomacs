@@ -337,6 +337,7 @@ pub(super) fn store_projected_runtime_binding(
     // (`let_shadows_buffer_binding_p`, `src/eval.c:3593-3610`): the store
     // lands in the default. The owner's record stands in for that entry.
     let evidence = [super::SpecBinding::LetDefault {
+        display_dirty_on_unwind: false,
         sym_id,
         old_value: super::SavedBindingValue::from_plain(Value::UNBOUND),
         buffer_id: super::SavedBufferId::from_option(buffers.current_buffer_id()),

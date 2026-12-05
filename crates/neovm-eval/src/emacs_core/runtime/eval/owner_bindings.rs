@@ -196,6 +196,7 @@ pub(crate) struct OwnerBindingRecord {
     pub(crate) channel: Channel,
     pub(crate) undo: UndoTarget,
     generation: NonZeroU32,
+    pub(crate) display_dirty_on_unwind: bool,
 }
 
 /// A record's position on its owner's binding stack plus the generation it
@@ -630,6 +631,7 @@ impl OwnerSlab {
             channel,
             undo,
             generation,
+            display_dirty_on_unwind: false,
         }));
         let depth = u32::try_from(self.records.len())
             .ok()
@@ -664,6 +666,19 @@ impl OwnerSlab {
         let [value] = old.values();
         note_dropped(value);
         Some(old)
+    }
+
+    /// Mark the live record ID names so unwinding it publishes a deferred
+    /// permanent display-variable update even on watched restore arms.
+    pub(crate) fn mark_display_dirty_on_unwind(&mut self, id: OwnerRecordId) {
+        if let Some(record) = self
+            .records
+            .get_mut(id.position())
+            .and_then(Option::as_mut)
+            .filter(|record| record.generation == id.generation)
+        {
+            record.display_dirty_on_unwind = true;
+        }
     }
 
     /// Take the record ID names off the stack: `None` if it is already gone.
@@ -1616,6 +1631,7 @@ impl Context {
             .get(buffer)
             .map_or(Value::NIL, |buf| buf.slots()[off]);
         self.push_specpdl_with(|| SpecBinding::LetLocal {
+            display_dirty_on_unwind: false,
             sym_id: resolved,
             old_value,
             buffer_id: buffer,
@@ -1657,6 +1673,7 @@ impl Context {
                 self.edit.buffers.buffer_defaults[off]
             });
         self.push_specpdl_with(|| SpecBinding::LetDefault {
+            display_dirty_on_unwind: false,
             sym_id: resolved,
             old_value: super::SavedBindingValue::from_plain(old_default),
             buffer_id: super::SavedBufferId::from_option(where_buf),
@@ -1842,7 +1859,6 @@ impl Context {
                     &Value::make_buffer(buffer),
                 )?;
                 self.store_owner_channel(record, value);
-                Ok(())
             }
             (BindingKind::Let, _) if plain => {
                 let reported = if value.is_unbound() {
@@ -1851,14 +1867,25 @@ impl Context {
                     value
                 };
                 self.run_variable_watchers_by_id(record.sym, &reported, &Value::NIL, "unlet")?;
-                self.set_internal_after_watchers(record.sym, value, SetInternalBind::Unbind)
+                self.set_internal_after_watchers(record.sym, value, SetInternalBind::Unbind)?;
             }
-            _ => self.restore_default_binding_by_id(
-                record.sym,
-                SlotValue::new(value).bound(),
-                SetInternalBind::Unbind,
-            ),
+            _ => {
+                self.restore_default_binding_by_id(
+                    record.sym,
+                    SlotValue::new(value).bound(),
+                    SetInternalBind::Unbind,
+                )?;
+            }
         }
+        if record.display_dirty_on_unwind {
+            match record.channel {
+                Channel::Default => self.mark_redisplay_dirty_if_display_var_resolved(record.sym),
+                Channel::BufferLocal(buffer) => {
+                    self.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer, record.sym);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Store VALUE on RECORD's channel without watchers: the owner's slot
@@ -2380,7 +2407,12 @@ impl Context {
     /// GNU `Fset_default_toplevel_value` for an owner binding
     /// (`src/eval.c:827-840`): set the value the outermost default binding of
     /// ID hides. `false` when this owner has no default binding of ID.
-    pub(crate) fn set_owner_default_toplevel_value(&mut self, id: SymId, value: Value) -> bool {
+    pub(crate) fn set_owner_default_toplevel_value(
+        &mut self,
+        id: SymId,
+        value: Value,
+        mark_display_dirty: bool,
+    ) -> bool {
         let Some(slab) = self.owner.slab() else {
             return false;
         };
@@ -2412,6 +2444,9 @@ impl Context {
             UndoTarget::Inherited { .. } | UndoTarget::Retired => {
                 self.owner_canonical_store(record.sym, record.channel, value);
             }
+        }
+        if mark_display_dirty && let Some(slab) = self.owner.slab_mut() {
+            slab.mark_display_dirty_on_unwind(outermost);
         }
         true
     }
@@ -2445,6 +2480,7 @@ impl Context {
         id: SymId,
         buffer: BufferId,
         value: Value,
+        mark_display_dirty: bool,
     ) -> bool {
         let Some(slab) = self.owner.slab() else {
             return false;
@@ -2471,6 +2507,9 @@ impl Context {
             UndoTarget::Inherited { .. } | UndoTarget::Retired => {
                 self.owner_canonical_store(id, record.channel, value);
             }
+        }
+        if mark_display_dirty && let Some(slab) = self.owner.slab_mut() {
+            slab.mark_display_dirty_on_unwind(outermost);
         }
         true
     }

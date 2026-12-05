@@ -693,6 +693,7 @@ impl Context {
         };
         if hit.found() {
             self.push_specpdl_with(|| SpecBinding::LetLocal {
+                display_dirty_on_unwind: false,
                 sym_id: id,
                 old_value: old,
                 buffer_id,
@@ -700,6 +701,7 @@ impl Context {
             note(VarCacheEvent::BindLetLocal);
         } else if hit.valcell().bits() == hit.defcell().bits() {
             self.push_specpdl_with(|| SpecBinding::LetDefault {
+                display_dirty_on_unwind: false,
                 sym_id: id,
                 old_value: SavedBindingValue::from_option(Some(old)),
                 buffer_id: SavedBufferId::from_option(Some(buffer_id)),
@@ -727,6 +729,7 @@ impl Context {
             return false;
         };
         self.push_specpdl_with(|| SpecBinding::Let {
+            display_dirty_on_unwind: false,
             sym_id: id,
             old_value: SavedBindingValue::from_option(Some(old)),
         });

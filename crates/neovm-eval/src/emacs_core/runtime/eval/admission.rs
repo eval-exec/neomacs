@@ -196,6 +196,7 @@ struct PlannedBinding {
     undo: UndoTarget,
     /// Whether an odd number of `backtrace-eval`s have exchanged it.
     exchanged: bool,
+    display_dirty_on_unwind: bool,
 }
 
 /// The bindings of one variable on one channel.
@@ -338,14 +339,20 @@ impl Context {
         let mut chain_of: FxHashMap<(SymId, Channel), usize> = FxHashMap::default();
         let mut rewinds = Vec::new();
         for (position, entry) in self.specpdl.iter().enumerate() {
-            let (sym, kind, channel, saved) = match *entry {
-                SpecBinding::Let { sym_id, old_value } => (
+            let (sym, kind, channel, saved, display_dirty_on_unwind) = match *entry {
+                SpecBinding::Let {
+                    display_dirty_on_unwind,
+                    sym_id,
+                    old_value,
+                } => (
                     sym_id,
                     BindingKind::Let,
                     Channel::Default,
                     old_value.as_plain(),
+                    display_dirty_on_unwind,
                 ),
                 SpecBinding::LetDefault {
+                    display_dirty_on_unwind,
                     sym_id,
                     old_value,
                     buffer_id,
@@ -360,9 +367,11 @@ impl Context {
                         },
                         Channel::Default,
                         old_value.as_plain(),
+                        display_dirty_on_unwind,
                     )
                 }
                 SpecBinding::LetLocal {
+                    display_dirty_on_unwind,
                     sym_id,
                     old_value,
                     buffer_id,
@@ -375,6 +384,7 @@ impl Context {
                         BindingKind::LetLocal,
                         Channel::BufferLocal(buffer_id),
                         old_value,
+                        display_dirty_on_unwind,
                     )
                 }
                 SpecBinding::NativeUnwind {
@@ -408,6 +418,7 @@ impl Context {
                 saved,
                 undo: UndoTarget::Retired,
                 exchanged: false,
+                display_dirty_on_unwind,
             });
         }
         for chain in &mut chains {
@@ -547,6 +558,9 @@ impl Context {
                 chain.channel,
                 binding.undo,
             );
+            if binding.display_dirty_on_unwind {
+                slab.mark_display_dirty_on_unwind(record);
+            }
             self.specpdl[binding.position] = SpecBinding::NativeUnwind {
                 action: NativeUnwindAction::OwnerBinding(OwnerBindingRef::new(binding.sym, record)),
             };

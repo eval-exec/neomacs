@@ -1269,14 +1269,26 @@ specbinding_layout::define! {
 #[doc(hidden)]
 pub enum SpecBinding {
     /// Plain dynamic let-binding: saves old obarray (global/default) value.
+    ///
+    /// `display_dirty_on_unwind` sits at byte 1 (in the existing alignment
+    /// padding between `tag` and `sym_id`, adding 0 bytes to the record) and
+    /// is armed only when `set-default-toplevel-value` rewrites the saved
+    /// value of a display-affecting variable so unwinding publishes the
+    /// deferred permanent default change.
     Let {
+        display_dirty_on_unwind: bool,
         sym_id: SymId,
         old_value: SavedBindingValue,
     },
     /// Buffer-local let-binding: saves old buffer-local value and which buffer.
     /// On unbind, restores the value in that specific buffer (if still live).
     /// Matches GNU's SPECPDL_LET_LOCAL.
+    ///
+    /// `display_dirty_on_unwind` sits at byte 1 (0 bytes record growth) and is
+    /// armed only when `set-buffer-local-toplevel-value` rewrites the saved
+    /// value of a display-affecting variable.
     LetLocal {
+        display_dirty_on_unwind: bool,
         sym_id: SymId,
         old_value: Value,
         buffer_id: neovm_edit::buffer::BufferId,
@@ -1284,7 +1296,12 @@ pub enum SpecBinding {
     /// Default-value let-binding for buffer-local variables without a local
     /// binding in the current buffer. Saves/restores the obarray default value.
     /// Matches GNU's SPECPDL_LET_DEFAULT.
+    ///
+    /// `display_dirty_on_unwind` sits at byte 1 (0 bytes record growth) and is
+    /// armed only when `set-default-toplevel-value` rewrites the saved value
+    /// of a display-affecting variable.
     LetDefault {
+        display_dirty_on_unwind: bool,
         sym_id: SymId,
         old_value: SavedBindingValue,
         buffer_id: SavedBufferId,
@@ -1488,6 +1505,7 @@ impl SpecBinding {
 #[derive(Clone, Copy, Debug)]
 pub struct KeyboardBinding {
     sym_id: SymId,
+    display_dirty_on_unwind: bool,
     owner: neovm_value::forward::KeyboardBindingOwner,
     old_value: Value,
 }
@@ -6700,11 +6718,23 @@ pub(crate) fn set_default_toplevel_value(ctx: &mut Context, args: Vec<Value>) ->
     let symbol = SymId::from_value(ctx, args[0])?;
     let value = args[1];
 
-    if set_default_toplevel_value_in_state(ctx.specpdl.as_mut_slice(), symbol, value)
-        || ctx.set_owner_default_toplevel_value(symbol, value)
+    let resolved =
+        builtins::resolve_variable_alias_id_in_obarray(&ctx.obarray, symbol).unwrap_or(symbol);
+    let mark_display_dirty =
+        neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved);
+
+    if set_default_toplevel_value_in_state(
+        ctx.specpdl.as_mut_slice(),
+        symbol,
+        value,
+        mark_display_dirty,
+    ) || ctx.set_owner_default_toplevel_value(symbol, value, mark_display_dirty)
     {
         // The visible binding has not changed yet, so GNU neither notifies
         // watchers nor publishes a runtime-variable update at this point.
+        // For display-affecting variables, `display_dirty_on_unwind` on the
+        // rewritten binding itself publishes the deferred permanent change
+        // when that binding actually unwinds.
         ctx.note_macro_expansion_mutation();
     } else {
         super::data::set_default_internal(
@@ -6722,19 +6752,25 @@ pub(crate) fn set_default_toplevel_value_in_state(
     specpdl: &mut [SpecBinding],
     sym_id: SymId,
     value: Value,
+    mark_display_dirty: bool,
 ) -> bool {
     for binding in specpdl.iter_mut() {
         match binding {
             SpecBinding::Let {
+                display_dirty_on_unwind,
                 sym_id: binding_sym,
                 old_value,
             }
             | SpecBinding::LetDefault {
+                display_dirty_on_unwind,
                 sym_id: binding_sym,
                 old_value,
                 ..
             } if *binding_sym == sym_id => {
                 old_value.set(Some(value));
+                if mark_display_dirty {
+                    *display_dirty_on_unwind = true;
+                }
                 return true;
             }
             SpecBinding::NativeUnwind {
@@ -6742,6 +6778,9 @@ pub(crate) fn set_default_toplevel_value_in_state(
             } if binding.sym_id == sym_id => {
                 neovm_value::tagged::gc::note_root_overwrite(binding.old_value);
                 binding.old_value = value;
+                if mark_display_dirty {
+                    binding.display_dirty_on_unwind = true;
+                }
                 return true;
             }
             SpecBinding::Let { .. }
