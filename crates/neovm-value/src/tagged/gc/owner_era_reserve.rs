@@ -24,6 +24,9 @@
 //! ```compile_fail,E0451
 //! use neovm_value::tagged::gc::OwnerEraReserve;
 //! let _ = OwnerEraReserve {
+//!     owner: None,
+//!     book_id: std::cell::Cell::new(0),
+//!     close_generation: 0,
 //!     heap: None,
 //!     cons: None,
 //!     open_cons: None,
