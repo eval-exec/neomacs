@@ -189,6 +189,8 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         count(stats.nmjit_dispatches),
         Value::keyword_by_name(":nmjit-poll-hits"),
         count(stats.nmjit_poll_hits),
+        Value::keyword_by_name(":nmjit-call-transitions"),
+        count(stats.nmjit_call_transitions),
         Value::keyword_by_name(":escapes"),
         count(stats.escapes),
         Value::keyword_by_name(":turn-free-share"),

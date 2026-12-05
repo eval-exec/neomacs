@@ -3195,6 +3195,9 @@ impl Context {
                            out_result: &mut Value|
          -> NmjitCallStatus {
             transition_state.borrow_mut().2 = true;
+            turn_stats_ref
+                .nmjit_call_transitions
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             #[cfg(test)]
             {
                 let rem =

@@ -795,22 +795,26 @@ fn validate_ssa_func(
                     }
                 }
                 ir::Opcode::Opaque(op) | ir::Opcode::OpaqueBool(op) => {
-                    if !opaque_op_supported(op, array_offsets_ok) {
-                        return Err(ParallelCompileError::Define(format!(
-                            "unsupported opaque op {op:?} in Slice 3.2c"
-                        )));
-                    }
-                    if let Op::Call(n) = *op {
-                        if (n as usize) > MAX_NMJIT_CALL_ARGS || inst.args.len() != (n as usize) + 1
-                        {
+                    match classify_opaque_op(op, array_offsets_ok) {
+                        OpaqueOpSupport::Unsupported => {
                             return Err(ParallelCompileError::Define(format!(
-                                "Op::Call({n}) exceeds MAX_NMJIT_CALL_ARGS ({MAX_NMJIT_CALL_ARGS})"
+                                "unsupported opaque op {op:?} in Slice 3.2c"
                             )));
                         }
-                        has_calls = true;
-                        needs_world_heap = true;
-                    } else if matches!(op, Op::Aset) {
-                        needs_world_heap = true;
+                        OpaqueOpSupport::Pure => {}
+                        OpaqueOpSupport::SideEffecting => {
+                            if let Op::Call(n) = *op {
+                                if (n as usize) > MAX_NMJIT_CALL_ARGS
+                                    || inst.args.len() != (n as usize) + 1
+                                {
+                                    return Err(ParallelCompileError::Define(format!(
+                                        "Op::Call({n}) exceeds MAX_NMJIT_CALL_ARGS ({MAX_NMJIT_CALL_ARGS})"
+                                    )));
+                                }
+                                has_calls = true;
+                            }
+                            needs_world_heap = true;
+                        }
                     }
                 }
                 other => {
@@ -824,7 +828,14 @@ fn validate_ssa_func(
     Ok((min_constants_len, needs_world_heap, has_polls, has_calls))
 }
 
-fn opaque_op_supported(op: &Op, array_offsets_ok: bool) -> bool {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpaqueOpSupport {
+    Unsupported,
+    Pure,
+    SideEffecting,
+}
+
+fn classify_opaque_op(op: &Op, array_offsets_ok: bool) -> OpaqueOpSupport {
     match op {
         Op::Null
         | Op::Not
@@ -853,11 +864,93 @@ fn opaque_op_supported(op: &Op, array_offsets_ok: bool) -> bool {
         | Op::Leq
         | Op::Geq
         | Op::Max
-        | Op::Min
-        | Op::Aset => true,
-        Op::Call(n) => (*n as usize) <= MAX_NMJIT_CALL_ARGS,
-        Op::Aref => array_offsets_ok,
-        _ => false,
+        | Op::Min => OpaqueOpSupport::Pure,
+        Op::Aref => {
+            if array_offsets_ok {
+                OpaqueOpSupport::Pure
+            } else {
+                OpaqueOpSupport::Unsupported
+            }
+        }
+        Op::Aset => OpaqueOpSupport::SideEffecting,
+        Op::Call(n) => {
+            if (*n as usize) <= MAX_NMJIT_CALL_ARGS {
+                OpaqueOpSupport::SideEffecting
+            } else {
+                OpaqueOpSupport::Unsupported
+            }
+        }
+        _ => OpaqueOpSupport::Unsupported,
+    }
+}
+
+/// Fail-closed side-effect classification over every [`ir::Opcode`] variant.
+///
+/// Only explicitly allowlisted pure opcodes (and `Opaque`/`OpaqueBool` ops
+/// classified [`OpaqueOpSupport::Pure`] in [`classify_opaque_op`]) return
+/// `false`. Any future mutator, call, allocation, or newly added `ir::Opcode`
+/// variant either fails to compile here or is conservatively treated as
+/// side-effecting (refusing frameless `DeoptReason::Fallback` pc-0 replay).
+fn opcode_has_side_effect(op: &ir::Opcode) -> bool {
+    match op {
+        ir::Opcode::Const(_)
+        | ir::Opcode::EnvConst(_)
+        | ir::Opcode::Arg(_)
+        | ir::Opcode::OsrSlot(_)
+        | ir::Opcode::BoolConst(_)
+        | ir::Opcode::TagFix
+        | ir::Opcode::UntagFix
+        | ir::Opcode::UnboxF64
+        | ir::Opcode::BoolToLisp
+        | ir::Opcode::IsNonNil
+        | ir::Opcode::FixAdd { .. }
+        | ir::Opcode::FixSub { .. }
+        | ir::Opcode::FixMul { .. }
+        | ir::Opcode::FixDiv
+        | ir::Opcode::FixRem
+        | ir::Opcode::FixCmp(_)
+        | ir::Opcode::FixMinMax(_)
+        | ir::Opcode::F64Add
+        | ir::Opcode::F64Sub
+        | ir::Opcode::F64Mul
+        | ir::Opcode::F64Div
+        | ir::Opcode::F64Cmp(_)
+        | ir::Opcode::F64FromFix
+        | ir::Opcode::F64Neg
+        | ir::Opcode::F64Sqrt
+        | ir::Opcode::TypeTest(_)
+        | ir::Opcode::Eq
+        | ir::Opcode::Select
+        | ir::Opcode::CheckType(_)
+        | ir::Opcode::CheckNonZero
+        | ir::Opcode::CheckBounds
+        | ir::Opcode::CheckEq(_)
+        | ir::Opcode::CheckNoOverflow
+        | ir::Opcode::Refine(_)
+        | ir::Opcode::LoadCar
+        | ir::Opcode::LoadCdr
+        | ir::Opcode::LoadVecLen
+        | ir::Opcode::LoadVecSlots
+        | ir::Opcode::LoadVecElem
+        | ir::Opcode::LoadRecTag
+        | ir::Opcode::LoadSymValue(_)
+        | ir::Opcode::LoadF64
+        | ir::Opcode::InlineEntry(_)
+        | ir::Opcode::ItuGuard(_)
+        | ir::Opcode::Poll
+        | ir::Opcode::PublishRoot => false,
+        ir::Opcode::Opaque(inner) | ir::Opcode::OpaqueBool(inner) => {
+            !matches!(classify_opaque_op(inner, true), OpaqueOpSupport::Pure)
+        }
+        ir::Opcode::Sink(_)
+        | ir::Opcode::StoreCar
+        | ir::Opcode::StoreCdr
+        | ir::Opcode::StoreVecElem
+        | ir::Opcode::StoreSymValue(_)
+        | ir::Opcode::AllocCons
+        | ir::Opcode::AllocFloat
+        | ir::Opcode::Call { .. }
+        | ir::Opcode::Builtin(_) => true,
     }
 }
 
@@ -1181,16 +1274,10 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             err_blk,
             signal_blk,
             arity_deopt_blk,
-            has_side_effect: func.insts.iter().any(|inst| {
-                matches!(
-                    inst.op,
-                    ir::Opcode::StoreVecElem
-                        | ir::Opcode::Opaque(
-                            Op::Aset | Op::Setcar | Op::Setcdr | Op::VarSet(_) | Op::Call(_)
-                        )
-                        | ir::Opcode::OpaqueBool(Op::Call(_))
-                )
-            }),
+            has_side_effect: func
+                .insts
+                .iter()
+                .any(|inst| opcode_has_side_effect(&inst.op)),
         })
     }
 
@@ -1492,11 +1579,10 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             self.emit_deopt_here_with_id(fid, reason, deopt_id)?;
         } else {
             // `S3'` / `N4`: A frameless `DeoptReason::Fallback` MUST NEVER appear
-            // in a function with a natively-mutating op (`StoreVecElem`,
-            // `Opaque(Op::Aset | Setcar | Setcdr | VarSet)`) or any Lisp call
-            // (`CallGeneral` / `DirectCall`), because `DirectCall` treats
+            // in a function classified side-effecting by the fail-closed
+            // `opcode_has_side_effect` allowlist, because `DirectCall` treats
             // `Fallback` as pre-mutation and a caller cannot resume framelessly
-            // after a call. Refuse compilation gracefully (never panic).
+            // after a mutation or call. Refuse compilation gracefully (never panic).
             if self.has_side_effect {
                 return Err(ParallelCompileError::Define(
                     "frameless Fallback deopt forbidden in side-effecting function".into(),

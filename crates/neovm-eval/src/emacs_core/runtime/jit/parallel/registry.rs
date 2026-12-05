@@ -2316,8 +2316,9 @@ impl NmjitCodeRegistry {
                     depth += 1;
                     // SAFETY: `PinnedNativeAnchorGuard` holds the anchor pinned
                     // on its mutator's stack until `Drop` removes it under
-                    // `self.state`, and `&mut EraGraceReceipt` proves `AllStopped`
-                    // (no mutator is concurrently unlinking or mutating its chain).
+                    // `self.core.pinned_anchors`, and `&mut EraGraceReceipt` proves
+                    // `AllStopped` (no mutator is concurrently unlinking or mutating
+                    // its chain).
                     let frame = unsafe { &*cur };
                     if let Some((leaf_id, _)) = state.find_loop_by_pc(frame.ret_pc) {
                         pinned_live.push(leaf_id);
@@ -2445,8 +2446,8 @@ impl NmjitCodeRegistry {
 /// RAII pin keeping a live [`super::runtime_v2::NativeFrameAnchor`] chain
 /// registered with [`NmjitCodeRegistry`] across arbitrary keeper stops (`F1`).
 ///
-/// Unregisters the anchor under `registry.core.state` on `Drop` BEFORE the
-/// owning trampoline frame unlinks `NativeFrameAnchor`.
+/// Unregisters the anchor under `registry.core.pinned_anchors` on `Drop` BEFORE
+/// the owning trampoline frame unlinks `NativeFrameAnchor`.
 #[must_use = "hold PinnedNativeAnchorGuard across the entire safepoint"]
 pub(crate) struct PinnedNativeAnchorGuard<'a> {
     registry: &'a NmjitCodeRegistry,

@@ -658,6 +658,8 @@ pub(crate) struct TurnStats {
     pub(crate) nmjit_dispatches: sync::atomic::AtomicU64,
     /// Safepoint `on_poll` invocations observed inside compiled `nmjit` loops (`F3`).
     pub(crate) nmjit_poll_hits: sync::atomic::AtomicU64,
+    /// Call transitions (`on_call`) observed from compiled `nmjit` frames.
+    pub(crate) nmjit_call_transitions: sync::atomic::AtomicU64,
     /// Opcodes and primitive calls an owner escaped to a ticket for.
     pub(crate) escapes: sync::atomic::AtomicU64,
     /// Owner-side time in each phase of a ticket taken from owner-local code
@@ -712,6 +714,7 @@ pub(crate) struct TurnStatsSnapshot {
     pub(crate) owner_local_dispatches: u64,
     pub(crate) nmjit_dispatches: u64,
     pub(crate) nmjit_poll_hits: u64,
+    pub(crate) nmjit_call_transitions: u64,
     pub(crate) escapes: u64,
     pub(crate) escape_phase_ns_total: [u64; 5],
     pub(crate) escape_phase_ns_max: [u64; 5],
@@ -787,6 +790,7 @@ impl TurnStats {
             owner_local_dispatches: self.owner_local_dispatches.load(Relaxed),
             nmjit_dispatches: self.nmjit_dispatches.load(Relaxed),
             nmjit_poll_hits: self.nmjit_poll_hits.load(Relaxed),
+            nmjit_call_transitions: self.nmjit_call_transitions.load(Relaxed),
             escapes: self.escapes.load(Relaxed),
             escape_phase_ns_total: EscapePhase::ALL
                 .map(|phase| self.escape_phase_ns_total[phase as usize].load(Relaxed)),
