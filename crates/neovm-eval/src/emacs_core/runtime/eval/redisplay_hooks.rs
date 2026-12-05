@@ -1556,18 +1556,20 @@ impl Context {
         {
             return Ok(Value::NIL);
         }
-        self.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
-        self.enter_display_var_fingerprint_memo_raw();
-        let binding_count = self.specpdl.len();
-        let restrictions = self.edit.buffers.reset_outermost_restrictions();
-        let mut guard = RedisplayTransaction {
-            eval: self,
-            restrictions: Some(restrictions),
-            callback: None,
-            preparation: None,
-            binding_count,
-        };
-        guard.run(force)
+        self.run_main_lisp_in_read_char(|ctx| {
+            ctx.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
+            ctx.enter_display_var_fingerprint_memo_raw();
+            let binding_count = ctx.specpdl.len();
+            let restrictions = ctx.edit.buffers.reset_outermost_restrictions();
+            let mut guard = RedisplayTransaction {
+                eval: ctx,
+                restrictions: Some(restrictions),
+                callback: None,
+                preparation: None,
+                binding_count,
+            };
+            guard.run(force)
+        })
     }
 }
 

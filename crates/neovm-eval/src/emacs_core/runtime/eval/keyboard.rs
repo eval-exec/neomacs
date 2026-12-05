@@ -4351,7 +4351,11 @@ impl crate::emacs_core::eval::Context {
     ) -> Result<(Vec<Value>, ReadCommandBinding), neovm_value::error::Flow> {
         let read = self.read_key_sequence_inner(options)?;
         if self.command_loop.keyboard.kboard.last_read_menu_rejected {
-            self.set_quit_flag_value(Value::T);
+            // Owner-scoped write: GNU `Vquit_flag = Qt` (`keyboard.c:11929-11933`)
+            // overwrites this owner's undrained `C-g` press (preventing a
+            // spurious TTY 2nd-C-g emergency escape under `inhibit-quit`) while
+            // never touching a `ParallelActive` peer's press (#18052 r5 Finding C).
+            self.overwrite_owned_quit_flag(Value::T);
             self.maybe_quit()?;
         }
         Ok(read)
@@ -6071,28 +6075,8 @@ impl crate::emacs_core::eval::Context {
         // `Control.state` with an epoch-tied take, unconditionally on
         // `inhibit-quit` (since `command_loop_1` binds `inhibit-quit = t` around
         // `read_key_sequence`).
-        if let Some(seat) = self.green_seat() {
-            let key = seat.key;
-            let control = std::sync::Arc::clone(seat.control());
-            loop {
-                match control.claim_quit_for_idle_reader(key, &self.quit_requested) {
-                    crate::emacs_core::eval::green::QuitClaim::Nothing => break,
-                    crate::emacs_core::eval::green::QuitClaim::PeerOwns(_) => {
-                        self.green_yield_to_runnable_peer_if_any()?;
-                    }
-                    crate::emacs_core::eval::green::QuitClaim::MainOwns { presses } => {
-                        self.record_quit_interrupts(presses);
-                        break;
-                    }
-                }
-            }
-        } else {
-            let presses = self.quit_requested.take_count();
-            if presses != 0 {
-                self.record_quit_interrupts(presses);
-            }
-        }
-        let quit_flag = self.quit_flag_value();
+        self.claim_pending_quit_for_idle_reader()?;
+        let quit_flag = self.raw_quit_flag_value();
         if quit_flag.is_nil() {
             return Ok(None);
         }
@@ -6110,8 +6094,8 @@ impl crate::emacs_core::eval::Context {
 
         idle_policy.stop_idle(self);
         self.clear_current_message_for_keyboard_input();
-        if self.inhibit_quit.is_truthy() {
-            self.set_quit_flag_value(Value::NIL);
+        if self.is_inhibit_quit_live() {
+            self.set_quit_flag_raw_value(Value::NIL);
         }
         let raw_event = Value::fixnum(self.quit_char());
         let emacs_event = self.translate_fresh_character_event(raw_event);
@@ -6195,6 +6179,12 @@ impl crate::emacs_core::eval::Context {
         command_input: bool,
         tty_input_decoding: TtyInputDecoding,
     ) -> Result<Option<ReadCharEvent>, neovm_value::error::Flow> {
+        // Main marks `idle_in_read_char` ONLY around the non-Lisp blocking
+        // waits (`block_for_wait_request`, timer sleep, and
+        // `claim_pending_quit_for_idle_reader`) rather than around the entire
+        // `read_char` loop, keeping `eval_sub`/`apply` free of any hot-path
+        // branch (#18052 S4) while every Lisp callback dispatched inside
+        // `read_char` runs through `run_main_lisp_in_read_char` (#18052 F6/S3).
         let result = self.read_char_event_with_timeout_policy_inner(
             timeout,
             command_input,
@@ -6230,9 +6220,12 @@ impl crate::emacs_core::eval::Context {
             // Service cross-thread tasks (e.g. diagnostics profile capture) at
             // this Lisp-safe point — between forms, never mid-primitive. Runs on
             // every idle wake, so a request is handled within one iteration.
-            self.drain_eval_tasks();
-            crate::emacs_core::builtins::drain_file_notify_events(self)?;
-            crate::emacs_core::eval::lifecycle::dbusbind_drain_events(self)?;
+            self.run_main_lisp_in_read_char(|ctx| -> Result<(), neovm_value::error::Flow> {
+                ctx.drain_eval_tasks();
+                crate::emacs_core::builtins::drain_file_notify_events(ctx)?;
+                crate::emacs_core::eval::lifecycle::dbusbind_drain_events(ctx)?;
+                Ok(())
+            })?;
             match self.pop_queued_read_char_event(idle_policy)? {
                 QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
                 QueuedReadCharEvent::HandledInternally => {
@@ -6259,7 +6252,7 @@ impl crate::emacs_core::eval::Context {
                         // before redisplay so `redisplay-skip-fontification-on-input`
                         // observes it, then perform one feedback redisplay.
                         self.set_input_was_pending(true);
-                        self.redisplay_for_input_wait()?;
+                        self.run_main_lisp_in_read_char(|ctx| ctx.redisplay_for_input_wait())?;
                         match self.pop_queued_read_char_event(idle_policy)? {
                             QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
                             QueuedReadCharEvent::HandledInternally => {
@@ -6290,7 +6283,9 @@ impl crate::emacs_core::eval::Context {
             }
             if let Some(event) = self.drain_ready_input_event_for_read_char(idle_policy)? {
                 let origin = event.read_char_origin();
-                match self.read_char_input_outcome(event, tty_input_decoding, idle_policy)? {
+                match self.run_main_lisp_in_read_char(|ctx| {
+                    ctx.read_char_input_outcome(event, tty_input_decoding, idle_policy)
+                })? {
                     ReadCharInputOutcome::Event(value) => {
                         return Ok(Some(ReadCharEvent {
                             origin,
@@ -6372,7 +6367,9 @@ impl crate::emacs_core::eval::Context {
             }
             if let Some(event) = self.drain_ready_input_event_for_read_char(idle_policy)? {
                 let origin = event.read_char_origin();
-                match self.read_char_input_outcome(event, tty_input_decoding, idle_policy)? {
+                match self.run_main_lisp_in_read_char(|ctx| {
+                    ctx.read_char_input_outcome(event, tty_input_decoding, idle_policy)
+                })? {
                     ReadCharInputOutcome::Event(value) => {
                         return Ok(Some(ReadCharEvent {
                             origin,
@@ -6431,12 +6428,17 @@ impl crate::emacs_core::eval::Context {
                 if let Some(timer_timeout) = next_timer_timeout {
                     if !timer_timeout.is_zero() {
                         let timeout = timer_timeout.min(std::time::Duration::from_millis(50));
-                        match self.green_select_switch(timeout)? {
-                            crate::host_effect::wake::SelectTurn::Switched => {}
-                            crate::host_effect::wake::SelectTurn::Block(timeout) => {
+                        let prev_idle = self.set_read_char_idle_state(true);
+                        let sleep_res = match self.green_select_switch(timeout) {
+                            Ok(crate::host_effect::wake::SelectTurn::Switched) => Ok(()),
+                            Ok(crate::host_effect::wake::SelectTurn::Block(timeout)) => {
                                 std::thread::sleep(timeout);
+                                Ok(())
                             }
-                        }
+                            Err(flow) => Err(flow),
+                        };
+                        self.set_read_char_idle_state(prev_idle);
+                        sleep_res?;
                     }
                     crate::emacs_core::eval::hooks_proof::wait::service_timers_without_redisplay(
                         self,
@@ -6511,14 +6513,16 @@ impl crate::emacs_core::eval::Context {
                                     None,
                                     KeyEchoDecoration::Start,
                                 );
-                                self.redisplay()?;
+                                self.run_main_lisp_in_read_char(|ctx| ctx.redisplay())?;
                             }
                         }
                     }
                     if idle_auto_save_deadline.is_some_and(|deadline| now >= deadline) {
                         idle_auto_save_deadline = None;
-                        self.run_command_loop_auto_save("idle timeout");
-                        self.redisplay()?;
+                        self.run_main_lisp_in_read_char(|ctx| {
+                            ctx.run_command_loop_auto_save("idle timeout");
+                            ctx.redisplay()
+                        })?;
                     }
                     if only_maintenance {
                         redisplay_phase = ReadCharRedisplayPhase::IdleMaintenance;
@@ -6659,7 +6663,7 @@ impl crate::emacs_core::eval::Context {
                 self.assign_by_id(LAST_INPUT_EVENT.id(), read_event.event);
             }
         }
-        if self.inhibit_quit.is_truthy() && self.event_is_quit_char(&read_event.event) {
+        if self.is_inhibit_quit_live() && self.event_is_quit_char(&read_event.event) {
             self.clear_quit_flag_after_read_char_under_inhibit_quit();
         }
         Ok(Some(read_event.event))

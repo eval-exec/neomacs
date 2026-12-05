@@ -750,7 +750,8 @@ impl Context {
     #[doc(hidden)]
     pub fn flush_pending_safe_funcalls(&mut self) {
         while let Some(funcall) = self.pending_safe_funcalls.pop() {
-            let _ = self.apply(funcall.function, funcall.args);
+            let _ =
+                self.run_main_lisp_in_read_char(|ctx| ctx.apply(funcall.function, funcall.args));
         }
     }
 
@@ -1390,7 +1391,7 @@ impl Context {
                     .saturating_sub(garbaged_frame_retries) as u8;
             if let Some(mut f) = eval.redisplay_fn.take() {
                 neovm_edit::emacs_core::indent::invalidate_current_column();
-                let outcome = f(eval);
+                let outcome = eval.run_main_lisp_in_read_char(|ctx| f(ctx));
                 eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
                 if let Some(flow) = eval.take_mode_line_display_flow() {
                     eval.echo_area_resize_exact_pending = false;
@@ -3403,7 +3404,10 @@ impl Context {
     pub fn process_quit_flag(&mut self) -> Result<(), Flow> {
         let symbol_mode = self.symbol_mode();
         let flag = self.quit_flag;
-        self.set_quit_flag_value(Value::NIL);
+        // Owner-scoped write: consumes ONLY this owner's owned presses
+        // (leaving any `ParallelActive` peer's press intact) and clears raw
+        // `quit-flag`, matching GNU `process_quit_flag` (#18052 r5).
+        self.overwrite_owned_quit_flag(Value::NIL);
 
         let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
 
@@ -3561,19 +3565,107 @@ impl Context {
             self.poll_pending_input_for_throw_on_input()?;
         }
 
-        // Drain the cross-thread quit-request counter into `Vquit_flag`.
-        // Set by the input-bridge thread when it observes a `quit-char`
-        // keystroke while the evaluator is busy (e.g. deep in bytecode
-        // and not reading from `input_rx`). See
-        // `Context::quit_requested` for the design rationale.
-        if self.quit_requested.is_requested() {
-            let presses = self.quit_requested.take_count();
-            if presses != 0 {
-                self.record_quit_interrupts(presses);
+        // Closed C-g target rule (#18095 / #18096 / #18099 / #18100):
+        // - Rule 3: while Main is actively executing Lisp (not idle in
+        //   `read_char` and not blocked in a Lisp wait primitive), keyboard
+        //   `C-g` belongs to Main; a non-Main owner running concurrently leaves
+        //   `self.quit_requested` untouched in the shared World (explicit
+        //   `thread-signal` / `self.quit_flag` still delivers below).
+        // - Rule 2 (ONE RULE #18052): under `inhibit-quit != nil`, no thread
+        //   drains `self.quit_requested` into its per-Context `self.quit_flag`
+        //   (except GNU's controlling-TTY 2nd-`C-g` emergency escape and
+        //   non-TTY 3rd-`C-g` `force_quit_count == 3`).
+        let effective_pending = self.quit_requested.owned_pending();
+        if effective_pending != 0 {
+            if self.inhibit_quit.is_nil() {
+                let presses = self.quit_requested.take_owned_pending();
+                if presses != 0 {
+                    self.record_quit_interrupts(presses);
+                }
+            } else {
+                let raw_non_nil = !self.quit_flag.is_nil();
+                let has_second_press =
+                    (raw_non_nil && effective_pending >= 1) || effective_pending >= 2;
+                let escaped = has_second_press
+                    && crate::emacs_core::eval::input_hooks::try_controlling_tty_emergency_escape(
+                        self,
+                    );
+                if escaped {
+                    let _ = self.quit_requested.consume_one_owned();
+                } else {
+                    let fqc = self.quit_requested.force_quit_count();
+                    let hits_three = if !raw_non_nil {
+                        effective_pending >= 3
+                    } else {
+                        fqc < 3 && fqc.saturating_add(effective_pending) >= 3
+                    };
+                    if hits_three {
+                        let presses = self.quit_requested.take_owned_pending();
+                        if presses != 0 {
+                            self.record_quit_interrupts(presses);
+                        }
+                    }
+                }
             }
         }
+        self.finish_maybe_quit_after_request_drain()
+    }
+
+    /// Service termination signals, profiler ticks, `throw-on-input`, raw
+    /// `self.quit_flag`, and OS signals WITHOUT draining `self.quit_requested`.
+    /// Used by Main's `WaitQuitPolicy::CheckQuit` waits (`sleep-for`, `sit-for`,
+    /// `accept-process-output`) while a `ParallelActive` peer owns keyboard
+    /// `C-g` (#18052 S3).
+    #[doc(hidden)]
+    pub fn maybe_quit_preserving_quit_request(&mut self) -> Result<(), Flow> {
+        crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("a quit poll");
+        let obs = self.quit_requested.observe();
+        let prev_baseline = self.quit_requested.main_callback_peer_quit_baseline();
+        let baseline = if self.is_main_owner() && obs.pending != 0 {
+            Some((obs.drain_epoch, obs.pending))
+        } else {
+            prev_baseline
+        };
+        struct BaselineGuard<'a> {
+            ctx: &'a mut Context,
+            prev_baseline: Option<(u32, u32)>,
+        }
+        impl Drop for BaselineGuard<'_> {
+            fn drop(&mut self) {
+                self.ctx
+                    .quit_requested
+                    .set_main_callback_peer_quit_baseline(self.prev_baseline);
+            }
+        }
+        self.quit_requested
+            .set_main_callback_peer_quit_baseline(baseline);
+        let guard = BaselineGuard {
+            ctx: self,
+            prev_baseline,
+        };
+        if let Some(sig) = crate::emacs_core::eval::input_hooks::take_termination_signal()
+            && guard.ctx.shutdown_request.is_none()
+            && matches!(
+                guard.ctx.shutdown_phase,
+                ShutdownPhase::Running | ShutdownPhase::InProgress | ShutdownPhase::Dying
+            )
+        {
+            return super::super::builtins::symbols::builtin_kill_emacs(
+                guard.ctx,
+                vec![Value::fixnum(i64::from(sig))],
+            )
+            .map(|_| ());
+        }
+        guard.ctx.profiler_sample_tick();
+        if guard.ctx.has_throw_on_input_poll_source() {
+            guard.ctx.poll_pending_input_for_throw_on_input()?;
+        }
+        guard.ctx.finish_maybe_quit_after_request_drain()
+    }
+
+    fn finish_maybe_quit_after_request_drain(&mut self) -> Result<(), Flow> {
         let quit_flag = self.quit_flag;
-        if quit_flag.is_nil() || self.inhibit_quit.is_truthy() {
+        if quit_flag.is_nil() || !self.inhibit_quit.is_nil() {
             // GNU's `probably_quit` (src/eval.c:1868-1876):
             //
             //     if (!NILP (Vquit_flag) && NILP (Vinhibit_quit))
@@ -3628,7 +3720,9 @@ impl Context {
         self.set_variable("debug-on-next-call", Value::T);
         self.set_variable("debug-on-quit", Value::T);
         self.set_variable("inhibit-quit", Value::NIL);
-        self.set_quit_flag_value(Value::T);
+        // Owner-scoped write: GNU `Vquit_flag = Qt` overwrites this owner's
+        // pending presses without touching a `ParallelActive` peer's press (#18052 r5).
+        self.overwrite_owned_quit_flag(Value::T);
     }
 
     /// GNU's `kbd_buffer_store_buffered_event` (`src/keyboard.c:3869-3871`)
@@ -3642,34 +3736,337 @@ impl Context {
     /// handled before user signals.
     #[doc(hidden)]
     pub fn note_queued_user_signal_for_throw_on_input(&mut self) {
-        if self.unwind_cleanup_depth != 0 || !self.quit_flag.is_nil() {
+        if self.unwind_cleanup_depth != 0 {
             return;
         }
         let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
         if !throw_on_input.is_nil() {
-            self.set_quit_flag_value(throw_on_input);
+            // Owner-scoped write: GNU `Vquit_flag = Vthrow_on_input`
+            // (`keyboard.c:3869-3871`) unconditionally overwrites this owner's
+            // pending presses without touching a `ParallelActive` peer's press
+            // (#18052 r6).
+            self.overwrite_owned_quit_flag(throw_on_input);
         }
     }
 
+    /// Raw per-Context `quit_flag` mirror (excluding an unconsumed cross-thread
+    /// `QuitRequest`). Use for safe-point drain / emergency-escape checks and
+    /// `read_char` synthesis after `claim_pending_quit_for_idle_reader`.
     #[inline(always)]
+    pub(crate) fn is_quit_flag_symbol(&self, id: SymId) -> bool {
+        id == self.quit_flag_symbol
+    }
+
     #[doc(hidden)]
-    pub fn quit_flag_value(&self) -> Value {
+    pub fn raw_quit_flag_value(&self) -> Value {
         self.quit_flag
     }
 
-    /// GNU `QUITP`: true only when a quit is pending and `inhibit-quit` is nil.
+    /// GNU's `Vquit_flag` value: returns the raw `quit_flag` if non-nil, else
+    /// projects an owned pending cross-thread `QuitRequest` (`owned_pending`)
+    /// as `t` (#18052 r5).
     #[inline(always)]
     #[doc(hidden)]
-    pub fn quit_pending(&self) -> bool {
-        !self.quit_flag.is_nil() && self.inhibit_quit.is_nil()
+    pub fn quit_flag_value(&self) -> Value {
+        if !self.quit_flag.is_nil() {
+            self.quit_flag
+        } else if self.quit_requested.owned_pending() != 0 {
+            Value::T
+        } else {
+            Value::NIL
+        }
     }
 
+    /// True when this `Context` is Main (not a non-Main Green worker or
+    /// parallel owner).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn is_main_owner(&self) -> bool {
+        !self.quit_requested.is_non_main_owner()
+            && self
+                .owner
+                .slab()
+                .and_then(|slab| slab.green_seat())
+                .is_none_or(|seat| seat.key == crate::emacs_core::eval::green::ThreadKey::Main)
+    }
+
+    /// True when another Green owner is currently `Wait::ParallelActive`
+    /// (lock-free fast path when no parallel owner is live).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn has_parallel_active_peer(&self) -> bool {
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(|seat| seat.control().has_parallel_active_peer(seat.key))
+    }
+
+    /// True when this `Context` is a non-Main Green owner and Main is actively
+    /// executing Lisp (`Control::main_owns_keyboard_quit`), so a pending
+    /// keyboard `C-g` in `self.quit_requested` belongs to Main rather than this
+    /// owner (`#18095` / `#18096` / `#18099` / `#18100`).
+    ///
+    /// Lock-free fast path (#18052 F7): reads one atomic word mirrored onto
+    /// `QuitRequest` / `Control`, never taking the `Control` mutex.
+    #[inline]
+    pub(crate) fn keyboard_quit_deferred_to_main(&self) -> bool {
+        if self.quit_requested.is_non_main_owner() {
+            return self.quit_requested.main_owns_keyboard_quit();
+        }
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(|seat| {
+                seat.key != crate::emacs_core::eval::green::ThreadKey::Main
+                    && seat.control().main_owns_keyboard_quit()
+            })
+    }
+
+    /// Enter Main's non-Lisp idle-in-`read_char` window (marking
+    /// `main_idle_in_read_char` on both `Context` and `Control`) so parallel
+    /// owners can take keyboard `C-g` while Main sits idle in `read_char`
+    /// (#18052 F5). Must NEVER be true while Lisp runs (debug-asserted on
+    /// `eval_sub` / `apply`, #18052 S4).
+    #[doc(hidden)]
+    #[inline]
+    pub fn set_read_char_idle_state(&mut self, idle: bool) -> bool {
+        let prev = self.quit_requested.is_idle_in_read_char();
+        if self.is_main_owner() {
+            if prev != idle {
+                self.quit_requested = self.quit_requested.with_idle_in_read_char(idle);
+            }
+            if let Some(seat) = self.owner.slab().and_then(|slab| slab.green_seat()) {
+                seat.control().set_main_idle_in_read_char(idle);
+            }
+        }
+        prev
+    }
+
+    /// Wrapper invoked around Lisp callbacks dispatched from inside `read_char`
+    /// (timers, process filters/sentinels, redisplay `:eval`, display hooks,
+    /// file-notify, dbus, auto-save, special-event hooks).
+    ///
+    /// Implements GNU's actual condition (`src/process.c:5486-5518`,
+    /// `src/keyboard.c:12525`): while Main holds the lock and runs Lisp inside
+    /// `read_char`, Main owns keyboard `C-g` (`main_idle_in_read_char = false`),
+    /// and any NEW `C-g` whose epoch moves DURING that Lisp callback is claimed
+    /// for Main on callback exit — WITHOUT taking any preexisting press that
+    /// was already pending for a `ParallelActive` peer before the callback
+    /// started (#18052 F6 / S3).
+    #[doc(hidden)]
+    #[inline]
+    pub fn run_main_lisp_in_read_char<R>(&mut self, body: impl FnOnce(&mut Self) -> R) -> R {
+        if !self.is_main_owner() {
+            return body(self);
+        }
+        let prev_idle = self.set_read_char_idle_state(false);
+        let obs_before = self.quit_requested.observe();
+        let prev_baseline = self.quit_requested.main_callback_peer_quit_baseline();
+        let peer_baseline = if obs_before.pending != 0 && self.has_parallel_active_peer() {
+            Some((obs_before.drain_epoch, obs_before.pending))
+        } else {
+            prev_baseline
+        };
+        self.quit_requested
+            .set_main_callback_peer_quit_baseline(peer_baseline);
+        // Pure state-restore guard: NEVER runs Lisp (e.g. emergency auto-save /
+        // abort) inside `Drop` / panic unwinding (#18052 NIT 3).
+        struct StateRestoreGuard<'a> {
+            ctx: &'a mut Context,
+            prev_idle: bool,
+            prev_baseline: Option<(u32, u32)>,
+        }
+        impl Drop for StateRestoreGuard<'_> {
+            fn drop(&mut self) {
+                self.ctx
+                    .quit_requested
+                    .set_main_callback_peer_quit_baseline(self.prev_baseline);
+                self.ctx.set_read_char_idle_state(self.prev_idle);
+            }
+        }
+        let result = {
+            let guard = StateRestoreGuard {
+                ctx: self,
+                prev_idle,
+                prev_baseline,
+            };
+            let res = body(guard.ctx);
+            // Normal return path (never during panic unwinding, #18052 NIT 3):
+            // capture only presses owned by Main (`take_owned_pending`, which
+            // honours `peer_baseline` and any active unwind suspension) that
+            // landed during this callback while `idle_in_read_char` is false.
+            let obs_after = guard.ctx.quit_requested.observe();
+            if obs_after.epoch != obs_before.epoch {
+                let presses = guard.ctx.quit_requested.take_owned_pending();
+                if presses != 0 {
+                    guard.ctx.record_quit_interrupts(presses);
+                }
+            }
+            res
+        };
+        result
+    }
+
+    /// Arbitrate ownership of pending `self.quit_requested` presses for an idle
+    /// command-loop reader (`read_char` or `command_loop_1` empty-key fallback).
+    ///
+    /// Under hosted Green threads, marks Main idle (`main_owns_keyboard_quit =
+    /// false`) and yields to any runnable peer (both Baton `Wait::Runnable` and
+    /// `Wait::ParallelActive` owners) before Main may consume `quit_requested`,
+    /// using `Control::claim_quit_for_idle_reader` with an epoch-tied take so a
+    /// racing press is never stolen (#18052 F5).
+    #[doc(hidden)]
+    pub fn claim_pending_quit_for_idle_reader(&mut self) -> Result<(), Flow> {
+        let prev_idle = self.set_read_char_idle_state(true);
+        let claimed = (|| -> Result<u32, Flow> {
+            if let Some(seat) = self.green_seat() {
+                let key = seat.key;
+                let control = std::sync::Arc::clone(seat.control());
+                loop {
+                    match control.claim_quit_for_idle_reader(key, &self.quit_requested) {
+                        crate::emacs_core::eval::green::QuitClaim::Nothing => return Ok(0),
+                        crate::emacs_core::eval::green::QuitClaim::PeerOwns(peer) => {
+                            if control.is_parallel_active(peer) {
+                                // A `ParallelActive` owner owns the pending C-g
+                                // until it consumes it or parks/exits out of
+                                // `Wait::ParallelActive` (#18352 item 4, GNU
+                                // `eval.c:1887-1895`). Never use a timer to
+                                // steal C-g from it: release `WorldTurn` cleanly
+                                // if an era is open so the owner can run, then
+                                // leave `quit_requested` pending for that owner.
+                                let in_era = self
+                                    .green_seat()
+                                    .and_then(|seat| seat.baton_ref())
+                                    .is_some_and(crate::emacs_core::eval::world::TurnRight::is_era);
+                                if in_era {
+                                    self.green_fairness_slice(std::time::Duration::from_millis(1))?;
+                                } else {
+                                    std::thread::yield_now();
+                                }
+                                return Ok(0);
+                            } else {
+                                self.green_yield_to_runnable_peer_if_any()?;
+                            }
+                        }
+                        crate::emacs_core::eval::green::QuitClaim::MainOwns { presses } => {
+                            return Ok(presses);
+                        }
+                    }
+                }
+            } else {
+                Ok(self.quit_requested.take_owned_pending())
+            }
+        })();
+        // Always clear `idle_in_read_char` BEFORE `record_quit_interrupts`:
+        // on a controlling TTY with >= 2 presses, `record_quit_interrupts`
+        // invokes emergency auto-save (`auto-save-hook`) / abort Lisp, which
+        // must NEVER run while marked idle (#18052 SF3).
+        self.set_read_char_idle_state(false);
+        struct RestoreIdleGuard<'a> {
+            ctx: &'a mut Context,
+            prev_idle: bool,
+        }
+        impl Drop for RestoreIdleGuard<'_> {
+            fn drop(&mut self) {
+                self.ctx.set_read_char_idle_state(self.prev_idle);
+            }
+        }
+        let guard = RestoreIdleGuard {
+            ctx: self,
+            prev_idle,
+        };
+        let presses = claimed?;
+        if presses != 0 {
+            guard.ctx.record_quit_interrupts(presses);
+        }
+        Ok(())
+    }
+
+    /// Read the live effective value of `inhibit-quit` through the variable
+    /// system for this owner and current buffer (#18052 r7 R4).
+    ///
+    /// In live Emacs `inhibit-quit` is a built-in `DEFVAR_LISP` variable that
+    /// cannot be unbound (`(makunbound 'inhibit-quit)` signals an error like
+    /// GNU 31.1 `src/data.c:767-790`), so the `Bound` arm is always taken.
+    /// In reduced test harnesses (`Context::new_minimal_vm_harness`) that do
+    /// not seed `inhibit-quit` in the obarray, fall back to `self.inhibit_quit`.
+    #[inline]
+    #[doc(hidden)]
+    pub fn is_inhibit_quit_live(&self) -> bool {
+        match self.find_symbol_value_by_id(self.inhibit_quit_symbol) {
+            Ok(super::SymbolValueLookup::Bound(value)) => !value.is_nil(),
+            Ok(super::SymbolValueLookup::Unbound) | Err(_) => !self.inhibit_quit.is_nil(),
+        }
+    }
+
+    /// GNU `QUITP`: true only when a quit would be signaled right now for THIS
+    /// owner (`!NILP(Vquit_flag) && NILP(Vinhibit_quit)`).
+    #[inline]
+    #[doc(hidden)]
+    pub fn quit_pending(&self) -> bool {
+        (!self.quit_flag.is_nil() || self.quit_requested.owned_pending() != 0)
+            && !self.is_inhibit_quit_live()
+    }
+
+    /// Canonical GNU `Vquit_flag = value` write (#18052 r6 F2/F4): delegates
+    /// to [`QuitRequest::overwrite_owned`] (one rule, one place) and writes
+    /// the raw backing slot + mirror + attention word.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn overwrite_owned_quit_flag(&mut self, value: Value) {
+        let raw_was_nil = self.quit_flag.is_nil();
+        let _ = self.quit_requested.overwrite_owned(raw_was_nil);
+        self.set_quit_flag_raw_value(value);
+    }
+
+    /// Test-only alias for [`Self::overwrite_owned_quit_flag`]; production
+    /// code must use `overwrite_owned_quit_flag` (#18052 r6).
+    #[cfg(any(test, feature = "test-support"))]
     #[inline(always)]
     #[doc(hidden)]
     pub fn set_quit_flag_value(&mut self, value: Value) {
+        self.overwrite_owned_quit_flag(value);
+    }
+
+    /// Clear Main's already-claimed raw `quit-flag` immediately after
+    /// `claim_pending_quit_for_idle_reader` converts it into an unread
+    /// `quit-char` event (never touching a `ParallelActive` peer's press or a
+    /// subsequent queued `C-g`).
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn clear_claimed_quit_flag_for_unread_quit_char(&mut self) {
+        self.set_quit_flag_raw_value(Value::NIL);
+    }
+
+    /// Update only the raw `quit-flag` backing slot + per-Context mirror
+    /// without touching `QuitRequest` or `force_quit_count` (crate-internal
+    /// primitive behind `overwrite_owned_quit_flag`, `record_quit_interrupts`,
+    /// `UnwindQuitScope`, and `read_char` single-press clearing).
+    #[inline(always)]
+    pub(crate) fn set_quit_flag_raw_value(&mut self, value: Value) {
         self.quit_flag = value;
         self.refresh_attention();
-        self.store_variable(self.quit_flag_symbol, value);
+        if let Some(projection) = self.obarray.thread_projection_of(self.quit_flag_symbol)
+            && let Some(slab) = self.owner.slab_mut()
+            && slab
+                .slot(projection.index(), super::owner_bindings::Channel::Default)
+                .value()
+                .is_some()
+        {
+            slab.set_slot(
+                projection.index(),
+                super::owner_bindings::Channel::Default,
+                super::owner_bindings::SlotState::Bound(super::owner_bindings::SlotValue::new(
+                    value,
+                )),
+            );
+            return;
+        }
+        self.obarray.set_canonical_value(
+            neovm_value::symbol::CanonicalAccess::STORAGE,
+            self.quit_flag_symbol,
+            value,
+        );
     }
 
     #[inline(always)]
@@ -3761,7 +4158,7 @@ impl Context {
                 self.set_inhibit_quit_value(Value::NIL);
             }
             if self.quit_flag != Value::T {
-                self.set_quit_flag_value(Value::T);
+                self.set_quit_flag_raw_value(Value::T);
             }
         }
     }
@@ -3790,10 +4187,23 @@ impl Context {
     /// which are handled by `process_quit_flag` rather than returned as a key.
     #[doc(hidden)]
     pub fn has_pending_quit_char_for_read_char(&self) -> bool {
-        if self.quit_requested.is_requested() {
-            return true;
+        if self.quit_requested.owned_pending() != 0 {
+            // While an active parallel owner (`Wait::ParallelActive`) owns the
+            // pending cross-thread C-g (e.g. holding `inhibit-quit = t` for
+            // >25 ms), do NOT cut `read_char`'s wait short — let Main stay
+            // parked so the owner keeps its C-g until it consumes it or parks/
+            // exits (`begin_parallel_wait`/`unregister_parallel` call
+            // `notify_select()` to wake Main if it stays unconsumed).
+            let parallel_peer_owns = self
+                .owner
+                .slab()
+                .and_then(|slab| slab.green_seat())
+                .is_some_and(|seat| seat.control().has_parallel_active_peer(seat.key));
+            if !parallel_peer_owns {
+                return true;
+            }
         }
-        let quit_flag = self.quit_flag_value();
+        let quit_flag = self.raw_quit_flag_value();
         if quit_flag.is_nil() {
             return false;
         }
@@ -3816,7 +4226,7 @@ impl Context {
     /// drained the bridge raise into `quit-flag`.
     #[doc(hidden)]
     pub fn request_quit_from_keyboard_input(&mut self) {
-        let consumed_bridge = self.quit_requested.consume_one();
+        let consumed_bridge = self.quit_requested.consume_one_owned();
         if consumed_bridge || self.quit_flag.is_nil() {
             self.record_quit_interrupts(1);
         }
@@ -3830,11 +4240,11 @@ impl Context {
     #[doc(hidden)]
     pub fn clear_quit_flag_after_read_char_under_inhibit_quit(&mut self) {
         let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
-        let quit_flag = self.quit_flag_value();
+        let quit_flag = self.raw_quit_flag_value();
         let is_while_no_input =
             !throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0);
         if !quit_flag.is_nil() && !is_while_no_input {
-            self.set_quit_flag_value(Value::NIL);
+            self.set_quit_flag_raw_value(Value::NIL);
         }
     }
 
@@ -3842,7 +4252,7 @@ impl Context {
     pub fn clear_quit_flag_after_read_key_sequence_event(&mut self, event: &Value) {
         let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
 
-        let quit_flag = self.quit_flag_value();
+        let quit_flag = self.raw_quit_flag_value();
         // while-no-input is active iff `throw-on-input` is non-nil AND the
         // pending quit equals it; in that case leave BOTH the flag and the
         // atomic alone so while-no-input can still bail out.
@@ -3854,7 +4264,7 @@ impl Context {
         // synthesized `quit-char` (even after `keyboard-translate-table`
         // translation) is consumed as a key rather than firing a second quit.
         if !quit_flag.is_nil() && !is_while_no_input {
-            self.set_quit_flag_value(Value::NIL);
+            self.set_quit_flag_raw_value(Value::NIL);
         }
 
         // Only consume a still-pending `quit_requested` when this event itself
@@ -3863,7 +4273,7 @@ impl Context {
         // for non-quit keys: under single representation, `quit_requested` is
         // the sole copy of a later physical `C-g`.
         if self.event_is_quit_char(event) && !is_while_no_input {
-            let _ = self.quit_requested.consume_one();
+            let _ = self.quit_requested.consume_one_owned();
         }
     }
 
@@ -3986,7 +4396,7 @@ impl Context {
                 pending_input_events = self.command_loop.keyboard.pending_input_events.len(),
                 "poll_pending_input_for_throw_on_input: setting quit-flag"
             );
-            self.set_quit_flag_value(throw_on_input);
+            self.overwrite_owned_quit_flag(throw_on_input);
         }
 
         Ok(())

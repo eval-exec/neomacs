@@ -596,6 +596,40 @@ impl Context {
         self.owner.slab_mut()?.green_seat_mut()
     }
 
+    /// Test helper: register a synthetic `ParallelActive` worker on this
+    /// context's Green `Control` so external integration tests (`neovm-core`)
+    /// can exercise parallel-peer `QuitRequest` invariants without exposing
+    /// `GreenSeat` (#18052 SF2).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn register_parallel_peer_for_test(&mut self, worker_id: u64) {
+        let key = ThreadKey::Worker(
+            std::num::NonZeroU64::new(worker_id).expect("worker_id must be non-zero"),
+        );
+        let control = self
+            .green_seat()
+            .expect("register_parallel_peer_for_test requires a Green seat")
+            .control()
+            .clone();
+        let _ = control.register_parallel(key);
+    }
+
+    /// Test helper: unregister a synthetic `ParallelActive` worker registered
+    /// by [`Self::register_parallel_peer_for_test`].
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unregister_parallel_peer_for_test(&mut self, worker_id: u64) {
+        let key = ThreadKey::Worker(
+            std::num::NonZeroU64::new(worker_id).expect("worker_id must be non-zero"),
+        );
+        let control = self
+            .green_seat()
+            .expect("unregister_parallel_peer_for_test requires a Green seat")
+            .control()
+            .clone();
+        control.unregister_parallel(key);
+    }
+
     /// The running thread's key, if this owner runs in a Green runtime.
     pub(crate) fn green_key(&mut self) -> Option<ThreadKey> {
         self.green_seat().map(|seat| seat.key)
@@ -863,6 +897,11 @@ impl Context {
                 parked_jit_scratch: Default::default(),
                 active_main_job: None,
             }));
+        let is_non_main = key != ThreadKey::Main;
+        if self.quit_requested.is_non_main_owner() != is_non_main {
+            self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
+            neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
+        }
     }
 
     /// Seat a test worker during an open parallel era where the keeper holds
@@ -888,6 +927,11 @@ impl Context {
                 parked_jit_scratch: Default::default(),
                 active_main_job: None,
             }));
+        let is_non_main = key != ThreadKey::Main;
+        if self.quit_requested.is_non_main_owner() != is_non_main {
+            self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
+            neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
+        }
     }
 
     /// Install the hosted main's real native adapter on this owner's pump.
@@ -1249,7 +1293,7 @@ impl Context {
         match turn {
             HostOwnerTurn::Final(TypedHostTerminal::Reply(reply)) => Ok(reply),
             HostOwnerTurn::Final(TypedHostTerminal::ReplyThenQuit(reply)) => {
-                self.set_quit_flag_value(Value::T);
+                self.set_quit_flag_raw_value(Value::T);
                 Ok(reply)
             }
             HostOwnerTurn::Final(TypedHostTerminal::HostClosed) => Err(signal(
@@ -1496,13 +1540,13 @@ impl Context {
         match turn {
             HostOwnerTurn::Final(MainJobTerminal::Decoded { result, quit_after }) => {
                 if quit_after {
-                    self.set_quit_flag_value(Value::T);
+                    self.set_quit_flag_raw_value(Value::T);
                 }
                 result
             }
             HostOwnerTurn::Final(MainJobTerminal::HostClosed { quit_after }) => {
                 if quit_after {
-                    self.set_quit_flag_value(Value::T);
+                    self.set_quit_flag_raw_value(Value::T);
                 }
                 Err(signal(
                     LispCondition::Error,
@@ -1511,7 +1555,7 @@ impl Context {
             }
             HostOwnerTurn::Final(MainJobTerminal::Interrupted { reason, quit_after }) => {
                 if quit_after && reason != CancelReason::TargetQuit {
-                    self.set_quit_flag_value(Value::T);
+                    self.set_quit_flag_raw_value(Value::T);
                 }
                 match reason {
                     CancelReason::TargetSignal => {

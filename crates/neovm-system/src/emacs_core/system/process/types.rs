@@ -8664,11 +8664,11 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         }
         self.push_specpdl_root(saved_deactivate_mark);
 
-        let result = (|| {
-            self.try_specbind_or_unwind_to(specpdl_count, sym_inhibit_quit(), Value::T)?;
-            self.try_specbind_or_unwind_to(specpdl_count, sym_last_nonmenu_event(), Value::T)?;
-            self.apply(callback, args)
-        })();
+        let result = self.run_main_lisp_in_read_char(|ctx| {
+            ctx.try_specbind_or_unwind_to(specpdl_count, sym_inhibit_quit(), Value::T)?;
+            ctx.try_specbind_or_unwind_to(specpdl_count, sym_last_nonmenu_event(), Value::T)?;
+            ctx.apply(callback, args)
+        });
         self.match_data = saved_match_data;
         if let Some(buffer_id) = saved_current_buffer {
             self.restore_current_buffer_if_live(buffer_id);

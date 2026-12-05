@@ -126,32 +126,81 @@ impl AsyncAttentionWord {
     }
 }
 
+const EPOCH_MASK: u32 = (1 << 24) - 1;
+const COUNT_MASK: u64 = 0xFFFF;
+
+#[inline(always)]
+pub fn next_epoch(epoch: u32) -> u32 {
+    epoch.wrapping_add(1) & EPOCH_MASK
+}
+
+#[inline(always)]
+pub fn pack_pending_with_drain(epoch: u32, drain_epoch: u32, count: u32) -> u64 {
+    (u64::from(epoch & EPOCH_MASK) << 40)
+        | (u64::from(drain_epoch & EPOCH_MASK) << 16)
+        | u64::from(count.min(u32::from(u16::MAX)))
+}
+
 #[inline(always)]
 pub fn pack_pending(epoch: u32, count: u32) -> u64 {
-    (u64::from(epoch) << 32) | u64::from(count)
+    pack_pending_with_drain(epoch, 0, count)
 }
 
 #[inline(always)]
 pub fn epoch_of(word: u64) -> u32 {
-    (word >> 32) as u32
+    ((word >> 40) as u32) & EPOCH_MASK
+}
+
+#[inline(always)]
+pub fn drain_epoch_of(word: u64) -> u32 {
+    ((word >> 16) as u32) & EPOCH_MASK
 }
 
 #[inline(always)]
 pub fn count_of(word: u64) -> u32 {
-    word as u32
+    (word & COUNT_MASK) as u32
 }
 
-/// Per-`QuitRequest` atomic counter + epoch coupled to an [`AsyncAttentionWord`].
+/// Number of pending presses in `word` owned by a caller subject to an
+/// optional Main-callback peer baseline `(base_drain_epoch, base_pending)`
+/// (#18052 r8: unwind/`let` suspensions now move owned presses out of
+/// `QuitPendingProtocol` into `Context::quit_suspensions`, so `pending` holds
+/// unsuspended presses only).
+///
+/// Shared by both `QuitRequest::owned_pending` (reader) and
+/// `QuitPendingProtocol::take_owned_up_to` (CAS consumer) so reading and
+/// consuming follow one single press-ownership rule.
+#[inline(always)]
+pub fn owned_pending_of(word: u64, baseline: Option<(u32, u32)>) -> u32 {
+    let count = count_of(word);
+    if count == 0 {
+        return 0;
+    }
+    let mut owned = count;
+    if let Some((base_drain, base_pending)) = baseline
+        && drain_epoch_of(word) == base_drain
+    {
+        owned = owned.min(count.saturating_sub(base_pending));
+    }
+    owned
+}
+
+/// Per-`QuitRequest` atomic counter + raise/drain epochs coupled to an
+/// [`AsyncAttentionWord`].
+///
+/// Word layout (`AtomicU64`): `[24-bit raise_epoch | 24-bit drain_epoch | 16-bit pending_count]`.
+/// `raise_epoch` moves on every raise (`request_n`), and `drain_epoch` moves
+/// atomically inside the same CAS whenever `pending_count` transitions to zero
+/// (#18052 NIT 1).
 ///
 /// Protocol invariant (verified in Loom):
 /// - Every `0 -> >0` transition on `pending` adds exactly one `QUIT_REQUEST_UNIT`
 ///   to `attention` (`SeqCst`).
-/// - Every `>0 -> 0` transition on `pending` (Main-only drain: `take_count`,
-///   `take_if_epoch`, `consume_one`) subtracts exactly one `QUIT_REQUEST_UNIT`
-///   from `attention` (`SeqCst`).
-/// - When `pending` is already `0`, a stale-set drain leaves `attention` untouched
-///   (and if `main_hint` is used standalone without `attention`, clears it with a
-///   `SeqCst` Dekker recheck of `pending`).
+/// - Every `>0 -> 0` transition on `pending` (`take_count`, `take_if_epoch`,
+///   `consume_one`, `consume_n`, `consume_n_if_drain_epoch`,
+///   `take_effective_for_suspended`, `take_above_baseline`) subtracts exactly
+///   one `QUIT_REQUEST_UNIT` from `attention` (`SeqCst`).
+/// - When `pending` is already `0`, a stale-set drain leaves `attention` untouched.
 #[derive(Debug)]
 pub struct QuitPendingProtocol {
     pub pending: AtomicU64,
@@ -171,8 +220,9 @@ impl QuitPendingProtocol {
         let prev = self
             .pending
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |word| {
-                Some(pack_pending(
-                    epoch_of(word).wrapping_add(1),
+                Some(pack_pending_with_drain(
+                    next_epoch(epoch_of(word)),
+                    drain_epoch_of(word),
                     count_of(word).saturating_add(count),
                 ))
             })
@@ -186,7 +236,12 @@ impl QuitPendingProtocol {
         let prev = self
             .pending
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |word| {
-                Some(pack_pending(epoch_of(word), 0))
+                let next_drain = if count_of(word) != 0 {
+                    next_epoch(drain_epoch_of(word))
+                } else {
+                    drain_epoch_of(word)
+                };
+                Some(pack_pending_with_drain(epoch_of(word), next_drain, 0))
             })
             .unwrap_or_else(|word| word);
         let count = count_of(prev);
@@ -200,7 +255,15 @@ impl QuitPendingProtocol {
         let prev = self
             .pending
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |word| {
-                (epoch_of(word) == epoch).then_some(pack_pending(epoch, 0))
+                if epoch_of(word) != epoch {
+                    return None;
+                }
+                let next_drain = if count_of(word) != 0 {
+                    next_epoch(drain_epoch_of(word))
+                } else {
+                    drain_epoch_of(word)
+                };
+                Some(pack_pending_with_drain(epoch, next_drain, 0))
             })
             .ok()?;
         let count = count_of(prev);
@@ -210,20 +273,198 @@ impl QuitPendingProtocol {
         Some(count)
     }
 
-    pub fn consume_one(&self, attention: &AsyncAttentionWord) -> bool {
-        match self
+    pub fn consume_n(&self, limit: u32, attention: &AsyncAttentionWord) -> u32 {
+        if limit == 0 {
+            return 0;
+        }
+        let mut taken = 0u32;
+        let prev = self
             .pending
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |word| {
-                count_of(word)
-                    .checked_sub(1)
-                    .map(|count| pack_pending(epoch_of(word), count))
-            }) {
-            Ok(prev) if count_of(prev) == 1 => {
+                let count = count_of(word);
+                if count == 0 {
+                    taken = 0;
+                    return None;
+                }
+                let take = count.min(limit);
+                taken = take;
+                let remaining = count - take;
+                let next_drain = if remaining == 0 {
+                    next_epoch(drain_epoch_of(word))
+                } else {
+                    drain_epoch_of(word)
+                };
+                Some(pack_pending_with_drain(
+                    epoch_of(word),
+                    next_drain,
+                    remaining,
+                ))
+            });
+        if let Ok(prev) = prev {
+            if taken != 0 && count_of(prev) == taken {
                 attention.sub_quit_unit();
-                true
             }
-            Ok(_) => true,
-            Err(_) => false,
+            taken
+        } else {
+            0
         }
+    }
+
+    pub fn consume_n_if_drain_epoch(
+        &self,
+        limit: u32,
+        expected_drain_epoch: u32,
+        attention: &AsyncAttentionWord,
+    ) -> u32 {
+        if limit == 0 {
+            return 0;
+        }
+        let mut taken = 0u32;
+        let prev = self
+            .pending
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |word| {
+                if drain_epoch_of(word) != expected_drain_epoch {
+                    taken = 0;
+                    return None;
+                }
+                let count = count_of(word);
+                if count == 0 {
+                    taken = 0;
+                    return None;
+                }
+                let take = count.min(limit);
+                taken = take;
+                let remaining = count - take;
+                let next_drain = if remaining == 0 {
+                    next_epoch(expected_drain_epoch)
+                } else {
+                    expected_drain_epoch
+                };
+                Some(pack_pending_with_drain(
+                    epoch_of(word),
+                    next_drain,
+                    remaining,
+                ))
+            });
+        if let Ok(prev) = prev {
+            if taken != 0 && count_of(prev) == taken {
+                attention.sub_quit_unit();
+            }
+            taken
+        } else {
+            0
+        }
+    }
+
+    pub fn consume_one(&self, attention: &AsyncAttentionWord) -> bool {
+        self.consume_n(1, attention) != 0
+    }
+
+    /// Consume up to `limit` presses strictly within [`owned_pending_of`] in
+    /// ONE atomic CAS on `pending`, releasing the `QUIT_REQUEST_UNIT` and
+    /// bumping `drain_epoch` iff the remaining count reaches zero (#18052 r8).
+    pub fn take_owned_up_to(
+        &self,
+        limit: u32,
+        baseline: Option<(u32, u32)>,
+        attention: &AsyncAttentionWord,
+    ) -> u32 {
+        if limit == 0 {
+            return 0;
+        }
+        let mut taken = 0u32;
+        let prev = self
+            .pending
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |word| {
+                let owned = owned_pending_of(word, baseline);
+                let take = owned.min(limit);
+                if take == 0 {
+                    taken = 0;
+                    return None;
+                }
+                taken = take;
+                let remaining = count_of(word) - take;
+                let next_drain = if remaining == 0 {
+                    next_epoch(drain_epoch_of(word))
+                } else {
+                    drain_epoch_of(word)
+                };
+                Some(pack_pending_with_drain(
+                    epoch_of(word),
+                    next_drain,
+                    remaining,
+                ))
+            });
+        if let Ok(prev) = prev {
+            if taken != 0 && count_of(prev) == taken {
+                attention.sub_quit_unit();
+            }
+            taken
+        } else {
+            0
+        }
+    }
+
+    pub fn take_owned(&self, baseline: Option<(u32, u32)>, attention: &AsyncAttentionWord) -> u32 {
+        self.take_owned_up_to(u32::MAX, baseline, attention)
+    }
+
+    /// Consume ALL presses strictly within [`owned_pending_of`] ONLY if
+    /// `epoch_of(word) == expected_epoch` (single atomic CAS on `pending`),
+    /// returning `None` if the raise epoch moved (#18052 r6 F2a / r8).
+    pub fn take_owned_if_epoch(
+        &self,
+        expected_epoch: u32,
+        baseline: Option<(u32, u32)>,
+        attention: &AsyncAttentionWord,
+    ) -> Option<u32> {
+        let mut taken = 0u32;
+        let mut epoch_matched = false;
+        let prev = self
+            .pending
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |word| {
+                if epoch_of(word) != expected_epoch {
+                    epoch_matched = false;
+                    taken = 0;
+                    return None;
+                }
+                epoch_matched = true;
+                let owned = owned_pending_of(word, baseline);
+                if owned == 0 {
+                    taken = 0;
+                    return None;
+                }
+                taken = owned;
+                let remaining = count_of(word) - owned;
+                let next_drain = if remaining == 0 {
+                    next_epoch(drain_epoch_of(word))
+                } else {
+                    drain_epoch_of(word)
+                };
+                Some(pack_pending_with_drain(
+                    expected_epoch,
+                    next_drain,
+                    remaining,
+                ))
+            });
+        match prev {
+            Ok(prev) => {
+                if taken != 0 && count_of(prev) == taken {
+                    attention.sub_quit_unit();
+                }
+                Some(taken)
+            }
+            Err(_) if epoch_matched => Some(0),
+            Err(_) => None,
+        }
+    }
+
+    pub fn take_above_baseline(
+        &self,
+        base_drain_epoch: u32,
+        base_pending: u32,
+        attention: &AsyncAttentionWord,
+    ) -> u32 {
+        self.take_owned(Some((base_drain_epoch, base_pending)), attention)
     }
 }

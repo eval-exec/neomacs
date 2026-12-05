@@ -170,7 +170,6 @@ fn input_pending_now(ctx: &crate::emacs_core::eval::Context) -> bool {
     ctx.has_pending_requeued_events()
         || ctx.has_pending_command_input_for_query()
         || !ctx.quit_flag_value().is_nil()
-        || ctx.quit_requested.is_requested()
 }
 
 pub(crate) fn builtin_input_pending_p(

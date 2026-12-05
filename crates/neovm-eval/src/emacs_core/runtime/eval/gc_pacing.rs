@@ -974,9 +974,18 @@ impl Context {
         neovm_text::emacs_core::category::restore_standard_category_table_object(
             self.standard_category_table,
         );
-        // Install this Context's quit-request flag so leaf functions
-        // (regex matcher, other long-running scans) can poll it
-        // without `&mut Context` access.
+        // Install this Context's quit-request flag (tagged with whether this
+        // owner is non-Main) so leaf functions and `quit-flag`'s forwarding
+        // descriptor can check pending/deferred quit without `&mut Context` or
+        // the `Control` mutex.
+        let is_non_main = self
+            .owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(|seat| seat.key != crate::emacs_core::eval::green::ThreadKey::Main);
+        if self.quit_requested.is_non_main_owner() != is_non_main {
+            self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
+        }
         neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
         // Compiled leaves guard this thread's stack from now on.
         self.refresh_jit_stack_limit();

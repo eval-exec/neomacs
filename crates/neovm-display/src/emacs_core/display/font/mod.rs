@@ -4845,7 +4845,7 @@ fn resolved_or_deferred_quit(
         Ok(matched) => matched,
         Err(flow) => {
             if flow_is_quit(&flow) {
-                eval.set_quit_flag_value(Value::T);
+                eval.overwrite_owned_quit_flag(Value::T);
             } else {
                 tracing::warn!(?flow, "composition font probe: host request failed");
             }

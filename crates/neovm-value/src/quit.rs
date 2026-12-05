@@ -15,8 +15,9 @@
 //! `tls_quit_pending`).
 
 use std::cell::RefCell;
+use std::ptr::NonNull;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
 // All shipped Neomacs targets (`x86_64` and `aarch64` on Linux/macOS/Windows)
 // are 64-bit little-endian; this compile-time check guards the low32 alias.
@@ -31,7 +32,10 @@ mod sync {
 
 mod main_poll_protocol;
 
-use main_poll_protocol::{AsyncAttentionWord, QuitPendingProtocol, count_of, epoch_of};
+use main_poll_protocol::{
+    AsyncAttentionWord, QuitPendingProtocol, count_of, drain_epoch_of, epoch_of, owned_pending_of,
+    pack_pending_with_drain,
+};
 
 /// A process-wide asynchronous poll source: GNU's `pending_signals`
 /// (src/keyboard.c:105) generalized to the things that arrive from other
@@ -171,20 +175,64 @@ impl AsyncAttention {
 /// The flag itself is private: [`QuitRequest::request`] is the only way
 /// another thread can raise it, and it also counts the raise in
 /// [`ASYNC_ATTENTION`], which is the word every safe point tests.
-#[derive(Clone, Debug)]
-pub struct QuitRequest(Arc<QuitRequestCell>);
+///
+/// Representation: one 8-byte tagged `NonNull<u8>` pointer (alignment >= 8)
+/// owning one strong `Arc<QuitRequestCell>` reference plus 2 tag bits:
+/// - bit 0 (`NON_MAIN_OWNER_BIT`): true only on a non-Main Green worker or
+///   parallel owner.
+/// - bit 1 (`IDLE_IN_READ_CHAR_BIT`): true only while Main sits inside a
+///   non-Lisp idle wait in `read_char` (asserted false on Lisp entry in debug
+///   builds).
+/// Keeping `size_of::<QuitRequest>() == 8` and `size_of::<Option<QuitRequest>>() == 8`
+/// preserves both `Context`'s pinned JIT field layout and `PT_TLS` size.
+pub struct QuitRequest {
+    tagged: NonNull<u8>,
+}
+
+// SAFETY: `QuitRequest` owns an `Arc<QuitRequestCell>` plus 2 low tag bits;
+// `QuitRequestCell` is immutable/atomic and `Send + Sync`.
+unsafe impl Send for QuitRequest {}
+unsafe impl Sync for QuitRequest {}
+
+impl Clone for QuitRequest {
+    #[inline]
+    fn clone(&self) -> Self {
+        let ptr = self.untagged_ptr() as *const QuitRequestCell;
+        // SAFETY: `self` owns a live strong `Arc<QuitRequestCell>` refcount for `ptr`.
+        unsafe { Arc::increment_strong_count(ptr) };
+        Self {
+            tagged: self.tagged,
+        }
+    }
+}
+
+impl Drop for QuitRequest {
+    #[inline]
+    fn drop(&mut self) {
+        let ptr = self.untagged_ptr() as *const QuitRequestCell;
+        // SAFETY: `self` transfers its single strong `Arc<QuitRequestCell>` refcount for `ptr`.
+        unsafe { Arc::decrement_strong_count(ptr) };
+    }
+}
+
+impl std::fmt::Debug for QuitRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuitRequest")
+            .field("cell", self.cell())
+            .field("non_main_owner", &self.is_non_main_owner())
+            .field("idle_in_read_char", &self.is_idle_in_read_char())
+            .finish()
+    }
+}
 
 #[derive(Debug)]
 struct QuitRequestCell {
-    /// One word: the request epoch in the high half and the count of unread
-    /// cross-thread quit-char interrupts since the evaluator last drained them
-    /// in the low half. The count is nonzero iff this cell holds one
-    /// `QUIT_REQUEST_UNIT` in [`ASYNC_ATTENTION`]. The epoch moves on every
-    /// raise, so a reader that decided who owns the pending presses against
-    /// one [`QuitObservation`] can take them only if no press landed since
-    /// ([`QuitRequest::take_if_epoch`]). GNU has one global `Vquit_flag`; the
-    /// epoch is what lets several threads share it without a window between
-    /// observing it and consuming it.
+    /// One word: `[24-bit raise_epoch | 24-bit drain_epoch | 16-bit pending_count]`.
+    /// The pending count is nonzero iff this cell holds one `QUIT_REQUEST_UNIT`
+    /// in [`ASYNC_ATTENTION`]. `raise_epoch` moves on every raise (`request_n`),
+    /// and `drain_epoch` moves atomically inside the same CAS whenever `pending`
+    /// transitions to zero, eliminating any two-atomic window between `epoch`,
+    /// `drain_epoch`, and `pending` (#18052 NIT 1).
     protocol: QuitPendingProtocol,
     /// GNU `force_quit_count` (`src/keyboard.c:12601,12715-12719`): consecutive
     /// quit interrupts while `quit-flag` stayed non-nil; reaching 3 clears
@@ -194,28 +242,232 @@ struct QuitRequestCell {
     /// producers so every GUI/TTY producer intercepts the active quit
     /// character instead of hardcoded `C-g` (`7`).
     quit_char: AtomicI64,
+    /// Lock-free mirror of `Control::main_owns_keyboard_quit()` (true while
+    /// Main actively executes Lisp rather than sitting idle in `read_char`,
+    /// blocked in a wait primitive, or yielded on the Baton).
+    main_owns_keyboard_quit: AtomicBool,
+    /// `(drain_epoch, pending)` baseline captured while Main runs a Lisp
+    /// callback inside `read_char` when a `ParallelActive` peer already owns
+    /// preexisting `QuitRequest` press(es), so neither `maybe_quit_slow` nor
+    /// `run_main_lisp_in_read_char` drains those peer presses (#18052 SF2).
+    /// Stored on `QuitRequestCell` (heap-allocated) so `CommandLoop` and
+    /// `Context`'s pinned ABI layout never shift.
+    main_callback_peer_quit_baseline: AtomicU64,
 }
 
+const _: () = {
+    assert!(std::mem::align_of::<QuitRequestCell>() >= 8);
+    assert!(std::mem::size_of::<QuitRequest>() == std::mem::size_of::<*const ()>());
+    assert!(std::mem::size_of::<Option<QuitRequest>>() == std::mem::size_of::<*const ()>());
+};
+
+const NON_MAIN_OWNER_BIT: usize = 1 << 0;
+const IDLE_IN_READ_CHAR_BIT: usize = 1 << 1;
+const QUIT_REQUEST_TAG_MASK: usize = NON_MAIN_OWNER_BIT | IDLE_IN_READ_CHAR_BIT;
+
 impl QuitRequest {
+    #[inline(always)]
+    fn untagged_ptr(&self) -> *const u8 {
+        self.tagged
+            .as_ptr()
+            .map_addr(|addr| addr & !QUIT_REQUEST_TAG_MASK)
+            .cast_const()
+    }
+
+    #[inline(always)]
+    fn cell(&self) -> &QuitRequestCell {
+        // SAFETY: `untagged_ptr()` is always a live `Arc<QuitRequestCell>` for `&self`.
+        unsafe { &*(self.untagged_ptr() as *const QuitRequestCell) }
+    }
+
+    fn clone_cell_arc(&self) -> Arc<QuitRequestCell> {
+        let ptr = self.untagged_ptr() as *const QuitRequestCell;
+        // SAFETY: `self` owns a live strong `Arc<QuitRequestCell>` refcount;
+        // incrementing first yields an independent `Arc<QuitRequestCell>` without
+        // consuming `self`.
+        unsafe {
+            Arc::increment_strong_count(ptr);
+            Arc::from_raw(ptr)
+        }
+    }
+
     /// A lowered request with GNU's default quit character (`C-g` = 7).
     pub fn new() -> Self {
-        Self(Arc::new(QuitRequestCell {
+        let raw = Arc::into_raw(Arc::new(QuitRequestCell {
             protocol: QuitPendingProtocol::new(),
             force_quit_count: AtomicU32::new(0),
             quit_char: AtomicI64::new(7),
-        }))
+            main_owns_keyboard_quit: AtomicBool::new(false),
+            main_callback_peer_quit_baseline: AtomicU64::new(0),
+        })) as *mut u8;
+        debug_assert_eq!(raw.addr() & QUIT_REQUEST_TAG_MASK, 0);
+        // SAFETY: `Arc::into_raw` always returns a non-null aligned pointer.
+        Self {
+            tagged: unsafe { NonNull::new_unchecked(raw) },
+        }
+    }
+
+    #[inline(always)]
+    fn with_tag_bit(&self, bit: usize, set: bool) -> Self {
+        let cloned = self.clone();
+        let raw = cloned.tagged.as_ptr();
+        std::mem::forget(cloned);
+        let tagged = raw.map_addr(|addr| (addr & !bit) | if set { bit } else { 0 });
+        // SAFETY: `raw` is non-null with alignment >= 8, so toggling a tag bit
+        // in `0..2` never yields a null address.
+        Self {
+            tagged: unsafe { NonNull::new_unchecked(tagged) },
+        }
+    }
+
+    /// Return a handle to the same shared quit cell tagged with whether this
+    /// owner is a non-Main owner (Green worker or parallel owner).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn with_non_main_owner(&self, non_main_owner: bool) -> Self {
+        self.with_tag_bit(NON_MAIN_OWNER_BIT, non_main_owner)
+    }
+
+    /// Return a handle to the same shared quit cell tagged with whether Main
+    /// is currently sitting inside a non-Lisp idle wait in `read_char`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn with_idle_in_read_char(&self, idle: bool) -> Self {
+        self.with_tag_bit(IDLE_IN_READ_CHAR_BIT, idle)
+    }
+
+    /// Whether this handle belongs to a non-Main owner.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn is_non_main_owner(&self) -> bool {
+        (self.tagged.as_ptr().addr() & NON_MAIN_OWNER_BIT) != 0
+    }
+
+    /// Whether Main is currently sitting inside a non-Lisp idle wait in
+    /// `read_char`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn is_idle_in_read_char(&self) -> bool {
+        (self.tagged.as_ptr().addr() & IDLE_IN_READ_CHAR_BIT) != 0
+    }
+
+    /// Return a handle to the underlying `QuitRequestCell` with all owner/view
+    /// tag bits cleared (#18052 NIT 5).
+    #[doc(hidden)]
+    pub fn untagged_cell_clone(&self) -> Self {
+        let raw = Arc::into_raw(self.clone_cell_arc()) as *mut u8;
+        debug_assert_eq!(raw.addr() & QUIT_REQUEST_TAG_MASK, 0);
+        // SAFETY: `Arc::into_raw` is non-null and >= 8-byte aligned.
+        Self {
+            tagged: unsafe { NonNull::new_unchecked(raw) },
+        }
+    }
+
+    /// Current drain epoch of the shared cell (moves atomically inside
+    /// `pending` whenever the pending count transitions to zero).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn drain_epoch(&self) -> u32 {
+        drain_epoch_of(self.cell().protocol.pending.load(Ordering::Acquire))
+    }
+
+    #[inline(always)]
+    fn owner_baseline(&self) -> Option<(u32, u32)> {
+        if self.is_non_main_owner() {
+            None
+        } else {
+            self.main_callback_peer_quit_baseline()
+        }
+    }
+
+    /// Number of unsuspended pending `C-g` presses owned by THIS owner (#18052 r8).
+    ///
+    /// Single source of truth for EVERY reader (`quit_flag_value`,
+    /// `project_quit_flag_read`, `quit_flag_projected_for_current_owner`,
+    /// `quit_pending`, `maybe_quit_slow`): honours non-Main deferral to Main
+    /// and Main's `read_char` callback peer baseline. Unwind/`let` suspensions
+    /// move owned presses into `Context::quit_suspensions` so `pending` drops
+    /// to zero while suspended (keeping both `maybe_quit` and `quit_pending`
+    /// on the fast path).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn owned_pending(&self) -> u32 {
+        let word = self.cell().protocol.pending.load(Ordering::Acquire);
+        if count_of(word) == 0 {
+            return 0;
+        }
+        self.owned_pending_slow(word)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn owned_pending_slow(&self, word: u64) -> u32 {
+        if self.keyboard_quit_deferred_to_main() {
+            return 0;
+        }
+        owned_pending_of(word, self.owner_baseline())
+    }
+
+    /// Single atomic load returning `Some((observation, owned))` iff this
+    /// owner owns at least one pending press in that same word (#18052 r8).
+    #[doc(hidden)]
+    #[inline]
+    pub fn observe_owned(&self) -> Option<(QuitObservation, u32)> {
+        let word = self.cell().protocol.pending.load(Ordering::Acquire);
+        if count_of(word) == 0 {
+            return None;
+        }
+        if self.keyboard_quit_deferred_to_main() {
+            return None;
+        }
+        let owned = owned_pending_of(word, self.owner_baseline());
+        if owned == 0 {
+            return None;
+        }
+        Some((
+            QuitObservation {
+                epoch: epoch_of(word),
+                drain_epoch: drain_epoch_of(word),
+                pending: count_of(word),
+            },
+            owned,
+        ))
+    }
+
+    /// Lock-free read of whether Main currently owns keyboard `C-g`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn main_owns_keyboard_quit(&self) -> bool {
+        self.cell().main_owns_keyboard_quit.load(Ordering::Acquire)
+    }
+
+    /// Publish Main's keyboard-quit ownership state from `Control`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn set_main_owns_keyboard_quit(&self, owns: bool) {
+        self.cell()
+            .main_owns_keyboard_quit
+            .store(owns, Ordering::Release);
+    }
+
+    /// True when this handle belongs to a non-Main owner AND Main currently
+    /// owns keyboard `C-g` (one atomic load, zero Control mutex).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn keyboard_quit_deferred_to_main(&self) -> bool {
+        self.is_non_main_owner() && self.main_owns_keyboard_quit()
     }
 
     /// The active GNU `quit_char` (`0..=0o377`) observed by input producers.
     #[inline(always)]
     pub fn quit_char(&self) -> i64 {
-        self.0.quit_char.load(Ordering::Relaxed)
+        self.cell().quit_char.load(Ordering::Relaxed)
     }
 
     /// Mirror a `set-quit-char` / `set-input-mode` update to all producers.
     #[inline(always)]
     pub fn set_quit_char(&self, quit: i64) {
-        self.0.quit_char.store(quit & 0o377, Ordering::Relaxed);
+        self.cell().quit_char.store(quit & 0o377, Ordering::Relaxed);
     }
 
     /// Raise the request `count` times (the input-bridge threads, on one or
@@ -229,7 +481,7 @@ impl QuitRequest {
     /// `force_quit_count == 3` rule, while adding at most one
     /// `QUIT_REQUEST_UNIT` per raised cell in [`ASYNC_ATTENTION`].
     pub fn request_n(&self, count: u32) {
-        self.0.protocol.request_n(count, &ASYNC_ATTENTION.word);
+        self.cell().protocol.request_n(count, &ASYNC_ATTENTION.word);
     }
 
     /// Raise the request once (the input-bridge threads, on a C-g).
@@ -237,78 +489,211 @@ impl QuitRequest {
         self.request_n(1);
     }
 
-    /// Whether the request is raised, without consuming it.
-    ///
-    /// Signed exact-caller rows besides the poll reader: the evaluator's
-    /// quit-request tests.
+    /// Whether the request is raised, without consuming it (tests only;
+    /// production code must read `owned_pending()` so deferral, baselines,
+    /// and unwind suspension are always honoured, #18052 r6 F2/F3).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline(always)]
     pub fn is_requested(&self) -> bool {
-        count_of(self.0.protocol.pending.load(Ordering::Relaxed)) != 0
+        count_of(self.cell().protocol.pending.load(Ordering::Relaxed)) != 0
     }
 
     /// One load of the epoch and the pending count together.
     ///
     /// A reader that must decide who owns the pending presses (the idle
     /// `read_char` reader against the scheduler's runnable set) decides on
-    /// this observation and then consumes with [`Self::take_if_epoch`], so a
-    /// press that lands after the decision is never taken under it.
+    /// this observation and then consumes with [`Self::take_owned_if_epoch`],
+    /// so a press that lands after the decision is never taken under it.
     #[doc(hidden)]
     #[inline]
     pub fn observe(&self) -> QuitObservation {
-        let word = self.0.protocol.pending.load(Ordering::Acquire);
+        let word = self.cell().protocol.pending.load(Ordering::Acquire);
         QuitObservation {
             epoch: epoch_of(word),
+            drain_epoch: drain_epoch_of(word),
             pending: count_of(word),
         }
     }
 
-    /// Consume every pending press, but only if no raise happened since
-    /// `epoch` was observed. `None` means the epoch moved: nothing was taken
-    /// and the caller must observe and decide again. `Some(n)` is the number
-    /// taken (possibly 0).
+    /// Raw test-only epoch consume (production code uses
+    /// [`Self::take_owned_if_epoch`], #18052 r6 F2/F3).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn take_if_epoch(&self, epoch: u32) -> Option<u32> {
-        self.0.protocol.take_if_epoch(epoch, &ASYNC_ATTENTION.word)
+        self.cell()
+            .protocol
+            .take_if_epoch(epoch, &ASYNC_ATTENTION.word)
     }
 
-    /// Consume one pending cross-thread quit press when `read_char` reads the
-    /// corresponding queued input event, releasing the [`ASYNC_ATTENTION`]
-    /// unit if the pending count drops to zero. Returns `true` if a bridge
-    /// press was pending and consumed.
-    ///
-    /// Signed exact-caller row: `Context::request_quit_from_keyboard_input`.
+    /// Consume ALL presses owned by THIS owner ([`Self::owned_pending`]) ONLY
+    /// if no raise happened since `epoch` was observed (single atomic CAS,
+    /// honouring non-Main deferral and Main's callback baseline, #18052 r6 F2a / r8).
     #[doc(hidden)]
     #[inline]
+    pub fn take_owned_if_epoch(&self, epoch: u32) -> Option<u32> {
+        if self.keyboard_quit_deferred_to_main() {
+            return Some(0);
+        }
+        self.cell().protocol.take_owned_if_epoch(
+            epoch,
+            self.owner_baseline(),
+            &ASYNC_ATTENTION.word,
+        )
+    }
+
+    /// Raw test-only bounded consume (production code uses `take_owned_pending`,
+    /// #18052 r6 F2/F3).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn consume_n(&self, limit: u32) -> u32 {
+        self.cell().protocol.consume_n(limit, &ASYNC_ATTENTION.word)
+    }
+
+    /// Raw test-only drain-epoch consume (#18052 r7 R5).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn consume_n_if_drain_epoch(&self, limit: u32, expected_drain_epoch: u32) -> u32 {
+        self.cell().protocol.consume_n_if_drain_epoch(
+            limit,
+            expected_drain_epoch,
+            &ASYNC_ATTENTION.word,
+        )
+    }
+
+    /// Raw test-only single-press consume (production code uses
+    /// [`Self::consume_one_owned`], #18052 r6 F2/F3).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
     pub fn consume_one(&self) -> bool {
-        self.0.protocol.consume_one(&ASYNC_ATTENTION.word)
+        self.cell().protocol.consume_one(&ASYNC_ATTENTION.word)
+    }
+
+    /// Consume ALL pending presses owned by THIS owner ([`Self::owned_pending`])
+    /// in ONE atomic CAS on `pending` (#18052 r5 / r8). Honours non-Main deferral
+    /// to Main and Main's `read_char` callback peer baseline, so it never takes
+    /// a `ParallelActive` peer's press.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn take_owned_pending(&self) -> u32 {
+        if count_of(self.cell().protocol.pending.load(Ordering::Acquire)) == 0 {
+            return 0;
+        }
+        self.take_owned_pending_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn take_owned_pending_slow(&self) -> u32 {
+        if self.keyboard_quit_deferred_to_main() {
+            return 0;
+        }
+        self.cell()
+            .protocol
+            .take_owned(self.owner_baseline(), &ASYNC_ATTENTION.word)
+    }
+
+    /// Consume at most one pending press strictly within [`Self::owned_pending`]
+    /// (for controlling-TTY 2nd-`C-g` emergency escape under `inhibit-quit`,
+    /// spending the escape press without ever touching a peer's baseline press).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn consume_one_owned(&self) -> bool {
+        if count_of(self.cell().protocol.pending.load(Ordering::Acquire)) == 0 {
+            return false;
+        }
+        self.consume_one_owned_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn consume_one_owned_slow(&self) -> bool {
+        if self.keyboard_quit_deferred_to_main() {
+            return false;
+        }
+        self.cell()
+            .protocol
+            .take_owned_up_to(1, self.owner_baseline(), &ASYNC_ATTENTION.word)
+            != 0
+    }
+
+    /// Single canonical owned overwrite rule (#18052 r6 F2/F4): consume ALL
+    /// presses owned by THIS owner (`take_owned_pending`) and account for
+    /// EVERY consumed press in `force_quit_count` using GNU's press-time rule
+    /// (`keyboard.c:12715-12719`) regardless of whether the new value is nil
+    /// or non-nil. Returns the number of owned presses consumed.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn overwrite_owned(&self, raw_was_nil: bool) -> u32 {
+        let consumed = self.take_owned_pending();
+        if consumed != 0 {
+            self.advance_force_quit_for_presses(raw_was_nil, consumed);
+        }
+        consumed
+    }
+
+    /// Current GNU `force_quit_count` value (`src/keyboard.c:12601`).
+    #[doc(hidden)]
+    #[inline]
+    pub fn force_quit_count(&self) -> u32 {
+        self.cell().force_quit_count.load(Ordering::Acquire)
     }
 
     /// Current GNU `force_quit_count` value for tests.
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-support"))]
     pub fn force_quit_count_for_test(&self) -> u32 {
-        self.0.force_quit_count.load(Ordering::Relaxed)
+        self.force_quit_count()
     }
 
-    /// Consume all pending cross-thread quit presses on the evaluator thread,
-    /// returning how many C-g presses were queued since the last drain.
-    ///
-    /// Signed exact-caller row: `Context::maybe_quit_slow`.
+    /// Raw test-only full drain (production code uses `take_owned_pending`,
+    /// #18052 r6 F2/F3).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn take_count(&self) -> u32 {
-        self.0.protocol.take_count(&ASYNC_ATTENTION.word)
+        self.cell().protocol.take_count(&ASYNC_ATTENTION.word)
     }
 
-    /// Consume the request on the evaluator thread: true when it was raised.
-    ///
-    /// Signed exact-caller row: `Context::maybe_quit_slow` and quit tests.
+    /// Raw test-only full drain returning bool (production code uses
+    /// `take_owned_pending`, #18052 r6 F2/F3).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn take(&self) -> bool {
         self.take_count() != 0
+    }
+
+    /// Advance GNU's `force_quit_count` (`src/keyboard.c:12715-12719`) at press
+    /// time for `presses` quit-character interrupts arriving when raw
+    /// `Vquit_flag` was `raw_quit_flag_was_nil` via ONE atomic `fetch_update`
+    /// RMW (zero load-then-store race, #18052 r6 F4):
+    /// press 1 computes `raw_quit_flag_was_nil ? 1 : force_quit_count + 1`, and
+    /// each additional press in the burst increments by 1. Nothing resets
+    /// `force_quit_count` on `quit-flag = nil`, matching GNU.
+    #[doc(hidden)]
+    #[inline]
+    pub fn advance_force_quit_for_presses(&self, raw_quit_flag_was_nil: bool, presses: u32) -> u32 {
+        if presses == 0 {
+            return self.force_quit_count();
+        }
+        let mut next = 0u32;
+        let _ =
+            self.cell()
+                .force_quit_count
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+                    next = if raw_quit_flag_was_nil {
+                        presses
+                    } else {
+                        cur.saturating_add(presses)
+                    };
+                    Some(next)
+                });
+        next
     }
 
     /// Advance GNU's `force_quit_count` (`src/keyboard.c:12715-12716`) for one
@@ -317,39 +702,65 @@ impl QuitRequest {
     #[doc(hidden)]
     #[inline]
     pub fn record_force_quit_press(&self, quit_flag_is_nil: bool) -> u32 {
-        let count = if quit_flag_is_nil {
-            1
-        } else {
-            self.0
-                .force_quit_count
-                .load(Ordering::Relaxed)
-                .saturating_add(1)
-        };
-        self.0.force_quit_count.store(count, Ordering::Relaxed);
-        count
+        self.advance_force_quit_for_presses(quit_flag_is_nil, 1)
     }
 
-    /// Lower the request without looking at it.
-    ///
-    /// Signed exact-caller row: `Context::maybe_quit_slow`'s clear path.
+    /// Read Main's active `(drain_epoch, pending)` peer-quit baseline while
+    /// Main is inside a `read_char` Lisp callback (#18052 SF2).
     #[doc(hidden)]
+    #[inline(always)]
+    pub fn main_callback_peer_quit_baseline(&self) -> Option<(u32, u32)> {
+        let word = self
+            .cell()
+            .main_callback_peer_quit_baseline
+            .load(Ordering::Relaxed);
+        if word & MAIN_CALLBACK_BASELINE_PRESENT == 0 {
+            None
+        } else {
+            Some((drain_epoch_of(word), count_of(word)))
+        }
+    }
+
+    /// Set or clear Main's `(drain_epoch, pending)` peer-quit baseline while
+    /// Main is inside a `read_char` Lisp callback (#18052 SF2).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn set_main_callback_peer_quit_baseline(&self, baseline: Option<(u32, u32)>) {
+        let word = match baseline {
+            None => 0,
+            Some((drain_epoch, pending)) => {
+                MAIN_CALLBACK_BASELINE_PRESENT | pack_pending_with_drain(0, drain_epoch, pending)
+            }
+        };
+        self.cell()
+            .main_callback_peer_quit_baseline
+            .store(word, Ordering::Relaxed);
+    }
+
+    /// Lower the request and reset `force_quit_count` (test harnesses only,
+    /// #18052 r6 F2/F3).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn clear(&self) {
         let _ = self.take_count();
-        self.0.force_quit_count.store(0, Ordering::Relaxed);
+        self.cell().force_quit_count.store(0, Ordering::Release);
     }
 }
 
-/// One observation of a [`QuitRequest`]: the raise epoch and the pending
-/// count, read together.
+/// One observation of a [`QuitRequest`]: the raise epoch, drain epoch, and
+/// pending count, read together from one atomic word (#18052 NIT 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QuitObservation {
-    /// Moves on every raise. Equal epochs mean no press landed in between.
+    /// Moves on every raise (24-bit wrapping). Equal epochs mean no press landed in between.
     pub epoch: u32,
-    /// Unread presses at the observation.
+    /// Moves on every drain-to-zero (24-bit wrapping).
+    pub drain_epoch: u32,
+    /// Unread presses at the observation (saturates at `u16::MAX`).
     pub pending: u32,
 }
 
+const MAIN_CALLBACK_BASELINE_PRESENT: u64 = 1 << 63;
 impl Default for QuitRequest {
     fn default() -> Self {
         Self::new()
@@ -379,17 +790,15 @@ thread_local! {
     static QUIT_REQUESTED_TLS: RefCell<Option<QuitRequest>> = const { RefCell::new(None) };
 }
 
-/// Check whether a quit is pending without needing `&mut Context`.
-/// The regex matcher calls this at jump/fail sites, mirroring GNU's
-/// `regex-emacs.c:4901,5236`. When it returns `true`, the caller
-/// should unwind its work so the next `maybe_quit()` poll can promote
-/// the pending flag to a `quit` signal.
+/// Check whether a quit has been requested on this thread without needing
+/// `&mut Context` (honouring non-Main deferral to Main and Main's `read_char`
+/// callback peer baseline).
 #[inline]
 pub fn quit_pending() -> bool {
     QUIT_REQUESTED_TLS.with(|cell| {
         cell.borrow()
             .as_ref()
-            .is_some_and(QuitRequest::is_requested)
+            .is_some_and(|req| req.owned_pending() != 0)
     })
 }
 
@@ -485,6 +894,7 @@ mod epoch_tests {
             request.observe(),
             QuitObservation {
                 epoch: again.epoch,
+                drain_epoch: again.drain_epoch.wrapping_add(1),
                 pending: 0
             }
         );

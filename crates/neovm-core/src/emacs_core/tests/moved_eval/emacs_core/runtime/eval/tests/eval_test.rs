@@ -11353,7 +11353,7 @@ fn lambda_and_condition_case_propagate_dynamic_cleanup_signals() {
 }
 
 #[test]
-fn fallible_cleanup_restores_a_pending_quit_flag() {
+fn fallible_cleanup_drops_pending_quit_flag_like_gnu() {
     crate::test_utils::init_test_tracing();
     let mut ctx = crate::test_utils::new_context();
     let quoted_error = Value::list(vec![Value::symbol("quote"), Value::symbol("error")]);
@@ -11368,12 +11368,30 @@ fn fallible_cleanup_restores_a_pending_quit_flag() {
     });
     ctx.set_quit_flag_value(Value::T);
 
+    // GNU `unbind_to` (`src/eval.c:3940-3962`): `quitf = Vquit_flag; Vquit_flag = Qnil;`
+    // When `do_one_unbind` longjmps out on a cleanup signal/throw, line 3960
+    // (`Vquit_flag = quitf`) is skipped, leaving `quit-flag` nil (#18052 SF1,
+    // attested against GNU Emacs 31.1 `a360712c9d`).
     assert!(matches!(
         ctx.unbind_to_result(0).kinded_ref(),
         Err(FlowRef::Signal(_))
     ));
-    assert_eq!(ctx.quit_flag_value(), Value::T);
+    assert_eq!(ctx.quit_flag_value(), Value::NIL);
     assert!(ctx.specpdl().is_empty());
+
+    // Conversely, when the BODY signals and cleanup returns normally, GNU
+    // reaches `eval.c:3960` and restores `quit-flag` to `t`.
+    let res = ctx
+        .eval_str(
+            r#"(let ((inhibit-quit t))
+                 (setq quit-flag t)
+                 (condition-case nil
+                     (unwind-protect (error "body") 123)
+                   (error nil))
+                 (prog1 quit-flag (setq quit-flag nil)))"#,
+        )
+        .expect("body-error normal-cleanup");
+    assert_eq!(res, Value::T);
 }
 
 #[test]

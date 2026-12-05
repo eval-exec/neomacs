@@ -726,14 +726,20 @@ impl CommandLoopHost for Context {
             //    quit is pending (GNU `keyboard.c:1409-1413`), turn it into an
             //    unread `quit-char`.
             if keys.is_empty() {
+                // Arbitrate any pending cross-thread `quit_requested` through
+                // `Control::claim_quit_for_idle_reader` before converting an
+                // owned `quit_flag` into an unread `quit-char` (#18052), so an
+                // empty key read never steals a runnable peer's `C-g`.
+                self.claim_pending_quit_for_idle_reader()?;
                 let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
-                let quit_flag = self.quit_flag_value();
+                let quit_flag = self.raw_quit_flag_value();
                 let is_while_no_input =
                     !throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0);
-                let quit_pending = !quit_flag.is_nil() || self.quit_requested.is_requested();
-                if quit_pending && !is_while_no_input {
-                    self.set_quit_flag_value(Value::NIL);
-                    self.quit_requested.clear();
+                if !quit_flag.is_nil() && !is_while_no_input {
+                    // Clear only Main's already-claimed raw `quit-flag` so a
+                    // `ParallelActive` peer's press or a subsequent physical
+                    // `C-g` in `quit_requested` is preserved (#18052 S3/r5).
+                    self.clear_claimed_quit_flag_for_unread_quit_char();
                     let quit_char = Value::fixnum(self.quit_char());
                     self.push_unread_command_event(quit_char);
                 }
@@ -1335,7 +1341,7 @@ impl CommandLoopHost for Context {
             return Ok(false);
         }
 
-        if self.inhibit_quit.is_truthy() {
+        if self.is_inhibit_quit_live() {
             return Ok(false);
         }
 
@@ -1343,7 +1349,7 @@ impl CommandLoopHost for Context {
             .keyboard
             .pending_input_events
             .push_front(event);
-        self.set_quit_flag_value(throw_on_input);
+        self.overwrite_owned_quit_flag(throw_on_input);
         self.maybe_quit()?;
         Ok(true)
     }

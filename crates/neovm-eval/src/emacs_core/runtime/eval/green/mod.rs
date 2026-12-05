@@ -271,9 +271,11 @@ impl Context {
         let main_thread = std::thread::current().id();
         let bootstrap = GreenBootstrap::capture(self);
         let baton = self.issue_green_baton()?;
+        let control: std::sync::Arc<scheduler::Control> = Default::default();
+        control.attach_quit_request(self.quit_requested.clone());
         self.install_green_runtime(Box::new(GreenRuntime {
             bootstrap,
-            control: Default::default(),
+            control,
             parked: std::cell::RefCell::new(host_service::WorldRootRegistry::new(
                 self.tagged_heap.heap_identity(),
             )),
