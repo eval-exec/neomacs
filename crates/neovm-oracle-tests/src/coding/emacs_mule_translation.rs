@@ -423,3 +423,73 @@ fn emacs_mule_translation_explicit_buffer_point_markers_and_undo() {
         ]],
     );
 }
+
+#[test]
+fn emacs_mule_translation_unibyte_buffer_undo_and_after_change_use_logical_count() {
+    assert_translation(
+        r###"(progn
+(defvar neomacs-mule20145-hook-events nil)
+(defun neomacs-mule20145-unibyte-after-change (beg end oldlen)
+  (push (list beg end oldlen) neomacs-mule20145-hook-events))
+(defun neomacs-mule20145-unibyte-undo (value markers)
+  (cond ((markerp value)
+         (let ((name (car (rassq value markers))))
+           (if name (list 'marker name)
+             (list 'unknown-marker (marker-position value) (marker-insertion-type value)))))
+        ((stringp value)
+         (list 'text (multibyte-string-p value) (string-to-list value)))
+        ((consp value)
+         (cons (neomacs-mule20145-unibyte-undo (car value) markers)
+               (neomacs-mule20145-unibyte-undo (cdr value) markers)))
+        (t value)))
+(defun neomacs-mule20145-unibyte-state (region suffix)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (buffer-enable-undo)
+    (insert "PRE")
+    (let* ((from (point))
+           (source (concat "ab" (unibyte-string #x81 #xe9))))
+      (when region (insert source))
+      (let ((old-end (point)))
+        (insert suffix)
+        (unless region (goto-char from))
+        (let* ((to (if region old-end (point-max)))
+               (origin (point))
+               (markers (list (cons 'from-nil (copy-marker from nil))
+                              (cons 'from-t (copy-marker from t))
+                              (cons 'to-nil (copy-marker to nil))
+                              (cons 'to-t (copy-marker to t))
+                              (cons 'safe-interior
+                                    (copy-marker (if region (1+ from) 2) nil))))
+               (enable-character-translation t)
+               (standard-translation-table-for-decode
+                (dispfix--make-tbl '((?a . (([?a ?b] . ?Z)))))))
+          (setq-local neomacs-mule20145-hook-events nil)
+          (add-hook 'after-change-functions #'neomacs-mule20145-unibyte-after-change nil t)
+          (setq buffer-undo-list nil)
+          (let* ((result (condition-case err
+                             (list 'ok
+                                   (if region
+                                       (decode-coding-region from old-end 'emacs-mule-unix)
+                                     (decode-coding-string source 'emacs-mule-unix nil (current-buffer))))
+                           (error (list 'error err))))
+                 (text (buffer-substring (point-min) (point-max))))
+            (list (if region 'region 'buffer) suffix
+                  (list 'origin origin 'point (point))
+                  (multibyte-string-p text) result (string-to-list text)
+                  (dispfix--props text)
+                  (mapcar (lambda (entry)
+                            (list (car entry) (marker-position (cdr entry))
+                                  (marker-insertion-type (cdr entry))))
+                          markers)
+                  (neomacs-mule20145-unibyte-undo buffer-undo-list markers)
+                  (nreverse neomacs-mule20145-hook-events))))))))
+(list (neomacs-mule20145-unibyte-state t "SUFFIX")
+      (neomacs-mule20145-unibyte-state t "")
+      (neomacs-mule20145-unibyte-state nil "SUFFIX")
+      (neomacs-mule20145-unibyte-state nil "")))"###,
+        expect![[
+            r###""OK ((region \"SUFFIX\" (origin 14 point 13) nil (ok 2) (80 82 69 90 195 169 83 85 70 70 73 88) ((5 6 (charset latin-iso8859-1))) ((from-nil 4 nil) (from-t 4 t) (to-nil 7 nil) (to-t 7 t) (safe-interior 4 nil)) ((4 . 6) ((text nil (97 98 129 233)) . 4) ((marker from-t) . 4) ((marker to-nil) . -4) ((marker safe-interior) . -1)) ((4 6 4))) (region \"\" (origin 8 point 7) nil (ok 2) (80 82 69 90 195 169) ((5 6 (charset latin-iso8859-1))) ((from-nil 4 nil) (from-t 4 t) (to-nil 7 nil) (to-t 7 t) (safe-interior 4 nil)) ((4 . 6) ((text nil (97 98 129 233)) . 4) ((marker from-t) . 4) ((marker to-nil) . -4) ((marker safe-interior) . -1)) ((4 6 4))) (buffer \"SUFFIX\" (origin 4 point 4) nil (ok 2) (80 82 69 90 195 169 83 85 70 70 73 88) ((5 6 (charset latin-iso8859-1))) ((from-nil 4 nil) (from-t 7 t) (to-nil 13 nil) (to-t 13 t) (safe-interior 2 nil)) ((4 . 6)) ((4 6 0))) (buffer \"\" (origin 4 point 4) nil (ok 2) (80 82 69 90 195 169) ((5 6 (charset latin-iso8859-1))) ((from-nil 4 nil) (from-t 7 t) (to-nil 4 nil) (to-t 7 t) (safe-interior 2 nil)) ((4 . 6)) ((4 6 0))))""###
+        ]],
+    );
+}
