@@ -1090,3 +1090,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/deterministic_order_test.rs"]
 mod deterministic_order_tests;
+
+#[cfg(test)]
+#[path = "tests/section_preflight_test.rs"]
+mod section_preflight_tests;
