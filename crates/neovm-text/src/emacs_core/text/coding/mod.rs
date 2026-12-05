@@ -4293,7 +4293,7 @@ pub(crate) struct ResolvedTranslationTables {
     max_lookup: usize,
 }
 
-enum TranslationMatch {
+pub(crate) enum TranslationMatch {
     Single(u32, usize),
     Multiple(Vec<u32>, usize),
     Incomplete,
@@ -4310,6 +4310,12 @@ impl ResolvedTranslationTables {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.tables.is_empty()
+    }
+
+    /// Keep captured table objects live while destination preparation calls
+    /// Lisp. Ordinary decodes never need these additional owning handles.
+    pub(crate) fn retain_tables(&self) -> Vec<neovm_value::error::RetainedLispValue> {
+        self.tables.iter().copied().map(Into::into).collect()
     }
 
     /// Mirror GNU `get_translation_table(attrs, encodep, &max_lookup)`
@@ -4521,6 +4527,103 @@ impl ResolvedTranslationTables {
         TranslationMatch::NoMatch
     }
 
+    /// Lookup one decode head while matching against the original GNU int
+    /// words. The caller handles annotations and supplies a nonempty slice
+    /// whose first word is nonnegative. The returned scalar is the fallback
+    /// after chained single-character mappings; FROM vectors still compare
+    /// against the original head, not that transformed scalar.
+    ///
+    /// Match lengths count integer units, including any annotation words in
+    /// the slice. Incomplete leaves LAST/refill policy to the producer. No
+    /// Lisp values escape this call; replacement vectors own plain scalars.
+    pub(crate) fn translate_decode_units(
+        &self,
+        original_units: &[i32],
+        mode: SymbolMode,
+    ) -> (u32, TranslationMatch) {
+        let head = original_units[0];
+        debug_assert!(head >= 0, "the producer handles annotation heads");
+        let (scalar, trans) = self.lookup_step(head as u32, mode);
+        let matched = if trans.is_nil() {
+            TranslationMatch::NoMatch
+        } else {
+            Self::match_decode_translation(trans, original_units, scalar)
+        };
+        (scalar, matched)
+    }
+
+    /// GNU get_translation compares signed buffer words without skipping
+    /// annotation packets (coding.c:6963-6991). Keep the encode matcher above
+    /// separate: consume_chars prepares a different lookup buffer.
+    fn match_decode_translation(
+        trans: Value,
+        original_units: &[i32],
+        scalar: u32,
+    ) -> TranslationMatch {
+        if let Some(n) = trans
+            .as_fixnum()
+            .filter(|&n| (0..=neovm_value::emacs_char::MAX_CHAR as i64).contains(&n))
+        {
+            return TranslationMatch::Single(n as u32, 1);
+        }
+        if let Some(vector) = trans.as_vector_data() {
+            let chars = vector
+                .iter()
+                .filter_map(|value| value.as_fixnum().map(|n| n as u32))
+                .collect();
+            return TranslationMatch::Multiple(chars, 1);
+        }
+        let mut tail = trans;
+        while tail.is_cons() {
+            let pair = tail.cons_car();
+            tail = tail.cons_cdr();
+            if !pair.is_cons() {
+                continue;
+            }
+            let from_value = pair.cons_car();
+            let Some(from) = from_value.as_vector_data() else {
+                continue;
+            };
+            if from.is_empty() {
+                continue;
+            }
+            let mut matched = true;
+            for (index, value) in from.iter().enumerate() {
+                let Some(&word) = original_units.get(index) else {
+                    // GNU stops on the first incomplete candidate; a later
+                    // shorter alternative does not override this prefix.
+                    return TranslationMatch::Incomplete;
+                };
+                if value.as_fixnum() != Some(i64::from(word)) {
+                    matched = false;
+                    break;
+                }
+            }
+            if !matched {
+                continue;
+            }
+            let consumed = from.len();
+            let to = pair.cons_cdr();
+            if to.is_nil() {
+                // get_translation sets FROM length before returning nil;
+                // produce_chars emits its fallback once and consumes FROM.
+                return TranslationMatch::Single(scalar, consumed);
+            }
+            if let Some(n) = to.as_fixnum() {
+                return TranslationMatch::Single(n as u32, consumed);
+            }
+            if let Some(vector) = to.as_vector_data() {
+                let chars = vector
+                    .iter()
+                    .filter_map(|value| value.as_fixnum().map(|n| n as u32))
+                    .collect();
+                return TranslationMatch::Multiple(chars, consumed);
+            }
+            return TranslationMatch::NoMatch;
+        }
+        TranslationMatch::NoMatch
+    }
+
     /// Translate decoded Emacs multibyte bytes (`produce_chars`,
     /// `src/coding.c:7017-7075`, with `last_block = true`).
     pub(crate) fn translate_for_decode(&self, emacs_bytes: &[u8], mode: SymbolMode) -> Vec<u8> {
@@ -4531,7 +4634,7 @@ impl ResolvedTranslationTables {
         let mut byte = 0usize;
         while byte < emacs_bytes.len() {
             let (ch, len) = neovm_value::emacs_char::string_char(&emacs_bytes[byte..]);
-            chars.push(ch.code());
+            chars.push(ch.code() as i32);
             byte += len;
         }
         let mut out = Vec::with_capacity(emacs_bytes.len());
@@ -4542,29 +4645,24 @@ impl ResolvedTranslationTables {
         };
         let mut idx = 0usize;
         while idx < chars.len() {
-            let (c, trans) = self.lookup_step(chars[idx], mode);
-            if trans.is_nil() {
-                push_char(c, &mut out);
-                idx += 1;
-            } else {
-                match Self::match_translation(trans, c, &chars[idx + 1..]) {
-                    TranslationMatch::Single(tc, from_n) => {
+            let (c, translated) = self.translate_decode_units(&chars[idx..], mode);
+            match translated {
+                TranslationMatch::Single(tc, from_n) => {
+                    push_char(tc, &mut out);
+                    idx += from_n;
+                }
+                TranslationMatch::Multiple(tcs, from_n) => {
+                    for tc in tcs {
                         push_char(tc, &mut out);
-                        idx += from_n;
                     }
-                    TranslationMatch::Multiple(tcs, from_n) => {
-                        for tc in tcs {
-                            push_char(tc, &mut out);
-                        }
-                        idx += from_n;
-                    }
-                    TranslationMatch::Incomplete | TranslationMatch::NoMatch => {
-                        // GNU `produce_chars` (`src/coding.c:7028-7040`): on
-                        // `last_block`, an unmatched or incomplete sequence
-                        // falls through and emits `c`.
-                        push_char(c, &mut out);
-                        idx += 1;
-                    }
+                    idx += from_n;
+                }
+                TranslationMatch::Incomplete | TranslationMatch::NoMatch => {
+                    // GNU `produce_chars` (`src/coding.c:7028-7040`): on
+                    // `last_block`, an unmatched or incomplete sequence
+                    // falls through and emits `c`.
+                    push_char(c, &mut out);
+                    idx += 1;
                 }
             }
         }
