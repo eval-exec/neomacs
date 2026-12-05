@@ -8,9 +8,19 @@ use neomacs_gui_tests::{
 };
 use std::{
     path::{Path, PathBuf},
+    process::{Child, Command},
     thread,
     time::Duration,
 };
+
+struct OwnedChild(Child);
+
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 #[test]
 fn extended_native_key_bindings_match_initialized_gnu_on_wayland() {
@@ -43,6 +53,7 @@ fn compare(backend: GuiBackend) {
         GuiBackend::LinuxX11,
         oracle_session.env().to_vec(),
         oracle_ready.clone(),
+        oracle_root.clone(),
     );
     let mut command = CommandSpec {
         program: neomacs_test_oracle::gnu::gnu_oracle().executable_path(),
@@ -64,7 +75,7 @@ fn compare(backend: GuiBackend) {
     let output = ProcessGuiCommandRunner.run(
         &command,
         &GuiArtifactSet::new(&oracle_root, GuiBackend::LinuxX11, "extended-keysyms"),
-        &GuiRunOptions::with_timeout(Duration::from_secs(30)),
+        &GuiRunOptions::with_timeout(Duration::from_secs(45)),
     );
     input.join().unwrap().unwrap();
     let output = output.unwrap();
@@ -82,11 +93,33 @@ fn compare(backend: GuiBackend) {
         _ => DisplayHarness::for_backend(backend).start_session(&artifacts),
     }
     .unwrap();
+    // Sway starts with WLR_LIBINPUT_NO_DEVICES=1, so seat0 has no
+    // WL_SEAT_CAPABILITY_KEYBOARD until a virtual keyboard attaches. Holding
+    // one idle wtype device alive keeps the seat's keyboard capability present
+    // before Neomacs connects so winit binds wl_keyboard once and receives
+    // wl_keyboard.enter (`frame-focus-state` = t) before key injection begins.
+    let _keyboard_holder = (backend == GuiBackend::LinuxWayland).then(|| {
+        let program = std::env::var_os("NEOMACS_GUI_WTYPE").unwrap_or_else(|| "wtype".into());
+        let mut cmd = Command::new(program);
+        for (key, value) in session.env() {
+            cmd.env(key, value);
+        }
+        OwnedChild(
+            cmd.args(["-s", "120000"])
+                .spawn()
+                .expect("wtype is required to hold a Wayland virtual keyboard"),
+        )
+    });
     if backend == GuiBackend::LinuxX11 {
         install_x11_keymap(session.env(), &artifacts).unwrap();
     }
     let ready = artifacts.join("ready");
-    let input = inject_after_ready(backend, session.env().to_vec(), ready.clone());
+    let input = inject_after_ready(
+        backend,
+        session.env().to_vec(),
+        ready.clone(),
+        artifacts.clone(),
+    );
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release/neomacs"));
@@ -99,12 +132,15 @@ fn compare(backend: GuiBackend) {
     .with_program(binary)
     .with_env("NEOMACS_DEBUG_SURFACE_READBACK", "10000")
     .with_env("NEOMACS_EXTENDED_KEYS_READY", ready.to_string_lossy());
+    if backend == GuiBackend::LinuxWayland {
+        plan = plan.with_env("NEOMACS_EXTENDED_KEYS_WAIT_FOCUS", "1");
+    }
     for (key, value) in session.env() {
         plan = plan.with_env(key.clone(), value.clone());
     }
     let result = plan.run_with(
         &mut ProcessGuiCommandRunner,
-        GuiRunOptions::with_timeout(Duration::from_secs(30)),
+        GuiRunOptions::with_timeout(Duration::from_secs(45)),
     );
     input.join().unwrap().unwrap();
     let result = result.unwrap();
@@ -148,9 +184,10 @@ fn inject_after_ready(
     backend: GuiBackend,
     env: Vec<(String, String)>,
     ready: PathBuf,
+    artifacts: PathBuf,
 ) -> thread::JoinHandle<Result<(), String>> {
     thread::spawn(move || {
-        let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(25));
+        let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(30));
         let pid = loop {
             if let Ok(pid) = std::fs::read_to_string(&ready)
                 && let Ok(pid) = pid.trim().parse::<u32>()
@@ -166,28 +203,48 @@ fn inject_after_ready(
         match backend {
             GuiBackend::LinuxX11 => {
                 let window = loop {
-                    if let Ok(output) =
-                        command(&env, "xdotool", &["search", "--onlyvisible", "--pid", &pid])
-                        && let Some(window) = output.lines().next()
+                    if let Ok(output) = command(
+                        &env,
+                        &artifacts,
+                        "xdotool",
+                        &["search", "--onlyvisible", "--pid", &pid],
+                    ) && let Some(window) = output.lines().next()
                     {
                         break window.to_owned();
                     }
                     if deadline.is_expired() {
                         return Err(format!(
                             "native X11 window for PID {pid} was not published; visible windows: {}",
-                            visible_x11_windows(&env)
+                            visible_x11_windows(&env, &artifacts)
                         ));
                     }
                     thread::sleep(Duration::from_millis(20));
                 };
-                command(&env, "xdotool", &["windowfocus", "--sync", &window])?;
+                command(
+                    &env,
+                    &artifacts,
+                    "xdotool",
+                    &["windowfocus", "--sync", &window],
+                )?;
                 let mut args: Vec<&str> =
                     vec!["key", "--clearmodifiers", "--delay", "80", "Shift_L"];
                 args.extend(keys.iter().map(String::as_str));
                 args.push("ctrl+shift+F20");
-                command(&env, "xdotool", &args)?;
+                command(&env, &artifacts, "xdotool", &args)?;
             }
             GuiBackend::LinuxWayland => {
+                // Both Lisp (`frame-focus-state` = t before `ready` was written)
+                // and Sway's IPC tree must agree the editor owns keyboard focus
+                // before `wtype` injects the first key.
+                let runtime = env
+                    .iter()
+                    .find(|(key, _)| key == "XDG_RUNTIME_DIR")
+                    .map(|(_, value)| value.as_str())
+                    .ok_or_else(|| "private Wayland XDG_RUNTIME_DIR missing".to_owned())?;
+                let _focused = crate::wayland_readiness::wait_for_focused_child(
+                    Path::new(runtime),
+                    &artifacts,
+                );
                 // Activate the virtual keyboard's modifier state before the
                 // measured sequence. F13 is the first nonmodifier key, and
                 // every measured key must dispatch exactly once.
@@ -200,7 +257,7 @@ fn inject_after_ready(
                 ]);
                 let program =
                     std::env::var_os("NEOMACS_GUI_WTYPE").unwrap_or_else(|| "wtype".into());
-                command(&env, Path::new(&program), &args)?;
+                command(&env, &artifacts, Path::new(&program), &args)?;
             }
             _ => unreachable!("Linux-only test backend"),
         }
@@ -260,6 +317,7 @@ fn install_x11_keymap(env: &[(String, String)], artifacts: &Path) -> Result<(), 
     let program = std::env::var_os("NEOMACS_GUI_XKBCOMP").unwrap_or_else(|| "xkbcomp".into());
     command(
         env,
+        artifacts,
         Path::new(&program),
         &["-w", "0", &path.to_string_lossy(), &display.1],
     )?;
@@ -268,6 +326,7 @@ fn install_x11_keymap(env: &[(String, String)], artifacts: &Path) -> Result<(), 
 
 fn command(
     env: &[(String, String)],
+    artifacts_dir: &Path,
     program: impl AsRef<Path>,
     args: &[&str],
 ) -> Result<String, String> {
@@ -277,8 +336,7 @@ fn command(
         env: env.to_vec(),
     };
     let artifacts = GuiArtifactSet::new(
-        neomacs_infra::workspace_root()
-            .join(format!("tmp/issue398/input-tools-{}", std::process::id())),
+        artifacts_dir.join("input-tools"),
         GuiBackend::LinuxX11,
         "input",
     );
@@ -286,7 +344,7 @@ fn command(
         .run(
             &spec,
             &artifacts,
-            &GuiRunOptions::with_timeout(Duration::from_secs(10)),
+            &GuiRunOptions::with_timeout(Duration::from_secs(25)),
         )
         .map_err(|error| format!("{} {args:?}: {error}", program.as_ref().display()))?;
     if output.timed_out || output.exit_code != Some(0) {
@@ -301,9 +359,10 @@ fn command(
     Ok(output.stdout)
 }
 
-fn visible_x11_windows(env: &[(String, String)]) -> String {
+fn visible_x11_windows(env: &[(String, String)], artifacts: &Path) -> String {
     command(
         env,
+        artifacts,
         "xdotool",
         &[
             "search",
