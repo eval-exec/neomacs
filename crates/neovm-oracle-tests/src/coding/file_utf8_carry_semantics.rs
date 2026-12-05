@@ -9,6 +9,9 @@
 //! handling; `decode_coding_gap` (8014ff) still runs post-read conversion.
 //! `produce_charset`/`produce_annotation` (7247ff) explain why buffer text
 //! properties are included, not just the resulting characters.
+//! `src/fileio.c::Finsert_file_contents` (4066ff, 4182ff) selects byte
+//! slices; its conversion/REPLACE path (4675ff, 4770ff) preserves matching
+//! ends and returns zero inserted characters for identical content.
 //!
 //! The shared Lisp probe uses public APIs, raw-byte writes and .el names with
 //! an explicit prefer-utf-8 filename rule. No GNU outputs are invented here:
@@ -50,26 +53,39 @@ fn oracle_file_utf8_carry_registered_post_read_hook() {
 }
 
 #[test]
+fn oracle_file_utf8_carry_boundary_decode_matrix() {
+    crate::common::assert_oracle_parity_with_shared_tempdir(&form(
+        "(neomacs-r16-boundary-file-matrix)",
+    ));
+}
+
+#[test]
+fn oracle_file_utf8_carry_null_byte_detection_fallback_matrix() {
+    crate::common::assert_oracle_parity_with_shared_tempdir(&form(
+        "(neomacs-r16-null-byte-file-matrix)",
+    ));
+}
+
+#[test]
+fn oracle_file_utf8_carry_byte_slices_preserve_selected_extent() {
+    crate::common::assert_oracle_parity_with_shared_tempdir(&form(
+        "(neomacs-r16-sliced-file-matrix)",
+    ));
+}
+
+#[test]
+fn oracle_file_utf8_carry_multibyte_and_identical_replace() {
+    crate::common::assert_oracle_parity_with_shared_tempdir(&form(
+        "(neomacs-r16-replace-file-matrix)",
+    ));
+}
+
+#[test]
 fn oracle_file_utf8_carry_full_file_open_fixture() {
-    // Both processes receive these exact source bytes via the same Elisp form;
-    // never compare the repository fixture with GNU's installed bytecomp.el.
-    // This is 258,413 bytes on the R16 baseline. Quote only Lisp's string
-    // delimiters so Unicode and multiline source remain unchanged.
-    let fixture = include_str!("../../../../lisp/emacs-lisp/bytecomp.el");
-    let mut literal = String::with_capacity(fixture.len() + 2);
-    literal.push('"');
-    for character in fixture.chars() {
-        if matches!(character, '"' | '\\') {
-            literal.push('\\');
-        }
-        literal.push(character);
-    }
-    literal.push('"');
-    let call = format!(
-        "(let ((raw (encode-coding-string {literal} 'utf-8-unix)))\n\
-           (unless (= (length raw) {}) (error \"fixture byte length changed\"))\n\
-           (neomacs-r16-full-fixture-case raw))",
-        fixture.len(),
-    );
-    crate::common::assert_oracle_parity_with_shared_tempdir(&form(&call));
+    // Both processes construct identical raw bytes from the shared probe:
+    // 250000 bytes of ASCII/LF with eighteen high bytes encoding seven
+    // Unicode characters at byte 78000. No generated Lisp tree is included.
+    crate::common::assert_oracle_parity_with_shared_tempdir(&form(
+        "(neomacs-r16-full-fixture-case (neomacs-r16-generated-file-bytes))",
+    ));
 }

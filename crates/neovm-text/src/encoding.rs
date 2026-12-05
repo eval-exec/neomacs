@@ -6211,6 +6211,69 @@ impl<'a> ValidatedFileGap<'a> {
     }
 }
 
+/// Exercise the actual source-bound constructor from an evaluator test host.
+/// The override changes only codec policy after complete-source detection, so
+/// a rejected codec cannot hide behind unavailable detector evidence.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn validated_file_gap_chars_for_test<H: TextHost>(
+    ctx: &H,
+    bytes: &[u8],
+    coding_override: Option<RuntimeCodingSystem>,
+) -> Option<usize> {
+    use crate::emacs_core::coding::read_detection::{FileUtf8Evidence, select_for_file_gap};
+    let entry = CodingEntry::FileGap;
+    let EntryDetection::Here(block) = entry.detection() else {
+        panic!("file-gap test fixture must own detection");
+    };
+    let mut coding = RuntimeCodingSystem::from_symbol(intern("prefer-utf-8"));
+    let mut reported = coding;
+    let mut effective = EffectiveDecoder::Configured;
+    let selected = select_for_file_gap(
+        ctx.coding_systems(),
+        coding,
+        bytes,
+        block,
+        ctx.symbol_mode(),
+        false,
+    );
+    apply_read_selection(
+        selected.selection(),
+        &mut coding,
+        &mut reported,
+        &mut effective,
+    );
+    let input = selected.into_input();
+    assert!(matches!(
+        input.evidence(),
+        FileUtf8Evidence::Complete { .. }
+    ));
+    assert!(std::ptr::eq(input.bytes(), bytes));
+    let (coding, effective) = match coding_override {
+        Some(override_coding) => (override_coding, EffectiveDecoder::Configured),
+        None => (coding, effective),
+    };
+    let codecs = ResolvedCodecs::resolve(ctx, coding, false, effective);
+    let translation = crate::emacs_core::coding::ResolvedTranslationTables::resolve_registered(
+        ctx, coding, false,
+    );
+    let dst_multibyte = ctx
+        .buffers()
+        .current_buffer()
+        .map_or(true, |buffer| buffer.get_multibyte());
+    ValidatedFileGap::from_detected(
+        input,
+        ctx,
+        entry,
+        coding,
+        &codecs,
+        dst_multibyte,
+        &translation,
+        runtime_coding_eol(ctx.coding_systems(), coding),
+    )
+    .map(|validated| validated.chars)
+}
+
 /// Shared non-hook decode pipeline used by both
 /// [`builtin_coding_string_in_context`] (decode path) and
 /// [`decode_raw_bytes_in_context`] (file and subprocess I/O).
@@ -7410,34 +7473,37 @@ fn decode_raw_bytes_in_context_body<H: TextHost>(
             state.effective_decoder
         });
 
-    let input = if entry == CodingEntry::FileGap {
-        let selected = crate::emacs_core::coding::read_detection::select_for_file_gap(
-            ctx.coding_systems(),
-            coding,
-            bytes,
-            crate::emacs_core::coding::SourceBlock::More,
-            ctx.symbol_mode(),
-            ctx.forwarded_variable_value(intern("inhibit-null-byte-detection"))
-                .unwrap_or(Value::NIL)
-                .is_truthy(),
-        );
-        apply_read_selection(
-            selected.selection(),
-            &mut coding,
-            &mut reported_coding,
-            &mut effective_decoder,
-        );
-        DecodeInput::FileGap(selected.into_input())
-    } else {
-        apply_entry_detection(
-            ctx,
-            entry,
-            bytes,
-            &mut coding,
-            &mut reported_coding,
-            &mut effective_decoder,
-        );
-        DecodeInput::Raw(bytes)
+    let input = match (entry, entry.detection()) {
+        (CodingEntry::FileGap, EntryDetection::Here(block)) => {
+            let selected = crate::emacs_core::coding::read_detection::select_for_file_gap(
+                ctx.coding_systems(),
+                coding,
+                bytes,
+                block,
+                ctx.symbol_mode(),
+                ctx.forwarded_variable_value(intern("inhibit-null-byte-detection"))
+                    .unwrap_or(Value::NIL)
+                    .is_truthy(),
+            );
+            apply_read_selection(
+                selected.selection(),
+                &mut coding,
+                &mut reported_coding,
+                &mut effective_decoder,
+            );
+            DecodeInput::FileGap(selected.into_input())
+        }
+        _ => {
+            apply_entry_detection(
+                ctx,
+                entry,
+                bytes,
+                &mut coding,
+                &mut reported_coding,
+                &mut effective_decoder,
+            );
+            DecodeInput::Raw(bytes)
+        }
     };
 
     context_coding_name(ctx, Value::from_sym_id(coding.symbol()))?;

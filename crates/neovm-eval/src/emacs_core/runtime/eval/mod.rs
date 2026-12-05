@@ -8083,6 +8083,10 @@ mod green_no_thread_census_tls_tests;
 #[path = "tests/dormant_context_eval_test.rs"]
 mod dormant_context_eval_tests;
 
+#[cfg(test)]
+#[path = "tests/file_gap_constructor_test.rs"]
+mod file_gap_constructor_tests;
+
 pub mod parked_context;
 pub use parked_context::{ParkResumeError, ParkedContext};
 

@@ -5707,8 +5707,10 @@ struct DetectInfo {
     utf8_extent: CanonicalUtf8Extent,
 }
 
-/// Strict scalar UTF-8 extent, distinct from GNU's deliberately broader
-/// detector acceptance (raw/extended/overlong forms still use its old path).
+/// Strict scalar UTF-8 extent. The detector also accepts raw C0/C1 forms,
+/// overlong encodings, surrogates and out-of-Unicode four-byte sequences;
+/// those retain the existing decoder path. Five-byte forms are rejected
+/// outright rather than accepted with unavailable reuse evidence.
 #[derive(Clone, Copy, Default)]
 enum CanonicalUtf8Extent {
     #[default]

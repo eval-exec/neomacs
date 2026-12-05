@@ -2,6 +2,14 @@ use super::super::{CODING_CAT_MAX, CodingCat, CodingDetectionBindings, SourceBlo
 use super::*;
 
 fn scan(bytes: &[u8], block: SourceBlock) -> super::super::UndecidedScan {
+    scan_with_null_policy(bytes, block, false)
+}
+
+fn scan_with_null_policy(
+    bytes: &[u8],
+    block: SourceBlock,
+    inhibit_null: bool,
+) -> super::super::UndecidedScan {
     let mut systems = [None; CODING_CAT_MAX];
     systems[CodingCat::Utf8Nosig as usize] = Some(intern("utf-8"));
     let bindings = CodingDetectionBindings {
@@ -16,7 +24,7 @@ fn scan(bytes: &[u8], block: SourceBlock) -> super::super::UndecidedScan {
         false,
         block,
         WalkStop::AtFirstFoundPreferUtf8,
-        false,
+        inhibit_null,
     )
 }
 
@@ -121,6 +129,99 @@ fn file_gap_utf8_raw_extended_overlong_surrogate_and_bom_do_not_mint_proof() {
 }
 
 #[test]
+fn file_gap_iso_escape_early_exit_does_not_mint_complete_utf8_evidence() {
+    // ESC 1 is an ISO-2022 end-composition escape. It precedes the first
+    // high byte, so the ASCII scan reaches its ISO detector early-exit arm.
+    let bytes = b"\x1b1ascii \xc3\xa9\n";
+    let text = std::str::from_utf8(bytes).expect("the whole source is canonical UTF-8");
+    let escape = bytes.iter().position(|&byte| byte == 0x1b).unwrap();
+    let first_high = bytes.iter().position(|&byte| !byte.is_ascii()).unwrap();
+    assert!(escape < first_high);
+    let mut iso = super::super::DetectInfo::default();
+    assert!(super::super::detect_iso_2022(bytes, 0, false, &mut iso));
+    assert_ne!(iso.found & super::super::MASK_ISO, 0);
+
+    for block in [SourceBlock::More, SourceBlock::Last] {
+        let scanned = scan(bytes, block);
+        assert_eq!(
+            scanned.di.checked & super::super::MASK_ISO,
+            super::super::MASK_ISO
+        );
+        // UTF-8 itself completed; the unavailable evidence specifically
+        // comes from the incomplete ordinary ASCII/EOL scan, not bad UTF-8.
+        assert!(matches!(
+            scanned.di.utf8_extent,
+            super::super::CanonicalUtf8Extent::Complete { chars }
+                if chars == text.chars().count()
+        ));
+        assert_eq!(scanned.file_utf8, FileUtf8Evidence::Unavailable);
+        assert!(matches!(
+            scan("1ascii é\n".as_bytes(), block).file_utf8,
+            FileUtf8Evidence::Complete { .. }
+        ));
+    }
+}
+
+#[test]
+fn file_gap_null_byte_policy_controls_complete_utf8_evidence() {
+    crate::test_utils::init_test_tracing();
+    let manager = super::super::CodingSystemManager::new();
+    let bytes = b"a\0\xc3\xa9\n";
+    let text = std::str::from_utf8(bytes).expect("NUL is valid canonical UTF-8");
+    let expected = FileUtf8Evidence::Complete {
+        chars: text.chars().count(),
+        eol: FileUtf8Eol::Lf,
+    };
+    for block in [SourceBlock::More, SourceBlock::Last] {
+        let ordinary = scan_with_null_policy(bytes, block, false);
+        assert!(ordinary.null_byte_found);
+        assert_eq!(
+            ordinary.di.rejected & super::super::MASK_UTF_8,
+            super::super::MASK_UTF_8
+        );
+        assert_eq!(ordinary.file_utf8, FileUtf8Evidence::Unavailable);
+
+        let inhibited = scan_with_null_policy(bytes, block, true);
+        assert!(!inhibited.null_byte_found);
+        assert_ne!(
+            inhibited.di.found & super::super::cat_mask(CodingCat::Utf8Nosig),
+            0
+        );
+        assert_eq!(inhibited.file_utf8, expected);
+
+        // Exercise the registered undecided policy as well as the scanner:
+        // GLOBAL supplies inhibit-null-byte-detection's actual input value.
+        for global in [false, true] {
+            let selected = select_for_file_gap(
+                &manager,
+                RuntimeCodingSystem::from_symbol(intern("prefer-utf-8")),
+                bytes,
+                block,
+                neovm_value::tagged::SymbolMode::Bare,
+                global,
+            );
+            if global {
+                assert!(matches!(
+                    selected.selection(),
+                    Some(CodingReadSelection::Rebase(coding))
+                        if coding.symbol() == intern("utf-8")
+                ));
+            }
+            let (source, evidence) = selected.into_input().into_parts();
+            assert!(std::ptr::eq(source, bytes.as_slice()));
+            assert_eq!(
+                evidence,
+                if global {
+                    expected
+                } else {
+                    FileUtf8Evidence::Unavailable
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn file_gap_evidence_collection_preserves_existing_detection_verdicts() {
     let mut systems = [None; CODING_CAT_MAX];
     systems[CodingCat::Utf8Nosig as usize] = Some(intern("utf-8"));
@@ -210,16 +311,30 @@ fn file_gap_read_selection_binds_evidence_to_original_source() {
 }
 
 #[test]
-fn file_gap_real_bytecomp_payload_carries_late_unicode_count_without_another_scan() {
-    let bytes = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../lisp/emacs-lisp/bytecomp.el"
-    ));
-    assert_eq!(bytes.len(), 258413);
+fn file_gap_generated_large_payload_carries_late_unicode_count_without_another_scan() {
+    let ascii_line = b"(generated-ascii-line 0123456789 abcdefghijklmnopqrstuvwxyz)\n";
+    let prefix_lines = 78_000 / ascii_line.len();
+    let suffix_lines = (250_000 - prefix_lines * ascii_line.len()) / ascii_line.len();
+    let unicode = "éλø界語漢字";
+    let unicode_chars = unicode.chars().count();
+    let ascii_bytes = (prefix_lines + suffix_lines) * ascii_line.len();
+    let mut bytes = ascii_line.repeat(prefix_lines);
+    let first_high_byte = bytes.len();
+    bytes.extend_from_slice(unicode.as_bytes());
+    bytes.extend_from_slice(&ascii_line.repeat(suffix_lines));
+    assert!((77_000..79_000).contains(&first_high_byte));
+    assert!((249_000..251_000).contains(&bytes.len()));
+    assert_eq!(unicode.len(), 18);
+    assert_eq!(unicode_chars, 7);
     assert_eq!(
-        scan(bytes, SourceBlock::More).file_utf8,
+        bytes.iter().filter(|byte| !byte.is_ascii()).count(),
+        unicode.len()
+    );
+    assert_eq!(bytes.len(), ascii_bytes + unicode.len());
+    assert_eq!(
+        scan(&bytes, SourceBlock::More).file_utf8,
         FileUtf8Evidence::Complete {
-            chars: 258402,
+            chars: ascii_bytes + unicode_chars,
             eol: FileUtf8Eol::Lf
         }
     );

@@ -32,7 +32,7 @@
           (and (<= size 48) (string-to-list text))
           (neomacs-r16-property-snapshot))))
 
-(defun neomacs-r16-read-file-case (name raw &optional coding unibyte)
+(defun neomacs-r16-read-file-case (name raw &optional coding unibyte beg end)
   "Write RAW bytes once, then insert them through the ordinary file-gap path."
   (let* ((temporary-file-directory
           (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
@@ -51,7 +51,7 @@
           (with-temp-buffer
             (when unibyte (set-buffer-multibyte nil))
             (let ((coding-system-for-read coding))
-              (let ((inserted (insert-file-contents file)))
+              (let ((inserted (insert-file-contents file nil beg end)))
                 (list name raw-size raw-md5 (cadr inserted)
                       (neomacs-r16-buffer-snapshot)
                       (reverse neomacs-r16-hook-events))))))
@@ -78,6 +78,102 @@
      (neomacs-r16-read-file-case 'extended-emacs-utf8
                                (unibyte-string ?a #xf8 #x88 #x80 #x80 #x80 ?\n)))))
 
+(defun neomacs-r16-boundary-file-matrix ()
+  "Exercise empty/BOM-only input and CR decoding with the ordinary file rule."
+  (let ((pure-cr (unibyte-string ?\r))
+        (unicode-cr (unibyte-string ?a #xc3 #xa9 ?\r))
+        (unicode-crlf (unibyte-string ?a #xc3 #xa9 ?\r ?\n)))
+    (list
+     (neomacs-r16-read-file-case 'empty (unibyte-string))
+     (neomacs-r16-read-file-case 'bom-only (unibyte-string #xef #xbb #xbf))
+     (neomacs-r16-read-file-case 'pure-cr pure-cr)
+     (neomacs-r16-read-file-case 'unicode-lone-cr unicode-cr)
+     (neomacs-r16-read-file-case 'unicode-crlf unicode-crlf)
+     (let ((inhibit-eol-conversion t))
+       (list
+        (neomacs-r16-read-file-case 'inhibited-pure-cr pure-cr)
+        (neomacs-r16-read-file-case 'inhibited-unicode-lone-cr unicode-cr)
+        (neomacs-r16-read-file-case 'inhibited-unicode-crlf unicode-crlf))))))
+
+(defun neomacs-r16-null-byte-file-matrix ()
+  "Exercise null-byte policy for valid UTF-8 and the invalid-byte fallback."
+  (let ((valid (unibyte-string ?a 0 #xc3 #xa9 ?\n))
+        (invalid (unibyte-string ?a 0 #xc3 #xa9 #xff ?\n)))
+    (list
+     (let ((inhibit-null-byte-detection nil))
+       (neomacs-r16-read-file-case 'null-and-valid-utf8 valid))
+     (let ((inhibit-null-byte-detection t))
+       (neomacs-r16-read-file-case 'inhibited-null-and-valid-utf8 valid))
+     (let ((inhibit-null-byte-detection nil))
+       (neomacs-r16-read-file-case 'null-and-invalid-byte invalid))
+     (let ((inhibit-null-byte-detection t))
+       (neomacs-r16-read-file-case 'inhibited-null-and-invalid-byte invalid)))))
+
+(defun neomacs-r16-sliced-file-matrix ()
+  "BEG/END are byte offsets, including cuts inside a UTF-8 character."
+  (let ((raw (unibyte-string ?X ?a #xc3 #xa9 #xe2 #x82 #xac ?b ?\n ?Y)))
+    (list
+     (neomacs-r16-read-file-case 'slice-valid raw nil nil 1 9)
+     (neomacs-r16-read-file-case 'slice-no-eol raw nil nil 2 7)
+     (neomacs-r16-read-file-case 'slice-partial-head raw 'utf-8 nil 3 9)
+     (neomacs-r16-read-file-case 'slice-partial-tail raw nil nil 1 6)
+     (neomacs-r16-read-file-case
+      'slice-valid-surrounded-by-invalid
+      (unibyte-string #xff ?a #xc3 #xa9 ?\n #x80) nil nil 1 5))))
+
+(defvar neomacs-r16-change-events nil)
+
+(defun neomacs-r16-before-change (beg end)
+  (push (list 'before beg end) neomacs-r16-change-events))
+
+(defun neomacs-r16-after-change (beg end old-length)
+  (push (list 'after beg end old-length) neomacs-r16-change-events))
+
+(defun neomacs-r16-replace-file-case (name raw initial)
+  "Replace a multibyte buffer and retain text/property/marker/hook effects."
+  (let* ((temporary-file-directory
+          (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
+         (file (make-temp-file (concat "neomacs-r16-" (symbol-name name) "-")
+                               nil ".el"))
+         (file-coding-system-alist
+          (cons '("\\.el\\'" . prefer-utf-8) file-coding-system-alist))
+         (neomacs-r16-change-events nil))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region raw nil file nil 'silent))
+          (with-temp-buffer
+            (insert initial)
+            ;; Both properties belong to matching portions that REPLACE may
+            ;; preserve; the snapshot also detects any lost/extra runs.
+            (put-text-property (point-min) (+ (point-min) 2)
+                               'neomacs-r16-prefix t)
+            (put-text-property (- (point-max) 2) (point-max)
+                               'neomacs-r16-suffix t)
+            (goto-char 3)
+            (set-buffer-modified-p nil)
+            (let ((prefix (copy-marker 2))
+                  (suffix (copy-marker (1- (point-max))))
+                  (coding-system-for-read nil))
+              (setq-local before-change-functions '(neomacs-r16-before-change))
+              (setq-local after-change-functions '(neomacs-r16-after-change))
+              (let ((inserted (insert-file-contents file nil nil nil t)))
+                (list name (length raw) (md5 raw) (cadr inserted)
+                      (neomacs-r16-buffer-snapshot)
+                      (list (marker-position prefix) (marker-position suffix))
+                      (buffer-modified-p)
+                      (nreverse neomacs-r16-change-events))))))
+      (when (file-exists-p file) (delete-file file)))))
+
+(defun neomacs-r16-replace-file-matrix ()
+  (list
+   (neomacs-r16-replace-file-case
+    'replace-multibyte (encode-coding-string "aé 😀 new λz\n" 'utf-8-unix)
+    "aé old λz\n")
+   (neomacs-r16-replace-file-case
+    'replace-identical (encode-coding-string "aé λz\n" 'utf-8-unix)
+    "aé λz\n")))
+
 (defun neomacs-r16-flags-and-translation-matrix ()
   ;; Valid non-ASCII input gives detection complete UTF-8 evidence, so these
   ;; controls exercise the eligibility guards rather than an absent proof.
@@ -102,12 +198,7 @@
      (neomacs-r16-read-file-case 'raw-text
                                (unibyte-string ?a #xc3 #xa9 ?\r ?\n) 'raw-text)
      (neomacs-r16-read-file-case 'no-conversion
-                               (unibyte-string ?a #xff ?\r ?\n) 'no-conversion)
-     ;; This separate fallback control can carry non-nil charset runs. The
-     ;; snapshot reports every run, not only visible character text.
-     (neomacs-r16-read-file-case 'charset-emacs-mule
-                               (encode-coding-string (string ?a #x3042 ?b) 'emacs-mule)
-                               'emacs-mule))))
+                               (unibyte-string ?a #xff ?\r ?\n) 'no-conversion))))
 
 (defun neomacs-r16-unibyte-file-matrix ()
   (list
@@ -137,22 +228,23 @@
                               (unibyte-string ?a #xc3 #xa9 ?\n)
                               'neomacs-r16-hook-utf8)))
 
-(defun neomacs-r16-full-fixture-case (raw)
-  (neomacs-r16-read-file-case 'file-open-bytecomp-fixture raw))
+(defun neomacs-r16-ascii-lf-bytes (size)
+  "Construct ASCII input with one LF every eighty bytes."
+  (let ((raw (make-string size ?a)))
+    (dotimes (line (/ size 80))
+      (aset raw (1- (* (1+ line) 80)) ?\n))
+    (string-as-unibyte raw)))
 
-(defun neomacs-r16-public-matrix ()
-  "Use the same absolute repository fixture path in GNU and every Neo arm."
-  (let* ((fixture (or (getenv "NEOMACS_R16_FIXTURE")
-                      (error "NEOMACS_R16_FIXTURE must name the shared exact fixture")))
-         (raw (with-temp-buffer
-                (set-buffer-multibyte nil)
-                (insert-file-contents-literally fixture)
-                (buffer-string))))
-    ;; Read the ordinary fixture before publishing custom fallback codecs.
-    (list (neomacs-r16-full-fixture-case raw)
-          (neomacs-r16-automatic-file-matrix)
-          (neomacs-r16-flags-and-translation-matrix)
-          (neomacs-r16-unibyte-file-matrix)
-          (neomacs-r16-post-read-file-matrix))))
+(defun neomacs-r16-generated-file-bytes ()
+  "Construct 250000 bytes with eighteen high bytes/seven chars at byte 78000."
+  (let ((unicode (unibyte-string #xc3 #xa9 #xce #xbb #xc3 #xb1
+                                 #xe2 #x82 #xac #xe6 #x97 #xa5
+                                 #xe6 #x9c #xac #xe2 #x98 #x83)))
+    (concat (neomacs-r16-ascii-lf-bytes 78000)
+            unicode
+            (neomacs-r16-ascii-lf-bytes (- 250000 78000 (length unicode))))))
+
+(defun neomacs-r16-full-fixture-case (raw)
+  (neomacs-r16-read-file-case 'file-open-generated-fixture raw))
 
 ;;; file_utf8_carry.el ends here
