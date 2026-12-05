@@ -227,6 +227,39 @@ impl Drop for ChildGuard {
     }
 }
 
+fn xim_servers_advertises_fcitx(xprop_output: &str) -> bool {
+    xprop_output.contains("@server=fcitx")
+}
+
+/// Minimal session D-Bus configuration with no `<standard_session_servicedirs/>`.
+///
+/// Using `--session` loads the host's `/usr/share/dbus-1/services`, causing
+/// `fcitx5` to auto-activate `xdg-desktop-portal`, `xdg-desktop-portal-gtk`,
+/// `xdg-document-portal`, `org.a11y.Bus`, and `PipeWire` inside the private
+/// headless Xvfb test session. Under CI load those portal activations can stall
+/// startup or leak background daemons after the test exits.
+fn hermetic_dbus_config(socket_tmpdir: &Path) -> String {
+    let dir = socket_tmpdir
+        .to_string_lossy()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!(
+        r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir={dir}</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"#
+    )
+}
+
 #[test]
 fn fcitx5_fullwidth_punctuation_is_text_and_f13_stays_a_key() {
     if std::env::var("NEOMACS_GUI_TEST_BACKEND").ok().as_deref() != Some("x11") {
@@ -236,11 +269,10 @@ fn fcitx5_fullwidth_punctuation_is_text_and_f13_stays_a_key() {
         return;
     }
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
+    let artifacts = neomacs_gui_tests::fresh_artifact_dir(root.join(format!(
         "target/neomacs-gui-tests/issue-458-{}",
         std::process::id()
-    ));
-    fs::create_dir_all(&artifacts).unwrap();
+    )));
     let session = DisplayHarness::Xvfb.start_session(&artifacts).unwrap();
     wait_for_x11(session.env()).unwrap();
     let config = artifacts.join("config");
@@ -274,11 +306,20 @@ fn fcitx5_fullwidth_punctuation_is_text_and_f13_stays_a_key() {
         ("XMODIFIERS".into(), "@im=fcitx".into()),
         ("GTK_IM_MODULE".into(), "fcitx".into()),
     ]);
+    let dbus_conf = artifacts.join("dbus.conf");
+    fs::write(&dbus_conf, hermetic_dbus_config(&std::env::temp_dir())).unwrap();
+    let dbus_log_path = artifacts.join("dbus.log");
+    let dbus_log = fs::File::create(&dbus_log_path).unwrap();
     let mut bus = ChildGuard(
         Command::new("dbus-daemon")
-            .args(["--session", "--nofork", "--print-address=1"])
+            .args([
+                &format!("--config-file={}", dbus_conf.display()),
+                "--nofork",
+                "--print-address=1",
+            ])
             .envs(env.iter().map(|(k, v)| (k, v)))
             .stdout(Stdio::piped())
+            .stderr(dbus_log)
             .spawn()
             .expect("private D-Bus daemon"),
     );
@@ -324,6 +365,29 @@ fn fcitx5_fullwidth_punctuation_is_text_and_f13_stays_a_key() {
         assert!(
             !deadline.is_expired(),
             "fcitx5 did not start; see {}",
+            artifacts.display()
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    // `fcitx5-remote --check` proves the D-Bus frontend is up, not that the
+    // XIM frontend has finished advertising `@server=fcitx` on the Xvfb root
+    // window (`XIM_SERVERS`). Wait for `XIM_SERVERS` before launching the
+    // editor so `XOpenIM` sees fcitx deterministically.
+    let xim_deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(8));
+    loop {
+        let xprop = Command::new("xprop")
+            .args(["-root", "XIM_SERVERS"])
+            .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .output()
+            .expect("xprop -root XIM_SERVERS");
+        if xprop.status.success()
+            && xim_servers_advertises_fcitx(&String::from_utf8_lossy(&xprop.stdout))
+        {
+            break;
+        }
+        assert!(
+            !xim_deadline.is_expired(),
+            "fcitx5 did not advertise XIM_SERVERS (@server=fcitx); last xprop: {xprop:?}; see {}",
             artifacts.display()
         );
         thread::sleep(Duration::from_millis(20));
@@ -523,8 +587,15 @@ fn fcitx5_fullwidth_punctuation_is_text_and_f13_stays_a_key() {
     let observation = classify_gnu_ime_failure(is_neomacs, &artifacts, observation);
     assert!(
         observation.is_ok(),
-        "{observation:?}; artifacts: {}",
-        artifacts.display()
+        "{observation:?}; artifacts: {}\n{}",
+        artifacts.display(),
+        format_run_diagnostics(
+            &run,
+            Some(&[
+                ("fcitx.log", &artifacts.join("fcitx.log")),
+                ("dbus.log", &dbus_log_path),
+            ]),
+        )
     );
     assert!(!run.timed_out, "{run:#?}");
     assert_eq!(run.exit_code, Some(0), "{run:#?}");
@@ -796,4 +867,32 @@ fn issue_458_ime_writes_both_snapshots_when_stop_arrives_during_observe() {
     let txt_text = fs::read_to_string(&txt_path)
         .unwrap_or_else(|err| panic!("GUI text snapshot missing ({}): {err}", txt_path.display()));
     assert_eq!(txt_text, "text");
+}
+
+#[test]
+fn hermetic_dbus_config_disables_system_service_activation() {
+    let config = hermetic_dbus_config(Path::new("/tmp"));
+    assert!(config.contains("<type>session</type>"));
+    assert!(config.contains("<listen>unix:tmpdir=/tmp</listen>"));
+    assert!(
+        !config.contains("standard_session_servicedirs"),
+        "hermetic test bus must not auto-activate host portals or accessibility daemons"
+    );
+    assert!(!config.contains("<servicedir>"));
+}
+
+#[test]
+fn xim_servers_matcher_requires_fcitx_server_atom() {
+    assert!(xim_servers_advertises_fcitx(
+        "XIM_SERVERS(ATOM) = @server=fcitx\n"
+    ));
+    assert!(xim_servers_advertises_fcitx(
+        "XIM_SERVERS(ATOM) = @server=ibus, @server=fcitx\n"
+    ));
+    assert!(!xim_servers_advertises_fcitx(
+        "XIM_SERVERS:  no such atom on any window.\n"
+    ));
+    assert!(!xim_servers_advertises_fcitx(
+        "XIM_SERVERS(ATOM) = @server=ibus\n"
+    ));
 }

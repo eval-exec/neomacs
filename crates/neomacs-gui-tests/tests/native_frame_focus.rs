@@ -72,11 +72,42 @@ fn native_x11_focus_routes_typing_to_the_focused_frame() {
     let run = run.expect("focus test GUI artifacts");
     assert!(
         observation.is_ok(),
-        "{observation:?}; artifacts: {}",
-        artifacts.display()
+        "{observation:?}; artifacts: {}\n{}",
+        artifacts.display(),
+        format_run_diagnostics(&run, None)
     );
     assert!(!run.timed_out, "{run:#?}");
     assert_eq!(run.exit_code, Some(0), "{run:#?}");
+}
+
+fn format_run_diagnostics(
+    run: &neomacs_gui_tests::GuiRunResult,
+    extra_logs: Option<&[(&str, &Path)]>,
+) -> String {
+    let tail = |path: &Path| -> String {
+        match fs::read_to_string(path) {
+            Ok(text) => {
+                let lines: Vec<&str> = text.lines().collect();
+                let start = lines.len().saturating_sub(30);
+                lines[start..].join("\n")
+            }
+            Err(err) => format!("<unreadable {}: {err}>", path.display()),
+        }
+    };
+    let mut out = format!(
+        "run: exit_code={:?} timed_out={} status={:?}\n--- stderr tail ---\n{}\n--- stdout tail ---\n{}",
+        run.exit_code,
+        run.timed_out,
+        run.status,
+        tail(&run.artifacts.stderr),
+        tail(&run.artifacts.stdout),
+    );
+    if let Some(logs) = extra_logs {
+        for (label, path) in logs {
+            out.push_str(&format!("\n--- {label} tail ---\n{}", tail(path)));
+        }
+    }
+    out
 }
 
 fn exercise_native_input(
@@ -157,7 +188,15 @@ fn wait_for_state(
     text_bytes: usize,
     finished: &impl Fn() -> bool,
 ) -> Result<Value, String> {
-    let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(12));
+    // Initial cold boot ("ready") waits for process launch, Xvfb/Vulkan/XIM
+    // initialization, and the fixture's startup timer under parallel CI load;
+    // `finished()` exits immediately if the editor crashes.
+    let timeout = if stage == "ready" {
+        Duration::from_secs(25)
+    } else {
+        Duration::from_secs(12)
+    };
+    let deadline = neomacs_gui_tests::HangCap::new(timeout);
     let mut last = Value::Null;
     loop {
         if let Ok(bytes) = fs::read(artifacts.join("state.json"))

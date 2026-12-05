@@ -50,14 +50,20 @@
     (error (message "Native frame focus fixture failed: %S" err) (kill-emacs 1))))
 
 (defun neomacs-focus-start ()
-  (modify-frame-parameters nil '((title . "NEOMACS-FOCUS-PRIMARY")))
-  (dolist (name '("*focus-primary*" "*focus-secondary*"))
-    (with-current-buffer (get-buffer-create name)
-      (fundamental-mode)
-      (erase-buffer)))
-  (switch-to-buffer "*focus-primary*")
-  (add-hook 'after-make-frame-functions #'neomacs-focus-created)
-  (add-hook 'post-command-hook #'neomacs-focus-command)
-  (run-at-time 0 0.05 #'neomacs-focus-tick))
+  (condition-case err
+      (progn
+        (modify-frame-parameters nil '((title . "NEOMACS-FOCUS-PRIMARY")))
+        (dolist (name '("*focus-primary*" "*focus-secondary*"))
+          (with-current-buffer (get-buffer-create name)
+            (fundamental-mode)
+            (erase-buffer)))
+        (switch-to-buffer "*focus-primary*")
+        (add-hook 'after-make-frame-functions #'neomacs-focus-created)
+        (add-hook 'post-command-hook #'neomacs-focus-command)
+        ;; Publish the initial ready state immediately and honor an early stop
+        ;; file before scheduling the periodic observer timer.
+        (neomacs-focus-tick)
+        (run-at-time 0.05 0.05 #'neomacs-focus-tick))
+    (error (message "Native frame focus start failed: %S" err) (kill-emacs 1))))
 
 (run-at-time 0.2 nil #'neomacs-focus-start)
