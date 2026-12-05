@@ -754,6 +754,28 @@ fn run_xtask(repo_root: PathBuf, args: impl IntoIterator<Item = OsString>) -> Re
             std::iter::empty::<OsString>(),
         );
     }
+    // #359 backend-boundary diagnostic: attested GNU GTK3/XWayland versus
+    // native Neo Wayland font rasterization. Not a pass/fail test row because
+    // it requires real gsd-xsettings, complete GNOME schemas, and a product
+    // reference decision on divergence.
+    if matches!(
+        args.peek().and_then(|arg| arg.to_str()),
+        Some("font-xwayland-parity")
+    ) {
+        args.next();
+        if let Some(unexpected) = args.next() {
+            return Err(format!(
+                "font-xwayland-parity does not accept arguments; found `{}`",
+                unexpected.to_string_lossy()
+            )
+            .into());
+        }
+        return run_workspace_cli(
+            "neomacs-gui-tests",
+            &["--bin", "neomacs-font-xwayland-parity"],
+            std::iter::empty::<OsString>(),
+        );
+    }
     // Tree-sitter grammar tests consume the sha-verified grammar cache.
     // With no arguments, prefetch all 35 pins (used by CI); with language
     // names, prefetch only those pins.
@@ -5390,6 +5412,7 @@ Usage: cargo xtask [fresh-build] (--release | --profile NAME | --check) [--bin-d
        cargo xtask check-dependency-coherence
        cargo xtask font-fixtures
        cargo xtask image-fixtures
+       cargo xtask font-xwayland-parity
        cargo xtask treesit-grammars [LANGUAGE...]
        cargo xtask render-window-icon --out-dir DIR [--source PATH]
        cargo xtask perf list

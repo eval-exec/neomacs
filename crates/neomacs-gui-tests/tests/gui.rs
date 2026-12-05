@@ -86,9 +86,6 @@ mod desktop_font_updates;
 #[path = "wayland_font_raster.rs"]
 mod wayland_font_raster;
 
-#[path = "font_xwayland_parity.rs"]
-mod font_xwayland_parity;
-
 #[path = "cursor_geometry_telemetry.rs"]
 mod cursor_geometry_telemetry;
 
