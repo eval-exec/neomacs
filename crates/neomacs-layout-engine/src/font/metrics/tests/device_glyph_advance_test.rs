@@ -203,6 +203,113 @@ fn distinct_native_glyph_probes_share_one_face_open() {
     assert_eq!(crate::font::probe::exact_face_opens() - before, 2);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn per_glyph_device_path_remeasures_with_new_flags_after_policy_edge() {
+    use crate::font::probe::{
+        DeviceGlyphProbe, ExactDeviceFontRequest, probe_device_glyph_advance,
+    };
+    use neomacs_display_protocol::{
+        DesktopFontAntialias, DesktopFontHinting, DesktopFontRenderOptions, GraphicalBackend,
+        GraphicalDisplayIdentity, geometry::DeviceScale,
+    };
+
+    let file = neomacs_test_fonts::noto_sans_variable();
+    let catalog = test_catalog::TestFontCatalog::from_files(&[file])
+        .expect("pinned proportional Noto Sans")
+        .to_native_fontconfig();
+    let mut service = catalog.metrics_service();
+    let display = GraphicalDisplayIdentity::anonymous_connection(GraphicalBackend::Wayland);
+    display.observe_font_render_options(DesktopFontRenderOptions {
+        antialias: DesktopFontAntialias::Grayscale,
+        hinting: DesktopFontHinting::Full,
+        ..Default::default()
+    });
+    service.set_display_identity(display.clone());
+
+    let chars = ['W', 'm', 'i', 'α', 'β'];
+    let policies = [
+        DesktopFontHinting::Full,
+        DesktopFontHinting::Slight,
+        DesktopFontHinting::None,
+        DesktopFontHinting::Full,
+    ];
+    let mut saw_policy_difference = false;
+    let mut first_widths: std::collections::HashMap<(u32, char), f32> =
+        std::collections::HashMap::new();
+
+    for (step, hinting) in policies.into_iter().enumerate() {
+        if step > 0 {
+            display.observe_font_render_options(DesktopFontRenderOptions {
+                antialias: DesktopFontAntialias::Grayscale,
+                hinting,
+                ..Default::default()
+            });
+            let update = service.synchronize_font_catalog();
+            assert!(
+                update.rendering_changed,
+                "policy edge step {step} ({hinting:?}) must invalidate layout font caches"
+            );
+        }
+        for pixels in 8..=20 {
+            let selection = RealizedFaceFontSelection::new("Noto Sans", 400, false, pixels as f32);
+            let font = service
+                .materialized_font_for_realized_face_char('α', selection)
+                .expect("materialized proportional Noto Sans face");
+            assert_eq!(font.font.identity.file_path.as_deref(), file.to_str());
+            assert!(matches!(
+                font.font.glyph_advance,
+                ResolvedFontAdvance::PerGlyph
+            ));
+            let metric_size = FontMetricsService::opened_font_metric_size(font.font.pixel_size);
+            let request = ExactDeviceFontRequest::new(&font.font.identity, metric_size).unwrap();
+            let options = service
+                .exact_metric_render_options(&font.font.identity, metric_size, &request)
+                .unwrap();
+            let request = request.with_render_options(options);
+
+            for &ch in &chars {
+                let DeviceGlyphProbe::Present(expected_probe) =
+                    probe_device_glyph_advance(&request, ch).unwrap()
+                else {
+                    panic!("Noto Sans must cover {ch:?}");
+                };
+                let expected = expected_probe.logical_advance(DeviceScale::ONE);
+                let direct = service
+                    .device_glyph_advance(&font, ch)
+                    .expect("per-glyph device advance");
+                let layout = service.char_width_for_realized_face(ch, selection);
+                let (_, emitted) = service
+                    .simple_copy_glyph_for_char(&font, ch)
+                    .expect("emitted glyph advance");
+                assert_eq!(
+                    direct, expected,
+                    "device_glyph_advance mismatch at step {step} ({hinting:?}) {pixels}px {ch:?}"
+                );
+                assert_eq!(
+                    layout, expected,
+                    "char_width_for_realized_face mismatch at step {step} ({hinting:?}) {pixels}px {ch:?}"
+                );
+                assert_eq!(
+                    emitted, expected,
+                    "simple_copy_glyph_for_char mismatch at step {step} ({hinting:?}) {pixels}px {ch:?}"
+                );
+                if let Some(&first) = first_widths.get(&(pixels, ch)) {
+                    if first != layout {
+                        saw_policy_difference = true;
+                    }
+                } else {
+                    first_widths.insert((pixels, ch), layout);
+                }
+            }
+        }
+    }
+    assert!(
+        saw_policy_difference,
+        "per-glyph device path must observe at least one hinting-dependent advance change across Full/Slight/None"
+    );
+}
+
 /// #938: an opened font's glyph metrics retain its source and sized face across
 /// batches; missing characters must not acquire a fallback font.
 #[test]

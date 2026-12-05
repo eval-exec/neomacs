@@ -185,6 +185,88 @@ fn sized_device_face_reuse_preserves_hinted_advances() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn sized_device_face_reuse_across_load_flags_matches_fresh_probes() {
+    use freetype::face::LoadFlag;
+    use neomacs_display_protocol::{
+        DesktopFontAntialias, DesktopFontHinting, DesktopFontRenderOptions,
+    };
+    use neomacs_font_materializer::fontconfig::SurfaceFontOptions;
+
+    let file = neomacs_test_fonts::noto_sans_variable().to_str().unwrap();
+    let identity = ResolvedFontIdentity::from_file(file, 0, None);
+    let policy_sequence = [
+        (DesktopFontHinting::None, LoadFlag::NO_HINTING),
+        (DesktopFontHinting::Full, LoadFlag::TARGET_NORMAL),
+        (DesktopFontHinting::Slight, LoadFlag::TARGET_LIGHT),
+        (DesktopFontHinting::Full, LoadFlag::TARGET_NORMAL),
+    ];
+    let chars = ['W', 'm', 'i', 'α', 'β', 'x'];
+    let mut cache = DeviceFaceCache::default();
+    let mut saw_policy_difference = false;
+
+    for pixels in 8..=20 {
+        let base_request =
+            ExactDeviceFontRequest::new(&identity, size(pixels as f32, 1.0)).unwrap();
+        let base_options = base_request
+            .system_render_policy()
+            .into_options()
+            .expect("pinned Noto Sans system render policy");
+        let mut expected_by_policy = Vec::with_capacity(policy_sequence.len());
+        for (hinting, expected_flag) in policy_sequence {
+            let options = base_options.for_pgtk(SurfaceFontOptions::from_desktop_options(
+                DesktopFontRenderOptions {
+                    antialias: DesktopFontAntialias::Grayscale,
+                    hinting,
+                    ..Default::default()
+                },
+            ));
+            assert_eq!(
+                options.metrics_load_flags().bits(),
+                expected_flag.bits(),
+                "fixture must exercise {hinting:?} load flags"
+            );
+            let req = base_request.with_render_options(options);
+            let expected: Vec<_> = chars
+                .iter()
+                .map(|&ch| probe_device_glyph_advance(&req, ch).unwrap())
+                .collect();
+            expected_by_policy.push((hinting, req, expected));
+        }
+
+        // Measure all four load-flag policies through ONE cached FT_Face per size.
+        let opens_before = exact_face_opens();
+        let mut observed_by_char: [Option<DeviceGlyphProbe>; 6] = [None; 6];
+        for (hinting, req, expected) in &expected_by_policy {
+            for (index, (&ch, &fresh)) in chars.iter().zip(expected.iter()).enumerate() {
+                let cached = cache.glyph_advance(req, ch).unwrap();
+                assert_eq!(
+                    cached, fresh,
+                    "reused face must match fresh probe at {pixels}px {hinting:?} for {ch:?}"
+                );
+                if let Some(prev) = observed_by_char[index] {
+                    if prev != cached {
+                        saw_policy_difference = true;
+                    }
+                } else {
+                    observed_by_char[index] = Some(cached);
+                }
+            }
+        }
+        assert_eq!(
+            exact_face_opens() - opens_before,
+            1,
+            "all four load-flag transitions at {pixels}px must reuse one cached FT_Face"
+        );
+    }
+    assert_eq!(cache.faces.len(), 13);
+    assert!(
+        saw_policy_difference,
+        "test must observe at least one hinting-dependent advance change across None/Full/Slight"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn sized_device_face_cache_evicts_the_least_recently_used_face() {
     let file = neomacs_test_fonts::noto_sans_variable().to_str().unwrap();
     let identity = ResolvedFontIdentity::from_file(file, 0, None);
@@ -201,11 +283,22 @@ fn sized_device_face_cache_evicts_the_least_recently_used_face() {
     cache
         .glyph_advance(&request((8 + DEVICE_FACE_CACHE_CAP) as f32), 'α')
         .unwrap();
-    cache.glyph_advance(&old, 'γ').unwrap();
+    let kept_advance = cache.glyph_advance(&old, 'γ').unwrap();
     assert_eq!(exact_face_opens() - start, DEVICE_FACE_CACHE_CAP + 1);
 
-    // The next oldest size needs to be reopened.
-    cache.glyph_advance(&request(9.0), 'α').unwrap();
+    // The next oldest size needs to be reopened and must match a fresh probe.
+    let evicted = request(9.0);
+    let reopened_advance = cache.glyph_advance(&evicted, 'α').unwrap();
     assert_eq!(exact_face_opens() - start, DEVICE_FACE_CACHE_CAP + 2);
     assert_eq!(cache.faces.len(), DEVICE_FACE_CACHE_CAP);
+    assert_eq!(
+        kept_advance,
+        probe_device_glyph_advance(&old, 'γ').unwrap(),
+        "retained face advance must match a fresh probe"
+    );
+    assert_eq!(
+        reopened_advance,
+        probe_device_glyph_advance(&evicted, 'α').unwrap(),
+        "reopened face advance after LRU eviction must match a fresh probe"
+    );
 }
