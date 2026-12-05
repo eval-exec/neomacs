@@ -1003,6 +1003,8 @@ impl FontSelectionUpdate {
 pub struct FontMetricsService {
     #[cfg(target_os = "linux")]
     device_faces: std::cell::RefCell<crate::font::probe::DeviceFaceCache>,
+    #[cfg(target_os = "macos")]
+    coretext_faces: crate::font_backend::CoreTextFaceCache,
     /// Connection-wide opened-font metrics. Unbound workers and isolated
     /// services measure fonts without changing any graphical display.
     display_identity: Option<GraphicalDisplayIdentity>,
@@ -1389,6 +1391,8 @@ impl FontMetricsService {
             ascii_cache: HashMap::default(),
             #[cfg(target_os = "linux")]
             device_faces: Default::default(),
+            #[cfg(target_os = "macos")]
+            coretext_faces: Default::default(),
             face_metrics_mru: Vec::with_capacity(FACE_METRICS_MRU_CAP),
             char_cache: HashMap::default(),
             metrics_cache: HashMap::default(),
@@ -2004,7 +2008,12 @@ impl FontMetricsService {
                 .glyph_text_metrics(&request.with_render_options(options), characters, scale)
                 .map_err(|error| error.to_string())
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            self.coretext_faces
+                .glyph_text_metrics(identity, font_size, characters)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             let _ = (identity, font_size, characters);
             Err("this target has no exact opened-font glyph metric backend".to_owned())
@@ -5231,6 +5240,8 @@ impl FontMetricsService {
     fn clear_measurement_caches(&mut self) {
         #[cfg(target_os = "linux")]
         self.device_faces.get_mut().clear();
+        #[cfg(target_os = "macos")]
+        self.coretext_faces.clear();
         self.coverage_bitmap_fonts.clear();
         self.ascii_cache.clear();
         self.face_metrics_mru.clear();
@@ -5574,6 +5585,10 @@ mod tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "metrics/tests/device_glyph_advance_test.rs"]
 mod device_glyph_advance_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "metrics/tests/coretext_glyph_metrics_test.rs"]
+mod coretext_glyph_metrics_tests;
 
 #[cfg(test)]
 #[path = "metrics/tests/opened_font_display_test.rs"]

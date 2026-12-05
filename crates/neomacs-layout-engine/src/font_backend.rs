@@ -27,8 +27,10 @@ mod windows;
 pub use linux::FontconfigBackend;
 #[cfg(target_os = "macos")]
 pub use macos::CoreTextBackend;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::CoreTextFaceCache;
 #[cfg(all(test, target_os = "macos"))]
-pub(crate) use macos::ProcessFontRegistration;
+pub(crate) use macos::{ProcessFontRegistration, exact_coretext_face_opens};
 #[cfg(windows)]
 pub use windows::DirectWriteBackend;
 
