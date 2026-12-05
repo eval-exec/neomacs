@@ -433,3 +433,46 @@ fn invisible_frame_window_mark_does_not_defeat_legacy_idle_fast_exit() {
         "after visible window is acknowledged, only invisible-frame mark remains and idle fast-exit returns"
     );
 }
+
+#[test]
+fn buffer_window_count_fast_path_handles_regular_and_indirect_buffers() {
+    let (mut eval, _frame, _w1, _w2, b1, b2) = two_window_context();
+    let hidden = eval.edit.buffers.create_buffer(" *hidden-count-buf*");
+
+    assert!(!eval.edit.buffers.any_indirect_buffers());
+    // `two_window_context` places `b1` in both `w1` and the minibuffer leaf, `b2` in `w2`.
+    assert_eq!(eval.frames.buffer_window_count(&eval.edit.buffers, b1), 2);
+    assert_eq!(eval.frames.buffer_window_count(&eval.edit.buffers, b2), 1);
+    assert_eq!(
+        eval.frames.buffer_window_count(&eval.edit.buffers, hidden),
+        0
+    );
+
+    let indirect_b1 = eval
+        .edit
+        .buffers
+        .create_indirect_buffer(b1, "b1-indirect", false)
+        .expect("create indirect buffer for b1");
+    let indirect_b2 = eval
+        .edit
+        .buffers
+        .create_indirect_buffer(b2, "b2-indirect", false)
+        .expect("create indirect buffer for b2");
+    assert!(eval.edit.buffers.any_indirect_buffers());
+    assert_eq!(
+        eval.frames
+            .buffer_window_count(&eval.edit.buffers, indirect_b1),
+        2,
+        "indirect buffer must share base buffer window count (leaf + mini)"
+    );
+    assert_eq!(
+        eval.frames
+            .buffer_window_count(&eval.edit.buffers, indirect_b2),
+        1,
+        "indirect buffer must share base buffer window count (single leaf)"
+    );
+    assert_eq!(
+        eval.frames.buffer_window_count(&eval.edit.buffers, hidden),
+        0
+    );
+}

@@ -8069,6 +8069,12 @@ impl BufferManager {
         ids
     }
 
+    #[inline]
+    #[doc(hidden)]
+    pub fn any_indirect_buffers(&self) -> bool {
+        self.buffers.any_indirect()
+    }
+
     #[doc(hidden)]
     pub fn shared_text_root_id(&self, id: BufferId) -> Option<BufferId> {
         let buf = self.buffers.get(&id)?;
@@ -9016,6 +9022,11 @@ impl BufferManager {
 
     #[tracing::instrument(level = "trace", skip(self))]
     pub fn reset_outermost_restrictions(&mut self) -> OutermostRestrictionResetState {
+        if self.labeled_restrictions.is_empty() {
+            return OutermostRestrictionResetState {
+                affected_buffers: Vec::new(),
+            };
+        }
         let mut affected_buffers: Vec<BufferId> =
             self.labeled_restrictions.keys().copied().collect();
         affected_buffers.sort_by_key(|buffer_id| buffer_id.0);

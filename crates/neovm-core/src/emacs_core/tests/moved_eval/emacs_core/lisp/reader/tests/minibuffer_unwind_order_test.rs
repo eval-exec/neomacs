@@ -249,6 +249,7 @@ fn gnu_reader_same_epoch_setup_abort_keeps_mini_buffer_callbacks_silent() {
 /// to run while frame and buffer field borrows of the same context were live.
 #[test]
 fn default_path_inactive_mode_may_kill_a_buffer_and_make_a_frame() {
+    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, frame, _, _) = fixture();
     crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(&eval);
     assert!(

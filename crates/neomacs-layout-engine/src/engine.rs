@@ -6214,8 +6214,14 @@ impl LayoutEngine {
         )
         .unwrap_or_else(|| Value::make_float(0.25));
         let max_lines = max_mini_window_lines_from_value(raw_maximum, frame_rows);
+        let echo_walk_eligible = Self::echo_preparation_buffer_is_pure(evaluator, request);
+        let face_change_before = evaluator.face_change_count();
         self.mini_preparation_height = None;
-        self.query_body_cache_state = QueryBodyCacheState::Disabled;
+        self.query_body_cache_state = if echo_walk_eligible {
+            QueryBodyCacheState::Produced
+        } else {
+            QueryBodyCacheState::Disabled
+        };
         evaluator.sync_runtime_faces_for_frame(request.frame);
         let query = self.layout_frame_rust_for_purpose_inner(
             evaluator,
@@ -6227,6 +6233,8 @@ impl LayoutEngine {
             #[cfg(test)]
             None,
         );
+        let cache_walk_pure = self.query_body_cache_state == QueryBodyCacheState::Produced;
+        self.query_body_cache_state = QueryBodyCacheState::Disabled;
         self.report_image_failures(evaluator);
         let query = query.ok_or_else(|| {
             evaluator.failed_redisplay_mini_preparation(
@@ -6325,8 +6333,58 @@ impl LayoutEngine {
                 request.window,
                 resize.height_px(),
             )?;
+        } else if echo_walk_eligible
+            && cache_walk_pure
+            && start == begv
+            && height <= max_height
+            && evaluator.face_change_count() == face_change_before
+        {
+            evaluator.gnu_note_pure_echo_preparation_walk();
         }
         Ok(Value::NIL)
+    }
+
+    fn echo_preparation_buffer_is_pure(
+        evaluator: &neovm_core::emacs_core::Context,
+        request: neovm_core::emacs_core::eval::RedisplayMiniGeometryRequest,
+    ) -> bool {
+        if !request.is_echo_area() || request.exact {
+            return false;
+        }
+        let Some(frame) = evaluator.frame_manager().get(request.frame) else {
+            return false;
+        };
+        if frame.garbaged {
+            return false;
+        }
+        let Some(buffer) = evaluator.buffer_manager().get(request.buffer) else {
+            return false;
+        };
+        if !buffer.overlays().is_empty()
+            || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                crate::fixed_symbols::DISPLAY.id(),
+            ))
+            || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                crate::fixed_symbols::COMPOSITION.id(),
+            ))
+            || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                crate::fixed_symbols::LINE_PREFIX.id(),
+            ))
+            || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                crate::fixed_symbols::WRAP_PREFIX.id(),
+            ))
+            || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                crate::fixed_symbols::INVISIBLE.id(),
+            ))
+        {
+            return false;
+        }
+        !crate::neovm_bridge::visible_display_value(
+            evaluator,
+            request.buffer,
+            crate::fixed_symbols::FONTIFICATION_FUNCTIONS.id(),
+        )
+        .is_some_and(|value| value.is_truthy())
     }
 
     /// Answer a live window query from validated geometry or the canonical row

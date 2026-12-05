@@ -24,8 +24,8 @@ fn real_mini_scroll_log(case: MiniScrollCase) -> String {
     let mut eval = neovm_core::emacs_core::load_boot::create_runtime_startup_evaluator_cached()
         .expect("real runtime startup includes GNU window sizing Lisp");
     // Exercise the live display entry, not native test batch suppression.
-    eval.store_variable_by_name("noninteractive", Value::NIL);
-    eval.store_variable_by_name("inhibit-redisplay", Value::NIL);
+    eval.set_variable("noninteractive", Value::NIL);
+    eval.set_variable("inhibit-redisplay", Value::NIL);
     assert!(eval.gnu_redisplay_hooks_policy_enabled());
     let root = eval
         .buffer_manager()
@@ -255,5 +255,116 @@ fn gnu_final_newline_mini_reaches_scroll_sites_with_fresh_source_motion() {
         real_mini_scroll_log(MiniScrollCase::FinalNewline),
         "((local 1 t nil) (global 1 t nil) (local 1 t nil) (global 1 t nil))",
         "fresh GNU final-newline capture has two distinct scroll sites at source start1 after reaching the hard-newline EOB row"
+    );
+}
+
+#[test]
+fn pure_echo_preparation_stamp_hits_on_unchanged_message_and_invalidates_on_changes() {
+    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
+    let mut eval = neovm_core::emacs_core::load_boot::create_runtime_startup_evaluator_cached()
+        .expect("real runtime startup");
+    eval.set_variable("noninteractive", Value::NIL);
+    eval.set_variable("inhibit-redisplay", Value::NIL);
+    let root = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("root buffer")
+        .id();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("echo-stamp-test", 80, 24, root);
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame).expect("frame");
+        frame.initial = false;
+        frame.visibility = neovm_core::window::FrameVisibility::Visible;
+        frame.char_width = 1.0;
+        frame.char_height = 1.0;
+        frame.font_pixel_size = 1.0;
+        frame.set_window_system(None);
+        frame.set_window_layout_text_size(80, 24);
+        frame.shrink_mini_window();
+    }
+    assert!(eval.frame_manager_mut().select_frame(frame));
+
+    let preparations = Rc::new(Cell::new(0usize));
+    let preparation_calls = preparations.clone();
+    let mut preparation = LayoutEngine::new_without_font_metrics();
+    eval.redisplay_prepare_fn = Some(Box::new(move |eval, request| {
+        preparation_calls.set(preparation_calls.get() + 1);
+        preparation.prepare_minibuffer_geometry(eval, request)
+    }));
+    let mut producer = LayoutEngine::new_without_font_metrics();
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            let FrameLayoutAttempt::Prepared(presentation) =
+                producer.redisplay_frame_attempt(eval, frame)
+            else {
+                panic!("real frame producer aborted");
+            };
+            let presentation_id = neovm_core::window::geometry::PresentationId::new(
+                presentation.presentation_id.get(),
+            );
+            let windows = {
+                let frame = eval.frame_manager_mut().get_mut(frame).expect("live frame");
+                frame
+                    .activate_display_presentation(presentation_id)
+                    .expect("accept presentation");
+                frame.all_leaf_ids()
+            };
+            eval.note_gnu_frame_display_accepted(frame, windows);
+            let _ = eval.gnu_take_tty_frame_redraw(frame);
+        },
+    ));
+
+    // Set a single-line plain echo message, then settle with first redisplay.
+    eval.eval_str(r#"(message "hello echo stamp")"#)
+        .expect("message");
+    let after_msg_preps = preparations.get();
+    eval.redisplay_with_force(true).expect("first redisplay");
+    let after_first = preparations.get();
+    assert_eq!(
+        after_first,
+        after_msg_preps + 1,
+        "first redisplay after message must run prepare_minibuffer_geometry and record stamp"
+    );
+    assert_eq!(eval.gnu_pure_echo_preparation_hits_for_test(), 0);
+
+    // Subsequent redisplay with unchanged echo area skips MiniDisplaySource::enter
+    // and prepare_minibuffer_geometry completely via PureEchoPreparationStamp.
+    eval.redisplay_with_force(true).expect("second redisplay");
+    assert_eq!(
+        preparations.get(),
+        after_first,
+        "unchanged pure echo area must hit PureEchoPreparationStamp without invoking prepare_fn"
+    );
+    assert_eq!(eval.gnu_pure_echo_preparation_hits_for_test(), 1);
+
+    // Changing max-mini-window-height invalidates the stamp.
+    eval.eval_str("(setq max-mini-window-height 5)")
+        .expect("change max-mini-window-height");
+    eval.redisplay_with_force(true)
+        .expect("redisplay after max-mini-window-height");
+    assert_eq!(
+        preparations.get(),
+        after_first + 1,
+        "changing max-mini-window-height must invalidate PureEchoPreparationStamp"
+    );
+
+    // Next unchanged redisplay hits the newly recorded stamp again.
+    eval.redisplay_with_force(true)
+        .expect("redisplay after re-stamp");
+    assert_eq!(preparations.get(), after_first + 1);
+    assert_eq!(eval.gnu_pure_echo_preparation_hits_for_test(), 2);
+
+    // Changing the echo message text invalidates the stamp.
+    eval.eval_str(r#"(message "different echo text")"#)
+        .expect("new message");
+    let after_msg2 = preparations.get();
+    eval.redisplay_with_force(true)
+        .expect("redisplay after message change");
+    assert_eq!(
+        preparations.get(),
+        after_msg2 + 1,
+        "changing echo text must invalidate PureEchoPreparationStamp"
     );
 }

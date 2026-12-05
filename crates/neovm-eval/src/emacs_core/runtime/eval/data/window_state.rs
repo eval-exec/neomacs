@@ -3048,13 +3048,15 @@ impl WindowTree {
 
     /// How many leaves of this tree show text sharing `root_buffer`.
     pub fn buffer_window_count(&self, buffers: &BufferManager, root_buffer: BufferId) -> usize {
-        self.leaf_ids()
-            .into_iter()
-            .filter(|id| {
-                self.find(*id)
-                    .and_then(Window::buffer_id)
-                    .and_then(|buffer| buffers.shared_text_root_id(buffer))
-                    == Some(root_buffer)
+        let any_indirect = buffers.any_indirect_buffers();
+        self.nodes
+            .values()
+            .filter(|window| {
+                window.buffer_id().is_some_and(|buffer| {
+                    buffer == root_buffer
+                        || (any_indirect
+                            && buffers.shared_text_root_id(buffer) == Some(root_buffer))
+                })
             })
             .count()
     }
@@ -7152,24 +7154,34 @@ impl FrameManager {
     /// Number of live windows displaying BUFFER or one of its indirect
     /// buffers, matching GNU's `buffer_window_count` (`buffer.h`).
     pub fn buffer_window_count(&self, buffers: &BufferManager, buffer: BufferId) -> usize {
-        let Some(root_buffer) = buffers.shared_text_root_id(buffer) else {
-            return 0;
+        let any_indirect = buffers.any_indirect_buffers();
+        let root_buffer = if any_indirect {
+            let Some(root) = buffers.shared_text_root_id(buffer) else {
+                return 0;
+            };
+            root
+        } else {
+            buffer
         };
 
-        self.frames
+        let count: usize = self
+            .frames
             .values()
             .map(|frame| {
                 frame.tree().buffer_window_count(buffers, root_buffer)
                     + frame.minibuffer_leaf.as_ref().map_or(0, |window| {
-                        usize::from(
-                            window
-                                .buffer_id()
-                                .and_then(|buffer| buffers.shared_text_root_id(buffer))
-                                == Some(root_buffer),
-                        )
+                        usize::from(window.buffer_id().is_some_and(|shown| {
+                            shown == root_buffer
+                                || (any_indirect
+                                    && buffers.shared_text_root_id(shown) == Some(root_buffer))
+                        }))
                     })
             })
-            .sum()
+            .sum();
+        if count > 0 && !any_indirect && buffers.get(buffer).is_none() {
+            return 0;
+        }
+        count
     }
 
     /// Get a mutable reference to the selected frame.

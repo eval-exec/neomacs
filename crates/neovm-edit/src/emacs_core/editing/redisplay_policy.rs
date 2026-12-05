@@ -16,15 +16,15 @@ use std::sync::OnceLock;
 /// Independent Context mutators share only this selector, with no Lisp-state cache.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum RedisplayHookPolicy {
-    #[default]
     Legacy,
+    #[default]
     Gnu,
 }
 
 pub(crate) fn parse_redisplay_hooks(value: Option<&OsStr>) -> RedisplayHookPolicy {
     match value.and_then(OsStr::to_str) {
-        Some("on" | "1" | "true" | "yes") => RedisplayHookPolicy::Gnu,
-        _ => RedisplayHookPolicy::Legacy,
+        Some("off" | "0" | "false" | "no") => RedisplayHookPolicy::Legacy,
+        _ => RedisplayHookPolicy::Gnu,
     }
 }
 
@@ -115,30 +115,33 @@ mod tests {
     use std::ffi::OsStr;
 
     #[test]
-    fn explicit_policy_is_required_and_invalid_values_preserve_baseline() {
+    fn gnu_policy_is_default_and_explicit_off_selects_legacy() {
         for value in [
             None,
             Some(OsStr::new("")),
-            Some(OsStr::new("off")),
+            Some(OsStr::new("on")),
+            Some(OsStr::new("1")),
+            Some(OsStr::new("true")),
+            Some(OsStr::new("yes")),
             Some(OsStr::new("unknown")),
         ] {
-            assert_eq!(parse_redisplay_hooks(value), RedisplayHookPolicy::Legacy);
+            assert_eq!(parse_redisplay_hooks(value), RedisplayHookPolicy::Gnu);
         }
-        for value in ["on", "1", "true", "yes"] {
+        for value in ["off", "0", "false", "no"] {
             assert_eq!(
                 parse_redisplay_hooks(Some(OsStr::new(value))),
-                RedisplayHookPolicy::Gnu
+                RedisplayHookPolicy::Legacy
             );
         }
     }
 
     #[cfg(unix)]
     #[test]
-    fn non_unicode_policy_is_baseline() {
+    fn non_unicode_policy_keeps_gnu_default() {
         use std::os::unix::ffi::OsStrExt;
         assert_eq!(
             parse_redisplay_hooks(Some(OsStr::from_bytes(&[0xff]))),
-            RedisplayHookPolicy::Legacy
+            RedisplayHookPolicy::Gnu
         );
     }
 }

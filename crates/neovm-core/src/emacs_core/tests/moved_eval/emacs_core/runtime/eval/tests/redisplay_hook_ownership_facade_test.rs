@@ -498,3 +498,98 @@ fn prepared_mini_resize_refuses_an_ordinary_window_before_lisp_staging() {
     assert!(eval.gnu_redisplay_hooks().frame_window_change.is_empty());
     assert!(!eval.gnu_take_tty_frame_redraw(frame));
 }
+
+#[test]
+fn hidden_pending_scope_some_allows_gnu_idle_skip_while_visible_buffer_runs_layout() {
+    use crate::window::{Frame, FrameId, FrameVisibility, Window, WindowId};
+    use neovm_edit::emacs_core::display_metrics::Rect;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let _policy = RedisplayHookPolicyGuard::gnu();
+    let mut eval = crate::test_utils::new_context();
+    let b1 = eval.buffer_manager_mut().create_buffer("*vis-ml-b1*");
+    let hidden_buf = eval.buffer_manager_mut().create_buffer(" *hidden-ml-buf*");
+    let visible_frame = eval
+        .frame_manager_mut()
+        .create_frame("vis-ml-frame", 400, 300, b1);
+    let (w1, mini1) = {
+        let frame = eval.frame_manager_mut().get_mut(visible_frame).unwrap();
+        frame.initial = false;
+        frame.visibility = FrameVisibility::Visible;
+        frame.window_system = Some(Value::symbol("neomacs"));
+        frame.garbaged = false;
+        (frame.root_window().id(), frame.minibuffer_window.unwrap())
+    };
+    assert!(eval.frame_manager_mut().select_frame(visible_frame));
+
+    let paints = Rc::new(Cell::new(0usize));
+    let paints_cb = paints.clone();
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |ctx| {
+        paints_cb.set(paints_cb.get() + 1);
+        ctx.note_gnu_frame_display_accepted(visible_frame, [w1, mini1]);
+    }));
+
+    // Initial full redisplay settles signature and clears pending marks.
+    eval.redisplay_with_force(false).unwrap();
+    assert_eq!(paints.get(), 1);
+    assert!(!eval.gnu_redisplay_refuses_cursor_movement());
+
+    // A bare PendingScope::Some with no visible window/frame marks (e.g.
+    // NORECORD select-window that leaves selected_window unchanged) must take
+    // idle skip_layout and settle PendingScope::Some -> PendingScope::None.
+    eval.gnu_mark_selection(Some(w1), w1, false);
+    assert!(eval.gnu_redisplay_refuses_cursor_movement());
+    eval.redisplay_with_force(false).unwrap();
+    assert_eq!(
+        paints.get(),
+        1,
+        "ownerless PendingScope::Some must take idle skip_layout"
+    );
+    assert!(
+        !eval.gnu_redisplay_refuses_cursor_movement(),
+        "idle skip settles ownerless PendingScope::Some back to None"
+    );
+
+    // Marking a VISIBLE buffer's mode-line MUST still invoke layout via
+    // gnu_distribute_text_marks() before skip_layout.
+    eval.gnu_mark_buffer_mode_line(b1);
+    eval.redisplay_with_force(false).unwrap();
+    assert_eq!(
+        paints.get(),
+        2,
+        "visible-buffer PendingScope::Some must NOT be skipped"
+    );
+
+    // An invisible frame's window mark must NOT defeat visible idle fast-exit,
+    // AND must preserve PendingScope::Some for that invisible frame.
+    let hidden_fid = eval
+        .frame_manager_mut()
+        .create_frame("hidden-frame", 200, 100, hidden_buf);
+    let hidden_w = {
+        let hidden = eval.frame_manager_mut().get_mut(hidden_fid).unwrap();
+        hidden.initial = false;
+        hidden.window_system = Some(Value::symbol("neomacs"));
+        hidden.visibility = FrameVisibility::Invisible;
+        hidden.redisplay_requested = false;
+        hidden.garbaged = false;
+        hidden.root_window().id()
+    };
+    assert!(eval.frame_manager_mut().select_frame(visible_frame));
+    // Settle any creation-time marks from `create_frame` first.
+    eval.redisplay_with_force(false).unwrap();
+    let paints_before_hidden = paints.get();
+
+    eval.gnu_mark_window_redisplay(hidden_w);
+    assert!(eval.gnu_redisplay_refuses_cursor_movement());
+    eval.redisplay_with_force(false).unwrap();
+    assert_eq!(
+        paints.get(),
+        paints_before_hidden,
+        "invisible-frame window mark must not block visible idle fast-exit"
+    );
+    assert!(
+        eval.gnu_redisplay_refuses_cursor_movement(),
+        "invisible-frame PendingScope::Some must be preserved until that frame is acknowledged"
+    );
+}

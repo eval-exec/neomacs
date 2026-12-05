@@ -63,6 +63,14 @@ pub(crate) fn adjust_gui_glyph_matrices(eval: &Context, frame_id: FrameId, pendi
 }
 
 pub(crate) fn prepare_pending_gui_glyph_matrices(eval: &Context) {
+    if !eval
+        .frames
+        .frames
+        .values()
+        .any(|frame| frame.visibility.is_visible() && frame.effective_window_system().is_some())
+    {
+        return;
+    }
     for id in eval.frames.frame_list() {
         if eval
             .frames
@@ -82,6 +90,9 @@ static PRE_REDISPLAY_FUNCTION: WellKnown = WellKnown::PreRedisplayFunction;
 static INHIBIT_REDISPLAY: WellKnown = WellKnown::InhibitRedisplay;
 static INHIBIT_QUIT: WellKnown = WellKnown::InhibitQuit;
 static RESIZE_MINI_FRAMES: WellKnown = WellKnown::ResizeMiniFrames;
+static RESIZE_MINI_WINDOWS: WellKnown = WellKnown::ResizeMiniWindows;
+static MAX_MINI_WINDOW_HEIGHT: WellKnown = WellKnown::MaxMiniWindowHeight;
+static FONTIFICATION_FUNCTIONS: WellKnown = WellKnown::FontificationFunctions;
 static REDISPLAY_ADHOC_SCROLL_IN_RESIZE_MINI_WINDOWS: WellKnown =
     WellKnown::RedisplayAdhocScrollInResizeMiniWindows;
 static WINDOW_RESIZE_ROOT_VERTICALLY: WellKnown = WellKnown::WindowResizeRootWindowVertically;
@@ -160,6 +171,13 @@ pub struct RedisplayMiniGeometryRequest {
     pub exact: bool,
 }
 
+impl RedisplayMiniGeometryRequest {
+    #[inline]
+    pub const fn is_echo_area(self) -> bool {
+        matches!(self.source, RedisplayMiniGeometrySource::EchoArea)
+    }
+}
+
 /// Numeric pending-work scope updated only through its owning Context borrow.
 /// Independent mutators own separate scopes and share no mutable demand state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -222,6 +240,127 @@ const _: () = {
 /// Transient display ownership; never dumped as an active transaction.
 /// Publication and acknowledgements require exclusive Context access. The
 /// process-once policy is immutable and safe to read from every mutator.
+/// Complete, fail-closed input signature for a pure, non-resizing echo-area
+/// `prepare_minibuffer_geometry` walk, captured before `MiniDisplaySource::enter`.
+///
+/// While an echo-area message stays displayed across idle or editing redisplays,
+/// GNU `redisplay_internal` re-enters `echo_area_display` (`src/xdisp.c:17519`).
+/// When `LayoutEngine::prepare_minibuffer_geometry` proves that the echo buffer
+/// has no overlays, no dynamic display/composition/prefix/invisibility properties,
+/// no `fontification-functions`, executed zero Lisp callbacks during the walk,
+/// fit without resizing (`start == begv && height <= max_height`), and every
+/// frame, window, face, font, display-var, resize-policy, and buffer input
+/// matches this stamp, `RedisplayTransaction::run` skips entering
+/// `MiniDisplaySource` (avoiding `Window::clone()`, temporary marker allocation,
+/// buffer switch, and specpdl churn) with zero observable difference.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PureEchoPreparationStamp {
+    frame: FrameId,
+    window: WindowId,
+    buffer: BufferId,
+    /// `1` = `grow-only`, `2` = other truthy (`nil` is never stamped).
+    resize_mini_windows_mode: u8,
+    adhoc_scroll: bool,
+    /// `(0, fixnum_bits)`, `(1, float_bits)`, or `(2, 0)` for default `0.25`.
+    max_mini_window_height: (u8, u64),
+    frame_width: u32,
+    frame_height: u32,
+    root_height_bits: u32,
+    char_width_bits: u32,
+    char_height_bits: u32,
+    device_scale_bits: u64,
+    is_graphical: bool,
+    window_layout_inputs: crate::emacs_core::eval::data::window_state::WindowLayoutInputState,
+    begv: usize,
+    zv: usize,
+    chars_modified_tick: i64,
+    props_modified_tick: i64,
+    overlay_modified_tick: i64,
+    face_change_count: u64,
+    fontset_generation: u64,
+    body_redisplay: crate::emacs_core::eval::data::window_state::BodyRedisplayRevision,
+    display_vars_hash: u64,
+    window_display_table_hash: u64,
+    display_identity: crate::emacs_core::eval::data::window_state::FrameDisplayIdentity,
+}
+
+#[derive(Default)]
+struct PureEchoPreparationState {
+    stamp: Option<PureEchoPreparationStamp>,
+    current_walk_pure: bool,
+    #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
+    cache_hits: usize,
+}
+
+/// Echo-geometry window ownership paired with the optional pure-echo stamp.
+///
+/// `Option<NonZeroU64>` (8 bytes) + `Option<Box<PureEchoPreparationState>>`
+/// (8 bytes) = 16 bytes (align 8), matching the historical `Option<WindowId>`
+/// slot in `PreviousBoolHookOwnership` with zero `Context` layout shift.
+#[derive(Default)]
+struct EchoGeometryState {
+    window: Option<std::num::NonZeroU64>,
+    pure: Option<Box<PureEchoPreparationState>>,
+}
+
+impl EchoGeometryState {
+    #[inline]
+    fn window(&self) -> Option<WindowId> {
+        self.window.map(|id| WindowId(id.get()))
+    }
+
+    #[inline]
+    fn set_window(&mut self, window: Option<WindowId>) {
+        self.window = window.and_then(|id| std::num::NonZeroU64::new(id.0));
+        if self.window.is_none() {
+            self.clear_pure_stamp();
+        }
+    }
+
+    #[inline]
+    fn clear_pure_stamp(&mut self) {
+        if let Some(pure) = self.pure.as_deref_mut() {
+            pure.stamp = None;
+            pure.current_walk_pure = false;
+        }
+    }
+
+    #[inline]
+    fn matches_stamp(&self, candidate: &PureEchoPreparationStamp) -> bool {
+        self.pure
+            .as_deref()
+            .and_then(|pure| pure.stamp.as_ref())
+            .is_some_and(|saved| saved == candidate)
+    }
+
+    #[inline]
+    fn record_hit(&mut self) {
+        #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
+        if let Some(pure) = self.pure.as_deref_mut() {
+            pure.cache_hits = pure.cache_hits.saturating_add(1);
+        }
+    }
+
+    #[inline]
+    fn note_walk_pure(&mut self) {
+        let pure = self.pure.get_or_insert_with(Default::default);
+        pure.current_walk_pure = true;
+    }
+
+    #[inline]
+    fn finish_walk_and_store(&mut self, stamp: Option<PureEchoPreparationStamp>) {
+        if let Some(pure) = self.pure.as_deref_mut() {
+            let was_pure = std::mem::take(&mut pure.current_walk_pure);
+            pure.stamp = if was_pure { stamp } else { None };
+        }
+    }
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<EchoGeometryState>() == std::mem::size_of::<Option<WindowId>>());
+    assert!(std::mem::align_of::<EchoGeometryState>() == std::mem::align_of::<Option<WindowId>>());
+};
+
 #[derive(Default)]
 #[doc(hidden)]
 pub struct RedisplayHookOwnership {
@@ -244,7 +383,7 @@ pub struct RedisplayHookOwnership {
     pub old_selected_frame: Option<FrameId>,
     pub old_selected_window: Option<WindowId>,
     layout_flow: Option<Flow>,
-    echo_geometry_window: Option<WindowId>,
+    echo_geometry_window: EchoGeometryState,
     accepted_serial: u64,
 }
 
@@ -274,7 +413,7 @@ struct PreviousBoolHookOwnership {
     old_selected_frame: Option<FrameId>,
     old_selected_window: Option<WindowId>,
     layout_flow: Option<Flow>,
-    echo_geometry_window: Option<WindowId>,
+    echo_geometry_window: EchoGeometryState,
     accepted_serial: u64,
 }
 
@@ -428,23 +567,55 @@ impl Context {
         // Legacy display does not consume the unused initial GNU scopes.
         // Only the GNU policy interprets these marks as pending work.
         if gnu_redisplay_hooks_enabled() {
-            if pending.windows != PendingScope::None {
+            if pending.windows == PendingScope::All {
                 return Err(Refusal::PendingWindowScope);
             }
-            if pending.mode_lines != PendingScope::None {
+            if pending.mode_lines == PendingScope::All {
                 return Err(Refusal::PendingModeLineScope);
             }
-            if !pending.redisplay_windows.is_empty() {
-                return Err(Refusal::PendingWindowTargets);
-            }
-            if !pending.redisplay_frames.is_empty() {
+            if pending
+                .redisplay_frames
+                .iter()
+                .any(|&frame| self.frames.frame_redisplay_p(frame))
+            {
                 return Err(Refusal::PendingFrameTargets);
             }
-            if !pending.mode_line_windows.is_empty() {
-                return Err(Refusal::PendingModeLineTargets);
-            }
-            if !pending.redisplay_text.is_empty() {
-                return Err(Refusal::PendingTextTargets);
+            if !pending.redisplay_windows.is_empty()
+                || !pending.mode_line_windows.is_empty()
+                || !pending.redisplay_text.is_empty()
+            {
+                let any_indirect = self.edit.buffers.any_indirect_buffers();
+                for (&fid, frame) in &self.frames.frames {
+                    if !self.frames.frame_redisplay_p(fid) {
+                        continue;
+                    }
+                    for window in frame
+                        .tree
+                        .nodes
+                        .values()
+                        .chain(frame.minibuffer_leaf.as_ref())
+                    {
+                        let wid = window.id();
+                        if pending.redisplay_windows.contains(&wid) {
+                            return Err(Refusal::PendingWindowTargets);
+                        }
+                        if pending.mode_line_windows.contains(&wid) {
+                            return Err(Refusal::PendingModeLineTargets);
+                        }
+                        if !pending.redisplay_text.is_empty()
+                            && let Some(buffer) = window.buffer_id()
+                        {
+                            let root = if any_indirect {
+                                self.edit.buffers.shared_text_root_id(buffer)
+                            } else {
+                                Some(buffer)
+                            };
+                            if root.is_some_and(|root| pending.redisplay_text.contains(&root)) {
+                                return Err(Refusal::PendingTextTargets);
+                            }
+                        }
+                    }
+                }
             }
             // Note: `frame_window_change` is intentionally NOT checked here,
             // matching `RedisplayTransaction::run`'s skip predicate. Accepting
@@ -454,6 +625,9 @@ impl Context {
             // real topology/geometry/buffer change before redisplay is already
             // caught by `redisplay_frames`, `redisplay_windows`, and
             // `last_redisplay_signature`.
+            // Likewise, marks owned solely by invisible frames or undisplayed
+            // buffers (e.g. `*Messages*` after `bset_update_mode_line`) carry
+            // no display debt on visible frames and match `skip_layout`.
         }
         // Note: `physical_redraw_frames` is intentionally NOT checked here,
         // matching `RedisplayTransaction::run`'s skip predicate. It tracks
@@ -505,7 +679,158 @@ impl Context {
     /// Plain copy of the echo-geometry window. The ownership field stays in this module.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn echo_geometry_window_for_test(&self) -> Option<WindowId> {
-        self.gnu_redisplay_hooks.echo_geometry_window
+        self.gnu_redisplay_hooks.echo_geometry_window.window()
+    }
+
+    /// Record that the active echo-area `prepare_minibuffer_geometry` walk
+    /// completed purely (no overlays/dynamic props/Lisp callbacks) and fit
+    /// without resizing (`start == begv && height <= max_height`).
+    #[doc(hidden)]
+    pub fn gnu_note_pure_echo_preparation_walk(&mut self) {
+        self.gnu_redisplay_hooks
+            .echo_geometry_window
+            .note_walk_pure();
+    }
+
+    /// Clear any cached pure echo-area preparation stamp.
+    #[doc(hidden)]
+    pub fn gnu_clear_pure_echo_preparation(&mut self) {
+        self.gnu_redisplay_hooks
+            .echo_geometry_window
+            .clear_pure_stamp();
+    }
+
+    #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
+    #[doc(hidden)]
+    pub fn gnu_pure_echo_preparation_hits_for_test(&self) -> usize {
+        self.gnu_redisplay_hooks
+            .echo_geometry_window
+            .pure
+            .as_deref()
+            .map_or(0, |pure| pure.cache_hits)
+    }
+
+    fn build_pure_echo_preparation_stamp(
+        &mut self,
+        request: RedisplayMiniGeometryRequest,
+    ) -> Option<PureEchoPreparationStamp> {
+        if !request.is_echo_area() || request.exact || !self.has_current_message() {
+            return None;
+        }
+        let (
+            frame_width,
+            frame_height,
+            root_height_bits,
+            char_width_bits,
+            char_height_bits,
+            device_scale_bits,
+            is_graphical,
+            window_layout_inputs,
+            display_identity,
+        ) = {
+            let frame = self.frames.get(request.frame)?;
+            if frame.garbaged
+                || frame.minibuffer_window != Some(request.window)
+                || frame.root_window().id() == request.window
+            {
+                return None;
+            }
+            (
+                frame.width,
+                frame.height,
+                frame.root_window().bounds().height.to_bits(),
+                frame.char_width.to_bits(),
+                frame.char_height.to_bits(),
+                frame.device_scale_factor.to_bits(),
+                frame.effective_window_system().is_some(),
+                frame.window_layout_inputs(request.window)?,
+                frame.display_identity().clone(),
+            )
+        };
+        let (begv, zv, chars_modified_tick, props_modified_tick, overlay_modified_tick) = {
+            let buffer = self.edit.buffers.get(request.buffer)?;
+            if !buffer.overlays().is_empty() {
+                return None;
+            }
+            (
+                buffer.point_min_char_pos().get(),
+                buffer.point_max_char_pos().get(),
+                buffer.chars_modified_tick(),
+                buffer.props_modified_tick(),
+                buffer.overlay_modified_tick(),
+            )
+        };
+        let buf_ref = self.edit.buffers.get(request.buffer);
+        if self
+            .variable_value_in_buffer(buf_ref, FONTIFICATION_FUNCTIONS.id())
+            .is_some_and(|v| v.is_truthy())
+        {
+            return None;
+        }
+        static GROW_ONLY: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+        let grow_only = Value::from_sym_id(*GROW_ONLY.get_or_init(|| intern("grow-only")));
+        let resize_mini_windows_mode =
+            match self.variable_value_in_buffer(buf_ref, RESIZE_MINI_WINDOWS.id()) {
+                Some(v) if v.is_nil() => return None,
+                Some(v) if v == grow_only => 1u8,
+                _ => 2u8,
+            };
+        let adhoc_scroll = self
+            .variable_value_in_buffer(buf_ref, REDISPLAY_ADHOC_SCROLL_IN_RESIZE_MINI_WINDOWS.id())
+            .is_none_or(|v| !v.is_nil());
+        let max_mini_window_height =
+            match self.variable_value_in_buffer(buf_ref, MAX_MINI_WINDOW_HEIGHT.id()) {
+                None => (2u8, 0u64),
+                Some(v) if v.is_nil() => (2u8, 0u64),
+                Some(v) => {
+                    if let Some(i) = v.as_fixnum() {
+                        (0u8, i as u64)
+                    } else if let Some(f) = v.as_float() {
+                        (1u8, f.to_bits())
+                    } else {
+                        return None;
+                    }
+                }
+            };
+        let crate::emacs_core::eval::data::layout_input::DisplayVarFingerprint::Cached(
+            display_vars_hash,
+        ) = self.buffer_display_var_fingerprint(request.buffer)
+        else {
+            return None;
+        };
+        let crate::emacs_core::eval::data::layout_input::DisplayVarFingerprint::Cached(
+            window_display_table_hash,
+        ) = self.window_display_table_fingerprint(request.frame, request.window)
+        else {
+            return None;
+        };
+        Some(PureEchoPreparationStamp {
+            frame: request.frame,
+            window: request.window,
+            buffer: request.buffer,
+            resize_mini_windows_mode,
+            adhoc_scroll,
+            max_mini_window_height,
+            frame_width,
+            frame_height,
+            root_height_bits,
+            char_width_bits,
+            char_height_bits,
+            device_scale_bits,
+            is_graphical,
+            window_layout_inputs,
+            begv,
+            zv,
+            chars_modified_tick,
+            props_modified_tick,
+            overlay_modified_tick,
+            face_change_count: self.face_change_count(),
+            fontset_generation: super::display_query_hooks::fontset_generation(),
+            body_redisplay: self.body_redisplay_revision(request.window, request.buffer),
+            display_vars_hash,
+            window_display_table_hash,
+            display_identity,
+        })
     }
 
     /// Build a rooted failure for the full minibuffer display-motion producer.
@@ -586,35 +911,47 @@ impl Context {
 
     #[doc(hidden)]
     pub fn gnu_prune_dead_owners(&mut self) {
-        let frames: HashSet<_> = self.gnu_frame_order().into_iter().collect();
-        let windows: HashSet<_> = frames
-            .iter()
-            .flat_map(|frame| self.gnu_window_order(*frame))
-            .collect();
-        self.gnu_redisplay_hooks
-            .redisplay_windows
-            .retain(|window| windows.contains(window));
-        self.gnu_redisplay_hooks
-            .mode_line_windows
-            .retain(|window| windows.contains(window));
-        self.gnu_redisplay_hooks
-            .last_points
-            .retain(|window, _| windows.contains(window));
-        self.gnu_redisplay_hooks
-            .dimensions
-            .retain(|window, _| windows.contains(window));
-        self.gnu_redisplay_hooks
-            .redisplay_frames
-            .retain(|frame| frames.contains(frame));
-        self.gnu_redisplay_hooks
-            .physical_redraw_frames
-            .retain(|frame| frames.contains(frame));
-        self.gnu_redisplay_hooks
-            .frame_window_change
-            .retain(|frame| frames.contains(frame));
-        self.gnu_redisplay_hooks
-            .redisplay_text
-            .retain(|buffer| self.edit.buffers.get(*buffer).is_some());
+        let state = &mut self.gnu_redisplay_hooks;
+        if !state.redisplay_windows.is_empty() {
+            state
+                .redisplay_windows
+                .retain(|window| self.frames.find_window_frame_id(*window).is_some());
+        }
+        if !state.mode_line_windows.is_empty() {
+            state
+                .mode_line_windows
+                .retain(|window| self.frames.find_window_frame_id(*window).is_some());
+        }
+        if !state.last_points.is_empty() {
+            state
+                .last_points
+                .retain(|window, _| self.frames.find_window_frame_id(*window).is_some());
+        }
+        if !state.dimensions.is_empty() {
+            state
+                .dimensions
+                .retain(|window, _| self.frames.find_window_frame_id(*window).is_some());
+        }
+        if !state.redisplay_frames.is_empty() {
+            state
+                .redisplay_frames
+                .retain(|frame| self.frames.get(*frame).is_some());
+        }
+        if !state.physical_redraw_frames.is_empty() {
+            state
+                .physical_redraw_frames
+                .retain(|frame| self.frames.get(*frame).is_some());
+        }
+        if !state.frame_window_change.is_empty() {
+            state
+                .frame_window_change
+                .retain(|frame| self.frames.get(*frame).is_some());
+        }
+        if !state.redisplay_text.is_empty() {
+            state
+                .redisplay_text
+                .retain(|buffer| self.edit.buffers.get(*buffer).is_some());
+        }
     }
 
     /// GNU grow_mini_window calls Lisp to stage achievable root sizes, then
@@ -834,16 +1171,25 @@ impl Context {
         {
             return false;
         }
-        self.frames
-            .frame_list()
-            .into_iter()
-            .filter(|id| self.frames.frame_redisplay_p(*id))
-            .any(|id| {
-                self.gnu_window_order(id).into_iter().any(|window| {
-                    self.gnu_redisplay_hooks.redisplay_windows.contains(&window)
-                        || self.gnu_redisplay_hooks.mode_line_windows.contains(&window)
-                })
-            })
+        for (&id, frame) in &self.frames.frames {
+            if !self.frames.frame_redisplay_p(id) {
+                continue;
+            }
+            for window in frame
+                .tree
+                .nodes
+                .values()
+                .chain(frame.minibuffer_leaf.as_ref())
+            {
+                let wid = window.id();
+                if self.gnu_redisplay_hooks.redisplay_windows.contains(&wid)
+                    || self.gnu_redisplay_hooks.mode_line_windows.contains(&wid)
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub(super) fn clear_all_windows_obligation(&mut self) {
@@ -988,17 +1334,31 @@ impl Context {
     /// bset_update_mode_line marks shared text even for an undisplayed buffer.
     #[doc(hidden)]
     pub fn gnu_mark_buffer_chrome_cache(&mut self, buffer: BufferId) {
-        for frame in self.gnu_frame_order() {
-            for window in self.gnu_window_order(frame) {
-                let shown = self
-                    .frames
-                    .get(frame)
-                    .and_then(|frame| frame.find_window(window))
-                    .and_then(Window::buffer_id);
-                if shown.and_then(|shown| self.edit.buffers.shared_text_root_id(shown))
-                    == self.edit.buffers.shared_text_root_id(buffer)
+        let any_indirect = self.edit.buffers.any_indirect_buffers();
+        let target_root = if any_indirect {
+            let Some(root) = self.edit.buffers.shared_text_root_id(buffer) else {
+                return;
+            };
+            root
+        } else {
+            if self.edit.buffers.get(buffer).is_none() {
+                return;
+            }
+            buffer
+        };
+        for frame in self.frames.frames.values() {
+            for window in frame
+                .tree
+                .nodes
+                .values()
+                .chain(frame.minibuffer_leaf.as_ref())
+            {
+                if let Some(shown) = window.buffer_id()
+                    && (shown == target_root
+                        || (any_indirect
+                            && self.edit.buffers.shared_text_root_id(shown) == Some(target_root)))
                 {
-                    self.chrome_dirty.mark_window(window);
+                    self.chrome_dirty.mark_window(window.id());
                 }
             }
         }
@@ -1284,6 +1644,14 @@ impl Context {
     /// pass that ends Busy or Aborted (it painted nothing) can mark them
     /// garbaged again (C4b-redisplay R4 review N3).
     pub(crate) fn take_garbaged_frames(&mut self) -> Vec<FrameId> {
+        if !self
+            .frames
+            .frames
+            .iter()
+            .any(|(&id, frame)| frame.garbaged && self.frames.frame_redisplay_p(id))
+        {
+            return Vec::new();
+        }
         let mut cleared = Vec::new();
         let ids = self.frames.frame_list();
         for id in ids {
@@ -1310,10 +1678,10 @@ impl Context {
     /// Whether any redisplayable frame currently has `garbaged == true`
     /// (`src/xdisp.c:17971`).
     pub fn any_visible_frame_garbaged(&self) -> bool {
-        self.frames.frame_list().into_iter().any(|id| {
-            self.frames.frame_redisplay_p(id)
-                && self.frames.get(id).is_some_and(|frame| frame.garbaged)
-        })
+        self.frames
+            .frames
+            .iter()
+            .any(|(&id, frame)| frame.garbaged && self.frames.frame_redisplay_p(id))
     }
 
     /// Count of frames eligible for redisplay (GNU `number_of_visible_frames`,
@@ -1321,9 +1689,9 @@ impl Context {
     /// so non-top TTY frames and initial frames are excluded).
     pub fn visible_redisplay_frame_count(&self) -> usize {
         self.frames
-            .frame_list()
-            .into_iter()
-            .filter(|id| self.frames.frame_redisplay_p(*id))
+            .frames
+            .keys()
+            .filter(|&&id| self.frames.frame_redisplay_p(id))
             .count()
     }
 
@@ -1476,17 +1844,31 @@ impl Context {
     /// Copy shared-text dirty marks before any accurate window clears them.
     #[doc(hidden)]
     pub fn gnu_distribute_text_marks(&mut self) {
-        for frame_id in self.gnu_frame_order() {
-            for window_id in self.gnu_window_order(frame_id) {
-                let root = self
-                    .frames
-                    .get(frame_id)
-                    .and_then(|frame| frame.find_window(window_id))
-                    .and_then(Window::buffer_id)
-                    .and_then(|buffer| self.edit.buffers.shared_text_root_id(buffer));
-                if root.is_some_and(|root| self.gnu_redisplay_hooks.redisplay_text.contains(&root))
-                {
-                    self.gnu_redisplay_hooks.redisplay_windows.insert(window_id);
+        if self.gnu_redisplay_hooks.redisplay_text.is_empty() {
+            return;
+        }
+        let any_indirect = self.edit.buffers.any_indirect_buffers();
+        for frame in self.frames.frames.values() {
+            for window in frame
+                .tree
+                .nodes
+                .values()
+                .chain(frame.minibuffer_leaf.as_ref())
+            {
+                if let Some(buffer) = window.buffer_id() {
+                    let root = if any_indirect {
+                        let Some(root) = self.edit.buffers.shared_text_root_id(buffer) else {
+                            continue;
+                        };
+                        root
+                    } else {
+                        buffer
+                    };
+                    if self.gnu_redisplay_hooks.redisplay_text.contains(&root) {
+                        self.gnu_redisplay_hooks
+                            .redisplay_windows
+                            .insert(window.id());
+                    }
                 }
             }
         }
@@ -1584,12 +1966,17 @@ impl Context {
         // message may still own echo while the reader is active.
         let cleared_echo_allowed = !self.minibuffer_is_active() && selected_window != Some(mini);
         if self.has_current_message()
-            || (cleared_echo_allowed && self.gnu_redisplay_hooks.echo_geometry_window.is_some())
+            || (cleared_echo_allowed
+                && self
+                    .gnu_redisplay_hooks
+                    .echo_geometry_window
+                    .window()
+                    .is_some())
         {
             let window = if self.has_current_message() {
                 mini
             } else {
-                self.gnu_redisplay_hooks.echo_geometry_window?
+                self.gnu_redisplay_hooks.echo_geometry_window.window()?
             };
             let frame = self.frames.find_window_frame_id(window)?;
             self.ensure_echo_area_buffers();
@@ -1760,81 +2147,130 @@ impl RedisplayTransaction<'_> {
             // preparation and the later window-change hooks (17526–17563).
             prepare_pending_gui_glyph_matrices(self.eval);
             if let Some(request) = self.eval.gnu_mini_geometry_request() {
-                self.preparation = self.eval.redisplay_prepare_fn.take();
-                let prep_outcome = if let Some(prepare) = self.preparation.as_mut() {
-                    // GNU's selected mini-only branch calls Lisp before the
-                    // ordinary mini-window current-buffer switch (xdisp.c:13313).
-                    // The producer reads request.buffer explicitly and returns
-                    // before row motion in this arm. Echo still owns its source.
-                    let mini_only = self
-                        .eval
-                        .frames
-                        .get(request.frame)
-                        .is_some_and(|frame| frame.root_window().id() == request.window);
-                    let result = if mini_only
-                        && request.source == RedisplayMiniGeometrySource::ActiveMinibuffer
-                    {
-                        prepare(self.eval, request)
-                    } else {
-                        let mut source = MiniDisplaySource::enter(self.eval, request)?;
-                        let result = prepare(source.eval, request);
-                        source.finish(result)
-                    };
-                    Some(result)
-                } else if self
-                    .eval
-                    .frames
-                    .get(request.frame)
-                    .is_some_and(|frame| frame.root_window().id() == request.window)
+                let candidate_stamp = if self.eval.redisplay_prepare_fn.is_some()
+                    && request.is_echo_area()
+                    && !request.exact
+                    && self.eval.has_current_message()
                 {
-                    // GNU's mini-only branch calls Lisp before window change
-                    // hooks and never needs the ordinary minibuffer row walk.
-                    // Echo owns a temporary source; the selected-mini branch
-                    // leaves current-buffer untouched, as xdisp.c:13313 does.
-                    let result = if request.source == RedisplayMiniGeometrySource::EchoArea {
-                        let mut source = MiniDisplaySource::enter(self.eval, request)?;
-                        let result = source
-                            .eval
-                            .gnu_prepare_mini_only_without_renderer(request.frame, request.window);
-                        source.finish(result)
-                    } else {
-                        self.eval
-                            .gnu_prepare_mini_only_without_renderer(request.frame, request.window)
-                    };
-                    Some(result)
+                    self.eval.build_pure_echo_preparation_stamp(request)
                 } else {
                     None
                 };
-                if let Some(preparation) = self.preparation.take() {
-                    self.eval.redisplay_prepare_fn = Some(preparation);
-                }
-                if let Some(result) = prep_outcome {
-                    result?;
-                    self.eval.gnu_redisplay_hooks.echo_geometry_window = match request.source {
-                        RedisplayMiniGeometrySource::EchoArea
-                            if self.eval.has_current_message() =>
+                if let Some(stamp) = candidate_stamp.as_ref()
+                    && self
+                        .eval
+                        .gnu_redisplay_hooks
+                        .echo_geometry_window
+                        .matches_stamp(stamp)
+                {
+                    self.eval
+                        .gnu_redisplay_hooks
+                        .echo_geometry_window
+                        .record_hit();
+                    self.eval
+                        .gnu_redisplay_hooks
+                        .echo_geometry_window
+                        .set_window(Some(request.window));
+                } else {
+                    self.eval
+                        .gnu_redisplay_hooks
+                        .echo_geometry_window
+                        .clear_pure_stamp();
+                    self.preparation = self.eval.redisplay_prepare_fn.take();
+                    let prep_outcome = if let Some(prepare) = self.preparation.as_mut() {
+                        // GNU's selected mini-only branch calls Lisp before the
+                        // ordinary mini-window current-buffer switch (xdisp.c:13313).
+                        // The producer reads request.buffer explicitly and returns
+                        // before row motion in this arm. Echo still owns its source.
+                        let mini_only = self
+                            .eval
+                            .frames
+                            .get(request.frame)
+                            .is_some_and(|frame| frame.root_window().id() == request.window);
+                        let result = if mini_only
+                            && request.source == RedisplayMiniGeometrySource::ActiveMinibuffer
                         {
-                            Some(request.window)
-                        }
-                        _ => None,
+                            prepare(self.eval, request)
+                        } else {
+                            let mut source = MiniDisplaySource::enter(self.eval, request)?;
+                            let result = prepare(source.eval, request);
+                            source.finish(result)
+                        };
+                        Some(result)
+                    } else if self
+                        .eval
+                        .frames
+                        .get(request.frame)
+                        .is_some_and(|frame| frame.root_window().id() == request.window)
+                    {
+                        // GNU's mini-only branch calls Lisp before window change
+                        // hooks and never needs the ordinary minibuffer row walk.
+                        // Echo owns a temporary source; the selected-mini branch
+                        // leaves current-buffer untouched, as xdisp.c:13313 does.
+                        let result = if request.source == RedisplayMiniGeometrySource::EchoArea {
+                            let mut source = MiniDisplaySource::enter(self.eval, request)?;
+                            let result = source.eval.gnu_prepare_mini_only_without_renderer(
+                                request.frame,
+                                request.window,
+                            );
+                            source.finish(result)
+                        } else {
+                            self.eval.gnu_prepare_mini_only_without_renderer(
+                                request.frame,
+                                request.window,
+                            )
+                        };
+                        Some(result)
+                    } else {
+                        None
                     };
+                    if let Some(preparation) = self.preparation.take() {
+                        self.eval.redisplay_prepare_fn = Some(preparation);
+                    }
+                    if let Some(result) = prep_outcome {
+                        result?;
+                        let echo_win = match request.source {
+                            RedisplayMiniGeometrySource::EchoArea
+                                if self.eval.has_current_message() =>
+                            {
+                                Some(request.window)
+                            }
+                            _ => None,
+                        };
+                        self.eval
+                            .gnu_redisplay_hooks
+                            .echo_geometry_window
+                            .set_window(echo_win);
+                        if echo_win.is_some() {
+                            self.eval
+                                .gnu_redisplay_hooks
+                                .echo_geometry_window
+                                .finish_walk_and_store(candidate_stamp);
+                        }
+                    }
                 }
             }
             crate::emacs_core::eval::lifecycle::run_redisplay_window_change_hooks(self.eval)?;
             self.eval.gnu_distribute_text_marks();
-            let unchanged = self.eval.last_redisplay_signature.as_ref()
-                == Some(&self.eval.redisplay_signature());
             let skip_layout = !retry_pass
                 && !current_matrices_cleared
                 && (!force || display_query_hooks::redisplay_idle_skip_enabled()?)
                 && !self.eval.echo_area_resize_exact_pending
-                && unchanged
                 && !(force && self.eval.displayed_buffer_changes_unacknowledged())
-                && self.eval.gnu_redisplay_hooks.redisplay_windows.is_empty()
-                && self.eval.gnu_redisplay_hooks.redisplay_frames.is_empty()
-                && self.eval.gnu_redisplay_hooks.mode_line_windows.is_empty()
-                && self.eval.gnu_redisplay_hooks.windows == PendingScope::None
-                && self.eval.gnu_redisplay_hooks.mode_lines == PendingScope::None;
+                && !self.eval.has_pending_visible_window_redisplay_marks()
+                && !self
+                    .eval
+                    .gnu_redisplay_hooks
+                    .redisplay_frames
+                    .iter()
+                    .any(|&frame| self.eval.frames.frame_redisplay_p(frame))
+                && self.eval.gnu_redisplay_hooks.windows != PendingScope::All
+                && self.eval.gnu_redisplay_hooks.mode_lines != PendingScope::All
+                && self
+                    .eval
+                    .last_redisplay_signature
+                    .as_ref()
+                    .is_some_and(|last| last == &self.eval.redisplay_signature());
             if skip_layout {
                 // GNU xdisp.c:17761-17765: even on the idle fast-exit path,
                 // check mid-pass garbaged frames, pending window changes,
@@ -1861,6 +2297,21 @@ impl RedisplayTransaction<'_> {
                     end_of_pass_retries += 1;
                     retry_pass = true;
                     continue;
+                }
+                // GNU xdisp.c:18089: when only hidden-buffer `PendingScope::Some`
+                // marks were pending (no visible window/frame needed redisplay),
+                // settle the `Some` scope back to `None` while preserving any
+                // marks still owned by invisible frames.
+                if self.eval.gnu_redisplay_hooks.redisplay_windows.is_empty()
+                    && self.eval.gnu_redisplay_hooks.mode_line_windows.is_empty()
+                    && self.eval.gnu_redisplay_hooks.redisplay_frames.is_empty()
+                {
+                    if self.eval.gnu_redisplay_hooks.windows == PendingScope::Some {
+                        self.eval.gnu_redisplay_hooks.windows = PendingScope::None;
+                    }
+                    if self.eval.gnu_redisplay_hooks.mode_lines == PendingScope::Some {
+                        self.eval.gnu_redisplay_hooks.mode_lines = PendingScope::None;
+                    }
                 }
                 return Ok(Value::NIL);
             }
