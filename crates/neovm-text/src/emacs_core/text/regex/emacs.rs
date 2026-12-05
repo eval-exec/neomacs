@@ -1384,11 +1384,89 @@ const TYPICAL_FAILURE_SIZE: usize = 20;
 /// [val, ptr, -1]), so the GNU slot budget divides by 3.
 const FAIL_STACK_ENTRY_LIMIT: usize = EMACS_RE_MAX_FAILURES * TYPICAL_FAILURE_SIZE / 3;
 
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+/// Per-match quit-escape control passed down to matcher polling sites without
+/// any TLS retry latch (#18052 r9 Item 3).
+///
+/// Non-retryable callers (`predicate_match`, `font`, `fontset`, `treesit`,
+/// `FastStringMatchSyntax`, standalone `re_search` / `re_match`) use
+/// `RegexQuitControl::default()` (`allow_tty_emergency_escape == false`), so
+/// controlling-TTY 2nd-`C-g` emergency escape never aborts them. Retryable
+/// search builtins in `search.rs` pass `RegexQuitControl::retryable_tty_escape()`
+/// strictly around the pure-Rust matcher call (never across `syntax-propertize`
+/// Lisp or Green yields).
+#[derive(Clone, Copy, Debug, Default)]
+#[doc(hidden)]
+pub struct RegexQuitControl {
+    allow_tty_emergency_escape: bool,
+    tty_emergency_escaped: bool,
+    /// Last `owned_pending` count that evaluated to `Continue` (or ignored
+    /// `AbortForTtyEmergencyEscape` on a non-retryable leaf) inside THIS
+    /// single pure-Rust matcher call. Because zero Lisp runs inside the
+    /// matcher, `(inhibit-quit, raw quit-flag)` cannot change during the call;
+    /// any newly arriving `C-g` changes `owned_pending`, forcing a live re-poll.
+    continued_pending: u32,
+}
+
+impl RegexQuitControl {
+    #[inline]
+    pub const fn retryable_tty_escape() -> Self {
+        Self::retryable_tty_escape_skip_pending(0)
+    }
+
+    /// Retryable controlling-TTY emergency-escape control that skips re-polling
+    /// while `owned_pending == continued_pending` (e.g. when the host declined
+    /// emergency escape without consuming a press and `force_quit_count < 3`,
+    /// preventing a hot retry spin while still waking if another `C-g` lands).
+    #[inline]
+    pub const fn retryable_tty_escape_skip_pending(continued_pending: u32) -> Self {
+        Self {
+            allow_tty_emergency_escape: true,
+            tty_emergency_escaped: false,
+            continued_pending,
+        }
+    }
+
+    #[inline]
+    pub const fn tty_emergency_escaped(&self) -> bool {
+        self.tty_emergency_escaped
+    }
+
+    #[inline]
+    pub(crate) fn poll_abort(&mut self) -> bool {
+        let pending = neovm_value::quit::owned_pending_for_leaf();
+        if pending == 0 || pending == self.continued_pending {
+            return false;
+        }
+        self.poll_abort_slow(pending)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn poll_abort_slow(&mut self, pending: u32) -> bool {
+        match neovm_value::quit::poll_quit_for_leaf() {
+            neovm_value::quit::LeafQuitPoll::Continue => {
+                self.continued_pending = pending;
+                false
+            }
+            neovm_value::quit::LeafQuitPoll::AbortForQuit => true,
+            neovm_value::quit::LeafQuitPoll::AbortForTtyEmergencyEscape => {
+                if self.allow_tty_emergency_escape {
+                    self.tty_emergency_escaped = true;
+                    true
+                } else {
+                    self.continued_pending = pending;
+                    false
+                }
+            }
+        }
+    }
+}
+
 /// Reusable per-thread matcher state.  `re_search` runs `re_match` once
 /// per fastmap candidate; allocating the fail stack, register vectors and
 /// counter table afresh for every candidate was measured as a major share
 /// of search time.  Cleared (not deallocated) on each entry.
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
 #[derive(Default)]
 struct MatchScratch {
     frames: Vec<FailFrame>,
@@ -1401,6 +1479,9 @@ struct MatchScratch {
     /// 2-byte counter field.  An association list: patterns rarely have
     /// more than a couple of `\{n,m\}` counters.
     counters: SmallVec<[(usize, u16); 4]>,
+    /// Leaf-scoped quit control installed from the caller's `&mut RegexQuitControl`
+    /// for one pure-Rust match call and reset to default on `MatchScratchLease::drop`.
+    quit_ctrl: RegexQuitControl,
 }
 
 thread_local! {
@@ -6502,8 +6583,24 @@ pub(crate) fn re_match(
     syntax: &dyn SyntaxLookup,
     point: usize,
 ) -> Option<(usize, MatchRegisters)> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    re_match_with_quit(pattern, text, pos, stop, syntax, point, &mut quit_ctrl)
+}
+
+pub(crate) fn re_match_with_quit(
+    pattern: &CompiledPattern,
+    text: &[u8],
+    pos: usize,
+    stop: usize,
+    syntax: &dyn SyntaxLookup,
+    point: usize,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<(usize, MatchRegisters)> {
     clear_matcher_overflow();
-    re_match_candidate(pattern, text, pos, stop, syntax, point)
+    if quit_ctrl.poll_abort() {
+        return None;
+    }
+    re_match_candidate(pattern, text, pos, stop, syntax, point, quit_ctrl)
 }
 
 /// The per-thread `MatchScratch`, leased out of its cell for one search and
@@ -6552,7 +6649,8 @@ impl Drop for MatchScratchLease {
         // SAFETY: this private field is initialized by `take`, remains owned
         // by the lease, and is extracted exactly once by its only destructor.
         // `ManuallyDrop` prevents a second destruction after returning the box.
-        let scratch = unsafe { std::mem::ManuallyDrop::take(&mut self.scratch) };
+        let mut scratch = unsafe { std::mem::ManuallyDrop::take(&mut self.scratch) };
+        scratch.quit_ctrl = RegexQuitControl::default();
         neovm_value::tls_scope::TlsScope::restore_now(&MATCH_SCRATCH, Some(scratch));
     }
 }
@@ -6610,31 +6708,47 @@ fn re_match_candidate(
     stop: usize,
     syntax: &dyn SyntaxLookup,
     point: usize,
+    quit_ctrl: &mut RegexQuitControl,
 ) -> Option<(usize, MatchRegisters)> {
     let match_syntax = MatchSyntax::for_pattern(pattern, syntax);
     let syntax = &match_syntax;
     let mut regs = MatchRegisters::default();
     let end = MATCH_SCRATCH.with(|cell| match cell.try_borrow_mut() {
-        Ok(mut scratch) => re_match_candidate_in(
-            scratch.get_or_insert_with(Box::default),
-            pattern,
-            text,
-            pos,
-            stop,
-            syntax,
-            point,
-            &mut regs,
-        ),
-        Err(_) => re_match_candidate_in(
-            &mut MatchScratch::default(),
-            pattern,
-            text,
-            pos,
-            stop,
-            syntax,
-            point,
-            &mut regs,
-        ),
+        Ok(mut scratch_slot) => {
+            let scratch = scratch_slot.get_or_insert_with(Box::default);
+            scratch.quit_ctrl = *quit_ctrl;
+            let end = re_match_candidate_in(
+                scratch,
+                pattern,
+                text,
+                pos,
+                stop,
+                syntax,
+                point,
+                &mut regs,
+            );
+            *quit_ctrl = scratch.quit_ctrl;
+            scratch.quit_ctrl = RegexQuitControl::default();
+            end
+        }
+        Err(_) => {
+            let mut scratch = MatchScratch {
+                quit_ctrl: *quit_ctrl,
+                ..MatchScratch::default()
+            };
+            let end = re_match_candidate_in(
+                &mut scratch,
+                pattern,
+                text,
+                pos,
+                stop,
+                syntax,
+                point,
+                &mut regs,
+            );
+            *quit_ctrl = scratch.quit_ctrl;
+            end
+        }
     })?;
     Some((end, regs))
 }
@@ -6880,6 +6994,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
         best_regstart,
         best_regend,
         counters,
+        quit_ctrl,
     } = scratch;
 
     // Failure (choice-point) stack — GNU's delta protocol: frames record
@@ -6968,7 +7083,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                 set_pike_fallback();
                 return None;
             }
-            if goto_fail(&mut pc, &mut d, frames, undo, regstart, regend, counters).is_none() {
+            if goto_fail(&mut pc, &mut d, frames, undo, regstart, regend, counters, quit_ctrl).is_none() {
                 total_failure = true;
                 break $label;
             }
@@ -7308,7 +7423,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                     let exit = ((ofj_pc as i64) + 3 + bc_num!(ofj_pc + 1) as i64) as usize;
                     'fused_exactn: loop {
                         push_failure_point!(ofj_pc, exit, FailureInput::Restore(d));
-                        if neovm_value::quit::quit_pending() {
+                        if quit_ctrl.poll_abort() {
                             return None;
                         }
                         let mut lit_off = 0usize;
@@ -7349,7 +7464,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                     && ((pc as i64) + 3 + bc_num!(pc + 1) as i64) as usize == op_pc
                 {
                     'ks_exactn: loop {
-                        if neovm_value::quit::quit_pending() {
+                        if quit_ctrl.poll_abort() {
                             return None;
                         }
                         let mut lit_off = 0usize;
@@ -7396,7 +7511,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                     let exit = ((ofj_pc as i64) + 3 + bc_num!(ofj_pc + 1) as i64) as usize;
                     'star_exactn: loop {
                         push_failure_point!(ofj_pc, exit, FailureInput::Restore(d));
-                        if neovm_value::quit::quit_pending() {
+                        if quit_ctrl.poll_abort() {
                             return None;
                         }
                         let mut lit_off = 0usize;
@@ -7445,7 +7560,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                             let exit = ((ofj_pc as i64) + 3 + bc_num!(ofj_pc + 1) as i64) as usize;
                             loop {
                                 push_failure_point!(ofj_pc, exit, FailureInput::Restore(d));
-                                if neovm_value::quit::quit_pending() {
+                                if quit_ctrl.poll_abort() {
                                     return None;
                                 }
                                 match match_anychar_at(text, d, stop, target_multibyte, translate) {
@@ -7464,7 +7579,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                             && ((pc as i64) + 3 + bc_num!(pc + 1) as i64) as usize == op_pc
                         {
                             loop {
-                                if neovm_value::quit::quit_pending() {
+                                if quit_ctrl.poll_abort() {
                                     return None;
                                 }
                                 match match_anychar_at(text, d, stop, target_multibyte, translate) {
@@ -7489,7 +7604,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                             let exit = ((ofj_pc as i64) + 3 + bc_num!(ofj_pc + 1) as i64) as usize;
                             loop {
                                 push_failure_point!(ofj_pc, exit, FailureInput::Restore(d));
-                                if neovm_value::quit::quit_pending() {
+                                if quit_ctrl.poll_abort() {
                                     return None;
                                 }
                                 match match_anychar_at(text, d, stop, target_multibyte, translate) {
@@ -7547,7 +7662,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                             let exit = ((ofj_pc as i64) + 3 + bc_num!(ofj_pc + 1) as i64) as usize;
                             loop {
                                 push_failure_point!(ofj_pc, exit, FailureInput::Restore(d));
-                                if neovm_value::quit::quit_pending() {
+                                if quit_ctrl.poll_abort() {
                                     return None;
                                 }
                                 match match_charset_at(
@@ -7575,7 +7690,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                             && ((pc as i64) + 3 + bc_num!(pc + 1) as i64) as usize == charset_op_pos
                         {
                             loop {
-                                if neovm_value::quit::quit_pending() {
+                                if quit_ctrl.poll_abort() {
                                     return None;
                                 }
                                 match match_charset_at(
@@ -7610,7 +7725,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                             let exit = ((ofj_pc as i64) + 3 + bc_num!(ofj_pc + 1) as i64) as usize;
                             loop {
                                 push_failure_point!(ofj_pc, exit, FailureInput::Restore(d));
-                                if neovm_value::quit::quit_pending() {
+                                if quit_ctrl.poll_abort() {
                                     return None;
                                 }
                                 match match_charset_at(
@@ -7849,7 +7964,7 @@ fn re_match_loop<const SEALED: bool, H: Haystack + ?Sized>(
                 // dispatch loop. Gives interactive `C-g` a chance to
                 // abort a pathological regex that would otherwise run
                 // for many seconds on a large input.
-                if neovm_value::quit::quit_pending() {
+                if quit_ctrl.poll_abort() {
                     return None;
                 }
                 let offset = bc_num!(pc);
@@ -8631,6 +8746,7 @@ fn check_infinite_loop(frames: &[FailFrame], origin: FailureOrigin, d: usize) ->
 /// log down to the popped frame's mark (restoring registers and counters
 /// delta-saved since the push), then resume at the frame's positions.
 #[inline(always)] // GNU's POP_FAILURE_POINT is a macro at the fail site; 70K failures per org op paid a 7-arg call each
+#[allow(clippy::too_many_arguments)]
 fn goto_fail(
     pc: &mut usize,
     d: &mut usize,
@@ -8639,13 +8755,14 @@ fn goto_fail(
     regstart: &mut RegisterScratch,
     regend: &mut RegisterScratch,
     counters: &mut CounterTable,
+    quit_ctrl: &mut RegexQuitControl,
 ) -> Option<()> {
     // Mirrors GNU `regex-emacs.c:5236`: poll quit at the failure /
     // backtrack site. Backtracking loops are the worst offenders for
     // pathological-regex responsiveness; a `C-g` arriving mid-backtrack
     // aborts the entire search here so the evaluator can surface the
     // quit signal on its next `maybe_quit` poll.
-    if neovm_value::quit::quit_pending() {
+    if quit_ctrl.poll_abort() {
         return None;
     }
     let frame = pop_failure_point(frames, undo, regstart, regend, counters)?;
@@ -8654,7 +8771,9 @@ fn goto_fail(
         FailureInput::Restore(position) => *d = position,
         FailureInput::KeepCurrent => {}
         FailureInput::NastyloopRetry(_) | FailureInput::NastyloopMarker(_) => {
-            return goto_fail_nastyloop(frame, pc, d, frames, undo, regstart, regend, counters);
+            return goto_fail_nastyloop(
+                frame, pc, d, frames, undo, regstart, regend, counters, quit_ctrl,
+            );
         }
     }
     Some(())
@@ -8709,6 +8828,7 @@ fn goto_fail_nastyloop(
     regstart: &mut RegisterScratch,
     regend: &mut RegisterScratch,
     counters: &mut CounterTable,
+    quit_ctrl: &mut RegexQuitControl,
 ) -> Option<()> {
     loop {
         match frame.input {
@@ -8725,7 +8845,7 @@ fn goto_fail_nastyloop(
                 return Some(());
             }
             FailureInput::NastyloopMarker(_) => {
-                if neovm_value::quit::quit_pending() {
+                if quit_ctrl.poll_abort() {
                     return None;
                 }
                 frame = pop_failure_point(frames, undo, regstart, regend, counters)?;
@@ -10577,6 +10697,22 @@ pub(crate) fn re_search(
     syntax: &dyn SyntaxLookup,
     point: usize,
 ) -> Option<(usize, MatchRegisters)> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    re_search_with_quit(pattern, text, start, range, syntax, point, &mut quit_ctrl)
+}
+
+pub(crate) fn re_search_with_quit(
+    pattern: &CompiledPattern,
+    text: &[u8],
+    start: usize,
+    range: isize,
+    syntax: &dyn SyntaxLookup,
+    point: usize,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<(usize, MatchRegisters)> {
+    if quit_ctrl.poll_abort() {
+        return None;
+    }
     #[cfg(test)]
     PREFIX_STORAGE_PROBE.with(|slot| {
         let mut counts = slot.get();
@@ -10654,6 +10790,7 @@ pub(crate) fn re_search(
     // re-entrant search finds an empty cell and works on a fresh one.
     let mut lease = MatchScratchLease::take();
     let scratch: &mut MatchScratch = lease.get();
+    scratch.quit_ctrl = *quit_ctrl;
     // The registers of the one match this search returns: every candidate
     // fills them only on success, so a failed candidate moves nothing.
     let mut regs = MatchRegisters::default();
@@ -10718,6 +10855,10 @@ pub(crate) fn re_search(
             match found {
                 Some(end) => Some((end, std::mem::take(&mut regs))),
                 None => {
+                    if scratch.quit_ctrl.tty_emergency_escaped() {
+                        *quit_ctrl = scratch.quit_ctrl;
+                        return None;
+                    }
                     if matcher_overflow_pending() {
                         return None;
                     }
@@ -11208,11 +11349,16 @@ pub(crate) fn re_search(
 
         None
     };
+    *quit_ctrl = scratch.quit_ctrl;
     // A successful scan keeps its first miss local. Whole failed searches
     // admit that miss for future searches; overflow returned above before
     // reaching this epilogue, quit aborts are excluded, and zero-span
     // attempts never marked it.
-    if dfa_cold_heat.is_isolated() && result.is_none() && !neovm_value::quit::quit_pending() {
+    if dfa_cold_heat.is_isolated()
+        && result.is_none()
+        && !quit_ctrl.tty_emergency_escaped()
+        && !neovm_value::quit::quit_pending()
+    {
         drop(dfa::DfaLease::after_cold_failure(
             pattern,
             syntax.lookup,
@@ -11328,6 +11474,7 @@ impl<'a> PrefixBatches<'a> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn re_search_haystack<H: Haystack + ?Sized>(
     pattern: &CompiledPattern,
     text: &H,
@@ -11335,7 +11482,11 @@ fn re_search_haystack<H: Haystack + ?Sized>(
     range: isize,
     syntax: &dyn SyntaxLookup,
     point: usize,
+    quit_ctrl: &mut RegexQuitControl,
 ) -> Option<(usize, MatchRegisters)> {
+    if quit_ctrl.poll_abort() {
+        return None;
+    }
     let text_len = text.len();
     // GNU regex-emacs.c:3483: `if (fastmap && startpos < total_size &&
     // !bufp->can_be_null)` — the fastmap skip is gated ONLY on having an
@@ -11407,6 +11558,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
     // re-entrant search finds an empty cell and works on a fresh one.
     let mut lease = MatchScratchLease::take();
     let scratch: &mut MatchScratch = lease.get();
+    scratch.quit_ctrl = *quit_ctrl;
     // The registers of the one match this search returns: every candidate
     // fills them only on success, so a failed candidate moves nothing.
     let mut regs = MatchRegisters::default();
@@ -11487,6 +11639,10 @@ fn re_search_haystack<H: Haystack + ?Sized>(
             match found {
                 Some(end) => Some((end, std::mem::take(&mut regs))),
                 None => {
+                    if scratch.quit_ctrl.tty_emergency_escaped() {
+                        *quit_ctrl = scratch.quit_ctrl;
+                        return None;
+                    }
                     if matcher_overflow_pending() {
                         return None;
                     }
@@ -12011,11 +12167,16 @@ fn re_search_haystack<H: Haystack + ?Sized>(
 
         None
     };
+    *quit_ctrl = scratch.quit_ctrl;
     // A successful scan keeps its first miss local. Whole failed searches
     // admit that miss for future searches; overflow returned above before
     // reaching this epilogue, quit aborts are excluded, and zero-span
     // attempts never marked it.
-    if dfa_cold_heat.is_isolated() && result.is_none() && !neovm_value::quit::quit_pending() {
+    if dfa_cold_heat.is_isolated()
+        && result.is_none()
+        && !quit_ctrl.tty_emergency_escaped()
+        && !neovm_value::quit::quit_pending()
+    {
         drop(dfa::DfaLease::after_cold_failure(
             pattern,
             syntax.lookup,
@@ -12081,6 +12242,30 @@ pub(crate) fn re_search_segments(
     syntax: &dyn SyntaxLookup,
     point: usize,
 ) -> Option<(usize, MatchRegisters)> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    re_search_segments_with_quit(
+        pattern,
+        left,
+        right,
+        start,
+        range,
+        syntax,
+        point,
+        &mut quit_ctrl,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn re_search_segments_with_quit(
+    pattern: &CompiledPattern,
+    left: &[u8],
+    right: &[u8],
+    start: usize,
+    range: isize,
+    syntax: &dyn SyntaxLookup,
+    point: usize,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<(usize, MatchRegisters)> {
     #[cfg(test)]
     SEGMENT_ENGINE_ENTRY_COUNT.with(|count| count.set(count.get() + 1));
     re_search_haystack(
@@ -12090,6 +12275,7 @@ pub(crate) fn re_search_segments(
         range,
         syntax,
         point,
+        quit_ctrl,
     )
 }
 
@@ -12109,12 +12295,40 @@ pub(crate) fn re_match_segments(
     syntax: &dyn SyntaxLookup,
     point: usize,
 ) -> Option<(usize, MatchRegisters)> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    re_match_segments_with_quit(
+        pattern,
+        left,
+        right,
+        pos,
+        stop,
+        syntax,
+        point,
+        &mut quit_ctrl,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn re_match_segments_with_quit(
+    pattern: &CompiledPattern,
+    left: &[u8],
+    right: &[u8],
+    pos: usize,
+    stop: usize,
+    syntax: &dyn SyntaxLookup,
+    point: usize,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<(usize, MatchRegisters)> {
     #[cfg(test)]
     SEGMENT_ENGINE_ENTRY_COUNT.with(|count| count.set(count.get() + 1));
     let text = Segments { left, right };
     clear_matcher_overflow();
+    if quit_ctrl.poll_abort() {
+        return None;
+    }
     let mut lease = MatchScratchLease::take();
     let scratch: &mut MatchScratch = lease.get();
+    scratch.quit_ctrl = *quit_ctrl;
     let mut regs = MatchRegisters::default();
     let match_syntax = MatchSyntax::for_pattern(pattern, syntax);
     let end = re_match_candidate_in(
@@ -12126,7 +12340,9 @@ pub(crate) fn re_match_segments(
         &match_syntax,
         point,
         &mut regs,
-    )?;
+    );
+    *quit_ctrl = scratch.quit_ctrl;
+    let end = end?;
     Some((end, regs))
 }
 

@@ -1602,6 +1602,79 @@ fn r7_r1_outer_let_plus_inner_cg_normal_throw_signal_preserves_press_1() {
     }
 }
 
+/// #18052 r7 MAJOR R2: `maybe_quit_slow` and `quit::quit_pending()` share ONE
+/// decision function (`decide_pending_quit`). On a controlling TTY under
+/// `inhibit-quit = t`, 3 `C-g` presses (or raw `quit-flag = t` + fqc+pending>=3)
+/// take `ControllingTtyEmergencyEscape`, so regex/search finishes and returns
+/// the match instead of falsely aborting to `nil`.
+#[test]
+fn r7_r2_tty_emergency_escape_3cg_during_regex_completes_match() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static ESCAPE_CALLS: AtomicUsize = AtomicUsize::new(0);
+    ESCAPE_CALLS.store(0, Ordering::SeqCst);
+    fn count_escape(_ctx: &mut crate::emacs_core::eval::Context) -> bool {
+        ESCAPE_CALLS.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+
+    crate::test_utils::with_unit_tty_emergency_escape_hook(count_escape, || {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        ctx.setup_thread_locals();
+        ctx.set_inhibit_quit_value(Value::T);
+
+        // Case 1: 3 pending presses with raw quit-flag = nil on a controlling TTY.
+        ctx.quit_requested.request_n(3);
+        assert_eq!(
+            ctx.decide_pending_quit_now(),
+            neovm_value::quit::QuitPollDecision::ControllingTtyEmergencyEscape,
+            "R2: controlling TTY 3 C-g must take ControllingTtyEmergencyEscape, not DrainAndSignal"
+        );
+        // Outside a retryable leaf (e.g. fontset/resolve_font_definition),
+        // `quit_pending()` returns false on ControllingTtyEmergencyEscape.
+        assert!(
+            !neovm_value::quit::quit_pending(),
+            "R2: non-retryable quit_pending() must return false on ControllingTtyEmergencyEscape"
+        );
+        let m1 = ctx
+            .eval_str(
+                r#"(progn
+                     (erase-buffer)
+                     (insert "xxababc")
+                     (goto-char (point-min))
+                     (re-search-forward "\\(?:a\\|b\\)*c" nil t))"#,
+            )
+            .expect("R2: re-search-forward must complete match under TTY emergency escape");
+        assert_eq!(
+            m1,
+            Value::fixnum(8),
+            "R2: regex search must return the match position, not nil"
+        );
+        assert!(
+            ESCAPE_CALLS.load(Ordering::SeqCst) >= 1,
+            "R2: maybe_quit after search must have run the controlling-TTY emergency escape hook"
+        );
+
+        // Case 2: raw quit-flag already `t`, fqc = 1, + 2 more presses (fqc + pending == 3).
+        ctx.overwrite_owned_quit_flag(Value::NIL);
+        ESCAPE_CALLS.store(0, Ordering::SeqCst);
+        ctx.quit_requested.request();
+        ctx.overwrite_owned_quit_flag(Value::T);
+        assert_eq!(ctx.quit_requested.force_quit_count_for_test(), 1);
+        ctx.quit_requested.request_n(2);
+        assert_eq!(
+            ctx.decide_pending_quit_now(),
+            neovm_value::quit::QuitPollDecision::ControllingTtyEmergencyEscape
+        );
+        assert!(!neovm_value::quit::quit_pending());
+        let m2 = ctx
+            .eval_str(r#"(string-match "\\(?:a\\|b\\)*c" "ababc")"#)
+            .expect("R2: string-match with raw quit-flag=t + 2 C-g on TTY must complete match");
+        assert_eq!(m2, Value::fixnum(0));
+        assert!(ESCAPE_CALLS.load(Ordering::SeqCst) >= 1);
+    });
+}
+
 /// #18052 r7 R4: `inhibit-quit` is read LIVE through the variable system (no
 /// stale mirror), covering buffer switches with buffer-local `inhibit-quit`,
 /// `kill-local-variable`, and `makunbound` (GNU `Qunbound` is non-nil).
@@ -3154,7 +3227,6 @@ fn r9_item2_inactive_context_same_world_never_clobbers_active_carrier_quit_poll(
     );
     ctx_a.quit_requested.clear();
 }
-
 /// #18052 r10 Item 3: when `neovm-eval` has registered the live quit-poll hook
 /// and `QUIT_REQUESTED_TLS` has a pending `C-g`, but the live view on this
 /// thread is absent (e.g. retracted or carrier parked), `poll_quit_for_leaf()`
@@ -3183,4 +3255,128 @@ fn r10_item3_missing_live_view_fails_toward_continue() {
         "r10 Item 3: quit_pending() must return false when live view is absent"
     );
     ctx.quit_requested.clear();
+}
+
+/// #18052 r9 Item 3: retry eligibility for controlling-TTY 2nd-`C-g` emergency
+/// escape is strictly leaf-scoped via `RegexQuitControl` (ZERO TLS):
+/// 1. Non-retryable polling leaves (`quit_pending()`, `predicate_match`, CCL)
+///    NEVER abort on `ControllingTtyEmergencyEscape` (return `false` / match).
+/// 2. Lisp callbacks running inside `re-search-forward`'s
+///    `prepare_buffer_regexp_search` (`syntax-propertize-function`) do NOT run
+///    under any retry-escape latch, so non-retryable leaves called from
+///    `syntax-propertize` do not falsely abort on 2nd `C-g`.
+#[test]
+fn r9_item3_non_retryable_leaf_and_syntax_propertize_do_not_abort_on_tty_escape() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ESCAPE_CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn count_escape(_ctx: &mut crate::emacs_core::eval::Context) -> bool {
+        ESCAPE_CALLS.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+    crate::test_utils::with_unit_tty_emergency_escape_hook(count_escape, || {
+            let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+            ctx.setup_thread_locals();
+            ctx.set_inhibit_quit_value(Value::T);
+            ESCAPE_CALLS.store(0, Ordering::SeqCst);
+
+            // Arm 2 C-g presses under inhibit-quit = t -> ControllingTtyEmergencyEscape.
+            ctx.quit_requested.request_n(2);
+            assert_eq!(
+                neovm_value::quit::poll_quit_for_leaf(),
+                neovm_value::quit::LeafQuitPoll::AbortForTtyEmergencyEscape
+            );
+            // Non-retryable `quit_pending()` MUST return false!
+            assert!(
+                !neovm_value::quit::quit_pending(),
+                "r9 Item 3: non-retryable quit_pending() must return false on ControllingTtyEmergencyEscape"
+            );
+            // Non-retryable `predicate_match` MUST complete the match cleanly!
+            let pat = neovm_value::heap_types::LispString::from_utf8(r"\(?:a\|b\)*c");
+            assert!(
+                neovm_text::emacs_core::regex::predicate_match(&pat, "ababc")
+                    .expect("predicate_match succeeds"),
+                "r9 Item 3: non-retryable predicate_match must not abort on ControllingTtyEmergencyEscape"
+            );
+            // Retryable `RegexQuitControl` explicitly passed to `re-search-forward`
+            // DOES unwind, run `maybe_quit()` -> TTY escape hook, and retry to match!
+            ctx.eval_str(
+                r#"(progn
+                     (erase-buffer)
+                     (insert "ababc")
+                     (goto-char (point-min)))"#,
+            )
+            .unwrap();
+            let pos = ctx
+                .eval_str(r#"(re-search-forward "\\(?:a\\|b\\)*c" nil t)"#)
+                .expect("r9 Item 3: re-search-forward must escape, continue, and finish matching");
+            assert_eq!(pos, Value::fixnum(6));
+            assert!(
+                ESCAPE_CALLS.load(Ordering::SeqCst) >= 1,
+                "r9 Item 3: retryable re-search-forward must invoke controlling-TTY escape hook"
+            );
+            ctx.overwrite_owned_quit_flag(Value::NIL);
+        },
+    );
+}
+
+/// #18052 r10 Item 2: when the controlling-TTY emergency-escape host returns
+/// `false`, `maybe_quit_slow` falls back to GNU's `force_quit_count` path and
+/// `run_with_tty_escape_retry` does NOT hot-spin on 2nd `C-g` (completing the
+/// match cleanly), while 3rd `C-g` breaks out of `inhibit-quit` and signals
+/// `quit`.
+#[test]
+fn r10_item2_declining_tty_escape_host_does_not_spin_and_falls_back_to_force_quit_count() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static DECLINE_CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn decline_escape(_ctx: &mut crate::emacs_core::eval::Context) -> bool {
+        DECLINE_CALLS.fetch_add(1, Ordering::SeqCst);
+        false
+    }
+
+    DECLINE_CALLS.store(0, Ordering::SeqCst);
+    crate::test_utils::with_unit_tty_emergency_escape_hook(decline_escape, || {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        ctx.setup_thread_locals();
+        ctx.set_inhibit_quit_value(Value::T);
+        ctx.eval_str(
+            r#"(progn
+                 (erase-buffer)
+                 (insert "ababc")
+                 (goto-char (point-min)))"#,
+        )
+        .unwrap();
+
+        // 2 C-g presses under inhibit-quit = t: host returns false ->
+        // retry loop MUST NOT hot-spin; search completes cleanly and
+        // preserves the 2 unconsumed presses for the 3rd-C-g fallback.
+        ctx.quit_requested.request_n(2);
+        let pos = ctx
+            .eval_str(r#"(re-search-forward "\\(?:a\\|b\\)*c" nil t)"#)
+            .expect("r10 Item 2: declining host on 2 C-g must not spin or signal quit");
+        assert_eq!(pos, Value::fixnum(6));
+        assert!(
+            DECLINE_CALLS.load(Ordering::SeqCst) >= 1,
+            "r10 Item 2: emergency-escape hook must have been attempted"
+        );
+        assert!(ctx.is_inhibit_quit_live());
+        assert_eq!(ctx.quit_requested.owned_pending(), 2);
+
+        // 3rd C-g under inhibit-quit = t: host returns false -> falls back
+        // to GNU force_quit_count == 3, clearing inhibit-quit and signaling quit!
+        ctx.quit_requested.request();
+        let res = ctx.eval_str(
+            r#"(progn
+                 (goto-char (point-min))
+                 (re-search-forward "\\(?:a\\|b\\)*c" nil t))"#,
+        );
+        assert!(
+            matches!(
+                res,
+                Err(neovm_value::error::EvalError::Signal { symbol, .. })
+                    if neovm_value::intern::resolve_sym(symbol) == "quit"
+            ),
+            "r10 Item 2: 3rd C-g with declining host must fall back to force_quit_count and signal quit, got {res:?}"
+        );
+        assert!(!ctx.is_inhibit_quit_live());
+    });
 }

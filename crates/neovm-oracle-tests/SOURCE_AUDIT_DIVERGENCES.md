@@ -84,7 +84,6 @@ GNU result to compare against.
   `neovm_display::emacs_core::font::tests::find_font_named_langsys_request_neither_errors_nor_crashes`.
 - Do not file upstream; the lead is raising this with the user.
 
-
 ## GNU-UNDEFINED — Mule DOS lookahead rewinds into an internal byte8 continuation
 
 This is a diagnosed GNU source precondition violation, not a normative parity
@@ -133,3 +132,42 @@ one raw byte8 FF represented internally by `C1 BF`.
 - The GNU oracle check, debugger command and bounded short controls
   returned 0. The GNU executable used for this trace had SHA256:
   `fc4353a11899f1185cb63c56bfb27a0633f9a415b32bcbf1e03a5f59c5c8aeb0`.
+
+## Controlling-TTY 2nd-`C-g` emergency escape timing and regex restart (`src/keyboard.c:12615-12711`)
+
+- GNU Emacs `handle_interrupt` (`src/keyboard.c:12615-12711`) can run from an async
+  POSIX `SIGINT` signal handler in CBREAK mode (`handle_interrupt(true)`) or from
+  `maybe_quit()` -> `process_pending_signals()` -> `handle_async_input()` ->
+  `kbd_buffer_store_event()` -> `handle_interrupt(false)` under Linux `SIGIO`
+  (including inside `re_match_2_internal` at `src/regex-emacs.c:4901,5236`), and
+  when the user continues from `SIGTSTP` + `Auto-save?` + `Abort?` the matcher
+  **resumes in place** at its saved C stack state.
+- Neomacs never invokes Lisp (`Fdo_auto_save` / orderly abort) from an async
+  signal handler or from the background input-bridge thread while the evaluator
+  thread holds `&mut Context`. Instead, Neomacs triggers controlling-TTY 2nd-`C-g`
+  emergency escape synchronously at evaluator safe points (`maybe_quit_slow`) AND
+  inside retryable pure-Rust regex/search matcher leaves (`search.rs` passing a
+  leaf-scoped `RegexQuitControl::retryable_tty_escape()` down to the matcher
+  polling sites, covering both terminating and runaway regexes under
+  `inhibit-quit = t` without wrapping `prepare_buffer_regexp_search` or
+  non-retryable leaves such as CCL/font/treesit).
+- Observable restart-from-scratch divergence when continuing after a mid-regex
+  2nd-`C-g` emergency escape: unlike GNU's in-place resume, Neomacs unwinds the
+  matcher, restores the saved buffer point as a byte position, runs
+  `eval.maybe_quit()?` (`SIGTSTP` + `Auto-save?` + `Abort?`), and restarts the
+  search builtin from the top. As a result, a continued mid-regex escape:
+  1. re-runs `prepare_buffer_regexp_search` / `syntax-propertize` hooks;
+  2. loses completed iterations when `COUNT > 1` (the restarted builtin re-runs
+     the full `COUNT` from the saved starting point);
+  3. observes any mutations performed by `auto-save-hook` (such as changes to
+     `case-fold-search`, `search-spaces-regexp`, the syntax table, buffer text,
+     or switching/killing the current buffer before the restart, in which case
+     restoring point on the original buffer id is a no-op if killed and the
+     restarted search runs in whichever buffer `auto-save-hook` left current);
+     and
+  4. restores the starting point as a raw byte position, which can differ from
+     its original logical position if `auto-save-hook` edited text before point.
+- Remaining boundary: arbitrary non-polling native Rust loops that never reach
+  `maybe_quit()` or `poll_quit_for_leaf()` cannot be escaped via 2nd `C-g` until
+  they return to an evaluator safe point (same architectural boundary as 1st
+  `C-g`).

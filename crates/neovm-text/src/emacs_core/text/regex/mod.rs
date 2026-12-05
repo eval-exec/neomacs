@@ -50,6 +50,8 @@ use crate::emacs_core::regex_emacs::{
     self, BufferSyntaxLookup, CaseTranslation, CompiledPattern, DefaultSyntaxLookup,
     MatchRegisters, SyntaxCacheKey, SyntaxLookup,
 };
+#[doc(hidden)]
+pub use super::regex_emacs::RegexQuitControl;
 use neovm_edit::buffer::{
     Buffer, BufferId, CharPos0, CharRange, EmacsBytePos, EmacsByteRange, LispCharPos1,
 };
@@ -1149,18 +1151,32 @@ pub fn string_search_compiled_into(
     syntax: &dyn SyntaxLookup,
     out: &mut SearchRegisters,
 ) -> Result<bool, String> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    string_search_compiled_into_with_quit(compiled, string, start, syntax, out, &mut quit_ctrl)
+}
+
+#[doc(hidden)]
+pub fn string_search_compiled_into_with_quit(
+    compiled: &CompiledPattern,
+    string: &LispString,
+    start: usize,
+    syntax: &dyn SyntaxLookup,
+    out: &mut SearchRegisters,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<bool, String> {
     if start > string.byte_len() {
         return Ok(false);
     }
     let text_bytes = string.as_bytes();
     let range = (text_bytes.len() - start) as isize;
-    if let Some((_pos, regs)) = regex_emacs::re_search(
+    if let Some((_pos, regs)) = regex_emacs::re_search_with_quit(
         compiled,
         text_bytes,
         start,
         range,
         syntax,
         STRING_MATCH_AT_DOT_UNREACHABLE,
+        quit_ctrl,
     ) {
         out.0 = SearchRegistersKind::Engine { regs, offset: 0 };
         Ok(true)
@@ -3323,6 +3339,30 @@ fn re_search_buffer_regexp<S: SyntaxLookup>(
     forward: bool,
     syntax_at: impl Fn(EmacsBytePos) -> S,
 ) -> Option<(EmacsBytePos, MatchRegisters)> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    re_search_buffer_regexp_with_quit(
+        buf,
+        compiled,
+        accessible,
+        start,
+        limit,
+        forward,
+        syntax_at,
+        &mut quit_ctrl,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn re_search_buffer_regexp_with_quit<S: SyntaxLookup>(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    accessible: EmacsByteRange,
+    start: EmacsBytePos,
+    limit: EmacsBytePos,
+    forward: bool,
+    syntax_at: impl Fn(EmacsBytePos) -> S,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<(EmacsBytePos, MatchRegisters)> {
     let (slice_from, slice_to) = if forward {
         (start, limit)
     } else {
@@ -3336,13 +3376,14 @@ fn re_search_buffer_regexp<S: SyntaxLookup>(
     // leaves the gap untouched and falls through to the full two-half view.
     if let Some(found) = buf.with_contiguous_emacs_byte_range(search_range, |text| {
         let syntax = syntax_at(region_start);
-        regex_emacs::re_search(
+        regex_emacs::re_search_with_quit(
             compiled,
             text,
             slice_start,
             slice_limit as isize - slice_start as isize,
             &syntax,
             slice_start,
+            quit_ctrl,
         )
     }) {
         return found.map(|(_pos, regs)| (region_start, regs));
@@ -3351,7 +3392,7 @@ fn re_search_buffer_regexp<S: SyntaxLookup>(
     let range_signed = limit.get() as isize - start.get() as isize;
     if let Some(found) = with_gap_halves(buf, accessible, |left, right| {
         let syntax = syntax_at(accessible.start());
-        regex_emacs::re_search_segments(
+        regex_emacs::re_search_segments_with_quit(
             compiled,
             left,
             right,
@@ -3359,19 +3400,21 @@ fn re_search_buffer_regexp<S: SyntaxLookup>(
             range_signed,
             &syntax,
             start_rel,
+            quit_ctrl,
         )
     }) {
         return found.map(|(_pos, regs)| (accessible.start(), regs));
     }
     let syntax = syntax_at(region_start);
     with_buffer_emacs_bytes_for_search(buf, search_range, |text| {
-        regex_emacs::re_search(
+        regex_emacs::re_search_with_quit(
             compiled,
             text,
             slice_start,
             slice_limit as isize - slice_start as isize,
             &syntax,
             slice_start,
+            quit_ctrl,
         )
     })
     .map(|(_pos, regs)| (region_start, regs))
@@ -3387,18 +3430,38 @@ fn re_match_buffer_regexp<S: SyntaxLookup>(
     point_pos: EmacsBytePos,
     syntax_at: impl Fn(EmacsBytePos) -> S,
 ) -> Option<(EmacsBytePos, MatchRegisters)> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    re_match_buffer_regexp_with_quit(
+        buf,
+        compiled,
+        accessible,
+        point_pos,
+        syntax_at,
+        &mut quit_ctrl,
+    )
+}
+
+fn re_match_buffer_regexp_with_quit<S: SyntaxLookup>(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    accessible: EmacsByteRange,
+    point_pos: EmacsBytePos,
+    syntax_at: impl Fn(EmacsBytePos) -> S,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Option<(EmacsBytePos, MatchRegisters)> {
     let region_start = forward_search_slice_start(buf, accessible, point_pos);
     let slice_start = point_pos.get() - region_start.get();
     let slice_range = EmacsByteRange::new(region_start, accessible.end());
     if let Some(found) = buf.with_contiguous_emacs_byte_range(slice_range, |text| {
         let syntax = syntax_at(region_start);
-        regex_emacs::re_match(
+        regex_emacs::re_match_with_quit(
             compiled,
             text,
             slice_start,
             text.len(),
             &syntax,
             slice_start,
+            quit_ctrl,
         )
     }) {
         return found.map(|(_end, regs)| (region_start, regs));
@@ -3407,21 +3470,22 @@ fn re_match_buffer_regexp<S: SyntaxLookup>(
     let stop_rel = accessible.end().get() - accessible.start().get();
     if let Some(found) = with_gap_halves(buf, accessible, |left, right| {
         let syntax = syntax_at(accessible.start());
-        regex_emacs::re_match_segments(
-            compiled, left, right, start_rel, stop_rel, &syntax, start_rel,
+        regex_emacs::re_match_segments_with_quit(
+            compiled, left, right, start_rel, stop_rel, &syntax, start_rel, quit_ctrl,
         )
     }) {
         return found.map(|(_end, regs)| (accessible.start(), regs));
     }
     let syntax = syntax_at(region_start);
     with_buffer_emacs_bytes_for_search(buf, slice_range, |text| {
-        regex_emacs::re_match(
+        regex_emacs::re_match_with_quit(
             compiled,
             text,
             slice_start,
             text.len(),
             &syntax,
             slice_start,
+            quit_ctrl,
         )
     })
     .map(|(_end, regs)| (region_start, regs))
@@ -4354,6 +4418,7 @@ pub fn re_search_forward_lisp_with_posix(
 }
 
 #[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
 pub fn re_search_forward_lisp_with_posix_into(
     buf: &Buffer,
     pattern: &LispString,
@@ -4363,6 +4428,33 @@ pub fn re_search_forward_lisp_with_posix_into(
     posix: bool,
     match_context: BufferRegexpMatchContext<'_>,
     out: &mut SearchRegisters,
+) -> Result<Option<EmacsBytePos>, String> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    re_search_forward_lisp_with_posix_into_with_quit(
+        buf,
+        pattern,
+        bound,
+        noerror,
+        case_fold,
+        posix,
+        match_context,
+        out,
+        &mut quit_ctrl,
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn re_search_forward_lisp_with_posix_into_with_quit(
+    buf: &Buffer,
+    pattern: &LispString,
+    bound: Option<usize>,
+    noerror: bool,
+    case_fold: bool,
+    posix: bool,
+    match_context: BufferRegexpMatchContext<'_>,
+    out: &mut SearchRegisters,
+    quit_ctrl: &mut RegexQuitControl,
 ) -> Result<Option<EmacsBytePos>, String> {
     // GNU `re-search-forward` on a buffer drives the matcher with raw buffer
     // byte positions (`PT_BYTE`, `BEGV_BYTE`, `ZV_BYTE`), even when the
@@ -4391,7 +4483,7 @@ pub fn re_search_forward_lisp_with_posix_into(
         &syn,
     )?;
 
-    let search_result = re_search_buffer_regexp(
+    let search_result = re_search_buffer_regexp_with_quit(
         buf,
         compiled.as_ref(),
         accessible.range(),
@@ -4399,6 +4491,7 @@ pub fn re_search_forward_lisp_with_posix_into(
         limit,
         true,
         |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
         return Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string());
@@ -4424,6 +4517,29 @@ pub fn re_search_forward_compiled_into(
     match_context: BufferRegexpMatchContext<'_>,
     out: &mut SearchRegisters,
 ) -> Result<Option<EmacsBytePos>, String> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    re_search_forward_compiled_into_with_quit(
+        buf,
+        compiled,
+        bound,
+        noerror,
+        match_context,
+        out,
+        &mut quit_ctrl,
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn re_search_forward_compiled_into_with_quit(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    bound: Option<usize>,
+    noerror: bool,
+    match_context: BufferRegexpMatchContext<'_>,
+    out: &mut SearchRegisters,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<EmacsBytePos>, String> {
     // GNU `re-search-forward` on a buffer drives the matcher with raw buffer
     // byte positions (`PT_BYTE`, `BEGV_BYTE`, `ZV_BYTE`), even when the
     // pattern itself is a Lisp string.
@@ -4441,7 +4557,7 @@ pub fn re_search_forward_compiled_into(
         return Err("Search failed".to_string());
     }
 
-    let search_result = re_search_buffer_regexp(
+    let search_result = re_search_buffer_regexp_with_quit(
         buf,
         compiled,
         accessible.range(),
@@ -4449,6 +4565,7 @@ pub fn re_search_forward_compiled_into(
         limit,
         true,
         |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
         return Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string());
@@ -4464,6 +4581,7 @@ pub fn re_search_forward_compiled_into(
 }
 
 #[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
 pub fn re_search_backward_lisp_with_posix_into(
     buf: &Buffer,
     pattern: &LispString,
@@ -4473,6 +4591,33 @@ pub fn re_search_backward_lisp_with_posix_into(
     posix: bool,
     match_context: BufferRegexpMatchContext<'_>,
     out: &mut SearchRegisters,
+) -> Result<Option<EmacsBytePos>, String> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    re_search_backward_lisp_with_posix_into_with_quit(
+        buf,
+        pattern,
+        bound,
+        noerror,
+        case_fold,
+        posix,
+        match_context,
+        out,
+        &mut quit_ctrl,
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn re_search_backward_lisp_with_posix_into_with_quit(
+    buf: &Buffer,
+    pattern: &LispString,
+    bound: Option<usize>,
+    noerror: bool,
+    case_fold: bool,
+    posix: bool,
+    match_context: BufferRegexpMatchContext<'_>,
+    out: &mut SearchRegisters,
+    quit_ctrl: &mut RegexQuitControl,
 ) -> Result<Option<EmacsBytePos>, String> {
     // GNU `re-search-backward` likewise uses buffer byte positions
     // throughout, not character positions.
@@ -4500,7 +4645,7 @@ pub fn re_search_backward_lisp_with_posix_into(
         &syn,
     )?;
 
-    let search_result = re_search_buffer_regexp(
+    let search_result = re_search_buffer_regexp_with_quit(
         buf,
         compiled.as_ref(),
         accessible.range(),
@@ -4508,6 +4653,7 @@ pub fn re_search_backward_lisp_with_posix_into(
         limit,
         false,
         |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
         return Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string());
@@ -4532,6 +4678,29 @@ pub fn re_search_backward_compiled_into(
     match_context: BufferRegexpMatchContext<'_>,
     out: &mut SearchRegisters,
 ) -> Result<Option<EmacsBytePos>, String> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    re_search_backward_compiled_into_with_quit(
+        buf,
+        compiled,
+        bound,
+        noerror,
+        match_context,
+        out,
+        &mut quit_ctrl,
+    )
+}
+
+#[doc(hidden)]
+#[allow(clippy::too_many_arguments)]
+pub fn re_search_backward_compiled_into_with_quit(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    bound: Option<usize>,
+    noerror: bool,
+    match_context: BufferRegexpMatchContext<'_>,
+    out: &mut SearchRegisters,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<EmacsBytePos>, String> {
     // GNU `re-search-backward` likewise uses buffer byte positions
     // throughout, not character positions.
     let end = buf.point_emacs_byte_pos();
@@ -4548,7 +4717,7 @@ pub fn re_search_backward_compiled_into(
         return Err("Search failed".to_string());
     }
 
-    let search_result = re_search_buffer_regexp(
+    let search_result = re_search_buffer_regexp_with_quit(
         buf,
         compiled,
         accessible.range(),
@@ -4556,6 +4725,7 @@ pub fn re_search_backward_compiled_into(
         limit,
         false,
         |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        quit_ctrl,
     );
     if search_result.is_none() && regex_emacs::take_matcher_overflow() {
         return Err(regex_emacs::MATCHER_OVERFLOW_MESSAGE.to_string());
@@ -4656,6 +4826,26 @@ pub fn looking_at_lisp_with_posix(
     posix: bool,
     match_context: BufferRegexpMatchContext<'_>,
 ) -> Result<Option<MatchData>, String> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    looking_at_lisp_with_posix_with_quit(
+        buf,
+        pattern,
+        case_fold,
+        posix,
+        match_context,
+        &mut quit_ctrl,
+    )
+}
+
+#[doc(hidden)]
+pub fn looking_at_lisp_with_posix_with_quit(
+    buf: &Buffer,
+    pattern: &LispString,
+    case_fold: bool,
+    posix: bool,
+    match_context: BufferRegexpMatchContext<'_>,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<MatchData>, String> {
     // GNU `Flooking_at` (`src/search.c:fast_looking_at`) operates on
     // byte offsets throughout: `BEGV_BYTE`, `PT_BYTE`, `ZV_BYTE`, and
     // the matcher's start/limit are all byte positions into the raw
@@ -4680,12 +4870,13 @@ pub fn looking_at_lisp_with_posix(
         &syn,
     )?;
 
-    let engine_match = re_match_buffer_regexp(
+    let engine_match = re_match_buffer_regexp_with_quit(
         buf,
         compiled.as_ref(),
         accessible.range(),
         start,
         |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        quit_ctrl,
     )
     .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base.get()));
     Ok(engine_match.map(|engine_match| engine_match.publish_buffer(buf)))
@@ -4700,16 +4891,31 @@ pub fn looking_at_compiled(
     compiled: &CompiledPattern,
     match_context: BufferRegexpMatchContext<'_>,
 ) -> Result<Option<MatchData>, String> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    looking_at_compiled_with_quit(buf, compiled, match_context, &mut quit_ctrl)
+}
+
+#[doc(hidden)]
+pub fn looking_at_compiled_with_quit(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    match_context: BufferRegexpMatchContext<'_>,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<MatchData>, String> {
     let start = buf.point_emacs_byte_pos();
     let accessible = buf.accessible_emacs_byte_region();
     if start > accessible.end() {
         return Ok(None);
     }
-    let engine_match =
-        re_match_buffer_regexp(buf, compiled, accessible.range(), start, |input_start| {
-            buffer_regexp_syntax_lookup(buf, input_start, match_context)
-        })
-        .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base.get()));
+    let engine_match = re_match_buffer_regexp_with_quit(
+        buf,
+        compiled,
+        accessible.range(),
+        start,
+        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        quit_ctrl,
+    )
+    .map(|(base, regs)| buffer_engine_match_data_from_registers(&regs, base.get()));
     Ok(engine_match.map(|engine_match| engine_match.publish_buffer(buf)))
 }
 
@@ -4724,14 +4930,31 @@ pub fn looking_at_compiled_into(
     match_context: BufferRegexpMatchContext<'_>,
     out: &mut SearchRegisters,
 ) -> bool {
+    let mut quit_ctrl = RegexQuitControl::default();
+    looking_at_compiled_into_with_quit(buf, compiled, match_context, out, &mut quit_ctrl)
+}
+
+#[doc(hidden)]
+pub fn looking_at_compiled_into_with_quit(
+    buf: &Buffer,
+    compiled: &CompiledPattern,
+    match_context: BufferRegexpMatchContext<'_>,
+    out: &mut SearchRegisters,
+    quit_ctrl: &mut RegexQuitControl,
+) -> bool {
     let start = buf.point_emacs_byte_pos();
     let accessible = buf.accessible_emacs_byte_region();
     if start > accessible.end() {
         return false;
     }
-    match re_match_buffer_regexp(buf, compiled, accessible.range(), start, |input_start| {
-        buffer_regexp_syntax_lookup(buf, input_start, match_context)
-    }) {
+    match re_match_buffer_regexp_with_quit(
+        buf,
+        compiled,
+        accessible.range(),
+        start,
+        |input_start| buffer_regexp_syntax_lookup(buf, input_start, match_context),
+        quit_ctrl,
+    ) {
         Some((base, regs)) => {
             out.set_engine_registers(regs, base.get());
             true
@@ -4999,6 +5222,7 @@ fn string_search_engine(
     posix: bool,
     translation_table: Option<neovm_value::value::Value>,
     syntax: &dyn SyntaxLookup,
+    quit_ctrl: &mut RegexQuitControl,
 ) -> Result<Option<EngineMatchData>, String> {
     if start > string.byte_len() {
         return Ok(None);
@@ -5014,13 +5238,14 @@ fn string_search_engine(
     )?;
     let text_bytes = string.as_bytes();
     let range = (text_bytes.len() - start) as isize;
-    if let Some((_pos, regs)) = regex_emacs::re_search(
+    if let Some((_pos, regs)) = regex_emacs::re_search_with_quit(
         compiled.as_ref(),
         text_bytes,
         start,
         range,
         syntax,
         STRING_MATCH_AT_DOT_UNREACHABLE,
+        quit_ctrl,
     ) {
         Ok(Some(engine_match_data_from_registers(&regs, 0)))
     } else if regex_emacs::take_matcher_overflow() {
@@ -5051,6 +5276,33 @@ pub fn string_search_full_with_case_fold_source_lisp_pattern_posix_syntax(
     translation_table: Option<neovm_value::value::Value>,
     syntax: &dyn SyntaxLookup,
 ) -> Result<Option<StringSearchSuccess>, String> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    string_search_full_with_case_fold_source_lisp_pattern_posix_syntax_with_quit(
+        pattern,
+        string,
+        searched_string,
+        start,
+        case_fold,
+        posix,
+        translation_table,
+        syntax,
+        &mut quit_ctrl,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // matching options remain explicit at the GNU-regexp boundary
+#[doc(hidden)]
+pub fn string_search_full_with_case_fold_source_lisp_pattern_posix_syntax_with_quit(
+    pattern: &LispString,
+    string: &neovm_value::heap_types::LispString,
+    searched_string: SearchedString,
+    start: usize,
+    case_fold: bool,
+    posix: bool,
+    translation_table: Option<neovm_value::value::Value>,
+    syntax: &dyn SyntaxLookup,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<StringSearchSuccess>, String> {
     Ok(string_search_engine(
         pattern,
         string,
@@ -5059,6 +5311,7 @@ pub fn string_search_full_with_case_fold_source_lisp_pattern_posix_syntax(
         posix,
         translation_table,
         syntax,
+        quit_ctrl,
     )?
     .map(|bytes| StringSearchSuccess::from_byte_match(searched_string, bytes)))
 }
@@ -5078,6 +5331,7 @@ pub fn string_search_start_with_case_fold_source_lisp_pattern_posix_syntax(
     translation_table: Option<neovm_value::value::Value>,
     syntax: &dyn SyntaxLookup,
 ) -> Result<Option<EmacsBytePos>, String> {
+    let mut quit_ctrl = RegexQuitControl::default();
     Ok(string_search_engine(
         pattern,
         string,
@@ -5086,6 +5340,7 @@ pub fn string_search_start_with_case_fold_source_lisp_pattern_posix_syntax(
         posix,
         translation_table,
         syntax,
+        &mut quit_ctrl,
     )?
     .map(|bytes| engine_match_byte_start(&bytes)))
 }
@@ -5128,13 +5383,34 @@ pub fn string_search_full_with_case_fold_and_posix(
     case_fold: bool,
     posix: bool,
 ) -> Result<Option<StringSearchSuccess>, String> {
-    string_search_full_with_case_fold_source_posix(
+    let mut quit_ctrl = RegexQuitControl::default();
+    string_search_full_with_case_fold_and_posix_with_quit(
+        pattern,
+        string,
+        start,
+        case_fold,
+        posix,
+        &mut quit_ctrl,
+    )
+}
+
+#[doc(hidden)]
+pub fn string_search_full_with_case_fold_and_posix_with_quit(
+    pattern: &str,
+    string: &str,
+    start: usize,
+    case_fold: bool,
+    posix: bool,
+    quit_ctrl: &mut RegexQuitControl,
+) -> Result<Option<StringSearchSuccess>, String> {
+    string_search_full_with_case_fold_source_posix_with_quit(
         pattern,
         string,
         SearchedString::Owned(LispString::from_utf8(string)),
         start,
         case_fold,
         posix,
+        quit_ctrl,
     )
 }
 
@@ -5145,6 +5421,27 @@ fn string_search_full_with_case_fold_source_posix(
     start: usize,
     case_fold: bool,
     posix: bool,
+) -> Result<Option<StringSearchSuccess>, String> {
+    let mut quit_ctrl = RegexQuitControl::default();
+    string_search_full_with_case_fold_source_posix_with_quit(
+        pattern,
+        string,
+        searched_string,
+        start,
+        case_fold,
+        posix,
+        &mut quit_ctrl,
+    )
+}
+
+fn string_search_full_with_case_fold_source_posix_with_quit(
+    pattern: &str,
+    string: &str,
+    searched_string: SearchedString,
+    start: usize,
+    case_fold: bool,
+    posix: bool,
+    quit_ctrl: &mut RegexQuitControl,
 ) -> Result<Option<StringSearchSuccess>, String> {
     if start > string.len() {
         return Ok(None);
@@ -5162,6 +5459,7 @@ fn string_search_full_with_case_fold_source_posix(
         start,
         case_fold,
         &DefaultSyntaxLookup,
+        quit_ctrl,
     )
 }
 
@@ -5172,7 +5470,11 @@ fn string_search_full_with_case_fold_source_compiled_syntax(
     start: usize,
     _case_fold: bool,
     syntax: &dyn SyntaxLookup,
+    quit_ctrl: &mut RegexQuitControl,
 ) -> Result<Option<StringSearchSuccess>, String> {
+    if quit_ctrl.poll_abort() {
+        return Ok(None);
+    }
     match compiled {
         CompiledSearchPattern::Literal(literal) => {
             let byte_match =
@@ -5190,13 +5492,14 @@ fn string_search_full_with_case_fold_source_compiled_syntax(
         CompiledSearchPattern::Emacs(cp) => {
             let text_bytes = string.as_bytes();
             let range = (text_bytes.len() - start) as isize;
-            if let Some((_pos, regs)) = regex_emacs::re_search(
+            if let Some((_pos, regs)) = regex_emacs::re_search_with_quit(
                 cp.as_ref(),
                 text_bytes,
                 start,
                 range,
                 syntax,
                 STRING_MATCH_AT_DOT_UNREACHABLE,
+                quit_ctrl,
             ) {
                 let byte_md = engine_match_data_from_registers(&regs, 0);
                 Ok(Some(StringSearchSuccess::from_byte_match(

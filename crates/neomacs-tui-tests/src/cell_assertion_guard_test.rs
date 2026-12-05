@@ -137,13 +137,30 @@ struct CellAssertionPin {
 /// After adding `tty_mode_strings.rs::secondary_tty_frame_height_and_bars_match_gnu`
 /// (`LispOracleOrProperty`):
 /// `min_total = 1182, min_text_and_cells = 1004, text_and_face = 2, text_only = 176, blocked_chrome_divergence = 0`.
+/// After adding `tty_emergency_escape.rs::controlling_tty_ctrl_g_during_unwind_cleanup_counts_as_one_like_gnu`
+/// (`PtyStreamOrLifecycle`):
+/// `min_total = 1183, min_text_and_cells = 1004, text_and_face = 2, text_only = 177, blocked_chrome_divergence = 0`.
+/// After adding `tty_emergency_escape.rs::controlling_tty_cg_then_rejected_menu_under_inhibit_quit_does_not_escape_like_gnu`
+/// (`PtyStreamOrLifecycle`):
+/// `min_total = 1184, min_text_and_cells = 1004, text_and_face = 2, text_only = 178, blocked_chrome_divergence = 0`.
+/// After adding `tty_emergency_escape.rs::controlling_tty_cg_under_inhibit_quit_does_not_abort_regex_or_timer_search_like_gnu`
+/// and `controlling_tty_cg_then_unwind_cleanup_read_event_waits_like_gnu` (`PtyStreamOrLifecycle`):
+/// `min_total = 1186, min_text_and_cells = 1004, text_and_face = 2, text_only = 180, blocked_chrome_divergence = 0`.
+/// After adding `tty_emergency_escape.rs::controlling_tty_cg_outer_let_plus_inner_cg_normal_throw_signal_like_gnu`,
+/// `controlling_tty_cg_emergency_escape_during_regex_under_inhibit_quit_completes_match_like_gnu`,
+/// `controlling_tty_cg_emergency_escape_escapes_runaway_regex_under_inhibit_quit_like_gnu`,
+/// and `controlling_tty_cg_live_inhibit_quit_buffer_local_kill_local_makunbound_like_gnu` (`PtyStreamOrLifecycle`):
+/// `min_total = 1190, min_text_and_cells = 1004, text_and_face = 2, text_only = 184, blocked_chrome_divergence = 0`.
+/// After adding `tty_emergency_escape.rs::controlling_tty_buffer_local_non_current_letlocal_unbind_matches_gnu`
+/// (`PtyStreamOrLifecycle`):
+/// `min_total = 1191, min_text_and_cells = 1004, text_and_face = 2, text_only = 185, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1182,
+        min_total: 1191,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 176,
+        text_only: 185,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -1110,6 +1127,60 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "controlling_tty_second_ctrl_g_emits_tty_mode_reset_and_set_strings",
         kind: NonCellAssertionKind::PtyStreamOrLifecycle,
         reason: "controlling-TTY double C-g SIGTSTP/SIGABRT/reset-strings lifecycle",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_ctrl_g_during_unwind_cleanup_counts_as_one_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY unwind-cleanup C-g counting and SIGTSTP lifecycle",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_then_rejected_menu_under_inhibit_quit_does_not_escape_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY C-g + rejected menu overwrite under inhibit-quit and SIGTSTP lifecycle",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_under_inhibit_quit_does_not_abort_regex_or_timer_search_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY C-g under inhibit-quit regex and timer search parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_then_unwind_cleanup_read_event_waits_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY C-g unwind-cleanup read-event wait and quit-flag restore parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_outer_let_plus_inner_cg_normal_throw_signal_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY outer-let plus inner C-g normal/throw/signal preservation parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_emergency_escape_during_regex_under_inhibit_quit_completes_match_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY 2nd-C-g emergency escape during backtracking regex match parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_emergency_escape_escapes_runaway_regex_under_inhibit_quit_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY 2nd-C-g emergency escape during non-terminating regex parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_live_inhibit_quit_buffer_local_kill_local_makunbound_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY live inhibit-quit buffer-local/kill-local/makunbound parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_buffer_local_non_current_letlocal_unbind_matches_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY buffer-local non-current LetLocal unbind live quit-poll parity against GNU",
     },
     NonCellAllowance {
         file: "tests/tty_emergency_escape.rs",

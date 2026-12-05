@@ -1392,6 +1392,60 @@ pub(crate) fn builtin_re_search_forward(
 /// `re-search-forward` as registered: fixed arity 4, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a4` case (absent optionals arrive as nil).
 /// The `Vec` entry point above serves Rust callers.
+/// Execute a retryable pure-Rust regex/search builtin with a leaf-scoped
+/// [`super::regex::RegexQuitControl`] (#18052 r9 Item 3):
+/// `quit_ctrl` is passed strictly to the pure-Rust matcher leaf (NEVER to
+/// `prepare_buffer_regexp_search` / `syntax-propertize` Lisp or non-retryable
+/// leaves). If a controlling-TTY 2nd-`C-g` emergency escape arrives mid-match
+/// (even during a non-terminating regex under `inhibit-quit = t`), the matcher
+/// unwinds immediately, we restore the saved buffer byte point (when
+/// `restore_point` is true), `eval.maybe_quit()?` runs the GNU emergency escape
+/// (`SIGTSTP` + `Auto-save?` + `Abort?`), and if the user continues we restart
+/// the search cleanly (see `SOURCE_AUDIT_DIVERGENCES.md` for restart-from-scratch
+/// effects vs GNU in-place resume).
+#[inline]
+fn run_with_tty_escape_retry(
+    eval: &mut super::eval::Context,
+    restore_point: bool,
+    mut body: impl FnMut(&mut super::eval::Context, &mut super::regex::RegexQuitControl) -> EvalResult,
+) -> EvalResult {
+    let saved_point = restore_point
+        .then(|| {
+            eval.edit
+                .buffers
+                .current_buffer()
+                .map(|b| (b.id(), b.point_emacs_byte_pos()))
+        })
+        .flatten();
+    let mut declined_pending: u32 = 0;
+    loop {
+        let mut quit_ctrl =
+            super::regex::RegexQuitControl::retryable_tty_escape_skip_pending(declined_pending);
+        let result = body(eval, &mut quit_ctrl);
+        if quit_ctrl.tty_emergency_escaped() {
+            if let Some((buf_id, pt)) = saved_point {
+                let _ = eval.edit.buffers.goto_buffer_emacs_byte_pos(buf_id, pt);
+            }
+            let pending_before = eval.quit_requested.owned_pending();
+            eval.maybe_quit()?;
+            let pending_after = eval.quit_requested.owned_pending();
+            // If the host declined emergency escape (`run_emergency_escape`
+            // returned `false`) without consuming a press and `force_quit_count`
+            // did not signal `quit`, seed `continued_pending` so the retry runs
+            // to completion instead of hot-spinning while still waking if a 3rd
+            // `C-g` arrives mid-match (#18052 r10 Item 2).
+            declined_pending = if pending_after == pending_before {
+                pending_after
+            } else {
+                0
+            };
+            continue;
+        }
+        eval.maybe_quit()?;
+        return result;
+    }
+}
+
 #[doc(hidden)]
 pub fn builtin_re_search_forward_4(
     eval: &mut super::eval::Context,
@@ -1400,16 +1454,32 @@ pub fn builtin_re_search_forward_4(
     noerror: Value,
     count: Value,
 ) -> EvalResult {
+    run_with_tty_escape_retry(eval, true, |eval, quit_ctrl| {
+        builtin_re_search_forward_4_once(eval, regexp, bound, noerror, count, quit_ctrl)
+    })
+}
+
+fn builtin_re_search_forward_4_once(
+    eval: &mut super::eval::Context,
+    regexp: Value,
+    bound: Value,
+    noerror: Value,
+    count: Value,
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> EvalResult {
     let args: [Value; 4] = [regexp, bound, noerror, count];
     expect_args_range("re-search-forward", &args, 1, 4)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
-    if let Some(result) =
-        buffer_regexp_search_fast(eval, &args, SearchKind::ForwardRegexp, case_fold, false)
-    {
-        // As below: a quit detected during the match wins over its result.
-        eval.maybe_quit()?;
+    if let Some(result) = buffer_regexp_search_fast(
+        eval,
+        &args,
+        SearchKind::ForwardRegexp,
+        case_fold,
+        false,
+        quit_ctrl,
+    ) {
         return result;
     }
     let prep =
@@ -1460,7 +1530,7 @@ pub fn builtin_re_search_forward_4(
     );
     let inhibit_changing = read_inhibit_changing_match_data(eval);
     let match_data = (!inhibit_changing).then_some(&mut eval.match_data);
-    let result = re_search_forward_with_state_posix_and_syntax_properties(
+    re_search_forward_with_state_posix_and_syntax_properties(
         case_fold,
         false,
         match_context,
@@ -1468,14 +1538,8 @@ pub fn builtin_re_search_forward_4(
         match_data,
         &args,
         compiled.as_deref(),
-    );
-    // Mirrors GNU `search.c:1247,1291`: poll quit after each search
-    // call so a `C-g` that set `tls_quit_pending()` during the match
-    // surfaces as a `quit` signal rather than being interpreted as
-    // `search-failed`. The matcher itself returned None on the TLS
-    // flag; here we promote it.
-    eval.maybe_quit()?;
-    result
+        quit_ctrl,
+    )
 }
 
 /// Shared body for `re-search-forward` and `posix-search-forward`.
@@ -1483,6 +1547,7 @@ pub fn builtin_re_search_forward_4(
 /// algorithm (regex-emacs.c:4143-4344). See audit #2 in
 /// `drafts/regex-search-audit.md`; before this fix the posix builtins
 /// were silent aliases.
+#[allow(clippy::too_many_arguments)]
 fn re_search_forward_with_state_posix_and_syntax_properties(
     case_fold: bool,
     posix: bool,
@@ -1491,6 +1556,7 @@ fn re_search_forward_with_state_posix_and_syntax_properties(
     match_data: Option<&mut Option<super::regex::MatchData>>,
     args: &[Value],
     compiled: Option<&neovm_text::emacs_core::regex_emacs::CompiledPattern>,
+    quit_ctrl: &mut super::regex::RegexQuitControl,
 ) -> EvalResult {
     let name = if posix {
         "posix-search-forward"
@@ -1510,6 +1576,7 @@ fn re_search_forward_with_state_posix_and_syntax_properties(
         pattern,
         compiled,
         context,
+        quit_ctrl,
     )
 }
 
@@ -1558,6 +1625,7 @@ fn run_buffer_regexp_search(
     pattern: &neovm_value::heap_types::LispString,
     compiled: Option<&neovm_text::emacs_core::regex_emacs::CompiledPattern>,
     context: BufferSearchContext,
+    quit_ctrl: &mut super::regex::RegexQuitControl,
 ) -> EvalResult {
     let BufferSearchContext {
         buffer: current_id,
@@ -1579,15 +1647,16 @@ fn run_buffer_regexp_search(
                 .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
             match opts.direction {
                 SearchDirection::Forward => match compiled {
-                    Some(compiled) => super::regex::re_search_forward_compiled_into(
+                    Some(compiled) => super::regex::re_search_forward_compiled_into_with_quit(
                         buf,
                         compiled,
                         opts.bound.map(|bound| bound.get()),
                         false,
                         match_context,
                         &mut regs,
+                        quit_ctrl,
                     ),
-                    None => super::regex::re_search_forward_lisp_with_posix_into(
+                    None => super::regex::re_search_forward_lisp_with_posix_into_with_quit(
                         buf,
                         pattern,
                         opts.bound.map(|bound| bound.get()),
@@ -1596,18 +1665,20 @@ fn run_buffer_regexp_search(
                         posix,
                         match_context,
                         &mut regs,
+                        quit_ctrl,
                     ),
                 },
                 SearchDirection::Backward => match compiled {
-                    Some(compiled) => super::regex::re_search_backward_compiled_into(
+                    Some(compiled) => super::regex::re_search_backward_compiled_into_with_quit(
                         buf,
                         compiled,
                         opts.bound.map(|bound| bound.get()),
                         false,
                         match_context,
                         &mut regs,
+                        quit_ctrl,
                     ),
-                    None => super::regex::re_search_backward_lisp_with_posix_into(
+                    None => super::regex::re_search_backward_lisp_with_posix_into_with_quit(
                         buf,
                         pattern,
                         opts.bound.map(|bound| bound.get()),
@@ -1616,10 +1687,15 @@ fn run_buffer_regexp_search(
                         posix,
                         match_context,
                         &mut regs,
+                        quit_ctrl,
                     ),
                 },
             }
         };
+
+        if quit_ctrl.tty_emergency_escaped() {
+            return Ok(Value::NIL);
+        }
 
         match result {
             Ok(Some(point)) => {
@@ -1681,6 +1757,7 @@ fn buffer_regexp_search_fast(
     kind: SearchKind,
     case_fold: bool,
     posix: bool,
+    quit_ctrl: &mut super::regex::RegexQuitControl,
 ) -> Option<EvalResult> {
     if !crate::emacs_core::eval::builtin_frontend_on() || !args[0].is_string() {
         return None;
@@ -1761,24 +1838,39 @@ fn buffer_regexp_search_fast(
         pattern,
         Some(&compiled),
         context,
+        quit_ctrl,
     ))
 }
 
 #[doc(hidden)]
 pub fn builtin_re_search_backward(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    expect_args_range("re-search-backward", &args, 1, 4)?;
+    run_with_tty_escape_retry(eval, true, |eval, quit_ctrl| {
+        builtin_re_search_backward_once(eval, &args, quit_ctrl)
+    })
+}
+
+fn builtin_re_search_backward_once(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> EvalResult {
+    expect_args_range("re-search-backward", args, 1, 4)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
-    if let Some(result) =
-        buffer_regexp_search_fast(eval, &args, SearchKind::BackwardRegexp, case_fold, false)
-    {
-        eval.maybe_quit()?;
+    if let Some(result) = buffer_regexp_search_fast(
+        eval,
+        args,
+        SearchKind::BackwardRegexp,
+        case_fold,
+        false,
+        quit_ctrl,
+    ) {
         return result;
     }
     let prep =
-        prepare_buffer_regexp_search(eval, &args, SearchKind::BackwardRegexp, case_fold, false)?;
-    let ready = resolve_regexp_search_prep(eval, &args, case_fold, false, prep)?;
+        prepare_buffer_regexp_search(eval, args, SearchKind::BackwardRegexp, case_fold, false)?;
+    let ready = resolve_regexp_search_prep(eval, args, case_fold, false, prep)?;
     // Reuse only callback-free preparation. A callback-capable path leaves
     // compiled unset and keeps the matcher's fresh pattern lookup below.
     let word_boundary = if ready
@@ -1799,23 +1891,22 @@ pub fn builtin_re_search_backward(eval: &mut super::eval::Context, args: Vec<Val
     );
     let inhibit_changing = read_inhibit_changing_match_data(eval);
     let match_data = (!inhibit_changing).then_some(&mut eval.match_data);
-    let result = re_search_backward_with_state_posix_and_syntax_properties(
+    re_search_backward_with_state_posix_and_syntax_properties(
         case_fold,
         false,
         match_context,
         &mut eval.edit.buffers,
         match_data,
-        &args,
+        args,
         ready.compiled.as_deref(),
-    );
-    // See `builtin_re_search_forward`: promote a TLS-detected quit.
-    eval.maybe_quit()?;
-    result
+        quit_ctrl,
+    )
 }
 
 /// Shared body for `re-search-backward` and `posix-search-backward`.
 /// See [`re_search_forward_with_state_posix_and_syntax_properties`] for the POSIX longest-
 /// match rationale (audit #2).
+#[allow(clippy::too_many_arguments)]
 fn re_search_backward_with_state_posix_and_syntax_properties(
     case_fold: bool,
     posix: bool,
@@ -1824,6 +1915,7 @@ fn re_search_backward_with_state_posix_and_syntax_properties(
     match_data: Option<&mut Option<super::regex::MatchData>>,
     args: &[Value],
     compiled: Option<&neovm_text::emacs_core::regex_emacs::CompiledPattern>,
+    quit_ctrl: &mut super::regex::RegexQuitControl,
 ) -> EvalResult {
     let name = if posix {
         "posix-search-backward"
@@ -1843,6 +1935,7 @@ fn re_search_backward_with_state_posix_and_syntax_properties(
         pattern,
         compiled,
         context,
+        quit_ctrl,
     )
 }
 
@@ -1851,18 +1944,33 @@ pub fn builtin_posix_search_forward(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_args_range("posix-search-forward", &args, 1, 4)?;
+    run_with_tty_escape_retry(eval, true, |eval, quit_ctrl| {
+        builtin_posix_search_forward_once(eval, &args, quit_ctrl)
+    })
+}
+
+fn builtin_posix_search_forward_once(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> EvalResult {
+    expect_args_range("posix-search-forward", args, 1, 4)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
-    if let Some(result) =
-        buffer_regexp_search_fast(eval, &args, SearchKind::ForwardRegexp, case_fold, true)
-    {
+    if let Some(result) = buffer_regexp_search_fast(
+        eval,
+        args,
+        SearchKind::ForwardRegexp,
+        case_fold,
+        true,
+        quit_ctrl,
+    ) {
         return result;
     }
     let prep =
-        prepare_buffer_regexp_search(eval, &args, SearchKind::ForwardRegexp, case_fold, true)?;
-    let ready = resolve_regexp_search_prep(eval, &args, case_fold, true, prep)?;
+        prepare_buffer_regexp_search(eval, args, SearchKind::ForwardRegexp, case_fold, true)?;
+    let ready = resolve_regexp_search_prep(eval, args, case_fold, true, prep)?;
     // Reuse only callback-free preparation. A callback-capable path leaves
     // compiled unset and keeps the matcher's fresh pattern lookup below.
     let word_boundary = if ready
@@ -1889,8 +1997,9 @@ pub fn builtin_posix_search_forward(
         match_context,
         &mut eval.edit.buffers,
         match_data,
-        &args,
+        args,
         ready.compiled.as_deref(),
+        quit_ctrl,
     )
 }
 
@@ -1899,18 +2008,33 @@ pub fn builtin_posix_search_backward(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_args_range("posix-search-backward", &args, 1, 4)?;
+    run_with_tty_escape_retry(eval, true, |eval, quit_ctrl| {
+        builtin_posix_search_backward_once(eval, &args, quit_ctrl)
+    })
+}
+
+fn builtin_posix_search_backward_once(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> EvalResult {
+    expect_args_range("posix-search-backward", args, 1, 4)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
-    if let Some(result) =
-        buffer_regexp_search_fast(eval, &args, SearchKind::BackwardRegexp, case_fold, true)
-    {
+    if let Some(result) = buffer_regexp_search_fast(
+        eval,
+        args,
+        SearchKind::BackwardRegexp,
+        case_fold,
+        true,
+        quit_ctrl,
+    ) {
         return result;
     }
     let prep =
-        prepare_buffer_regexp_search(eval, &args, SearchKind::BackwardRegexp, case_fold, true)?;
-    let ready = resolve_regexp_search_prep(eval, &args, case_fold, true, prep)?;
+        prepare_buffer_regexp_search(eval, args, SearchKind::BackwardRegexp, case_fold, true)?;
+    let ready = resolve_regexp_search_prep(eval, args, case_fold, true, prep)?;
     // Reuse only callback-free preparation. A callback-capable path leaves
     // compiled unset and keeps the matcher's fresh pattern lookup below.
     let word_boundary = if ready
@@ -1937,8 +2061,9 @@ pub fn builtin_posix_search_backward(
         match_context,
         &mut eval.edit.buffers,
         match_data,
-        &args,
+        args,
         ready.compiled.as_deref(),
+        quit_ctrl,
     )
 }
 
@@ -1958,14 +2083,24 @@ pub fn builtin_looking_at_2(
     regexp: Value,
     inhibit_modify: Value,
 ) -> EvalResult {
+    run_with_tty_escape_retry(eval, false, |eval, quit_ctrl| {
+        builtin_looking_at_2_once(eval, regexp, inhibit_modify, quit_ctrl)
+    })
+}
+
+fn builtin_looking_at_2_once(
+    eval: &mut super::eval::Context,
+    regexp: Value,
+    inhibit_modify: Value,
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> EvalResult {
     let args: [Value; 2] = [regexp, inhibit_modify];
     expect_args_range("looking-at", &args, 1, 2)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
     let inhibit_changing = read_inhibit_changing_match_data(eval);
-    if let Some(result) = looking_at_fast(eval, &args, case_fold, inhibit_changing) {
-        eval.maybe_quit()?;
+    if let Some(result) = looking_at_fast(eval, &args, case_fold, inhibit_changing, quit_ctrl) {
         return result;
     }
     let mut lazy = AnchoredPropertize::new(&eval.edit.buffers);
@@ -2008,7 +2143,11 @@ pub fn builtin_looking_at_2(
             match_data,
             &args,
             &compiled,
+            quit_ctrl,
         );
+        if quit_ctrl.tty_emergency_escaped() {
+            return result;
+        }
         if let Some(byte) = crossed.get()
             && lazy.advance(&eval.edit.buffers, byte)
         {
@@ -2033,6 +2172,7 @@ fn looking_at_fast(
     args: &[Value],
     case_fold: bool,
     inhibit_changing: bool,
+    quit_ctrl: &mut super::regex::RegexQuitControl,
 ) -> Option<EvalResult> {
     if !crate::emacs_core::eval::builtin_frontend_on() || !args[0].is_string() {
         return None;
@@ -2076,6 +2216,7 @@ fn looking_at_fast(
         match_data,
         args,
         &compiled,
+        quit_ctrl,
     ))
 }
 
@@ -2085,6 +2226,7 @@ fn builtin_looking_at_with_state_and_syntax_properties(
     match_data: Option<&mut Option<super::regex::MatchData>>,
     args: &[Value],
     compiled: &neovm_text::emacs_core::regex_emacs::CompiledPattern,
+    quit_ctrl: &mut super::regex::RegexQuitControl,
 ) -> EvalResult {
     expect_args_range("looking-at", args, 1, 2)?;
     let inhibit_modify = args.get(1).is_some_and(|arg| !arg.is_nil());
@@ -2095,8 +2237,13 @@ fn builtin_looking_at_with_state_and_syntax_properties(
     if crate::emacs_core::eval::builtin_frontend_on() {
         // Publish the registers into the match data in place (U2.8).
         let mut regs = super::regex::SearchRegisters::default();
-        let matched =
-            super::regex::looking_at_compiled_into(buf, compiled, match_context, &mut regs);
+        let matched = super::regex::looking_at_compiled_into_with_quit(
+            buf,
+            compiled,
+            match_context,
+            &mut regs,
+            quit_ctrl,
+        );
         if matched
             && !inhibit_modify
             && let Some(match_data) = match_data
@@ -2105,7 +2252,8 @@ fn builtin_looking_at_with_state_and_syntax_properties(
         }
         return Ok(Value::bool_val(matched));
     }
-    let result = super::regex::looking_at_compiled(buf, compiled, match_context);
+    let result =
+        super::regex::looking_at_compiled_with_quit(buf, compiled, match_context, quit_ctrl);
 
     match result {
         Ok(published_match_data) => {
@@ -2206,7 +2354,17 @@ fn builtin_looking_at_p_with_state_and_syntax_properties(
 
 #[doc(hidden)]
 pub fn builtin_posix_looking_at(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    expect_args_range("posix-looking-at", &args, 1, 2)?;
+    run_with_tty_escape_retry(eval, false, |eval, quit_ctrl| {
+        builtin_posix_looking_at_once(eval, &args, quit_ctrl)
+    })
+}
+
+fn builtin_posix_looking_at_once(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> EvalResult {
+    expect_args_range("posix-looking-at", args, 1, 2)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
@@ -2238,8 +2396,12 @@ pub fn builtin_posix_looking_at(eval: &mut super::eval::Context, args: Vec<Value
             match_context,
             &eval.edit.buffers,
             match_data,
-            &args,
+            args,
+            quit_ctrl,
         );
+        if quit_ctrl.tty_emergency_escaped() {
+            return result;
+        }
         if let Some(byte) = crossed.get()
             && lazy.advance(&eval.edit.buffers, byte)
         {
@@ -2255,6 +2417,7 @@ fn builtin_posix_looking_at_with_state_and_syntax_properties(
     buffers: &neovm_edit::buffer::BufferManager,
     match_data: Option<&mut Option<super::regex::MatchData>>,
     args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
 ) -> EvalResult {
     // GNU `src/search.c:Fposix_looking_at` calls `looking_at_1`
     // with `posix = 1`, which threads into `compile_pattern` and
@@ -2269,8 +2432,14 @@ fn builtin_posix_looking_at_with_state_and_syntax_properties(
     let buf = buffers
         .current_buffer()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let result =
-        super::regex::looking_at_lisp_with_posix(buf, pattern, case_fold, true, match_context);
+    let result = super::regex::looking_at_lisp_with_posix_with_quit(
+        buf,
+        pattern,
+        case_fold,
+        true,
+        match_context,
+        quit_ctrl,
+    );
 
     match result {
         Ok(published_match_data) => {
@@ -2324,6 +2493,32 @@ pub(crate) fn builtin_string_match_with_state(
     match_data: Option<&mut Option<super::regex::MatchData>>,
     args: &[Value],
 ) -> EvalResult {
+    let mut quit_ctrl = super::regex::RegexQuitControl::default();
+    builtin_string_match_with_state_and_quit(
+        case_fold,
+        case_translation_table,
+        syntax_table,
+        category_table,
+        word_boundary,
+        syntax_properties,
+        match_data,
+        args,
+        &mut quit_ctrl,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // match-time Lisp state stays explicit at this seam
+fn builtin_string_match_with_state_and_quit(
+    case_fold: bool,
+    case_translation_table: Option<Value>,
+    syntax_table: Option<&neovm_text::emacs_core::syntax::SyntaxTable>,
+    category_table: Option<Value>,
+    word_boundary: neovm_text::emacs_core::regex_emacs::WordBoundaryLookup,
+    syntax_properties: neovm_text::emacs_core::syntax::SyntaxProperties<'_>,
+    match_data: Option<&mut Option<super::regex::MatchData>>,
+    args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> EvalResult {
     crate::emacs_core::eval::perf::time_op(
         crate::emacs_core::eval::perf::PerfOp::StringMatch,
         || {
@@ -2346,7 +2541,7 @@ pub(crate) fn builtin_string_match_with_state(
                         validated_string_syntax_source(&args[1])?,
                         syntax_properties,
                         |syntax| {
-                            super::regex::string_search_full_with_case_fold_source_lisp_pattern_posix_syntax(
+                            super::regex::string_search_full_with_case_fold_source_lisp_pattern_posix_syntax_with_quit(
                                 pattern,
                                 string,
                                 super::regex::SearchedString::Heap(args[1]),
@@ -2355,6 +2550,7 @@ pub(crate) fn builtin_string_match_with_state(
                                 false,
                                 case_translation_table,
                                 syntax,
+                                quit_ctrl,
                             )
                         },
                     )
@@ -2366,8 +2562,8 @@ pub(crate) fn builtin_string_match_with_state(
                     let pattern = expect_string_lossy(&args[0])?;
                     let s = expect_string_lossy(&args[1])?;
                     let start = normalize_string_start_arg(&s, args.get(2))?;
-                    let result = super::regex::string_search_full_with_case_fold_and_posix(
-                        &pattern, &s, start, case_fold, false,
+                    let result = super::regex::string_search_full_with_case_fold_and_posix_with_quit(
+                        &pattern, &s, start, case_fold, false, quit_ctrl,
                     );
                     let target = if inhibit_modify { None } else { match_data };
                     commit_string_search_success(result, target)
@@ -2388,11 +2584,20 @@ pub(crate) fn builtin_string_match(
 
 #[doc(hidden)]
 pub fn builtin_string_match_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
+    run_with_tty_escape_retry(eval, false, |eval, quit_ctrl| {
+        builtin_string_match_slice_once(eval, args, quit_ctrl)
+    })
+}
+
+fn builtin_string_match_slice_once(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> EvalResult {
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
-    if let Some(result) = string_match_fast(eval, args, case_fold) {
-        eval.maybe_quit()?;
+    if let Some(result) = string_match_fast(eval, args, case_fold, quit_ctrl) {
         return result;
     }
     // The canon TABLE only: regexp compile builds (and caches) the actual
@@ -2415,7 +2620,7 @@ pub fn builtin_string_match_slice(eval: &mut super::eval::Context, args: &[Value
         args.get(1),
     );
     let match_data = (!inhibit_changing).then_some(&mut eval.match_data);
-    let result = builtin_string_match_with_state(
+    builtin_string_match_with_state_and_quit(
         case_fold,
         case_translation_table,
         syntax_table.as_ref(),
@@ -2424,10 +2629,8 @@ pub fn builtin_string_match_slice(eval: &mut super::eval::Context, args: &[Value
         syntax_properties,
         match_data,
         args,
-    );
-    // Promote a TLS-detected quit (see `builtin_re_search_forward`).
-    eval.maybe_quit()?;
-    result
+        quit_ctrl,
+    )
 }
 
 /// U2.8 front end of `string-match` over two strings: GNU `string_match_1`
@@ -2447,6 +2650,7 @@ fn string_match_fast(
     eval: &mut super::eval::Context,
     args: &[Value],
     case_fold: bool,
+    quit_ctrl: &mut super::regex::RegexQuitControl,
 ) -> Option<EvalResult> {
     if !crate::emacs_core::eval::builtin_frontend_on()
         || !(2..=4).contains(&args.len())
@@ -2539,8 +2743,8 @@ fn string_match_fast(
         source,
         syntax_properties,
         |syntax| {
-            let found = super::regex::string_search_compiled_into(
-                &compiled, string, start, syntax, &mut regs,
+            let found = super::regex::string_search_compiled_into_with_quit(
+                &compiled, string, start, syntax, &mut regs, quit_ctrl,
             );
             note_frontend_fast_call();
             found
@@ -2580,6 +2784,32 @@ pub(crate) fn builtin_posix_string_match_with_state(
     match_data: Option<&mut Option<super::regex::MatchData>>,
     args: &[Value],
 ) -> EvalResult {
+    let mut quit_ctrl = super::regex::RegexQuitControl::default();
+    builtin_posix_string_match_with_state_and_quit(
+        case_fold,
+        case_translation_table,
+        syntax_table,
+        category_table,
+        word_boundary,
+        syntax_properties,
+        match_data,
+        args,
+        &mut quit_ctrl,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // match-time Lisp state stays explicit at this seam
+fn builtin_posix_string_match_with_state_and_quit(
+    case_fold: bool,
+    case_translation_table: Option<Value>,
+    syntax_table: Option<&neovm_text::emacs_core::syntax::SyntaxTable>,
+    category_table: Option<Value>,
+    word_boundary: neovm_text::emacs_core::regex_emacs::WordBoundaryLookup,
+    syntax_properties: neovm_text::emacs_core::syntax::SyntaxProperties<'_>,
+    match_data: Option<&mut Option<super::regex::MatchData>>,
+    args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> EvalResult {
     // GNU `src/search.c:Fposix_string_match` calls `string_match_1`
     // with `posix = 1`. Before this fix the neomacs builtin was a
     // silent alias for `string-match` (audit #2). We duplicate the
@@ -2608,7 +2838,7 @@ pub(crate) fn builtin_posix_string_match_with_state(
                         validated_string_syntax_source(&args[1])?,
                         syntax_properties,
                         |syntax| {
-                            super::regex::string_search_full_with_case_fold_source_lisp_pattern_posix_syntax(
+                            super::regex::string_search_full_with_case_fold_source_lisp_pattern_posix_syntax_with_quit(
                                 pattern,
                                 string,
                                 super::regex::SearchedString::Heap(args[1]),
@@ -2617,6 +2847,7 @@ pub(crate) fn builtin_posix_string_match_with_state(
                                 true,
                                 case_translation_table,
                                 syntax,
+                                quit_ctrl,
                             )
                         },
                     )
@@ -2628,8 +2859,8 @@ pub(crate) fn builtin_posix_string_match_with_state(
                     let pattern = expect_string_lossy(&args[0])?;
                     let s = expect_string_lossy(&args[1])?;
                     let start = normalize_string_start_arg(&s, args.get(2))?;
-                    let result = super::regex::string_search_full_with_case_fold_and_posix(
-                        &pattern, &s, start, case_fold, true,
+                    let result = super::regex::string_search_full_with_case_fold_and_posix_with_quit(
+                        &pattern, &s, start, case_fold, true, quit_ctrl,
                     );
                     let target = if inhibit_modify { None } else { match_data };
                     commit_string_search_success(result, target)
@@ -2704,6 +2935,16 @@ pub(crate) fn builtin_string_match_p_with_case_fold(
 
 #[doc(hidden)]
 pub fn builtin_posix_string_match(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
+    run_with_tty_escape_retry(eval, false, |eval, quit_ctrl| {
+        builtin_posix_string_match_once(eval, &args, quit_ctrl)
+    })
+}
+
+fn builtin_posix_string_match_once(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> EvalResult {
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
@@ -2727,7 +2968,7 @@ pub fn builtin_posix_string_match(eval: &mut super::eval::Context, args: Vec<Val
         args.get(1),
     );
     let match_data = (!inhibit_changing).then_some(&mut eval.match_data);
-    builtin_posix_string_match_with_state(
+    builtin_posix_string_match_with_state_and_quit(
         case_fold,
         case_translation_table,
         syntax_table.as_ref(),
@@ -2735,7 +2976,8 @@ pub fn builtin_posix_string_match(eval: &mut super::eval::Context, args: Vec<Val
         word_boundary,
         syntax_properties,
         match_data,
-        &args,
+        args,
+        quit_ctrl,
     )
 }
 
