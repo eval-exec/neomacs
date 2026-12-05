@@ -33,8 +33,8 @@ mod sync {
 mod main_poll_protocol;
 
 use main_poll_protocol::{
-    AsyncAttentionWord, QuitPendingProtocol, count_of, drain_epoch_of, epoch_of, owned_pending_of,
-    pack_pending_with_drain,
+    AsyncAttentionWord, QUIT_REQUEST_MASK, QuitPendingProtocol, count_of, drain_epoch_of, epoch_of,
+    owned_pending_of, pack_pending_with_drain,
 };
 
 /// A process-wide asynchronous poll source: GNU's `pending_signals`
@@ -919,7 +919,7 @@ pub enum LeafQuitPoll {
 #[doc(hidden)]
 #[inline(always)]
 pub fn any_quit_request_raised() -> bool {
-    (ASYNC_ATTENTION.load() & !0xFF) != 0
+    (ASYNC_ATTENTION.load() & QUIT_REQUEST_MASK) != 0
 }
 
 /// Poll GNU `maybe_quit()`'s live decision for a pure-Rust leaf without needing
@@ -1243,5 +1243,46 @@ mod epoch_tests {
             ASYNC_ATTENTION.addr(),
             ASYNC_ATTENTION.main_poll_word_ptr() as usize
         );
+    }
+
+    #[test]
+    fn ring_waiter_unit_keeps_leaf_quit_fast_path_off_cold_tls() {
+        struct AttentionCleanupGuard;
+        impl Drop for AttentionCleanupGuard {
+            fn drop(&mut self) {
+                ASYNC_ATTENTION.clear_ring_waiter();
+                let _ = ASYNC_ATTENTION.take(AsyncSource::ProfilerTick);
+                let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+            }
+        }
+
+        ASYNC_ATTENTION.raise_ring_waiter();
+        ASYNC_ATTENTION.raise(AsyncSource::ProfilerTick);
+        ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
+        let _guard = AttentionCleanupGuard;
+
+        assert!(ASYNC_ATTENTION.load_main_poll() >= main_poll_protocol::MAIN_RING_WAITER_UNIT);
+        assert_eq!(
+            ASYNC_ATTENTION.load() & !QUIT_REQUEST_MASK,
+            (AsyncSource::ProfilerTick as u32) | (AsyncSource::OsSignal as u32)
+        );
+        assert!(!any_quit_request_raised());
+
+        // Hold an active mutable borrow on `QUIT_REQUESTED_TLS` so any cold
+        // fallback into `QUIT_REQUESTED_TLS.with(|c| c.borrow())` panics.
+        QUIT_REQUESTED_TLS.with(|cell| {
+            let _mut_borrow = cell.borrow_mut();
+            assert!(!any_quit_request_raised());
+            assert_eq!(poll_quit_for_leaf(), LeafQuitPoll::Continue);
+            assert_eq!(owned_pending_for_leaf(), 0);
+            assert!(!quit_flag_projected_for_current_owner());
+        });
+
+        // Raising an actual QuitRequest flips the masked fast path to true.
+        let req = QuitRequest::new();
+        req.request();
+        assert!(any_quit_request_raised());
+        assert_eq!(req.take_count(), 1);
+        assert!(!any_quit_request_raised());
     }
 }

@@ -37,6 +37,16 @@ pub const MAIN_RING_WAITER_UNIT: u64 = 1 << 32;
 /// Low-half mask covering the legacy 32-bit `ASYNC_ATTENTION` view.
 pub const LOW32_MASK: u64 = 0xFFFF_FFFF;
 
+/// Low-half mask covering raised `QuitRequest` counter bits (`8..32`),
+/// excluding `ProfilerTick` (bit 0), `OsSignal` (bit 1), and high-half
+/// open-era `RingWaiter` units (bits `32..64`, stripped by `load_low32`).
+pub const QUIT_REQUEST_MASK: u32 = 0xFFFF_FF00;
+
+const _: () = {
+    assert!(QUIT_REQUEST_MASK == !0xFFu32);
+    assert!((QUIT_REQUEST_MASK as u64) == (LOW32_MASK & !(QUIT_REQUEST_UNIT - 1)));
+};
+
 /// Cacheline-isolated 64-bit asynchronous attention word.
 #[repr(C, align(64))]
 #[derive(Debug)]
