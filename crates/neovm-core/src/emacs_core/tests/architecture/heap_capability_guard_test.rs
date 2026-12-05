@@ -4339,6 +4339,267 @@ fn c12_stopped_world_scope_preserves_enclosing_safety_and_flags_nested_closures(
     );
 }
 
+/// Pins the typed world-stopped proof for wide `CardTable` reads and clears:
+/// - `StoppedCardTableView { .. }` may be constructed ONLY in
+///   `tagged/gc/card_table.rs` inside a method taking `&StoppedWorldProof<'_>`.
+/// - Inside `tagged/gc/card_table.rs`, any production `CardTable` method that
+///   performs non-atomic wide reads/clears (`from_raw_parts`, `write_bytes`, or
+///   `cast::<u64>` / `cast::<[u64...]>` / `cast::<u8>` outside `new`/`drop`)
+///   must take `&StoppedWorldProof<'_>`.
+fn c12_audit_card_table_source(rel_path: &str, ast: &syn::File) -> Vec<String> {
+    struct CardTableVisitor<'a> {
+        rel_path: &'a str,
+        excluded: u32,
+        in_card_table_impl: bool,
+        in_stopped_view_impl: bool,
+        current_fn: Option<(String, bool)>,
+        problems: Vec<String>,
+    }
+
+    fn fn_takes_stopped_world_proof(sig: &syn::Signature) -> bool {
+        sig.inputs.iter().any(|arg| match arg {
+            syn::FnArg::Typed(pt) => c12_is_stopped_world_proof_ref(&pt.ty),
+            syn::FnArg::Receiver(_) => false,
+        })
+    }
+
+    impl<'ast> Visit<'ast> for CardTableVisitor<'_> {
+        fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+            let ex = production_excluded(&item.attrs);
+            if ex {
+                self.excluded += 1;
+            }
+            visit::visit_item_mod(self, item);
+            if ex {
+                self.excluded -= 1;
+            }
+        }
+
+        fn visit_item_impl(&mut self, item: &'ast ItemImpl) {
+            let ex = production_excluded(&item.attrs);
+            if ex {
+                self.excluded += 1;
+            }
+            let prev_ct = self.in_card_table_impl;
+            let prev_sv = self.in_stopped_view_impl;
+            if let Type::Path(self_ty) = &*item.self_ty
+                && let Some(seg) = self_ty.path.segments.last()
+            {
+                self.in_card_table_impl = item.trait_.is_none() && seg.ident == "CardTable";
+                self.in_stopped_view_impl =
+                    item.trait_.is_none() && seg.ident == "StoppedCardTableView";
+            }
+            visit::visit_item_impl(self, item);
+            self.in_card_table_impl = prev_ct;
+            self.in_stopped_view_impl = prev_sv;
+            if ex {
+                self.excluded -= 1;
+            }
+        }
+
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            let ex = production_excluded(&item.attrs);
+            if ex {
+                self.excluded += 1;
+            }
+            let prev = self.current_fn.replace((
+                item.sig.ident.to_string(),
+                fn_takes_stopped_world_proof(&item.sig),
+            ));
+            visit::visit_item_fn(self, item);
+            self.current_fn = prev;
+            if ex {
+                self.excluded -= 1;
+            }
+        }
+
+        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+            let ex = production_excluded(&item.attrs);
+            if ex {
+                self.excluded += 1;
+            }
+            let prev = self.current_fn.replace((
+                item.sig.ident.to_string(),
+                fn_takes_stopped_world_proof(&item.sig),
+            ));
+            visit::visit_impl_item_fn(self, item);
+            self.current_fn = prev;
+            if ex {
+                self.excluded -= 1;
+            }
+        }
+
+        fn visit_expr_struct(&mut self, expr: &'ast syn::ExprStruct) {
+            if self.excluded == 0
+                && expr
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|seg| seg.ident == "StoppedCardTableView")
+            {
+                let in_allowed_file = self.rel_path.ends_with("tagged/gc/card_table.rs");
+                let (fn_name, has_proof) = self
+                    .current_fn
+                    .as_ref()
+                    .map_or(("<top-level>", false), |(n, p)| (n.as_str(), *p));
+                if !in_allowed_file || !has_proof {
+                    self.problems.push(format!(
+                        "{}::{fn_name} constructs `StoppedCardTableView` without `&StoppedWorldProof`",
+                        self.rel_path
+                    ));
+                }
+            }
+            visit::visit_expr_struct(self, expr);
+        }
+
+        fn visit_expr_call(&mut self, expr: &'ast syn::ExprCall) {
+            if self.excluded == 0
+                && self.rel_path.ends_with("tagged/gc/card_table.rs")
+                && !self.in_stopped_view_impl
+                && let syn::Expr::Path(p) = &*expr.func
+                && let Some(seg) = p.path.segments.last()
+                && matches!(
+                    seg.ident.to_string().as_str(),
+                    "from_raw_parts" | "write_bytes"
+                )
+            {
+                let (fn_name, has_proof) = self
+                    .current_fn
+                    .as_ref()
+                    .map_or(("<top-level>", false), |(n, p)| (n.as_str(), *p));
+                if !has_proof {
+                    self.problems.push(format!(
+                        "{}::{fn_name} calls `{}` on CardTable without `&StoppedWorldProof`",
+                        self.rel_path, seg.ident
+                    ));
+                }
+            }
+            visit::visit_expr_call(self, expr);
+        }
+
+        fn visit_expr_method_call(&mut self, expr: &'ast syn::ExprMethodCall) {
+            fn type_contains_non_atomic_int(ty: &syn::Type) -> bool {
+                match ty {
+                    syn::Type::Path(tp) => tp.path.segments.last().is_some_and(|seg| {
+                        matches!(
+                            seg.ident.to_string().as_str(),
+                            "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
+                        )
+                    }),
+                    syn::Type::Array(arr) => type_contains_non_atomic_int(&arr.elem),
+                    syn::Type::Slice(sl) => type_contains_non_atomic_int(&sl.elem),
+                    syn::Type::Ptr(ptr) => type_contains_non_atomic_int(&ptr.elem),
+                    syn::Type::Reference(r) => type_contains_non_atomic_int(&r.elem),
+                    syn::Type::Group(g) => type_contains_non_atomic_int(&g.elem),
+                    syn::Type::Paren(p) => type_contains_non_atomic_int(&p.elem),
+                    _ => false,
+                }
+            }
+            if self.excluded == 0
+                && self.rel_path.ends_with("tagged/gc/card_table.rs")
+                && self.in_card_table_impl
+                && expr.method == "cast"
+                && let Some(turbo) = &expr.turbofish
+            {
+                let is_non_atomic_cast = turbo.args.iter().any(|arg| {
+                    matches!(arg, syn::GenericArgument::Type(ty) if type_contains_non_atomic_int(ty))
+                });
+                if is_non_atomic_cast {
+                    let (fn_name, has_proof) = self
+                        .current_fn
+                        .as_ref()
+                        .map_or(("<top-level>", false), |(n, p)| (n.as_str(), *p));
+                    if !has_proof {
+                        self.problems.push(format!(
+                            "{}::{fn_name} performs non-atomic CardTable pointer cast without `&StoppedWorldProof`",
+                            self.rel_path
+                        ));
+                    }
+                }
+            }
+            visit::visit_expr_method_call(self, expr);
+        }
+    }
+
+    let mut visitor = CardTableVisitor {
+        rel_path,
+        excluded: 0,
+        in_card_table_impl: false,
+        in_stopped_view_impl: false,
+        current_fn: None,
+        problems: Vec::new(),
+    };
+    visitor.visit_file(ast);
+    visitor.problems
+}
+
+#[test]
+fn c12_card_table_wide_views_require_stopped_world_proof() {
+    let mut problems = Vec::new();
+    let mut saw_card_table = false;
+    for file in super::architecture_production_source_roots::production_source_files() {
+        let Ok(src) = std::fs::read_to_string(&file.path) else {
+            continue;
+        };
+        if !src.contains("StoppedCardTableView")
+            && !file.relative.ends_with("tagged/gc/card_table.rs")
+        {
+            continue;
+        }
+        if file.relative.ends_with("tagged/gc/card_table.rs") {
+            saw_card_table = true;
+        }
+        let ast = syn::parse_file(&src).expect("parse production source");
+        problems.extend(c12_audit_card_table_source(&file.relative, &ast));
+    }
+    assert!(saw_card_table, "expected to audit tagged/gc/card_table.rs");
+    assert!(
+        problems.is_empty(),
+        "CardTable wide-view / non-atomic clear must be gated on `&StoppedWorldProof`:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn c12_card_table_guard_flags_unproved_wide_view_and_clear() {
+    let planted = syn::parse_file(
+        r#"
+        impl CardTable {
+            fn rogue_view(&self) -> StoppedCardTableView<'_> {
+                StoppedCardTableView { cards: self, _not_send_sync: PhantomData }
+            }
+            fn rogue_clear(&mut self) {
+                unsafe {
+                    let p = self.bytes.as_ptr().cast::<u8>();
+                    std::ptr::write_bytes(p, 0, 128);
+                }
+            }
+            fn rogue_words(&self) -> &[u64] {
+                unsafe { std::slice::from_raw_parts(self.bytes.as_ptr().cast::<u64>(), 16) }
+            }
+        }
+        "#,
+    )
+    .expect("parse planted");
+    let problems = c12_audit_card_table_source("tagged/gc/card_table.rs", &planted).join("\n");
+    assert!(
+        problems
+            .contains("rogue_view constructs `StoppedCardTableView` without `&StoppedWorldProof`"),
+        "guard must flag unproved StoppedCardTableView:\n{problems}"
+    );
+    assert!(
+        problems
+            .contains("rogue_clear calls `write_bytes` on CardTable without `&StoppedWorldProof`"),
+        "guard must flag unproved write_bytes:\n{problems}"
+    );
+    assert!(
+        problems.contains(
+            "rogue_words calls `from_raw_parts` on CardTable without `&StoppedWorldProof`"
+        ),
+        "guard must flag unproved from_raw_parts:\n{problems}"
+    );
+}
+
 /// value-gc C12 family: every stopped-world capability type is minted only at
 /// pinned sites (reuses this module's production-scan helpers).
 #[path = "capability_family_guard_test.rs"]

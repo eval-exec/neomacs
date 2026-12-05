@@ -196,9 +196,9 @@ impl TaggedHeap {
             .card_slots_mut()
             .map(CardSlots::take_dirty)
             .unwrap_or_default();
-        if let Some(cards) = self.card_table() {
+        if let Some(cards) = self.card_table_mut() {
             for slot in slots {
-                cards.clear_slot(slot);
+                cards.clear_slot_world_stopped(stopped, slot);
             }
         }
         let mut owners = std::mem::take(&mut self.generational.r_seed);
@@ -641,6 +641,13 @@ impl TaggedHeap {
             .and_then(|carrier| carrier.cards.as_ref())
     }
 
+    #[inline]
+    pub(super) fn card_table_mut(&mut self) -> Option<&mut CardTable> {
+        self.census
+            .as_deref_mut()
+            .and_then(|carrier| carrier.cards.as_mut())
+    }
+
     /// Mark the card of OWNER_ADDR. Mutator side, GEN1 only: two Relaxed
     /// byte stores into the table `install_card_table` built.
     #[inline]
@@ -663,12 +670,14 @@ impl TaggedHeap {
 
     /// Find the dirty chunk slots by scanning the summaries. With every
     /// mutator stopped.
-    pub(super) fn scan_dirty_card_slots_world_stopped(&mut self, _stopped: &StoppedWorldProof<'_>) {
+    pub(super) fn scan_dirty_card_slots_world_stopped(&mut self, stopped: &StoppedWorldProof<'_>) {
+        stopped.assert_stopped(self, "scan_dirty_card_slots_world_stopped");
         let Some(census) = self.census.as_deref_mut() else {
             return;
         };
         if let Some(cards) = census.cards.as_ref() {
-            census.card_slots.scan(cards);
+            let view = cards.world_stopped_view(stopped);
+            census.card_slots.scan(&view);
         }
     }
 
@@ -689,11 +698,12 @@ impl TaggedHeap {
     /// cold state, and publish its fixed address where compiled cons stores
     /// read it. Idempotent; the table lives as long as the heap.
     pub(super) fn install_card_table(&mut self) {
+        let heap_identity = self.heap_identity();
         let base = self
             .census
             .get_or_insert_with(|| Box::new(GenCensus::disabled()))
             .cards
-            .get_or_insert_with(CardTable::new)
+            .get_or_insert_with(|| CardTable::new(heap_identity))
             .base_addr();
         let bytes = base.to_ne_bytes();
         self.card_table_base_0.set(bytes[0]);
@@ -741,7 +751,7 @@ impl TaggedHeap {
         self.scan_dirty_card_slots_world_stopped(stopped);
         let slots = self.card_slots().map_or(0, |slots| slots.dirty().len());
         for slot_index in 0..slots {
-            let Some((chunk, blocks)) = self.dirty_slot_blocks(slot_index) else {
+            let Some((chunk, blocks)) = self.dirty_slot_blocks(slot_index, stopped) else {
                 continue;
             };
             for block in blocks {
@@ -752,10 +762,17 @@ impl TaggedHeap {
 
     /// The cards of the SLOT_INDEXth dirty slot when one is dirty, and the
     /// indices of the owned cons blocks that use the slot.
-    fn dirty_slot_blocks(&self, slot_index: usize) -> Option<(ChunkCards, SmallVec<[usize; 1]>)> {
+    fn dirty_slot_blocks(
+        &self,
+        slot_index: usize,
+        stopped: &StoppedWorldProof<'_>,
+    ) -> Option<(ChunkCards, SmallVec<[usize; 1]>)> {
         let slots = self.card_slots()?;
         let slot = slots.dirty()[slot_index];
-        let chunk = self.card_table()?.dirty_cards(slot)?;
+        let chunk = self
+            .card_table()?
+            .world_stopped_view(stopped)
+            .dirty_cards(slot)?;
         let blocks = slots
             .blocks(slot)
             .iter()
