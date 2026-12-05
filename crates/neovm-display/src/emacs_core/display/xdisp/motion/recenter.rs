@@ -163,7 +163,7 @@ fn measure(
                     count = expand(count)?;
                     continue;
                 }
-                let last = rows[anchor + below.min(available) - 1];
+                let last = rows.at(anchor + below.min(available) - 1);
                 let missing = below.saturating_sub(available) as i64;
                 // GNU first checks whether the complete advances leave any
                 // room above point. Only then is the final row's extra
@@ -188,12 +188,13 @@ fn measure(
                 let target = if rows_below.is_some() {
                     // A row before the goal would leave point partially
                     // visible. GNU corrects that overshoot by moving forward.
-                    rows[..=anchor]
+                    rows.slice(..=anchor)
                         .iter()
                         .position(|row| row.y >= goal)
                         .unwrap_or(0)
                 } else {
-                    center_recenter_target_row(&rows, anchor, body_height, line_height)
+                    let row_refs: Vec<&crate::window::DisplayRowSnapshot> = rows.iter().collect();
+                    center_recenter_target_row(&row_refs, anchor, body_height, line_height)
                 };
                 let position = source
                     .lisp_pos_to_emacs_byte_pos(rows[target].start_buffer_pos.expect("source row"));

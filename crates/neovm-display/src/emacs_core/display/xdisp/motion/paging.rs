@@ -194,7 +194,7 @@ impl RowMeasurer {
         origin: LispCharPos1,
         delta: i64,
         line_height: i64,
-        reference_rows: &[&DisplayRowSnapshot],
+        reference_rows: &SnapshotTextRows<'_>,
     ) -> Result<ScrollTarget, Flow> {
         if delta < 0 {
             return Ok(self
@@ -266,7 +266,7 @@ impl RowMeasurer {
         origin: LispCharPos1,
         delta: i64,
         line_height: i64,
-        reference_rows: &[&DisplayRowSnapshot],
+        reference_rows: &SnapshotTextRows<'_>,
     ) -> Result<(ScrollTarget, Vec<WindowDisplaySnapshot>), Flow> {
         let line_h = line_height.max(1);
         let initial_lines = if let (Some(first), Some(last), Some(buffer)) = (
@@ -735,7 +735,7 @@ fn plan_scroll(
     let point_index =
         snapshot_row_index_for_pos_or_truncated_line(&rows, point, accessible.end_lisp());
     let point_geometry = point_index.map(|index| {
-        let row = rows[index];
+        let row = rows.at(index);
         let top = row.y - rows[0].y - hidden_top;
         (index, top, top + row.height)
     });
@@ -870,7 +870,7 @@ fn plan_scroll(
             // when auto-window-vscroll is nil. Pixel queries retain that row's
             // full metrics, so reaching ZV need not discard its geometry.
             let end_rows_owned;
-            let end_rows: &[&DisplayRowSnapshot] = if start == viewport_start {
+            let end_rows: &SnapshotTextRows<'_> = if start == viewport_start {
                 &rows
             } else {
                 let end_snapshot = measurer
@@ -1002,7 +1002,7 @@ fn finish_eob_scroll_check(
     height: i64,
     hidden_top: i64,
     accessible_end: LispCharPos1,
-    end_rows: &[&DisplayRowSnapshot],
+    end_rows: &SnapshotTextRows<'_>,
 ) -> Result<Option<ScrollPlan>, Flow> {
     if let Some((first, last)) = end_rows.first().zip(end_rows.last())
         && last.end_buffer_pos == Some(accessible_end)
@@ -1048,16 +1048,12 @@ fn fresh_current_viewport_snapshot(
     let snapshot =
         eval.fresh_viewport_or_scroll_carried_snapshot(frame_id, window_id, buffer_id)?;
     let rows = snapshot_text_rows(&snapshot);
-    let first = *rows.first()?;
-    let last = *rows.last()?;
+    let first = rows.first()?;
+    let last = rows.last()?;
     if first.start_buffer_pos != Some(start) {
         return None;
     }
-    if rows.iter().any(|row| row.height <= 0)
-        || rows
-            .windows(2)
-            .any(|pair| pair[0].y + pair[0].height != pair[1].y)
-    {
+    if rows.iter().any(|row| row.height <= 0) || !rows.has_contiguous_y() {
         return None;
     }
     let covered = last.y.saturating_add(last.height).saturating_sub(first.y);
@@ -1218,7 +1214,7 @@ fn can_reuse_snapshot_rows_across_start(
     window_id: WindowId,
     buffer_id: BufferId,
     snapshot: &WindowDisplaySnapshot,
-    rows: &[&DisplayRowSnapshot],
+    rows: &SnapshotTextRows<'_>,
     viewport_start: LispCharPos1,
     new_start: LispCharPos1,
     visual_upper_bound: Option<LispCharPos1>,
@@ -1251,9 +1247,7 @@ fn can_reuse_snapshot_rows_across_start(
     };
     first.start_buffer_pos == Some(viewport_start)
         && rows.iter().all(|row| row.height > 0)
-        && rows
-            .windows(2)
-            .all(|pair| pair[0].y + pair[0].height == pair[1].y)
+        && rows.has_contiguous_y()
 }
 
 pub(super) fn build_spliced_carried_snapshot<'a>(
@@ -1308,7 +1302,7 @@ fn resolve_candidate_point_from_spliced_snapshots(
     window_id: WindowId,
     buffer_id: BufferId,
     snapshot: &WindowDisplaySnapshot,
-    rows: &[&DisplayRowSnapshot],
+    rows: &SnapshotTextRows<'_>,
     backward_prefix: &[WindowDisplaySnapshot],
     viewport_start: LispCharPos1,
     new_start: LispCharPos1,
@@ -1385,9 +1379,9 @@ fn resolve_candidate_point_from_spliced_snapshots(
             return None;
         }
         let base_y = rows[start_idx].y;
-        let reused_rows: Vec<&DisplayRowSnapshot> = rows[start_idx..]
+        let reused_rows: Vec<&DisplayRowSnapshot> = rows
+            .slice(start_idx..)
             .iter()
-            .copied()
             .take_while(|row| row.y - base_y < height)
             .collect();
         let last_reused = *reused_rows.last()?;
@@ -1432,8 +1426,8 @@ fn resolve_candidate_point_from_spliced_snapshots(
             .iter()
             .filter(|entry| entry.top >= margin && entry.top + entry.row.height <= height - margin);
         let first_visible = known_visible.next();
-        let point_idx = snapshot_row_index_for_pos_or_truncated_line(
-            &reused_rows,
+        let point_idx = snapshot_row_index_for_pos_or_truncated_line_ref(
+            SnapshotTextRowsRef::Owned(&reused_rows),
             point,
             accessible.end_lisp(),
         );
@@ -1485,7 +1479,7 @@ fn resolve_candidate_point_from_spliced_snapshots(
     if !is_clean_line_boundary(buffer, viewport_start, accessible) {
         return None;
     }
-    let chunk_rows_list: Vec<Vec<&DisplayRowSnapshot>> =
+    let chunk_rows_list: Vec<SnapshotTextRows<'_>> =
         backward_prefix.iter().map(snapshot_text_rows).collect();
     if backward_prefix
         .iter()
@@ -1493,8 +1487,13 @@ fn resolve_candidate_point_from_spliced_snapshots(
     {
         return None;
     }
-    let mut entries =
-        Vec::with_capacity(chunk_rows_list.iter().map(Vec::len).sum::<usize>() + rows.len());
+    let mut entries = Vec::with_capacity(
+        chunk_rows_list
+            .iter()
+            .map(SnapshotTextRows::len)
+            .sum::<usize>()
+            + rows.len(),
+    );
     let mut exposed_height: i64 = 0;
     let mut found_new_start = false;
     for (ci, (chunk, prefix_rows)) in backward_prefix
@@ -1503,9 +1502,9 @@ fn resolve_candidate_point_from_spliced_snapshots(
         .enumerate()
     {
         let next_sync_row = if let Some(next_rows) = chunk_rows_list.get(ci + 1) {
-            *next_rows.first()?
+            next_rows.first()?
         } else {
-            rows[0]
+            rows.at(0)
         };
         let sync_start = next_sync_row.start_buffer_pos?;
         let p0 = if !found_new_start {
@@ -1525,21 +1524,18 @@ fn resolve_candidate_point_from_spliced_snapshots(
         } else {
             0
         };
-        let p1 = prefix_rows[p0 + 1..]
+        let p1 = prefix_rows
+            .slice(p0 + 1..)
             .iter()
             .position(|row| row.start_buffer_pos == Some(sync_start))
             .map(|offset| p0 + 1 + offset)?;
-        let prefix_slice = &prefix_rows[p0..=p1];
-        if prefix_slice.iter().any(|row| row.height <= 0)
-            || prefix_slice
-                .windows(2)
-                .any(|pair| pair[0].y + pair[0].height != pair[1].y)
-        {
+        let prefix_slice = prefix_rows.slice(p0..=p1);
+        if prefix_slice.iter().any(|row| row.height <= 0) || !prefix_slice.has_contiguous_y() {
             return None;
         }
         // Verify the synchronization row matches row 0 of the following chunk
         // (or the retained viewport snapshot) structurally before splicing.
-        let sync_row = prefix_rows[p1];
+        let sync_row = prefix_rows.at(p1);
         if sync_row.end_buffer_pos != next_sync_row.end_buffer_pos
             || sync_row.height != next_sync_row.height
             || sync_row.end_source != next_sync_row.end_source
@@ -1547,7 +1543,7 @@ fn resolve_candidate_point_from_spliced_snapshots(
             return None;
         }
         let chunk_base_y = prefix_rows[p0].y;
-        for row in &prefix_rows[p0..p1] {
+        for row in prefix_rows.slice(p0..p1).iter() {
             let top = exposed_height.saturating_add(row.y - chunk_base_y);
             if top >= height {
                 break;
@@ -1564,7 +1560,7 @@ fn resolve_candidate_point_from_spliced_snapshots(
         return None;
     }
     let current_base_y = rows[0].y;
-    for row in rows {
+    for row in rows.iter() {
         let top = exposed_height.saturating_add(row.y - current_base_y);
         if top >= height {
             break;
@@ -1701,9 +1697,12 @@ fn select_candidate_point(
     let raw_rows: Vec<&DisplayRowSnapshot> = entries.iter().map(|entry| entry.row).collect();
     // The same rule again: a point past the right margin sits on the truncated
     // row, which is visible, so the new viewport can keep it.
-    let point_stays_visible =
-        snapshot_row_index_for_pos_or_truncated_line(&raw_rows, point, accessible_end)
-            .is_some_and(|index| index >= first_idx && index <= last_idx);
+    let point_stays_visible = snapshot_row_index_for_pos_or_truncated_line_ref(
+        SnapshotTextRowsRef::Owned(&raw_rows),
+        point,
+        accessible_end,
+    )
+    .is_some_and(|index| index >= first_idx && index <= last_idx);
     if point_stays_visible && preserve != PreservePoint::Always {
         point
     } else if let Some(goal) = goal {
