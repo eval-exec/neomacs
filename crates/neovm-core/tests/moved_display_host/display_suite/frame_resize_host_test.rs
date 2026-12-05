@@ -829,6 +829,7 @@ fn window_moved_event_updates_frame_position_and_left_top_parameters() {
             x: 250,
             y: 190,
             emacs_frame_id: fixture.frame_id.0,
+            notify: neovm_core::window::WindowMoveNotify::DispatchMoveFrame,
         },
     )
     .unwrap();
@@ -858,6 +859,7 @@ fn window_moved_event_updates_frame_position_and_left_top_parameters() {
             x: -1440,
             y: 120,
             emacs_frame_id: fixture.frame_id.0,
+            notify: neovm_core::window::WindowMoveNotify::DispatchMoveFrame,
         },
     )
     .unwrap();

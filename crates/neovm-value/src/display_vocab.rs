@@ -163,6 +163,24 @@ impl FrameFullscreen {
     }
 }
 
+/// Whether a native outer-position observation should also dispatch GNU's
+/// `(move-frame (FRAME))` special event (`move-frame-functions`).
+///
+/// On X11 (`src/xterm.c:21660-21684`), every `ConfigureNotify` that changes
+/// `(left_pos, top_pos)` emits `MOVE_FRAME_EVENT`. On macOS NS
+/// (`src/nsterm.m:8185-8213`, `8832-8839`), `updateFramePosition` and
+/// `adjustEmacsFrameRect` always sync `left_pos`/`top_pos`, but only queue
+/// `MOVE_FRAME_EVENT` when `emacs_event != NULL` (inside `[NSApp run]`), so
+/// programmatic Lisp moves/maximizes/resizes update position without firing
+/// `move-frame-functions`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WindowMoveNotify {
+    /// Update frame position and dispatch `(move-frame (FRAME))` when changed.
+    DispatchMoveFrame,
+    /// Sync frame position only; do not dispatch `(move-frame (FRAME))`.
+    PositionOnly,
+}
+
 /// A frame's display output method, as GNU's `framep` vocabulary spells it.
 ///
 /// This is the frame's INTERNAL output method: the backend installs it when

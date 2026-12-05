@@ -3050,3 +3050,267 @@ fn apply_geometry_hints_deduplicates_unchanged_hints_on_window_state() {
     ));
     assert_eq!(active_slot, Some(hints_b));
 }
+
+#[test]
+fn programmatic_move_gate_suppresses_programmatic_macos_moves_and_preserves_user_drags() {
+    use crate::thread_comm::{WindowFullscreenMode, WindowMoveNotify};
+
+    let t0 = std::time::Instant::now();
+    let mut mac = ProgrammaticMoveGate::new(NativeMovePolicy::SuppressProgrammatic);
+    assert_eq!(
+        mac.initial_position_notify(),
+        WindowMoveNotify::PositionOnly
+    );
+    assert_eq!(
+        mac.programmatic_sync_notify(),
+        WindowMoveNotify::PositionOnly
+    );
+    // Idle external / user drag fires move-frame-functions.
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+    assert_eq!(
+        mac.notify_for_surface_resize_at(false, t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+    // Programmatic resize suppresses move-frame-functions.
+    assert_eq!(
+        mac.notify_for_surface_resize_at(true, t0),
+        WindowMoveNotify::PositionOnly
+    );
+
+    // Programmatic maximize suppresses intermediate Moved and SurfaceResized
+    // until observed fullscreen reaches Maximized, then restores DispatchMoveFrame.
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Maximized,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::PositionOnly
+    );
+    assert_eq!(
+        mac.notify_for_surface_resize_at(false, t0),
+        WindowMoveNotify::PositionOnly
+    );
+    // Immediate post-command check before deferred AppKit closure runs stays armed.
+    assert!(!mac.on_observed_fullscreen_at(
+        WindowFullscreenMode::None,
+        FullscreenObservationContext::AfterCommand,
+        t0,
+    ));
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::PositionOnly
+    );
+    assert!(mac.on_observed_fullscreen_at(
+        WindowFullscreenMode::Maximized,
+        FullscreenObservationContext::AfterNativeResize,
+        t0,
+    ));
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+
+    // Programmatic Fullscreen normalizes to observed Fullboth so it clears cleanly,
+    // while intermediate Spaces animation resizes still at from_mode stay gated.
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Fullscreen,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::PositionOnly
+    );
+    assert!(!mac.on_observed_fullscreen_at(
+        WindowFullscreenMode::None,
+        FullscreenObservationContext::AfterNativeResize,
+        t0,
+    ));
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::PositionOnly
+    );
+    assert!(mac.on_observed_fullscreen_at(
+        WindowFullscreenMode::Fullboth,
+        FullscreenObservationContext::AfterNativeResize,
+        t0,
+    ));
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+
+    // Programmatic unmaximize (None) suppresses until observed None.
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::None,
+        WindowFullscreenMode::Fullboth,
+        t0,
+    );
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::PositionOnly
+    );
+    assert!(mac.on_observed_fullscreen_at(
+        WindowFullscreenMode::None,
+        FullscreenObservationContext::AfterNativeResize,
+        t0,
+    ));
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+
+    // No-op request (already in target state) does not suppress subsequent user drags.
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::None,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+
+    // X11 / non-AppKit policy always dispatches move-frame-functions.
+    let mut x11 = ProgrammaticMoveGate::new(NativeMovePolicy::AlwaysDispatch);
+    assert_eq!(
+        x11.initial_position_notify(),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+    assert_eq!(
+        x11.programmatic_sync_notify(),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+    x11.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Maximized,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    assert_eq!(
+        x11.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+    assert_eq!(
+        x11.notify_for_surface_resize_at(true, t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+}
+
+#[test]
+fn programmatic_move_gate_clears_on_refused_interrupted_or_superseded_fullscreen() {
+    use crate::thread_comm::{WindowFullscreenMode, WindowMoveNotify};
+
+    let t0 = std::time::Instant::now();
+    let mut mac = ProgrammaticMoveGate::new(NativeMovePolicy::SuppressProgrammatic);
+
+    // 1. Interrupted fullscreen: requested Fullboth from None, native state
+    //    settled in Maximized instead -> gate clears and later user drag dispatches.
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Fullboth,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    assert!(mac.on_observed_fullscreen_at(
+        WindowFullscreenMode::Maximized,
+        FullscreenObservationContext::AfterNativeResize,
+        t0,
+    ));
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+
+    // 2. Refused maximize with a native resize that remains in None -> gate clears
+    //    and a subsequent external move dispatches.
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Maximized,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    assert!(!mac.on_observed_fullscreen_at(
+        WindowFullscreenMode::None,
+        FullscreenObservationContext::AfterNativeResize,
+        t0,
+    ));
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+
+    // 3. Silently refused maximize/fullscreen (AppKit emits zero events) -> gate
+    //    expires after the settle budget so later user drags still dispatch.
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Maximized,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::PositionOnly
+    );
+    let after_timeout = t0 + PROGRAMMATIC_FULLSCREEN_SETTLE_TIMEOUT;
+    assert_eq!(
+        mac.notify_for_moved_event_at(after_timeout),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+
+    // 4. Superseded request back to the current observed state before the first
+    //    request settles -> gate clears instead of sticking on the old target.
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Maximized,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::None,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+
+    // 5. Superseded request to a different target (Maximized -> Fullboth while
+    //    still None) clears as soon as native state settles in any new mode.
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Maximized,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Fullboth,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    assert!(mac.on_observed_fullscreen_at(
+        WindowFullscreenMode::Maximized,
+        FullscreenObservationContext::AfterNativeResize,
+        t0,
+    ));
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+
+    // 6. Unsupported partial fullscreen request never leaves a prior transition armed.
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Maximized,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    mac.on_programmatic_fullscreen_request_at(
+        WindowFullscreenMode::Fullwidth,
+        WindowFullscreenMode::None,
+        t0,
+    );
+    assert_eq!(
+        mac.notify_for_moved_event_at(t0),
+        WindowMoveNotify::DispatchMoveFrame
+    );
+}

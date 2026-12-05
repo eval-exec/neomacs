@@ -1564,7 +1564,12 @@ pub enum InputEvent {
     },
     /// Native outer window position changed (GNU `MOVE_FRAME_EVENT` /
     /// `ConfigureNotify` / `windowDidMove:`).
-    WindowMoved { x: i32, y: i32, emacs_frame_id: u64 },
+    WindowMoved {
+        x: i32,
+        y: i32,
+        emacs_frame_id: u64,
+        notify: neovm_value::display_vocab::WindowMoveNotify,
+    },
     /// Native WM fullscreen / maximized state changed (GNU `x_net_wm_state` /
     /// `windowDidResize:`).
     WindowFullscreenChanged {
@@ -3893,25 +3898,36 @@ impl crate::emacs_core::eval::Context {
                     x,
                     y,
                     emacs_frame_id,
+                    notify,
                 } => {
-                    idle_policy.resume_idle(self);
-                    if let Some(fid) = apply_window_moved_input_event_in_keyboard_runtime(
+                    let changed_fid = apply_window_moved_input_event_in_keyboard_runtime(
                         &mut self.frames,
                         x,
                         y,
                         emacs_frame_id,
-                    ) {
-                        outcome = outcome
-                            .merge(SpecialInputServiceOutcome::any_activity().after_callback());
-                        // GNU `src/keyboard.c:6246-6248`: `(move-frame (FRAME))`,
-                        // dispatched via `special-event-map` to `handle-move-frame`.
-                        let event = Value::list(vec![
-                            Value::symbol("move-frame"),
-                            Value::list(vec![Value::make_frame(fid.0)]),
-                        ]);
-                        let _ = self.execute_special_event_if_bound(event)?;
-                    } else {
-                        outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
+                    );
+                    match notify {
+                        neovm_value::display_vocab::WindowMoveNotify::DispatchMoveFrame => {
+                            idle_policy.resume_idle(self);
+                            if let Some(fid) = changed_fid {
+                                outcome = outcome.merge(
+                                    SpecialInputServiceOutcome::any_activity().after_callback(),
+                                );
+                                // GNU `src/keyboard.c:6246-6248`: `(move-frame (FRAME))`,
+                                // dispatched via `special-event-map` to `handle-move-frame`.
+                                let event = Value::list(vec![
+                                    Value::symbol("move-frame"),
+                                    Value::list(vec![Value::make_frame(fid.0)]),
+                                ]);
+                                let _ = self.execute_special_event_if_bound(event)?;
+                            } else {
+                                outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
+                            }
+                        }
+                        // GNU `src/nsterm.m:8185-8213` updates `left_pos`/`top_pos`
+                        // without queuing `MOVE_FRAME_EVENT`, so idle timers do not
+                        // restart and no special event is dispatched.
+                        neovm_value::display_vocab::WindowMoveNotify::PositionOnly => {}
                     }
                 }
                 InputEvent::WindowFullscreenChanged {
@@ -5510,25 +5526,35 @@ impl crate::emacs_core::eval::Context {
                 x,
                 y,
                 emacs_frame_id,
+                notify,
             } => {
-                idle_policy.resume_idle(self);
-                if let Some(fid) = apply_window_moved_input_event_in_keyboard_runtime(
+                let changed_fid = apply_window_moved_input_event_in_keyboard_runtime(
                     &mut self.frames,
                     x,
                     y,
                     emacs_frame_id,
-                ) {
-                    // GNU `src/keyboard.c:6246-6248`: `(move-frame (FRAME))`,
-                    // dispatched via `special-event-map` to `handle-move-frame`,
-                    // or surfaced to Lisp if unbound.
-                    let event = Value::list(vec![
-                        Value::symbol("move-frame"),
-                        Value::list(vec![Value::make_frame(fid.0)]),
-                    ]);
-                    if self.execute_special_event_if_bound(event)? {
-                        return Ok(ReadCharInputOutcome::Consumed);
+                );
+                match notify {
+                    neovm_value::display_vocab::WindowMoveNotify::DispatchMoveFrame => {
+                        idle_policy.resume_idle(self);
+                        if let Some(fid) = changed_fid {
+                            // GNU `src/keyboard.c:6246-6248`: `(move-frame (FRAME))`,
+                            // dispatched via `special-event-map` to `handle-move-frame`,
+                            // or surfaced to Lisp if unbound.
+                            let event = Value::list(vec![
+                                Value::symbol("move-frame"),
+                                Value::list(vec![Value::make_frame(fid.0)]),
+                            ]);
+                            if self.execute_special_event_if_bound(event)? {
+                                return Ok(ReadCharInputOutcome::Consumed);
+                            }
+                            return Ok(ReadCharInputOutcome::Event(event));
+                        }
                     }
-                    return Ok(ReadCharInputOutcome::Event(event));
+                    // GNU `src/nsterm.m:8185-8213` updates `left_pos`/`top_pos`
+                    // without queuing `MOVE_FRAME_EVENT`, so idle timers do not
+                    // restart and no event is surfaced.
+                    neovm_value::display_vocab::WindowMoveNotify::PositionOnly => {}
                 }
                 Ok(ReadCharInputOutcome::Consumed)
             }

@@ -557,10 +557,12 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             x,
             y,
             emacs_frame_id,
+            notify,
         } => Some(KbInputEvent::WindowMoved {
             x: *x,
             y: *y,
             emacs_frame_id: *emacs_frame_id,
+            notify: *notify,
         }),
         DisplayEvent::WindowFullscreenChanged {
             mode,

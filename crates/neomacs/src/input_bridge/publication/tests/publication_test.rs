@@ -413,6 +413,7 @@ fn gui_move_and_fullscreen_events_follow_primary_frame_owner() {
         x: 250,
         y: 190,
         emacs_frame_id: 0,
+        notify: neovm_core::window::WindowMoveNotify::DispatchMoveFrame,
     };
     let fullscreen = DisplayEvent::WindowFullscreenChanged {
         mode: neomacs_display_runtime::thread_comm::WindowFullscreenMode::None,
@@ -435,6 +436,7 @@ fn gui_move_and_fullscreen_events_follow_primary_frame_owner() {
                 x: 250,
                 y: 190,
                 emacs_frame_id: 42,
+                notify: neovm_core::window::WindowMoveNotify::DispatchMoveFrame,
             },
             KbInputEvent::WindowFullscreenChanged {
                 fullscreen: neovm_core::window::FrameFullscreen::Windowed,

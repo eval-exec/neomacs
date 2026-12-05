@@ -185,7 +185,11 @@ impl RenderApp {
                 if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
                     window_state.set_fullscreen_mode(mode);
                     let target_fid = window_state.render.emacs_frame_id;
-                    window_state.observe_and_publish_fullscreen(&self.comms, target_fid);
+                    window_state.observe_and_publish_fullscreen(
+                        &self.comms,
+                        target_fid,
+                        super::frame_windows::FullscreenObservationContext::AfterCommand,
+                    );
                 } else {
                     tracing::warn!(
                         "SetWindowFullscreen requested for unknown frame_id=0x{:x}",
@@ -217,7 +221,12 @@ impl RenderApp {
             }
             WindowCommand::SetWindowPosition { frame, x, y } => {
                 let emacs_frame_id = frame.raw_id();
-                if !self.frame_windows.set_outer_position(emacs_frame_id, x, y) {
+                if self.frame_windows.set_outer_position(emacs_frame_id, x, y) {
+                    if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
+                        let target_fid = window_state.render.emacs_frame_id;
+                        window_state.sync_programmatic_outer_position(&self.comms, target_fid);
+                    }
+                } else {
                     tracing::warn!(
                         "SetWindowPosition requested for unknown frame_id=0x{:x}",
                         emacs_frame_id
@@ -228,6 +237,8 @@ impl RenderApp {
                 tracing::debug!("WindowCommand::SetWindowSize {}x{}", width, height);
                 if let Some(primary_state) = self.frame_windows.primary_window_mut() {
                     let outcome = primary_state.request_inner_size(width, height, None);
+                    let target_fid = primary_state.render.emacs_frame_id;
+                    primary_state.sync_programmatic_outer_position(&self.comms, target_fid);
                     self.complete_resize_request(outcome);
                 }
             }
@@ -248,6 +259,8 @@ impl RenderApp {
                 if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
                     window_state.apply_geometry_hints(geometry_hints);
                     let outcome = window_state.request_inner_size(width, height, resize_request_id);
+                    let target_fid = window_state.render.emacs_frame_id;
+                    window_state.sync_programmatic_outer_position(&self.comms, target_fid);
                     self.complete_resize_request(outcome);
                 } else {
                     tracing::warn!(

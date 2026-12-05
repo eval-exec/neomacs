@@ -27,6 +27,7 @@ pub use neomacs_display_protocol::{
 use neomacs_video_model::{PlaybackAction, VideoDiagnostics, VideoOpenRequest};
 use neovm_core::window::GuiFrameGeometryHints;
 use neovm_core::window::GuiResizeRequestId;
+pub use neovm_core::window::WindowMoveNotify;
 
 /// Selection addressed by a clipboard request.
 ///
@@ -175,6 +176,7 @@ pub enum InputEvent {
         x: i32,
         y: i32,
         emacs_frame_id: u64,
+        notify: WindowMoveNotify,
     },
     /// Native window fullscreen/maximized state changed externally or via WM.
     WindowFullscreenChanged {

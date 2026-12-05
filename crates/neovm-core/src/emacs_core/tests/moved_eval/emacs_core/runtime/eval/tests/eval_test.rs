@@ -31451,6 +31451,7 @@ fn window_moved_runs_move_frame_functions_once_and_skips_noop_move() {
             x: 250,
             y: 190,
             emacs_frame_id: frame_id,
+            notify: neovm_value::display_vocab::WindowMoveNotify::DispatchMoveFrame,
         });
     eval.command_loop_mut()
         .keyboard
@@ -31472,6 +31473,7 @@ fn window_moved_runs_move_frame_functions_once_and_skips_noop_move() {
             x: 250,
             y: 190,
             emacs_frame_id: frame_id,
+            notify: neovm_value::display_vocab::WindowMoveNotify::DispatchMoveFrame,
         });
     eval.command_loop_mut()
         .keyboard
@@ -31491,12 +31493,14 @@ fn window_moved_runs_move_frame_functions_once_and_skips_noop_move() {
         x: 300,
         y: 220,
         emacs_frame_id: frame_id,
+        notify: neovm_value::display_vocab::WindowMoveNotify::DispatchMoveFrame,
     })
     .unwrap();
     tx.send(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
         x: 300,
         y: 220,
         emacs_frame_id: frame_id,
+        notify: neovm_value::display_vocab::WindowMoveNotify::DispatchMoveFrame,
     })
     .unwrap();
     eval.service_wait_request_special_input_events().unwrap();
@@ -31548,6 +31552,7 @@ fn window_moved_unbound_in_special_event_map_surfaces_gnu_event_shape() {
             x: 410,
             y: 260,
             emacs_frame_id: frame_id,
+            notify: neovm_value::display_vocab::WindowMoveNotify::DispatchMoveFrame,
         });
     let (keys, _) = eval
         .read_key_sequence()
@@ -31558,5 +31563,90 @@ fn window_moved_unbound_in_special_event_map_surfaces_gnu_event_shape() {
             Value::symbol("move-frame"),
             Value::list(vec![Value::make_frame(frame_id)]),
         ])]
+    );
+}
+
+#[test]
+fn window_moved_position_only_syncs_position_without_firing_move_frame_functions() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = boot_neo_win_context_for_file_drop();
+    let frame_id = eval
+        .frame_manager()
+        .selected_frame()
+        .expect("selected frame")
+        .id
+        .0;
+    eval.eval_str(
+        "(progn
+           (setq test-pos-only-moves 0)
+           (add-hook 'move-frame-functions
+                     (lambda (_frame)
+                       (setq test-pos-only-moves (1+ test-pos-only-moves)))))",
+    )
+    .unwrap();
+
+    // 1. Wait-servicing path: PositionOnly updates frame position & parameters
+    //    without invoking `move-frame-functions`, registering pending input,
+    //    or resuming stopped idle timers.
+    eval.timer_start_idle();
+    eval.timer_stop_idle();
+    assert!(!eval.idle_timer_running());
+    let tx = crate::host_input::HostInputPublisher::install(&mut eval);
+    tx.send(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+        x: 0,
+        y: 30,
+        emacs_frame_id: frame_id,
+        notify: neovm_value::display_vocab::WindowMoveNotify::PositionOnly,
+    })
+    .unwrap();
+    assert_eq!(
+        eval.eval_str("(input-pending-p)").unwrap(),
+        Value::NIL,
+        "PositionOnly move must not register as pending user input"
+    );
+    eval.service_wait_request_special_input_events().unwrap();
+    assert!(
+        !eval.idle_timer_running(),
+        "PositionOnly move must not call resume_idle"
+    );
+    assert_eq!(
+        eval.eval_str("(list (frame-position) test-pos-only-moves)")
+            .unwrap(),
+        Value::list(vec![
+            Value::cons(Value::fixnum(0), Value::fixnum(30)),
+            Value::fixnum(0),
+        ])
+    );
+
+    // 2. read_char path: PositionOnly syncs position silently and does not
+    //    surface (move-frame (FRAME)) even if unbound.
+    eval.eval_str("(define-key special-event-map [move-frame] nil)")
+        .unwrap();
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::WindowMoved {
+            x: 180,
+            y: 140,
+            emacs_frame_id: frame_id,
+            notify: neovm_value::display_vocab::WindowMoveNotify::PositionOnly,
+        });
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(crate::emacs_core::eval::keyboard::InputEvent::key_press(
+            crate::emacs_core::eval::keyboard::KeyEvent::char('z'),
+        ));
+    let (keys, _) = eval
+        .read_key_sequence()
+        .expect("PositionOnly move should sync silently before sentinel key");
+    assert_eq!(keys, vec![Value::fixnum('z' as i64)]);
+    assert_eq!(
+        eval.eval_str("(list (frame-position) test-pos-only-moves)")
+            .unwrap(),
+        Value::list(vec![
+            Value::cons(Value::fixnum(180), Value::fixnum(140)),
+            Value::fixnum(0),
+        ])
     );
 }

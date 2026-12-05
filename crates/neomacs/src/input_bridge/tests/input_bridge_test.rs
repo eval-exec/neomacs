@@ -710,19 +710,26 @@ fn file_drop_reaches_keyboard_owner_with_paths_and_presentation() {
 
 #[test]
 fn window_moved_and_fullscreen_changed_preserve_payload_and_frame_id() {
-    let moved = convert_display_event(&DisplayEvent::WindowMoved {
-        x: -1440,
-        y: 120,
-        emacs_frame_id: 42,
-    });
-    assert!(matches!(
-        moved,
-        Some(KbInputEvent::WindowMoved {
+    for notify in [
+        neovm_core::window::WindowMoveNotify::DispatchMoveFrame,
+        neovm_core::window::WindowMoveNotify::PositionOnly,
+    ] {
+        let moved = convert_display_event(&DisplayEvent::WindowMoved {
             x: -1440,
             y: 120,
             emacs_frame_id: 42,
-        })
-    ));
+            notify,
+        });
+        assert!(matches!(
+            moved,
+            Some(KbInputEvent::WindowMoved {
+                x: -1440,
+                y: 120,
+                emacs_frame_id: 42,
+                notify: got,
+            }) if got == notify
+        ));
+    }
 
     let unmaximized = convert_display_event(&DisplayEvent::WindowFullscreenChanged {
         mode: WindowFullscreenMode::None,
