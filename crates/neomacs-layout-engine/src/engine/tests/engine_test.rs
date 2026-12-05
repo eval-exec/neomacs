@@ -44,6 +44,23 @@ fn settled_point(
 use super::*;
 use crate::display_row::append_context::DisplayRowLineWrap;
 
+// GNU mule-conf.el:1013-1017 installs this during Lisp loadup. Bare
+// contexts need that definition before resolving an iso10646-1 font rule.
+fn install_loadup_unicode_bmp() {
+    let mut args = vec![Value::NIL; 17];
+    args[0] = Value::symbol("unicode-bmp");
+    args[1] = Value::fixnum(2);
+    args[2] = Value::vector(vec![
+        Value::fixnum(0),
+        Value::fixnum(255),
+        Value::fixnum(0),
+        Value::fixnum(255),
+    ]);
+    args[11] = Value::fixnum(0);
+    neovm_core::emacs_core::charset::builtin_define_charset_internal(args)
+        .expect("define loadup Unicode BMP charset");
+}
+
 /// Issue #543: enabling DEBUG must preserve multibyte mode-line rendering.
 #[tracing_test::traced_test]
 #[test]
@@ -27887,6 +27904,7 @@ fn layout_frame_rust_renders_overlay_string_tabs_as_stretches() {
 #[test]
 fn layout_frame_rust_aligns_dired_filenames_after_nerd_icon_tabs() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    install_loadup_unicode_bmp();
     // A bare Context lacks fontset.el's encoding table. GNU treats an
     // unmatched family-only rule as ASCII, excluding this private-use icon.
     // Install the Unicode encoding entry and identify the registry explicitly.
@@ -28103,6 +28121,7 @@ fn layout_frame_rust_nerd_font_alias_icon_uses_resolved_monospace_cell_width() {
         "this native Nerd-font conformance test requires NEOVM_FACE_REALIZATION_LIFECYCLE to be enabled"
     );
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    install_loadup_unicode_bmp();
     // A bare Context lacks fontset.el's encoding table. GNU treats an
     // unmatched family-only rule as ASCII, excluding this private-use icon.
     // Install the Unicode encoding entry and identify the registry explicitly.
