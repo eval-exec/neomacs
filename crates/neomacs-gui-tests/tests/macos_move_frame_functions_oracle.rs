@@ -33,10 +33,12 @@ const PROBE_EL: &str = r#";;; -*- lexical-binding: t; -*-
 (defun mac-mf-snap (tag)
   (let ((pos (frame-position))
         (fs (frame-parameter nil 'fullscreen)))
-    (push (format "STEP %s %d %d %s %d"
+    (push (format "STEP %s %d %d %d %d %s %d"
                   tag
                   (car pos)
                   (cdr pos)
+                  (frame-pixel-width)
+                  (frame-pixel-height)
                   (if fs (symbol-name fs) "nil")
                   mac-mf-moves)
           mac-mf-log)))
@@ -78,6 +80,8 @@ struct MoveStep {
     tag: String,
     left: i64,
     top: i64,
+    width: i64,
+    height: i64,
     fullscreen: String,
     moves: i64,
 }
@@ -88,13 +92,15 @@ fn parse(output: &str) -> Vec<MoveStep> {
         .filter_map(|line| line.strip_prefix("STEP "))
         .map(|record| {
             let fields: Vec<&str> = record.split_whitespace().collect();
-            assert_eq!(fields.len(), 5, "malformed STEP record: {record}");
+            assert_eq!(fields.len(), 7, "malformed STEP record: {record}");
             MoveStep {
                 tag: fields[0].to_owned(),
                 left: fields[1].parse().expect("left"),
                 top: fields[2].parse().expect("top"),
-                fullscreen: fields[3].to_owned(),
-                moves: fields[4].parse().expect("moves"),
+                width: fields[3].parse().expect("width"),
+                height: fields[4].parse().expect("height"),
+                fullscreen: fields[5].to_owned(),
+                moves: fields[6].parse().expect("moves"),
             }
         })
         .collect()
@@ -196,13 +202,43 @@ fn macos_programmatic_moves_and_maximize_do_not_fire_move_frame_functions_like_g
         "clamped top=0 must still sync native AppKit menu-bar offset:\n{neo_out}"
     );
 
+    // Row 3 (`after-maximize`): programmatic maximize must actually apply on
+    // macOS without waiting for an unrelated subsequent event to wake
+    // `ControlFlow::Wait` (winit `MainRunLoop::queue_closure` calls
+    // `CFRunLoopPerformBlock` without `CFRunLoopWakeUp`).
+    //
+    // DELIBERATE DIVERGENCE from GNU 31.1 `src/nsterm.m:10351-10353`: GNU
+    // `[EmacsWindow zoom:]` reads `[win frame]` in `windowWillResize:` ->
+    // `windowDidMove:` BEFORE `[self setFrame:sr display:NO]` and omits the
+    // `[self adjustEmacsFrameRect]` workaround GNU added for fullscreen and
+    // key-focus (`bug#71912`), leaving GNU's `left_pos`/`top_pos` one zoom
+    // behind (reporting impossible off-screen `outer-edges` while maximized
+    // and `(0, 30)` after unmaximize until focus/drag). Neomacs deliberately
+    // reports the true settled NSWindow origin: `(0, actual[2].top)` while
+    // maximized and `(180, actual[2].top)` after unmaximize.
+    assert_eq!(
+        (actual[3].left, actual[3].top),
+        (0, actual[2].top),
+        "after-maximize must settle at native maximized origin (0, menu_bar_top):\n{neo_out}"
+    );
+    assert!(
+        actual[3].width > actual[2].width && actual[3].height > actual[2].height,
+        "after-maximize must grow native frame size without waiting for another event:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}"
+    );
+    assert!(
+        actual[3].width >= gnu[3].width - 64,
+        "after-maximize width should match maximized display width:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}"
+    );
+
     // Rows 4..=5 (`after-unmaximize` and `after-set-size`): `top` matches GNU,
-    // while `left` differs (`0` in GNU vs `180` in Neomacs) because GNU
-    // `src/nsterm.m:8640-8755,8320,8185-8213` calls `updateFramePosition` from
-    // `windowWillResize:` before AppKit animates `performZoom:` back to
-    // `ns_userRect`, leaving `emacsframe->left_pos` lagging by one zoom at `0`
-    // while Neomacs reports the restored NSWindow origin `180` (tracked as a
-    // named follow-up in LOCAL-ISSUES.md).
+    // while `left` reports Neomacs's true restored NSWindow origin `180`
+    // (deliberate divergence from GNU `nsterm.m:10353`'s 1-zoom lag above),
+    // and `after-unmaximize` restores the pre-maximize pixel size.
+    assert_eq!(
+        (actual[4].width, actual[4].height),
+        (actual[2].width, actual[2].height),
+        "after-unmaximize must restore pre-maximize size:\n{neo_out}"
+    );
     for idx in [4, 5] {
         assert_eq!(
             actual[idx].top, gnu[idx].top,
