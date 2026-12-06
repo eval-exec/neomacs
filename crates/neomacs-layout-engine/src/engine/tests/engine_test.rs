@@ -42249,6 +42249,38 @@ fn issue_941_cursor_only_replay_after_display_string_newline_and_fold_lands_on_n
         assert_eq!((cur.row, cur.col), (1, 0), "display-on-newline C-n");
     }
 
+    // Case B (EOB): `'display "  | | |\n"` on final newline, moving to EOB (charpos 6).
+    {
+        let (mut eval, frame_id, buf_id, _win) = incr_editing_frame("hello\n", 800, 600);
+        realize_test_gui_frame(&mut eval, frame_id);
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+            assert!(buffer.put_text_property(
+                5,
+                6,
+                Value::symbol("display"),
+                Value::string("  | | |\n"),
+            ));
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        eval.buffer_manager_mut()
+            .get_mut(buf_id)
+            .unwrap()
+            .goto_emacs_byte_pos(EmacsBytePos::new(6));
+        engine.layout_frame_rust(&mut eval, frame_id);
+        assert_eq!(engine.last_layout_stats().cursor_only_windows, 1);
+        let cur = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .phys_cursor
+            .as_ref()
+            .unwrap();
+        assert_eq!((cur.row, cur.col), (1, 0), "display-on-newline EOB");
+    }
+
     // Case C: Multi-line `'display "foo\nbar"` covering 'X' in "aXb\n".
     {
         let (mut eval, frame_id, buf_id, _win) = incr_editing_frame("aXb\n", 800, 600);
@@ -42362,4 +42394,180 @@ fn issue_941_cursor_only_replay_after_display_string_newline_and_fold_lands_on_n
             "after-string newline must not capture EOL cursor onto previous row"
         );
     }
+}
+
+/// N1 (#20714): on a truncated row whose invisible ellipsis clips at the right
+/// edge, GNU reseats at the next visible line start (`xdisp.c:26695`) before
+/// `xdisp.c:26806` computes `ends_in_ellipsis_p`, so `ends_in_ellipsis` stays
+/// false and does not trigger the ellipsis scan-back.
+#[test]
+fn issue_941_n1_truncated_clipped_ellipsis_leaves_ends_in_ellipsis_false() {
+    let text = format!("{}{}TAIL\nnext\n", "a".repeat(18), "x".repeat(10));
+    let (mut eval, frame_id, buf_id, _win) = incr_editing_frame(&text, 176, 200);
+    realize_test_gui_frame(&mut eval, frame_id);
+    {
+        let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        buffer.set_buffer_local("truncate-lines", Value::T);
+        buffer.set_buffer_local("auto-hscroll-mode", Value::NIL);
+        buffer.set_buffer_local(
+            "buffer-invisibility-spec",
+            Value::list(vec![
+                Value::cons(Value::symbol("outline"), Value::T),
+                Value::T,
+            ]),
+        );
+        assert!(buffer.put_text_property(
+            18,
+            28,
+            Value::symbol("invisible"),
+            Value::symbol("outline"),
+        ));
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+    }
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let state = engine.last_frame_display_state.as_ref().unwrap();
+    let row0 = &state.window_matrices[0].matrix.rows[0];
+    assert!(
+        !row0.ends_in_ellipsis,
+        "GNU xdisp.c:26695 reseats truncated rows before 26806 so ends_in_ellipsis stays false"
+    );
+}
+
+/// N2 (#20714): a wrapped `display` string (`n2a`, `n2d`) or wrapped overlay
+/// `before-string` without `'cursor` (`n2b`) preserves GNU cursor-row placement
+/// across both full layout and `CursorOnlyReplay`.
+#[test]
+fn issue_941_n2_wrapped_display_and_overlay_string_cursor_replay() {
+    // n2a: display string wider than the window on 'X' in "abXcd\n".
+    {
+        let (mut eval, frame_id, buf_id, _win) = incr_editing_frame("abXcd\n", 176, 200);
+        realize_test_gui_frame(&mut eval, frame_id);
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+            buffer.set_buffer_local("truncate-lines", Value::NIL);
+            assert!(buffer.put_text_property(
+                2,
+                3,
+                Value::symbol("display"),
+                Value::string("D".repeat(30)),
+            ));
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        for (byte, expected_row, expected_col) in [(2, 0, 2), (3, 1, 14), (2, 0, 2)] {
+            eval.buffer_manager_mut()
+                .get_mut(buf_id)
+                .unwrap()
+                .goto_emacs_byte_pos(EmacsBytePos::new(byte));
+            engine.layout_frame_rust(&mut eval, frame_id);
+            let cur = engine
+                .last_frame_display_state
+                .as_ref()
+                .unwrap()
+                .phys_cursor
+                .as_ref()
+                .unwrap();
+            assert_eq!(
+                (cur.row, cur.col),
+                (expected_row, expected_col),
+                "n2a wrapped display string at byte={byte}"
+            );
+        }
+    }
+
+    // n2b: overlay before-string wider than the window (without 'cursor) at 'X' in "abXYZ\n".
+    {
+        let (mut eval, frame_id, buf_id, _win) = incr_editing_frame("abXYZ\n", 176, 200);
+        realize_test_gui_frame(&mut eval, frame_id);
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+            buffer.set_buffer_local("truncate-lines", Value::NIL);
+            let ov = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+                serial: neovm_core::heap_types::OverlaySerialSource::Mint,
+                buffer: Some(buf_id),
+                start: 2,
+                end: 2,
+                front_advance: false,
+                rear_advance: false,
+                plist: Value::list(vec![
+                    Value::symbol("before-string"),
+                    Value::string("P".repeat(30)),
+                ]),
+            });
+            buffer.overlays_mut().insert_overlay(ov);
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+
+        for (byte, expected_row, expected_col) in [(2, 1, 14), (3, 1, 15), (2, 1, 14)] {
+            eval.buffer_manager_mut()
+                .get_mut(buf_id)
+                .unwrap()
+                .goto_emacs_byte_pos(EmacsBytePos::new(byte));
+            engine.layout_frame_rust(&mut eval, frame_id);
+            let cur = engine
+                .last_frame_display_state
+                .as_ref()
+                .unwrap()
+                .phys_cursor
+                .as_ref()
+                .unwrap();
+            assert_eq!(
+                (cur.row, cur.col),
+                (expected_row, expected_col),
+                "n2b wrapped overlay before-string at byte={byte}"
+            );
+        }
+    }
+}
+
+/// N3 (#20714): moving point inside an all-invisible-without-ellipsis row
+/// (`displays_text == false`, `start_charpos < end_charpos`) must still hit
+/// `CursorOnlyReplay` instead of falling back to a full layout walk.
+#[test]
+fn issue_941_n3_cursor_only_replay_hits_interior_of_all_invisible_no_ellipsis_row() {
+    let (mut eval, frame_id, buf_id, _win) = incr_editing_frame("abcd\nnext\n", 800, 600);
+    realize_test_gui_frame(&mut eval, frame_id);
+    {
+        let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        assert!(buffer.put_text_property(0, 4, Value::symbol("invisible"), Value::T));
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+    }
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let row0 = &engine
+        .last_frame_display_state
+        .as_ref()
+        .unwrap()
+        .window_matrices[0]
+        .matrix
+        .rows[0];
+    assert!(
+        !row0.displays_text && row0.start_charpos == 0 && row0.end_charpos == 4,
+        "expected !displays_text row covering 0..4, got {row0:?}"
+    );
+
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .unwrap()
+        .goto_emacs_byte_pos(EmacsBytePos::new(2));
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        engine.last_layout_stats().cursor_only_windows,
+        1,
+        "interior move on !displays_text invisible row must take CursorOnlyReplay"
+    );
+    let cur = engine
+        .last_frame_display_state
+        .as_ref()
+        .unwrap()
+        .phys_cursor
+        .as_ref()
+        .unwrap();
+    assert_eq!((cur.row, cur.col), (0, 0));
 }

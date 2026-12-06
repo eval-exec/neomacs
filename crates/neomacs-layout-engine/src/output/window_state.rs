@@ -564,8 +564,11 @@ impl CursorRowBufferMatch {
     /// Whether ROW owns CHARPOS, given the next enabled text row's start
     /// position and whether ROW was right-truncated.
     ///
-    /// Mirrors GNU `row_containing_pos` (`src/xdisp.c:22476-22483`) and
-    /// `row_for_charpos_p` (`src/xdisp.c:24941-25022`).
+    /// Covers the LTR / non-bidi path of GNU `row_containing_pos`
+    /// (`src/xdisp.c:22476-22489`) and `row_for_charpos_p`
+    /// (`src/xdisp.c:24941-25022`). Bidi-reordered `best_row` disambiguation
+    /// across continued rows (`src/xdisp.c:22486-22510`) is not yet ported
+    /// (tracked in `LOCAL-ISSUES.md`).
     fn classify(
         row: &GlyphRow,
         row_below_start: Option<usize>,
@@ -580,7 +583,7 @@ impl CursorRowBufferMatch {
             return None;
         }
         if charpos < row.end_charpos {
-            return row.displays_text.then_some(Self::DisplayedInterior);
+            return Some(Self::DisplayedInterior);
         }
         // CHARPOS is the row's end position.
         // 1. GNU keeps ZV on the row that ends at visible ZV (`row->ends_at_zv_p`).
@@ -590,9 +593,14 @@ impl CursorRowBufferMatch {
         // 2. GNU `row_for_charpos_p` rejects `charpos == end` on a row that
         //    ended inside an ellipsis (`ends_in_ellipsis_p`), wrapped/continued
         //    (`continued_p`), truncated on the right, or ended on a newline
-        //    produced by a display/overlay string (`ends_in_newline_from_string_p`):
-        //    in all of those cases `end_charpos` is the post-row buffer position
-        //    owned by the following row, not a buffer newline on this row.
+        //    produced by a display/overlay string (`ends_in_newline_from_string_p`).
+        //    Note on GNU's continued-row string exception (`xdisp.c:24958-24960`,
+        //    `25000-25008`): in Neomacs a wrapped `'display` replacement stamps
+        //    `row.end_charpos` past its replaced buffer char, so `charpos < end`
+        //    above already selects the first wrapped row; for a wrapped overlay
+        //    `before-string` without `'cursor`, GNU's `set_cursor_from_row`
+        //    (`xdisp.c:19070-19077`) places point on the following row, matching
+        //    this rejection of `row.continued` at `charpos == end_charpos`.
         if row.ends_in_ellipsis
             || row.continued
             || row.ends_in_newline_from_string
@@ -619,7 +627,8 @@ impl CursorRowBufferMatch {
 ///
 /// Single shared cursor-row resolver used by both `OutputWindowRowGrid`
 /// (scroll/edit/face-overlay fast paths) and `RetainedWindowMatrix::cursor_only_replay`
-/// so all fast paths agree with GNU `row_containing_pos` / `row_for_charpos_p`.
+/// for the LTR / non-bidi path of GNU `row_containing_pos` / `row_for_charpos_p`.
+/// Bidi `best_row` disambiguation (`src/xdisp.c:22486-22510`) is not yet ported.
 pub(crate) fn find_cursor_row_in_matrix(
     rows: &[MatrixRow],
     charpos: usize,

@@ -761,10 +761,12 @@ impl CursorVisualColumnResolutionRequest {
                 }
             }
         } else if row.ends_in_ellipsis && !row.ends_at_zv {
-            // GNU `set_cursor_from_row` (`src/xdisp.c:18905-18931`): on a
-            // non-ZV row that ends inside an ellipsis, scan back over trailing
-            // non-buffer decorations and the ellipsis run rather than placing
-            // the cursor past the row end.
+            // LTR (`!reversed_p`) branch of GNU `set_cursor_from_row`
+            // (`src/xdisp.c:18905-18921`): on a non-ZV row that ends inside an
+            // ellipsis, scan back over trailing non-buffer decorations and the
+            // ellipsis run rather than placing the cursor past the row end.
+            // The `reversed_p` bidi branch (`src/xdisp.c:18922-18930`) is not
+            // yet ported (tracked in `LOCAL-ISSUES.md`).
             let mut scan_end = text_end;
             let mut scan_col = col_acc;
             while scan_end > 0 {

@@ -109,7 +109,7 @@ fn observe(
     assert_eq!(result.exit_code, Some(0), "{context}");
     assert!(output.contains("FOLD-DISP-CURSOR-PASS"), "{context}");
     let records = parse_records(&output);
-    assert_eq!(records.len(), 25, "expected 25 cursor steps\n{context}");
+    assert_eq!(records.len(), 38, "expected 38 cursor steps\n{context}");
     records
 }
 
@@ -150,16 +150,31 @@ fn issue_941_folded_display_string_cursor_matches_gnu_gui_x11() {
     );
     drop(neo_session);
 
-    for record in &actual {
+    for (actual_rec, gnu_rec) in actual.iter().zip(gnu.iter()) {
+        assert_eq!(actual_rec.tag, gnu_rec.tag);
+        assert_eq!(actual_rec.point, gnu_rec.point);
         assert_eq!(
-            (record.cursor_col, record.cursor_row),
-            (record.posn_col, record.posn_row),
-            "Neomacs window-cursor-info disagreed with posn-at-point at step {:?}",
-            record
+            (actual_rec.cursor_col, actual_rec.cursor_row),
+            (gnu_rec.cursor_col, gnu_rec.cursor_row),
+            "Neomacs GUI window-cursor-info diverged from attested GNU Emacs 31.1 at step {:?} (gnu {:?})",
+            actual_rec,
+            gnu_rec
         );
+        // On right-truncated clipped-ellipsis rows (`n1-*`), GNU itself reports
+        // `posn-at-point` past `window-cursor-info` at EOL (`n1-eol`: 101 vs 100).
+        // Verify full `posn-at-point` + `window-cursor-info` equality on every
+        // non-truncated step (all 25 #941 steps + all 10 N2 wrapped-string steps).
+        if !actual_rec.tag.starts_with("n1-") {
+            assert_eq!(
+                (actual_rec.cursor_col, actual_rec.cursor_row),
+                (actual_rec.posn_col, actual_rec.posn_row),
+                "Neomacs window-cursor-info disagreed with posn-at-point at step {:?}",
+                actual_rec
+            );
+            assert_eq!(
+                actual_rec, gnu_rec,
+                "Neomacs GUI cursor/posn placement diverged from attested GNU Emacs 31.1"
+            );
+        }
     }
-    assert_eq!(
-        actual, gnu,
-        "Neomacs GUI cursor placement diverged from attested GNU Emacs 31.1"
-    );
 }

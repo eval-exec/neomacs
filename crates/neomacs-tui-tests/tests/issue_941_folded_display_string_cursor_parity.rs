@@ -8,14 +8,22 @@
 use std::time::Duration;
 
 use neomacs_tui_tests::pair::{
-    assert_pair_exact_display, boot_pair, eval_expression, read_both, resize_both, send_both_raw,
+    assert_pair_exact_display, boot_pair, eval_expression, resize_both, send_both_raw,
+    settle_session, wait_for_both,
 };
+
+fn settle_both(gnu: &mut neomacs_tui_tests::TuiSession, neo: &mut neomacs_tui_tests::TuiSession) {
+    std::thread::scope(|scope| {
+        scope.spawn(|| settle_session(gnu));
+        settle_session(neo);
+    });
+}
 
 #[test]
 fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
     let (mut gnu, mut neo) = boot_pair("");
     resize_both(&mut gnu, &mut neo, 26, 100);
-    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+    settle_both(&mut gnu, &mut neo);
 
     // 1. #941 folded outline + blank-line `'indent-bars-display` alias.
     eval_expression(
@@ -44,7 +52,11 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
              (recenter)
              (redisplay t))"#,
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(600));
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
+        grid.iter().any(|row| row.contains("*t-941-fold*"))
+            && grid.iter().any(|row| row.contains(";; ** vterm..."))
+    });
+    settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-fold-setup", &gnu, &neo);
 
     // Interactive C-n / C-p across the folded heading (exercises CursorOnlyReplay).
@@ -54,7 +66,7 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
         ("941-fold-Cn-2", &b"\x0e"[..]),
     ] {
         send_both_raw(&mut gnu, &mut neo, key);
-        read_both(&mut gnu, &mut neo, Duration::from_millis(400));
+        settle_both(&mut gnu, &mut neo);
         assert_pair_exact_display(label, &gnu, &neo);
     }
 
@@ -64,11 +76,14 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
         &mut neo,
         r#"(progn (outline-show-entry) (forward-line 1) (recenter) (redisplay t))"#,
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(600));
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
+        grid.iter().any(|row| row.contains("(+ 1 2)"))
+    });
+    settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-fold-body", &gnu, &neo);
 
     send_both_raw(&mut gnu, &mut neo, b"\x10"); // C-p
-    read_both(&mut gnu, &mut neo, Duration::from_millis(400));
+    settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-fold-bCp", &gnu, &neo);
 
     // 2. Plain `'display` string ending in newline (no fold): C-n across it.
@@ -83,11 +98,15 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
              (goto-char 1)
              (redisplay t))"#,
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(600));
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
+        grid.iter().any(|row| row.contains("*t-941-nl*"))
+            && grid.iter().any(|row| row.contains("hello  | | |"))
+    });
+    settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-plain-disp-nl-setup", &gnu, &neo);
 
     send_both_raw(&mut gnu, &mut neo, b"\x0e"); // C-n
-    read_both(&mut gnu, &mut neo, Duration::from_millis(400));
+    settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-plain-disp-nl-Cn", &gnu, &neo);
 
     // 3. Overlay before-string "PRE\n": C-b back to pos 1.
@@ -103,11 +122,15 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
              (goto-char 2)
              (redisplay t))"#,
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(600));
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
+        grid.iter().any(|row| row.contains("*t-941-ovb*"))
+            && grid.iter().any(|row| row.contains("PRE"))
+    });
+    settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-ov-before-setup", &gnu, &neo);
 
     send_both_raw(&mut gnu, &mut neo, b"\x02"); // C-b
-    read_both(&mut gnu, &mut neo, Duration::from_millis(400));
+    settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-ov-before-Cb", &gnu, &neo);
 
     // 4. Overlay after-string "POST\n" at newline: C-e to EOL.
@@ -123,10 +146,14 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
              (goto-char 1)
              (redisplay t))"#,
     );
-    read_both(&mut gnu, &mut neo, Duration::from_millis(600));
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
+        grid.iter().any(|row| row.contains("*t-941-ova*"))
+            && grid.iter().any(|row| row.contains("helloPOST"))
+    });
+    settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-ov-after-setup", &gnu, &neo);
 
     send_both_raw(&mut gnu, &mut neo, b"\x05"); // C-e
-    read_both(&mut gnu, &mut neo, Duration::from_millis(400));
+    settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-ov-after-Ce", &gnu, &neo);
 }

@@ -1989,9 +1989,9 @@ fn place_invisible_ellipsis<FS: crate::neovm_bridge::FaceServices>(
         return InvisibleEllipsisRowPlacement::Settled;
     };
     if progress.status() == DisplayRowAppendStatus::Complete || !wraps {
-        if !wraps && progress.status() == DisplayRowAppendStatus::Clipped {
-            source_render.mark_text_row_ends_in_ellipsis();
-        }
+        // GNU `xdisp.c:26695` reseats a truncated (`!wraps`) row at the next
+        // visible line start before `xdisp.c:26806` computes
+        // `ends_in_ellipsis_p`, so truncated rows never set `ends_in_ellipsis`.
         return InvisibleEllipsisRowPlacement::Settled;
     }
     if break_at_ellipsis_start && had_other_glyphs {

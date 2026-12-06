@@ -170,3 +170,30 @@ fn cursor_row_lookup_includes_real_empty_buffer_line() {
 
     assert_eq!(grid.find_cursor_row_for_charpos(5), Some(1));
 }
+
+/// N3: GNU `row_containing_pos` (`src/xdisp.c:22476-22483`) does not require
+/// `displays_text` for an interior position (`start <= charpos < end`), so an
+/// all-invisible-without-ellipsis row (`displays_text == false`, `start < end`)
+/// owns its interior positions without forcing a full layout fallback.
+#[test]
+fn cursor_row_lookup_admits_interior_point_on_non_displays_text_row() {
+    let mut grid = OutputWindowRowGrid::new(2, 80);
+
+    let mut hidden_line = GlyphRow::new(GlyphRowRole::Text);
+    hidden_line.enabled = true;
+    hidden_line.displays_text = false;
+    hidden_line.start_charpos = 0;
+    hidden_line.end_charpos = 4;
+    grid.replace_row(0, hidden_line);
+
+    let mut next = GlyphRow::new(GlyphRowRole::Text);
+    next.enabled = true;
+    next.displays_text = true;
+    next.start_charpos = 5;
+    next.end_charpos = 9;
+    grid.replace_row(1, next);
+
+    assert_eq!(grid.find_cursor_row_for_charpos(0), Some(0));
+    assert_eq!(grid.find_cursor_row_for_charpos(2), Some(0));
+    assert_eq!(grid.find_cursor_row_for_charpos(5), Some(1));
+}

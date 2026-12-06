@@ -1710,13 +1710,27 @@ impl RetainedWindowMatrix {
             .filter(|row_idx| body_indices.contains(row_idx))
             .or_else(|| {
                 usize::try_from(new_point).ok().and_then(|point| {
+                    // Precompute right-truncated row flags once per lookup (O(rows),
+                    // zero allocation when no row is right-truncated) instead of
+                    // scanning `display_snapshot.rows` inside `find_cursor_row_in_matrix`.
+                    let mut truncated_rows: Option<Vec<bool>> = None;
+                    for snap in &self.display_snapshot.rows {
+                        if snap.truncated_end_buffer_pos.is_some()
+                            && let Ok(row_idx) = usize::try_from(snap.row)
+                            && row_idx < self.matrix.rows.len()
+                        {
+                            let flags = truncated_rows
+                                .get_or_insert_with(|| vec![false; self.matrix.rows.len()]);
+                            flags[row_idx] = true;
+                        }
+                    }
                     crate::output::window_state::find_cursor_row_in_matrix(
                         &self.matrix.rows,
                         point,
                         |idx| {
-                            self.display_snapshot.rows.iter().any(|snap| {
-                                snap.row == idx as i64 && snap.truncated_end_buffer_pos.is_some()
-                            })
+                            truncated_rows
+                                .as_deref()
+                                .is_some_and(|flags| flags.get(idx).copied().unwrap_or(false))
                         },
                     )
                 })

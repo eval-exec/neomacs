@@ -892,6 +892,8 @@ impl PendingDisplayRowWriteMetrics {
 pub(crate) struct DisplayRowGlyphCheckpoint {
     area_lengths: [usize; 3],
     displays_text: bool,
+    ends_in_newline_from_string: bool,
+    ends_in_ellipsis: bool,
     pointer_appearances_len: usize,
     image_margins_len: usize,
     string_sources_len: usize,
@@ -906,6 +908,8 @@ impl DisplayRowGlyphCheckpoint {
                 row.glyphs[GlyphArea::RightMargin.index()].len(),
             ],
             displays_text: row.displays_text,
+            ends_in_newline_from_string: row.ends_in_newline_from_string,
+            ends_in_ellipsis: row.ends_in_ellipsis,
             pointer_appearances_len: row.pointer_appearances().len(),
             image_margins_len: row.image_margins_table().len(),
             string_sources_len: row.string_sources().len(),
@@ -921,6 +925,8 @@ impl DisplayRowGlyphCheckpoint {
         row.glyphs[GlyphArea::Text.index()].truncate(self.area_lengths[1]);
         row.glyphs[GlyphArea::RightMargin.index()].truncate(self.area_lengths[2]);
         row.displays_text = self.displays_text;
+        row.ends_in_newline_from_string = self.ends_in_newline_from_string;
+        row.ends_in_ellipsis = self.ends_in_ellipsis;
         row.truncate_pointer_appearances(self.pointer_appearances_len);
         row.truncate_image_margins(self.image_margins_len);
         row.truncate_string_sources(self.string_sources_len);
@@ -967,6 +973,8 @@ impl DisplayRowGlyphCheckpoint {
         Self {
             area_lengths,
             displays_text: self.displays_text || added > 0,
+            ends_in_newline_from_string: self.ends_in_newline_from_string,
+            ends_in_ellipsis: self.ends_in_ellipsis,
             pointer_appearances_len: if added > 0 {
                 after_append.pointer_appearances_len
             } else {
