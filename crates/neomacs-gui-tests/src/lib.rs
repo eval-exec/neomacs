@@ -2,7 +2,8 @@
 //!
 //! The crate keeps GUI checks text-first for automation: each scenario has an
 //! explicit display backend and writes stable JSON/PNG/log artifacts under
-//! `target/neomacs-gui-tests`.
+//! guard-owned scratch directories. Successful runs remove their artifacts;
+//! `NEOMACS_KEEP_TEST_SCRATCH=1` retains failed runs and prints their paths.
 
 use std::fs;
 pub mod interaction;
@@ -367,6 +368,7 @@ impl DisplayHarness {
 }
 
 pub use neomacs_infra::display::DisplaySession;
+pub use neomacs_test_env::TestScratchDir;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuiArtifactSet {
@@ -391,8 +393,8 @@ pub struct GuiArtifactSet {
 }
 
 impl GuiArtifactSet {
-    pub fn new(root: impl Into<PathBuf>, backend: GuiBackend, scenario_name: &str) -> Self {
-        let dir = root.into().join(backend.slug());
+    pub fn new(root: impl AsRef<Path>, backend: GuiBackend, scenario_name: &str) -> Self {
+        let dir = root.as_ref().join(backend.slug());
         Self {
             json: dir.join(format!("{scenario_name}.json")),
             png: dir.join(format!("{scenario_name}.png")),
@@ -428,7 +430,8 @@ impl GuiScenario {
 pub struct GuiTestPlan {
     backend: GuiBackend,
     workspace_root: PathBuf,
-    artifact_root: PathBuf,
+    artifact_root: TestScratchDir,
+    temporary_root: TestScratchDir,
     scenario: GuiScenario,
     program: Option<PathBuf>,
     args: Option<Vec<String>>,
@@ -445,13 +448,14 @@ impl GuiTestPlan {
     pub fn new(
         backend: GuiBackend,
         workspace_root: impl Into<PathBuf>,
-        artifact_root: impl Into<PathBuf>,
+        artifact_root: &TestScratchDir,
         scenario: GuiScenario,
     ) -> Self {
         Self {
             backend,
             workspace_root: workspace_root.into(),
-            artifact_root: artifact_root.into(),
+            artifact_root: artifact_root.clone(),
+            temporary_root: TestScratchDir::bounded("gui-tmp").expect("create bounded GUI TMPDIR"),
             scenario,
             program: None,
             args: None,
@@ -479,6 +483,10 @@ impl GuiTestPlan {
             self.required_capabilities.push(capability);
         }
         self
+    }
+
+    pub fn scratch_dir(&self) -> &TestScratchDir {
+        &self.artifact_root
     }
 
     pub fn backend(&self) -> GuiBackend {
@@ -559,6 +567,10 @@ impl GuiTestPlan {
             }),
             env: vec![
                 (
+                    "TMPDIR".to_string(),
+                    path_to_string(self.temporary_root.path()),
+                ),
+                (
                     "NEOMACS_DEBUG_FIRST_FRAME_READBACK".to_string(),
                     "1".to_string(),
                 ),
@@ -615,6 +627,22 @@ impl GuiTestPlan {
         runner: &mut impl GuiCommandRunner,
         options: GuiRunOptions,
     ) -> io::Result<GuiRunResult> {
+        let result = self.run_with_owned_scratch(runner, options);
+        if match &result {
+            Err(_) => true,
+            Ok(run) => matches!(run.status, GuiRunStatus::Failed | GuiRunStatus::TimedOut),
+        } {
+            self.artifact_root.mark_failed();
+            self.temporary_root.mark_failed();
+        }
+        result
+    }
+
+    fn run_with_owned_scratch(
+        &self,
+        runner: &mut impl GuiCommandRunner,
+        options: GuiRunOptions,
+    ) -> io::Result<GuiRunResult> {
         let artifacts = self.write_manifest()?;
         let command = self.command_spec();
         let missing = self.missing_capabilities();
@@ -633,6 +661,8 @@ impl GuiTestPlan {
             }
             fs::write(&artifacts.stderr, format!("{reason}\n"))?;
             let result = GuiRunResult {
+                _scratch: self.artifact_root.clone(),
+                _temporary_root: self.temporary_root.clone(),
                 artifacts: artifacts.clone(),
                 status: GuiRunStatus::Unsupported,
                 exit_code: None,
@@ -714,6 +744,8 @@ impl GuiTestPlan {
         let readback_diagnostics = readback_diagnostics(&output.stderr);
         let failure_reason = failure_reason(status, output.exit_code, png_bytes);
         let result = GuiRunResult {
+            _scratch: self.artifact_root.clone(),
+            _temporary_root: self.temporary_root.clone(),
             artifacts: artifacts.clone(),
             status,
             exit_code: output.exit_code,
@@ -848,25 +880,6 @@ pub fn last_editor_state_line(path: impl AsRef<Path>) -> String {
         .to_owned()
 }
 
-/// Create a fresh GUI artifact leaf directory, creating its parent chain first.
-///
-/// A GUI suite can run first in a fresh worktree, where
-/// `<root>/target/neomacs-gui-tests` (or the suite's own parent) does not
-/// exist yet; a bare `fs::create_dir` then fails with ENOENT before any
-/// fixture runs. Remove a stale leaf from an earlier run as well, so the
-/// suite never reads old artifacts.
-pub fn fresh_artifact_dir(path: impl AsRef<Path>) -> PathBuf {
-    let path = path.as_ref();
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)
-        .unwrap_or_else(|error| panic!("create GUI artifact parent {}: {error}", parent.display()));
-    let _ = fs::remove_dir_all(path);
-    fs::create_dir(path).unwrap_or_else(|error| {
-        panic!("create fresh GUI artifact dir {}: {error}", path.display())
-    });
-    path.to_path_buf()
-}
-
 /// Run an input-injection tool (wtype, xdotool, ...) with a deadline.
 ///
 /// These tools talk to a live compositor; when the compositor stops
@@ -972,6 +985,9 @@ impl GuiCommandRunner for ProcessGuiCommandRunner {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuiRunResult {
+    // Keep temporary plans alive through the caller's result assertions.
+    _scratch: TestScratchDir,
+    _temporary_root: TestScratchDir,
     pub artifacts: GuiArtifactSet,
     pub status: GuiRunStatus,
     pub exit_code: Option<i32>,

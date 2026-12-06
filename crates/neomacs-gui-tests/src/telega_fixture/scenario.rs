@@ -221,14 +221,8 @@ pub const TELEGA_BUILTIN_PALETTE_COLORS: &[[u8; 3]] = &[
 mod tests {
     use super::*;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "neomacs-telega-scenario-{name}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scenario temp dir");
-        dir
+    fn temp_dir(name: &str) -> neomacs_test_env::TestScratchDir {
+        neomacs_test_env::TestScratchDir::new(name).expect("create scenario scratch")
     }
 
     fn color_distance(left: [u8; 3], right: [u8; 3]) -> u32 {
@@ -340,7 +334,7 @@ mod tests {
     #[test]
     fn ready_scenario_writes_every_avatar_and_delayed_writes_none() {
         let ready_dir = temp_dir("ready");
-        let ready = FixtureScenario::new(&ready_dir, AvatarAvailability::ReadyOnDisk);
+        let ready = FixtureScenario::new(ready_dir.path(), AvatarAvailability::ReadyOnDisk);
         ready
             .materialize_ready_avatars()
             .expect("write ready avatars");
@@ -352,11 +346,9 @@ mod tests {
         );
 
         let delayed_dir = temp_dir("delayed");
-        let delayed = FixtureScenario::new(&delayed_dir, AvatarAvailability::DelayedUntilDownload);
+        let delayed =
+            FixtureScenario::new(delayed_dir.path(), AvatarAvailability::DelayedUntilDownload);
         delayed.materialize_ready_avatars().expect("no-op");
         assert!(delayed.chats.iter().all(|chat| !chat.avatar.exists()));
-
-        let _ = fs::remove_dir_all(&ready_dir);
-        let _ = fs::remove_dir_all(&delayed_dir);
     }
 }

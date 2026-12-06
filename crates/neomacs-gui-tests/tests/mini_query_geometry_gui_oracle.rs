@@ -16,7 +16,8 @@ use std::{fs, path::PathBuf, process::Command, time::Duration};
 #[test]
 fn window_end_fontification_message_matches_gnu() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/mini-query-geometry-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-mini-query-geometry-gui-oracle")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).expect("create paired mini-query artifacts");
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let prefix = gnu

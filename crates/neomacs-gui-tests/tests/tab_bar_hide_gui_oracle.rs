@@ -80,7 +80,7 @@ fn compared(steps: &[Step]) -> Vec<(String, i64, bool, bool)> {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     backend: GuiBackend,
     binary: &Path,
     session_env: &[(String, String)],
@@ -92,7 +92,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("tab-bar-hide", &fixture),
     )
     .without_paint_proof()
@@ -138,11 +138,10 @@ fn observe(
 }
 
 fn tab_bar_hide_matches_gnu(neo_backend: GuiBackend) {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root
-        .join("target/neomacs-gui-tests")
-        .join("tab-bar-hide")
-        .join(neo_backend.slug());
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-tab-bar-hide-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -155,9 +154,13 @@ fn tab_bar_hide_matches_gnu(neo_backend: GuiBackend) {
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))
         .unwrap();
+    let run_scratch_1 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-tab_bar_hide_gui_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let (gnu, gnu_output) = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         GuiBackend::LinuxX11,
         &oracle.executable_path(),
         &gnu_session.env(),
@@ -166,13 +169,12 @@ fn tab_bar_hide_matches_gnu(neo_backend: GuiBackend) {
     let neo_session = DisplayHarness::for_backend(neo_backend)
         .start_session(&artifacts.join("neo-session"))
         .unwrap();
-    let (actual, neo_output) = observe(
-        &root,
-        &artifacts.join("neo"),
-        neo_backend,
-        &neo,
-        &neo_session.env(),
-    );
+    let run_scratch_2 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-tab_bar_hide_gui_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
+    let (actual, neo_output) =
+        observe(&root, &run_scratch_2, neo_backend, &neo, &neo_session.env());
 
     assert_eq!(
         compared(&actual),

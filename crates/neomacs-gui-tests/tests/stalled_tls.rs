@@ -14,9 +14,8 @@ fn stalled_tls_keeps_timers_and_gui_redisplay_alive() {
         Ok(other) => panic!("unsupported backend {other}"),
     };
     let root = neomacs_infra::crate_root!().join("../..");
-    let artifacts = root
-        .join("target/neomacs-gui-tests")
-        .join(format!("stalled-tls-{}", std::process::id()));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-stalled-tls").expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

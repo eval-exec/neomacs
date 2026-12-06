@@ -391,6 +391,7 @@ fn telega_frontend_replaces_a_chat_photo_without_restarting() {
 fn fixture_tears_down_its_owned_process_group_and_display() {
     let fixture = Fixture::start(AvatarAvailability::ReadyOnDisk, "teardown");
     fixture.wait_for_ready();
+    let _scratch_root = fixture.root.clone();
     let cleanup = CleanupProbe::capture(&fixture);
     let mock_log = fixture.mock_log_path().to_path_buf();
     drop(fixture);
@@ -412,9 +413,11 @@ fn fixture_tears_down_its_owned_process_group_and_display() {
 #[test]
 fn fixture_cleans_up_after_a_panicking_scenario() {
     let cleanup_slot = Cell::new(None);
+    let scratch_root_slot = Cell::new(None);
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let fixture = Fixture::start(AvatarAvailability::ReadyOnDisk, "failure-cleanup");
         fixture.wait_for_ready();
+        scratch_root_slot.set(Some(fixture.root.clone()));
         cleanup_slot.set(Some(CleanupProbe::capture(&fixture)));
         panic!("simulated fixture failure");
     }));
@@ -573,7 +576,6 @@ impl OwnedRuntimeDirectory {
 }
 
 struct Fixture {
-    root: PathBuf,
     provisioned_elpa: PathBuf,
     session: neomacs_infra::display::DisplaySession,
     runtime: OwnedRuntimeDirectory,
@@ -588,6 +590,7 @@ struct Fixture {
     snapshot_request: PathBuf,
     stderr: PathBuf,
     snapshot_sequence: Cell<u64>,
+    root: neomacs_test_env::TestScratchDir,
 }
 
 impl Drop for Fixture {
@@ -599,10 +602,8 @@ impl Drop for Fixture {
 impl Fixture {
     fn start(availability: AvatarAvailability, name: &str) -> Self {
         let workspace = workspace_root();
-        let root = workspace
-            .join("target/neomacs-gui-tests")
-            .join(format!("tf-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
+        let root = neomacs_test_env::TestScratchDir::new("gui-telega-fixture-gui")
+            .expect("create owned GUI scratch");
         fs::create_dir_all(&root).expect("create fixture root");
         for directory in [
             "home",

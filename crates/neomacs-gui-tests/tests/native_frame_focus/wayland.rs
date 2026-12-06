@@ -6,11 +6,8 @@ use neomacs_gui_tests::{CommandSpec, GuiArtifactSet, GuiCommandRunner};
 #[test]
 fn native_wayland_focus_routes_typing_to_new_and_reactivated_frames() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/issue395-wayland-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-wayland").expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let session = neomacs_infra::display::start_sway(
         &artifacts,
@@ -109,7 +106,7 @@ fn exercise_wayland_input(
 
 struct WaylandInput {
     env: Vec<(String, String)>,
-    artifacts: PathBuf,
+    artifacts: neomacs_test_env::TestScratchDir,
     ipc: PathBuf,
 }
 

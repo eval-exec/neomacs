@@ -117,10 +117,8 @@ fn wayland_gpu_only_disabled_effects_present_loop_goes_idle() {
         "build {binary:?} before running disabled-effects idle test"
     );
 
-    let nonce = unique_nonce();
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/disabled-effects-idle-{nonce}"
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-disabled-effects-idle")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let receipt_path = artifacts.join("presentation.sexp");
     let stdout_path = artifacts.join("stdout.log");

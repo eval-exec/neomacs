@@ -39,11 +39,8 @@ struct Observation {
 #[test]
 fn wayland_desktop_raster_startup_and_notifications_restore_same_policy_pixels_and_metrics() {
     let root = neomacs_infra::workspace_root();
-    let nonce = neomacs_gui_tests::unique_nonce();
-    let artifacts = directory(root.join(format!(
-        "tmp/neomacs-gui-tests/wayland-font-raster-{}-{nonce}",
-        std::process::id()
-    )));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-wayland-font-raster")
+        .expect("create owned GUI scratch");
     fs::write(artifacts.join("gnu-pgtk-reference.json"), serde_json::to_vec_pretty(&json!({
         "attestation": "UNATTESTED",
         "observed_gnu_pgtk": false,
@@ -142,9 +139,9 @@ focus_follows_mouse no
         "slight",
         "grayscale",
     );
-    let live_dir = directory(artifacts.join("live"));
+    let live_dir = neomacs_test_env::TestScratchDir::new("gui-font-raster-live").unwrap();
     let mut live = spawn_editor(&root, &live_dir, &binary, &settings_env, session.env());
-    let native = mapped_rect(&runtime, &live_dir, live.0.id());
+    let native = mapped_rect(&runtime, &live_dir, live.child.id());
     let slight = settle(
         &mut live,
         &live_dir,
@@ -188,9 +185,9 @@ focus_follows_mouse no
     stop_editor(&mut live, &live_dir);
 
     set_policy(&settings_env, &artifacts, "fresh-full", "full", "none");
-    let fresh_dir = directory(artifacts.join("fresh-full"));
+    let fresh_dir = neomacs_test_env::TestScratchDir::new("gui-font-raster-fresh-full").unwrap();
     let mut fresh = spawn_editor(&root, &fresh_dir, &binary, &settings_env, session.env());
-    let native = mapped_rect(&runtime, &fresh_dir, fresh.0.id());
+    let native = mapped_rect(&runtime, &fresh_dir, fresh.child.id());
     let startup_full = settle(
         &mut fresh,
         &fresh_dir,
@@ -251,7 +248,7 @@ fn set_policy(
 
 fn spawn_editor(
     root: &Path,
-    dir: &Path,
+    dir: &neomacs_test_env::TestScratchDir,
     binary: &Path,
     settings: &[(String, String)],
     display: &[(String, String)],
@@ -260,7 +257,7 @@ fn spawn_editor(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxWayland,
         root,
-        dir,
+        &dir,
         GuiScenario::new(
             "wayland-font-raster",
             root.join("crates/neomacs-gui-tests/fixtures/wayland-font-raster.el"),
@@ -299,7 +296,10 @@ fn spawn_editor(
     for variable in READBACK_ENV {
         command.env_remove(variable);
     }
-    OwnedEditor(command.spawn().expect("Wayland editor"))
+    OwnedEditor {
+        child: command.spawn().expect("Wayland editor"),
+        _plan: plan,
+    }
 }
 
 fn mapped_rect(runtime: &Path, dir: &Path, pid: u32) -> Value {
@@ -336,7 +336,7 @@ fn settle(
     let mut previous = None;
     loop {
         assert!(
-            editor.0.try_wait().unwrap().is_none(),
+            editor.child.try_wait().unwrap().is_none(),
             "editor exited; {dir:?}"
         );
         if let Ok(bytes) = fs::read(dir.join("state.json"))
@@ -430,7 +430,7 @@ fn stop_editor(editor: &mut OwnedEditor, dir: &Path) {
     fs::write(dir.join("control"), "stop").unwrap();
     let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
     loop {
-        if let Some(status) = editor.0.try_wait().unwrap() {
+        if let Some(status) = editor.child.try_wait().unwrap() {
             assert!(status.success(), "editor exit: {status}; {dir:?}");
             return;
         }
@@ -439,12 +439,15 @@ fn stop_editor(editor: &mut OwnedEditor, dir: &Path) {
     }
 }
 
-struct OwnedEditor(Child);
+struct OwnedEditor {
+    child: Child,
+    _plan: GuiTestPlan,
+}
 impl Drop for OwnedEditor {
     fn drop(&mut self) {
-        if self.0.try_wait().ok().flatten().is_none() {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+        if self.child.try_wait().ok().flatten().is_none() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
     }
 }

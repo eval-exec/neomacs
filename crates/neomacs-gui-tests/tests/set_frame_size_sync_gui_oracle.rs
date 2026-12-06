@@ -27,7 +27,7 @@ fn parse_prefixed_records(output: &str, prefix: &str) -> Vec<String> {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     backend: GuiBackend,
     binary: PathBuf,
     session_env: &[(String, String)],
@@ -39,7 +39,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("set-frame-size-sync-oracle", &fixture),
     )
     .without_paint_proof()
@@ -81,8 +81,10 @@ fn observe(
 
 #[test]
 fn set_frame_size_immediate_geometry_matches_gnu_gui_x11() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/set-frame-size-sync-oracle/x11");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-set-frame-size-sync-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -95,9 +97,15 @@ fn set_frame_size_immediate_geometry_matches_gnu_gui_x11() {
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))
         .unwrap();
+    let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-set_frame_size_sync_gui_oracle-{}",
+        "gnu"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let (_gnu_top, gnu) = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         GuiBackend::LinuxX11,
         oracle.executable_path(),
         &gnu_session.env(),
@@ -107,9 +115,15 @@ fn set_frame_size_immediate_geometry_matches_gnu_gui_x11() {
     let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("neo-session"))
         .unwrap();
+    let run_scratch_2 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-set_frame_size_sync_gui_oracle-{}",
+        "neo"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
     let (actual_top, actual) = observe(
         &root,
-        &artifacts.join("neo"),
+        &run_scratch_2,
         GuiBackend::LinuxX11,
         neo,
         &neo_session.env(),
@@ -151,6 +165,7 @@ fn set_frame_size_immediate_geometry_matches_gnu_gui_x11() {
 /// the fixture's 2.0 s timeout bound.
 #[test]
 fn set_frame_size_after_delayed_noop_and_earlier_resize_settles_to_target_on_x11() {
+    let mut case_scratch = Vec::new();
     let parse_dt = |line: &str, context: &str| -> f64 {
         line.split_whitespace()
             .find_map(|tok| tok.strip_prefix("dt="))
@@ -158,8 +173,8 @@ fn set_frame_size_after_delayed_noop_and_earlier_resize_settles_to_target_on_x11
             .unwrap_or_else(|| panic!("missing numeric dt= in {line}\n{context}"))
     };
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/set-frame-size-domino/x11");
-    let _ = fs::remove_dir_all(&artifacts);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-set-frame-size-sync-gui-oracle")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
@@ -170,10 +185,12 @@ fn set_frame_size_after_delayed_noop_and_earlier_resize_settles_to_target_on_x11
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("neo-session"))
         .unwrap();
+    let plan_scratch = neomacs_test_env::TestScratchDir::new("gui-editor-run").unwrap();
+    case_scratch.push(plan_scratch.clone());
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         &root,
-        &artifacts.join("neo"),
+        &plan_scratch,
         GuiScenario::new("set-frame-size-domino-x11", &fixture),
     )
     .without_paint_proof()

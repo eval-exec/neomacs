@@ -45,6 +45,7 @@ fn home_init_directory_takes_precedence_over_xdg_like_gnu() {
 }
 
 fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
+    let mut case_scratch = Vec::new();
     let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
         Ok("x11") => GuiBackend::LinuxX11,
         Ok("wayland") => GuiBackend::LinuxWayland,
@@ -61,7 +62,8 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
         (InitDirectory::Xdg, _) => "issue-600-startup-xdg",
         (InitDirectory::HomeBeforeXdg, _) => "issue-600-startup-home-before-xdg",
     };
-    let artifacts = root.join("tmp/issue600/gui-startup").join(name);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-startup-user-settings")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
@@ -166,10 +168,12 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
         let oracle_session = DisplayHarness::for_backend(oracle_backend)
             .start_session(&artifacts.join("gnu-session"))
             .expect("start the GNU oracle display");
+        let plan_scratch = neomacs_test_env::TestScratchDir::new("gui-editor-run").unwrap();
+        case_scratch.push(plan_scratch.clone());
         let mut oracle = GuiTestPlan::new(
             oracle_backend,
             &root,
-            artifacts.join("gnu"),
+            &plan_scratch,
             GuiScenario::new(name, fixture.join("init.el")),
         )
         .without_paint_proof()

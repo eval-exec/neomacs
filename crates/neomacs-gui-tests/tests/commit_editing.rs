@@ -32,9 +32,8 @@ fn run_fixture_probe(probe: &str, fixture: &str) {
     let root = neomacs_infra::crate_root!().join("../..");
     let configured = std::env::var("NEOMACS_GUI_TEST_BACKEND").ok();
     let backend = commit_probe_backend(configured.as_deref());
-    let artifacts = root
-        .join("target/neomacs-gui-tests")
-        .join(format!("commit-{probe}"));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-commit-editing")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
@@ -44,7 +43,7 @@ fn run_fixture_probe(probe: &str, fixture: &str) {
     let missing_telemetry = probe == "rtl-missing-telemetry";
     // Per-backend, per-process files: a repeat run or a concurrent run on
     // the other backend must never see this run's telemetry or results.
-    let run_dir = fresh_run_dir(&artifacts.join(backend.slug()));
+    let run_dir = fresh_run_dir();
     let stats_path = if missing_telemetry {
         run_dir.join("missing").join("layout-stats.log")
     } else {
@@ -167,19 +166,9 @@ fn run_fixture_probe(probe: &str, fixture: &str) {
     }
 }
 
-/// Remove any previous run's directory and recreate it empty. Anything other
-/// than "it was not there" is a failure: a stale file that survives would let
-/// a readiness gate or a marker check pass on old output.
-fn fresh_run_dir(backend_dir: &Path) -> PathBuf {
-    let run_dir = backend_dir.join(format!("run-{}", std::process::id()));
-    match fs::remove_dir_all(&run_dir) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => panic!("remove stale {}: {error}", run_dir.display()),
-    }
-    fs::create_dir_all(&run_dir)
-        .unwrap_or_else(|error| panic!("create {}: {error}", run_dir.display()));
-    run_dir
+/// Allocate a unique owned run so stale output can never satisfy this run's gates.
+fn fresh_run_dir() -> neomacs_test_env::TestScratchDir {
+    neomacs_test_env::TestScratchDir::new("gui-commit-editing-run").unwrap()
 }
 
 /// Extract the `(start, end)` byte interval from a `CURSOR-REPLAY-STATS` line.
@@ -214,19 +203,19 @@ fn cursor_replay_reused_rows(stats: &str) -> bool {
 
 #[test]
 fn fresh_run_dir_never_keeps_a_previous_runs_files() {
-    let backend_dir = std::env::temp_dir().join(format!(
-        "commit-editing-fresh-run-dir-{}",
-        std::process::id()
-    ));
+    let backend_dir = neomacs_test_env::TestScratchDir::new("gui-stale-output-fixture").unwrap();
     let stale_dir = backend_dir.join(format!("run-{}", std::process::id()));
     fs::create_dir_all(&stale_dir).unwrap();
     // The files a previous run with the same pid would have left behind.
     fs::write(stale_dir.join("layout-stats.log"), "stale telemetry").unwrap();
     fs::write(stale_dir.join("probe-result.txt"), "COMMIT-EDITING-PASS\n").unwrap();
-    let run_dir = fresh_run_dir(&backend_dir);
-    assert_eq!(run_dir, stale_dir);
+    let run_dir = fresh_run_dir();
+    assert_ne!(run_dir.path(), stale_dir.as_path());
+    assert!(
+        stale_dir.join("probe-result.txt").exists(),
+        "a new run never adopts or deletes an unrelated old path"
+    );
     assert_eq!(fs::read_dir(&run_dir).unwrap().count(), 0);
-    fs::remove_dir_all(&backend_dir).unwrap();
 }
 
 #[test]

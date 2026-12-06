@@ -49,6 +49,7 @@ test = false
 [dependencies]
 getrandom.workspace = true
 neomacs-infra.workspace = true
+neomacs-test-env.workspace = true
 neomacs-test-oracle.workspace = true
 image.workspace = true
 serde_json = "1"
@@ -77,7 +78,6 @@ neomacs-melpa-test-support.workspace = true
 libc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-neomacs-test-env.workspace = true
 rustix.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true

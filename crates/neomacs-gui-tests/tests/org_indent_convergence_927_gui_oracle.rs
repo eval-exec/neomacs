@@ -29,6 +29,7 @@ use std::{
 
 #[test]
 fn org_indent_visual_line_header_line_converges_and_matches_gnu_on_x11() {
+    let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let gnu = fs::canonicalize(neomacs_test_oracle::gnu::gnu_oracle().executable_path())
         .expect("GNU executable");
@@ -40,11 +41,9 @@ fn org_indent_visual_line_header_line_converges_and_matches_gnu_on_x11() {
     let runtime = std::env::var_os("NEOMACS_RUNTIME_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());
-    let nonce = neomacs_gui_tests::unique_nonce();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/org-indent-927-{}-{nonce}",
-        std::process::id()
-    ));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-org-indent-convergence-927-gui-oracle")
+            .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
 
     let prefix = gnu.parent().unwrap().parent().unwrap();
@@ -80,6 +79,7 @@ fn org_indent_visual_line_header_line_converges_and_matches_gnu_on_x11() {
         "gnu",
         &gnu,
         GuiBackend::LinuxX11,
+        &mut case_scratch,
     );
     let neo_samples = run_editor(
         &root,
@@ -89,6 +89,7 @@ fn org_indent_visual_line_header_line_converges_and_matches_gnu_on_x11() {
         "neo",
         &neo,
         GuiBackend::LinuxX11,
+        &mut case_scratch,
     );
     assert_eq!(
         gnu_samples, neo_samples,
@@ -104,8 +105,10 @@ fn run_editor(
     editor: &str,
     binary: &Path,
     backend: GuiBackend,
+    case_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> Value {
-    let owned = artifacts.join(editor);
+    let owned = neomacs_test_env::TestScratchDir::new("gui-owned-run").unwrap();
+    case_scratch.push(owned.clone());
     fs::create_dir_all(&owned).unwrap();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&owned.join("display"))

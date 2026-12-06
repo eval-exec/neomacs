@@ -197,7 +197,8 @@ const VARIANTS: [&str; 5] = ["rlm", "lrm", "zwnj", "zwj", "combining-after"];
 fn gui_zero_width_characters_paint_like_gnu() {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-bidi-gui-zero-width-785-oracle")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");

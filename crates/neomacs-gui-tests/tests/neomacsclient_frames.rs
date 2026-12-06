@@ -307,13 +307,17 @@ struct Fixture<'a> {
     environment: CanonicalEnvironment,
     runtime: PathBuf,
     client_binary: PathBuf,
-    artifacts: PathBuf,
+    artifacts: neomacs_test_env::TestScratchDir,
 }
 
 impl<'a> Fixture<'a> {
     /// Start a foreground daemon with an inherited private display and isolated
     /// server paths, retaining logs after the temporary home is removed.
-    fn new(display: &'a DisplaySession, isolation: &Path, artifacts: PathBuf) -> Self {
+    fn new(
+        display: &'a DisplaySession,
+        isolation: &Path,
+        artifacts: neomacs_test_env::TestScratchDir,
+    ) -> Self {
         Self::with_display_environment(
             display,
             isolation,
@@ -327,7 +331,7 @@ impl<'a> Fixture<'a> {
     fn with_display_environment(
         display: &'a DisplaySession,
         isolation: &Path,
-        artifacts: PathBuf,
+        artifacts: neomacs_test_env::TestScratchDir,
         display_environment: Vec<(String, String)>,
         display_selection: DisplaySelection,
         inherited_descriptor: Option<BorrowedFd<'_>>,
@@ -860,18 +864,14 @@ impl<'a> Fixture<'a> {
 #[test]
 // Prerequisites: fresh-built editor/client, Xvfb, xauth, xdotool and Vulkan.
 fn neomacsclient_creates_gui_frames_from_a_daemon_with_display() {
-    let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/neomacsclient-frames-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce(),
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-neomacsclient-frames")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
-    let isolation = neomacs_test_env::bounded_temp_dir("gui-client-").unwrap();
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-client-").unwrap();
     let display = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts)
         .expect("start private X11 display");
-    let mut fixture = Fixture::new(&display, isolation.path(), artifacts);
+    let mut fixture = Fixture::new(&display, isolation.path(), artifacts.clone());
     fixture.wait_for("daemon socket", |fixture| {
         fixture.runtime.join("emacs/gui-client-test").exists()
     });
@@ -1020,12 +1020,9 @@ fn daemon_display_environment_forwards_paired_icds_without_replacing_canonical_l
     );
 }
 
-fn identity_artifacts(label: &str) -> PathBuf {
-    let artifacts = neomacs_infra::workspace_root().join(format!(
-        "target/neomacs-gui-tests/daemon-identity-{label}-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce(),
-    ));
+fn identity_artifacts(label: &str) -> neomacs_test_env::TestScratchDir {
+    let artifacts = neomacs_test_env::TestScratchDir::new(&format!("gui-neomacsclient-{label}"))
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     artifacts
 }
@@ -1068,12 +1065,12 @@ fn named_wayland_environment(session: &DisplaySession) -> (Vec<(String, String)>
 // Prerequisites: fresh-built editor/client, Xvfb, xauth, xdotool and Vulkan.
 fn first_explicit_client_display_matches_the_daemon_frame_and_terminal() {
     let artifacts = identity_artifacts("explicit-client");
-    let isolation = neomacs_test_env::bounded_temp_dir("gui-explicit-client-").unwrap();
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-explicit-client-").unwrap();
     let display = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts)
         .expect("start owned X11 display");
     let name = owned_display_value(&display, "DISPLAY");
-    let mut fixture = Fixture::new(&display, isolation.path(), artifacts);
+    let mut fixture = Fixture::new(&display, isolation.path(), artifacts.clone());
     fixture.wait_for_socket();
     fixture.assert_boot_identity();
     let mut client = fixture.open_frame_on_display(&name);
@@ -1090,12 +1087,12 @@ fn first_explicit_client_display_matches_the_daemon_frame_and_terminal() {
 // Prerequisites: fresh-built editor/client, Xvfb, xauth and Vulkan.
 fn daemon_direct_nil_display_first_frame_keeps_x_display_name_nil() {
     let artifacts = identity_artifacts("direct-x11");
-    let isolation = neomacs_test_env::bounded_temp_dir("gui-direct-x11-").unwrap();
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-direct-x11-").unwrap();
     let display = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts)
         .expect("start owned X11 display");
     let name = owned_display_value(&display, "DISPLAY");
-    let mut fixture = Fixture::new(&display, isolation.path(), artifacts);
+    let mut fixture = Fixture::new(&display, isolation.path(), artifacts.clone());
     fixture.wait_for_socket();
     fixture.create_direct_first_frame();
     // GNU frame.el sets x-display-name back to the nil DISPLAY argument after
@@ -1107,7 +1104,7 @@ fn daemon_direct_nil_display_first_frame_keeps_x_display_name_nil() {
 // Prerequisites: fresh-built editor/client, owned Xvfb and Weston, and Vulkan.
 fn daemon_direct_nil_display_prefers_wayland_when_both_owned_displays_exist() {
     let artifacts = identity_artifacts("direct-both");
-    let isolation = neomacs_test_env::bounded_temp_dir("gui-direct-both-").unwrap();
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-direct-both-").unwrap();
     let x11 = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(artifacts.join("x11"))
         .expect("start owned X11 display");
@@ -1121,7 +1118,7 @@ fn daemon_direct_nil_display_prefers_wayland_when_both_owned_displays_exist() {
     let mut fixture = Fixture::with_display_environment(
         &wayland,
         isolation.path(),
-        artifacts,
+        artifacts.clone(),
         environment,
         DisplaySelection::FromEnvironment,
         None,
@@ -1137,7 +1134,7 @@ fn daemon_direct_nil_display_prefers_wayland_when_both_owned_displays_exist() {
 // Prerequisites: fresh-built editor/client, an owned Weston and Vulkan.
 fn daemon_direct_nil_display_recomputes_the_environment_after_a_refused_name() {
     let artifacts = identity_artifacts("direct-retry");
-    let isolation = neomacs_test_env::bounded_temp_dir("gui-direct-retry-").unwrap();
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-direct-retry-").unwrap();
     let display = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
         .start_session(&artifacts)
         .expect("start owned Wayland display");
@@ -1145,7 +1142,7 @@ fn daemon_direct_nil_display_recomputes_the_environment_after_a_refused_name() {
     let mut fixture = Fixture::with_display_environment(
         &display,
         isolation.path(),
-        artifacts,
+        artifacts.clone(),
         environment,
         DisplaySelection::FromEnvironment,
         None,
@@ -1190,7 +1187,7 @@ fn daemon_direct_nil_display_recomputes_the_environment_after_a_refused_name() {
 // Prerequisites: fresh-built editor/client, Xvfb, xauth and Vulkan.
 fn daemon_direct_nil_display_ignores_an_empty_wayland_name_before_owned_x11() {
     let artifacts = identity_artifacts("direct-empty-wayland");
-    let isolation = neomacs_test_env::bounded_temp_dir("gui-direct-empty-wayland-").unwrap();
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-direct-empty-wayland-").unwrap();
     let display = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts)
         .expect("start owned X11 display");
@@ -1203,7 +1200,7 @@ fn daemon_direct_nil_display_ignores_an_empty_wayland_name_before_owned_x11() {
     let mut fixture = Fixture::with_display_environment(
         &display,
         isolation.path(),
-        artifacts,
+        artifacts.clone(),
         environment,
         DisplaySelection::FromEnvironment,
         None,
@@ -1218,7 +1215,7 @@ fn daemon_direct_nil_display_ignores_an_empty_wayland_name_before_owned_x11() {
 // Prerequisites: fresh-built editor/client, an owned Weston and Vulkan.
 fn anonymous_daemon_direct_frame_refuses_a_missing_name_with_a_live_wayland_socket() {
     let artifacts = identity_artifacts("direct-anonymous");
-    let isolation = neomacs_test_env::bounded_temp_dir("gui-direct-anonymous-").unwrap();
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-direct-anonymous-").unwrap();
     let display = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
         .start_session(&artifacts)
         .expect("start owned Wayland display");
@@ -1233,7 +1230,7 @@ fn anonymous_daemon_direct_frame_refuses_a_missing_name_with_a_live_wayland_sock
     let mut fixture = Fixture::with_display_environment(
         &display,
         isolation.path(),
-        artifacts,
+        artifacts.clone(),
         environment,
         DisplaySelection::FromEnvironment,
         Some(socket.as_fd()),
@@ -1319,10 +1316,10 @@ fn anonymous_daemon_direct_frame_refuses_a_missing_name_with_a_live_wayland_sock
 
 fn assert_invalid_wayland_descriptor_is_not_a_native_host(
     display: Option<&DisplaySession>,
-    artifacts: PathBuf,
+    artifacts: neomacs_test_env::TestScratchDir,
     wayland_name: Option<String>,
 ) {
-    let isolation = neomacs_test_env::bounded_temp_dir("gui-invalid-wayland-fd-").unwrap();
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-invalid-wayland-fd-").unwrap();
     let no_display = DisplaySession::current_desktop();
     let session = display.unwrap_or(&no_display);
     let path = artifacts.join("regular-file-not-wayland");
@@ -1345,7 +1342,7 @@ fn assert_invalid_wayland_descriptor_is_not_a_native_host(
     let mut fixture = Fixture::with_display_environment(
         session,
         isolation.path(),
-        artifacts,
+        artifacts.clone(),
         environment,
         DisplaySelection::FromEnvironment,
         Some(descriptor.as_fd()),
@@ -1496,7 +1493,7 @@ fn daemon_invalid_wayland_descriptor_does_not_fall_back_to_owned_x11() {
     let display = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(artifacts.join("x11"))
         .expect("start owned X11 display");
-    assert_invalid_wayland_descriptor_is_not_a_native_host(Some(&display), artifacts, None);
+    assert_invalid_wayland_descriptor_is_not_a_native_host(Some(&display), artifacts.clone(), None);
 }
 
 #[test]
@@ -1508,5 +1505,9 @@ fn daemon_invalid_wayland_descriptor_does_not_use_an_owned_wayland_name() {
         .start_session(artifacts.join("wayland"))
         .expect("start owned Wayland display");
     let (_, name) = named_wayland_environment(&display);
-    assert_invalid_wayland_descriptor_is_not_a_native_host(Some(&display), artifacts, Some(name));
+    assert_invalid_wayland_descriptor_is_not_a_native_host(
+        Some(&display),
+        artifacts.clone(),
+        Some(name),
+    );
 }

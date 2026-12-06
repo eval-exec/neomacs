@@ -147,12 +147,12 @@ impl WestonSession {
 }
 
 struct TestRunContext {
-    artifacts: PathBuf,
     stdout_path: PathBuf,
     stderr_path: PathBuf,
     port: u16,
     session: WestonSession,
     guard: KillOnDrop,
+    artifacts: neomacs_test_env::TestScratchDir,
 }
 
 impl TestRunContext {
@@ -166,10 +166,8 @@ impl TestRunContext {
             "build {binary:?} before running presentation pacing test"
         );
 
-        let nonce = unique_nonce();
-        let artifacts = root.join(format!(
-            "target/neomacs-gui-tests/presentation-pacing-{label}-{nonce}"
-        ));
+        let artifacts = neomacs_test_env::TestScratchDir::new("gui-presentation-pacing-receipts")
+            .expect("create owned GUI scratch");
         fs::create_dir_all(&artifacts).unwrap();
         let receipt_path = artifacts.join("presentation.sexp");
         let stdout_path = artifacts.join("stdout.log");
@@ -283,7 +281,7 @@ impl TestRunContext {
 }
 
 struct RunLogs {
-    artifacts: PathBuf,
+    artifacts: neomacs_test_env::TestScratchDir,
     renderer: String,
     device_line: String,
     final_policy_line: String,

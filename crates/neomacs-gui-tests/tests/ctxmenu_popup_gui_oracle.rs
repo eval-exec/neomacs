@@ -404,7 +404,7 @@ fn run_gnu(
     let output = runner
         .run(
             &command,
-            &GuiArtifactSet::new(artifact_root, GuiBackend::LinuxX11, SCENARIO),
+            &GuiArtifactSet::new(&artifact_root, GuiBackend::LinuxX11, SCENARIO),
             &GuiRunOptions::with_timeout(Duration::from_secs(90)),
         )
         .expect("GNU context menu run should start");
@@ -673,7 +673,8 @@ fn assert_contract(label: &str, run: &EditorRun) {
 fn right_click_menu_popups_behave_like_gnu() {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-ctxmenu-popup-gui-oracle")
+        .expect("create owned GUI scratch");
     std::fs::create_dir_all(&artifact_root).unwrap();
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)

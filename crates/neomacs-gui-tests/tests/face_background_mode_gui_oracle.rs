@@ -75,7 +75,9 @@ fn write_diff(path: &Path, gnu: &str, neo: &str) {
 fn default_face_colors_and_background_mode_match_gnu() {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join("target/neomacs-gui-tests");
+    let artifact_root =
+        neomacs_test_env::TestScratchDir::new("gui-face-background-mode-gui-oracle")
+            .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");

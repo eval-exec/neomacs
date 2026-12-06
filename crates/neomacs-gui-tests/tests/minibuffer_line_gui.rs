@@ -27,7 +27,8 @@ fn minibuffer_line_renders_in_the_graphical_miniwindow() {
     } else {
         GuiBackend::LinuxX11
     };
-    let artifacts = root.join("target/neomacs-gui-tests/minibuffer-line");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-minibuffer-line-gui")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .expect("display session should start");

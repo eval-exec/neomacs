@@ -14,10 +14,8 @@ fn go_grammar_and_multibyte_mode_line_render_with_debug_logging() {
         .unwrap()
         .prepare()
         .unwrap();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/treesit-debug-{}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-treesit-debug-mode-line")
+        .expect("create owned GUI scratch");
     std::fs::create_dir_all(&artifacts).unwrap();
     let ready = artifacts.join("ready");
     let receipt = artifacts.join("presentation.sexp");

@@ -317,10 +317,8 @@ fn run_native_scroll_scenario_with_mode(
         .map(|path| root.join(PathBuf::from(path)))
         .unwrap_or_else(|| root.join("target"))
         .join("neomacs-gui-tests");
-    let artifacts = neomacs_gui_tests::fresh_artifact_dir(artifact_root.join(format!(
-        "native-scrolling-{kind:?}-{target:?}-{lines}-{profile}-{}",
-        std::process::id()
-    )));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-native-scrolling")
+        .expect("create owned GUI scratch");
     let session = neomacs_infra::display::start_sway(
         &artifacts,
         r#"

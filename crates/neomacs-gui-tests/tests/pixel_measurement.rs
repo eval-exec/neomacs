@@ -76,7 +76,8 @@ fn assert_measurements(state: &serde_json::Value) {
 #[test]
 fn pixel_measurements_agree_with_real_glyph_placement_and_gnu() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/pixel-measurement-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-pixel-measurement")
+        .expect("create owned GUI scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/pixel-measurement/init.el");
     let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
         Ok("wayland") => GuiBackend::LinuxWayland,

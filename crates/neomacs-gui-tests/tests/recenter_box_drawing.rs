@@ -18,7 +18,8 @@ fn third_recenter_keeps_point_fully_visible_at_bottom_with_taller_rows() {
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let artifacts = root.join("target/neomacs-gui-tests");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-recenter-box-drawing")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

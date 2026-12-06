@@ -17,7 +17,7 @@ use std::{
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     backend: GuiBackend,
     binary: &Path,
     environment: &[(String, String)],
@@ -28,7 +28,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new(
             "font-get-glyphs",
             root.join("crates/neomacs-gui-tests/fixtures/font-get-glyphs.el"),
@@ -166,13 +166,10 @@ fn assert_reference_matrix(state: &Value) {
 }
 
 fn compare(backend: GuiBackend) {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/font-get-glyphs-{}-{}-{}",
-        backend.slug(),
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-font-get-glyphs-gui-oracle")
+        .expect("create owned GUI scratch");
     let fontconfig = crate::desktop_font_pins::desktop_font_fontconfig(&artifacts);
     let font = neomacs_test_fonts::desktop_fonts()
         .directory()
@@ -185,9 +182,13 @@ fn compare(backend: GuiBackend) {
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(artifacts.join("gnu-session"))
         .unwrap();
+    let run_scratch_1 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-font_get_glyphs_gui_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let reference = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         GuiBackend::LinuxX11,
         &oracle.executable_path(),
         gnu_session.env(),
@@ -203,9 +204,13 @@ fn compare(backend: GuiBackend) {
     let neo_session = DisplayHarness::for_backend(backend)
         .start_session(artifacts.join("neo-session"))
         .unwrap();
+    let run_scratch_2 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-font_get_glyphs_gui_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
     let actual = observe(
         &root,
-        &artifacts.join("neo"),
+        &run_scratch_2,
         backend,
         &binary,
         neo_session.env(),

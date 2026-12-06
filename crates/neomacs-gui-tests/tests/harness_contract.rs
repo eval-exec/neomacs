@@ -44,10 +44,11 @@ fn a_full_capability_set_names_every_capability() {
 
 #[test]
 fn capability_requirements_are_deduplicated_in_declaration_order() {
+    let contract_scratch = neomacs_test_env::TestScratchDir::new("gui-command-contract").unwrap();
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,
         "checkout",
-        "artifacts",
+        &contract_scratch,
         GuiScenario::new("dedupe", "fixture.el"),
     )
     .require(Capability::Display)
@@ -120,7 +121,8 @@ fn missing_capabilities_are_reported_in_requirement_order() {
 #[test]
 fn a_missing_required_capability_skips_the_launch_and_names_itself() {
     let workspace_root = workspace_root();
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
     let scenario = "unsupported-capability";
     let artifacts = GuiArtifactSet::new(&artifact_root, GuiBackend::Macos, scenario);
     let _ = std::fs::remove_file(&artifacts.json);
@@ -331,11 +333,12 @@ fn font_selection_fixture_uses_matrix_cases_with_labels_and_probe_text() {
 
 #[test]
 fn linux_x11_plan_sets_backend_and_readback_environment() {
+    let contract_scratch = neomacs_test_env::TestScratchDir::new("gui-command-contract").unwrap();
     let scenario = GuiScenario::new("startup-smoke", "test/neomacs/neomacs-face-test.el");
     let plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         PathBuf::from("/repo"),
-        PathBuf::from("/repo/target/neomacs-gui-tests"),
+        &contract_scratch,
         scenario,
     );
     let command = plan.command_spec();
@@ -362,19 +365,39 @@ fn linux_x11_plan_sets_backend_and_readback_environment() {
     );
     assert_eq!(
         command.env_value("NEOMACS_DEBUG_SURFACE_READBACK_PNG"),
-        Some("/repo/target/neomacs-gui-tests/linux-x11/startup-smoke.png")
+        Some(
+            contract_scratch
+                .join("linux-x11/startup-smoke.png")
+                .to_str()
+                .unwrap()
+        )
     );
     assert_eq!(
         command.env_value("NEOMACS_GUI_FRAME_SNAPSHOT_JSON"),
-        Some("/repo/target/neomacs-gui-tests/linux-x11/startup-smoke.frame-snapshot.json")
+        Some(
+            contract_scratch
+                .join("linux-x11/startup-smoke.frame-snapshot.json")
+                .to_str()
+                .unwrap()
+        )
     );
     assert_eq!(
         command.env_value("NEOMACS_GUI_FRAME_SNAPSHOT_TXT"),
-        Some("/repo/target/neomacs-gui-tests/linux-x11/startup-smoke.frame-snapshot.txt")
+        Some(
+            contract_scratch
+                .join("linux-x11/startup-smoke.frame-snapshot.txt")
+                .to_str()
+                .unwrap()
+        )
     );
     assert_eq!(
         command.env_value("NEOMACS_GUI_FONT_SELECTION_RESULT"),
-        Some("/repo/target/neomacs-gui-tests/linux-x11/startup-smoke.neomacs-result.el")
+        Some(
+            contract_scratch
+                .join("linux-x11/startup-smoke.neomacs-result.el")
+                .to_str()
+                .unwrap()
+        )
     );
 }
 
@@ -392,10 +415,11 @@ fn display_harness_reports_missing_linux_display_inputs() {
 
 #[test]
 fn svg_package_defaults_are_checkout_relative_and_preserve_explicit_overrides() {
+    let contract_scratch = neomacs_test_env::TestScratchDir::new("gui-command-contract").unwrap();
     let plan = GuiTestPlan::new(
         GuiBackend::LinuxWayland,
         "checkout",
-        "artifacts",
+        &contract_scratch,
         GuiScenario::new("svg", "fixture.el"),
     )
     .with_env("NEOMACS_GUI_SVG_LIB_DIR", "custom-svg-lib")
@@ -415,13 +439,8 @@ fn svg_package_defaults_are_checkout_relative_and_preserve_explicit_overrides() 
 #[cfg(target_os = "linux")]
 #[test]
 fn wayland_session_owns_runtime_below_long_artifact_root() {
-    let root = neomacs_infra::workspace_root()
-        .join("target/neomacs-gui-tests")
-        .join(format!(
-            "long-wayland-{}-{}",
-            std::process::id(),
-            "x".repeat(100)
-        ));
+    let root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
         .start_session(&root)
         .expect("owned Wayland session tolerates a long checkout path");
@@ -449,13 +468,12 @@ fn wayland_session_owns_runtime_below_long_artifact_root() {
 #[test]
 fn x11_session_owns_authenticated_tcp_display_below_artifact_root() {
     let workspace = neomacs_infra::workspace_root();
-    let root = workspace.join(format!(
-        "target/neomacs-gui-tests/xvfb-contract-{}",
-        std::process::id()
-    ));
-    assert!(
-        !root.exists(),
-        "refusing pre-existing owned test root {root:?}"
+    let root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
+    assert_eq!(
+        std::fs::read_dir(root.path()).unwrap().count(),
+        0,
+        "owned contract root starts empty"
     );
 
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
@@ -576,11 +594,12 @@ fn x11_session_owns_authenticated_tcp_display_below_artifact_root() {
 
 #[test]
 fn test_plan_injects_display_session_environment() {
+    let contract_scratch = neomacs_test_env::TestScratchDir::new("gui-command-contract").unwrap();
     let scenario = GuiScenario::new("startup-smoke", "test/neomacs/neomacs-face-test.el");
     let plan = GuiTestPlan::new(
         GuiBackend::LinuxWayland,
         PathBuf::from("/repo"),
-        PathBuf::from("/repo/target/neomacs-gui-tests"),
+        &contract_scratch,
         scenario,
     )
     .with_env("XDG_RUNTIME_DIR", "/fixture/neomacs-wayland")
@@ -600,11 +619,12 @@ fn test_plan_injects_display_session_environment() {
 
 #[test]
 fn test_plan_can_override_neomacs_binary_path() {
+    let contract_scratch = neomacs_test_env::TestScratchDir::new("gui-command-contract").unwrap();
     let scenario = GuiScenario::new("startup-smoke", "test/neomacs/neomacs-face-test.el");
     let plan = GuiTestPlan::new(
         GuiBackend::LinuxWayland,
         PathBuf::from("/repo"),
-        PathBuf::from("/repo/target/neomacs-gui-tests"),
+        &contract_scratch,
         scenario,
     )
     .with_program("/repo/target/release/neomacs");
@@ -617,11 +637,12 @@ fn test_plan_can_override_neomacs_binary_path() {
 
 #[test]
 fn test_plan_can_drive_an_init_directory_startup_surface() {
+    let contract_scratch = neomacs_test_env::TestScratchDir::new("gui-command-contract").unwrap();
     let scenario = GuiScenario::new("startup-lifecycle", "/repo/fixtures/init/init.el");
     let plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         PathBuf::from("/repo"),
-        PathBuf::from("/repo/target/neomacs-gui-tests"),
+        &contract_scratch,
         scenario,
     )
     .with_args(["--init-directory", "/repo/fixtures/init"]);
@@ -635,7 +656,8 @@ fn test_plan_can_drive_an_init_directory_startup_surface() {
 #[test]
 fn test_plan_materializes_json_manifest_artifact() {
     let workspace_root = neomacs_infra::workspace_root();
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
     let artifacts = GuiArtifactSet::new(&artifact_root, GuiBackend::LinuxWayland, "startup-smoke");
     let _ = std::fs::remove_file(&artifacts.json);
 
@@ -666,7 +688,8 @@ fn test_plan_materializes_json_manifest_artifact() {
 #[test]
 fn run_with_runner_writes_ai_readable_result_artifacts() {
     let workspace_root = workspace_root();
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
     let artifacts = GuiArtifactSet::new(&artifact_root, GuiBackend::LinuxWayland, "runner-success");
     let _ = std::fs::remove_file(&artifacts.json);
     let _ = std::fs::remove_file(&artifacts.png);
@@ -714,7 +737,8 @@ fn run_with_runner_writes_ai_readable_result_artifacts() {
 #[test]
 fn run_with_runner_reports_missing_png_as_failed_text_result() {
     let workspace_root = workspace_root();
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
     let artifacts = GuiArtifactSet::new(&artifact_root, GuiBackend::LinuxWayland, "runner-no-png");
     let _ = std::fs::remove_file(&artifacts.json);
     let _ = std::fs::remove_file(&artifacts.png);
@@ -757,7 +781,8 @@ fn run_with_runner_reports_missing_png_as_failed_text_result() {
 #[test]
 fn a_semantic_plan_succeeds_without_a_paint_readback() {
     let workspace_root = workspace_root();
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
     let scenario = "semantic-no-png";
     let artifacts = GuiArtifactSet::new(&artifact_root, GuiBackend::Macos, scenario);
     let _ = std::fs::remove_file(&artifacts.json);
@@ -804,7 +829,8 @@ fn a_semantic_plan_succeeds_without_a_paint_readback() {
 #[test]
 fn a_plan_without_an_opt_out_still_requires_a_paint_readback() {
     let workspace_root = workspace_root();
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
     let scenario = "paint-default";
     let artifacts = GuiArtifactSet::new(&artifact_root, GuiBackend::Macos, scenario);
     let _ = std::fs::remove_file(&artifacts.json);
@@ -849,7 +875,8 @@ fn a_plan_without_an_opt_out_still_requires_a_paint_readback() {
 #[test]
 fn run_with_runner_treats_timeout_after_png_as_successful_capture() {
     let workspace_root = workspace_root();
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
     let artifacts = GuiArtifactSet::new(
         &artifact_root,
         GuiBackend::LinuxWayland,
@@ -895,7 +922,8 @@ fn run_with_runner_treats_timeout_after_png_as_successful_capture() {
 #[test]
 fn run_with_runner_includes_fixture_visible_text_snapshot() {
     let workspace_root = workspace_root();
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
     let artifacts =
         GuiArtifactSet::new(&artifact_root, GuiBackend::LinuxWayland, "runner-gui-state");
     let _ = std::fs::remove_file(&artifacts.json);
@@ -938,7 +966,8 @@ fn run_with_runner_includes_fixture_visible_text_snapshot() {
 #[test]
 fn run_with_runner_records_frame_snapshot_artifacts() {
     let workspace_root = workspace_root();
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
+        .expect("create owned GUI scratch");
     let artifacts = GuiArtifactSet::new(&artifact_root, GuiBackend::LinuxWayland, "runner-snap");
     let _ = std::fs::remove_file(&artifacts.json);
     let _ = std::fs::remove_file(&artifacts.png);
@@ -985,6 +1014,75 @@ fn workspace_root() -> PathBuf {
     neomacs_infra::workspace_root()
 }
 
+#[test]
+fn run_result_keeps_scratch_until_caller_drops_it() {
+    fn run_with_local_scratch() -> neomacs_gui_tests::GuiRunResult {
+        let scratch = neomacs_test_env::TestScratchDir::new("gui-result-lifecycle").unwrap();
+        let mut runner = FakeRunner {
+            output: GuiCommandOutput {
+                exit_code: Some(0),
+                timed_out: false,
+                stdout: "caller can still read this artifact\n".to_string(),
+                stderr: String::new(),
+            },
+            create_png: false,
+            gui_state: None,
+            frame_snapshot: None,
+        };
+        GuiTestPlan::new(
+            GuiBackend::LinuxX11,
+            workspace_root(),
+            &scratch,
+            GuiScenario::new("result-lifecycle", "fixture.el"),
+        )
+        .without_paint_proof()
+        .with_env("NEOMACS_FAKE_TMP_WITNESS", "1")
+        .run_with(
+            &mut runner,
+            GuiRunOptions::with_timeout(Duration::from_secs(30)),
+        )
+        .expect("fake GUI run writes its public artifacts")
+    }
+
+    let result = run_with_local_scratch();
+    assert_eq!(result.status, GuiRunStatus::Passed);
+    let manifest = result.artifacts.json.clone();
+    let scratch_root = manifest
+        .parent()
+        .expect("backend-qualified artifact directory")
+        .parent()
+        .expect("owned scratch root")
+        .to_path_buf();
+    assert!(
+        scratch_root.is_dir(),
+        "result must retain its scratch owner"
+    );
+    assert!(manifest.is_file(), "manifest survives the temporary plan");
+    let tmp_witness = PathBuf::from(std::fs::read_to_string(&result.artifacts.stdout).unwrap());
+    let temporary_root = tmp_witness
+        .parent()
+        .expect("published TMPDIR")
+        .to_path_buf();
+    assert!(
+        temporary_root.is_dir(),
+        "result must retain its child TMPDIR"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&tmp_witness).unwrap(),
+        "temporary child artifact\n"
+    );
+
+    drop(result);
+    assert!(
+        !temporary_root.exists(),
+        "the child TMPDIR must retire with the last public result"
+    );
+    assert!(
+        !scratch_root.exists(),
+        "dropping the last public result removes successful scratch: {scratch_root:?}"
+    );
+}
+
 struct FakeRunner {
     output: GuiCommandOutput,
     create_png: bool,
@@ -995,7 +1093,7 @@ struct FakeRunner {
 impl GuiCommandRunner for FakeRunner {
     fn run(
         &mut self,
-        _command: &neomacs_gui_tests::CommandSpec,
+        command: &neomacs_gui_tests::CommandSpec,
         artifacts: &GuiArtifactSet,
         _options: &GuiRunOptions,
     ) -> std::io::Result<GuiCommandOutput> {
@@ -1022,6 +1120,14 @@ impl GuiCommandRunner for FakeRunner {
             std::fs::write(&artifacts.frame_snapshot_json, json)?;
             std::fs::write(&artifacts.frame_snapshot_txt, txt)?;
         }
-        Ok(self.output.clone())
+        let mut output = self.output.clone();
+        if command.env_value("NEOMACS_FAKE_TMP_WITNESS") == Some("1") {
+            let temporary_root =
+                PathBuf::from(command.env_value("TMPDIR").expect("owned child TMPDIR"));
+            let witness = temporary_root.join("fake-child-witness");
+            std::fs::write(&witness, "temporary child artifact\n")?;
+            output.stdout = witness.to_string_lossy().into_owned();
+        }
+        Ok(output)
     }
 }

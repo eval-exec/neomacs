@@ -10,11 +10,8 @@ use std::{fs, thread, time::Duration};
 #[test]
 fn japanese_process_sends_preserve_bytes_and_paint_success() {
     let root = neomacs_infra::workspace_root();
-    let run_id = neomacs_gui_tests::unique_nonce();
-    let control = root.join(format!(
-        "tmp/process-encoding-gui-{}-{run_id}",
-        std::process::id()
-    ));
+    let control = neomacs_test_env::TestScratchDir::new("gui-process-send-encoding")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&control).unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(std::path::PathBuf::from)

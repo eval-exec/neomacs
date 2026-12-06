@@ -52,7 +52,7 @@ struct ContractFrame {
 
 struct ContractApp {
     display_env: Vec<(String, String)>,
-    artifacts: PathBuf,
+    artifacts: neomacs_test_env::TestScratchDir,
     frame: Option<ContractFrame>,
     phase: Phase,
     red_confirmed: Arc<AtomicBool>,
@@ -260,9 +260,12 @@ impl ContractApp {
 #[test]
 fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
     let backend_label = std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "default".to_owned());
-    let artifact_root = neomacs_infra::workspace_root().join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-present-contract")
+        .expect("create owned GUI scratch");
     std::fs::create_dir_all(&artifact_root).unwrap();
-    let artifacts = artifact_root.join(format!("present-contract-{backend_label}"));
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-present-contract-{backend_label}"))
+            .expect("create owned presentation scratch");
     std::fs::create_dir_all(&artifacts).unwrap();
     for stale in ["red.png", "blue.png"] {
         let _ = std::fs::remove_file(artifacts.join(stale));
@@ -293,7 +296,7 @@ fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
     let artifacts_out = artifacts.clone();
     let app = ContractApp {
         display_env: session.env().to_vec(),
-        artifacts,
+        artifacts: artifacts.clone(),
         frame: None,
         phase: Phase::PresentingRed,
         red_confirmed: Arc::clone(&red_confirmed),

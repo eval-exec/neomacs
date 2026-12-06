@@ -86,7 +86,9 @@ fn write_private_fontconfig(artifacts: &Path) -> PathBuf {
 fn orphan_combining_mark_gstring_rows_match_gnu() {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join("target/neomacs-gui-tests");
+    let artifact_root =
+        neomacs_test_env::TestScratchDir::new("gui-composition-gstring-metrics-n-orphan")
+            .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");

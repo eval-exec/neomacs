@@ -80,7 +80,7 @@ fn parse(output: &str) -> Vec<Step> {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     backend: GuiBackend,
     binary: &Path,
     session_env: &[(String, String)],
@@ -92,7 +92,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("tab-bar-height", &fixture),
     )
     .without_paint_proof()
@@ -151,8 +151,10 @@ fn assert_steps_match(label: &str, gnu: &[Step], actual: &[Step], gnu_out: &str,
 
 #[test]
 fn tab_bar_height_matches_gnu_on_x11() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/tab-bar-height/x11");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-tab-bar-height-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -163,9 +165,13 @@ fn tab_bar_height_matches_gnu_on_x11() {
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))
         .unwrap();
+    let run_scratch_1 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-tab_bar_height_gui_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let (gnu, gnu_out) = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         GuiBackend::LinuxX11,
         &oracle.executable_path(),
         gnu_session.env(),
@@ -175,9 +181,13 @@ fn tab_bar_height_matches_gnu_on_x11() {
     let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("neo-session"))
         .unwrap();
+    let run_scratch_2 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-tab_bar_height_gui_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
     let (actual, neo_out) = observe(
         &root,
-        &artifacts.join("neo"),
+        &run_scratch_2,
         GuiBackend::LinuxX11,
         &neo,
         neo_session.env(),
@@ -188,8 +198,10 @@ fn tab_bar_height_matches_gnu_on_x11() {
 
 #[test]
 fn tab_bar_height_matches_gnu_on_wayland() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/tab-bar-height/wayland");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-tab-bar-height-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -203,9 +215,13 @@ fn tab_bar_height_matches_gnu_on_wayland() {
     // tab-bar height and `:box` expansion.
     let gnu_session = start_xvfb_with_dpi(&artifacts.join("gnu-96dpi-session"), 1280, 800, 96)
         .expect("start 96-DPI Xvfb for GNU oracle");
+    let run_scratch_3 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-tab_bar_height_gui_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_3.clone());
     let (gnu, gnu_out) = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_3,
         GuiBackend::LinuxX11,
         &oracle.executable_path(),
         gnu_session.env(),
@@ -215,9 +231,13 @@ fn tab_bar_height_matches_gnu_on_wayland() {
     let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
         .start_session(&artifacts.join("neo-session"))
         .unwrap();
+    let run_scratch_4 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-tab_bar_height_gui_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_4.clone());
     let (actual, neo_out) = observe(
         &root,
-        &artifacts.join("neo"),
+        &run_scratch_4,
         GuiBackend::LinuxWayland,
         &neo,
         neo_session.env(),
@@ -234,8 +254,10 @@ fn tab_bar_height_matches_gnu_on_wayland() {
 
 #[test]
 fn tab_bar_height_x11_and_wayland_agree_at_equal_font_size() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/tab-bar-height/cross-backend");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-tab-bar-height-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -246,9 +268,13 @@ fn tab_bar_height_x11_and_wayland_agree_at_equal_font_size() {
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))
         .unwrap();
+    let run_scratch_5 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-tab_bar_height_gui_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_5.clone());
     let (gnu, gnu_out) = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_5,
         GuiBackend::LinuxX11,
         &oracle.executable_path(),
         gnu_session.env(),
@@ -258,9 +284,13 @@ fn tab_bar_height_x11_and_wayland_agree_at_equal_font_size() {
     let x11_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("x11-session"))
         .unwrap();
+    let run_scratch_6 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-tab_bar_height_gui_oracle-{}", "x11"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_6.clone());
     let (x11, x11_out) = observe(
         &root,
-        &artifacts.join("x11"),
+        &run_scratch_6,
         GuiBackend::LinuxX11,
         &neo,
         x11_session.env(),
@@ -270,9 +300,15 @@ fn tab_bar_height_x11_and_wayland_agree_at_equal_font_size() {
     let wl_session = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
         .start_session(&artifacts.join("wayland-session"))
         .unwrap();
+    let run_scratch_7 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-tab_bar_height_gui_oracle-{}",
+        "wayland"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_7.clone());
     let (wl, wl_out) = observe(
         &root,
-        &artifacts.join("wayland"),
+        &run_scratch_7,
         GuiBackend::LinuxWayland,
         &neo,
         wl_session.env(),
@@ -302,7 +338,7 @@ fn tab_bar_height_x11_and_wayland_agree_at_equal_font_size() {
 
 fn observe_box_parity(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: &Path,
     session_env: &[(String, String)],
 ) -> (Vec<(String, i64)>, String) {
@@ -313,7 +349,7 @@ fn observe_box_parity(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("box-parser-parity", &fixture),
     )
     .without_paint_proof()
@@ -363,8 +399,10 @@ fn observe_box_parity(
 
 #[test]
 fn box_parser_parity_matches_gnu_x11() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/box-parser-parity/x11");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-tab-bar-height-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -375,9 +413,13 @@ fn box_parser_parity_matches_gnu_x11() {
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))
         .unwrap();
+    let run_scratch_8 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-tab_bar_height_gui_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_8.clone());
     let (gnu, gnu_out) = observe_box_parity(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_8,
         &oracle.executable_path(),
         gnu_session.env(),
     );
@@ -386,8 +428,11 @@ fn box_parser_parity_matches_gnu_x11() {
     let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("neo-session"))
         .unwrap();
-    let (actual, neo_out) =
-        observe_box_parity(&root, &artifacts.join("neo"), &neo, neo_session.env());
+    let run_scratch_9 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-tab_bar_height_gui_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_9.clone());
+    let (actual, neo_out) = observe_box_parity(&root, &run_scratch_9, &neo, neo_session.env());
 
     assert_eq!(
         actual, gnu,

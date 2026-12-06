@@ -62,6 +62,7 @@ const FIXTURE: &str = r#";;; Issue #830 folded automatic-composition coverage re
 
 #[test]
 fn folded_cloud_variation_selector_redisplay_survives_against_gnu() {
+    let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let forced = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
@@ -87,11 +88,8 @@ fn folded_cloud_variation_selector_redisplay_survives_against_gnu() {
     let runtime = std::env::var_os("NEOMACS_RUNTIME_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.clone());
-    let nonce = neomacs_gui_tests::unique_nonce();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/composition-retry-830-{}-{nonce}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-composition-retry-folded-buffer")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let prefix = gnu.parent().unwrap().parent().unwrap();
     let check = Command::new("bash")
@@ -114,7 +112,8 @@ fn folded_cloud_variation_selector_redisplay_survives_against_gnu() {
     // The attested GNU recipe is GTK3/X11, not PGTK. Neo exercises the selected
     // backend; its Wayland result does not establish GNU Wayland behavior.
     for (editor, binary, backend) in [("gnu", &gnu, GuiBackend::LinuxX11), ("neo", &neo, backend)] {
-        let owned = artifacts.join(editor);
+        let owned = neomacs_test_env::TestScratchDir::new("gui-owned-run").unwrap();
+        case_scratch.push(owned.clone());
         fs::create_dir_all(&owned).unwrap();
         let session = DisplayHarness::for_backend(backend)
             .start_session(&owned.join("display"))

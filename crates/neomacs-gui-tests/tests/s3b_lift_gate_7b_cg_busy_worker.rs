@@ -38,13 +38,11 @@ fn neomacs_binary(root: &Path) -> PathBuf {
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
 }
 
-fn scenario_dir(root: &Path, name: &str) -> PathBuf {
-    let dir = root.join(format!(
-        "target/neomacs-gui-tests/s3b-lift-7b-{name}-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
-    let _ = fs::remove_dir_all(&dir);
+fn scenario_dir(_root: &Path, name: &str) -> neomacs_test_env::TestScratchDir {
+    let dir = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-s3b-lift-gate-7b-cg-busy-worker-{name}"
+    ))
+    .expect("create owned GUI scratch");
     fs::create_dir_all(&dir).expect("create s3b 7(b) artifact directory");
     dir
 }

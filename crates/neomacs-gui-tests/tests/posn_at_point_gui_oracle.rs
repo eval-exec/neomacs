@@ -15,7 +15,7 @@ const CASES: usize = 64;
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: PathBuf,
     session_env: &[(String, String)],
 ) -> Vec<String> {
@@ -26,7 +26,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("posn-at-point-oracle", &fixture),
     )
     .without_paint_proof()
@@ -71,9 +71,10 @@ fn observe(
 
 #[test]
 fn posn_at_point_via_posn_at_x_y_and_dx_dy_match_gnu_on_x11() {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts =
-        neomacs_gui_tests::fresh_artifact_dir(root.join("target/neomacs-gui-tests/posn-at-point"));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-posn-at-point-gui-oracle")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -85,13 +86,21 @@ fn posn_at_point_via_posn_at_x_y_and_dx_dy_match_gnu_on_x11() {
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("session"))
         .unwrap();
+    let run_scratch_1 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-posn_at_point_gui_oracle-{}", "gnu"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let gnu = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         oracle.executable_path(),
         &session.env(),
     );
-    let actual = observe(&root, &artifacts.join("neo"), neo, &session.env());
+    let run_scratch_2 =
+        neomacs_test_env::TestScratchDir::new(&format!("gui-posn_at_point_gui_oracle-{}", "neo"))
+            .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
+    let actual = observe(&root, &run_scratch_2, neo, &session.env());
     let diverging: Vec<String> = gnu
         .iter()
         .zip(&actual)

@@ -106,15 +106,19 @@ fn parse(output: &str) -> Vec<MoveStep> {
         .collect()
 }
 
-fn observe(root: &Path, artifacts: &Path, binary: &Path) -> (Vec<MoveStep>, String) {
-    let dir = neomacs_gui_tests::fresh_artifact_dir(artifacts);
+fn observe(
+    root: &Path,
+    artifacts: &neomacs_gui_tests::TestScratchDir,
+    binary: &Path,
+) -> (Vec<MoveStep>, String) {
+    let dir = artifacts;
     let script = dir.join("probe.el");
     let result_path = dir.join("result.txt");
     fs::write(&script, PROBE_EL).expect("write macOS move-frame probe");
     let plan = GuiTestPlan::new(
         GuiBackend::Macos,
         root,
-        &dir,
+        dir,
         GuiScenario::new("macos-move-frame-functions", &script),
     )
     .without_paint_proof()
@@ -152,10 +156,10 @@ fn neo_binary(root: &Path) -> PathBuf {
 #[test]
 fn macos_programmatic_moves_and_maximize_do_not_fire_move_frame_functions_like_gnu() {
     let root = neomacs_infra::workspace_root();
-    let base = root.join(format!(
-        "target/neomacs-gui-tests/macos-move-frame-{}",
-        std::process::id()
-    ));
+    let gnu_artifacts = neomacs_gui_tests::TestScratchDir::new("macos-move-frame-gnu")
+        .expect("create owned GNU scratch");
+    let neo_artifacts = neomacs_gui_tests::TestScratchDir::new("macos-move-frame-neo")
+        .expect("create owned Neo scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -163,8 +167,8 @@ fn macos_programmatic_moves_and_maximize_do_not_fire_move_frame_functions_like_g
     );
     let neo = neo_binary(&root);
 
-    let (gnu, gnu_out) = observe(&root, &base.join("gnu"), &oracle.executable_path());
-    let (actual, neo_out) = observe(&root, &base.join("neo"), &neo);
+    let (gnu, gnu_out) = observe(&root, &gnu_artifacts, &oracle.executable_path());
+    let (actual, neo_out) = observe(&root, &neo_artifacts, &neo);
     assert_eq!(gnu.len(), 6, "GNU output:\n{gnu_out}");
     assert_eq!(actual.len(), 6, "Neomacs output:\n{neo_out}");
 

@@ -54,7 +54,8 @@ fn glyph_box_average(result: &neomacs_gui_tests::GuiRunResult, ch: char) -> Opti
 #[test]
 fn colrv1_emoji_sheet_matches_its_golden() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/golden-emoji-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-golden-emoji-sheet")
+        .expect("create owned GUI scratch");
     let fonts = artifacts.join("fonts");
     fs::create_dir_all(&fonts).unwrap();
     fs::copy(

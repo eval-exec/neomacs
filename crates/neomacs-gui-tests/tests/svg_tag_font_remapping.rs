@@ -34,7 +34,8 @@ fn svg_tag_box_follows_remapped_window_font_without_scaling_its_text_font() {
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let artifacts = root.join("target/neomacs-gui-tests");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-svg-tag-font-remapping")
+        .expect("create owned GUI scratch");
     let backend = GuiBackend::LinuxWayland;
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)

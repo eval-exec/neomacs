@@ -26,7 +26,8 @@ fn real_gui_smoke_generates_surface_readback_png() {
         "build {binary:?} before running the real GUI smoke"
     );
 
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-real-gui-smoke")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");
@@ -121,14 +122,21 @@ fn real_gui_smoke_generates_surface_readback_png() {
 
 #[test]
 fn oversized_xwidget_keeps_its_intrinsic_page_visible_behind_the_window_clip() {
-    assert_oversized_xwidget_page_visible("oversized-xwidget", "oversized-xwidget.el");
+    let mut run_scratch = Vec::new();
+    assert_oversized_xwidget_page_visible(
+        "oversized-xwidget",
+        "oversized-xwidget.el",
+        &mut run_scratch,
+    );
 }
 
 #[test]
 fn static_xwidget_page_survives_renderer_device_replacement() {
+    let mut run_scratch = Vec::new();
     if let Some(stdout) = assert_oversized_xwidget_page_visible(
         "oversized-xwidget-device-reset",
         "oversized-xwidget-device-reset.el",
+        &mut run_scratch,
     ) {
         assert!(
             std::fs::read_to_string(stdout)
@@ -234,7 +242,11 @@ fn xwidget_backend_available(binary: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-fn assert_oversized_xwidget_page_visible(name: &str, fixture: &str) -> Option<PathBuf> {
+fn assert_oversized_xwidget_page_visible(
+    name: &str,
+    fixture: &str,
+    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
+) -> Option<PathBuf> {
     if !cfg!(target_os = "linux") {
         eprintln!("skipping oversized xwidget composition regression; WPE is Linux-only");
         return None;
@@ -265,7 +277,9 @@ fn assert_oversized_xwidget_page_visible(name: &str, fixture: &str) -> Option<Pa
         return None;
     }
 
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-real-gui-smoke")
+        .expect("create owned GUI scratch");
+    run_scratch.push(artifact_root.clone());
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");
@@ -403,7 +417,8 @@ fn imageless_gui_startup_runs_early_init_once_on_the_live_gui_terminal() {
         "build {source_binary:?} before running the imageless GUI startup regression"
     );
 
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-real-gui-smoke")
+        .expect("create owned GUI scratch");
     let staged_dir = artifact_root.join(format!("issue-316-imageless-bin-{}", std::process::id()));
     if staged_dir.exists() {
         std::fs::remove_dir_all(&staged_dir).expect("clear owned imageless binary staging dir");
@@ -493,7 +508,8 @@ fn run_font_selection_oracle(case_filter: Option<&str>) {
     );
     let gnu_emacs = gnu_emacs_binary();
 
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-real-gui-smoke")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");
@@ -590,7 +606,8 @@ fn real_gui_image_size_oracle_matches_gnu_emacs() {
     );
     let gnu_emacs = gnu_emacs_binary();
 
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-real-gui-smoke")
+        .expect("create owned GUI scratch");
     // Per-run result directory: a loaded failure must not be overwritten by a
     // later quiet rerun before its diff is inspected (B74A-1 evidence loss).
     let dir = artifact_root
@@ -696,7 +713,8 @@ fn real_gui_font_info_cache_staleness_oracle_matches_gnu_emacs() {
     );
     let gnu_emacs = gnu_emacs_binary();
 
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-real-gui-smoke")
+        .expect("create owned GUI scratch");
     let dir = artifact_root
         .join(backend.slug())
         .join(format!("font-info-cache-oracle-{}", std::process::id()));
@@ -1007,7 +1025,8 @@ fn real_gui_primary_selection_follows_deactivate_mark_after_prior_ownership() {
         "build {binary:?} before running the PRIMARY ownership regression"
     );
 
-    let artifact_root = workspace_root.join("target/neomacs-gui-tests");
+    let artifact_root = neomacs_test_env::TestScratchDir::new("gui-real-gui-smoke")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");

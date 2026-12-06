@@ -115,7 +115,7 @@ struct Observation {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     backend: GuiBackend,
     binary: &Path,
     environment: &[(String, String)],
@@ -133,7 +133,7 @@ fn observe(
     let mut plan = GuiTestPlan::new(
         backend,
         root,
-        artifacts,
+        &artifacts,
         GuiScenario::new("image-first-property", &fixture),
     )
     .with_program(binary)
@@ -255,13 +255,10 @@ fn assert_painted_size(observation: &Observation, expected: [u32; 2], backend: G
 }
 
 fn compare(backend: GuiBackend) {
+    let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/image-first-property-{}-{}-{}",
-        backend.slug(),
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-image-first-property-gui-oracle")
+        .expect("create owned GUI scratch");
     let fontconfig = crate::desktop_font_pins::desktop_font_fontconfig(&artifacts);
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
@@ -274,9 +271,15 @@ fn compare(backend: GuiBackend) {
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(artifacts.join("gnu-session"))
         .unwrap();
+    let run_scratch_1 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-image_first_property_gui_oracle-{}",
+        "gnu"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_1.clone());
     let reference = observe(
         &root,
-        &artifacts.join("gnu"),
+        &run_scratch_1,
         GuiBackend::LinuxX11,
         &oracle.executable_path(),
         gnu_session.env(),
@@ -309,9 +312,15 @@ fn compare(backend: GuiBackend) {
     let neo_session = DisplayHarness::for_backend(backend)
         .start_session(artifacts.join("neo-session"))
         .unwrap();
+    let run_scratch_2 = neomacs_test_env::TestScratchDir::new(&format!(
+        "gui-image_first_property_gui_oracle-{}",
+        "neo"
+    ))
+    .expect("create owned GUI run scratch");
+    run_scratch.push(run_scratch_2.clone());
     let actual = observe(
         &root,
-        &artifacts.join("neo"),
+        &run_scratch_2,
         backend,
         &neo,
         neo_session.env(),

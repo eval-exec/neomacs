@@ -20,7 +20,8 @@ fn painted_rows(pixels: &image::RgbaImage, colour: [u8; 3]) -> Vec<u32> {
 
 fn check_current_line(case: &str) {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/issue-574/gui-{case}-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-display-line-numbers")
+        .expect("create owned GUI scratch");
     let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
         Ok("wayland") => GuiBackend::LinuxWayland,
         _ => GuiBackend::LinuxX11,
@@ -84,6 +85,7 @@ fn hidden_buffer_newlines_keep_the_current_gutter_on_the_point_line() {
 /// oracle and a real GUI; unsupported setup is a failure, never a skip.
 #[test]
 fn native_line_number_gui_matrix_capacity_matches_attested_gnu() {
+    let mut case_scratch = Vec::new();
     use std::{fs, process::Command};
 
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
@@ -102,11 +104,8 @@ fn native_line_number_gui_matrix_capacity_matches_attested_gnu() {
         stamp,
         neomacs_test_env::fresh_build_stamp::StampVerdict::Verified { .. }
     ));
-    let artifacts = root.join(format!(
-        "target/neomacs-gui-tests/line-number-gui-capacity-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-display-line-numbers")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&artifacts).unwrap();
     let prefix = forced.parent().unwrap().parent().unwrap();
     let check = Command::new("bash")
@@ -140,9 +139,17 @@ fn native_line_number_gui_matrix_capacity_matches_attested_gnu() {
             &root,
             &artifacts,
             session.env(),
+            &mut case_scratch,
         );
-        let neo =
-            run_gui_capacity_editor(&binary, "neo", geometry, &root, &artifacts, session.env());
+        let neo = run_gui_capacity_editor(
+            &binary,
+            "neo",
+            geometry,
+            &root,
+            &artifacts,
+            session.env(),
+            &mut case_scratch,
+        );
         matrix.push(serde_json::json!({"geometry": geometry, "gnu": gnu, "neo": neo}));
     }
     fs::write(
@@ -222,9 +229,11 @@ fn run_gui_capacity_editor(
     root: &std::path::Path,
     artifact_root: &std::path::Path,
     display_env: &[(String, String)],
+    case_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> serde_json::Value {
     use std::fs;
-    let directory = artifact_root.join(geometry).join(editor);
+    let directory = neomacs_test_env::TestScratchDir::new("gui-owned-run").unwrap();
+    case_scratch.push(directory.clone());
     fs::create_dir_all(&directory).unwrap();
     let script = root.join("crates/neomacs-gui-tests/fixtures/line-number-gui-capacity.el");
     let result_path = directory.join("raw-getters-and-state.json");

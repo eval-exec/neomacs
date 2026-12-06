@@ -18,7 +18,8 @@ fn indent_bars_stipple_follows_the_frame_origin() {
         },
     };
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("tmp/issue831/gui-stipple");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-indent-bars-stipple")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

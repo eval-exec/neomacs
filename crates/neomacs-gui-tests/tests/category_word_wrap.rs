@@ -25,7 +25,8 @@ fn assert_geometry(state: &serde_json::Value) {
 #[test]
 fn category_word_wrap_and_kinsoku_match_live_gnu() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!("tmp/category-word-wrap-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-category-word-wrap")
+        .expect("create owned GUI scratch");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/category-word-wrap/init.el");
     let backend = match std::env::var("NEOMACS_GUI_TEST_BACKEND").as_deref() {
         Ok("wayland") => GuiBackend::LinuxWayland,

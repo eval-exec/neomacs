@@ -41,10 +41,8 @@ fn run_rich_pixel_contract(
     scale: u32,
 ) -> GuiRunResult {
     let root = neomacs_infra::workspace_root();
-    let control = root.join("target/neomacs-gui-tests").join(format!(
-        "native-display-scroll-{name}-{}",
-        std::process::id()
-    ));
+    let control = neomacs_test_env::TestScratchDir::new("gui-linux-scroll")
+        .expect("create owned GUI scratch");
     assert!(!control.exists(), "artifact directory must be fresh");
     let session = display
         .start_session(&control)

@@ -34,7 +34,7 @@ impl Drop for OwnedChild {
 }
 
 struct IdentityRun {
-    artifacts: PathBuf,
+    artifacts: neomacs_test_env::TestScratchDir,
     status: ExitStatus,
     expected_identity: String,
 }
@@ -49,13 +49,9 @@ fn neomacs_binary() -> PathBuf {
         .unwrap_or_else(|| workspace_root().join("target/release-fast/neomacs"))
 }
 
-fn owned_artifacts(scenario: &str) -> PathBuf {
-    let root = workspace_root().join("target/neomacs-gui-tests");
-    let unique = neomacs_gui_tests::unique_nonce();
-    neomacs_gui_tests::fresh_artifact_dir(root.join(format!(
-        "terminal-identity-{}-{scenario}-{unique}",
-        std::process::id()
-    )))
+fn owned_artifacts(scenario: &str) -> neomacs_test_env::TestScratchDir {
+    neomacs_test_env::TestScratchDir::new(&format!("gui-terminal-identity-{scenario}"))
+        .expect("create owned GUI scratch")
 }
 
 fn remove_backend_forces(command: &mut Command) {

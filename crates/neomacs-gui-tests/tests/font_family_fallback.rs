@@ -27,17 +27,15 @@ const PHASES: &[&str] = &[
 
 #[test]
 fn default_family_fallback_realization_and_height_remap_match_attested_gnu() {
+    let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "requires the pinned GNU oracle");
     assert_eq!(fs::canonicalize(&gnu).unwrap(), oracle.executable_path());
     let root = neomacs_infra::workspace_root();
-    let dir = root.join(format!(
-        "tmp/neomacs-gui-tests/font-family-fallback-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let dir = neomacs_test_env::TestScratchDir::new("gui-font-family-fallback")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&dir).unwrap();
     attest(&root, &dir, &gnu);
     fs::write(dir.join("oracle-stamp.txt"), oracle.stamp()).unwrap();
@@ -86,10 +84,12 @@ fn default_family_fallback_realization_and_height_remap_match_attested_gnu() {
         let config = &configs[usize::from(initial != MONO)];
         let mut results = Vec::new();
         for (editor, binary) in [("gnu", &gnu), ("neo", &neo)] {
+            let plan_scratch = neomacs_test_env::TestScratchDir::new("gui-editor-run").unwrap();
+            case_scratch.push(plan_scratch.clone());
             let mut plan = GuiTestPlan::new(
                 GuiBackend::LinuxX11,
                 &root,
-                dir.join(name),
+                &plan_scratch,
                 GuiScenario::new(
                     editor,
                     root.join("crates/neomacs-gui-tests/fixtures/font-family-fallback.el"),

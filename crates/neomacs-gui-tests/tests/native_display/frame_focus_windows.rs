@@ -53,10 +53,8 @@ struct FocusTarget {
 #[test]
 fn native_windows_focus_routes_typing_to_the_focused_frame() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/native-display-frame-focus-{}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-frame-focus-windows")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(artifacts.parent().unwrap()).unwrap();
     fs::create_dir(&artifacts).expect("fresh Windows focus artifacts");
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")

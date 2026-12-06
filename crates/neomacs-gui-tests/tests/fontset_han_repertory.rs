@@ -12,11 +12,8 @@ use std::{fs, thread, time::Duration};
 #[test]
 fn han_fontset_rule_with_absent_registry_selects_same_face_as_unicode_registry() {
     let root = neomacs_infra::workspace_root();
-    let run_id = neomacs_gui_tests::unique_nonce();
-    let control = root.join(format!(
-        "tmp/fontset-han-gui-{}-{run_id}",
-        std::process::id()
-    ));
+    let control = neomacs_test_env::TestScratchDir::new("gui-fontset-han-repertory")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&control).unwrap();
     let gnu = EmacsRuntime::gnu_emacs();
     let fonts = control.join("fonts");

@@ -154,9 +154,8 @@ fn run_native_contract(name: &str, fixture: &str, resources: bool) -> GuiRunResu
         GuiBackend::LinuxWayland
     };
     // A unique directory prevents any prior PNG or state file from passing.
-    let artifacts = root
-        .join("target/neomacs-gui-tests")
-        .join(format!("{name}-{}", std::process::id()));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-native-display")
+        .expect("create owned GUI scratch");
     assert!(!artifacts.exists());
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)

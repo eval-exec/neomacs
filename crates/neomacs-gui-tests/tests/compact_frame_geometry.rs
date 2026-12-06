@@ -16,7 +16,8 @@ fn unselected_compact_frame_preserves_geometry_after_parameter_and_font_changes(
     };
     let root = neomacs_infra::crate_root!().join("../..");
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/compact-frame-geometry");
-    let artifacts = root.join("target/neomacs-gui-tests");
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-compact-frame-geometry")
+        .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

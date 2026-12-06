@@ -54,7 +54,9 @@ fn write_diff(path: &Path, gnu: &str, neo: &str) {
 fn kill_buffer_minibuffer_window_refusal_matches_gnu() {
     let root = neomacs_infra::crate_root!().join("../..");
     let backend = GuiBackend::LinuxX11;
-    let artifact_root = root.join("target/neomacs-gui-tests");
+    let artifact_root =
+        neomacs_test_env::TestScratchDir::new("gui-kill-minibuffer-window-gui-oracle")
+            .expect("create owned GUI scratch");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifact_root)
         .expect("display session should start");

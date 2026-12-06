@@ -21,10 +21,8 @@ fn check_coverage(order: &str) {
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/glyph-coverage-{order}-{}",
-        std::process::id()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-glyph-coverage")
+        .expect("create owned GUI scratch");
     let backend = GuiBackend::LinuxWayland;
     std::fs::create_dir_all(&artifacts).unwrap();
     let fontconfig = artifacts.join("fonts.conf");

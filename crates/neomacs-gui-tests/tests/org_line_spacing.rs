@@ -13,11 +13,8 @@ fn org_selection_and_empty_line_cursor_preserve_spacing_and_backgrounds() {
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
-    let artifacts = root.join(format!(
-        "tmp/neomacs-gui-tests/org-line-spacing-{}-{}",
-        std::process::id(),
-        neomacs_gui_tests::unique_nonce()
-    ));
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-org-line-spacing")
+        .expect("create owned GUI scratch");
     let backend = GuiBackend::LinuxWayland;
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)

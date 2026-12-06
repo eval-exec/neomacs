@@ -15,17 +15,15 @@ use std::{
 
 #[test]
 fn fontconfig_hintstyle_preserves_scaled_noto_advances_against_attested_gnu() {
+    let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "attested GNU oracle required");
     assert_eq!(fs::canonicalize(&gnu).unwrap(), oracle.executable_path());
     let root = neomacs_infra::workspace_root();
-    let nonce = neomacs_gui_tests::unique_nonce();
-    let dir = root.join(format!(
-        "tmp/neomacs-gui-tests/font-hinting-advances-{}-{nonce}",
-        std::process::id()
-    ));
+    let dir = neomacs_test_env::TestScratchDir::new("gui-font-hinting-advances")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&dir).unwrap();
     attest(&root, &dir, &gnu);
     fs::write(dir.join("oracle-stamp.txt"), oracle.stamp()).unwrap();
@@ -50,7 +48,8 @@ fn fontconfig_hintstyle_preserves_scaled_noto_advances_against_attested_gnu() {
     assert!(xrdb.status.success(), "{xrdb:?}");
     let mut matrix = Vec::new();
     for policy in ["hintfull", "hintslight"] {
-        let case = dir.join(policy);
+        let case = neomacs_test_env::TestScratchDir::new("gui-owned-run").unwrap();
+        case_scratch.push(case.clone());
         fs::create_dir_all(&case).unwrap();
         let config = fontconfig(&case, &fonts, policy);
         let mut states = Vec::new();
@@ -201,17 +200,15 @@ fn run_editor(plan: GuiTestPlan) -> Value {
 /// xterm.c:27153 always publishes the opened font's native average_width.
 #[test]
 fn fontconfig_frame_columns_follow_native_average_width_against_attested_gnu() {
+    let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "attested GNU oracle required");
     assert_eq!(fs::canonicalize(&gnu).unwrap(), oracle.executable_path());
     let root = neomacs_infra::workspace_root();
-    let nonce = neomacs_gui_tests::unique_nonce();
-    let dir = root.join(format!(
-        "tmp/neomacs-gui-tests/frame-native-average-{}-{nonce}",
-        std::process::id()
-    ));
+    let dir = neomacs_test_env::TestScratchDir::new("gui-font-hinting-advances")
+        .expect("create owned GUI scratch");
     fs::create_dir_all(&dir).unwrap();
     attest(&root, &dir, &gnu);
     fs::write(dir.join("oracle-stamp.txt"), oracle.stamp()).unwrap();
@@ -250,7 +247,8 @@ fn fontconfig_frame_columns_follow_native_average_width_against_attested_gnu() {
     assert!(xrdb.status.success(), "{xrdb:?}");
     let mut matrix = Vec::new();
     for policy in ["hintfull", "hintslight"] {
-        let case = dir.join(policy);
+        let case = neomacs_test_env::TestScratchDir::new("gui-owned-run").unwrap();
+        case_scratch.push(case.clone());
         fs::create_dir_all(&case).unwrap();
         let config = fontconfig(&case, &fonts, policy);
         let mut states = Vec::new();
