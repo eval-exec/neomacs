@@ -7005,6 +7005,9 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         }
     }
     ctx.push_specpdl_root(args[0]);
+    // A completed FileGap output value must stay rooted after its live
+    // destination is published and arbitrary post-read callbacks can collect.
+    let mut _file_output_root = None;
     let result_res: EvalResult = (|| {
         if encode {
             let default_char = codecs.default_char;
@@ -7222,6 +7225,25 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
             reported_coding = updated_reported;
             let decoded_value = decoded.into_value();
             if let Some(hook) = dedicated_hook {
+                if entry == CodingEntry::FileGap
+                    && let Some(MuleDestination::Requested(mule_destination::Request::FileGap {
+                        buffer,
+                    })) = run.mule_destination.as_ref()
+                {
+                    let buffer = *buffer;
+                    let retained = neovm_value::error::RetainedLispValue::from(decoded_value);
+                    let text = retained
+                        .as_ref()
+                        .as_lisp_string()
+                        .expect("decoded text is a string")
+                        .clone();
+                    let produced = run.produced_chars().unwrap_or(text.schars() as i64);
+                    _file_output_root = Some(retained);
+                    let written = mule_destination::Written::from_completed_file_text(
+                        ctx, buffer, coding, &text, produced,
+                    )?;
+                    run.mule_destination = Some(MuleDestination::Written(Box::new(written)));
+                }
                 if let Some(MuleDestination::Written(written)) = run.mule_destination.as_mut() {
                     let produced = run.produced_chars.unwrap_or_else(|| {
                         decoded_value
@@ -7654,13 +7676,27 @@ pub fn file_read_decoding_in_context<H: TextHost>(
     }
 }
 
+/// Numerical file-read budget, distinct from decoded output or physical EOF.
+/// A zero budget can still flush CCL/ISO-2022 output, but never notifies the
+/// file-level after-change callbacks (GNU fileio.c:5132-5136).
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum FileReadBudget {
+    Zero,
+    Positive,
+}
+
 /// File providers keep replacement/affix handling outside the native gap path.
 #[doc(hidden)]
 #[derive(Clone, Copy)]
 pub enum FileDecodeTarget {
     Text,
     /// File I/O completed preparation before acquiring the payload.
-    PreparedInsert(neovm_edit::buffer::BufferId, FileReadDecoding),
+    PreparedInsert(
+        neovm_edit::buffer::BufferId,
+        FileReadDecoding,
+        FileReadBudget,
+    ),
     Visit(neovm_edit::buffer::BufferId),
 }
 
@@ -7801,13 +7837,36 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
     coding: RuntimeCodingSystem,
     target: FileDecodeTarget,
 ) -> Result<DecodedFileBytes, neovm_value::error::Flow> {
+    let visit_requirement = if let FileDecodeTarget::Visit(buffer) = target {
+        let requirement = file_read_decoding_in_context(ctx, coding);
+        // GNU fileio.c:5088-5105 changes VISIT (without REPLACE) to unibyte
+        // only after coding setup. Preserve that decoder while changing its
+        // actual destination storage mode, including when input is empty.
+        if ctx
+            .coding_systems()
+            .registered_coding(coding)
+            .is_some_and(|view| view.for_unibyte())
+        {
+            ctx.buffers_view_mut()
+                .set_buffer_multibyte_flag(buffer, false)
+                .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
+        }
+        Some(requirement)
+    } else {
+        None
+    };
     // GNU captures the common requirement at setup, then combines it with
     // the LIVE destination mode and actual source length at the read boundary.
     let dst_multibyte = ctx
         .buffers()
         .current_buffer()
         .is_none_or(|buffer| buffer.get_multibyte());
-    if let FileDecodeTarget::PreparedInsert(_, requirement) = target {
+    let requirement = match target {
+        FileDecodeTarget::PreparedInsert(_, requirement, _) => Some(requirement),
+        FileDecodeTarget::Visit(_) => visit_requirement,
+        FileDecodeTarget::Text => None,
+    };
+    if let Some(requirement) = requirement {
         let decode = match requirement {
             FileReadDecoding::Flush => true,
             FileReadDecoding::Convert => !bytes.is_empty(),
@@ -7823,16 +7882,16 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
         }
     }
     let mut run = CodingRun::complete_source().with_dst_multibyte(dst_multibyte);
-    if !bytes.is_empty() {
-        let request = match target {
-            FileDecodeTarget::Text => None,
-            FileDecodeTarget::PreparedInsert(buffer, _) => {
-                Some(mule_destination::Request::FileGap { buffer })
-            }
-            FileDecodeTarget::Visit(buffer) => Some(mule_destination::Request::FileGap { buffer }),
-        };
-        run.mule_destination = request.map(MuleDestination::Requested);
-    }
+    let request = match target {
+        FileDecodeTarget::Text => None,
+        // Reaching this point proves the captured decoding/flushing gate.
+        // Flush may need an actual destination even with zero source bytes.
+        FileDecodeTarget::PreparedInsert(buffer, _, _) => {
+            Some(mule_destination::Request::FileGap { buffer })
+        }
+        FileDecodeTarget::Visit(buffer) => Some(mule_destination::Request::FileGap { buffer }),
+    };
+    run.mule_destination = request.map(MuleDestination::Requested);
     let (text, coding_system) = decode_raw_bytes_in_context(
         ctx,
         bytes,
@@ -7847,7 +7906,11 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
     )?;
     if let Some(MuleDestination::Written(written)) = run.mule_destination.take() {
         let produced_chars = run.produced_chars().unwrap_or(text.schars() as i64);
-        if matches!(target, FileDecodeTarget::PreparedInsert(..)) && produced_chars > 0 {
+        if matches!(
+            target,
+            FileDecodeTarget::PreparedInsert(_, _, FileReadBudget::Positive)
+        ) && produced_chars > 0
+        {
             written.notify_after_change(ctx)?;
         }
         written.finish(ctx, false)?;

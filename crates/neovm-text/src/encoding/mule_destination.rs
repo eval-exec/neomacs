@@ -50,6 +50,26 @@ pub(super) struct Written {
 }
 
 impl Written {
+    /// Adopt complete generic output before a FileGap post-read callback.
+    /// File I/O already ran preparation; only production and grouped undo
+    /// remain. The same owner handles Mule's incremental and this complete text.
+    pub(super) fn from_completed_file_text<H: TextHost>(
+        ctx: &mut H,
+        buffer: BufferId,
+        coding: RuntimeCodingSystem,
+        text: &LispString,
+        produced: i64,
+    ) -> Result<Self, Flow> {
+        let produced = CharLen::new(usize::try_from(produced).map_err(|_| invalid_endpoint())?);
+        let mut sink = Sink::begin(ctx, Request::FileGap { buffer })?;
+        // A post-read callback disqualifies the ASCII gap shortcut in GNU.
+        sink.select_production(coding, false)?;
+        let mut written = sink.written();
+        drop(sink);
+        written.complete_production(ctx, text, produced)?;
+        Ok(written)
+    }
+
     pub(super) fn is_file_gap(&self) -> bool {
         self.file_gap
     }
@@ -279,13 +299,21 @@ impl Written {
         } else {
             self.before.char_start()
         };
-        let result = neovm_edit::emacs_core::editfns::signal_after_change_chars(
-            ctx,
-            start,
-            self.before.char_len(),
-            produced,
-        );
-        if let Some(previous) = previous {
+        let result = if self.file_gap {
+            neovm_edit::emacs_core::editfns::signal_file_gap_after_change_chars(
+                ctx, start, produced,
+            )
+        } else {
+            neovm_edit::emacs_core::editfns::signal_after_change_chars(
+                ctx,
+                start,
+                self.before.char_len(),
+                produced,
+            )
+        };
+        if !self.file_gap
+            && let Some(previous) = previous
+        {
             ctx.buffers_view_mut().set_current(previous);
         }
         result
@@ -304,6 +332,9 @@ impl Written {
             matches!(self.production, ProductionUndo::Completed),
             "production precedes post-read conversion"
         );
+        if self.file_gap {
+            return self.file_post_read_conversion(ctx, hook, produced);
+        }
         let previous = ctx.buffers().current_buffer_id();
         let buffer = ctx.buffers().get(self.buffer).ok_or_else(deleted)?;
         let old_chars = buffer.total_char_len().get() as i64;
@@ -350,6 +381,66 @@ impl Written {
             ctx.buffers_view_mut().set_current(previous);
         }
         let produced = result?;
+        restored?;
+        self.produced = produced;
+        Ok(produced)
+    }
+
+    /// FileGap saves the actual conversion buffer around post-read, but GNU
+    /// samples Z/Z_BYTE in the hook-selected buffer before that unwind.
+    fn file_post_read_conversion<H: TextHost>(
+        &mut self,
+        ctx: &mut H,
+        hook: SymId,
+        produced: i64,
+    ) -> Result<i64, Flow> {
+        let buffer = ctx.buffers().get(self.buffer).ok_or_else(deleted)?;
+        let old_chars = buffer.total_char_len().get() as i64;
+        let old_bytes = buffer.total_emacs_byte_len().get() as i64;
+        let undo = RetainedLispValue::from(buffer.get_undo_list());
+        ctx.buffers_view_mut().set_current(self.buffer);
+        ctx.buffers_view_mut()
+            .set_buffer_undo_list(self.buffer, Value::T)
+            .ok_or_else(deleted)?;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.restore_origin(ctx)?;
+            let form = Value::list(vec![
+                Value::symbol("funcall"),
+                quote_value(Value::from_sym_id(hook)),
+                Value::fixnum(produced),
+            ]);
+            // Production's inhibit binding has ended. Hook edits run their
+            // ordinary modification callbacks; only undo is disabled here.
+            let value = ctx.eval_sub(form)?;
+            if !matches!(value.as_fixnum(), Some(n) if n >= 0) {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("wholenump"), value],
+                ));
+            }
+            let current = ctx.buffers().current_buffer().ok_or_else(deleted)?;
+            let char_delta = current.total_char_len().get() as i64 - old_chars;
+            let byte_delta = current.total_emacs_byte_len().get() as i64 - old_bytes;
+            self.produced_bytes = self
+                .produced_bytes
+                .checked_add(byte_delta)
+                .ok_or_else(invalid_endpoint)?;
+            produced
+                .checked_add(char_delta)
+                .ok_or_else(invalid_endpoint)
+        }));
+        // LIFO GNU unwinds restore destination undo, then the conversion's
+        // saved current buffer (coding.c:7894-7900,7834-7847). Its live point
+        // and all completed edits remain, including on signal or native panic.
+        let restored = ctx
+            .buffers_view_mut()
+            .set_buffer_undo_list(self.buffer, *undo.as_ref())
+            .ok_or_else(deleted);
+        ctx.buffers_view_mut().set_current(self.buffer);
+        let produced = match result {
+            Ok(result) => result?,
+            Err(panic) => std::panic::resume_unwind(panic),
+        };
         restored?;
         self.produced = produced;
         Ok(produced)

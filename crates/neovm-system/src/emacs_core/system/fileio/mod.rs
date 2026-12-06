@@ -6925,7 +6925,12 @@ pub(crate) fn builtin_insert_file_contents(
         )?;
         let decoding = early_decoding
             .unwrap_or_else(|| neovm_text::encoding::file_read_decoding_in_context(eval, coding));
-        neovm_text::encoding::FileDecodeTarget::PreparedInsert(current_id, decoding)
+        let budget = if read_end > begin {
+            neovm_text::encoding::FileReadBudget::Positive
+        } else {
+            neovm_text::encoding::FileReadBudget::Zero
+        };
+        neovm_text::encoding::FileDecodeTarget::PreparedInsert(current_id, decoding, budget)
     };
     let contents = decode_insert_file_contents(
         eval,
@@ -6940,7 +6945,7 @@ pub(crate) fn builtin_insert_file_contents(
             coding_system,
             produced_chars,
         } => {
-            let decoded_char_count = if ordinary_insert {
+            let decoded_char_count = if ordinary_insert || (visit && !replace_requested) {
                 produced_chars
             } else {
                 text.schars() as i64

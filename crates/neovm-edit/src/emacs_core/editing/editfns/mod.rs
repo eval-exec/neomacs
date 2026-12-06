@@ -963,6 +963,16 @@ fn signal_after_change_with_kind<H: crate::emacs_core::edit_host::EditHost>(
     old_len: CharLen,
     kind: BufferChangeKind,
 ) -> Result<(), Flow> {
+    signal_after_change_with_reported_chars(host, byte_range, old_len, kind, None)
+}
+
+fn signal_after_change_with_reported_chars<H: crate::emacs_core::edit_host::EditHost>(
+    host: &mut H,
+    byte_range: EmacsByteRange,
+    old_len: CharLen,
+    kind: BufferChangeKind,
+    reported_chars: Option<crate::buffer::CharRange>,
+) -> Result<(), Flow> {
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(());
     };
@@ -1019,8 +1029,13 @@ fn signal_after_change_with_kind<H: crate::emacs_core::edit_host::EditHost>(
         let deferred_fields = {
             let (edit, _vars) = host.edit_and_vars();
             edit.buffers.get(current_id).map(|buf| {
-                let beg_char = buf.emacs_byte_pos_to_char_pos_clamped(byte_range.start());
-                let end_char = buf.emacs_byte_pos_to_char_pos_clamped(byte_range.end());
+                let (beg_char, end_char) = match reported_chars {
+                    Some(chars) => (chars.start(), chars.end()),
+                    None => (
+                        buf.emacs_byte_pos_to_char_pos_clamped(byte_range.start()),
+                        buf.emacs_byte_pos_to_char_pos_clamped(byte_range.end()),
+                    ),
+                };
                 let beg_char = beg_char.get() as i64;
                 let end_char = end_char.get() as i64;
                 let charpos = beg_char + 1; // 1-based, like GNU's PT/charpos.
@@ -1075,12 +1090,18 @@ fn signal_after_change_with_kind<H: crate::emacs_core::edit_host::EditHost>(
         let Some(buf) = host.edit_and_vars().0.buffers.get(current_id) else {
             return Ok(());
         };
-        let beg_char = buf
-            .emacs_byte_pos_to_lisp_char_pos(byte_range.start())
-            .as_i64();
-        let end_char = buf
-            .emacs_byte_pos_to_lisp_char_pos(byte_range.end())
-            .as_i64();
+        let (beg_char, end_char) = match reported_chars {
+            Some(chars) => (
+                chars.start().to_lisp().as_i64(),
+                chars.end().to_lisp().as_i64(),
+            ),
+            None => (
+                buf.emacs_byte_pos_to_lisp_char_pos(byte_range.start())
+                    .as_i64(),
+                buf.emacs_byte_pos_to_lisp_char_pos(byte_range.end())
+                    .as_i64(),
+            ),
+        };
         (beg_char, end_char, old_len.get() as i64)
     };
 
@@ -1171,6 +1192,35 @@ pub fn signal_after_change_chars<H: crate::emacs_core::edit_host::EditHost>(
         after.byte_range(),
         deleted,
         BufferChangeKind::Characters,
+    )
+}
+
+/// GNU FileGap reports logical `PT .. PT + produced_char` after post-read,
+/// even when the hook left PT at Z or production differs from storage units.
+/// Keep those exact Lisp/overlay endpoints, but bound all physical byte
+/// geometry used by caches and tree-sitter to the actual live buffer.
+#[doc(hidden)]
+pub fn signal_file_gap_after_change_chars<H: crate::emacs_core::edit_host::EditHost>(
+    host: &mut H,
+    start: crate::buffer::CharPos0,
+    inserted: CharLen,
+) -> Result<(), Flow> {
+    let reported = crate::buffer::CharRange::from_start_len(start, inserted);
+    let Some(after) = host
+        .edit_and_vars()
+        .0
+        .buffers
+        .current_buffer()
+        .map(|buf| live_edit_range_for_chars(buf, reported))
+    else {
+        return Ok(());
+    };
+    signal_after_change_with_reported_chars(
+        host,
+        after.byte_range(),
+        CharLen::ZERO,
+        BufferChangeKind::Characters,
+        Some(reported),
     )
 }
 
@@ -1444,8 +1494,13 @@ pub fn execute_combined_after_change<H: crate::emacs_core::edit_host::EditHost>(
 
     let _ = list_len;
 
-    // Convert merged 1-based char range back into byte positions for our
-    // signal_after_change typed byte range.
+    // Preserve the merged GNU character endpoints for reporting. They can
+    // extend past Z after a FileGap hook moved PT; only physical cache/byte
+    // geometry is clamped when the merged notification is replayed.
+    let reported = crate::buffer::CharRange::new(
+        LispCharPos1::new(begpos).to_char_pos(),
+        LispCharPos1::new(endpos).to_char_pos(),
+    );
     let byte_range = {
         let (edit, _vars) = host.edit_and_vars();
         let buf = edit.buffers.get(target_id).expect("target buffer");
@@ -1456,7 +1511,13 @@ pub fn execute_combined_after_change<H: crate::emacs_core::edit_host::EditHost>(
     };
     let old_len = CharLen::new((endpos - begpos - change_total).max(0) as usize);
 
-    let result = signal_after_change(host, byte_range, old_len);
+    let result = signal_after_change_with_reported_chars(
+        host,
+        byte_range,
+        old_len,
+        BufferChangeKind::Characters,
+        Some(reported),
+    );
 
     if let Some(prev) = saved_buffer
         && prev != target_id
