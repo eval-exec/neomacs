@@ -825,6 +825,57 @@ pub fn signal_before_insertion_at_emacs_byte_pos<H: crate::emacs_core::edit_host
     .map(|_| ())
 }
 
+/// The empty-read cleanup GNU records immediately before file insertion
+/// preparation. This records eligibility, not a snapshot of a lock pathname:
+/// GNU unlocks the current buffer's live truename after the raw read.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum FileReadLockRollback {
+    NotRequired,
+    UnlockCurrent,
+}
+
+#[doc(hidden)]
+pub fn capture_file_read_lock_rollback<H: crate::emacs_core::edit_host::EditHost>(
+    host: &mut H,
+) -> FileReadLockRollback {
+    let Some(buffer) = host.edit_and_vars().0.buffers.current_buffer() else {
+        return FileReadLockRollback::NotRequired;
+    };
+    let visiting = ["buffer-file-name", "buffer-file-truename"]
+        .iter()
+        .all(|name| {
+            buffer
+                .buffer_local_value(name)
+                .is_some_and(|value| !value.is_nil())
+        });
+    if visiting && buffer.modified_state_value().is_nil() {
+        FileReadLockRollback::UnlockCurrent
+    } else {
+        FileReadLockRollback::NotRequired
+    }
+}
+
+#[doc(hidden)]
+pub fn rollback_empty_file_read_lock<H: crate::emacs_core::edit_host::EditHost>(
+    host: &mut H,
+    rollback: FileReadLockRollback,
+) -> Result<(), Flow> {
+    match rollback {
+        FileReadLockRollback::NotRequired => Ok(()),
+        FileReadLockRollback::UnlockCurrent => {
+            let filename = host
+                .edit_and_vars()
+                .0
+                .buffers
+                .current_buffer()
+                .and_then(|buffer| buffer.buffer_local_value("buffer-file-truename"))
+                .unwrap_or(Value::NIL);
+            host.unlock_file(filename)
+        }
+    }
+}
+
 /// Run GNU's modification-hook protocol for a text-property-only change.
 /// Tree-sitter consumes characters, not properties, so this deliberately does
 /// not create an incremental parser edit.

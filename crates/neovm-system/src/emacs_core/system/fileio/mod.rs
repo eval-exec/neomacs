@@ -6531,6 +6531,12 @@ pub(crate) fn builtin_insert_file_contents(
 
     let visit = args.get(1).is_some_and(|v| v.is_truthy());
     let replace_requested = args.get(4).is_some_and(|v| !v.is_nil());
+    // GNU saves this before filename callbacks; preparation may set it even
+    // when the retained descriptor subsequently yields no bytes.
+    let old_deactivate_mark = RetainedLispValue::from(
+        eval.builtin_var_value_by_name("deactivate-mark")
+            .unwrap_or(Value::NIL),
+    );
     // GNU decides this on entry (src/fileio.c:4125-4127), before a file name
     // handler gets to insert anything into the buffer.
     let empty_undo_list_p = eval
@@ -6755,6 +6761,8 @@ pub(crate) fn builtin_insert_file_contents(
     } else {
         None
     };
+    let mut empty_read_lock_rollback =
+        neovm_edit::emacs_core::editfns::FileReadLockRollback::NotRequired;
     if ordinary_insert {
         // Seek BEFORE arbitrary Lisp, retaining this opened inode across rename
         // or unlink. st_size is only an estimate; omitted END reads the new EOF.
@@ -6771,6 +6779,10 @@ pub(crate) fn builtin_insert_file_contents(
             })?;
         }
         if read_end > begin {
+            // Record the pre-prepare clean visiting state, as GNU's
+            // we_locked_file does. The before hook may change current buffer.
+            empty_read_lock_rollback =
+                neovm_edit::emacs_core::editfns::capture_file_read_lock_rollback(eval);
             let at = eval
                 .edit
                 .buffers
@@ -6790,11 +6802,33 @@ pub(crate) fn builtin_insert_file_contents(
     } else {
         file.read_to_end(&mut contents_bytes)
     };
+    if ordinary_insert && contents_bytes.is_empty() {
+        // GNU fileio.c:5001-5005 does this before closing the descriptor or
+        // reporting an I/O error. A preparation error never reaches here,
+        // and a partial-read error must retain its nonempty-read effects.
+        neovm_edit::emacs_core::editfns::rollback_empty_file_read_lock(
+            eval,
+            empty_read_lock_rollback,
+        )?;
+        let old = *old_deactivate_mark.as_ref();
+        let current = eval
+            .builtin_var_value_by_name("deactivate-mark")
+            .unwrap_or(Value::NIL);
+        if !neovm_value::value::eq_value(&current, &old) {
+            // A direct runtime-cell restore mirrors Vdeactivate_mark = old:
+            // do not run variable watchers a second time. Avoiding an equal
+            // store also preserves locality when no preparation was required.
+            eval.try_set_runtime_binding_by_id(intern("deactivate-mark"), old)?;
+        }
+        // Handler-aware unlock may run Lisp; follow its selected buffer just
+        // as the subsequent GNU decode/late-coding phase does.
+        current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
+    }
+    // Close after zero-read cleanup and before reporting read failure/decode.
+    drop(file);
     read_result.map_err(|err| {
         signal_file_action_error_value(err, "Read error", Value::heap_string(resolved.clone()))
     })?;
-    // No descriptor survives into decoding, auto-coding callbacks or file hooks.
-    drop(file);
     let file_len = contents_bytes.len() as i64;
     let slice = if ordinary_insert {
         contents_bytes.as_slice()
