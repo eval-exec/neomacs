@@ -771,7 +771,7 @@ jobs:
           ./scripts/generate-release-notes.sh \
             --repo "$GITHUB_REPOSITORY" \
             --tag "$GITHUB_REF_NAME" \
-            --release-dir dist \
+            --dist-dir dist \
             --generated-notes generated-release-notes.md \
             --output release-notes.md
 
