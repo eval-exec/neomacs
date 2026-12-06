@@ -2941,6 +2941,12 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         }))
     }
 
+    fn clear_face_cache(&mut self, _thoroughly: bool) {
+        if let Some(metrics) = self.font_metrics.as_mut() {
+            metrics.clear_caches();
+        }
+    }
+
     fn resolve_font_for_spec(
         &mut self,
         request: FontSpecResolveRequest,

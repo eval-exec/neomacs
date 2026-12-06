@@ -6825,3 +6825,83 @@ fn open_by_spec_and_open_platform_match_font_succeed_for_unclassified_directwrit
         .expect("open_platform_match_font must classify Unknown file match before materializing");
     assert_eq!(opened_raw.resolved.identity, entity.matched.identity);
 }
+
+/// GH #840 R3: repeated `open_face_font` queries (e.g. `(window-body-width nil 'remap)`)
+/// must hit `FontMetricsService`'s cache instead of re-running platform font
+/// matching + materialization on every call, while still invalidating on
+/// `clear_caches` and discriminating style/size changes.
+#[test]
+fn open_face_font_caches_steady_state_queries_and_invalidates_on_clear() {
+    let mut svc = make_svc();
+    let first = svc
+        .open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            16,
+        )
+        .expect("open Monospace 16px");
+    for _ in 0..49 {
+        let again = svc
+            .open_face_font(
+                "Monospace",
+                None,
+                400,
+                FontSlant::Normal,
+                FontWidth::Normal,
+                16,
+            )
+            .expect("cached Monospace 16px");
+        assert_eq!(again.resolved.identity, first.resolved.identity);
+        assert_eq!(again.metrics.pixel_size, first.metrics.pixel_size);
+    }
+    assert_eq!(
+        svc.open_face_font_misses(),
+        1,
+        "50 identical open_face_font queries must resolve/open once, got {} misses",
+        svc.open_face_font_misses()
+    );
+
+    // Cache invalidation via clear_caches must re-resolve.
+    svc.clear_caches();
+    let after_clear = svc
+        .open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            16,
+        )
+        .expect("reopen after clear_caches");
+    assert_eq!(after_clear.resolved.identity, first.resolved.identity);
+    assert_eq!(svc.open_face_font_misses(), 2);
+
+    // Distinct pixel size and weight must not alias the cached entry.
+    let size17 = svc
+        .open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            17,
+        )
+        .expect("open Monospace 17px");
+    assert_eq!(size17.metrics.pixel_size, 17);
+    assert_eq!(svc.open_face_font_misses(), 3);
+
+    let _bold = svc
+        .open_face_font(
+            "Monospace",
+            None,
+            700,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            16,
+        )
+        .expect("open Monospace bold 16px");
+    assert_eq!(svc.open_face_font_misses(), 4);
+}

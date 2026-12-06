@@ -3136,6 +3136,118 @@ fn gstring_cache_key_distinguishes_encoded_field_shapes() {
     }
 }
 
+/// GH #840 R3 (#21077): mutating the default face or `face-remapping-alist`
+/// between `window-body-width nil 'remap` calls must observe the new font,
+/// and `(clear-face-cache)` must forward cache invalidation to the display host.
+#[test]
+fn remapped_default_face_font_observes_face_mutation_and_clear_face_cache() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct ClearTrackingHost {
+        clear_calls: Rc<Cell<usize>>,
+        resolve_calls: Rc<Cell<usize>>,
+    }
+    impl neovm_eval::emacs_core::eval::DisplayHost for ClearTrackingHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn resolve_frame_font(
+            &mut self,
+            frame_id: FrameId,
+            request: FrameFontRequest,
+        ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
+            self.resolve_frame_font_query(
+                neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, &request),
+            )
+        }
+        fn resolve_frame_font_query(
+            &mut self,
+            query: neovm_eval::emacs_core::eval::FrameFontQuery,
+        ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
+            self.resolve_calls.set(self.resolve_calls.get() + 1);
+            let px = match query.size {
+                neovm_eval::emacs_core::eval::FrameFontSize::Pixels(p) => p.get(),
+                neovm_eval::emacs_core::eval::FrameFontSize::Points(pt) => {
+                    pt.get().round().max(1.0) as u32
+                }
+                neovm_eval::emacs_core::eval::FrameFontSize::Relative(scale) => {
+                    (12.0 * scale.get()).round().max(1.0) as u32
+                }
+                neovm_eval::emacs_core::eval::FrameFontSize::Default => 12,
+            };
+            let px_i = px as i32;
+            let resolved = resolved_font_match(
+                query.family.as_deref().unwrap_or("Monospace"),
+                None,
+                None,
+                None,
+                FontPxProbeResult {
+                    pixel_size: px,
+                    height: px_i + 2,
+                    ascent: px_i,
+                    descent: 2,
+                    max_width: px_i / 2,
+                    space_width: px_i / 2,
+                    average_width: px_i / 2,
+                },
+                None,
+            );
+            Ok(Some(neovm_eval::emacs_core::eval::ResolvedFrameFont {
+                height_tenths: (px as i32) * 10,
+                font: resolved.font,
+            }))
+        }
+        fn clear_face_cache(&mut self, _thoroughly: bool) {
+            self.clear_calls.set(self.clear_calls.get() + 1);
+        }
+    }
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let frame_id = ensure_selected_gui_frame(&mut eval);
+    let clear_calls = Rc::new(Cell::new(0));
+    let resolve_calls = Rc::new(Cell::new(0));
+    eval.set_display_host(Box::new(ClearTrackingHost {
+        clear_calls: clear_calls.clone(),
+        resolve_calls: resolve_calls.clone(),
+    }));
+
+    eval.eval_str("(set 'face-remapping-alist '((default (:height 160))))")
+        .expect("remap default to 160");
+    let first = resolve_current_buffer_remapped_default_face_font(&mut eval, frame_id)
+        .expect("resolve 160")
+        .expect("font 160");
+    assert_eq!(first.font.metrics.pixel_size, 16);
+
+    // Mutating the remapped face between calls must observe the new font immediately.
+    eval.eval_str("(set 'face-remapping-alist '((default (:height 240))))")
+        .expect("remap default to 240");
+    let second = resolve_current_buffer_remapped_default_face_font(&mut eval, frame_id)
+        .expect("resolve 240")
+        .expect("font 240");
+    assert_eq!(second.font.metrics.pixel_size, 24);
+    assert_eq!(resolve_calls.get(), 2);
+
+    // `(clear-face-cache)` must forward invalidation to the display host.
+    assert_eq!(clear_calls.get(), 0);
+    eval.eval_str("(clear-face-cache)")
+        .expect("clear-face-cache");
+    assert_eq!(clear_calls.get(), 1);
+    eval.eval_str("(clear-face-cache t)")
+        .expect("clear-face-cache thoroughly");
+    assert_eq!(clear_calls.get(), 2);
+}
+
 #[test]
 fn clear_composition_cache_empties_the_shaped_gstring_table() {
     // GNU `Fclear_composition_cache` replaces the whole gstring table and

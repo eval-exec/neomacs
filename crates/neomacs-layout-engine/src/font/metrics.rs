@@ -1064,6 +1064,8 @@ pub struct FontMetricsService {
     /// Number of actual cosmic-text shaping invocations (`shaped_run_cache`
     /// misses). Lets tests prove the measure/render double-shape is deduped.
     n_shape_calls: usize,
+    /// Number of times `open_face_font` resolved/opened a face font on cache miss.
+    n_open_face_font_misses: usize,
     /// Shared GNU-compatible fontset policy and scoring over the active
     /// platform candidate backend (design §7).
     font_resolver: crate::font::resolver::FontResolver,
@@ -1072,6 +1074,11 @@ pub struct FontMetricsService {
     /// Cache: face attrs → the face's resolved primary font. Same generation
     /// contract as the other caches: cleared by `clear_caches`.
     resolved_face_font_cache: HashMap<MetricsCacheKey, Option<LayoutFontHandle>>,
+    /// Cache: face attrs + pixel size → opened `SelectedFontInfo` for
+    /// `open_face_font` (used by `window-body-width nil 'remap` and face-font
+    /// host queries). Cleared by `clear_caches` and keyed by fontset/alternative-
+    /// family generation + device scale.
+    opened_face_font_cache: HashMap<MetricsCacheKey, Option<SelectedFontInfo>>,
     /// Owns lifetime-stable IDs and catalog-local canonical records together.
     /// Ordinary request/cache invalidation leaves these instances untouched.
     font_instances: FontInstanceInterner,
@@ -1401,9 +1408,11 @@ impl FontMetricsService {
             shaped_run_cache: HashMap::default(),
             shaped_run_cache_cap: SHAPED_RUN_CACHE_CAP,
             n_shape_calls: 0,
+            n_open_face_font_misses: 0,
             font_resolver,
             shaper: crate::text_shaper::default_text_shaper(),
             resolved_face_font_cache: HashMap::default(),
+            opened_face_font_cache: HashMap::default(),
             font_instances: FontInstanceInterner::default(),
             coverage_bitmap_fonts: HashMap::default(),
             resolved_char_font_cache: HashMap::default(),
@@ -2073,15 +2082,34 @@ impl FontMetricsService {
         width: FontWidth,
         pixel_size: u32,
     ) -> Option<SelectedFontInfo> {
-        let matched = self.font_resolver.resolve_face_font(
+        let (families, generation) = self.font_resolver.capture_face_family_policy(family)?;
+        let font_size = pixel_size.max(1) as f32;
+        let key = MetricsCacheKey::new_at_fontset_generation(
             family,
-            foundry,
             weight,
-            slant,
-            width,
-            self.selection_size(pixel_size.max(1) as f32),
-        )?;
-        self.open_platform_match_font(&matched, pixel_size)
+            slant.is_italic(),
+            font_size,
+            self.device_scale,
+            generation,
+        )
+        .with_face_style(foundry, slant, width);
+        if let Some(cached) = self.opened_face_font_cache.get(&key) {
+            return cached.clone();
+        }
+        self.n_open_face_font_misses += 1;
+        let result = self
+            .font_resolver
+            .resolve_face_policy(
+                &families,
+                foundry,
+                weight,
+                slant,
+                width,
+                self.selection_size(font_size),
+            )
+            .and_then(|matched| self.open_platform_match_font(&matched, pixel_size));
+        self.opened_face_font_cache.insert(key, result.clone());
+        result
     }
 
     /// Open one exact listed/matched platform face, as `open-font` on a font
@@ -5298,6 +5326,7 @@ impl FontMetricsService {
         self.metrics_cache.clear();
         self.shaped_run_cache.clear();
         self.resolved_face_font_cache.clear();
+        self.opened_face_font_cache.clear();
         self.resolved_char_font_cache.clear();
         self.text_extents_cache.clear();
         self.resolved_cluster_cache.clear();
@@ -5315,6 +5344,11 @@ impl FontMetricsService {
     #[cfg(test)]
     pub(crate) fn shape_calls(&self) -> usize {
         self.n_shape_calls
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_face_font_misses(&self) -> usize {
+        self.n_open_face_font_misses
     }
 
     /// Lower the `shaped_run_cache` entry cap so tests can exercise the

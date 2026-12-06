@@ -721,6 +721,9 @@ pub trait DisplayHost {
     ) -> Result<Option<ResolvedFrameFont>, String> {
         Ok(None)
     }
+    /// Invalidate host-side face/font selection caches on GNU `(clear-face-cache)`
+    /// (`src/xfaces.c:794`).
+    fn clear_face_cache(&mut self, _thoroughly: bool) {}
     fn resolve_font_for_spec(
         &mut self,
         _request: FontSpecResolveRequest,
