@@ -73,23 +73,7 @@ impl RenderApp {
             // never draws the old layout on the resized surface.
             return SubmissionResult::AwaitingContent;
         }
-        if let Some((width, height)) = window_state.synchronize_window_chrome() {
-            let scale_factor = window_state.scale_factor();
-            let (width, height) = crate::render_thread::state::emacs_pixels_from_window_size(
-                width,
-                height,
-                scale_factor,
-            );
-            window_state.note_published_content_size(emacs_frame_id, width, height, scale_factor);
-            self.comms
-                .send_input(crate::thread_comm::InputEvent::WindowResize {
-                    emacs_frame_id,
-                    width,
-                    height,
-                    scale_factor,
-                });
-        }
-        window_state.observe_and_publish_frame_insets(&self.comms, emacs_frame_id);
+        window_state.synchronize_window_chrome_and_publish(&self.comms, emacs_frame_id);
         #[cfg(feature = "video")]
         renderer.begin_video_surface_render();
         window_state

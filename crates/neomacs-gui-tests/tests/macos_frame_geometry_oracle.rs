@@ -271,3 +271,183 @@ fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
         "child frame outer-edges origin must nest inside parent native-edges:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}"
     );
 }
+
+const UNDECORATED_PROBE_EL: &str = r#";;; -*- lexical-binding: t; -*-
+(setq inhibit-startup-screen t
+      initial-scratch-message nil)
+(defvar mac-undec-log nil)
+
+(defun mac-undec-snap (tag)
+  (let* ((g (frame-geometry))
+         (title-size (cdr (assq 'title-bar-size g)))
+         (outer (frame-edges nil 'outer-edges))
+         (native (frame-edges nil 'native-edges))
+         (workarea (frame-monitor-workarea)))
+    (push (format "USNAP %s %s %s %d %d %d %d %d %d %d %d %d %d %d %d"
+                  tag
+                  (if (frame-parameter nil 'undecorated) "t" "nil")
+                  (or (frame-parameter nil 'fullscreen) "nil")
+                  (cdr title-size)
+                  (nth 0 outer) (nth 1 outer) (nth 2 outer) (nth 3 outer)
+                  (nth 0 native) (nth 1 native) (nth 2 native) (nth 3 native)
+                  (nth 2 workarea) (nth 3 workarea)
+                  (frame-outer-height))
+          mac-undec-log)))
+
+(defun mac-undec-run ()
+  (condition-case err
+      (progn
+        (set-frame-position nil 180 140)
+        (sit-for 0.3)
+        (mac-undec-snap "decorated")
+        (set-frame-parameter nil 'undecorated t)
+        (sit-for 0.3)
+        (mac-undec-snap "undecorated")
+        (set-frame-parameter nil 'fullscreen 'maximized)
+        (sit-for 0.3)
+        (mac-undec-snap "undec-maximized")
+        (set-frame-parameter nil 'fullscreen nil)
+        (sit-for 0.3)
+        (mac-undec-snap "undec-restored")
+        (set-frame-parameter nil 'undecorated nil)
+        (sit-for 0.3)
+        (mac-undec-snap "redecorated")
+        (with-temp-file (getenv "NEOMACS_MAC_GEOM_RESULT")
+          (dolist (line (nreverse mac-undec-log))
+            (insert line "\n"))
+          (insert "MAC-UNDEC-PASS\n")))
+    (error
+     (with-temp-file (getenv "NEOMACS_MAC_GEOM_RESULT")
+       (insert (format "ERR %S\n" err)))))
+  (kill-emacs 0))
+
+(run-at-time 0.5 nil #'mac-undec-run)
+"#;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct UndecSnap {
+    tag: String,
+    undecorated: bool,
+    fullscreen: String,
+    title_h: i64,
+    outer: [i64; 4],
+    native: [i64; 4],
+    workarea_wh: (i64, i64),
+    outer_h: i64,
+}
+
+fn parse_undec(output: &str) -> Vec<UndecSnap> {
+    output
+        .lines()
+        .filter_map(|line| line.strip_prefix("USNAP "))
+        .map(|record| {
+            let f: Vec<&str> = record.split_whitespace().collect();
+            assert_eq!(f.len(), 15, "malformed USNAP record: {record}");
+            let n = |idx: usize| f[idx].parse::<i64>().expect("integer field");
+            UndecSnap {
+                tag: f[0].to_owned(),
+                undecorated: f[1] == "t",
+                fullscreen: f[2].to_owned(),
+                title_h: n(3),
+                outer: [n(4), n(5), n(6), n(7)],
+                native: [n(8), n(9), n(10), n(11)],
+                workarea_wh: (n(12), n(13)),
+                outer_h: n(14),
+            }
+        })
+        .collect()
+}
+
+fn observe_undec(root: &Path, artifacts: &Path, binary: &Path) -> (Vec<UndecSnap>, String) {
+    let dir = neomacs_gui_tests::fresh_artifact_dir(artifacts);
+    let script = dir.join("undec-probe.el");
+    let result_path = dir.join("result.txt");
+    fs::write(&script, UNDECORATED_PROBE_EL).expect("write macOS undecorated probe");
+    let plan = GuiTestPlan::new(
+        GuiBackend::Macos,
+        root,
+        &dir,
+        GuiScenario::new("macos-undecorated-geometry", &script),
+    )
+    .without_paint_proof()
+    .with_program(binary.to_path_buf())
+    .with_args([
+        "-Q".to_string(),
+        "-l".to_string(),
+        script.display().to_string(),
+    ])
+    .with_env(
+        "NEOMACS_MAC_GEOM_RESULT",
+        result_path.to_string_lossy().into_owned(),
+    );
+    let result = plan
+        .run_with(
+            &mut ProcessGuiCommandRunner,
+            GuiRunOptions::with_timeout(Duration::from_secs(15)),
+        )
+        .unwrap();
+    let stderr = fs::read_to_string(&result.artifacts.stderr).unwrap_or_default();
+    let raw = fs::read_to_string(&result_path).unwrap_or_default();
+    let context = format!("{result:#?}\noutput:\n{raw}\nstderr:\n{stderr}");
+    assert!(!result.timed_out, "{context}");
+    assert_eq!(result.exit_code, Some(0), "{context}");
+    assert!(raw.contains("MAC-UNDEC-PASS"), "{context}");
+    (parse_undec(&raw), raw)
+}
+
+#[test]
+fn macos_undecorated_toggle_and_maximize_match_gnu_without_resize_storm() {
+    let root = neomacs_infra::workspace_root();
+    let base = root.join(format!(
+        "target/neomacs-gui-tests/macos-undecorated-geometry-{}",
+        std::process::id()
+    ));
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+    assert!(
+        oracle.is_attested(),
+        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+    );
+    let neomacs_bin = neo_binary(&root);
+
+    let (gnu, gnu_out) = observe_undec(&root, &base.join("gnu"), &oracle.executable_path());
+    let (neo, neo_out) = observe_undec(&root, &base.join("neo"), &neomacs_bin);
+
+    assert_eq!(gnu.len(), 5, "GNU output:\n{gnu_out}");
+    assert_eq!(neo.len(), 5, "Neomacs output:\n{neo_out}");
+
+    for (g, a) in gnu.iter().zip(neo.iter()) {
+        assert_eq!(a.tag, g.tag);
+        assert_eq!(
+            a.undecorated, g.undecorated,
+            "undecorated mismatch at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+            a.tag
+        );
+        assert_eq!(
+            a.fullscreen, g.fullscreen,
+            "fullscreen mismatch at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+            a.tag
+        );
+        assert_eq!(
+            a.title_h, g.title_h,
+            "title-bar-size height mismatch at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+            a.tag
+        );
+    }
+
+    // Undecorated maximized frame must span the display workarea like GNU.
+    let g_max = &gnu[2];
+    let a_max = &neo[2];
+    assert_eq!(a_max.tag, "undec-maximized");
+    assert_eq!(
+        (
+            a_max.outer[2] - a_max.outer[0],
+            a_max.outer[3] - a_max.outer[1]
+        ),
+        a_max.workarea_wh,
+        "undecorated maximized outer span must fill workarea:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}"
+    );
+    assert_eq!(
+        a_max.outer_h, g_max.outer_h,
+        "undecorated maximized outer height must match GNU:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}"
+    );
+}

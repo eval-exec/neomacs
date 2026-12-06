@@ -100,7 +100,9 @@ impl RenderApp {
             }
             WindowCommand::SetWindowDecorations { decorated } => {
                 if let Some(window) = self.frame_windows.primary_window_mut() {
+                    let target_fid = window.render.emacs_frame_id;
                     window.set_decorations(decorated);
+                    window.synchronize_window_chrome_and_publish(&self.comms, target_fid);
                 }
             }
             WindowCommand::SetFramePointerVisible { frame, visible } => {
@@ -298,6 +300,11 @@ impl RenderApp {
                     .chrome_mut()
                     .decorations_enabled = decorated;
                 self.frame_windows.set_top_level_decorations(decorated);
+                let comms = &self.comms;
+                self.frame_windows.for_each_top_level_window_mut(|window| {
+                    let target_fid = window.render.emacs_frame_id;
+                    window.synchronize_window_chrome_and_publish(comms, target_fid);
+                });
             }
             WindowCommand::RequestAttention { urgent } => {
                 if let Some(window) = self

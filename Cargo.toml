@@ -554,11 +554,13 @@ strip = "none"
 # Windows precision touchpad panning, Windows Ctrl+Alt command-chord key
 # values, native input event timestamps, X11 connection-loss routing, X11
 # XDND drag-state reset/flush, the focused seat's Wayland clipboard offer
-# exposed through `ActiveEventLoopExtWayland::clipboard_offer`, and macOS
+# exposed through `ActiveEventLoopExtWayland::clipboard_offer`, macOS
 # `MainRunLoop::queue_closure` calling `CFRunLoopWakeUp` after
 # `CFRunLoopPerformBlock` so closures queued from `BeforeWaiting` /
-# `AboutToWait` wake `ControlFlow::Wait` without an extra event).
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "4ab93cbd2a7a2dd42d42f05c6d1701341b074366" }
+# `AboutToWait` wake `ControlFlow::Wait` without an extra event, and macOS
+# `WindowDelegate::is_zoomed`/`set_maximized` checking/updating borderless
+# frames without mutating `NSWindow.styleMask` inside `is_maximized()`).
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "5a3420e71a9efda74e46b40cfd98e884b6c21a83" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).

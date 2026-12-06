@@ -2435,6 +2435,28 @@ impl GuiFrameWindowState {
         (size != previous_size).then_some(size)
     }
 
+    /// Re-apply native chrome policy, publish any resulting content-size change
+    /// to Lisp, and emit any changed native frame insets.
+    pub(super) fn synchronize_window_chrome_and_publish(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        if let Some((width, height)) = self.synchronize_window_chrome() {
+            let scale_factor = self.scale_factor();
+            let (width, height) =
+                super::state::emacs_pixels_from_window_size(width, height, scale_factor);
+            self.note_published_content_size(emacs_frame_id, width, height, scale_factor);
+            comms.send_input(crate::thread_comm::InputEvent::WindowResize {
+                emacs_frame_id,
+                width,
+                height,
+                scale_factor,
+            });
+        }
+        self.observe_and_publish_frame_insets(comms, emacs_frame_id);
+    }
+
     pub(super) fn content_size(&self) -> (u32, u32) {
         match &self.lifecycle {
             FrameLifecycle::Active { native, .. } => native.content_size(),
@@ -2792,6 +2814,7 @@ impl GuiFrameWindowState {
                 native.window_chrome.invalidate();
                 native.window.set_decorations(decorated);
                 self.render.compositor.dirty = true;
+                native.window.request_redraw();
             }
             FrameLifecycle::Pending { chrome, .. } => {
                 chrome.decorations_enabled = decorated;
