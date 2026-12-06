@@ -1622,25 +1622,34 @@ fn consecutive_scroll_commands_preserve_the_original_goal_past_short_rows() {
         }
     })
     .expect("install the layout-query handler");
+    // GNU `syms_of_window` (`src/window.c:9195-9196`) seeds `scroll-command` on
+    // both `scroll-up` and `scroll-down` at bootstrap; no manual `put` needed.
     let result = eval
         .eval_str(
             r#"(let ((noninteractive nil)
       (scroll-preserve-screen-position 'always) (last-command nil))
-      (put 'scroll-up 'scroll-command t)
       (goto-char 6) (set-window-start nil 1 t)
       (scroll-up 1)
       (let ((short-row (list (window-start) (point))))
         (setq last-command 'scroll-up)
         (scroll-up 1)
         (let ((long-row (list (window-start) (point))))
-          (goto-char 16) (setq last-command 'forward-char)
-          (scroll-up 1)
-          (list short-row long-row (list (window-start) (point))))))"#,
+          (setq last-command 'scroll-down)
+          (scroll-down 1)
+          (let ((back-short (list (window-start) (point))))
+            (setq last-command 'scroll-down)
+            (scroll-down 1)
+            (let ((back-long (list (window-start) (point))))
+              (set-window-start nil 14 t)
+              (goto-char 16) (setq last-command 'forward-char)
+              (scroll-up 1)
+              (list short-row long-row back-short back-long
+                    (list (window-start) (point))))))))"#,
         )
         .expect("retain the original pixel goal across scroll commands");
     assert_eq!(
         neovm_core::emacs_core::print::print_value(&result),
-        "((12 13) (14 19) (25 27))"
+        "((12 13) (14 19) (12 13) (1 6) (25 27))"
     );
 }
 

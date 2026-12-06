@@ -7,6 +7,18 @@
 pub(crate) fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray) {
     use neovm_value::value::Value;
 
+    // GNU window.c:9191-9196 (`syms_of_window`):
+    //   DEFSYM (Qscroll_up, "scroll-up");
+    //   DEFSYM (Qscroll_down, "scroll-down");
+    //   DEFSYM (Qscroll_command, "scroll-command");
+    //   Fput (Qscroll_up, Qscroll_command, Qt);
+    //   Fput (Qscroll_down, Qscroll_command, Qt);
+    for name in ["scroll-up", "scroll-down"] {
+        obarray
+            .put_property(name, "scroll-command", Value::T)
+            .expect("scroll-command plist should always be valid during init");
+    }
+
     // window.c:9541 DEFVAR_LISP,
     // `window_dead_windows_table = CALLN (Fmake_hash_table, QCweakness, Qvalue)'.
     // The weakness is the point: `record_killed_window' puts every dead window
