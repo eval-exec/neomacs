@@ -18,6 +18,7 @@ thiserror.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
+neomacs-test-env.workspace = true
 ttf-parser.workspace = true
 
 [lints]

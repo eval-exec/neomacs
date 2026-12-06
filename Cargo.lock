@@ -4198,6 +4198,7 @@ dependencies = [
  "flate2",
  "fs4",
  "neomacs-infra",
+ "neomacs-test-env",
  "sha2",
  "tar",
  "thiserror 2.0.20",

@@ -74,6 +74,10 @@ fn fixture_fetch_message_names_the_url_the_pin_and_the_io_error() {
 
 #[test]
 fn offline_policy_parses_env_values_and_fails_closed_without_network() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "offline_policy_parses_env_values_and_fails_closed_without_ne",
+    )
+    .expect("create owned test scratch");
     assert_eq!(
         resolve_font_fixture_fetch_policy(None),
         FontFixtureFetchPolicy::FetchOnMiss
@@ -93,8 +97,10 @@ fn offline_policy_parses_env_values_and_fails_closed_without_network() {
         );
     }
 
-    let empty =
-        std::env::temp_dir().join(format!("neomacs-test-fonts-offline-{}", std::process::id()));
+    let empty = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neomacs-test-fonts-offline-{}", std::process::id()));
     let _ = fs::remove_dir_all(&empty);
 
     // Missing FreeSerif in CacheOnly mode must fail closed with MissingCached,
