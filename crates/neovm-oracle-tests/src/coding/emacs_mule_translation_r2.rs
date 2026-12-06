@@ -434,3 +434,53 @@ fn emacs_mule_translation_file_ascii_nil_table_keeps_ordinary_undo_point() {
         ]],
     );
 }
+
+// ASCII shortcut EOL/post-read controls observed on frozen f0c58d1aaf.
+#[test]
+fn emacs_mule_translation_file_ascii_undo_eol_and_post_read_controls() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defun df-file-undo-normalize (entries)
+  (mapcar (lambda (entry)
+            (if (and (consp entry) (eq (car entry) t)) '(t . TIME) entry)) entries))
+(defun df-file-undo-case (source coding kind)
+  (let ((file (make-temp-file "df-file-undo-")))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region source nil file nil 'silent))
+          (with-temp-buffer
+            (insert "OLD")
+            (set-buffer-modified-p nil)
+            (buffer-enable-undo)
+            (setq buffer-undo-list nil)
+            (goto-char 4)
+            (undo-boundary)
+            (goto-char 1)
+            (let ((coding-system-for-read coding)
+                  (enable-character-translation t)
+                  (standard-translation-table-for-decode
+                   (when kind
+                     (let ((table (make-char-table 'translation-table)))
+                       (if (eq kind 'active) (aset table ?a ?Z) (aset table ?x ?X))
+                       table))))
+              (let ((result (condition-case err (nth 1 (insert-file-contents file))
+                              (error (list 'error err)))))
+                (list (string-to-list source) coding kind result
+                      (string-to-list (buffer-string)) (point)
+                      (df-file-undo-normalize buffer-undo-list))))))
+      (delete-file file))))
+(defun df-file-undo-noop (len) len)
+(define-coding-system 'df-file-undo-post "No-op postread forces full decode"
+  :coding-type 'emacs-mule :charset-list 'emacs-mule :mnemonic ?T :eol-type 'unix
+  :post-read-conversion #'df-file-undo-noop)
+(list
+ (df-file-undo-case (unibyte-string ?a 13) 'emacs-mule-dos nil)
+ (df-file-undo-case (unibyte-string ?a 13 10) 'emacs-mule-dos nil)
+ (df-file-undo-case (unibyte-string ?a 13) 'emacs-mule-mac nil)
+ (df-file-undo-case (unibyte-string ?a ?b ?c) 'df-file-undo-post nil)))"###,
+        expect![[
+            r###""OK (((97 13) emacs-mule-dos nil 2 (97 13 79 76 68) 1 ((1 . 3) 4 (t . TIME))) ((97 13 10) emacs-mule-dos nil 2 (97 10 79 76 68) 1 ((1 . 3) 4 (t . TIME))) ((97 13) emacs-mule-mac nil 2 (97 10 79 76 68) 1 ((1 . 3) 4 (t . TIME))) ((97 98 99) df-file-undo-post nil 3 (97 98 99 79 76 68) 1 ((1 . 4) (t . TIME))))""###
+        ]],
+    );
+}
