@@ -802,9 +802,7 @@ pub fn signal_before_text_change<H: crate::emacs_core::edit_host::EditHost>(
 /// practice fully materialize -- the inserted text before it could signal.
 /// This signature removes that obligation from the type, so the pre-hook
 /// snapshot cannot be reintroduced by accident.  See DIVERGENCES.md 164.
-pub(crate) fn signal_before_insertion_at_emacs_byte_pos<
-    H: crate::emacs_core::edit_host::EditHost,
->(
+pub fn signal_before_insertion_at_emacs_byte_pos<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     byte_pos: EmacsBytePos,
 ) -> Result<(), Flow> {

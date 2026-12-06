@@ -12,19 +12,10 @@ use neovm_value::heap_types::LispString;
 use neovm_value::tagged::SymbolMode;
 
 #[derive(Clone, Copy)]
-pub(super) enum GapPreparation {
-    Prepare,
-    NotRequired,
-}
-
-#[derive(Clone, Copy)]
 pub(super) enum Request {
     Insert(BufferId),
     Replace(BufferId, EmacsByteRange),
-    FileGap {
-        buffer: BufferId,
-        preparation: GapPreparation,
-    },
+    FileGap { buffer: BufferId },
 }
 
 impl Request {
@@ -465,10 +456,7 @@ impl<'a, H: TextHost> Sink<'a, H> {
                     .ok_or_else(deleted)?;
             }
             let prepared_range = match request {
-                Request::FileGap {
-                    preparation: GapPreparation::NotRequired,
-                    ..
-                } => range,
+                Request::FileGap { .. } => range,
                 _ => neovm_edit::emacs_core::editfns::PendingTextEdit::new(
                     range,
                     neovm_edit::emacs_core::editfns::RemeasureRule::ReplaceRange,

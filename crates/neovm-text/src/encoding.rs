@@ -7586,6 +7586,7 @@ pub enum DecodedFileBytes {
     Text {
         text: neovm_value::heap_types::LispString,
         coding_system: neovm_value::intern::SymId,
+        produced_chars: i64,
     },
     AlreadyInserted {
         coding_system: neovm_value::intern::SymId,
@@ -7598,7 +7599,8 @@ pub enum DecodedFileBytes {
 #[derive(Clone, Copy)]
 pub enum FileDecodeTarget {
     Text,
-    Insert(neovm_edit::buffer::BufferId),
+    /// File I/O completed preparation before acquiring the payload.
+    PreparedInsert(neovm_edit::buffer::BufferId),
     Visit(neovm_edit::buffer::BufferId),
 }
 
@@ -7739,6 +7741,25 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
     coding: RuntimeCodingSystem,
     target: FileDecodeTarget,
 ) -> Result<DecodedFileBytes, neovm_value::error::Flow> {
+    if bytes.is_empty() && matches!(target, FileDecodeTarget::PreparedInsert(_)) {
+        let coding = context_coding_name(ctx, Value::from_sym_id(coding.symbol()))?;
+        let flush = ctx
+            .coding_systems()
+            .registered_coding(coding)
+            .is_some_and(|view| {
+                let kind = view.coding_type();
+                kind == intern("iso-2022") || kind == intern("ccl")
+            });
+        // GNU fileio.c:5107: a post-read hook requires decoding, but only
+        // ISO-2022/CCL setup requires flushing an empty source (coding.c:5747/5812).
+        if !flush {
+            return Ok(DecodedFileBytes::Text {
+                text: neovm_value::heap_types::LispString::from_unibyte(Vec::new()),
+                coding_system: coding.symbol(),
+                produced_chars: 0,
+            });
+        }
+    }
     // GNU decode_coding_gap uses the actual destination buffer's mode,
     // including for retained raw-text :post-read-conversion hooks. A coding
     // system's :for-unibyte flag governs string returns, not file insertion.
@@ -7750,14 +7771,10 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
     if !bytes.is_empty() {
         let request = match target {
             FileDecodeTarget::Text => None,
-            FileDecodeTarget::Insert(buffer) => Some(mule_destination::Request::FileGap {
-                buffer,
-                preparation: mule_destination::GapPreparation::Prepare,
-            }),
-            FileDecodeTarget::Visit(buffer) => Some(mule_destination::Request::FileGap {
-                buffer,
-                preparation: mule_destination::GapPreparation::NotRequired,
-            }),
+            FileDecodeTarget::PreparedInsert(buffer) => {
+                Some(mule_destination::Request::FileGap { buffer })
+            }
+            FileDecodeTarget::Visit(buffer) => Some(mule_destination::Request::FileGap { buffer }),
         };
         run.mule_destination = request.map(MuleDestination::Requested);
     }
@@ -7775,7 +7792,7 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
     )?;
     if let Some(MuleDestination::Written(written)) = run.mule_destination.take() {
         let produced_chars = run.produced_chars().unwrap_or(text.schars() as i64);
-        if matches!(target, FileDecodeTarget::Insert(_)) && produced_chars > 0 {
+        if matches!(target, FileDecodeTarget::PreparedInsert(_)) && produced_chars > 0 {
             written.notify_after_change(ctx)?;
         }
         written.finish(ctx, false)?;
@@ -7785,6 +7802,7 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
         })
     } else {
         Ok(DecodedFileBytes::Text {
+            produced_chars: run.produced_chars().unwrap_or(text.schars() as i64),
             text,
             coding_system,
         })
