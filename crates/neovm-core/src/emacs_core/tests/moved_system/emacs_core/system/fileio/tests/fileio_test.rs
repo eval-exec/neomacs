@@ -5647,6 +5647,7 @@ fn insert_file_contents_visit_decodes_text_enriched_formats() {
                  (delete-region (point-min) (point-max))
                  (insert "hello\n")
                  (setq buffer-file-format '(text/enriched))
+                 (goto-char (point-min))
                  6))
              (setq after-insert-file-functions
                    (list (lambda (len)

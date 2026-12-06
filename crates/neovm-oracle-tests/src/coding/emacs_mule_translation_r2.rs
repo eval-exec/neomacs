@@ -627,3 +627,52 @@ fn emacs_mule_translation_file_replace_unwind_restores_marker_in_current_buffer(
         ]],
     );
 }
+
+// Attested contract for the corrected text/enriched unit fixture.
+#[test]
+fn emacs_mule_translation_enriched_format_stub_preserves_decoded_point_origin() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defun df-enriched-stub-case (file valid)
+  (with-temp-buffer
+    (let ((enriched-mode nil))
+      (if valid
+          (defalias 'format-decode
+            (lambda (_format len _visit)
+              (delete-region (point-min) (point-max))
+              (insert "hello\n")
+              (setq buffer-file-format '(text/enriched))
+              (goto-char (point-min))
+              6))
+        (defalias 'format-decode
+          (lambda (_format len _visit)
+            (delete-region (point-min) (point-max))
+            (insert "hello\n")
+            (setq buffer-file-format '(text/enriched))
+            6)))
+      (setq after-insert-file-functions
+            (list (lambda (len)
+                    (setq enriched-mode t)
+                    len)))
+      (let ((result (condition-case err
+                        (list 'count (nth 1 (insert-file-contents file t)))
+                      (error (list 'error err)))))
+        (list valid result (string-to-list (buffer-string))
+              buffer-file-format enriched-mode (point)
+              (and buffer-file-name t))))))
+(let ((file (make-temp-file "df-enriched-stub-" nil ".enriched"))
+      (saved-format (symbol-function 'format-decode))
+      (saved-after after-insert-file-functions))
+  (unwind-protect
+      (progn
+        (let ((coding-system-for-write 'no-conversion))
+          (write-region
+           "Content-Type: text/enriched\n\n<x-color><param>orange red</param>hello</x-color>\n"
+           nil file nil 'silent))
+        (df-enriched-stub-case file t))
+    (fset 'format-decode saved-format)
+    (setq after-insert-file-functions saved-after)
+    (delete-file file))))"###,
+        expect![[r###""OK (t (count 6) (104 101 108 108 111 10) (text/enriched) t 1 t)""###]],
+    );
+}
