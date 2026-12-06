@@ -925,10 +925,7 @@ impl BufferSourceOutputSetup {
         buf_access: &RustBufferAccess<'buf, B>,
         cursor_only: Option<CursorOnlyReplay>,
         scroll: Option<ScrollReplay>,
-        full_walk_retained_chrome: Option<(
-            crate::incremental_layout::RetainedChrome,
-            Option<neovm_core::buffer::LispCharPos1>,
-        )>,
+        full_walk_retained_chrome: Option<crate::buffer_source::window_render::FullWalkChromeCarry>,
     ) -> BufferSourceRenderAttemptOutcome
     where
         B: LayoutBufferView,
@@ -2305,21 +2302,28 @@ impl BufferSourceOutputSetup {
             // query.  This result is discarded rather than presented, so no
             // chrome rows need to be emitted.
             WindowChromeRowSource::PreserveReservedMetrics(WindowChromeMetrics::from_params(params))
-        } else if let Some((ref chrome, expected_end)) = full_walk_retained_chrome
-            && expected_end
-                .is_some_and(|prev_end| prev_end == redisplay_positions.window_end_lisp())
+        } else if let Some(ref carry) = full_walk_retained_chrome
+            && carry.expected_window_start == source.window_start()
             && !evaluator
                 .chrome_dirty()
                 .is_dirty(neovm_core::window::WindowId(params.window_id as u64))
             && !evaluator.gnu_window_needs_mode_line_update(
                 publish_request.frame_id(),
                 neovm_core::window::WindowId(params.window_id as u64),
-                buffer_id,
             )
+            && evaluator
+                .buffer_manager()
+                .get(buffer_id)
+                .is_some_and(|buf| buf.is_modified() == carry.expected_buffer_modified)
+            && carry.expected_redisplay_optimizations.is_none_or(|rev| {
+                rev == evaluator.prevent_redisplay_optimizations_revision(buffer_id)
+            })
         {
-            crate::neovm_bridge::CHROME_ROWS_REUSED
-                .fetch_add(chrome.rows.len(), std::sync::atomic::Ordering::Relaxed);
-            WindowChromeRowSource::for_replay(Some(chrome), None)
+            crate::neovm_bridge::CHROME_ROWS_REUSED.fetch_add(
+                carry.chrome.rows.len(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            WindowChromeRowSource::for_replay(Some(&carry.chrome), None)
         } else {
             WindowChromeRowSource::Recompute
         };

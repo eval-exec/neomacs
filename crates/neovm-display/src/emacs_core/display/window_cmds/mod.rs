@@ -8777,6 +8777,7 @@ pub(crate) fn make_frame_plain_on_terminal(
         .current_buffer()
         .map(|b| b.id())
         .unwrap_or(BufferId(0));
+    let minibuffer_buffer_id = buffers.find_buffer_by_name(" *Minibuf-0*");
     let fid = frames.create_frame_value_on_terminal(name, terminal_id, width, height, buf_id);
     if let Some(frame) = frames.get_mut(fid) {
         // This constructor is exclusively for termcap frames.  Their geometry
@@ -8788,6 +8789,13 @@ pub(crate) fn make_frame_plain_on_terminal(
         frame.char_width = 1.0;
         frame.char_height = 1.0;
         if let Some(minibuffer) = frame.minibuffer_leaf.as_mut() {
+            // GNU `make_frame` (`src/frame.c:1293-1298`): bind the new frame's
+            // mini-window to ` *Minibuf-0*` rather than leaving it on the
+            // root window's current buffer (which would double-count `buf_id`
+            // in `buffer_window_count`).
+            if let Some(minibuffer_buffer_id) = minibuffer_buffer_id {
+                minibuffer.set_buffer(minibuffer_buffer_id);
+            }
             let bounds = *minibuffer.bounds();
             minibuffer.set_bounds(crate::window::Rect::new(
                 bounds.x,

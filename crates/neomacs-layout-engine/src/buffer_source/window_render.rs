@@ -182,6 +182,22 @@ pub(crate) fn reset_viewport_read_retries_for_test() {
     VIEWPORT_READ_RETRIES.with(|cell| cell.set(0));
 }
 
+/// Retained chrome carried from a declined `cursor_only` replay into a
+/// full-walk body pass (e.g. when `display (when ...)` required a body re-walk
+/// without dirtying mode-lines).
+///
+/// Mirrors GNU `redisplay_window` (`src/xdisp.c:21424-21441`, `:21080-21083`):
+/// chrome stays reusable only when `window_start` did not scroll and all four
+/// `chrome_reuse_context` invariants remain intact at consumption time.
+#[derive(Clone)]
+pub(crate) struct FullWalkChromeCarry {
+    pub(crate) chrome: crate::incremental_layout::RetainedChrome,
+    pub(crate) expected_window_start: i64,
+    pub(crate) expected_buffer_modified: bool,
+    pub(crate) expected_redisplay_optimizations:
+        Option<neovm_core::window::RedisplayOptimizationsRevision>,
+}
+
 pub(crate) struct BufferWindowRenderRequest<'a, B>
 where
     B: LayoutBufferView,
@@ -202,10 +218,7 @@ where
     resolved_window_start: ResolvedWindowStart,
     forward_viewport_measurement: Option<ForwardViewportMeasurement>,
     tall_point_row_scroll_mode: TallPointRowScrollMode,
-    full_walk_retained_chrome: Option<(
-        crate::incremental_layout::RetainedChrome,
-        Option<neovm_core::buffer::LispCharPos1>,
-    )>,
+    full_walk_retained_chrome: Option<FullWalkChromeCarry>,
 }
 
 impl<'a, B> BufferWindowRenderRequest<'a, B>
@@ -272,10 +285,7 @@ where
 
     pub(crate) fn with_full_walk_retained_chrome(
         mut self,
-        retained: Option<(
-            crate::incremental_layout::RetainedChrome,
-            Option<neovm_core::buffer::LispCharPos1>,
-        )>,
+        retained: Option<FullWalkChromeCarry>,
     ) -> Self {
         self.full_walk_retained_chrome = retained;
         self

@@ -564,4 +564,73 @@ fn identical_overlay_rebuild_reuses_body_while_matching_gnu_mode_line_scope() {
         engine.borrow().cursor_only_window_ids.contains(&w2_disp),
         "w2 still reuses its identical-overlay body rows via cursor_only"
     );
+
+    // 3. Same-row point move in selected w1 while non-selected b2 changes:
+    //    `windows = Some` makes `gnu_window_needs_mode_line_update` true for
+    //    every non-skipped window, including w1 whose point moved (GNU
+    //    xdisp.c:20479-20496), while w1 still reuses its body via cursor_only.
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-ml1 0 f4u-ml2 0)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (forward-char 1))
+             (save-current-buffer
+               (set-buffer "*f4-b2*")
+               (delete-overlay (car (overlays-in 1 5)))
+               (let ((ov (make-overlay 1 5))) (overlay-put ov 'face 'bold))))"#,
+    )
+    .expect("same-row move in b1 + b2 overlay rebuild");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(
+        counter(&mut eval, "f4u-ml1"),
+        1,
+        "moved-point w1 must refresh mode-line when another window raised windows=Some"
+    );
+    assert_eq!(counter(&mut eval, "f4u-ml2"), 1);
+    assert!(
+        engine.borrow().cursor_only_window_ids.contains(&w1_disp),
+        "w1 still reuses its body via cursor_only on same-row point move"
+    );
+
+    // 4. Untouched w1 with display (when ...) + display-line-numbers +
+    //    show-trailing-whitespace while w2 is selected and rebuilds an overlay
+    //    identically (frame_other_windows_changed == false): w1 must take
+    //    GnuNoRedisplaySkip and evaluate zero (when ...) forms.
+    eval.eval_str(
+        r#"(progn
+             (defvar f4u-wh1 0)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (make-local-variable 'display-line-numbers)
+               (setq display-line-numbers t)
+               (make-local-variable 'show-trailing-whitespace)
+               (setq show-trailing-whitespace t)
+               (put-text-property 1 4 'display
+                                  '(when (progn (setq f4u-wh1 (1+ f4u-wh1)) nil) . "X")))
+             (select-window (next-window)))"#,
+    )
+    .expect("setup w1 display-when + line-numbers + select w2");
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-ml1 0 f4u-ml2 0 f4u-wh1 0)
+             (save-current-buffer
+               (set-buffer "*f4-b2*")
+               (delete-overlay (car (overlays-in 1 5)))
+               (let ((ov (make-overlay 1 5))) (overlay-put ov 'face 'bold))))"#,
+    )
+    .expect("rebuild b2 overlay while w2 selected");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(
+        counter(&mut eval, "f4u-wh1"),
+        0,
+        "untouched w1 with display-when + line-numbers must skip (when ...) evaluation"
+    );
+    assert_eq!(counter(&mut eval, "f4u-ml1"), 0);
+    assert_eq!(counter(&mut eval, "f4u-ml2"), 0);
+    assert!(
+        engine.borrow().gnu_skipped_window_ids.contains(&w1_disp),
+        "untouched w1 with display-when sites must take GnuNoRedisplaySkip"
+    );
 }

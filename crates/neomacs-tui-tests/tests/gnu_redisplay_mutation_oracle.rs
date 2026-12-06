@@ -559,6 +559,8 @@ const IDENTICAL_OVERLAY_AND_DEFAULT_HL_PROBE_EL: &str = r##";;; -*- lexical-bind
 (defvar d5-ov-hl2 0)
 (defvar d5-ov-wh1 0)
 (defvar d5-ov-wh2 0)
+(defvar d5-ov-ml3 0)
+(defvar d5-ov-toggle nil)
 
 (defun d5-ov-main ()
   (let ((output (getenv "D5_OV_OUT")))
@@ -699,7 +701,155 @@ const IDENTICAL_OVERLAY_AND_DEFAULT_HL_PROBE_EL: &str = r##";;; -*- lexical-bind
                         :w1-wh-ran (> d5-ov-wh1 0)
                         :w2-wh-ran (> d5-ov-wh2 0)
                         :ml (list d5-ov-ml1 d5-ov-ml2))
-                  results))
+                  results)
+
+            ;; 8. Same-row point move in selected w1 while non-selected b2 changes:
+            ;;    GNU `update_mode_lines != 0` refreshes every non-skipped window,
+            ;;    including w1 whose point moved (xdisp.c:20479-20496).
+            (with-current-buffer b1
+              (remove-overlays (point-min) (point-max))
+              (remove-text-properties (point-min) (point-max) '(display nil))
+              (erase-buffer)
+              (dotimes (i 40) (insert (format "line-%02d alpha\n" i)))
+              (goto-char (point-min)))
+            (with-current-buffer b2
+              (remove-overlays (point-min) (point-max))
+              (remove-text-properties (point-min) (point-max) '(display nil))
+              (erase-buffer)
+              (insert "beta-01\nbeta-02\n")
+              (goto-char (point-min)))
+            (select-window w1)
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0)
+            (with-current-buffer b1 (forward-char 1))
+            (with-current-buffer b2
+              (let ((ov (make-overlay 1 5))) (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'same-row-pt-move-plus-b2 :ml (list d5-ov-ml1 d5-ov-ml2)) results)
+
+            ;; 9. Untouched window w1 with display (when ...) + display-line-numbers +
+            ;;    show-trailing-whitespace under BOTH windows=Some and windows=None
+            ;;    (frame_other_windows_changed=false).
+            (with-current-buffer b1
+              (goto-char (point-min))
+              (setq-local display-line-numbers t)
+              (setq-local show-trailing-whitespace t)
+              (put-text-property 1 6 'display
+                                 '(when (progn (setq d5-ov-wh1 (1+ d5-ov-wh1)) nil) . "X")))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0)
+            (with-current-buffer b2
+              (remove-overlays 1 5)
+              (let ((ov (make-overlay 1 5))) (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'untouched-lnum-stw-b2-ov :wh1 d5-ov-wh1 :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+            (select-window w2)
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0)
+            (with-current-buffer b2
+              (remove-overlays 1 5)
+              (let ((ov (make-overlay 1 5))) (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'untouched-w1-lnum-stw-sel-w2-ov
+                        :wh1 d5-ov-wh1
+                        :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+
+            ;; 10. window_end changes (display-when expands 1 line into 12 lines)
+            ;;     while window_start stays the same: GNU keeps mode-line (xdisp.c:21424-21441).
+            (select-window w1)
+            (with-current-buffer b1
+              (setq-local display-line-numbers nil)
+              (setq-local show-trailing-whitespace nil)
+              (remove-text-properties (point-min) (point-max) '(display nil))
+              (remove-overlays (point-min) (point-max))
+              (goto-char (point-min))
+              (setq d5-ov-toggle nil)
+              (put-text-property
+               1 6 'display
+               '(when (progn (setq d5-ov-wh1 (1+ d5-ov-wh1)) d5-ov-toggle)
+                  . "E1\nE2\nE3\nE4\nE5\nE6\nE7\nE8\nE9\nE10\nE11\nE12"))
+              (let ((ov (make-overlay 8 12))) (overlay-put ov 'face 'bold)))
+            (redisplay t)
+            (let ((ws-before (window-start w1))
+                  (we-before (window-end w1 t)))
+              (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0 d5-ov-toggle t)
+              (with-current-buffer b1
+                (remove-overlays 8 12)
+                (let ((ov (make-overlay 8 12))) (overlay-put ov 'face 'bold)))
+              (redisplay)
+              (push (list 'wend-changes-wstart-same
+                          :ws-same (= ws-before (window-start w1))
+                          :we-changed (/= we-before (window-end w1 t))
+                          :wh1 (> d5-ov-wh1 0)
+                          :ml (list d5-ov-ml1 d5-ov-ml2))
+                    results))
+
+            ;; 11. window_start changes while window_end stays at EOB:
+            ;;     GNU `try_to_scroll` forces update_mode_line (xdisp.c:21080-21083).
+            (with-current-buffer b1
+              (erase-buffer)
+              (dotimes (i 15) (insert (format "s4-%02d\n" i)))
+              (goto-char (point-min))
+              (setq d5-ov-toggle nil)
+              (put-text-property
+               1 5 'display
+               '(when d5-ov-toggle . "X1\nX2\nX3\nX4\nX5\nX6"))
+              (let ((ov (make-overlay 8 12))) (overlay-put ov 'face 'bold))
+              (set-window-start w1 (point-min))
+              (goto-char (point-max)))
+            (redisplay t)
+            (let ((ws-before (window-start w1))
+                  (we-before (window-end w1 t)))
+              (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-toggle t)
+              (with-current-buffer b1
+                (remove-overlays 8 12)
+                (let ((ov (make-overlay 8 12))) (overlay-put ov 'face 'bold)))
+              (redisplay)
+              (push (list 'wstart-changes-wend-same
+                          :ws-changed (/= ws-before (window-start w1))
+                          :we-same (= we-before (window-end w1 t))
+                          :ml (list d5-ov-ml1 d5-ov-ml2))
+                    results))
+
+            ;; 12. Two frames: shared buffer across frames raises windows=Some,
+            ;;     disjoint buffer on selected frame keeps ml (0 0 0).
+            (let* ((f1 (selected-frame))
+                   (f2 (make-frame))
+                   (b3 (get-buffer-create "*d5-ov-b3*")))
+              (with-current-buffer b1
+                (remove-text-properties (point-min) (point-max) '(display nil))
+                (remove-overlays (point-min) (point-max))
+                (goto-char (point-min))
+                (let ((ov (make-overlay 1 4))) (overlay-put ov 'face 'bold)))
+              (set-window-buffer (frame-selected-window f2) b1)
+              (select-frame f1)
+              (select-window w1)
+              (redisplay t)
+              (setq d5-ov-ml1 0 d5-ov-ml2 0)
+              (with-current-buffer b1
+                (remove-overlays 1 4)
+                (let ((ov (make-overlay 1 4))) (overlay-put ov 'face 'bold)))
+              (redisplay)
+              (push (list 'two-frames-shared-b1 :ml (list d5-ov-ml1 d5-ov-ml2)) results)
+              (with-current-buffer b3
+                (erase-buffer)
+                (insert "frame2-line1\nframe2-line2\n")
+                (setq-local mode-line-format
+                            '((:eval (progn (setq d5-ov-ml3 (1+ d5-ov-ml3)) "M3")))))
+              (set-window-buffer (frame-selected-window f2) b3)
+              (select-frame f1)
+              (select-window w1)
+              (redisplay t)
+              (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-ml3 0)
+              (with-current-buffer b1
+                (remove-overlays 1 4)
+                (let ((ov (make-overlay 1 4))) (overlay-put ov 'face 'bold)))
+              (redisplay)
+              (push (list 'two-frames-disjoint-b1 :ml (list d5-ov-ml1 d5-ov-ml2 d5-ov-ml3))
+                    results)
+              (delete-frame f2)))
           (with-temp-file output
             (prin1 (nreverse results) (current-buffer))
             (terpri (current-buffer))))

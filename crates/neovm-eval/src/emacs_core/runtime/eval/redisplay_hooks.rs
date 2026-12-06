@@ -1523,43 +1523,27 @@ impl Context {
             || state.mode_line_windows.contains(&selected_window)
     }
 
-    /// GNU `redisplay_window` (`src/xdisp.c:17565-17570`, `:20479-20495`):
-    /// whether a non-skipped window owes a mode-line / chrome refresh because
-    /// of pending GNU redisplay marks (`w->update_mode_line`, or
-    /// `update_mode_lines != 0` promoted from `windows_or_buffers_changed`
-    /// when this window is targeted by `PendingScope::Some` or `All`).
+    /// GNU `redisplay_window` (`src/xdisp.c:17565-17570`, `:20479-20496`):
+    /// whether `window_id` on `frame_id` owes a mode-line / chrome refresh in
+    /// the active redisplay pass — either via a per-window `w->update_mode_line`
+    /// mark or because `update_mode_lines` / `windows_or_buffers_changed` is
+    /// nonzero and `needs_no_redisplay(w)` does not skip this window (covering
+    /// `redisplay_text`, `redisplay_windows`, `redisplay_frames`, `f->garbaged`,
+    /// `f->redisplay`, and moved window point).
     pub fn gnu_window_needs_mode_line_update(
         &self,
         frame_id: FrameId,
         window_id: WindowId,
-        buffer_id: BufferId,
     ) -> bool {
         if !self.is_redisplay_pass_active() {
             return false;
         }
         let state = &self.gnu_redisplay_hooks;
-        if state.mode_lines == PendingScope::All
-            || state.windows == PendingScope::All
-            || state.mode_line_windows.contains(&window_id)
-        {
+        if state.mode_line_windows.contains(&window_id) {
             return true;
         }
-        if state.mode_lines == PendingScope::Some || state.windows == PendingScope::Some {
-            if state.redisplay_frames.contains(&frame_id)
-                || state.redisplay_windows.contains(&window_id)
-            {
-                return true;
-            }
-            if self
-                .edit
-                .buffers
-                .shared_text_root_id(buffer_id)
-                .is_some_and(|root| state.redisplay_text.contains(&root))
-            {
-                return true;
-            }
-        }
-        false
+        (state.windows != PendingScope::None || state.mode_lines != PendingScope::None)
+            && !self.gnu_window_needs_no_redisplay(frame_id, window_id)
     }
 
     /// GNU `needs_no_redisplay` (`src/xdisp.c:14213-14231`, `:17578-17580`,

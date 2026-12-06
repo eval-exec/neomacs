@@ -1497,14 +1497,14 @@ impl IncrementalWindowPlan {
 
 /// The current-frame facts a chrome reuse decision compares against.
 fn chrome_reuse_context(
-    frame_id: Option<neovm_core::window::FrameId>,
+    frame_id: neovm_core::window::FrameId,
     params: &WindowParams,
     evaluator: &neovm_core::emacs_core::Context,
     prev: &RetainedWindowMatrix,
 ) -> crate::incremental_layout::ChromeReuseContext {
     let buffer_id = neovm_core::buffer::BufferId(params.buffer_id);
     let window_id = neovm_core::window::WindowId(params.window_id as u64);
-    // GNU `redisplay_window` (`src/xdisp.c:20492-20495`) includes
+    // GNU `redisplay_window` (`src/xdisp.c:20479-20496`) includes
     // `buffer->prevent_redisplay_optimizations_p` (raised by
     // `set-buffer-redisplay`, `xdisp.c:929`) and `update_mode_lines`
     // (promoted from `windows_or_buffers_changed` at `xdisp.c:17565-17570`)
@@ -1514,8 +1514,7 @@ fn chrome_reuse_context(
         accuracy.redisplay_optimizations
             != evaluator.prevent_redisplay_optimizations_revision(buffer_id)
     });
-    let gnu_mode_line_due = frame_id
-        .is_some_and(|fid| evaluator.gnu_window_needs_mode_line_update(fid, window_id, buffer_id));
+    let gnu_mode_line_due = evaluator.gnu_window_needs_mode_line_update(frame_id, window_id);
     crate::incremental_layout::ChromeReuseContext {
         chrome_dirty: prevent_optimizations
             || gnu_mode_line_due
@@ -1525,6 +1524,19 @@ fn chrome_reuse_context(
             .get(buffer_id)
             .is_some_and(|buffer| buffer.is_modified()),
     }
+}
+
+/// Phase-A reuse strategy selected for a non-minibuffer window.
+enum WindowReuseChoice {
+    /// GNU `needs_no_redisplay(w)` (`src/xdisp.c:20479-20480`): preserve the
+    /// prior matrix and chrome verbatim without evaluating body, chrome, or
+    /// `display (when ...)` Lisp.
+    GnuNoRedisplaySkip(crate::incremental_layout::GnuNoRedisplaySkip),
+    /// Reuse the retained body matrix (and chrome when clean) while keeping
+    /// `layout_freshness` current for auxiliary scroll coverage.
+    CursorOnly(CursorOnlyReplay),
+    /// Fall through to prepared-viewport / scroll / edit / full-walk planning.
+    Walk,
 }
 
 /// One frame's retained layout state, parked while another frame is laid out.
@@ -3365,7 +3377,7 @@ impl LayoutEngine {
                 // that, so the cursor-only replay reuses every row.
                 if params.is_minibuffer() {
                     let cursor_only = if crate::incremental_layout::mini_window_still_enabled() {
-                        self.build_cursor_only_replay(params, *layout_box, evaluator)
+                        self.build_cursor_only_replay(frame_id, params, *layout_box, evaluator)
                     } else {
                         None
                     };
@@ -3381,68 +3393,78 @@ impl LayoutEngine {
                     });
                     continue;
                 }
-                let mut cursor_only = self.build_cursor_only_replay(params, *layout_box, evaluator);
-                // When an untouched window's live key already matches verbatim
-                // and cursor-only preserves all of its chrome without evaluating
-                // any Lisp, prefer cursor-only so `layout_freshness` stays
-                // current for auxiliary scroll coverage. Otherwise, if GNU
-                // `needs_no_redisplay(w)` holds (e.g., global `setq-default
-                // header-line-format` / `tab-line-format` / `truncate-lines`
-                // from another buffer, or `%c` chrome on an unmoved window),
-                // take `GnuNoRedisplaySkip` to keep the previous matrix and
-                // chrome verbatim without evaluating body or chrome Lisp.
-                let cursor_only_has_display_when_under_other_window_change = self
-                    .frame_other_windows_changed
-                    && self
-                        .frame_visual_histories
-                        .get(frame_id)
-                        .and_then(|history| {
-                            history.display_when_for(DisplayWindowId::new(params.window_id))
-                        })
-                        .is_some_and(|retention| {
-                            retention.record != crate::display_when::DisplayWhenRecord::NoSites
-                        });
-                let cursor_only_preserves_all_chrome =
-                    !cursor_only_has_display_when_under_other_window_change
-                        && cursor_only.as_ref().is_some_and(|replay| {
-                            replay.chrome.is_some()
-                                || (params.mode_line_height <= 0.0
-                                    && params.header_line_height <= 0.0
-                                    && params.tab_line_height <= 0.0)
-                        });
-                if !cursor_only_preserves_all_chrome
-                    && purpose == LayoutPurpose::Redisplay
+                let cursor_only =
+                    self.build_cursor_only_replay(frame_id, params, *layout_box, evaluator);
+                let wid = DisplayWindowId::new(params.window_id);
+                let core_wid = neovm_core::window::WindowId(params.window_id as u64);
+                let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
+                // Prefer `CursorOnly` only when it evaluates zero Lisp (all
+                // chrome is preserved AND the window either has no `display
+                // (when ...)` sites or can reuse them without evaluation).
+                // Otherwise — including whenever an untouched window carries
+                // `display (when ...)` sites and GNU `needs_no_redisplay(w)`
+                // holds — prefer `GnuNoRedisplaySkip` so body, chrome, and
+                // `display (when ...)` Lisp are all skipped verbatim.
+                let window_has_display_when_sites = self
+                    .frame_visual_histories
+                    .get(frame_id)
+                    .and_then(|history| history.display_when_for(wid))
+                    .is_some_and(|retention| {
+                        retention.record != crate::display_when::DisplayWhenRecord::NoSites
+                    });
+                let cursor_only_is_lisp_free = cursor_only.as_ref().is_some_and(|replay| {
+                    let preserves_all_chrome = replay.chrome.is_some()
+                        || (params.mode_line_height <= 0.0
+                            && params.header_line_height <= 0.0
+                            && params.tab_line_height <= 0.0);
+                    preserves_all_chrome
+                        && (!window_has_display_when_sites
+                            || (!evaluator.gnu_window_needs_no_redisplay(frame_id, core_wid)
+                                && self.can_reuse_display_when_without_eval(
+                                    frame_id, core_wid, buf_id, params, evaluator,
+                                )))
+                });
+                let reuse_choice = if cursor_only_is_lisp_free {
+                    match cursor_only {
+                        Some(replay) => WindowReuseChoice::CursorOnly(replay),
+                        None => WindowReuseChoice::Walk,
+                    }
+                } else if purpose == LayoutPurpose::Redisplay
                     && !params.force_start
+                    && evaluator.gnu_window_needs_no_redisplay(frame_id, core_wid)
+                    && let Some(prev) = self.retained_window_matrices.get(&wid)
+                    && prev.face_generation == committed_face_arena.generation()
+                    && self
+                        .retained_frame
+                        .and_then(|frame| self.frame_visual_histories.get(frame))
+                        .and_then(|history| history.cursor_sources_for(wid))
+                        .is_some_and(|sources| sources.can_replay() && sources.unchanged())
+                    && prev.gnu_accuracy.as_ref().is_some_and(|accuracy| {
+                        accuracy.redisplay_optimizations
+                            == evaluator.prevent_redisplay_optimizations_revision(buf_id)
+                    })
+                    && evaluator
+                        .buffer_manager()
+                        .get(buf_id)
+                        .is_some_and(|buffer| buffer.is_modified() == prev.chrome_modified_flag)
+                    && RetainedWindowKey::gnu_no_redisplay_eligible(&prev.key, key)
+                    && let Some(skip) = prev.gnu_no_redisplay_skip()
+                    && WindowLayoutBox::resolve(
+                        params,
+                        skip.retained_chrome_metrics,
+                        WindowDividerLayout::resolve(params, &frame_params, *window_geometry),
+                    )
+                    .regions()
+                        == skip.display_snapshot.regions
                 {
-                    let wid = DisplayWindowId::new(params.window_id);
-                    let core_wid = neovm_core::window::WindowId(params.window_id as u64);
-                    let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
-                    if evaluator.gnu_window_needs_no_redisplay(frame_id, core_wid)
-                        && let Some(prev) = self.retained_window_matrices.get(&wid)
-                        && prev.face_generation == committed_face_arena.generation()
-                        && self
-                            .retained_frame
-                            .and_then(|frame| self.frame_visual_histories.get(frame))
-                            .and_then(|history| history.cursor_sources_for(wid))
-                            .is_some_and(|sources| sources.can_replay() && sources.unchanged())
-                        && prev.gnu_accuracy.as_ref().is_some_and(|accuracy| {
-                            accuracy.redisplay_optimizations
-                                == evaluator.prevent_redisplay_optimizations_revision(buf_id)
-                        })
-                        && evaluator
-                            .buffer_manager()
-                            .get(buf_id)
-                            .is_some_and(|buffer| buffer.is_modified() == prev.chrome_modified_flag)
-                        && RetainedWindowKey::gnu_no_redisplay_eligible(&prev.key, key)
-                        && let Some(skip) = prev.gnu_no_redisplay_skip()
-                        && WindowLayoutBox::resolve(
-                            params,
-                            skip.retained_chrome_metrics,
-                            WindowDividerLayout::resolve(params, &frame_params, *window_geometry),
-                        )
-                        .regions()
-                            == skip.display_snapshot.regions
-                    {
+                    WindowReuseChoice::GnuNoRedisplaySkip(skip)
+                } else if let Some(replay) = cursor_only {
+                    WindowReuseChoice::CursorOnly(replay)
+                } else {
+                    WindowReuseChoice::Walk
+                };
+                let mut cursor_only = match reuse_choice {
+                    WindowReuseChoice::GnuNoRedisplaySkip(skip) => {
                         window_plans.push(IncrementalWindowPlan {
                             prepared_faces: None,
                             gnu_skip: Some(skip),
@@ -3455,7 +3477,9 @@ impl LayoutEngine {
                         });
                         continue;
                     }
-                }
+                    WindowReuseChoice::CursorOnly(replay) => Some(replay),
+                    WindowReuseChoice::Walk => None,
+                };
                 let mut prepared_faces = None;
                 if cursor_only.is_none() {
                     if let Some((replay, faces, sources)) = self.prepared_viewports.replay(
@@ -3479,7 +3503,7 @@ impl LayoutEngine {
                     if let Some(scroll) = self.build_scroll_replay(params, *layout_box, evaluator) {
                         Some(scroll)
                     } else if let Some(edit) =
-                        self.build_edit_replay(params, *layout_box, evaluator)
+                        self.build_edit_replay(frame_id, params, *layout_box, evaluator)
                     {
                         is_edit = true;
                         Some(edit)
@@ -6745,8 +6769,50 @@ impl LayoutEngine {
         self.retained_frame = Some(frame_id);
     }
 
+    fn can_reuse_display_when_without_eval(
+        &self,
+        frame_id: neovm_core::window::FrameId,
+        window_id: neovm_core::window::WindowId,
+        buf_id: neovm_core::buffer::BufferId,
+        params: &WindowParams,
+        evaluator: &neovm_core::emacs_core::Context,
+    ) -> bool {
+        let wid = DisplayWindowId::new(params.window_id);
+        let accepted_display_when = self
+            .frame_visual_histories
+            .get(frame_id)
+            .and_then(|history| history.display_when_for(wid));
+        let live_overlay_modified_tick = evaluator
+            .buffer_manager()
+            .get(buf_id)
+            .map_or(0, |buffer| buffer.overlay_modified_tick());
+        let overlay_tick_unchanged = self
+            .retained_window_matrices
+            .get(&wid)
+            .is_some_and(|prev| prev.key.overlay_modified_tick == live_overlay_modified_tick);
+        overlay_tick_unchanged
+            && accepted_display_when.is_some_and(|retention| {
+                retention.record == crate::display_when::DisplayWhenRecord::Known
+                    && retention.mode_line_generation == evaluator.chrome_dirty().all_generation()
+            })
+            && !self.prepared_window_ids.contains(&wid)
+            && evaluator
+                .frame_manager()
+                .get(frame_id)
+                .and_then(|frame| frame.find_window(window_id))
+                .and_then(neovm_core::window::Window::window_end_valid)
+                == Some(true)
+            && !evaluator.gnu_redisplay_refuses_cursor_movement()
+            && !self.frame_other_windows_changed
+            && !params.is_minibuffer()
+            && !params.show_trailing_whitespace
+            && !params.display_line_numbers.enabled()
+            && scroll_coverage::inactive_overlay_arrows(evaluator, Some(buf_id))
+    }
+
     fn build_cursor_only_replay(
         &self,
+        frame_id: neovm_core::window::FrameId,
         params: &WindowParams,
         layout_box: WindowLayoutBox,
         evaluator: &neovm_core::emacs_core::Context,
@@ -6817,7 +6883,7 @@ impl LayoutEngine {
         };
         if prev.chrome_reusable_after_cursor_move(
             &replay,
-            chrome_reuse_context(self.retained_frame, params, evaluator, prev),
+            chrome_reuse_context(frame_id, params, evaluator, prev),
         ) && let Some(chrome) = prev.retained_chrome()
         {
             crate::neovm_bridge::CHROME_ROWS_REUSED
@@ -6975,6 +7041,7 @@ impl LayoutEngine {
     /// the buffer. Selected window only.
     fn build_edit_replay(
         &self,
+        frame_id: neovm_core::window::FrameId,
         params: &WindowParams,
         layout_box: WindowLayoutBox,
         evaluator: &neovm_core::emacs_core::Context,
@@ -7309,7 +7376,7 @@ impl LayoutEngine {
                 .chrome_reusable_after_edit_positions(
                     &replay,
                     positions,
-                    chrome_reuse_context(self.retained_frame, params, evaluator, prev),
+                    chrome_reuse_context(frame_id, params, evaluator, prev),
                     |from, to| {
                         (from.max(0)..to.max(0)).any(|cp| {
                             let byte = buffer.char_pos_to_emacs_byte_pos_clamped(
@@ -7319,9 +7386,15 @@ impl LayoutEngine {
                         })
                     },
                 ),
-            crate::incremental_layout::mode_line_gate::ModeLineGate::Gnu => {
-                self.gnu_edit_chrome_decision(prev, &curr_key, &mut replay, params, evaluator)
-            }
+            crate::incremental_layout::mode_line_gate::ModeLineGate::Gnu => self
+                .gnu_edit_chrome_decision(
+                    frame_id,
+                    prev,
+                    &curr_key,
+                    &mut replay,
+                    params,
+                    evaluator,
+                ),
         };
         if keep_chrome && let Some(chrome) = prev.retained_chrome() {
             crate::neovm_bridge::CHROME_ROWS_REUSED
@@ -7348,6 +7421,7 @@ impl LayoutEngine {
     #[inline(never)]
     fn gnu_edit_chrome_decision(
         &self,
+        frame_id: neovm_core::window::FrameId,
         prev: &RetainedWindowMatrix,
         curr_key: &RetainedWindowKey,
         replay: &mut ScrollReplay,
@@ -7388,7 +7462,7 @@ impl LayoutEngine {
             .copied()
             .unwrap_or(dirty_start);
         let frame = EditFrameFacts {
-            chrome: chrome_reuse_context(self.retained_frame, params, evaluator, prev),
+            chrome: chrome_reuse_context(frame_id, params, evaluator, prev),
             selected: params.selected,
             shows_current_buffer: evaluator.buffer_manager().current_buffer_id()
                 == Some(neovm_core::buffer::BufferId(params.buffer_id)),
@@ -7797,39 +7871,13 @@ impl LayoutEngine {
                     .and_then(|history| {
                         history.display_when_for(DisplayWindowId::new(params.window_id))
                     });
-            let live_overlay_modified_tick = evaluator
-                .buffer_manager()
-                .get(buf_id)
-                .map_or(0, |buffer| buffer.overlay_modified_tick());
-            let overlay_tick_unchanged = self
-                .retained_window_matrices
-                .get(&DisplayWindowId::new(params.window_id))
-                .is_some_and(|prev| prev.key.overlay_modified_tick == live_overlay_modified_tick);
             let display_when_reuse = run_prewalk_display_when
                 && cursor_only_replay.is_some()
-                && overlay_tick_unchanged
-                && accepted_display_when.is_some_and(|retention| {
-                    retention.record == crate::display_when::DisplayWhenRecord::Known
-                        && retention.mode_line_generation
-                            == evaluator.chrome_dirty().all_generation()
-                })
-                && !self
-                    .prepared_window_ids
-                    .contains(&DisplayWindowId::new(params.window_id))
                 && !position_publication.is_synchronous_query()
                 && !matches!(&viewport_resolution, ViewportResolutionPhase::Measure(_))
-                && evaluator
-                    .frame_manager()
-                    .get(frame_id)
-                    .and_then(|frame| frame.find_window(window_id))
-                    .and_then(neovm_core::window::Window::window_end_valid)
-                    == Some(true)
-                && !evaluator.gnu_redisplay_refuses_cursor_movement()
-                && !self.frame_other_windows_changed
-                && !params.is_minibuffer()
-                && !params.show_trailing_whitespace
-                && !params.display_line_numbers.enabled()
-                && scroll_coverage::inactive_overlay_arrows(evaluator, Some(buf_id));
+                && self.can_reuse_display_when_without_eval(
+                    frame_id, window_id, buf_id, params, evaluator,
+                );
             let display_when = if let Some(carried) = carried_display_when {
                 carried
             } else if display_when_reuse {
@@ -7886,19 +7934,28 @@ impl LayoutEngine {
                 } else if display_when.allows_body_reuse() && !retained_rows_unverified {
                     (cursor_only_replay, scroll_replay, is_edit, None)
                 } else {
-                    // GNU `redisplay_window` (`src/xdisp.c:20492-20495`, `:21041-21071`):
+                    // GNU `redisplay_window` (`src/xdisp.c:21424-21441`, `:21080-21083`):
                     // when `try_window` re-walks a window whose start, point row,
                     // and mode-line flags did not move, `display_mode_lines` is
-                    // skipped unless `window_end` moves. Keep the verified
-                    // retained chrome when `cursor_only_replay` is dropped solely
-                    // because `display (when ...)` required a body re-walk.
+                    // skipped (even if `window_end` shifts) unless `try_to_scroll`
+                    // moves `window_start`. Keep the verified retained chrome when
+                    // `cursor_only_replay` is dropped solely because `display (when ...)`
+                    // required a body re-walk.
                     let preserved = cursor_only_replay
                         .and_then(|mut replay| replay.chrome.take())
-                        .map(|chrome| {
-                            let prev_end = params
-                                .previous_visible_end
-                                .map(crate::coords::layout_i64_char_pos_to_lisp_char_pos);
-                            (chrome, prev_end)
+                        .and_then(|chrome| {
+                            let prev = self
+                                .retained_window_matrices
+                                .get(&DisplayWindowId::new(params.window_id))?;
+                            Some(crate::buffer_source::window_render::FullWalkChromeCarry {
+                                chrome,
+                                expected_window_start: prev.key.window_start,
+                                expected_buffer_modified: prev.chrome_modified_flag,
+                                expected_redisplay_optimizations: prev
+                                    .gnu_accuracy
+                                    .as_ref()
+                                    .map(|accuracy| accuracy.redisplay_optimizations),
+                            })
                         });
                     (None, None, false, preserved)
                 };
