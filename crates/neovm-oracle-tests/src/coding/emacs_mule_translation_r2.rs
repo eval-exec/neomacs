@@ -340,3 +340,50 @@ fn emacs_mule_translation_destination_mode_follows_before_change() {
         ]],
     );
 }
+
+// Negative post-read RED observed on frozen f0c58d1aaf.
+#[test]
+fn emacs_mule_translation_post_read_negative_count_reaches_caller() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defvar df-post-negative-whole nil)
+(defun df-post-negative-hook (len)
+  (if df-post-negative-whole
+      (delete-region (point-min) (point-max))
+    (delete-region (point) (+ (point) len)))
+  len)
+(define-coding-system 'df-post-negative-mule "Negative produced review"
+  :coding-type 'emacs-mule :charset-list 'emacs-mule :mnemonic ?T :eol-type 'unix
+  :post-read-conversion #'df-post-negative-hook)
+(defun df-post-negative-case (file whole)
+  (with-temp-buffer
+    (insert "PRE" "SUFFIX")
+    (goto-char 4)
+    (let* ((df-post-negative-whole whole)
+           (coding-system-for-read 'df-post-negative-mule)
+           (result (condition-case err
+                       (if file
+                           (nth 1 (insert-file-contents file))
+                         (decode-coding-string (unibyte-string ?a #x81 #xe9 ?- ?-)
+                                               'df-post-negative-mule nil (current-buffer)))
+                     (error (list 'error err)))))
+      (list (if file 'file 'string) whole result
+            (string-to-list (buffer-string)) (point)))))
+(let* ((file (make-temp-file "df-post-negative-"))
+       (enable-character-translation t)
+       (standard-translation-table-for-decode (make-char-table 'translation-table)))
+  (aset standard-translation-table-for-decode ?a ?Z)
+  (unwind-protect
+      (progn
+        (let ((coding-system-for-write 'no-conversion))
+          (write-region (unibyte-string ?a #x81 #xe9 ?- ?-) nil file nil 'silent))
+        (list (df-post-negative-case nil t)
+              (df-post-negative-case file t)
+              (df-post-negative-case nil nil)
+              (df-post-negative-case file nil)))
+    (delete-file file))))"###,
+        expect![[
+            r###""OK ((string t -9 nil 1) (file t (error (wrong-type-argument inserted-chars -9)) nil 1) (string nil 0 (80 82 69 83 85 70 70 73 88) 4) (file nil 0 (80 82 69 83 85 70 70 73 88) 4))""###
+        ]],
+    );
+}
