@@ -75,7 +75,6 @@ pub(crate) mod directory_stream;
 /// string type this conversion binds; the system layer re-exports it.
 pub use neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf;
 
-#[cfg(any(test, feature = "test-support"))]
 use neovm_edit::emacs_core::edit_host::EditHost;
 #[cfg(any(test, feature = "test-support"))]
 use neovm_text::emacs_core::text_host::TextHost;
@@ -6163,6 +6162,12 @@ fn insert_prepared_file_contents(
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     let at = source.point_anchor();
     let char_at = source.point_char_pos();
+    if !text.is_empty() {
+        // Preparation ran Lisp before this live insertion point was captured.
+        // GNU records the physical gap origin after those callbacks return.
+        let byte_at = at.emacs_byte_pos();
+        eval.treesit_begin_buffer_edit(buffer, EmacsByteRange::new(byte_at, byte_at));
+    }
     eval.edit
         .buffers
         .insert_lisp_string_into_buffer(buffer, text)

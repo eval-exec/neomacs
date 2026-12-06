@@ -508,3 +508,71 @@ b=2
     );
     assert_eq!(run_lisp(&EmacsRuntime::neomacs(), &sandbox, form), gnu);
 }
+
+#[test]
+fn file_plain_insertion_parser_edits_use_post_hook_point() {
+    let grammar = grammar_case("python").prepare().unwrap();
+    let sandbox = MelpaSandbox::new("treesit-file-plain-live-point").unwrap();
+    copy_grammar(&grammar, &sandbox.home().join(".emacs.d/tree-sitter"));
+    // A before-change hook moves point from the end to the start. The parser
+    // change must follow the resulting insertion point for ordinary UTF-8 and
+    // raw-text into a unibyte buffer, with and without line/column tracking.
+    let form = concat!(
+        r#"(progn
+ (setq user-emacs-directory "~/.emacs.d/" treesit-extra-load-path nil)
+ (prin1 "#,
+        r###"(progn
+(require 'treesit)
+(defvar plain-events nil)
+(defun plain-before (beg end)
+  (push (list 'before beg end (point)) plain-events)
+  (goto-char 1))
+(let ((file (make-temp-file "plain-parser-live-point-")))
+ (unwind-protect
+  (progn
+   (let ((coding-system-for-write 'no-conversion))
+     (write-region "x=0\n" nil file nil 'silent))
+   (mapcar
+    (lambda (case)
+     (with-temp-buffer
+      (set-buffer-multibyte (cadr case))
+      (insert "a=1\nb=2\n") (goto-char 9)
+      (let* ((treesit-languages-require-line-column-tracking
+              (when (nth 2 case) '(python)))
+             (parser (treesit-parser-create 'python))
+             (old (treesit-parser-root-node parser))
+             (plain-events nil)
+             (coding-system-for-read (car case))
+             (set-auto-coding-function nil) (file-coding-system-alist nil)
+             (before-change-functions (list #'plain-before))
+             (count (nth 1 (insert-file-contents file)))
+             (text (buffer-string))
+             (at (point))
+             (regions (treesit-parser-changed-regions parser)))
+        (list (car case) (nth 2 case) count
+              (nreverse plain-events) at text regions))))
+    '((utf-8-unix t nil) (utf-8-unix t t)
+      (raw-text nil nil) (raw-text nil t))))
+  (delete-file file))))"###,
+        "))"
+    );
+    let gnu = run_lisp(&EmacsRuntime::gnu_emacs(), &sandbox, form);
+    // Exact output from the checked pinned GNU 31.1/a360712c9d oracle.
+    assert_eq!(
+        gnu,
+        r###"((utf-8-unix nil 4 ((before 9 9 9)) 1 "x=0
+a=1
+b=2
+" ((1 . 5))) (utf-8-unix t 4 ((before 9 9 9)) 1 "x=0
+a=1
+b=2
+" ((1 . 5))) (raw-text nil 4 ((before 9 9 9)) 1 "x=0
+a=1
+b=2
+" ((1 . 5))) (raw-text t 4 ((before 9 9 9)) 1 "x=0
+a=1
+b=2
+" ((1 . 5))))"###
+    );
+    assert_eq!(run_lisp(&EmacsRuntime::neomacs(), &sandbox, form), gnu);
+}
