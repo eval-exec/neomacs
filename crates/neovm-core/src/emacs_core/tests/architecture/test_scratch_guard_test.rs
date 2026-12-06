@@ -1919,10 +1919,20 @@ impl<'a> Analyzer<'a> {
                     {
                         let mut returned = None;
                         for (index, steps) in &effects.returns.parameters {
-                            let mut value = parameter_origin(
-                                arguments.get(*index).cloned().unwrap_or_default(),
-                                *steps,
-                            );
+                            let argument = arguments.get(*index).cloned().unwrap_or_default();
+                            let mut value = if matches!(
+                                argument.place,
+                                Place::Relative | Place::RelativeResult
+                            ) {
+                                // A generic parameter summary describes path
+                                // provenance, not the return value's Rust type.
+                                // Unknown trait adapters cannot forward the
+                                // checked value/Result identity through it.
+                                unowned(argument)
+                            } else {
+                                parameter_origin(argument, *steps)
+                            };
+                            value.scratch |= effects.returns.scratch;
                             // An identity parameter can forward an owner; a path
                             // derived from it forwards placement and relative steps.
                             if effects.returns.value_kind != ValueKind::Unknown {
@@ -3991,6 +4001,60 @@ fn scratch_guard_relative_factory_checks_cross_file_extern_aliases() {
         report.findings
     );
     assert_eq!(report.findings[0].file, "crates/fixture/src/tests.rs");
+}
+
+#[test]
+fn scratch_guard_parameter_summaries_do_not_forward_checked_type_identity() {
+    let hits = fixture(
+        r#"struct Wrapper;
+        impl Wrapper { fn unwrap(self) -> PathBuf { PathBuf::from("/tmp/outside") } }
+        trait Convert { fn clone(self) -> Wrapper; }
+        impl Convert for std::io::Result<neomacs_test_env::RelativeTestPath> {
+            fn clone(self) -> Wrapper { Wrapper }
+        }
+        impl Convert for neomacs_test_env::RelativeTestPath {
+            fn clone(self) -> Wrapper { Wrapper }
+        }
+        fn result(value: std::io::Result<neomacs_test_env::RelativeTestPath>) -> Wrapper {
+            value.clone()
+        }
+        fn convert_checked(value: neomacs_test_env::RelativeTestPath) -> Wrapper { value.clone() }
+        fn test_result() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = result(::neomacs_test_env::RelativeTestPath::new("child")).unwrap();
+            fs::write(dir.path().join(path), b"x").unwrap();
+        }
+        fn test_checked() {
+            let dir = tempfile::tempdir().unwrap();
+            let child = ::neomacs_test_env::RelativeTestPath::new("child").unwrap();
+            fs::write(dir.path().join(convert_checked(child).unwrap()), b"x").unwrap();
+        }"#,
+    );
+    assert_eq!(
+        hits.len(),
+        2,
+        "generic clone summaries cannot prove a checked return type: {hits:?}"
+    );
+}
+
+#[test]
+fn scratch_guard_return_summaries_keep_the_callee_temporary_provenance() {
+    let hits = fixture(
+        r#"fn raw<P: AsRef<Path>>(name: P) -> PathBuf { std::env::temp_dir().join(name) }
+        fn direct() {
+            let child = ::neomacs_test_env::RelativeTestPath::new("child").unwrap();
+            fs::write(raw(child), b"x").unwrap();
+        }
+        fn copied() {
+            let child = ::neomacs_test_env::RelativeTestPath::new("child").unwrap();
+            fs::write(raw(child.as_ref()), b"x").unwrap();
+        }"#,
+    );
+    assert_eq!(
+        hits.len(),
+        2,
+        "a callee's raw temporary base cannot lose its provenance: {hits:?}"
+    );
 }
 
 #[test]
