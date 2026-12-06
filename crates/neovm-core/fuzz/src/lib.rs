@@ -2,7 +2,7 @@ use libfuzzer_sys::{
     Corpus,
     arbitrary::{self, Arbitrary},
 };
-use neovm_core::fuzz_support::{
+use neovm_text::fuzz_support::{
     RegexCase, RegexCheck, RegexDifferential, SearchTarget, check_regex_differential,
 };
 

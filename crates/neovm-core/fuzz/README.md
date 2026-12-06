@@ -1,11 +1,14 @@
-# NeoVM core fuzzing
+# NeoVM regexp fuzzing
 
 This independent Cargo workspace keeps nightly-only libFuzzer dependencies out
 of NeoVM's production workspace. All three targets call the same typed
 differential checker as the deterministic `neovm-core` smoke and regression
-tests.
+tests. The implementation belongs to `neovm-text::fuzz_support`, enabled by
+the nondefault `fuzzing` feature; this workspace depends directly on the text
+crate, so pure regexp fuzzing does not build the evaluator and frontends.
+`neovm-core` retains its typed compatibility re-export for existing tests.
 
-Run either target from the repository root:
+Run a target from the repository root:
 
 ```sh
 cargo +nightly fuzz run regex_pike_vm --fuzz-dir crates/neovm-core/fuzz
@@ -25,17 +28,26 @@ anchored matching and forward/backward search. `regex_search_optimizations`
 compares exhaustive candidate scanning with production fastmap and prefilter
 skips, for forward and backward search, with the lazily built scanners
 forced even on short texts. Each case searches a multibyte or a unibyte text
-(`unibyte_target`); a multibyte text is first made valid internal text, as
-every Lisp string and buffer is. Adding `unibyte_target` changed the wire
-format, so corpora saved before it replay as different cases.
+(`unibyte_target`). Search and DFA cases normalize multibyte text to valid
+internal text, as every Lisp string and buffer holds. Pike cases retain raw
+bytes for the engine comparison; malformed internal text may have no exact
+GNU Lisp representation. Check that text and offsets are representable before
+comparing a case with GNU. Adding `unibyte_target` changed the wire format, so
+corpora saved before it replay as different cases.
 `regex_existence_dfa` compares forward and backward searches with the
 existence DFA filtering candidates (`NEOVM_REGEX_DFA=on`, the DFA built at
 once) against the matcher alone, including the fail-stack overflow flag, and
 requires `verify` mode to find no contradicted verdict.
 
-The weekly and manually dispatched `regex-fuzz` CI job runs both targets for
-five minutes, restores the evolving corpora from the preceding run, and uploads
-any crash artifacts. The fuzz workspace has its own committed `Cargo.lock`, so
+These targets compare independent NeoVM engine paths, not GNU directly.
+Confirm candidate findings against the attested GNU oracle before calling them
+GNU divergences, with the same unibyte/multibyte, case-fold and syntax settings.
+
+The weekly and manually dispatched `regex-fuzz` CI job first builds all three
+targets, then gives each a five-minute budget. An earlier finding does not skip
+the other targets. It restores evolving corpora and uploads crash artifacts,
+build/run logs and a phase-outcome summary. A compile failure explicitly means
+no fuzz coverage ran. The fuzz workspace has its own committed `Cargo.lock`, so
 those campaigns are reproducible without adding nightly-only dependencies to
 the production workspace.
 

@@ -30,7 +30,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Prepare workspace temp directory
-        run: mkdir -p "$TMPDIR/nextest"
+        run: mkdir -p "$TMPDIR/nextest" "$TMPDIR/regex-fuzz"
       - uses: ./.github/actions/install-build-deps
 
       - name: Install nightly Rust
@@ -49,23 +49,108 @@ jobs:
           restore-keys: |
             regex-fuzz-corpus-
 
-      - name: Fuzz Pike VM against the backtracker
+      - name: Build all regex fuzz targets
+        id: build
         run: |
+          set +e
+          cargo +nightly fuzz build --fuzz-dir crates/neovm-core/fuzz \
+            > "$TMPDIR/regex-fuzz/build.log" 2>&1
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$TMPDIR/regex-fuzz/build.exit"
+          cat "$TMPDIR/regex-fuzz/build.log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Regex fuzz build failed::Compilation failed (exit $status); no fuzz target ran. See build.log."
+          fi
+          exit "$status"
+
+      - name: Fuzz Pike VM against the backtracker
+        id: pike
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set +e
           cargo +nightly fuzz run regex_pike_vm \
             --fuzz-dir crates/neovm-core/fuzz -- \
-            -max_total_time=300 -max_len=512 -timeout=10
+            -max_total_time=300 -max_len=512 -timeout=10 \
+            > "$TMPDIR/regex-fuzz/regex_pike_vm.log" 2>&1
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$TMPDIR/regex-fuzz/regex_pike_vm.exit"
+          cat "$TMPDIR/regex-fuzz/regex_pike_vm.log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Regex fuzz execution failed::regex_pike_vm exited $status. Inspect its log and candidate crash inputs; this is not an attested GNU divergence."
+          fi
+          exit "$status"
 
       - name: Fuzz search optimizations against exhaustive scanning
+        id: search
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
+          set +e
           cargo +nightly fuzz run regex_search_optimizations \
             --fuzz-dir crates/neovm-core/fuzz -- \
-            -max_total_time=300 -max_len=512 -timeout=10
+            -max_total_time=300 -max_len=512 -timeout=10 \
+            > "$TMPDIR/regex-fuzz/regex_search_optimizations.log" 2>&1
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$TMPDIR/regex-fuzz/regex_search_optimizations.exit"
+          cat "$TMPDIR/regex-fuzz/regex_search_optimizations.log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Regex fuzz execution failed::regex_search_optimizations exited $status. Inspect its log and candidate crash inputs; this is not an attested GNU divergence."
+          fi
+          exit "$status"
 
       - name: Fuzz the existence DFA filter against the matcher alone
+        id: dfa
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
+          set +e
           cargo +nightly fuzz run regex_existence_dfa \
             --fuzz-dir crates/neovm-core/fuzz -- \
-            -max_total_time=300 -max_len=512 -timeout=10
+            -max_total_time=300 -max_len=512 -timeout=10 \
+            > "$TMPDIR/regex-fuzz/regex_existence_dfa.log" 2>&1
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$TMPDIR/regex-fuzz/regex_existence_dfa.exit"
+          cat "$TMPDIR/regex-fuzz/regex_existence_dfa.log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=Regex fuzz execution failed::regex_existence_dfa exited $status. Inspect its log and candidate crash inputs; this is not an attested GNU divergence."
+          fi
+          exit "$status"
+
+      - name: Summarize build and fuzz outcomes
+        if: always()
+        env:
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          PIKE_OUTCOME: ${{ steps.pike.outcome }}
+          SEARCH_OUTCOME: ${{ steps.search.outcome }}
+          DFA_OUTCOME: ${{ steps.dfa.outcome }}
+        run: |
+          mkdir -p "$TMPDIR/regex-fuzz"
+          printf '{"build":"%s","regex_pike_vm":"%s","regex_search_optimizations":"%s","regex_existence_dfa":"%s"}\n' \
+            "${BUILD_OUTCOME:-not_started}" "${PIKE_OUTCOME:-not_started}" \
+            "${SEARCH_OUTCOME:-not_started}" "${DFA_OUTCOME:-not_started}" \
+            > "$TMPDIR/regex-fuzz/outcomes.json"
+          {
+            echo '## Regex differential fuzzing'
+            echo '| Phase | Outcome |'
+            echo '|---|---|'
+            printf '| Build all targets | %s |\n' "${BUILD_OUTCOME:-not_started}"
+            printf '| Pike VM | %s |\n' "${PIKE_OUTCOME:-not_started}"
+            printf '| Search optimizations | %s |\n' "${SEARCH_OUTCOME:-not_started}"
+            printf '| Existence DFA | %s |\n' "${DFA_OUTCOME:-not_started}"
+            echo
+            echo 'A build failure means no fuzz coverage ran. A failed execution may contain a candidate differential finding or a runner failure; inspect diagnostics and verify candidate findings against the attested GNU oracle.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload regex fuzz diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: regex-fuzz-diagnostics-${{ github.run_id }}
+          path: ${{ github.workspace }}/tmp/regex-fuzz
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload crash artifacts
         if: failure()
