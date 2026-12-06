@@ -632,3 +632,194 @@ fn projected_var_fast_read_projects_pending_cg_quit_flag_across_all_four_pillars
     ctx.set_inhibit_quit_value(Value::NIL);
     assert_all_four_pillars(&mut ctx, Value::NIL, Value::NIL);
 }
+
+/// Deterministic #20387 regression test: a concurrent OS thread (input bridge /
+/// signal handler / test producer) can call `quit_requested.request()` right
+/// between `read_projected_value_fast_inner` and `debug_verify_projected_value_fast`.
+/// Before the fix, `debug_verify_projected_value_fast` performed a second live
+/// atomic read via `projected_value` and panicked with `left: Some(0)` (`nil`)
+/// vs `right: Some(8)` (`t`) on `quit-flag`, aborting Green workers in debug
+/// builds.
+#[test]
+fn projected_var_fast_read_handles_concurrent_cg_between_fast_read_and_debug_verify() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+    ctx.admit_threads().expect("admit thread projections");
+
+    let qf_sym = intern("quit-flag");
+    let qf_proj = ctx
+        .obarray
+        .thread_projection_of(qf_sym)
+        .expect("quit-flag must be thread-projected after admit_threads");
+    neovm_value::quit::install_quit_requested_tls(ctx.quit_requested.clone());
+    ctx.set_inhibit_quit_value(Value::T);
+
+    let exercise_toctou = |ctx: &mut Context, label: &str| {
+        ctx.quit_requested.clear();
+        let quit = ctx.quit_requested.clone();
+        let first = ctx.read_projected_value_fast_with_after_fast_hook_for_test(
+            qf_sym,
+            qf_proj,
+            move || quit.request(),
+        );
+        assert_eq!(
+            match first {
+                SymbolValueLookup::Bound(v) => Some(v.bits()),
+                SymbolValueLookup::Unbound => None,
+            },
+            Some(Value::NIL.bits()),
+            "{label}: first read before concurrent C-g must return nil"
+        );
+        let second = ctx.read_projected_value_fast(qf_sym, qf_proj);
+        assert_eq!(
+            match second {
+                SymbolValueLookup::Bound(v) => Some(v.bits()),
+                SymbolValueLookup::Unbound => None,
+            },
+            Some(Value::T.bits()),
+            "{label}: subsequent read after concurrent C-g must observe t"
+        );
+        ctx.quit_requested.clear();
+    };
+
+    // 1. Canonical Forwarded(QuitFlagObj) — exact CI crash arm.
+    exercise_toctou(&mut ctx, "Forwarded(QuitFlagObj)");
+
+    // 2. Forwarded(QuitFlagObj) with non-nil raw value ('inhibit) stays 'inhibit
+    //    even when a concurrent C-g arrives before debug verification.
+    let inhibit_sym = Value::symbol("inhibit");
+    let saved_non_nil = ctx.specpdl.len();
+    ctx.specbind_projected(qf_sym, inhibit_sym)
+        .expect("specbind quit-flag to 'inhibit");
+    {
+        let quit = ctx.quit_requested.clone();
+        let got = ctx.read_projected_value_fast_with_after_fast_hook_for_test(
+            qf_sym,
+            qf_proj,
+            move || quit.request(),
+        );
+        assert_eq!(
+            match got {
+                SymbolValueLookup::Bound(v) => Some(v.bits()),
+                SymbolValueLookup::Unbound => None,
+            },
+            Some(inhibit_sym.bits()),
+            "non-nil raw quit-flag must not be replaced by t on concurrent C-g"
+        );
+        ctx.quit_requested.clear();
+    }
+    ctx.unbind_to(saved_non_nil);
+    // GNU `unbind_to` (`eval.c:3907-3930`) saves and restores non-nil
+    // `Vquit_flag` across unwind, which writes `'inhibit` back to canonical
+    // `quit-flag` once the `let` binding is popped. Reset to `nil` for the
+    // remaining cases.
+    ctx.set_quit_flag_value(Value::NIL);
+
+    // 3. Forwarded(QuitFlagObj) with owner-slab default binding to nil.
+    let saved_slab = ctx.specpdl.len();
+    ctx.specbind_projected(qf_sym, Value::NIL)
+        .expect("specbind quit-flag to nil");
+    exercise_toctou(&mut ctx, "Forwarded slab default binding");
+    ctx.unbind_to(saved_slab);
+
+    // 4. Localized(blv) canonical (no slab) and with owner-slab local binding.
+    ctx.eval_str(
+        "(progn
+           (set-buffer (get-buffer-create \"*pvfr-toctou-loc*\"))
+           (make-local-variable 'quit-flag))",
+    )
+    .expect("localize quit-flag");
+    exercise_toctou(&mut ctx, "Localized(blv) canonical");
+
+    let saved_loc = ctx.specpdl.len();
+    ctx.specbind_projected(qf_sym, Value::NIL)
+        .expect("specbind local quit-flag to nil");
+    exercise_toctou(&mut ctx, "Localized(blv) slab local binding");
+    ctx.unbind_to(saved_loc);
+
+    ctx.quit_requested.clear();
+    ctx.set_inhibit_quit_value(Value::NIL);
+}
+
+/// Negative control for #20387: bracketing `quit-flag` with
+/// `(pending_before, pending_after)` over `slow_raw` MUST still panic on
+/// genuine fast/slow disagreements (missing overlay when pending is steady,
+/// spurious `t` when no pending press exists, or wrong value when raw storage
+/// is non-nil even across a concurrent `C-g`).
+#[cfg(debug_assertions)]
+#[test]
+fn debug_verify_still_catches_real_quit_flag_fast_slow_divergence() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+    ctx.admit_threads().expect("admit thread projections");
+
+    let qf_sym = intern("quit-flag");
+    let qf_proj = ctx
+        .obarray
+        .thread_projection_of(qf_sym)
+        .expect("quit-flag must be thread-projected after admit_threads");
+    neovm_value::quit::install_quit_requested_tls(ctx.quit_requested.clone());
+    ctx.set_inhibit_quit_value(Value::T);
+
+    // 1. Steady pending C-g (`pending_before = true, pending_after = true`),
+    //    raw nil: returning `nil` from fast path must panic.
+    ctx.quit_requested.clear();
+    ctx.quit_requested.request();
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ctx.debug_verify_projected_value_fast(
+            qf_sym,
+            qf_proj,
+            SymbolValueLookup::Bound(Value::NIL),
+            None,
+            Some(true),
+        );
+    }));
+    assert!(
+        res.is_err(),
+        "steady pending C-g with fast=nil must still trip debug_verify_projected_value_fast"
+    );
+
+    // 2. Steady no pending C-g (`pending_before = false, pending_after = false`),
+    //    raw nil: returning `t` from fast path must panic.
+    ctx.quit_requested.clear();
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ctx.debug_verify_projected_value_fast(
+            qf_sym,
+            qf_proj,
+            SymbolValueLookup::Bound(Value::T),
+            None,
+            Some(false),
+        );
+    }));
+    assert!(
+        res.is_err(),
+        "steady idle quit-flag with fast=t must still trip debug_verify_projected_value_fast"
+    );
+
+    // 3. Non-nil raw value (`'inhibit`) even across a concurrent `false -> true`
+    //    transition: returning `t` instead of `'inhibit` must panic.
+    let saved = ctx.specpdl.len();
+    ctx.specbind_projected(qf_sym, Value::symbol("inhibit"))
+        .expect("specbind quit-flag to 'inhibit");
+    ctx.quit_requested.request();
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ctx.debug_verify_projected_value_fast(
+            qf_sym,
+            qf_proj,
+            SymbolValueLookup::Bound(Value::T),
+            None,
+            Some(false),
+        );
+    }));
+    assert!(
+        res.is_err(),
+        "non-nil raw quit-flag ('inhibit) with fast=t must still trip debug_verify_projected_value_fast"
+    );
+    ctx.unbind_to(saved);
+    ctx.set_quit_flag_value(Value::NIL);
+
+    ctx.quit_requested.clear();
+    ctx.set_inhibit_quit_value(Value::NIL);
+}
