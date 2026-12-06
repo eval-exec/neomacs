@@ -147,7 +147,10 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
   (setq d5-hook-order-log nil d5-mutation-counts nil
         d5-hook-order-recording t)
   (funcall action)
-  (redisplay t)
+  ;; Isolate recorded redisplay from GNU `Fredisplay' -> `swallow_events (true)'
+  ;; background timers (`src/dispnew.c:7028`, `src/keyboard.c:4675-4686').
+  (let ((timer-list nil) (timer-idle-list nil))
+    (redisplay t))
   (setq d5-hook-order-recording nil)
   (list label (nreverse d5-hook-order-log) (d5-mutation-snapshot)))
 
@@ -155,7 +158,8 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
   (let ((output (getenv "D5_HOOK_ORDER_OUT"))
         (scenario (getenv "D5_HOOK_ORDER_CASE")))
     (condition-case error-data
-        (let* ((buffer-a (d5-hook-order-buffer "hook-order-a"))
+        (let* ((_ (dolist (tm (copy-sequence timer-idle-list)) (cancel-timer tm)))
+               (buffer-a (d5-hook-order-buffer "hook-order-a"))
                (buffer-b (d5-hook-order-buffer "hook-order-b"))
                (buffer-hidden (d5-hook-order-buffer "hook-order-hidden"))
                (result nil))
@@ -230,6 +234,9 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
       redisplay-dont-pause t)
 (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
 (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+(when (fboundp 'show-paren-mode) (show-paren-mode -1))
+(when (fboundp 'global-eldoc-mode) (global-eldoc-mode -1))
+(when (fboundp 'blink-cursor-mode) (blink-cursor-mode -1))
 (run-with-timer 0.1 nil #'d5-hook-order-main)
 "##;
 

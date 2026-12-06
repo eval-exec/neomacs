@@ -124,7 +124,17 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
 
 (defun d5-transfer-redisplay (phase)
   (setq d5-transfer-phase phase)
-  (let ((result (catch 'd5-transfer (redisplay t) 'display-returned)))
+  ;; Isolate explicit redisplay passes from unrelated background timers. GNU
+  ;; `Fredisplay' calls `swallow_events (true)' (`src/dispnew.c:7028',
+  ;; `src/keyboard.c:4675-4686', `:4926-4931'), which fires any ripe timer
+  ;; (e.g. `show-paren-function' at 0.125s, `eldoc--update' or
+  ;; `jit-lock-context--update' at 0.5s, `undo-auto--boundary-timer' at 10s)
+  ;; and invokes `redisplay_preserve_echo_area (7)' before `Fredisplay''s own
+  ;; `redisplay_preserve_echo_area (2)', adding a wall-clock-dependent extra
+  ;; `(pre (nil) ...)' pass under parallel CPU load.
+  (let* ((timer-list nil)
+         (timer-idle-list nil)
+         (result (catch 'd5-transfer (redisplay t) 'display-returned)))
     (d5-transfer-note 'redisplay-result result)))
 
 (defun d5-transfer-mini ()
@@ -187,7 +197,8 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
 (defun d5-transfer-main ()
   (let ((output (getenv "D5_HOOK_TRANSFER_OUT")))
     (condition-case error-data
-        (let* ((a (d5-transfer-buffer "transfer-a"))
+        (let* ((_ (dolist (tm (copy-sequence timer-idle-list)) (cancel-timer tm)))
+               (a (d5-transfer-buffer "transfer-a"))
                (b (d5-transfer-buffer "transfer-b")))
           (setq d5-transfer-case (getenv "D5_HOOK_TRANSFER_CASE"))
           (delete-other-windows)
@@ -259,6 +270,9 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
       redisplay-dont-pause t resize-mini-windows nil)
 (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
 (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+(when (fboundp 'show-paren-mode) (show-paren-mode -1))
+(when (fboundp 'global-eldoc-mode) (global-eldoc-mode -1))
+(when (fboundp 'blink-cursor-mode) (blink-cursor-mode -1))
 (run-with-timer 0.1 nil #'d5-transfer-main)
 "##;
 
