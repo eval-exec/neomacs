@@ -7,6 +7,7 @@ use crate::tagged::gc::mutator_registration::era_fixtures::EraFixtureExt;
 use crate::tagged::transport::SharedRoot;
 use crate::tagged::value::TaggedValue as Value;
 use neovm_eval::test_support::authority::WorldProofEra as ParallelHeapEra;
+use neovm_value::test_support::authority::poison_registry_for_test;
 use std::collections::HashSet;
 use std::sync::mpsc;
 use std::thread;
@@ -278,7 +279,16 @@ fn two_owners_carve_disjoint_exclusive_tails() {
             era.register(1815, 8).unwrap(),
         ];
         let (tx, rx) = mpsc::channel();
+        struct PoisonOnUnwind<'a, 'heap>(&'a ParallelHeapEra<'heap>);
+        impl Drop for PoisonOnUnwind<'_, '_> {
+            fn drop(&mut self) {
+                if thread::panicking() {
+                    poison_registry_for_test(self.0);
+                }
+            }
+        }
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             // Drop the keeper's wake sender before scope joins on unwind, so
             // an assertion or owner failure cannot strand a peer in recv().
             let (go, go_rx) = mpsc::channel();
@@ -289,7 +299,17 @@ fn two_owners_carve_disjoint_exclusive_tails() {
                 let (cars, nil) = (&cars, &nil);
                 let heap = era.heap_identity();
                 scope.spawn(move || {
-                    let mut owner = activate(permit, heap, 1814 + index as u64);
+                    let mut permit = permit;
+                    let mut owner = loop {
+                        match permit.activate(heap, 1814 + index as u64) {
+                            Ok(owner) => break owner,
+                            Err(failure) if failure.reason == RegistrationError::Busy => {
+                                permit = failure.into_permit();
+                                thread::yield_now();
+                            }
+                            Err(failure) => panic!("activate tails owner: {:?}", failure.reason),
+                        }
+                    };
                     let words = with_run(&mut owner, |run| {
                         let mut words = Vec::new();
                         for _ in 0..200 {
@@ -319,7 +339,16 @@ fn two_owners_carve_disjoint_exclusive_tails() {
                             Err(error) => panic!("resume tails owner: {error:?}"),
                         }
                     }
-                    retire(owner);
+                    loop {
+                        match owner.retire_rooted(&[]) {
+                            Ok(()) => break,
+                            Err(failure) if failure.reason == RendezvousError::Busy => {
+                                owner = failure.into_owner();
+                                thread::yield_now();
+                            }
+                            Err(failure) => panic!("retire tails owner: {:?}", failure.reason),
+                        }
+                    }
                 });
             }
             drop(tx);

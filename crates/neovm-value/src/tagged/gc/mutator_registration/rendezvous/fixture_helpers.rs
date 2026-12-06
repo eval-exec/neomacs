@@ -78,6 +78,7 @@ pub enum RootedRendezvousCase {
     RequestConcurrentEntryContentionNeverPartiallyActivates,
     PollWordStopResumePoisonAndRawPtrContract,
     PollWordBehaviorDeltasAndVerifyStoppedFailClosed,
+    KeeperStopHoldsGateAcrossRequestAndWaitWithoutSelfBusy,
 }
 
 impl RootedRendezvousCase {
@@ -135,6 +136,7 @@ impl RootedRendezvousCase {
         Self::RequestConcurrentEntryContentionNeverPartiallyActivates,
         Self::PollWordStopResumePoisonAndRawPtrContract,
         Self::PollWordBehaviorDeltasAndVerifyStoppedFailClosed,
+        Self::KeeperStopHoldsGateAcrossRequestAndWaitWithoutSelfBusy,
     ];
 }
 
@@ -142,6 +144,19 @@ pub(crate) fn receive<T>(receiver: &Receiver<T>) -> T {
     receiver
         .recv_timeout(Duration::from_secs(30))
         .expect("fixture actor must reach the requested protocol boundary")
+}
+
+/// Poison the rendezvous registry if the keeper thread unwinds inside a
+/// `thread::scope` block, waking any parked peer immediately with `Poisoned`
+/// instead of deadlocking the scope join in `futex_wait`.
+pub(super) struct PoisonOnUnwind<'a>(pub(super) &'a Registry);
+
+impl Drop for PoisonOnUnwind<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.poison();
+        }
+    }
 }
 
 pub(crate) fn active(request: Request) -> NonZeroU64 {

@@ -318,7 +318,16 @@ fn two_requesters_collect_transitive_world_private_and_image_roots<K, W>(
         let barrier = Arc::new(Barrier::new(3));
         let (tx, rx) = mpsc::channel();
         let observations = [a.1, b.1];
+        struct PoisonOnUnwind<'a>(&'a Registry);
+        impl Drop for PoisonOnUnwind<'_> {
+            fn drop(&mut self) {
+                if thread::panicking() {
+                    self.0.poison();
+                }
+            }
+        }
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             for (index, (permit, root)) in permits.into_iter().zip([a.0, b.0]).enumerate() {
                 let barrier = Arc::clone(&barrier);
                 let tx = tx.clone();

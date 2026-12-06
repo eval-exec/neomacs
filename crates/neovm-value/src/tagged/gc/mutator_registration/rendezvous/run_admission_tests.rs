@@ -85,7 +85,10 @@ fn peer_drain<K: EraKeeper + std::fmt::Debug + 'static>(
             first.acknowledge(epoch, &roots[..1]).unwrap();
             commands.send(Command::Acknowledge(epoch)).unwrap();
             assert_eq!(event_rx.recv().unwrap(), Event::Acknowledged);
-            let mut stopped = era.stop().unwrap();
+            let mut stopped =
+                crate::tagged::gc::mutator_registration::rendezvous::fixture_helpers::retry(|| {
+                    era.stop()
+                });
             stopped.trace(|_, _| Ok(())).unwrap();
             stopped.complete().unwrap();
             first.restore_wait(false).unwrap();

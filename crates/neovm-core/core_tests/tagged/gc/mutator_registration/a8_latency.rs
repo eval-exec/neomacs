@@ -18,9 +18,12 @@ use super::{AllStopped, Mutator, MutatorPermit, RegistrationError, RendezvousErr
 use crate::tagged::gc::HeapIdentity;
 use crate::tagged::transport::SharedRoot;
 use crate::tagged::value::TaggedValue;
-use neovm_eval::test_support::authority::admit_owned_proof_parallel_for_test;
+use neovm_eval::test_support::authority::{
+    WorldProofEra as ParallelHeapEra, admit_owned_proof_parallel_for_test,
+};
 use neovm_value::test_support::authority::{
-    begin_restore_retry_for_test, catalog_waits_for_test, reset_catalog_waits_for_test,
+    begin_restore_retry_for_test, catalog_waits_for_test, poison_registry_for_test,
+    reset_catalog_waits_for_test,
 };
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
@@ -672,7 +675,16 @@ fn drive_scenario(
         // The era handle itself is not Sync; threads capture only the
         // Copy heap identity, exactly as the A7 fixtures do.
         let heap = era.heap_identity();
+        struct PoisonOnUnwind<'a, 'heap>(&'a ParallelHeapEra<'heap>);
+        impl Drop for PoisonOnUnwind<'_, '_> {
+            fn drop(&mut self) {
+                if thread::panicking() {
+                    poison_registry_for_test(self.0);
+                }
+            }
+        }
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             for id in 1..=ackers {
                 let permit = retry_reg(|| era.register(id as u64, 4));
                 let (tx, rx) = channel::<OwnerSignal>();

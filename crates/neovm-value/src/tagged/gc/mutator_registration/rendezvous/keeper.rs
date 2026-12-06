@@ -18,7 +18,7 @@ use super::super::{
 };
 use super::control::{Mode, Phase, RequestId, RingClient, SerialClient};
 use super::{
-    RendezvousError, StoppedRootAdmission, entry_state, finish_debt, membership, request,
+    RendezvousError, StoppedRootAdmission, entry_state, finish_debt, membership, request_with_gate,
     verify_stopped, wait, wait_timeout,
 };
 use crate::tagged::gc::scan_contract::ParallelStoppedMutatorsProof;
@@ -327,9 +327,19 @@ impl<K: EraKeeper> EraCore<'_, K> {
     ) -> Result<Result<AllStopped<'_>, (B::Expired, StopPending)>, RendezvousError> {
         let registry = self.registry();
         keeper(registry)?;
-        request(registry)?;
         let _park = registry.park_ticket();
+        // Hold the canonical gate continuously from request publication into
+        // the wait loop so `bound.wait` is the first release point after
+        // `Phase::Stopping` and `POLL_STOP_REQUESTED` become visible. Dropping
+        // and re-locking the gate in between allowed an awakened polling owner
+        // to grab the gate first and make `stop_by` return `Busy` after
+        // already parking that owner in `Phase::Stopping`.
         let mut gate = registry.lock().map_err(registration_error)?;
+        request_with_gate(registry, &mut gate)?;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(hook) = super::super::test_fences::take_stop_after_request_hook_for_test() {
+            hook();
+        }
         loop {
             gate.rendezvous.live()?;
             if registry.park.poisoned.load(Ordering::Acquire) {
@@ -338,10 +348,10 @@ impl<K: EraKeeper> EraCore<'_, K> {
             match gate.rendezvous.phase {
                 Phase::Idle => {
                     // The shared request helper also publishes the Release
-                    // epoch and rebinds NativeStopped coverage. Never bypass it.
-                    drop(gate);
-                    request(registry)?;
-                    gate = registry.lock().map_err(registration_error)?;
+                    // epoch and rebinds NativeStopped coverage. Never bypass it,
+                    // and keep `gate` held across the re-request so no awakened
+                    // owner can preempt the wait loop.
+                    request_with_gate(registry, &mut gate)?;
                     continue;
                 }
                 Phase::Stopping(epoch) => {

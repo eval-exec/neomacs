@@ -142,6 +142,7 @@ shells! {
     request_concurrent_entry_contention_never_partially_activates => RequestConcurrentEntryContentionNeverPartiallyActivates,
     poll_word_stop_resume_poison_and_raw_ptr_contract => PollWordStopResumePoisonAndRawPtrContract,
     poll_word_behavior_deltas_and_verify_stopped_fail_closed => PollWordBehaviorDeltasAndVerifyStoppedFailClosed,
+    keeper_stop_holds_gate_across_request_and_wait_without_self_busy => KeeperStopHoldsGateAcrossRequestAndWaitWithoutSelfBusy,
 }
 
 #[test]
