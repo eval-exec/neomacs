@@ -10,7 +10,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = { version = "0.4", features = ["arbitrary-derive"] }
-neovm-core = { path = "..", default-features = false, features = ["fuzzing"] }
+neovm-text = { path = "../../neovm-text", default-features = false, features = ["fuzzing"] }
 
 [[bin]]
 name = "regex_pike_vm"
