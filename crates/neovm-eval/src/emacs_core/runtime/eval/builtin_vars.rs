@@ -65,21 +65,35 @@ impl Context {
         let sym = self.obarray.get_by_id(id)?;
         match sym.value_cell() {
             ValueCell::Plain(value) => (!value.is_unbound()).then_some(value),
-            ValueCell::Forwarded(fwd) => {
-                if let Some(projection) = fwd.thread_projection() {
-                    return match self.read_projected_value_fast(id, projection) {
-                        SymbolValueLookup::Bound(value) => Some(value),
-                        SymbolValueLookup::Unbound => None,
-                    };
+            ValueCell::Localized(_) | ValueCell::Forwarded(_) => {
+                if let Some(tier) = CachedVarReadTier::admit()
+                    && let Some(value) = self.read_var_cached_symbol(id, sym, tier)
+                {
+                    return Some(value);
                 }
-                let tier = CachedVarReadTier::admit()?;
-                self.read_var_cached_symbol(id, sym, tier)
-            }
-            ValueCell::Localized(_) => {
-                let tier = CachedVarReadTier::admit()?;
-                self.read_var_cached_symbol(id, sym, tier)
+                self.read_projected_builtin_var_cold(id, sym)
             }
             ValueCell::Alias(_) => None,
+        }
+    }
+
+    /// Cold fallback for a `Forwarded` thread projection inside
+    /// [`Self::builtin_var_value_cached`]. Runs only after the cached tier
+    /// refuses (or is disabled), keeping single-thread Main's
+    /// `builtin_var_value` on a 3-way direct branch with zero jump table, zero
+    /// upfront forwarder dereference, and zero projection stack frame.
+    #[cold]
+    #[inline(never)]
+    fn read_projected_builtin_var_cold(
+        &self,
+        id: SymId,
+        sym: &neovm_value::symbol::LispSymbol,
+    ) -> Option<Value> {
+        let fwd = sym.forwarded_descriptor()?;
+        let projection = fwd.thread_projection()?;
+        match self.read_projected_value_fast(id, projection) {
+            SymbolValueLookup::Bound(value) => Some(value),
+            SymbolValueLookup::Unbound => None,
         }
     }
 }

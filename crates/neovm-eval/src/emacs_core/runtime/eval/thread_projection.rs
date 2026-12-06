@@ -48,7 +48,7 @@ impl Context {
     /// turn holding `&Context`) may call this method; detached parallel owners
     /// never reach it, so BLV `Cell` reads inside
     /// `read_projected_localized_fast` cannot race any Main BLV swap.
-    #[inline]
+    #[inline(never)]
     pub(crate) fn read_projected_value_fast(
         &self,
         id: SymId,

@@ -6117,13 +6117,22 @@ impl Context {
         let fwd = sym.forwarded_descriptor()?;
         let buf_fwd = fwd.as_buffer_obj_fwd()?;
         let Some(slot) = buf_fwd.buffer_slot() else {
-            return fwd
-                .thread_projection()
-                .map(|projection| self.read_projected_value_fast(sym_id, projection));
+            return self.forwarded_thread_projection_value_cold(sym_id, fwd);
         };
         Some(SymbolValueLookup::Bound(
             self.per_buffer_value(buf_fwd, slot),
         ))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn forwarded_thread_projection_value_cold(
+        &self,
+        sym_id: SymId,
+        fwd: neovm_value::forward::FwdRef,
+    ) -> Option<SymbolValueLookup> {
+        fwd.thread_projection()
+            .map(|projection| self.read_projected_value_fast(sym_id, projection))
     }
 
     /// A real per-buffer forwarder's value in the current buffer, falling
