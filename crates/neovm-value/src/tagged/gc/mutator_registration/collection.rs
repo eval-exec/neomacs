@@ -1229,8 +1229,10 @@ impl<'heap, 'stop, 'era> StoppedCollectorJob<'heap, 'stop, 'era> {
                     });
                     frozen_root_words += 1;
                 }
-                for item in &images.work {
+                for item in &mut images.work {
                     heap.trace_collection_work_world_stopped(stopped_proof, item);
+                    #[cfg(any(test, feature = "test-support", debug_assertions))]
+                    item.clear_tracked_remset();
                 }
                 // E3.2: the stopped job must not run a native finalizer or SQLite
                 // teardown while it holds the stopped heap loan. The sweep detaches

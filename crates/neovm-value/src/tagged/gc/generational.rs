@@ -255,6 +255,9 @@ impl TaggedHeap {
             || self
                 .mutators()
                 .any(|m| m.remset.iter().any(|value| value.bits() == owner.bits()))
+            || self
+                ._satb_layout_reserve
+                .parallel_remembered_contains(owner.bits())
     }
 }
 

@@ -292,6 +292,7 @@ pub enum ConsAllocationCase {
     OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell,
     OwnerConsReserveDrainForFinishReclaimsClosedAndRejectsLiveOrStaleProof,
     OwnerConsReserveBatchGrantRefusesBusyBeforeFoldWhenIncrementalActive,
+    OwnerConsReserveGrantPreservesRememberedMembershipAcrossSerialAndTableWrites,
 }
 
 impl ConsAllocationCase {
@@ -360,6 +361,7 @@ impl ConsAllocationCase {
         Self::OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell,
         Self::OwnerConsReserveDrainForFinishReclaimsClosedAndRejectsLiveOrStaleProof,
         Self::OwnerConsReserveBatchGrantRefusesBusyBeforeFoldWhenIncrementalActive,
+        Self::OwnerConsReserveGrantPreservesRememberedMembershipAcrossSerialAndTableWrites,
     ];
 }
 
@@ -662,6 +664,12 @@ pub(crate) fn run_cons_allocation_test<K, W>(
         ConsAllocationCase::OwnerConsReserveBatchGrantRefusesBusyBeforeFoldWhenIncrementalActive => {
             owner_reserve_cases::owner_cons_reserve_batch_grant_refuses_busy_before_fold_when_incremental_active(
                 roots_era,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveGrantPreservesRememberedMembershipAcrossSerialAndTableWrites => {
+            owner_reserve_cases::owner_cons_reserve_grant_preserves_remembered_membership_across_serial_and_table_writes(
+                roots_era,
+                world_roots,
             );
         }
         ConsAllocationCase::OwnerConsReserveTwoIdleStopsHoldNoReserve

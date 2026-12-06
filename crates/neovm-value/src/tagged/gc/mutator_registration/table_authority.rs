@@ -20,6 +20,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::super::mutator_gc::MutatorGcState;
+#[cfg(any(test, feature = "test-support", debug_assertions))]
+use super::super::mutator_gc::TrackedRememberedSet;
 use super::root_slot::OwnerRootSlot;
 use super::token::Mutator;
 use super::{AllStopped, RegistrationError, RunAccess};
@@ -33,6 +35,7 @@ use crate::value::LispHashTable;
 /// Null when the owner carries no local GC state (it has not yet run): a
 /// growth charge during such an edit bills no one, matching how the
 /// registry sums only states that exist.
+#[cfg(not(any(test, feature = "test-support", debug_assertions)))]
 fn owner_gc_ptr(owner: &mut Mutator<'_>) -> *mut MutatorGcState {
     owner
         .local
@@ -209,6 +212,8 @@ pub struct TableMut<'access> {
     /// yet; the exclusive `_access` borrow keeps the state's box alive and
     /// immovable for the lease's whole lifetime.
     owner_gc: *mut MutatorGcState,
+    #[cfg(any(test, feature = "test-support", debug_assertions))]
+    tracked_remset: Option<&'access mut TrackedRememberedSet>,
     _access: PhantomData<&'access mut ()>,
     _thread: PhantomData<Rc<()>>,
 }
@@ -430,7 +435,13 @@ impl TableMut<'_> {
         let ptr = table_object(table)?;
         // The `'a` borrow of `access` is the validity proof for `owner_gc`:
         // the owner's box cannot move while this lease lives.
+        #[cfg(not(any(test, feature = "test-support", debug_assertions)))]
         let owner_gc = owner_gc_ptr(access.owner);
+        #[cfg(any(test, feature = "test-support", debug_assertions))]
+        let (owner_gc, tracked_remset) = match access.owner.local.as_deref_mut() {
+            Some(state) => (addr_of_mut!(state.hot), Some(&mut state.tracked_remset)),
+            None => (std::ptr::null_mut(), None),
+        };
         // SAFETY: the mint validated the object; hydration happens inside
         // the serial edit body itself, under WRITER.
         unsafe {
@@ -440,6 +451,8 @@ impl TableMut<'_> {
             table: ptr,
             value: table,
             owner_gc,
+            #[cfg(any(test, feature = "test-support", debug_assertions))]
+            tracked_remset,
             _access: PhantomData,
             _thread: PhantomData,
         })
@@ -496,6 +509,10 @@ impl TableMut<'_> {
                     }
                     if header.claim_remembered() {
                         (*owner_gc).remset.push(self.value);
+                        #[cfg(any(test, feature = "test-support", debug_assertions))]
+                        if let Some(tracked) = self.tracked_remset.as_deref_mut() {
+                            tracked.record(self.value.bits());
+                        }
                     }
                 }
             }

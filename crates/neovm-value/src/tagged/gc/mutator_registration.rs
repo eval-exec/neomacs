@@ -604,6 +604,8 @@ struct Registry {
     /// keeper. The owner thread has no heap loan, so blocks are returned by
     /// `EraCore::reclaim_retired_owner_cons` or the next full stop walk.
     owner_cons_retire: std::sync::Mutex<OwnerConsRetireQueue>,
+    #[cfg(any(test, feature = "test-support", debug_assertions))]
+    parallel_remembered: super::mutator_gc::ParallelRememberedTracker,
 }
 
 impl Registry {
@@ -1075,6 +1077,11 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         let mut young_index = FxHashMap::default();
         young_index.insert(young, 0);
         let symbols = symbol_authority::SymbolSidecar::new(backing, generation, tables);
+        #[cfg(any(test, feature = "test-support", debug_assertions))]
+        let parallel_remembered = collector
+            .registration_heap_mut()
+            ._satb_layout_reserve
+            .parallel_remembered_tracker();
         Ok((
             Self {
                 collector: RefCell::new(Some(collector)),
@@ -1114,6 +1121,8 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                     symbols,
                     owner_cons_grant_epoch: AtomicU64::new(0),
                     owner_cons_retire: std::sync::Mutex::new(OwnerConsRetireQueue::default()),
+                    #[cfg(any(test, feature = "test-support", debug_assertions))]
+                    parallel_remembered,
                 })),
                 _thread: PhantomData,
             },

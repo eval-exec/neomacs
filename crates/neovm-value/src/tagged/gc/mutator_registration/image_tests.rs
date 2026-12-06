@@ -785,3 +785,63 @@ fn restore_legacy_for_collection_refuses_missing_swapped_peer_without_mutating()
     heap.cons_allocator
         .verify_young_registry_with_extra(restored, &[peer_slot.resident().unwrap()]);
 }
+
+#[test]
+fn frozen_legacy_image_preserves_remembered_membership_until_restore_or_drop() {
+    let mut heap = TaggedHeap::new();
+    let owner = heap.alloc_vector(vec![TaggedValue::NIL]);
+    let child = heap.alloc_cons(TaggedValue::T, TaggedValue::NIL);
+    // Promote `owner` to the old generation via a real minor collection.
+    heap.begin_minor_collection_for_test().unwrap();
+    heap.seed_root(owner);
+    heap.complete_minor_collection_for_test();
+    heap.finish_incremental_sweep_now_for_test();
+    assert!(heap.value_is_old_for_test(owner));
+
+    // Write #1: claim `owner` into `heap.mutator_gc.remset`.
+    heap.remember_owner(owner);
+    assert_eq!(heap.current_mutator_gc().remset, [owner]);
+    heap.assert_remembered_membership_for_test(owner);
+    heap.close_alloc_regions();
+
+    // Freeze entry 0 (as era open and non-collecting owner cons reserve grants do).
+    let frozen = from_legacy_for_test(&mut heap).expect("freeze legacy image");
+    assert!(heap.current_mutator_gc().remset.is_empty());
+
+    // Write #2 before any collection: `owner` is still logged inside `frozen`'s
+    // `facts.remset`, so membership must hold while `frozen` is alive.
+    heap.assert_remembered_membership_for_test(owner);
+    heap.remember_owner(owner);
+    assert!(
+        heap.current_mutator_gc().remset.is_empty(),
+        "already-claimed owner must not duplicate into mutator remset"
+    );
+
+    // Restoring `frozen` moves `owner` back into `heap.mutator_gc.remset`.
+    restore_legacy_for_collection_for_test(frozen, &mut heap, |_moved_id| None)
+        .expect("restore frozen legacy image");
+    assert_eq!(heap.current_mutator_gc().remset, [owner]);
+    heap.assert_remembered_membership_for_test(owner);
+
+    // Negative check: dropping a frozen image without restoring or collecting
+    // must NOT mask a lost remembered entry.
+    let dropped_frozen = from_legacy_for_test(&mut heap).expect("re-freeze legacy image");
+    heap.assert_remembered_membership_for_test(owner);
+    drop(dropped_frozen);
+    let lost = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        heap.assert_remembered_membership_for_test(owner);
+    }));
+    assert!(
+        lost.is_err(),
+        "dropping a frozen image without restore or collection must still trip remembered membership"
+    );
+
+    // Clean up `owner`'s header claim via a minor collection after keeping `child` alive.
+    heap.current_mutator_gc_mut().remset.push(owner);
+    heap.begin_minor_collection_for_test().unwrap();
+    heap.seed_root(owner);
+    heap.seed_root(child);
+    heap.complete_minor_collection_for_test();
+    heap.finish_incremental_sweep_now_for_test();
+    heap.assert_remembered_membership_for_test(owner);
+}

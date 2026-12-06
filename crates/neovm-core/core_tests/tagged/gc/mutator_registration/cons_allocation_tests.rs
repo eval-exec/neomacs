@@ -217,6 +217,7 @@ shells! {
     owner_cons_reserve_batch_grant_folds_accrued_serial_facts_and_young_shell => OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell,
     owner_cons_reserve_drain_for_finish_reclaims_closed_and_rejects_live_or_stale_proof => OwnerConsReserveDrainForFinishReclaimsClosedAndRejectsLiveOrStaleProof,
     owner_cons_reserve_batch_grant_refuses_busy_before_fold_when_incremental_active => OwnerConsReserveBatchGrantRefusesBusyBeforeFoldWhenIncrementalActive,
+    owner_cons_reserve_grant_preserves_remembered_membership_across_serial_and_table_writes => OwnerConsReserveGrantPreservesRememberedMembershipAcrossSerialAndTableWrites,
 }
 
 #[test]

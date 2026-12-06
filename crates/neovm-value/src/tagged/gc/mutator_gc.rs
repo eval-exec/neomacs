@@ -289,6 +289,13 @@ struct MutatorSatbRegistry {
     last_termination_partial_words: usize,
     #[cfg(any(test, feature = "test-support"))]
     registered: Vec<RegisteredMutatorGc>,
+    /// Exact refcounted membership mirror for owners currently logged in a live
+    /// parallel-era `PublishedGcImage`, `OwnerGcState`, or `CollectionWork`.
+    /// Kept behind the boxed cold registry so `TaggedHeap` layout never shifts,
+    /// and compiled out completely in release builds without `debug_assertions`
+    /// or `test-support`.
+    #[cfg(any(test, feature = "test-support", debug_assertions))]
+    parallel_remembered: ParallelRememberedTracker,
     /// Scoped pointer to the actual AllStopped guard; never a manufactured proof.
     /// Access and lifetime erasure are confined to `collector_tables_slot`.
     collector_tables: super::collector_tables_slot::CollectorTablesSlot,
@@ -363,6 +370,21 @@ impl MutatorSatbSlot {
         self.0.young_control.has_outstanding_loans()
     }
 
+    #[cfg(any(test, feature = "test-support", debug_assertions))]
+    pub(super) fn parallel_remembered_tracker(&self) -> ParallelRememberedTracker {
+        self.0.parallel_remembered.clone()
+    }
+
+    #[cfg(any(test, feature = "test-support", debug_assertions))]
+    pub(super) fn parallel_remembered_contains(&self, bits: usize) -> bool {
+        self.0.parallel_remembered.contains(bits)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn parallel_remembered_is_empty(&self) -> bool {
+        self.0.parallel_remembered.is_empty()
+    }
+
     pub(super) fn new(identity: HeapIdentity) -> Self {
         let (young_control, young) = YoungRegistryControl::new(identity);
         Self(Box::new(MutatorSatbRegistry {
@@ -372,6 +394,8 @@ impl MutatorSatbSlot {
             last_termination_partial_words: 0,
             #[cfg(any(test, feature = "test-support"))]
             registered: Vec::new(),
+            #[cfg(any(test, feature = "test-support", debug_assertions))]
+            parallel_remembered: ParallelRememberedTracker::new(),
             collector_tables: super::collector_tables_slot::CollectorTablesSlot::new(),
             observations: std::cell::OnceCell::new(),
             gc_rows: Default::default(),
@@ -888,5 +912,146 @@ impl TaggedHeap {
     pub unsafe fn root_seed_scratch(&mut self) -> root_seed_scratch::RootSeedLoan {
         debug_assert!(!self.sweep_in_progress());
         self._satb_layout_reserve.0.root_seed_scratch.loan()
+    }
+}
+
+/// Refcounted membership tracker for owners currently logged in a live
+/// parallel-era remembered set (`PublishedGcImage::facts.remset`,
+/// `OwnerGcState::hot.remset`, or `CollectionWork::remembered`).
+///
+/// Compiled only under `test`, `test-support`, or `debug_assertions`, and stored
+/// inside `MutatorSatbRegistry` behind `MutatorSatbSlot`'s `Box` so `TaggedHeap`
+/// layout and release-build codegen are completely unchanged. Every tracked
+/// owner is tied by RAII (`TrackedRememberedSet`) to the live container that
+/// holds its remset entry; dropping a container without restoring or collecting
+/// decrements the count back to zero so lost remembered entries still fail
+/// `remembered_membership_is_valid`.
+#[cfg(any(test, feature = "test-support", debug_assertions))]
+#[derive(Clone, Debug)]
+pub(in crate::tagged::gc) struct ParallelRememberedTracker {
+    counts: std::sync::Arc<std::sync::Mutex<FxHashMap<usize, usize>>>,
+}
+
+#[cfg(any(test, feature = "test-support", debug_assertions))]
+impl ParallelRememberedTracker {
+    pub(super) fn new() -> Self {
+        Self {
+            counts: std::sync::Arc::new(std::sync::Mutex::new(FxHashMap::default())),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, FxHashMap<usize, usize>> {
+        self.counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(in crate::tagged::gc) fn add_word(&self, bits: usize) {
+        let mut counts = self.lock();
+        *counts.entry(bits).or_insert(0) += 1;
+    }
+
+    pub(in crate::tagged::gc) fn add_words(&self, words: &[usize]) {
+        if words.is_empty() {
+            return;
+        }
+        let mut counts = self.lock();
+        for &bits in words {
+            *counts.entry(bits).or_insert(0) += 1;
+        }
+    }
+
+    pub(in crate::tagged::gc) fn remove_words(&self, words: impl Iterator<Item = usize>) {
+        let mut counts = self.lock();
+        for bits in words {
+            if let std::collections::hash_map::Entry::Occupied(mut entry) = counts.entry(bits) {
+                let remaining = entry.get().saturating_sub(1);
+                if remaining == 0 {
+                    entry.remove();
+                } else {
+                    *entry.get_mut() = remaining;
+                }
+            }
+        }
+    }
+
+    pub(super) fn contains(&self, bits: usize) -> bool {
+        self.lock().contains_key(&bits)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+}
+
+/// RAII owner of a container's contribution to [`ParallelRememberedTracker`].
+///
+/// Moving tracked words between containers (`take_all`, `merge_from`) transfers
+/// ownership without touching the mutex. Dropping or clearing decrements every
+/// remaining word from the heap's tracker.
+#[cfg(any(test, feature = "test-support", debug_assertions))]
+#[derive(Debug, Default)]
+pub(in crate::tagged::gc) struct TrackedRememberedSet {
+    tracker: Option<ParallelRememberedTracker>,
+    words: Vec<usize>,
+}
+
+#[cfg(any(test, feature = "test-support", debug_assertions))]
+impl TrackedRememberedSet {
+    pub(in crate::tagged::gc) fn with_words(
+        tracker: ParallelRememberedTracker,
+        words: impl IntoIterator<Item = usize>,
+    ) -> Self {
+        let words: Vec<usize> = words.into_iter().collect();
+        tracker.add_words(&words);
+        Self {
+            tracker: Some(tracker),
+            words,
+        }
+    }
+
+    pub(in crate::tagged::gc) fn bind_tracker(&mut self, tracker: ParallelRememberedTracker) {
+        debug_assert!(self.words.is_empty());
+        self.tracker = Some(tracker);
+    }
+
+    pub(in crate::tagged::gc) fn record(&mut self, bits: usize) {
+        if let Some(tracker) = &self.tracker {
+            tracker.add_word(bits);
+            self.words.push(bits);
+        }
+    }
+
+    pub(in crate::tagged::gc) fn take_all(&mut self) -> Self {
+        Self {
+            tracker: self.tracker.clone(),
+            words: std::mem::take(&mut self.words),
+        }
+    }
+
+    pub(in crate::tagged::gc) fn merge_from(&mut self, mut other: Self) {
+        if self.tracker.is_none() {
+            self.tracker = other.tracker.take();
+        }
+        self.words.append(&mut other.words);
+    }
+
+    pub(in crate::tagged::gc) fn clear(&mut self) {
+        if self.words.is_empty() {
+            return;
+        }
+        if let Some(tracker) = &self.tracker {
+            tracker.remove_words(self.words.drain(..));
+        } else {
+            self.words.clear();
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support", debug_assertions))]
+impl Drop for TrackedRememberedSet {
+    fn drop(&mut self) {
+        self.clear();
     }
 }

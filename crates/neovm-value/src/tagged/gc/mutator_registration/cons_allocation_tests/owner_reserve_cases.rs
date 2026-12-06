@@ -3279,3 +3279,208 @@ pub(super) fn owner_cons_reserve_batch_grant_refuses_busy_before_fold_when_incre
         drop(keeper);
     });
 }
+
+/// Deterministic regression for remembered-set membership across non-collecting
+/// owner cons reserve grants (`PublishedGcImage::from_legacy`) and parallel
+/// `TableMut::edit`:
+/// 1. Path A (non-collecting grant fold): a tenured owner written on `heap`
+///    (`Logged` in `heap.mutator_gc.remset`) is frozen into entry 0 by
+///    `grant_owner_cons_reserves_stopped`, then written again before any GC
+///    with a fresh young child. Remembered-set membership must hold across the
+///    second write, and the subsequent stopped minor collection must retain
+///    the young child, clear the owner's remembered claim, and drain the
+///    parallel tracker back to empty.
+/// 2. Path C (parallel `TableMut::edit`): a parallel owner claims a tenured
+///    boxed `HashTable` into its own `OwnerGcState::hot.remset`, then a serial
+///    write checks membership on that same table before any GC, and a stopped
+///    minor collection retains the young child and clears the claim.
+pub(super) fn owner_cons_reserve_grant_preserves_remembered_membership_across_serial_and_table_writes<
+    K,
+    W,
+>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+    world_roots: W,
+) where
+    K: EraKeeper + std::fmt::Debug,
+    W: Copy
+        + for<'k, 's, 'e, 'o> Fn(
+            &'k K,
+            &'s mut AllStopped<'e>,
+            &'o mut Vec<Value>,
+        ) -> Result<
+            Vec<*mut *mut crate::tagged::header::MarkerObj>,
+            RendezvousError,
+        >,
+{
+    use crate::tagged::gc::mutator_registration::TableMut;
+    use crate::value::{HashTableTest, LispHashTable};
+
+    roots_era(&mut |era, _fixture| {
+        let mut owner_a = activate(era.register(1931, 4).unwrap(), era.heap_identity(), 1931);
+        let key_a = owner_a.key();
+
+        // Allocate a vector (for Path A) and a boxed hash table (for Path C)
+        // and promote both to the old generation via a real stopped minor GC.
+        owner_a.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        let (vec_owner, table_owner) = {
+            let mut collector = era.core.collector.borrow_mut();
+            let heap = collector.as_mut().unwrap().registration_heap_mut();
+            let v = heap.alloc_vector(vec![Value::NIL]);
+            let t = heap.alloc_hash_table(LispHashTable::new(HashTableTest::Eq));
+            heap.close_alloc_regions();
+            (v, t)
+        };
+        let vec_root = unsafe { SharedRoot::in_heap_identity(era.heap_identity(), vec_owner) };
+        let table_root = unsafe { SharedRoot::in_heap_identity(era.heap_identity(), table_owner) };
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+
+        owner_a.leave_native().unwrap();
+        owner_a.enter_native(&[vec_root, table_root]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        era.collect_stopped_minor(&mut stopped, world_roots)
+            .expect("initial minor promotes vector and hash table to old generation");
+        {
+            let mut collector = era.core.collector.borrow_mut();
+            let heap = collector.as_mut().unwrap().registration_heap_mut();
+            assert!(heap.value_is_old_for_test(vec_owner));
+            assert!(heap.value_is_old_for_test(table_owner));
+            assert!(heap._satb_layout_reserve.parallel_remembered_is_empty());
+        }
+        complete(stopped);
+        owner_a.leave_native().unwrap();
+
+        // --- Path A: Write #1 -> non-collecting grant (from_legacy) -> Write #2 ---
+        let vec_root_a = unsafe { SharedRoot::in_heap_identity(era.heap_identity(), vec_owner) };
+        let table_root_a =
+            unsafe { SharedRoot::in_heap_identity(era.heap_identity(), table_owner) };
+        owner_a.enter_native(&[vec_root_a, table_root_a]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        let young_child_a = {
+            let mut collector = era.core.collector.borrow_mut();
+            let heap = collector.as_mut().unwrap().registration_heap_mut();
+            let first_young = heap.alloc_cons(Value::fixnum(101), Value::fixnum(102));
+            heap.remember_owner(vec_owner);
+            heap.assert_remembered_membership_for_test(vec_owner);
+            assert_eq!(heap.current_mutator_gc().remset, [vec_owner]);
+            heap.close_alloc_regions();
+            first_young
+        };
+
+        // Non-collecting grant folds and refreezes entry 0 (`PublishedGcImage::from_legacy`),
+        // moving `vec_owner` out of `heap.mutator_gc.remset` into entry 0's frozen image.
+        let outcomes = era
+            .grant_owner_cons_reserves_stopped(&stopped, &[(key_a, MeasuredInterval::zero())])
+            .expect("non-collecting grant must fold remembered owner into frozen entry 0");
+        let closed_a = outcomes.into_iter().next().unwrap().1.expect("grant A");
+
+        // Write #2 before any GC: attach a fresh young child to `vec_owner` and
+        // check remembered-set membership (this panicked at generational.rs:226/235
+        // before parallel-era remembered-set tracking).
+        let young_child_a2 = {
+            let mut collector = era.core.collector.borrow_mut();
+            let heap = collector.as_mut().unwrap().registration_heap_mut();
+            assert!(heap.current_mutator_gc().remset.is_empty());
+            heap.assert_remembered_membership_for_test(vec_owner);
+            let second_young = heap.alloc_cons(Value::fixnum(201), Value::fixnum(202));
+            // Store directly into the tenured vector slot without rooting `second_young`:
+            // only entry 0's frozen remset keeps `second_young` alive across the minor GC.
+            unsafe {
+                let ptr = vec_owner
+                    .gc_veclike_ptr()
+                    .expect("vector pointer")
+                    .cast_mut()
+                    .cast::<crate::tagged::header::VectorObj>();
+                (&mut *ptr).data[0] = second_young;
+            }
+            heap.remember_owner(vec_owner);
+            heap.assert_remembered_membership_for_test(vec_owner);
+            heap.close_alloc_regions();
+            let _ = young_child_a;
+            second_young
+        };
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+        owner_a.leave_native().unwrap();
+
+        // --- Path C: parallel `TableMut::edit` claims `table_owner` into owner A's remset ---
+        let table_key = Value::fixnum(777);
+        let mut book_a = closed_a.into_active();
+        let young_table_val = {
+            let mut region_a = OwnerAllocRegion::new();
+            book_a.carve_cons_detached(&mut region_a).unwrap();
+            let v = region_a
+                .alloc_cons(Value::fixnum(301), Value::fixnum(302))
+                .expect("detached young cons for table value");
+            let closed_after = book_a.close_for_stop_detached(&mut region_a).unwrap();
+            closed_after.verify(&owner_a, &book_a, &region_a).unwrap();
+            contended::with_run(&mut owner_a, |access| {
+                let mut lease = TableMut::enter(access, table_owner).expect("enter TableMut");
+                lease.edit(|ht| {
+                    let key = table_key.to_hash_key(&HashTableTest::Eq);
+                    ht.data.insert(key, table_key, v);
+                });
+            });
+            v
+        };
+
+        // Re-stop without collecting yet: `table_owner` is claimed Logged in
+        // owner A's published remset (not `heap.mutator_gc.remset`), and
+        // `vec_owner` is still claimed Logged in entry 0's frozen remset.
+        let vec_root2 = unsafe { SharedRoot::in_heap_identity(era.heap_identity(), vec_owner) };
+        let table_root2 = unsafe { SharedRoot::in_heap_identity(era.heap_identity(), table_owner) };
+        owner_a.enter_native(&[vec_root2, table_root2]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        {
+            let mut collector = era.core.collector.borrow_mut();
+            let heap = collector.as_mut().unwrap().registration_heap_mut();
+            heap.assert_remembered_membership_for_test(vec_owner);
+            heap.assert_remembered_membership_for_test(table_owner);
+            heap.remember_owner(table_owner);
+            heap.assert_remembered_membership_for_test(table_owner);
+        }
+
+        // Return owner A's closed cons lease at this stop so minor admission
+        // sees zero live owner cons reserves, then run a real stopped minor
+        // collection: both `young_child_a2` (via entry 0's frozen remset) and
+        // `young_table_val` (via owner A's published remset) must be promoted
+        // and survive, both remembered claims must be cleared, and the parallel
+        // remembered tracker must drain back to empty.
+        era.reclaim_owner_cons_registrations_stopped(&stopped, &[key_a.registration()])
+            .expect("reclaim owner A closed cons lease before minor");
+        era.collect_stopped_minor(&mut stopped, world_roots)
+            .expect("stopped minor must trace both entry-0 and peer remembered sets");
+        {
+            let mut collector = era.core.collector.borrow_mut();
+            let heap = collector.as_mut().unwrap().registration_heap_mut();
+            assert!(
+                heap._satb_layout_reserve.parallel_remembered_is_empty(),
+                "parallel remembered tracker must be empty after stopped collection"
+            );
+            assert!(heap.value_is_old_for_test(young_child_a2));
+            assert!(heap.value_is_old_for_test(young_table_val));
+            assert_eq!(young_child_a2.cons_car(), Value::fixnum(201));
+            assert_eq!(young_child_a2.cons_cdr(), Value::fixnum(202));
+            assert_eq!(young_table_val.cons_car(), Value::fixnum(301));
+            assert_eq!(young_table_val.cons_cdr(), Value::fixnum(302));
+            heap.assert_remembered_membership_for_test(vec_owner);
+            heap.assert_remembered_membership_for_test(table_owner);
+        }
+        complete(stopped);
+
+        owner_a.leave_native().unwrap();
+        drop(book_a);
+        retire(owner_a);
+        let (mut collector, keeper) = era.finish().unwrap();
+        assert!(
+            collector
+                .registration_heap_mut()
+                ._satb_layout_reserve
+                .parallel_remembered_is_empty(),
+            "parallel remembered tracker must be empty after era finish"
+        );
+        drop(collector);
+        drop(keeper);
+    });
+}
