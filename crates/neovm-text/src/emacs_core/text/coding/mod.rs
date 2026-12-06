@@ -4375,6 +4375,46 @@ impl ResolvedTranslationTables {
             encode,
         )
     }
+    /// Whether GNU get_translation_table would return nil, independently of
+    /// whether a non-nil list contains any usable character tables. File gap
+    /// shortcut eligibility tests nil, while translation matching uses tables.
+    pub(crate) fn registered_table_is_nil<H: TextHost>(
+        ctx: &H,
+        coding: crate::encoding::RuntimeCodingSystem,
+        encode: bool,
+    ) -> bool {
+        if ctx
+            .visible_variable_value_or_nil(intern("enable-character-translation"))
+            .is_nil()
+        {
+            return true;
+        }
+        let table = ctx
+            .coding_systems()
+            .registered_coding(coding)
+            .map_or(Value::NIL, |view| view.attrs().translation_attr(encode));
+        let standard = ctx.visible_variable_value_or_nil(intern(if encode {
+            "standard-translation-table-for-encode"
+        } else {
+            "standard-translation-table-for-decode"
+        }));
+        if table.is_nil() {
+            return standard.is_nil();
+        }
+        if table.is_cons() || standard.is_char_table() {
+            return false;
+        }
+        if let Some(symbol) = table.as_symbol_id(ctx.symbol_mode()) {
+            ctx.variables()
+                .obarray()
+                .get_property_id(symbol, intern("translation-table"))
+                .unwrap_or(Value::NIL)
+                .is_nil()
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn resolve_registered<H: TextHost>(
         ctx: &H,
         coding: crate::encoding::RuntimeCodingSystem,

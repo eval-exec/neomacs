@@ -6007,6 +6007,12 @@ fn normalize_file_read_coding(
     })
 }
 
+#[derive(Clone, Copy)]
+enum FileReadPosition {
+    AtStart,
+    AutoProbed,
+}
+
 /// Read the bounded head/tail sample used by GNU's nonempty destination path.
 /// The owned descriptor is rewound separately before modification preparation;
 /// these bytes select coding only, never the subsequent insertion payload.
@@ -6018,15 +6024,20 @@ fn decide_nonempty_file_read_coding(
     args: &[Value],
     begin: i64,
     end: i64,
-) -> Result<ReadCodingDecision, Flow> {
+) -> Result<(ReadCodingDecision, FileReadPosition), Flow> {
     if let Some(coding) = file_read_coding_variable(eval) {
-        return Ok(ReadCodingDecision::ForRead(coding));
+        return Ok((
+            ReadCodingDecision::ForRead(coding),
+            FileReadPosition::AtStart,
+        ));
     }
+    let mut position = FileReadPosition::AtStart;
     if regular
         && !eval
             .visible_variable_value_or_nil("set-auto-coding-function")
             .is_nil()
     {
+        position = FileReadPosition::AutoProbed;
         let read_error = |err| {
             signal_file_action_error_value(err, "Read error", Value::heap_string(filename.clone()))
         };
@@ -6055,10 +6066,10 @@ fn decide_nonempty_file_read_coding(
                 .map_err(read_error)?;
         }
         if let Some(coding) = decide_auto_coding_from_probe(eval, filename.clone(), &probe)? {
-            return Ok(ReadCodingDecision::AutoCoding(coding));
+            return Ok((ReadCodingDecision::AutoCoding(coding), position));
         }
     }
-    Ok(
+    Ok((
         match decide_file_name_coding_for_insert_file_contents(
             eval,
             filename,
@@ -6070,7 +6081,8 @@ fn decide_nonempty_file_read_coding(
             Some(coding) => ReadCodingDecision::FileNameAlist(coding),
             None => ReadCodingDecision::Undecided,
         },
-    )
+        position,
+    ))
 }
 
 fn insert_prepared_file_contents(
@@ -6711,8 +6723,10 @@ pub(crate) fn builtin_insert_file_contents(
     // GNU nonempty destinations choose/setup their coding before preparation.
     // Only this bounded auto-coding probe may read the descriptor before hooks;
     // its bytes are never reused as the insertion payload.
+    let mut early_decoding = None;
+    let mut file_position = FileReadPosition::AtStart;
     let early_decision = if ordinary_insert && !current_buffer_was_empty {
-        let decision = decide_nonempty_file_read_coding(
+        let (decision, position) = decide_nonempty_file_read_coding(
             eval,
             &mut file,
             regular,
@@ -6721,6 +6735,7 @@ pub(crate) fn builtin_insert_file_contents(
             begin,
             read_end,
         )?;
+        file_position = position;
         multibyte = eval
             .edit
             .buffers
@@ -6733,6 +6748,9 @@ pub(crate) fn builtin_insert_file_contents(
                 .coding_system()
                 .unwrap_or_else(|| intern("undecided")),
         )?;
+        early_decoding = Some(neovm_text::encoding::file_read_decoding_in_context(
+            eval, coding,
+        ));
         Some(ReadCodingDecision::ForRead(coding.symbol()))
     } else {
         None
@@ -6740,7 +6758,10 @@ pub(crate) fn builtin_insert_file_contents(
     if ordinary_insert {
         // Seek BEFORE arbitrary Lisp, retaining this opened inode across rename
         // or unlink. st_size is only an estimate; omitted END reads the new EOF.
-        if regular {
+        if regular
+            && (args.get(2).is_some_and(|value| !value.is_nil())
+                || matches!(file_position, FileReadPosition::AutoProbed))
+        {
             file.seek(SeekFrom::Start(begin as u64)).map_err(|err| {
                 signal_file_action_error_value(
                     err,
@@ -6857,7 +6878,16 @@ pub(crate) fn builtin_insert_file_contents(
     } else if visit {
         neovm_text::encoding::FileDecodeTarget::Visit(current_id)
     } else {
-        neovm_text::encoding::FileDecodeTarget::PreparedInsert(current_id)
+        let coding = normalize_file_read_coding(
+            eval,
+            multibyte,
+            decision
+                .coding_system()
+                .unwrap_or_else(|| intern("undecided")),
+        )?;
+        let decoding = early_decoding
+            .unwrap_or_else(|| neovm_text::encoding::file_read_decoding_in_context(eval, coding));
+        neovm_text::encoding::FileDecodeTarget::PreparedInsert(current_id, decoding)
     };
     let contents = decode_insert_file_contents(
         eval,
@@ -6878,7 +6908,12 @@ pub(crate) fn builtin_insert_file_contents(
                 text.schars() as i64
             };
             let net_inserted = if ordinary_insert {
-                insert_prepared_file_contents(eval, current_id, &text, produced_chars)?;
+                insert_prepared_file_contents(
+                    eval,
+                    current_id,
+                    &text,
+                    if read_end > begin { produced_chars } else { 0 },
+                )?;
                 None
             } else {
                 insert_file_contents_into_current_buffer_in_state(

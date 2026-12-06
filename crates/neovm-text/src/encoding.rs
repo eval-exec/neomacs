@@ -6328,13 +6328,42 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     // and `produce_charset` for pure-ASCII files under ASCII-compatible codings,
     // handling EOL in place with no `(charset ...)` text properties, ONLY when
     // `get_translation_table(attrs, 0, NULL)` is nil (`:7934`).
-    let mut file_gap_ascii_opt = entry == CodingEntry::FileGap
+    let file_gap_ascii_opt = entry == CodingEntry::FileGap
         && bytes.is_ascii()
-        && decode_translation.is_empty()
+        && crate::emacs_core::coding::ResolvedTranslationTables::registered_table_is_nil(
+            ctx, coding, false,
+        )
+        && !ctx
+            .forwarded_variable_value(intern("disable-ascii-optimization"))
+            .unwrap_or_else(|| {
+                ctx.visible_variable_value_or_nil(intern("disable-ascii-optimization"))
+            })
+            .is_truthy()
         && ctx
             .coding_systems()
             .registered_coding(coding)
-            .is_some_and(|view| view.ascii_compatible_p());
+            .is_some_and(|view| view.ascii_compatible_p() && view.post_read_conversion().is_none());
+    if file_gap_ascii_opt {
+        // GNU's gap shortcut converts a fixed DOS/Mac EOL even when the live
+        // inhibit-eol-conversion variable is set (coding.c:7967-7999). Full
+        // non-ASCII decoding still consults the live variable below.
+        let conversion = if decoded_eol == EolType::Undecided {
+            ctx.eol_conversion()
+        } else {
+            crate::emacs_core::coding::EolConversion::Enabled
+        };
+        let resolution = decoded_eol.resolve_for_decode(bytes, conversion);
+        run.record(SourceConsumed::all(bytes));
+        reported_coding = adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
+        let text = decoded_core_text_for_destination(
+            bytes.to_vec(),
+            Vec::new(),
+            resolution.eol(),
+            dst_multibyte,
+            run,
+        );
+        return Ok((text, reported_coding));
+    }
 
     // The decode-side mirror, and the same single-pass rule: GNU's
     // `decode_coding` (src/coding.c:7481) runs the decoder and then calls
@@ -6403,8 +6432,9 @@ fn decode_non_hook_bytes_core<H: TextHost>(
             });
             // Tables and mutable source contents are read only AFTER preparation.
             let live_translation = sink.translation(coding);
-            file_gap_ascii_opt &= live_translation.is_empty();
-            sink.select_production(coding, file_gap_ascii_opt)?;
+            // Eligible ASCII FileGap input returned above. This production
+            // therefore uses the full decoder undo protocol.
+            sink.select_production(coding, false)?;
             let _live_tables = live_translation.retain_tables();
             let mode = sink.symbol_mode();
             let origin = sink.origin();
@@ -6533,9 +6563,6 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                     flush_last_block_into(&mut decoded.bytes, tail);
                 }
             }
-            if file_gap_ascii_opt {
-                decoded.runs.clear();
-            }
             let resolution = decoded_eol.resolve_for_decode(&decoded.bytes, ctx.eol_conversion());
             reported_coding =
                 adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
@@ -6608,13 +6635,9 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                         })
                     }
                 } else {
-                    let runs = if file_gap_ascii_opt {
-                        Vec::new()
-                    } else {
-                        let ascii_str = std::str::from_utf8(bytes)
-                            .expect("coding_string_trivial_ascii_nocopy guarantees ASCII");
-                        codecs.fallback.property_runs(ascii_str)
-                    };
+                    let ascii_str = std::str::from_utf8(bytes)
+                        .expect("coding_string_trivial_ascii_nocopy guarantees ASCII");
+                    let runs = codecs.fallback.property_runs(ascii_str);
                     if dst_multibyte && runs.is_empty() {
                         DecodedCoreText::Owned(
                             neovm_value::heap_types::LispString::from_emacs_bytes_with_chars(
@@ -6648,11 +6671,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                 } else {
                     &decoded
                 };
-                let mut runs = if file_gap_ascii_opt {
-                    Vec::new()
-                } else {
-                    codecs.fallback.property_runs(annotated_slice)
-                };
+                let mut runs = codecs.fallback.property_runs(annotated_slice);
                 let mut decoded_bytes = decoded.into_bytes();
                 if !decode_translation.is_empty() {
                     decoded_bytes = decode_translation
@@ -7594,13 +7613,46 @@ pub enum DecodedFileBytes {
     },
 }
 
+/// The common decoding requirement captured by GNU setup_coding_system.
+/// Attributes used once decoding starts remain live; this value only decides
+/// whether FileGap enters decoding at all (fileio.c:5107, coding.h:535-561).
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum FileReadDecoding {
+    RawIfUnibyte,
+    Convert,
+    Flush,
+}
+
+#[doc(hidden)]
+pub fn file_read_decoding_in_context<H: TextHost>(
+    ctx: &H,
+    coding: RuntimeCodingSystem,
+) -> FileReadDecoding {
+    let Some(view) = ctx.coding_systems().registered_coding(coding) else {
+        return FileReadDecoding::Convert;
+    };
+    let kind = view.coding_type();
+    if kind == intern("iso-2022") || kind == intern("ccl") {
+        FileReadDecoding::Flush
+    } else if kind != intern("raw-text")
+        || view.post_read_conversion().is_some()
+        || (ctx.eol_conversion() == crate::emacs_core::coding::EolConversion::Enabled
+            && view.eol_type() != EolType::Unix)
+    {
+        FileReadDecoding::Convert
+    } else {
+        FileReadDecoding::RawIfUnibyte
+    }
+}
+
 /// File providers keep replacement/affix handling outside the native gap path.
 #[doc(hidden)]
 #[derive(Clone, Copy)]
 pub enum FileDecodeTarget {
     Text,
     /// File I/O completed preparation before acquiring the payload.
-    PreparedInsert(neovm_edit::buffer::BufferId),
+    PreparedInsert(neovm_edit::buffer::BufferId, FileReadDecoding),
     Visit(neovm_edit::buffer::BufferId),
 }
 
@@ -7741,37 +7793,32 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
     coding: RuntimeCodingSystem,
     target: FileDecodeTarget,
 ) -> Result<DecodedFileBytes, neovm_value::error::Flow> {
-    if bytes.is_empty() && matches!(target, FileDecodeTarget::PreparedInsert(_)) {
-        let coding = context_coding_name(ctx, Value::from_sym_id(coding.symbol()))?;
-        let flush = ctx
-            .coding_systems()
-            .registered_coding(coding)
-            .is_some_and(|view| {
-                let kind = view.coding_type();
-                kind == intern("iso-2022") || kind == intern("ccl")
-            });
-        // GNU fileio.c:5107: a post-read hook requires decoding, but only
-        // ISO-2022/CCL setup requires flushing an empty source (coding.c:5747/5812).
-        if !flush {
-            return Ok(DecodedFileBytes::Text {
-                text: neovm_value::heap_types::LispString::from_unibyte(Vec::new()),
-                coding_system: coding.symbol(),
-                produced_chars: 0,
-            });
-        }
-    }
-    // GNU decode_coding_gap uses the actual destination buffer's mode,
-    // including for retained raw-text :post-read-conversion hooks. A coding
-    // system's :for-unibyte flag governs string returns, not file insertion.
+    // GNU captures the common requirement at setup, then combines it with
+    // the LIVE destination mode and actual source length at the read boundary.
     let dst_multibyte = ctx
         .buffers()
         .current_buffer()
-        .map_or(true, |buffer| buffer.get_multibyte());
+        .is_none_or(|buffer| buffer.get_multibyte());
+    if let FileDecodeTarget::PreparedInsert(_, requirement) = target {
+        let decode = match requirement {
+            FileReadDecoding::Flush => true,
+            FileReadDecoding::Convert => !bytes.is_empty(),
+            FileReadDecoding::RawIfUnibyte => !bytes.is_empty() && dst_multibyte,
+        };
+        if !decode {
+            let coding = context_coding_name(ctx, Value::from_sym_id(coding.symbol()))?;
+            return Ok(DecodedFileBytes::Text {
+                text: neovm_value::heap_types::LispString::from_unibyte(bytes.to_vec()),
+                coding_system: coding.symbol(),
+                produced_chars: bytes.len() as i64,
+            });
+        }
+    }
     let mut run = CodingRun::complete_source().with_dst_multibyte(dst_multibyte);
     if !bytes.is_empty() {
         let request = match target {
             FileDecodeTarget::Text => None,
-            FileDecodeTarget::PreparedInsert(buffer) => {
+            FileDecodeTarget::PreparedInsert(buffer, _) => {
                 Some(mule_destination::Request::FileGap { buffer })
             }
             FileDecodeTarget::Visit(buffer) => Some(mule_destination::Request::FileGap { buffer }),
@@ -7792,7 +7839,7 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
     )?;
     if let Some(MuleDestination::Written(written)) = run.mule_destination.take() {
         let produced_chars = run.produced_chars().unwrap_or(text.schars() as i64);
-        if matches!(target, FileDecodeTarget::PreparedInsert(_)) && produced_chars > 0 {
+        if matches!(target, FileDecodeTarget::PreparedInsert(..)) && produced_chars > 0 {
             written.notify_after_change(ctx)?;
         }
         written.finish(ctx, false)?;
