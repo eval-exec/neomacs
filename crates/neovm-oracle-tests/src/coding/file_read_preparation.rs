@@ -442,3 +442,41 @@ fn file_read_preparation_ascii_gap_eol_shortcut_ignores_late_inhibit() {
         ]],
     );
 }
+
+#[test]
+fn file_read_preparation_raw_ascii_shortcut_uses_live_translation_table_presence() {
+    assert_oracle_parity_expect(
+        r###"(progn
+  (define-coding-system 'df-raw-listnil-dos "Raw nil-list shortcut control"
+    :coding-type 'raw-text :mnemonic ?R :eol-type 'dos)
+  (coding-system-put 'df-raw-listnil-dos :decode-translation-table (list nil))
+  (defun df-raw-table-case (label coding enabled standard)
+    (let ((file (make-temp-file "df-raw-table-")))
+      (unwind-protect
+          (progn
+            (let ((coding-system-for-write 'no-conversion))
+              (write-region "a\r\n" nil file nil 'silent))
+            (with-temp-buffer
+              (insert "PRE" "SUFFIX")
+              (goto-char 4)
+              (let ((coding-system-for-read coding)
+                    (set-auto-coding-function nil)
+                    (file-coding-system-alist nil)
+                    (inhibit-eol-conversion t)
+                    (disable-ascii-optimization nil)
+                    (enable-character-translation enabled)
+                    (standard-translation-table-for-decode standard))
+                (let ((n (nth 1 (insert-file-contents file))))
+                  (list label enabled n (string-to-list (buffer-string))
+                        (point))))))
+        (delete-file file))))
+  (list
+   (df-raw-table-case 'standard 'raw-text-dos t (make-char-table nil nil))
+   (df-raw-table-case 'standard 'raw-text-dos nil (make-char-table nil nil))
+   (df-raw-table-case 'listnil 'df-raw-listnil-dos t nil)
+   (df-raw-table-case 'listnil 'df-raw-listnil-dos nil nil)))"###,
+        expect![[
+            r###""OK ((standard t 3 (80 82 69 97 13 10 83 85 70 70 73 88) 4) (standard nil 2 (80 82 69 97 10 83 85 70 70 73 88) 4) (listnil t 3 (80 82 69 97 13 10 83 85 70 70 73 88) 4) (listnil nil 2 (80 82 69 97 10 83 85 70 70 73 88) 4))""###
+        ]],
+    );
+}
