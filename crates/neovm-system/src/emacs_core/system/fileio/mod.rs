@@ -6815,10 +6815,14 @@ pub(crate) fn builtin_insert_file_contents(
             .builtin_var_value_by_name("deactivate-mark")
             .unwrap_or(Value::NIL);
         if !neovm_value::value::eq_value(&current, &old) {
-            // A direct runtime-cell restore mirrors Vdeactivate_mark = old:
-            // do not run variable watchers a second time. Avoiding an equal
-            // store also preserves locality when no preparation was required.
-            eval.try_set_runtime_binding_by_id(intern("deactivate-mark"), old)?;
+            // GNU restores the existing current/default cell directly: no
+            // watcher call and no new automatic buffer-local binding. An
+            // unlock handler may have selected a different buffer.
+            eval.set_internal_after_watchers(
+                intern("deactivate-mark"),
+                old,
+                neovm_value::symbol::SetInternalBind::Unbind,
+            )?;
         }
         // Handler-aware unlock may run Lisp; follow its selected buffer just
         // as the subsequent GNU decode/late-coding phase does.
