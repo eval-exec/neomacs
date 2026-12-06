@@ -1,11 +1,8 @@
 use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
-use neomacs_test_env::{
-    CanonicalEnvironment, CanonicalProfile, PinnedCommand, TestScratchDir, bounded_temp_dir,
-};
+use neomacs_test_env::{CanonicalEnvironment, CanonicalProfile, PinnedCommand, TestScratchDir};
 
 use neovm_core::emacs_core::format_eval_result_with_eval;
 use neovm_core::emacs_core::load::apply_runtime_startup_state;
@@ -15,37 +12,6 @@ use neovm_core::emacs_core::pdump;
 thread_local! {
     static RUNTIME_TEMPLATE: RefCell<Option<neovm_core::emacs_core::pdump::types::DumpContextState>> =
         const { RefCell::new(None) };
-}
-
-/// The canonical environment shared by every comparison in this test process.
-///
-/// The two `TempDir`s are kept alive for the whole process so the paths the
-/// spawned GNU and the in-process Neomacs both see remain valid (and equal).
-/// `bounded_temp_dir` keeps them short enough for any unix socket a form binds.
-struct LegacyCanonicalHarness {
-    _home: tempfile::TempDir,
-    _tmp: tempfile::TempDir,
-    environment: CanonicalEnvironment,
-}
-
-fn canonical_harness() -> &'static LegacyCanonicalHarness {
-    static HARNESS: OnceLock<LegacyCanonicalHarness> = OnceLock::new();
-    HARNESS.get_or_init(|| {
-        let home = bounded_temp_dir("nv-compat-home-").expect("create canonical compat HOME");
-        let tmp = bounded_temp_dir("nv-compat-tmp-").expect("create canonical compat TMPDIR");
-        let environment = CanonicalEnvironment::new(
-            CanonicalProfile::Oracle,
-            home.path(),
-            tmp.path(),
-            workspace_root(),
-        )
-        .expect("canonical compat environment");
-        LegacyCanonicalHarness {
-            _home: home,
-            _tmp: tmp,
-            environment,
-        }
-    })
 }
 
 /// One test's shared canonical HOME/TMPDIR and environment pins.
@@ -157,69 +123,6 @@ fn apply_memory_limit(cmd: &mut PinnedCommand, mem_limit_bytes: u64) {
 fn apply_memory_limit(_cmd: &mut PinnedCommand, _mem_limit_bytes: u64) {}
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub fn run_oracle_eval(form: &str) -> Result<String, String> {
-    let oracle_bin = oracle_emacs_path();
-
-    let form_path = write_temp_elisp_file("neovm-oracle-form-", ".el", form)?;
-    let program = r#"(condition-case err
-    (let ((source-buf (generate-new-buffer " *neovm-oracle-form*"))
-          (last nil))
-      (unwind-protect
-          (progn
-            (with-current-buffer source-buf
-              (insert-file-contents (getenv "NEOVM_ORACLE_FORM_FILE"))
-              (goto-char (point-min)))
-            (condition-case nil
-                (while t
-                  (setq last (eval (read source-buf) t)))
-              (end-of-file last))
-            (princ (concat "OK " (prin1-to-string last))))
-        (when (buffer-live-p source-buf)
-          (kill-buffer source-buf)))))
-  (error
-   (princ (concat "ERR " (prin1-to-string err)))))"#;
-
-    let mem_limit_mb = std::env::var("NEOVM_ORACLE_MEM_LIMIT_MB")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(500);
-    let mem_limit_bytes = mem_limit_mb * 1024 * 1024;
-
-    // The canonical environment (`CanonicalProfile::Oracle`) pins the locale,
-    // TZ, login/full name, HOME, TMPDIR and umask the expectations were
-    // recorded under; the in-process Neomacs side receives the same answers
-    // through `lisp_environment_form` below.
-    let mut cmd = canonical_harness().environment.command(oracle_bin);
-    cmd.env("NEOVM_ORACLE_FORM_FILE", form_path.as_os_str())
-        .env("EMACSNATIVELOADPATH", "/dev/null")
-        .args([
-            "--batch",
-            "-Q",
-            "--eval",
-            "(setq native-comp-jit-compilation nil inhibit-automatic-native-compilation t native-comp-enable-subr-trampolines nil)",
-            "--eval",
-            program,
-        ]);
-
-    apply_memory_limit(&mut cmd, mem_limit_bytes);
-
-    let output = cmd
-        .output()
-        .map_err(|e| format!("failed to run GNU Emacs oracle: {e}"))?;
-
-    if !output.status.success() {
-        return Err(format!(
-            "GNU Emacs oracle failed: status={}\nstdout:\n{}\nstderr:\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
-        ));
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 impl CanonicalHarness {
     pub fn run_oracle_eval(&self, form: &str) -> Result<String, String> {
         let oracle_bin = oracle_emacs_path();
@@ -292,37 +195,6 @@ pub fn workspace_root() -> std::path::PathBuf {
     std::env::var_os("NEXTEST_WORKSPACE_ROOT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_WORKSPACE_DIR")))
-}
-
-pub fn run_neovm_eval(form: &str) -> Result<String, String> {
-    let mut eval = RUNTIME_TEMPLATE.with(|slot| {
-        if slot.borrow().is_none() {
-            let mut template = create_bootstrap_evaluator_cached()
-                .map_err(|_| "NeoVM bootstrap failed".to_string())?;
-            apply_runtime_startup_state(&mut template)
-                .map_err(|_| "NeoVM runtime startup failed".to_string())?;
-            // Cache startup state without any test owner's canonical paths.
-            *slot.borrow_mut() = Some(pdump::snapshot_evaluator(&template));
-        }
-
-        let template = slot.borrow();
-        let snapshot = template
-            .as_ref()
-            .ok_or_else(|| "NeoVM runtime template unavailable".to_string())?;
-        pdump::restore_snapshot(
-            snapshot,
-            neovm_core::emacs_core::eval_hook_installers::install_eval_hooks(),
-        )
-        .map_err(|e| format!("NeoVM runtime clone failed: {e}"))
-    })?;
-    // Every restore must receive THIS owner's paths, even when another scope
-    // initialized the runtime template on the same thread.
-    let canonical = canonical_harness().environment.lisp_environment_form();
-    eval.eval_str(&canonical)
-        .map_err(|_| "NeoVM canonical environment failed".to_string())?;
-    eval.set_lexical_binding(true);
-    let result = eval.eval_str(form);
-    Ok(format_eval_result_with_eval(&eval, &result))
 }
 
 impl CanonicalHarness {

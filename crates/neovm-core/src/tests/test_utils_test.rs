@@ -22,10 +22,7 @@ use crate::emacs_core::{Context, format_eval_result};
 use crate::heap_types::LispString;
 use std::path::PathBuf;
 
-pub use neovm_eval::test_utils::{
-    CanonicalTestSpawn, canonical_oracle_command, canonical_test_command, gnu_probe_command,
-    gnu_refresh_command,
-};
+pub use neovm_eval::test_utils::CanonicalTestSpawn;
 pub use neovm_value::test_utils::{cargo_workspace_root, nextest_workspace_root, workspace_root};
 
 /// Initialize process-wide test tracing and publish the canonical eval hook
