@@ -48,6 +48,10 @@ impl GenState {
     }
 }
 
+/// Private-field capability token restricting [`CardTable::new_for_heap`] to
+/// `tagged::gc::generational` (`TaggedHeap::install_card_table`).
+pub(super) struct CardTableInstallGrant(());
+
 impl TaggedHeap {
     #[inline]
     pub(super) fn old_cons_trailer(
@@ -698,12 +702,22 @@ impl TaggedHeap {
     /// cold state, and publish its fixed address where compiled cons stores
     /// read it. Idempotent; the table lives as long as the heap.
     pub(super) fn install_card_table(&mut self) {
-        let heap_identity = self.heap_identity();
+        if self
+            .census
+            .as_ref()
+            .and_then(|c| c.cards.as_ref())
+            .is_none()
+        {
+            let cards = CardTable::new_for_heap(self, CardTableInstallGrant(()));
+            self.census
+                .get_or_insert_with(|| Box::new(GenCensus::disabled()))
+                .cards = Some(cards);
+        }
         let base = self
             .census
-            .get_or_insert_with(|| Box::new(GenCensus::disabled()))
-            .cards
-            .get_or_insert_with(|| CardTable::new(heap_identity))
+            .as_ref()
+            .and_then(|c| c.cards.as_ref())
+            .expect("card table just installed")
             .base_addr();
         let bytes = base.to_ne_bytes();
         self.card_table_base_0.set(bytes[0]);

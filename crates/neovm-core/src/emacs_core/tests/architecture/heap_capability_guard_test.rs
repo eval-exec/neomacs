@@ -4339,19 +4339,27 @@ fn c12_stopped_world_scope_preserves_enclosing_safety_and_flags_nested_closures(
     );
 }
 
-/// Pins the typed world-stopped proof for wide `CardTable` reads and clears:
-/// - `StoppedCardTableView { .. }` may be constructed ONLY in
-///   `tagged/gc/card_table.rs` inside a method taking `&StoppedWorldProof<'_>`.
-/// - Inside `tagged/gc/card_table.rs`, any production `CardTable` method that
-///   performs non-atomic wide reads/clears (`from_raw_parts`, `write_bytes`, or
-///   `cast::<u64>` / `cast::<[u64...]>` / `cast::<u8>` outside `new`/`drop`)
-///   must take `&StoppedWorldProof<'_>`.
+/// Pins the typed world-stopped proof and copy-out-only API shape for wide
+/// `CardTable` reads and clears:
+/// - `StoppedCardTableView { .. }` (including `Self { .. }` inside
+///   `impl StoppedCardTableView`) may be constructed ONLY in
+///   `tagged/gc/card_table.rs` inside a function taking `&StoppedWorldProof`.
+/// - `impl StoppedCardTableView` is strictly read-only and copy-out-only:
+///   no non-private method may return a reference (preventing a live `&[u64]`
+///   slice from outliving a method call and aliasing same-thread `mark`), and
+///   no method inside `impl StoppedCardTableView` may perform raw writes,
+///   `from_raw_parts_mut`, `as *mut` casts, or pointer deref assignments.
+/// - Elsewhere in `tagged/gc/card_table.rs` (both `impl CardTable` and free
+///   functions), any raw read/write call (`from_raw_parts`,
+///   `from_raw_parts_mut`, `write*`, `copy*`, method-call `.write*`/`.copy_*`)
+///   or non-atomic pointer cast (`as *const/*mut <int>` or `.cast::<int>()`)
+///   must be inside a function taking `&StoppedWorldProof`.
 fn c12_audit_card_table_source(rel_path: &str, ast: &syn::File) -> Vec<String> {
     struct CardTableVisitor<'a> {
         rel_path: &'a str,
         excluded: u32,
-        in_card_table_impl: bool,
         in_stopped_view_impl: bool,
+        in_unsafe_block: u32,
         current_fn: Option<(String, bool)>,
         problems: Vec<String>,
     }
@@ -4361,6 +4369,68 @@ fn c12_audit_card_table_source(rel_path: &str, ast: &syn::File) -> Vec<String> {
             syn::FnArg::Typed(pt) => c12_is_stopped_world_proof_ref(&pt.ty),
             syn::FnArg::Receiver(_) => false,
         })
+    }
+
+    fn type_contains_non_atomic_int(ty: &syn::Type) -> bool {
+        match ty {
+            syn::Type::Path(tp) => tp.path.segments.last().is_some_and(|seg| {
+                matches!(
+                    seg.ident.to_string().as_str(),
+                    "u8" | "u16"
+                        | "u32"
+                        | "u64"
+                        | "u128"
+                        | "usize"
+                        | "i8"
+                        | "i16"
+                        | "i32"
+                        | "i64"
+                        | "i128"
+                        | "isize"
+                )
+            }),
+            syn::Type::Array(arr) => type_contains_non_atomic_int(&arr.elem),
+            syn::Type::Slice(sl) => type_contains_non_atomic_int(&sl.elem),
+            syn::Type::Ptr(ptr) => type_contains_non_atomic_int(&ptr.elem),
+            syn::Type::Reference(r) => type_contains_non_atomic_int(&r.elem),
+            syn::Type::Group(g) => type_contains_non_atomic_int(&g.elem),
+            syn::Type::Paren(p) => type_contains_non_atomic_int(&p.elem),
+            _ => false,
+        }
+    }
+
+    fn type_contains_reference(ty: &syn::Type) -> bool {
+        match ty {
+            syn::Type::Reference(_) => true,
+            syn::Type::Array(arr) => type_contains_reference(&arr.elem),
+            syn::Type::Slice(sl) => type_contains_reference(&sl.elem),
+            syn::Type::Group(g) => type_contains_reference(&g.elem),
+            syn::Type::Paren(p) => type_contains_reference(&p.elem),
+            syn::Type::Tuple(t) => t.elems.iter().any(type_contains_reference),
+            syn::Type::Path(tp) => tp.path.segments.iter().any(|seg| {
+                if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
+                    ab.args.iter().any(|arg| match arg {
+                        syn::GenericArgument::Type(inner) => type_contains_reference(inner),
+                        _ => false,
+                    })
+                } else {
+                    false
+                }
+            }),
+            _ => false,
+        }
+    }
+
+    impl CardTableVisitor<'_> {
+        fn current_fn_info(&self) -> (&str, bool) {
+            self.current_fn
+                .as_ref()
+                .map_or(("<top-level>", false), |(n, p)| (n.as_str(), *p))
+        }
+
+        fn in_card_table_file(&self) -> bool {
+            self.rel_path.ends_with("tagged/gc/card_table.rs")
+        }
     }
 
     impl<'ast> Visit<'ast> for CardTableVisitor<'_> {
@@ -4380,17 +4450,16 @@ fn c12_audit_card_table_source(rel_path: &str, ast: &syn::File) -> Vec<String> {
             if ex {
                 self.excluded += 1;
             }
-            let prev_ct = self.in_card_table_impl;
             let prev_sv = self.in_stopped_view_impl;
             if let Type::Path(self_ty) = &*item.self_ty
                 && let Some(seg) = self_ty.path.segments.last()
             {
-                self.in_card_table_impl = item.trait_.is_none() && seg.ident == "CardTable";
                 self.in_stopped_view_impl =
                     item.trait_.is_none() && seg.ident == "StoppedCardTableView";
+            } else {
+                self.in_stopped_view_impl = false;
             }
             visit::visit_item_impl(self, item);
-            self.in_card_table_impl = prev_ct;
             self.in_stopped_view_impl = prev_sv;
             if ex {
                 self.excluded -= 1;
@@ -4418,12 +4487,31 @@ fn c12_audit_card_table_source(rel_path: &str, ast: &syn::File) -> Vec<String> {
             if ex {
                 self.excluded += 1;
             }
+            let is_unsafe_fn = matches!(item.sig.safety, syn::Safety::Unsafe(_));
+            if is_unsafe_fn {
+                self.in_unsafe_block += 1;
+            }
+            if self.excluded == 0
+                && self.in_card_table_file()
+                && self.in_stopped_view_impl
+                && !matches!(item.vis, syn::Visibility::Inherited)
+                && let syn::ReturnType::Type(_, ret_ty) = &item.sig.output
+                && type_contains_reference(ret_ty)
+            {
+                self.problems.push(format!(
+                    "{}::{} exposes reference return type on `StoppedCardTableView` (must be copy-out-only)",
+                    self.rel_path, item.sig.ident
+                ));
+            }
             let prev = self.current_fn.replace((
                 item.sig.ident.to_string(),
                 fn_takes_stopped_world_proof(&item.sig),
             ));
             visit::visit_impl_item_fn(self, item);
             self.current_fn = prev;
+            if is_unsafe_fn {
+                self.in_unsafe_block -= 1;
+            }
             if ex {
                 self.excluded -= 1;
             }
@@ -4431,17 +4519,13 @@ fn c12_audit_card_table_source(rel_path: &str, ast: &syn::File) -> Vec<String> {
 
         fn visit_expr_struct(&mut self, expr: &'ast syn::ExprStruct) {
             if self.excluded == 0
-                && expr
-                    .path
-                    .segments
-                    .last()
-                    .is_some_and(|seg| seg.ident == "StoppedCardTableView")
+                && expr.path.segments.last().is_some_and(|seg| {
+                    seg.ident == "StoppedCardTableView"
+                        || (self.in_stopped_view_impl && seg.ident == "Self")
+                })
             {
-                let in_allowed_file = self.rel_path.ends_with("tagged/gc/card_table.rs");
-                let (fn_name, has_proof) = self
-                    .current_fn
-                    .as_ref()
-                    .map_or(("<top-level>", false), |(n, p)| (n.as_str(), *p));
+                let in_allowed_file = self.in_card_table_file();
+                let (fn_name, has_proof) = self.current_fn_info();
                 if !in_allowed_file || !has_proof {
                     self.problems.push(format!(
                         "{}::{fn_name} constructs `StoppedCardTableView` without `&StoppedWorldProof`",
@@ -4454,23 +4538,42 @@ fn c12_audit_card_table_source(rel_path: &str, ast: &syn::File) -> Vec<String> {
 
         fn visit_expr_call(&mut self, expr: &'ast syn::ExprCall) {
             if self.excluded == 0
-                && self.rel_path.ends_with("tagged/gc/card_table.rs")
-                && !self.in_stopped_view_impl
+                && self.in_card_table_file()
                 && let syn::Expr::Path(p) = &*expr.func
                 && let Some(seg) = p.path.segments.last()
-                && matches!(
-                    seg.ident.to_string().as_str(),
-                    "from_raw_parts" | "write_bytes"
-                )
             {
-                let (fn_name, has_proof) = self
-                    .current_fn
-                    .as_ref()
-                    .map_or(("<top-level>", false), |(n, p)| (n.as_str(), *p));
-                if !has_proof {
+                let ident = seg.ident.to_string();
+                let (fn_name, has_proof) = self.current_fn_info();
+                if matches!(
+                    ident.as_str(),
+                    "from_raw_parts_mut"
+                        | "write_bytes"
+                        | "write"
+                        | "write_volatile"
+                        | "write_unaligned"
+                        | "copy_nonoverlapping"
+                        | "copy"
+                ) {
+                    if self.in_stopped_view_impl {
+                        self.problems.push(format!(
+                            "{}::{fn_name} performs raw write `{ident}` inside read-only `StoppedCardTableView`",
+                            self.rel_path
+                        ));
+                    } else if !has_proof {
+                        self.problems.push(format!(
+                            "{}::{fn_name} calls `{ident}` on CardTable without `&StoppedWorldProof`",
+                            self.rel_path
+                        ));
+                    }
+                } else if matches!(
+                    ident.as_str(),
+                    "from_raw_parts" | "read" | "read_unaligned" | "read_volatile"
+                ) && !self.in_stopped_view_impl
+                    && !has_proof
+                {
                     self.problems.push(format!(
-                        "{}::{fn_name} calls `{}` on CardTable without `&StoppedWorldProof`",
-                        self.rel_path, seg.ident
+                        "{}::{fn_name} calls `{ident}` on CardTable without `&StoppedWorldProof`",
+                        self.rel_path
                     ));
                 }
             }
@@ -4478,54 +4581,118 @@ fn c12_audit_card_table_source(rel_path: &str, ast: &syn::File) -> Vec<String> {
         }
 
         fn visit_expr_method_call(&mut self, expr: &'ast syn::ExprMethodCall) {
-            fn type_contains_non_atomic_int(ty: &syn::Type) -> bool {
-                match ty {
-                    syn::Type::Path(tp) => tp.path.segments.last().is_some_and(|seg| {
-                        matches!(
-                            seg.ident.to_string().as_str(),
-                            "u8" | "u16" | "u32" | "u64" | "u128" | "usize"
-                        )
-                    }),
-                    syn::Type::Array(arr) => type_contains_non_atomic_int(&arr.elem),
-                    syn::Type::Slice(sl) => type_contains_non_atomic_int(&sl.elem),
-                    syn::Type::Ptr(ptr) => type_contains_non_atomic_int(&ptr.elem),
-                    syn::Type::Reference(r) => type_contains_non_atomic_int(&r.elem),
-                    syn::Type::Group(g) => type_contains_non_atomic_int(&g.elem),
-                    syn::Type::Paren(p) => type_contains_non_atomic_int(&p.elem),
-                    _ => false,
-                }
-            }
-            if self.excluded == 0
-                && self.rel_path.ends_with("tagged/gc/card_table.rs")
-                && self.in_card_table_impl
-                && expr.method == "cast"
-                && let Some(turbo) = &expr.turbofish
-            {
-                let is_non_atomic_cast = turbo.args.iter().any(|arg| {
-                    matches!(arg, syn::GenericArgument::Type(ty) if type_contains_non_atomic_int(ty))
-                });
-                if is_non_atomic_cast {
-                    let (fn_name, has_proof) = self
-                        .current_fn
-                        .as_ref()
-                        .map_or(("<top-level>", false), |(n, p)| (n.as_str(), *p));
-                    if !has_proof {
+            if self.excluded == 0 && self.in_card_table_file() {
+                let method = expr.method.to_string();
+                let (fn_name, has_proof) = self.current_fn_info();
+                if matches!(
+                    method.as_str(),
+                    "write_bytes"
+                        | "write"
+                        | "write_volatile"
+                        | "write_unaligned"
+                        | "copy_from"
+                        | "copy_from_nonoverlapping"
+                        | "copy_to"
+                        | "copy_to_nonoverlapping"
+                ) {
+                    if self.in_stopped_view_impl {
                         self.problems.push(format!(
-                            "{}::{fn_name} performs non-atomic CardTable pointer cast without `&StoppedWorldProof`",
+                            "{}::{fn_name} performs raw write method `.{method}()` inside read-only `StoppedCardTableView`",
+                            self.rel_path
+                        ));
+                    } else if !has_proof {
+                        self.problems.push(format!(
+                            "{}::{fn_name} calls `.{method}()` on CardTable without `&StoppedWorldProof`",
                             self.rel_path
                         ));
                     }
+                } else if matches!(
+                    method.as_str(),
+                    "read" | "read_unaligned" | "read_volatile"
+                ) && !self.in_stopped_view_impl
+                    && !has_proof
+                {
+                    self.problems.push(format!(
+                        "{}::{fn_name} calls `.{method}()` on CardTable without `&StoppedWorldProof`",
+                        self.rel_path
+                    ));
+                } else if method == "cast"
+                    && !self.in_stopped_view_impl
+                    && let Some(turbo) = &expr.turbofish
+                    && turbo.args.iter().any(|arg| {
+                        matches!(arg, syn::GenericArgument::Type(ty) if type_contains_non_atomic_int(ty))
+                    })
+                    && !has_proof
+                {
+                    self.problems.push(format!(
+                        "{}::{fn_name} performs non-atomic CardTable pointer cast without `&StoppedWorldProof`",
+                        self.rel_path
+                    ));
                 }
             }
             visit::visit_expr_method_call(self, expr);
+        }
+
+        fn visit_expr_cast(&mut self, expr: &'ast syn::ExprCast) {
+            if self.excluded == 0
+                && self.in_card_table_file()
+                && let syn::Type::Ptr(ptr) = &*expr.ty
+                && type_contains_non_atomic_int(&ptr.elem)
+            {
+                let (fn_name, has_proof) = self.current_fn_info();
+                if matches!(ptr.mutability, syn::PointerMutability::Mut(_)) {
+                    if self.in_stopped_view_impl {
+                        self.problems.push(format!(
+                            "{}::{fn_name} casts to `*mut` non-atomic pointer inside read-only `StoppedCardTableView`",
+                            self.rel_path
+                        ));
+                    } else if !has_proof {
+                        self.problems.push(format!(
+                            "{}::{fn_name} performs `as *mut` non-atomic CardTable cast without `&StoppedWorldProof`",
+                            self.rel_path
+                        ));
+                    }
+                } else if !self.in_stopped_view_impl && !has_proof {
+                    self.problems.push(format!(
+                        "{}::{fn_name} performs `as *const` non-atomic CardTable cast without `&StoppedWorldProof`",
+                        self.rel_path
+                    ));
+                }
+            }
+            visit::visit_expr_cast(self, expr);
+        }
+
+        fn visit_expr_unsafe(&mut self, expr: &'ast syn::ExprUnsafe) {
+            self.in_unsafe_block += 1;
+            visit::visit_expr_unsafe(self, expr);
+            self.in_unsafe_block -= 1;
+        }
+
+        fn visit_expr_assign(&mut self, expr: &'ast syn::ExprAssign) {
+            if self.excluded == 0
+                && self.in_card_table_file()
+                && self.in_stopped_view_impl
+                && self.in_unsafe_block > 0
+                && matches!(
+                    &*expr.left,
+                    syn::Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_))
+                )
+            {
+                let (fn_name, _) = self.current_fn_info();
+                self.problems.push(format!(
+                    "{}::{fn_name} performs deref assignment inside read-only `StoppedCardTableView`",
+                    self.rel_path
+                ));
+            }
+            visit::visit_expr_assign(self, expr);
         }
     }
 
     let mut visitor = CardTableVisitor {
         rel_path,
         excluded: 0,
-        in_card_table_impl: false,
         in_stopped_view_impl: false,
+        in_unsafe_block: 0,
         current_fn: None,
         problems: Vec::new(),
     };
@@ -4574,30 +4741,81 @@ fn c12_card_table_guard_flags_unproved_wide_view_and_clear() {
                     std::ptr::write_bytes(p, 0, 128);
                 }
             }
+            fn rogue_method_writes(&mut self) {
+                unsafe {
+                    let p = self.bytes.as_ptr() as *mut u64;
+                    p.write_bytes(0, 16);
+                    p.write(0);
+                }
+            }
+            fn rogue_raw_calls(&mut self, src: *const u8) {
+                unsafe {
+                    let p = self.bytes.as_ptr() as *mut u8;
+                    let _ = std::slice::from_raw_parts_mut(p, 16);
+                    std::ptr::copy_nonoverlapping(src, p, 16);
+                    std::ptr::write(p, 0);
+                }
+            }
             fn rogue_words(&self) -> &[u64] {
                 unsafe { std::slice::from_raw_parts(self.bytes.as_ptr().cast::<u64>(), 16) }
+            }
+        }
+
+        impl<'a> StoppedCardTableView<'a> {
+            fn rogue_self_ctor(cards: &'a CardTable) -> Self {
+                Self { cards, _not_send_sync: PhantomData }
+            }
+            pub(crate) fn rogue_ref_leak(&self) -> &'a [u64] {
+                unreachable!()
+            }
+            fn rogue_view_write(&self) {
+                unsafe {
+                    let p = self.cards.bytes.as_ptr() as *mut u8;
+                    p.write(0);
+                    std::ptr::write_bytes(p, 0, 8);
+                    *p = 0;
+                }
+            }
+        }
+
+        fn rogue_free_fn(cards: &CardTable) {
+            unsafe {
+                let p = cards.bytes.as_ptr() as *mut u64;
+                let _ = std::slice::from_raw_parts(cards.bytes.as_ptr().cast::<u64>(), 16);
+                p.write(0);
             }
         }
         "#,
     )
     .expect("parse planted");
     let problems = c12_audit_card_table_source("tagged/gc/card_table.rs", &planted).join("\n");
-    assert!(
-        problems
-            .contains("rogue_view constructs `StoppedCardTableView` without `&StoppedWorldProof`"),
-        "guard must flag unproved StoppedCardTableView:\n{problems}"
-    );
-    assert!(
-        problems
-            .contains("rogue_clear calls `write_bytes` on CardTable without `&StoppedWorldProof`"),
-        "guard must flag unproved write_bytes:\n{problems}"
-    );
-    assert!(
-        problems.contains(
-            "rogue_words calls `from_raw_parts` on CardTable without `&StoppedWorldProof`"
-        ),
-        "guard must flag unproved from_raw_parts:\n{problems}"
-    );
+    for expected in [
+        "rogue_view constructs `StoppedCardTableView` without `&StoppedWorldProof`",
+        "rogue_clear calls `write_bytes` on CardTable without `&StoppedWorldProof`",
+        "rogue_clear performs non-atomic CardTable pointer cast without `&StoppedWorldProof`",
+        "rogue_method_writes performs `as *mut` non-atomic CardTable cast without `&StoppedWorldProof`",
+        "rogue_method_writes calls `.write_bytes()` on CardTable without `&StoppedWorldProof`",
+        "rogue_method_writes calls `.write()` on CardTable without `&StoppedWorldProof`",
+        "rogue_raw_calls calls `from_raw_parts_mut` on CardTable without `&StoppedWorldProof`",
+        "rogue_raw_calls calls `copy_nonoverlapping` on CardTable without `&StoppedWorldProof`",
+        "rogue_raw_calls calls `write` on CardTable without `&StoppedWorldProof`",
+        "rogue_words calls `from_raw_parts` on CardTable without `&StoppedWorldProof`",
+        "rogue_self_ctor constructs `StoppedCardTableView` without `&StoppedWorldProof`",
+        "rogue_ref_leak exposes reference return type on `StoppedCardTableView`",
+        "rogue_view_write casts to `*mut` non-atomic pointer inside read-only `StoppedCardTableView`",
+        "rogue_view_write performs raw write method `.write()` inside read-only `StoppedCardTableView`",
+        "rogue_view_write performs raw write `write_bytes` inside read-only `StoppedCardTableView`",
+        "rogue_view_write performs deref assignment inside read-only `StoppedCardTableView`",
+        "rogue_free_fn performs `as *mut` non-atomic CardTable cast without `&StoppedWorldProof`",
+        "rogue_free_fn calls `from_raw_parts` on CardTable without `&StoppedWorldProof`",
+        "rogue_free_fn performs non-atomic CardTable pointer cast without `&StoppedWorldProof`",
+        "rogue_free_fn calls `.write()` on CardTable without `&StoppedWorldProof`",
+    ] {
+        assert!(
+            problems.contains(expected),
+            "guard must flag `{expected}`:\n{problems}"
+        );
+    }
 }
 
 /// value-gc C12 family: every stopped-world capability type is minted only at

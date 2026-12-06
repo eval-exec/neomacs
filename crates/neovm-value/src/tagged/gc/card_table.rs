@@ -151,14 +151,22 @@ pub(crate) struct CardTable {
 unsafe impl Send for CardTable {}
 unsafe impl Sync for CardTable {}
 
-/// Non-escaping, thread-confined read-only wide view of a [`CardTable`],
+/// Non-escaping, thread-confined, copy-out-only wide view of a [`CardTable`],
 /// authorized by a live [`StoppedWorldProof`] for the owning [`TaggedHeap`].
 ///
-/// Because construction requires `&'a StoppedWorldProof<'stop>` whose
-/// `heap_identity()` matches `CardTable::heap_identity`, every prior mutator
-/// `AtomicU8::store` happens-before `'a` and no mutator can write during `'a`.
-/// Plain `&'a [u64]` reads through this view are therefore ordinary
-/// synchronized memory reads — neither a data race nor mixed-size atomic UB.
+/// Two mechanisms together keep plain `&[u64]` reads through this view free of
+/// both data races and aliasing UB:
+/// - **Other threads:** construction requires `&'a StoppedWorldProof<'stop>`
+///   whose `heap_identity()` matches `CardTable::heap_identity`, proving every
+///   other thread (mutators, JIT compiled card stores, background workers) is
+///   stopped with a happens-before edge from every prior `AtomicU8::store` and
+///   cannot write during `'a`.
+/// - **Same thread:** this view is `!Send + !Sync + !Clone + !Copy`, keeps its
+///   internal slice helpers private and bounded by `&self`, and exposes only
+///   pure copy-out methods (`collect_dirty_slots`, `dirty_cards`) that neither
+///   return references into the table nor invoke caller callbacks, so no
+///   same-thread `mark` / `mark_owner_card` / store can interleave with a live
+///   wide slice.
 pub(crate) struct StoppedCardTableView<'a> {
     cards: &'a CardTable,
     _not_send_sync: PhantomData<Rc<()>>,
@@ -172,7 +180,7 @@ impl CardTable {
             .expect("card table layout")
     }
 
-    pub(crate) fn new(heap_identity: HeapIdentity) -> Self {
+    fn alloc_with_identity(heap_identity: HeapIdentity) -> Self {
         let layout = Self::layout();
         // SAFETY: non-zero size; zero is CARD_CLEAN for every byte.
         let raw = unsafe { alloc::alloc_zeroed(layout) };
@@ -182,6 +190,24 @@ impl CardTable {
             bytes,
             heap_identity,
         }
+    }
+
+    /// Construct a card table bound to `heap`'s permanent [`HeapIdentity`].
+    /// Requires `generational::CardTableInstallGrant` (constructible only
+    /// inside `tagged::gc::generational`) and extracts the identity directly
+    /// from `heap`, so no other module can mint a `CardTable` or supply an
+    /// arbitrary identity.
+    pub(super) fn new_for_heap(
+        heap: &super::TaggedHeap,
+        _grant: super::generational::CardTableInstallGrant,
+    ) -> Self {
+        Self::alloc_with_identity(heap.heap_identity())
+    }
+
+    /// Test-support constructor for standalone card-table unit tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn new_for_test(heap_identity: HeapIdentity) -> Self {
+        Self::alloc_with_identity(heap_identity)
     }
 
     /// The table's fixed address, which compiled cons stores index.
@@ -270,11 +296,15 @@ impl CardTable {
         // SAFETY:
         // - Both `summary_offset` and `first_card..first_card + CHUNK_CARDS`
         //   lie within the live allocation owned by `self`.
-        // - `&mut self` excludes all shared `&CardTable` and
-        //   `StoppedCardTableView` borrows.
-        // - `stopped` proves every mutator of `self.heap_identity` is stopped
-        //   with a happens-before edge from every prior `AtomicU8::store` (and
-        //   the stop release synchronizes-with any subsequent `mark`).
+        // - `stopped` (`&StoppedWorldProof` matching `self.heap_identity`) is
+        //   the synchronization invariant that excludes every raw-pointer
+        //   mutator/JIT alias (`TaggedHeap::card_table_base_0..7`,
+        //   `ConsCatalog.card_base`, and Cranelift JIT plain stores in
+        //   `emit_card_mark`), establishing a happens-before edge from all
+        //   prior card marks and synchronizing-with any mark after the stop
+        //   ends.
+        // - `&mut self` additionally excludes any live Rust `&CardTable` or
+        //   `StoppedCardTableView` borrow on the collector thread.
         unsafe {
             let base = self.bytes.as_ptr().cast::<u8>();
             *base.add(summary_offset) = CARD_CLEAN;
@@ -294,8 +324,12 @@ impl CardTable {
 impl<'a> StoppedCardTableView<'a> {
     /// All 8,192 summary words (64 KiB, 64-byte aligned). Byte `k` of word `w`
     /// in little-endian order is summary slot `8 * w + k`.
+    ///
+    /// Private and tied to `&self` (never `'a`): only copy-out methods on
+    /// `StoppedCardTableView` may read through this slice, so no same-thread
+    /// card mark can execute while the shared slice is live.
     #[inline(always)]
-    pub(crate) fn summary_words(&self) -> &'a [u64] {
+    fn summary_words(&self) -> &[u64] {
         const SUMMARY_WORDS: usize = CHUNK_SUMMARY_BYTES / size_of::<u64>();
         // SAFETY:
         // - `self.cards.bytes` is 64-byte aligned with length `TOTAL_BYTES`,
@@ -303,14 +337,18 @@ impl<'a> StoppedCardTableView<'a> {
         //   asserted), so `bytes + CHUNK_SUMMARY_OFFSET` is aligned for `u64`
         //   and covers `SUMMARY_WORDS` initialized `u64` words.
         // - Construction of `StoppedCardTableView` required a live
-        //   `&'a StoppedWorldProof` for `self.cards.heap_identity`, so no
-        //   mutator writes concurrently during `'a` and all prior `AtomicU8`
-        //   stores happen-before `'a`.
+        //   `&'a StoppedWorldProof` for `self.cards.heap_identity`, excluding
+        //   all other threads' mutator/JIT writes with happens-before
+        //   synchronization.
+        // - This helper is private and only called inside pure copy-out
+        //   methods that neither invoke callbacks nor mark cards, excluding
+        //   same-thread writes while the slice is live.
         unsafe {
             std::slice::from_raw_parts(
                 self.cards
                     .bytes
                     .as_ptr()
+                    .cast_const()
                     .add(CHUNK_SUMMARY_OFFSET)
                     .cast::<u64>(),
                 SUMMARY_WORDS,
@@ -319,19 +357,22 @@ impl<'a> StoppedCardTableView<'a> {
     }
 
     /// The 16 card words (128 card bytes, 64-byte aligned) of `slot`.
+    ///
+    /// Private and tied to `&self` (never `'a`); see `summary_words`.
     #[inline(always)]
-    pub(crate) fn card_words(&self, slot: ChunkSlot) -> &'a [u64; CHUNK_CARD_WORDS] {
+    fn card_words(&self, slot: ChunkSlot) -> &[u64; CHUNK_CARD_WORDS] {
         let first_card = slot.first_card();
         debug_assert!(first_card + CHUNK_CARDS <= CARD_TABLE_BYTES);
         // SAFETY: `first_card` is a multiple of `CHUNK_CARDS` (128), so
         // `bytes + first_card` is 64-byte aligned and in bounds for
-        // `[u64; CHUNK_CARD_WORDS]`; world-stopped synchronization as in
-        // `summary_words`.
+        // `[u64; CHUNK_CARD_WORDS]`; cross-thread and same-thread exclusion as
+        // in `summary_words`.
         unsafe {
             &*self
                 .cards
                 .bytes
                 .as_ptr()
+                .cast_const()
                 .add(first_card)
                 .cast::<[u64; CHUNK_CARD_WORDS]>()
         }

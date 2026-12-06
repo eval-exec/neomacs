@@ -58,7 +58,7 @@ fn card_addr(owner: TaggedValue) -> usize {
 #[test]
 fn card_index_masks_and_aliases_without_losing_marks() {
     let heap = TaggedHeap::new();
-    let cards = CardTable::new(heap.heap_identity());
+    let cards = CardTable::new_for_test(heap.heap_identity());
     let base = 0x7f00_0000_0000usize;
     assert_eq!(card_index(base), card_index(base + (1 << CARD_SHIFT) - 1));
     assert_ne!(card_index(base), card_index(base + (1 << CARD_SHIFT)));
@@ -85,7 +85,7 @@ fn dirty_offsets(cards: &CardTable, stopped: &StoppedWorldProof<'_>, chunk: usiz
 fn chunk_walk_sees_every_card_of_its_chunk_only() {
     use super::card_table::{CARD_BYTES, CHUNK_BYTES};
     let mut heap = TaggedHeap::new();
-    let cards = CardTable::new(heap.heap_identity());
+    let cards = CardTable::new_for_test(heap.heap_identity());
     let chunk = 0x7f00_0001_0000usize;
     // SAFETY: serial fixture heap with sole ownership; no other mutator exists.
     unsafe {
@@ -121,7 +121,7 @@ fn chunk_walk_sees_every_card_of_its_chunk_only() {
 fn chunk_walk_visits_dirty_cards_in_address_order() {
     use super::card_table::{CARD_BYTES, CHUNK_CARDS};
     let mut heap = TaggedHeap::new();
-    let cards = CardTable::new(heap.heap_identity());
+    let cards = CardTable::new_for_test(heap.heap_identity());
     let chunk = 0x7f00_0002_0000usize;
     let dirty: Vec<usize> = (0..CHUNK_CARDS)
         .filter(|card| card % 3 == 0 || card % 8 == 7)
@@ -379,7 +379,7 @@ fn same_block_old_cells_are_skipped_children() {
 fn summary_scan_finds_exactly_the_dirty_chunks() {
     use super::card_table::{CARD_BYTES, CHUNK_BYTES};
     let mut heap = TaggedHeap::new();
-    let mut cards = CardTable::new(heap.heap_identity());
+    let mut cards = CardTable::new_for_test(heap.heap_identity());
     let chunk = 0x7f00_0000_0000usize;
     let neighbour = chunk + CHUNK_BYTES;
     let far = chunk + 4093 * CHUNK_BYTES;
@@ -434,7 +434,7 @@ fn aliased_chunks_share_a_slot_and_both_are_indexed() {
     slots.rebuild([alias]);
     assert_eq!(slots.blocks(ChunkSlot::of(chunk)), [alias]);
     assert!(slots.blocks(ChunkSlot::of(chunk + CHUNK_BYTES)).is_empty());
-    let cards = CardTable::new(heap.heap_identity());
+    let cards = CardTable::new_for_test(heap.heap_identity());
     cards.mark(alias + 16);
     cards.mark(chunk + CHUNK_BYTES);
     // SAFETY: serial fixture heap with sole ownership; no other mutator exists.
@@ -461,7 +461,7 @@ fn concurrent_mark_with_is_dirty_is_data_race_free() {
     use std::sync::{Arc, Barrier};
 
     let heap = TaggedHeap::new();
-    let cards = Arc::new(CardTable::new(heap.heap_identity()));
+    let cards = Arc::new(CardTable::new_for_test(heap.heap_identity()));
     let chunk = 0x7f00_0000_0000usize;
     let start = Arc::new(Barrier::new(2));
 
@@ -624,7 +624,7 @@ fn world_stopped_wide_scan_dirty_cards_and_clear_after_mutator_marks() {
 fn world_stopped_view_and_clear_reject_foreign_heap_proof() {
     let heap_a = TaggedHeap::new();
     let mut heap_b = TaggedHeap::new();
-    let mut cards_a = CardTable::new(heap_a.heap_identity());
+    let mut cards_a = CardTable::new_for_test(heap_a.heap_identity());
     let slot = ChunkSlot::of(0x7f00_0000_0000usize);
 
     // SAFETY: serial fixture heap with sole ownership.
@@ -651,7 +651,7 @@ fn world_stopped_view_and_clear_reject_foreign_heap_proof() {
 #[test]
 fn collect_dirty_slots_in_lines_panics_on_out_of_bounds_line_range() {
     let mut heap = TaggedHeap::new();
-    let cards = CardTable::new(heap.heap_identity());
+    let cards = CardTable::new_for_test(heap.heap_identity());
     // `CHUNK_SUMMARY_BYTES == 1 << u16::BITS` (asserted in `card_table.rs`), 64 bytes/line.
     let total_lines = (1usize << u16::BITS) / 64;
     // SAFETY: serial fixture heap with sole ownership.
