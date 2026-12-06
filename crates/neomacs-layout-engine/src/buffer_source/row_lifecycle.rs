@@ -1989,6 +1989,9 @@ fn place_invisible_ellipsis<FS: crate::neovm_bridge::FaceServices>(
         return InvisibleEllipsisRowPlacement::Settled;
     };
     if progress.status() == DisplayRowAppendStatus::Complete || !wraps {
+        if !wraps && progress.status() == DisplayRowAppendStatus::Clipped {
+            source_render.mark_text_row_ends_in_ellipsis();
+        }
         return InvisibleEllipsisRowPlacement::Settled;
     }
     if break_at_ellipsis_start && had_other_glyphs {
@@ -2008,6 +2011,9 @@ fn place_invisible_ellipsis<FS: crate::neovm_bridge::FaceServices>(
     let emitted = progress.emitted_glyphs();
     let next_offset = start_offset.saturating_add(emitted);
     if (had_other_glyphs || emitted > 0) && next_offset < total_chars {
+        if next_offset > 0 {
+            source_render.mark_text_row_ends_in_ellipsis();
+        }
         return InvisibleEllipsisRowPlacement::ContinueOnNextRow(next_offset);
     }
     InvisibleEllipsisRowPlacement::Settled
@@ -2632,6 +2638,8 @@ pub(crate) struct BufferSourceLineBreakRenderRequest<'a> {
     line_spacing: crate::display_item::DisplayLineSpacingPolicy,
     line_height: crate::display_item::DisplayLineHeightPolicy,
     display_string_line_break: Option<DisplayReplacementStringLineBreak>,
+    string_newline_row_end: bool,
+    next_row_start_charpos: Option<i64>,
 }
 
 #[derive(Clone, Copy)]
@@ -2720,6 +2728,8 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
             line_spacing: crate::display_item::DisplayLineSpacingPolicy::Inherit,
             line_height: crate::display_item::DisplayLineHeightPolicy::Default,
             display_string_line_break: None,
+            string_newline_row_end: false,
+            next_row_start_charpos: None,
         }
     }
 
@@ -2752,6 +2762,16 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
         line_break: DisplayReplacementStringLineBreak,
     ) -> Self {
         self.display_string_line_break = Some(line_break);
+        self
+    }
+
+    /// Record that this row break comes from a newline inside a Lisp string
+    /// (GNU `row->ends_in_newline_from_string_p`, `src/xdisp.c:26543`) and,
+    /// when that newline exhausts the display property, open the following row
+    /// at the post-replacement buffer charpos instead of the covered charpos.
+    pub(crate) fn with_string_newline_row_end(mut self, next_row_start: Option<i64>) -> Self {
+        self.string_newline_row_end = true;
+        self.next_row_start_charpos = next_row_start;
         self
     }
 
@@ -2942,6 +2962,10 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
         );
 
         let line_break_transition = DisplayRowLineBreakTransitionPlan::line_break();
+        if self.string_newline_row_end {
+            source_render.mark_text_row_ends_in_newline_from_string();
+        }
+        let next_row_start = self.next_row_start_charpos.unwrap_or(progress.charpos());
         let row_transition = DisplayRowTextWindowEmitContext::from_source_render(
             context.row_geometry_defaults,
             context.display_text_row_base,
@@ -2954,7 +2978,7 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
         )
         .emit_line_break_then_row_start(
             line_break_transition,
-            LayoutCharPos0::new(progress.charpos()),
+            LayoutCharPos0::new(next_row_start),
             progress.row_position(),
             line_break_action.line_spacing(),
             row_carryover.render_state(context.has_prefix),
@@ -3194,6 +3218,10 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
             &mut progress,
         );
 
+        if self.string_newline_row_end {
+            source_render.mark_text_row_ends_in_newline_from_string();
+        }
+        let next_row_start = self.next_row_start_charpos.unwrap_or(progress.charpos());
         let row_transition = DisplayRowTextWindowEmitContext::from_source_render(
             context.row_geometry_defaults,
             context.display_text_row_base,
@@ -3206,7 +3234,7 @@ impl<'a> BufferSourceLineBreakRenderRequest<'a> {
         )
         .emit_line_break_then_row_start(
             line_break_transition,
-            LayoutCharPos0::new(progress.charpos()),
+            LayoutCharPos0::new(next_row_start),
             progress.row_position(),
             line_break_action.line_spacing(),
             row_carryover.render_state(context.has_prefix),

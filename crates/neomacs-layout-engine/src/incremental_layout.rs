@@ -1670,26 +1670,12 @@ impl RetainedWindowMatrix {
                 Default::default(),
             );
         let mut retained_cursor_row_index: Option<usize> = None;
-        let mut new_cursor: Option<(usize, &GlyphRow)> = None;
         for (idx, row) in self.matrix.rows.iter().enumerate() {
             if !row.enabled || Self::is_chrome_role(row.role) {
                 continue;
             }
             if row.cursor_type.is_some() {
                 retained_cursor_row_index = Some(idx);
-            }
-            let start = row.start_charpos as i64;
-            let end = row.end_charpos as i64;
-            if new_cursor.is_none()
-                && start <= new_point
-                && (new_point < end
-                    || (new_point == end
-                        && !row.continued
-                        && !self.display_snapshot.rows.iter().any(|snap| {
-                            snap.row == idx as i64 && snap.truncated_end_buffer_pos.is_some()
-                        })))
-            {
-                new_cursor = Some((idx, row.as_ref()));
             }
             body_indices.insert(idx);
             // Copy-on-write reuse: a refcount bump, not a per-glyph deep copy.
@@ -1698,9 +1684,47 @@ impl RetainedWindowMatrix {
         if body_rows.is_empty() {
             return Err(CursorOnlyDecline::NoBodyRows);
         }
-        let Some((new_cursor_row_index, cursor_row)) = new_cursor else {
+        let retained_cursor = (self.key.point == curr.point)
+            .then(|| {
+                self.presented_cursor
+                    .clone()
+                    .zip(self.display_snapshot.phys_cursor.clone())
+                    .and_then(|(presented, output)| {
+                        let output_slot_id = DisplaySlotId {
+                            window_id: presented.window_id,
+                            row: u32::try_from(output.row).ok()?,
+                            col: u16::try_from(output.col).ok()?,
+                        };
+                        RetainedTextWindowCursor::new(presented, output_slot_id, output.x)
+                    })
+            })
+            .flatten();
+        // Share the exact same cursor-row ownership resolver as the scroll/edit
+        // fast paths (`find_cursor_row_in_matrix`, GNU `row_containing_pos` /
+        // `row_for_charpos_p`). When point has not moved and an authoritative
+        // retained cursor exists on a body row (e.g. an overlay string with a
+        // `cursor` property), keep its captured row index.
+        let new_cursor_row_index = retained_cursor
+            .as_ref()
+            .map(|retained| retained.presented().row)
+            .filter(|row_idx| body_indices.contains(row_idx))
+            .or_else(|| {
+                usize::try_from(new_point).ok().and_then(|point| {
+                    crate::output::window_state::find_cursor_row_in_matrix(
+                        &self.matrix.rows,
+                        point,
+                        |idx| {
+                            self.display_snapshot.rows.iter().any(|snap| {
+                                snap.row == idx as i64 && snap.truncated_end_buffer_pos.is_some()
+                            })
+                        },
+                    )
+                })
+            });
+        let Some(new_cursor_row_index) = new_cursor_row_index else {
             return Err(CursorOnlyDecline::PointOutsideEveryRetainedRow);
         };
+        let cursor_row = self.matrix.rows[new_cursor_row_index].as_ref();
         if point_moved
             && point_dependency == PointMotionBodyDependency::CurrentDisplayRow
             && retained_cursor_row_index != Some(new_cursor_row_index)
@@ -1718,21 +1742,6 @@ impl RetainedWindowMatrix {
                 return Err(CursorOnlyDecline::LineNumberedCursorRowChanged);
             }
         }
-        let retained_cursor = (self.key.point == curr.point)
-            .then(|| {
-                self.presented_cursor
-                    .clone()
-                    .zip(self.display_snapshot.phys_cursor.clone())
-                    .and_then(|(presented, output)| {
-                        let output_slot_id = DisplaySlotId {
-                            window_id: presented.window_id,
-                            row: u32::try_from(output.row).ok()?,
-                            col: u16::try_from(output.col).ok()?,
-                        };
-                        RetainedTextWindowCursor::new(presented, output_slot_id, output.x)
-                    })
-            })
-            .flatten();
         // Replay combines the point face's metrics with the retained row
         // through the canonical cursor rule. Unmeasured raised glyphs cannot
         // establish that geometry and still require a fresh walk.

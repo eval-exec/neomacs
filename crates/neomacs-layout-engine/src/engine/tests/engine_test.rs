@@ -42103,3 +42103,260 @@ fn graphical_partial_tab_hscroll_keeps_final_cursor_and_raster_at_query_origin()
         );
     }
 }
+
+/// Issue #941: moving point across a row ended by a `display`-string or overlay-string
+/// newline (including a folded outline heading followed by an indent-bars-style blank-line
+/// `'display` string) must place the cursor on the following row during `CursorOnlyReplay`,
+/// never at the end of the previous row (GNU `row_containing_pos` / `row_for_charpos_p`,
+/// `src/xdisp.c:22476-22483, 24941-25022`).
+#[test]
+fn issue_941_cursor_only_replay_after_display_string_newline_and_fold_lands_on_next_row() {
+    // Case A: #941 folded outline heading + blank-line `'display "  | | |\n"` string.
+    {
+        let text =
+            ";; * Top\n\n;; ** vterm\n(use-package vterm\n    :ensure t)\n\n;; ** new\n(+ 1 2)\n";
+        let vterm_byte = text.find(";; ** vterm").unwrap();
+        let fold_start_byte = vterm_byte + ";; ** vterm".len(); // '\n' after vterm
+        let new_byte = text.find(";; ** new").unwrap();
+        let blank_nl_byte = new_byte - 1; // '\n' of blank line before ";; ** new"
+        let body_byte = text.find("(+ 1 2)").unwrap();
+
+        let (mut eval, frame_id, buf_id, _win) = incr_editing_frame(text, 800, 600);
+        realize_test_gui_frame(&mut eval, frame_id);
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+            let spec = Value::list(vec![
+                Value::cons(Value::symbol("outline"), Value::T),
+                Value::T,
+            ]);
+            buffer.set_buffer_local("buffer-invisibility-spec", spec);
+            // Hide the folded body up to (excluding) the blank-line '\n'.
+            let ov = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+                serial: neovm_core::heap_types::OverlaySerialSource::Mint,
+                buffer: Some(buf_id),
+                start: fold_start_byte,
+                end: blank_nl_byte,
+                front_advance: false,
+                rear_advance: false,
+                plist: Value::list(vec![Value::symbol("invisible"), Value::symbol("outline")]),
+            });
+            buffer.overlays_mut().insert_overlay(ov);
+            assert!(buffer.put_text_property(
+                blank_nl_byte,
+                new_byte,
+                Value::symbol("display"),
+                Value::string("  | | |\n"),
+            ));
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(vterm_byte));
+        }
+
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let initial_state = engine.last_frame_display_state.as_ref().unwrap();
+        let start_cursor = initial_state.phys_cursor.as_ref().unwrap().clone();
+        assert_eq!(start_cursor.col, 0, "initial cursor at BOL of vterm");
+
+        // Verify the row after the display-string newline starts at `new_byte`, not `blank_nl_byte`.
+        let rows = &initial_state.window_matrices[0].matrix.rows;
+        let vterm_row_idx = start_cursor.row;
+        let new_row = &rows[vterm_row_idx + 1];
+        assert_eq!(
+            new_row.start_charpos, new_byte,
+            "row following completed display-string newline must start at post-replacement charpos"
+        );
+
+        // Move across the fold to ";; ** new" (CursorOnlyReplay).
+        eval.buffer_manager_mut()
+            .get_mut(buf_id)
+            .unwrap()
+            .goto_emacs_byte_pos(EmacsBytePos::new(new_byte));
+        engine.layout_frame_rust(&mut eval, frame_id);
+        assert_eq!(engine.last_layout_stats().cursor_only_windows, 1);
+        let cn_cursor = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .phys_cursor
+            .as_ref()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (cn_cursor.row, cn_cursor.col),
+            (vterm_row_idx + 1, 0),
+            "C-n across fold + blank-line display string must land at BOL of next heading, not end of folded row"
+        );
+
+        // Move back up to ";; ** vterm", down to "(+ 1 2)", and back up to ";; ** new".
+        for (target_byte, expected_row, label) in [
+            (vterm_byte, vterm_row_idx, "C-p back to vterm"),
+            (body_byte, vterm_row_idx + 2, "jump to body"),
+            (new_byte, vterm_row_idx + 1, "C-p from body to new"),
+        ] {
+            eval.buffer_manager_mut()
+                .get_mut(buf_id)
+                .unwrap()
+                .goto_emacs_byte_pos(EmacsBytePos::new(target_byte));
+            engine.layout_frame_rust(&mut eval, frame_id);
+            assert_eq!(engine.last_layout_stats().cursor_only_windows, 1, "{label}");
+            let cur = engine
+                .last_frame_display_state
+                .as_ref()
+                .unwrap()
+                .phys_cursor
+                .as_ref()
+                .unwrap();
+            assert_eq!(
+                (cur.row, cur.col),
+                (expected_row, 0),
+                "{label}: cursor landed on wrong row/col"
+            );
+        }
+    }
+
+    // Case B: Plain `'display "  | | |\n"` on newline (no fold) + EOB case.
+    {
+        let (mut eval, frame_id, buf_id, _win) = incr_editing_frame("hello\nworld\n", 800, 600);
+        realize_test_gui_frame(&mut eval, frame_id);
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+            assert!(buffer.put_text_property(
+                5,
+                6,
+                Value::symbol("display"),
+                Value::string("  | | |\n"),
+            ));
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        // Move to 'w' (charpos 6) -> row 1, col 0.
+        eval.buffer_manager_mut()
+            .get_mut(buf_id)
+            .unwrap()
+            .goto_emacs_byte_pos(EmacsBytePos::new(6));
+        engine.layout_frame_rust(&mut eval, frame_id);
+        assert_eq!(engine.last_layout_stats().cursor_only_windows, 1);
+        let cur = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .phys_cursor
+            .as_ref()
+            .unwrap();
+        assert_eq!((cur.row, cur.col), (1, 0), "display-on-newline C-n");
+    }
+
+    // Case C: Multi-line `'display "foo\nbar"` covering 'X' in "aXb\n".
+    {
+        let (mut eval, frame_id, buf_id, _win) = incr_editing_frame("aXb\n", 800, 600);
+        realize_test_gui_frame(&mut eval, frame_id);
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+            assert!(buffer.put_text_property(
+                1,
+                2,
+                Value::symbol("display"),
+                Value::string("foo\nbar"),
+            ));
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        for (byte, expected) in [(1, (0, 1)), (2, (1, 3))] {
+            eval.buffer_manager_mut()
+                .get_mut(buf_id)
+                .unwrap()
+                .goto_emacs_byte_pos(EmacsBytePos::new(byte));
+            engine.layout_frame_rust(&mut eval, frame_id);
+            let cur = engine
+                .last_frame_display_state
+                .as_ref()
+                .unwrap()
+                .phys_cursor
+                .as_ref()
+                .unwrap();
+            assert_eq!(
+                (cur.row, cur.col),
+                expected,
+                "multi-line display string at byte={byte}"
+            );
+        }
+    }
+
+    // Case D: Overlay before-string "PRE\n" at pos 0 and after-string "POST\n" at newline.
+    {
+        let (mut eval, frame_id, buf_id, _win) = incr_editing_frame("world\n", 800, 600);
+        realize_test_gui_frame(&mut eval, frame_id);
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+            let ov = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+                serial: neovm_core::heap_types::OverlaySerialSource::Mint,
+                buffer: Some(buf_id),
+                start: 0,
+                end: 0,
+                front_advance: false,
+                rear_advance: false,
+                plist: Value::list(vec![Value::symbol("before-string"), Value::string("PRE\n")]),
+            });
+            buffer.overlays_mut().insert_overlay(ov);
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(1));
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        eval.buffer_manager_mut()
+            .get_mut(buf_id)
+            .unwrap()
+            .goto_emacs_byte_pos(EmacsBytePos::new(0));
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let cur = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .phys_cursor
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (cur.row, cur.col),
+            (1, 0),
+            "before-string newline must not capture cursor at pos 0"
+        );
+    }
+
+    {
+        let (mut eval, frame_id, buf_id, _win) = incr_editing_frame("hello\nworld\n", 800, 600);
+        realize_test_gui_frame(&mut eval, frame_id);
+        {
+            let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+            let ov = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+                serial: neovm_core::heap_types::OverlaySerialSource::Mint,
+                buffer: Some(buf_id),
+                start: 5,
+                end: 5,
+                front_advance: false,
+                rear_advance: false,
+                plist: Value::list(vec![Value::symbol("after-string"), Value::string("POST\n")]),
+            });
+            buffer.overlays_mut().insert_overlay(ov);
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+        }
+        let mut engine = crate::font::metrics::test_catalog::layout_engine();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        eval.buffer_manager_mut()
+            .get_mut(buf_id)
+            .unwrap()
+            .goto_emacs_byte_pos(EmacsBytePos::new(5));
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let cur = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .phys_cursor
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (cur.row, cur.col),
+            (1, 0),
+            "after-string newline must not capture EOL cursor onto previous row"
+        );
+    }
+}

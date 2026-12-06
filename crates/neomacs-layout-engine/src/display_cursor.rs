@@ -760,6 +760,48 @@ impl CursorVisualColumnResolutionRequest {
                     } => ResolvedCursorSlot::ReplacementString { col, text_glyph },
                 }
             }
+        } else if row.ends_in_ellipsis && !row.ends_at_zv {
+            // GNU `set_cursor_from_row` (`src/xdisp.c:18905-18931`): on a
+            // non-ZV row that ends inside an ellipsis, scan back over trailing
+            // non-buffer decorations and the ellipsis run rather than placing
+            // the cursor past the row end.
+            let mut scan_end = text_end;
+            let mut scan_col = col_acc;
+            while scan_end > 0 {
+                let glyph = &text_glyphs[scan_end - 1];
+                if glyph.padding {
+                    scan_end -= 1;
+                    continue;
+                }
+                if matches!(glyph.provenance, GlyphProvenance::Buffer { .. }) {
+                    break;
+                }
+                scan_col = scan_col.saturating_sub(glyph.materialized_slot_span());
+                scan_end -= 1;
+            }
+            if scan_end > 0
+                && let GlyphProvenance::Buffer {
+                    charpos: ellipsis_pos,
+                } = text_glyphs[scan_end - 1].provenance
+            {
+                while scan_end > 0 {
+                    let glyph = &text_glyphs[scan_end - 1];
+                    if glyph.padding {
+                        scan_end -= 1;
+                        continue;
+                    }
+                    if matches!(
+                        glyph.provenance,
+                        GlyphProvenance::Buffer { charpos } if charpos == ellipsis_pos
+                    ) {
+                        scan_col = scan_col.saturating_sub(glyph.materialized_slot_span());
+                        scan_end -= 1;
+                    } else {
+                        break;
+                    }
+                }
+            }
+            ResolvedCursorSlot::RowEnd(scan_col)
         } else {
             ResolvedCursorSlot::RowEnd(col_acc)
         })

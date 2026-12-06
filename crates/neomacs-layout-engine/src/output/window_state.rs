@@ -561,8 +561,17 @@ enum CursorRowBufferMatch {
 }
 
 impl CursorRowBufferMatch {
-    /// Whether ROW owns CHARPOS, given the row BELOW it in the display.
-    fn classify(row: &GlyphRow, row_below_start: Option<usize>, charpos: usize) -> Option<Self> {
+    /// Whether ROW owns CHARPOS, given the next enabled text row's start
+    /// position and whether ROW was right-truncated.
+    ///
+    /// Mirrors GNU `row_containing_pos` (`src/xdisp.c:22476-22483`) and
+    /// `row_for_charpos_p` (`src/xdisp.c:24941-25022`).
+    fn classify(
+        row: &GlyphRow,
+        row_below_start: Option<usize>,
+        row_truncated_end: bool,
+        charpos: usize,
+    ) -> Option<Self> {
         if !row.enabled
             || row.role != GlyphRowRole::Text
             || charpos < row.start_charpos
@@ -573,18 +582,62 @@ impl CursorRowBufferMatch {
         if charpos < row.end_charpos {
             return row.displays_text.then_some(Self::DisplayedInterior);
         }
-        // CHARPOS is the row's end position.  GNU keeps it here when the row
-        // ends at visible ZV (`row_for_charpos_p`), hands it to the row below
-        // when the two share it -- the up-to-date-display invariant above --
-        // and otherwise it is this row's own end-of-line position.
+        // CHARPOS is the row's end position.
+        // 1. GNU keeps ZV on the row that ends at visible ZV (`row->ends_at_zv_p`).
         if row.ends_at_zv {
             return Some(Self::VisibleBufferEnd);
         }
+        // 2. GNU `row_for_charpos_p` rejects `charpos == end` on a row that
+        //    ended inside an ellipsis (`ends_in_ellipsis_p`), wrapped/continued
+        //    (`continued_p`), truncated on the right, or ended on a newline
+        //    produced by a display/overlay string (`ends_in_newline_from_string_p`):
+        //    in all of those cases `end_charpos` is the post-row buffer position
+        //    owned by the following row, not a buffer newline on this row.
+        if row.ends_in_ellipsis
+            || row.continued
+            || row.ends_in_newline_from_string
+            || row_truncated_end
+        {
+            return None;
+        }
+        // 3. A shared non-ZV endpoint with the next enabled text row belongs to
+        //    the following row (`row_containing_pos`).
         if row_below_start == Some(row.end_charpos) {
             return None;
         }
-        row.displays_text.then_some(Self::DisplayedInterior)
+        // 4. Otherwise `end_charpos` is this row's own buffer newline (EOL slot),
+        //    including an empty buffer line (`start == end`, `displays_text == false`,
+        //    which on a GUI frame with `:extend nil` emits no text-area glyphs).
+        if row.displays_text || row.start_charpos == row.end_charpos {
+            return Some(Self::DisplayedInterior);
+        }
+        None
     }
+}
+
+/// Find the enabled text row in `rows` that owns `charpos` for cursor placement.
+///
+/// Single shared cursor-row resolver used by both `OutputWindowRowGrid`
+/// (scroll/edit/face-overlay fast paths) and `RetainedWindowMatrix::cursor_only_replay`
+/// so all fast paths agree with GNU `row_containing_pos` / `row_for_charpos_p`.
+pub(crate) fn find_cursor_row_in_matrix(
+    rows: &[MatrixRow],
+    charpos: usize,
+    is_truncated_end: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    rows.iter().enumerate().find_map(|(row_index, row)| {
+        let row_below_start = rows[row_index + 1..]
+            .iter()
+            .find(|below| below.enabled && below.role == GlyphRowRole::Text)
+            .map(|below| below.start_charpos);
+        let row_truncated_end = is_truncated_end(row_index);
+        match CursorRowBufferMatch::classify(row, row_below_start, row_truncated_end, charpos) {
+            Some(
+                CursorRowBufferMatch::DisplayedInterior | CursorRowBufferMatch::VisibleBufferEnd,
+            ) => Some(row_index),
+            None => None,
+        }
+    })
 }
 
 pub(crate) struct OutputWindowGridEntry {
@@ -704,24 +757,7 @@ impl OutputWindowRowGrid {
     /// second pass can let a later synthetic row steal an already-resolved
     /// point.
     pub(crate) fn find_cursor_row_for_charpos(&self, charpos: usize) -> Option<usize> {
-        self.matrix
-            .rows
-            .iter()
-            .enumerate()
-            .find_map(|(row_index, row)| {
-                let row_below_start = self
-                    .matrix
-                    .rows
-                    .get(row_index + 1)
-                    .map(|row_below| row_below.start_charpos);
-                match CursorRowBufferMatch::classify(row, row_below_start, charpos) {
-                    Some(
-                        CursorRowBufferMatch::DisplayedInterior
-                        | CursorRowBufferMatch::VisibleBufferEnd,
-                    ) => Some(row_index),
-                    None => None,
-                }
-            })
+        find_cursor_row_in_matrix(&self.matrix.rows, charpos, |_| false)
     }
 
     pub(crate) fn row_mut(&mut self, row: usize) -> Option<&mut GlyphRow> {

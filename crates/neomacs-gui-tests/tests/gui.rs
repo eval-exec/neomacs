@@ -95,6 +95,8 @@ mod ctl_char_posn_gui_oracle;
 mod cursor_row_walk_gui_oracle;
 #[path = "issue_913_invisible_ellipsis_cursor_gui_oracle.rs"]
 mod issue_913_invisible_ellipsis_cursor_gui_oracle;
+#[path = "issue_941_folded_display_string_cursor_gui_oracle.rs"]
+mod issue_941_folded_display_string_cursor_gui_oracle;
 #[path = "posn_at_point_gui_oracle.rs"]
 mod posn_at_point_gui_oracle;
 

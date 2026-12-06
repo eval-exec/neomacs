@@ -75,3 +75,98 @@ fn cursor_row_lookup_assigns_a_shared_non_zv_endpoint_to_the_following_row() {
 
     assert_eq!(grid.find_cursor_row_for_charpos(5), Some(1));
 }
+
+/// GNU `row_for_charpos_p` (`src/xdisp.c:25009-25013`): a row ending in an
+/// ellipsis does not own `end_charpos`; that position belongs to the next row
+/// even when the next row has not been installed or has an overlapping start.
+#[test]
+fn cursor_row_lookup_rejects_end_charpos_on_ellipsis_and_string_newline_rows() {
+    let mut grid = OutputWindowRowGrid::new(3, 80);
+
+    let mut folded = GlyphRow::new(GlyphRowRole::Text);
+    folded.enabled = true;
+    folded.displays_text = true;
+    folded.ends_in_ellipsis = true;
+    folded.start_charpos = 16;
+    folded.end_charpos = 256;
+    grid.replace_row(0, folded);
+
+    let mut next = GlyphRow::new(GlyphRowRole::Text);
+    next.enabled = true;
+    next.displays_text = true;
+    next.start_charpos = 256;
+    next.end_charpos = 265;
+    grid.replace_row(1, next);
+
+    assert_eq!(grid.find_cursor_row_for_charpos(256), Some(1));
+
+    // Even when no row below is enabled yet, an `ends_in_ellipsis` or
+    // `ends_in_newline_from_string` row must not claim `end_charpos`.
+    let mut solo_grid = OutputWindowRowGrid::new(2, 80);
+    let mut string_nl = GlyphRow::new(GlyphRowRole::Text);
+    string_nl.enabled = true;
+    string_nl.displays_text = true;
+    string_nl.ends_in_newline_from_string = true;
+    string_nl.start_charpos = 0;
+    string_nl.end_charpos = 6;
+    solo_grid.replace_row(0, string_nl);
+    assert_eq!(solo_grid.find_cursor_row_for_charpos(6), None);
+    assert_eq!(solo_grid.find_cursor_row_for_charpos(5), Some(0));
+
+    // Multi-line display string ("foo\nbar") where row 1 starts BEFORE row 0's end_charpos:
+    // row 0 still rejects `end_charpos` via `ends_in_newline_from_string`.
+    let mut multiline = OutputWindowRowGrid::new(2, 80);
+    let mut r0 = GlyphRow::new(GlyphRowRole::Text);
+    r0.enabled = true;
+    r0.displays_text = true;
+    r0.ends_in_newline_from_string = true;
+    r0.start_charpos = 0;
+    r0.end_charpos = 2;
+    multiline.replace_row(0, r0);
+    let mut r1 = GlyphRow::new(GlyphRowRole::Text);
+    r1.enabled = true;
+    r1.displays_text = true;
+    r1.start_charpos = 1;
+    r1.end_charpos = 3;
+    multiline.replace_row(1, r1);
+    assert_eq!(multiline.find_cursor_row_for_charpos(1), Some(0));
+    assert_eq!(multiline.find_cursor_row_for_charpos(2), Some(1));
+}
+
+/// Real empty buffer lines (`start == end == newline`, `displays_text == false`,
+/// carrying the appended `LineEnd` space glyph) own their newline position.
+#[test]
+fn cursor_row_lookup_includes_real_empty_buffer_line() {
+    use neomacs_display_protocol::glyph_matrix::{Glyph, GlyphArea, GlyphProvenance};
+    use neomacs_display_protocol::types::FaceId;
+
+    let mut grid = OutputWindowRowGrid::new(3, 80);
+    let mut first = GlyphRow::new(GlyphRowRole::Text);
+    first.enabled = true;
+    first.displays_text = true;
+    first.ends_in_newline_from_string = true;
+    first.start_charpos = 0;
+    first.end_charpos = 5;
+    grid.replace_row(0, first);
+
+    let mut empty = GlyphRow::new(GlyphRowRole::Text);
+    empty.enabled = true;
+    empty.displays_text = false;
+    empty.start_charpos = 5;
+    empty.end_charpos = 5;
+    empty.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+        ' ',
+        FaceId::new(0),
+        GlyphProvenance::line_end(),
+    ));
+    grid.replace_row(1, empty);
+
+    let mut third = GlyphRow::new(GlyphRowRole::Text);
+    third.enabled = true;
+    third.displays_text = true;
+    third.start_charpos = 6;
+    third.end_charpos = 11;
+    grid.replace_row(2, third);
+
+    assert_eq!(grid.find_cursor_row_for_charpos(5), Some(1));
+}

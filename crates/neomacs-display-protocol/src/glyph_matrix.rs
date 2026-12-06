@@ -1211,6 +1211,15 @@ pub struct GlyphRow {
     pub displays_text: bool,
     /// Row ends at end of buffer.
     pub ends_at_zv: bool,
+    /// True means this row was ended by a newline from a string (display
+    /// property or overlay string). Mirrors GNU `row->ends_in_newline_from_string_p`
+    /// (`src/dispextern.h:1099`, `src/xdisp.c:26543`).
+    #[serde(default)]
+    pub ends_in_newline_from_string: bool,
+    /// True means this row ended inside an invisible-text ellipsis. Mirrors GNU
+    /// `row->ends_in_ellipsis_p` (`src/dispextern.h:1109`, `src/xdisp.c:26806`).
+    #[serde(default)]
+    pub ends_in_ellipsis: bool,
     /// This is a mode-line, header-line, or tab-line row.
     pub mode_line: bool,
     /// Row start relative to the containing row area's left edge.
@@ -1358,6 +1367,8 @@ impl GlyphRow {
             reversed_p: false,
             displays_text: false,
             ends_at_zv: false,
+            ends_in_newline_from_string: false,
+            ends_in_ellipsis: false,
             mode_line: false,
             pixel_x: 0.0,
             start_col: 0,
@@ -1796,6 +1807,8 @@ impl GlyphRow {
         self.reversed_p = false;
         self.displays_text = false;
         self.ends_at_zv = false;
+        self.ends_in_newline_from_string = false;
+        self.ends_in_ellipsis = false;
         self.pixel_y = 0.0;
         self.height_px = 0.0;
         self.line_spacing_px = 0.0;

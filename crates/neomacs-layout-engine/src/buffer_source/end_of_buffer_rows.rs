@@ -56,6 +56,8 @@ impl BeyondAccessibleEndLinePrefix {
         row.continued = false;
         row.displays_text = false;
         row.ends_at_zv = true;
+        row.ends_in_newline_from_string = false;
+        row.ends_in_ellipsis = false;
         row.start_charpos = 0;
         row.end_charpos = 0;
         row.left_fringe_bitmap = None;

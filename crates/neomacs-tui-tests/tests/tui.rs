@@ -128,6 +128,8 @@ mod issue_909_scroll_line_parity;
 mod issue_913_invisible_ellipsis_cursor_parity;
 #[path = "issue_914_scroll_paging_oracle.rs"]
 mod issue_914_scroll_paging_oracle;
+#[path = "issue_941_folded_display_string_cursor_parity.rs"]
+mod issue_941_folded_display_string_cursor_parity;
 #[path = "mark_region_fill.rs"]
 mod mark_region_fill;
 #[path = "menu_bar.rs"]

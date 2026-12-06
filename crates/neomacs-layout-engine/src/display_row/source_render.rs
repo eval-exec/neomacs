@@ -2251,6 +2251,18 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
             .apply_current_row_mutation(AdvanceRowSourceEnd { source_end });
     }
 
+    pub(crate) fn mark_text_row_ends_in_newline_from_string(&mut self) {
+        self.output_render
+            .current_row_output()
+            .mark_text_row_ends_in_newline_from_string();
+    }
+
+    pub(crate) fn mark_text_row_ends_in_ellipsis(&mut self) {
+        self.output_render
+            .current_row_output()
+            .mark_text_row_ends_in_ellipsis();
+    }
+
     pub(crate) fn restore_word_wrap_checkpoint(
         &mut self,
         candidate: crate::display_row::walk_state::WordWrapBreakCandidate,

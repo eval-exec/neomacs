@@ -96,6 +96,19 @@ impl<'builder> DisplayRowCurrentRowOutput<'builder> {
         self.apply_current_row_mutation(MarkTextRowEndsAtZvMutation);
     }
 
+    /// Mark the current buffer-text row as ended by a newline from a display
+    /// or overlay string (GNU `row->ends_in_newline_from_string_p`,
+    /// `src/xdisp.c:26543`).
+    pub(crate) fn mark_text_row_ends_in_newline_from_string(&mut self) {
+        self.apply_current_row_mutation(MarkTextRowEndsInNewlineFromStringMutation);
+    }
+
+    /// Mark the current buffer-text row as ending inside an invisible-text
+    /// ellipsis (GNU `row->ends_in_ellipsis_p`, `src/xdisp.c:26806-26808`).
+    pub(crate) fn mark_text_row_ends_in_ellipsis(&mut self) {
+        self.apply_current_row_mutation(MarkTextRowEndsInEllipsisMutation);
+    }
+
     /// Replace the current output row with a previously captured snapshot,
     /// dropping every glyph and row-state change an abandoned render made.
     ///
@@ -145,6 +158,32 @@ impl DisplayCurrentRowMutation for MarkTextRowEndsAtZvMutation {
             return;
         }
         row.ends_at_zv = true;
+    }
+}
+
+struct MarkTextRowEndsInNewlineFromStringMutation;
+
+impl DisplayCurrentRowMutation for MarkTextRowEndsInNewlineFromStringMutation {
+    type Output = ();
+
+    fn apply(self, row: &mut GlyphRow) -> Self::Output {
+        if row.role != GlyphRowRole::Text {
+            return;
+        }
+        row.ends_in_newline_from_string = true;
+    }
+}
+
+struct MarkTextRowEndsInEllipsisMutation;
+
+impl DisplayCurrentRowMutation for MarkTextRowEndsInEllipsisMutation {
+    type Output = ();
+
+    fn apply(self, row: &mut GlyphRow) -> Self::Output {
+        if row.role != GlyphRowRole::Text {
+            return;
+        }
+        row.ends_in_ellipsis = true;
     }
 }
 
