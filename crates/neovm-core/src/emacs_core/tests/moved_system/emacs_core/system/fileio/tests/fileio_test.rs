@@ -8781,7 +8781,7 @@ fn decoding_panic_cleans_dynamic_suffix_and_roots_but_keeps_inverse_state() {
     ));
     let original_count = eval.specpdl().len();
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = run_after_insert_file_pipeline(&mut eval, source, false, false, 3);
+        let _ = run_after_insert_file_pipeline(&mut eval, false, false, 3);
     }));
     assert!(panicked.is_err());
     assert_eq!(
