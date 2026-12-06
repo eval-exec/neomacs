@@ -337,18 +337,6 @@ impl Written {
     pub(super) fn finish<H: TextHost>(self, ctx: &mut H, restore_point: bool) -> Result<(), Flow> {
         debug_assert!(self.completed, "production must finish before completion");
         let start = TextPositionAnchor::new(self.before.char_start(), self.before.byte_start());
-        // GNU repairs marker coordinates from coding's counters, not by
-        // measuring callback-mutated text (coding.c:8260-8265).
-        let end = TextPositionAnchor::new(
-            neovm_edit::buffer::CharPos0::new(shifted_position(
-                self.before.char_start().get(),
-                self.storage_units(ctx)?,
-            )?),
-            EmacsBytePos::new(shifted_position(
-                self.before.byte_start().get(),
-                self.produced_bytes,
-            )?),
-        );
         let root = ctx.buffers().shared_text_root_id(self.buffer);
         for value in &self.boundary_markers {
             // SAFETY: the owning handle roots this marker through this call.
@@ -362,7 +350,20 @@ impl Written {
             let position = if marker.insertion_type() == InsertionType::After {
                 start
             } else {
-                end
+                // GNU repairs marker coordinates from coding's counters,
+                // not callback-mutated text (coding.c:8260-8265). A signed
+                // produced count needs a coordinate only for this marker;
+                // named and file insertion may legitimately return negatives.
+                TextPositionAnchor::new(
+                    neovm_edit::buffer::CharPos0::new(shifted_position(
+                        self.before.char_start().get(),
+                        self.storage_units(ctx)?,
+                    )?),
+                    EmacsBytePos::new(shifted_position(
+                        self.before.byte_start().get(),
+                        self.produced_bytes,
+                    )?),
+                )
             };
             ctx.buffers_view_mut()
                 .move_marker_ref_to_anchor(id, marker, position)
