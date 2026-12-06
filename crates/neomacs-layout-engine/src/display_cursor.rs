@@ -657,6 +657,7 @@ impl CursorVisualColumnResolutionRequest {
             }
         }
 
+        let mut exact_buffer_match: Option<(u16, usize)> = None;
         let mut nearest_after: Option<NearestAfterCandidate> = None;
         let mut replacement_candidate: Option<(usize, u16, usize)> = None;
         let text_start_col = col_acc;
@@ -668,21 +669,37 @@ impl CursorVisualColumnResolutionRequest {
             match glyph.provenance {
                 GlyphProvenance::Buffer { charpos } => {
                     has_buffer_before_point |= charpos < point;
+                    // GNU `set_cursor_from_row` Step 1 (`src/xdisp.c:18725-18882`):
+                    // `!row->reversed_p` scans left-to-right (first/leftmost glyph
+                    // with matching or minimal-after charpos wins); `row->reversed_p`
+                    // scans right-to-left (last/rightmost visual glyph — first in
+                    // logical RTL order — wins ties such as split ellipsis dots).
                     if charpos == point {
-                        return Some(ResolvedCursorSlot::BufferGlyph {
-                            col: col_acc,
-                            text_glyph,
-                        });
+                        if !row.reversed_p {
+                            return Some(ResolvedCursorSlot::BufferGlyph {
+                                col: col_acc,
+                                text_glyph,
+                            });
+                        }
+                        exact_buffer_match = Some((col_acc, text_glyph));
                     }
-                    if charpos > point
-                        && nearest_after
-                            .as_ref()
-                            .is_none_or(|after| charpos < after.charpos())
-                    {
-                        nearest_after = Some(NearestAfterCandidate::Buffer {
-                            charpos,
-                            col: col_acc,
-                        });
+                    if charpos > point {
+                        let is_better = match nearest_after {
+                            None => true,
+                            Some(ref after) if charpos < after.charpos() => true,
+                            Some(NearestAfterCandidate::Buffer { charpos: prev, .. })
+                                if row.reversed_p && charpos == prev =>
+                            {
+                                true
+                            }
+                            _ => false,
+                        };
+                        if is_better {
+                            nearest_after = Some(NearestAfterCandidate::Buffer {
+                                charpos,
+                                col: col_acc,
+                            });
+                        }
                     }
                 }
                 GlyphProvenance::Str { source, index } => {
@@ -745,7 +762,9 @@ impl CursorVisualColumnResolutionRequest {
         // rather than None keeps a blank/EOL cursor out of the line-number
         // gutter (where the captured Text-index 0 would land it), matching GNU
         // set_cursor_from_row placing the cursor in the empty area after a row.
-        Some(if let Some((_, col, text_glyph)) = replacement_candidate {
+        Some(if let Some((col, text_glyph)) = exact_buffer_match {
+            ResolvedCursorSlot::BufferGlyph { col, text_glyph }
+        } else if let Some((_, col, text_glyph)) = replacement_candidate {
             ResolvedCursorSlot::ReplacementString { col, text_glyph }
         } else if let Some(after) = nearest_after {
             if row.truncated_left && !has_buffer_before_point {
@@ -761,49 +780,97 @@ impl CursorVisualColumnResolutionRequest {
                 }
             }
         } else if row.ends_in_ellipsis && !row.ends_at_zv {
-            // LTR (`!reversed_p`) branch of GNU `set_cursor_from_row`
-            // (`src/xdisp.c:18905-18921`): on a non-ZV row that ends inside an
-            // ellipsis, scan back over trailing non-buffer decorations and the
-            // ellipsis run rather than placing the cursor past the row end.
-            // The `reversed_p` bidi branch (`src/xdisp.c:18922-18930`) is not
-            // yet ported (tracked in `LOCAL-ISSUES.md`).
-            let mut scan_end = text_end;
-            let mut scan_col = col_acc;
-            while scan_end > 0 {
-                let glyph = &text_glyphs[scan_end - 1];
-                if glyph.padding {
-                    scan_end -= 1;
-                    continue;
-                }
-                if matches!(glyph.provenance, GlyphProvenance::Buffer { .. }) {
-                    break;
-                }
-                scan_col = scan_col.saturating_sub(glyph.materialized_slot_span());
-                scan_end -= 1;
-            }
-            if scan_end > 0
-                && let GlyphProvenance::Buffer {
-                    charpos: ellipsis_pos,
-                } = text_glyphs[scan_end - 1].provenance
-            {
+            // GNU `set_cursor_from_row` (`src/xdisp.c:18905-18931`): on a
+            // non-ZV row that ends inside an ellipsis, scan back over the
+            // ellipsis run from the logical row end so the cursor lands on the
+            // first logical ellipsis glyph rather than past the row end.
+            if !row.reversed_p {
+                // LTR (`!reversed_p`, `src/xdisp.c:18910-18921`): scan left
+                // from the physical right end over trailing non-buffer
+                // decorations and the ellipsis run to land on the leftmost dot.
+                let mut scan_end = text_end;
+                let mut scan_col = col_acc;
                 while scan_end > 0 {
                     let glyph = &text_glyphs[scan_end - 1];
                     if glyph.padding {
                         scan_end -= 1;
                         continue;
                     }
-                    if matches!(
-                        glyph.provenance,
-                        GlyphProvenance::Buffer { charpos } if charpos == ellipsis_pos
-                    ) {
-                        scan_col = scan_col.saturating_sub(glyph.materialized_slot_span());
-                        scan_end -= 1;
-                    } else {
+                    if matches!(glyph.provenance, GlyphProvenance::Buffer { .. }) {
                         break;
                     }
+                    scan_col = scan_col.saturating_sub(glyph.materialized_slot_span());
+                    scan_end -= 1;
                 }
+                if scan_end > 0
+                    && let GlyphProvenance::Buffer {
+                        charpos: ellipsis_pos,
+                    } = text_glyphs[scan_end - 1].provenance
+                {
+                    while scan_end > 0 {
+                        let glyph = &text_glyphs[scan_end - 1];
+                        if glyph.padding {
+                            scan_end -= 1;
+                            continue;
+                        }
+                        if matches!(
+                            glyph.provenance,
+                            GlyphProvenance::Buffer { charpos } if charpos == ellipsis_pos
+                        ) {
+                            scan_col = scan_col.saturating_sub(glyph.materialized_slot_span());
+                            scan_end -= 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                ResolvedCursorSlot::RowEnd(scan_col)
+            } else {
+                // RTL (`reversed_p`, `src/xdisp.c:18922-18930`): logical row
+                // end sits at the physical left (`text_glyphs[0..]`). Skip any
+                // leading non-buffer decorations, then scan right across all
+                // glyphs sharing `ellipsis_pos` to land on the rightmost
+                // (first logical) ellipsis glyph.
+                let mut scan_idx = 0usize;
+                let mut scan_col = text_start_col;
+                while scan_idx < text_end {
+                    let glyph = &text_glyphs[scan_idx];
+                    if glyph.padding {
+                        scan_idx += 1;
+                        continue;
+                    }
+                    if matches!(glyph.provenance, GlyphProvenance::Buffer { .. }) {
+                        break;
+                    }
+                    scan_col = scan_col.saturating_add(glyph.materialized_slot_span());
+                    scan_idx += 1;
+                }
+                let mut target_col = scan_col;
+                if scan_idx < text_end
+                    && let GlyphProvenance::Buffer {
+                        charpos: ellipsis_pos,
+                    } = text_glyphs[scan_idx].provenance
+                {
+                    while scan_idx < text_end {
+                        let glyph = &text_glyphs[scan_idx];
+                        if glyph.padding {
+                            scan_idx += 1;
+                            continue;
+                        }
+                        if matches!(
+                            glyph.provenance,
+                            GlyphProvenance::Buffer { charpos } if charpos == ellipsis_pos
+                        ) {
+                            target_col = scan_col;
+                            scan_col = scan_col.saturating_add(glyph.materialized_slot_span());
+                            scan_idx += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                ResolvedCursorSlot::RowEnd(target_col)
             }
-            ResolvedCursorSlot::RowEnd(scan_col)
         } else {
             ResolvedCursorSlot::RowEnd(col_acc)
         })

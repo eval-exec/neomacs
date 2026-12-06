@@ -1727,6 +1727,9 @@ impl RetainedWindowMatrix {
                     crate::output::window_state::find_cursor_row_in_matrix(
                         &self.matrix.rows,
                         point,
+                        crate::output::window_state::CursorRowBidiPolicy::from_paragraph_direction(
+                            self.key.bidi_paragraph_directions.text,
+                        ),
                         |idx| {
                             truncated_rows
                                 .as_deref()

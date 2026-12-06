@@ -42571,3 +42571,123 @@ fn issue_941_n3_cursor_only_replay_hits_interior_of_all_invisible_no_ellipsis_ro
         .unwrap();
     assert_eq!((cur.row, cur.col), (0, 0));
 }
+
+/// N4 (#20714): on a right-to-left paragraph (`reversed_p = true`) where an
+/// invisible-text ellipsis splits across a line wrap (2 dots on row 0, 1 dot on
+/// row 1), moving point across the hidden span must land on col 1 (the
+/// rightmost / first logical ellipsis dot) rather than col 0, matching GNU
+/// `set_cursor_from_row` (`src/xdisp.c:18813-18844`, `:18922-18930`).
+#[test]
+fn issue_941_n4_rtl_split_ellipsis_cursor_matches_gnu() {
+    let (mut eval, frame_id, buf_id, _win) = incr_editing_frame("א.\n", 336, 200);
+    realize_test_gui_frame(&mut eval, frame_id);
+    {
+        let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        buffer.set_buffer_local("truncate-lines", Value::NIL);
+        buffer.set_buffer_local("word-wrap", Value::NIL);
+        buffer.set_buffer_local("bidi-paragraph-direction", Value::symbol("right-to-left"));
+        buffer.set_buffer_local(
+            "buffer-invisibility-spec",
+            Value::list(vec![Value::cons(Value::symbol("n4-fold"), Value::T)]),
+        );
+    }
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let (text_w, aleph_w, dot_w) = {
+        let state = engine.last_frame_display_state.as_ref().unwrap();
+        let entry = &state.window_matrices[0];
+        let glyphs = &entry.matrix.rows[0].glyphs
+            [neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()];
+        // RTL row for "א." has visual order ['.', 'א'].
+        let dot_w = glyphs
+            .iter()
+            .find(|g| matches!(g.glyph_type, GlyphType::Char { ch: '.' }))
+            .map(|g| g.materialized_pixel_advance(state.char_width))
+            .unwrap_or(state.char_width);
+        let aleph_w = glyphs
+            .iter()
+            .find(|g| matches!(g.glyph_type, GlyphType::Char { ch: 'א' }))
+            .map(|g| g.materialized_pixel_advance(state.char_width))
+            .unwrap_or(state.char_width);
+        (entry.text_pixel_bounds.width, aleph_w, dot_w)
+    };
+    // Choose prefix count so exactly 2 ellipsis dots fit on row 0 and the 3rd
+    // dot wraps onto row 1 (`ends_in_ellipsis == true`).
+    let mut prefix_chars = ((text_w - 2.0 * dot_w) / aleph_w).floor() as usize;
+    while (prefix_chars as f32) * aleph_w + 3.0 * dot_w <= text_w {
+        prefix_chars += 1;
+    }
+    while prefix_chars > 0 && (prefix_chars as f32) * aleph_w + 2.0 * dot_w > text_w {
+        prefix_chars -= 1;
+    }
+    assert!(
+        prefix_chars >= 4,
+        "expected >= 4 prefix chars, got {prefix_chars}"
+    );
+
+    let mut text = "א".repeat(prefix_chars);
+    let inv_start_byte = text.len();
+    let hidden = "בגדהוז";
+    text.push_str(hidden);
+    let inv_end_byte = text.len();
+    text.push_str("חט\nשלום\n");
+
+    eval.eval_str("(erase-buffer)").expect("erase probe text");
+    {
+        let buffer = eval.buffer_manager_mut().get_mut(buf_id).unwrap();
+        buffer.insert(&text);
+        assert!(buffer.put_text_property(
+            inv_start_byte,
+            inv_end_byte,
+            Value::symbol("invisible"),
+            Value::symbol("n4-fold"),
+        ));
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(0));
+    }
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let row0 = &engine
+        .last_frame_display_state
+        .as_ref()
+        .unwrap()
+        .window_matrices[0]
+        .matrix
+        .rows[0];
+    assert!(
+        row0.reversed_p && row0.ends_in_ellipsis,
+        "expected RTL row 0 with reversed_p && ends_in_ellipsis, got reversed_p={} ends_in_ellipsis={} (text_w={text_w}, aleph_w={aleph_w}, dot_w={dot_w}, prefix={prefix_chars})",
+        row0.reversed_p,
+        row0.ends_in_ellipsis
+    );
+
+    // Every Hebrew letter is 2 UTF-8 bytes.
+    // Visual slots on row 0: [0: '.', 1: '.', 2..=prefix_chars+1: 'א'...].
+    // Visual slots on row 1: [0: 'ט', 1: 'ח', 2: '.'].
+    let inv_mid_byte = inv_start_byte + 6;
+    let inv_last_byte = inv_end_byte - 2;
+    for (label, byte, expected_row, expected_col) in [
+        ("rtl2-p1", 0usize, 0usize, prefix_chars + 1),
+        ("rtl2-inv0", inv_start_byte, 0, 1),
+        ("rtl2-inv3", inv_mid_byte, 0, 1),
+        ("rtl2-inv5", inv_last_byte, 0, 1),
+        ("rtl2-after", inv_end_byte, 1, 1),
+        ("rtl2-back-inv3", inv_mid_byte, 0, 1),
+    ] {
+        eval.buffer_manager_mut()
+            .get_mut(buf_id)
+            .unwrap()
+            .goto_emacs_byte_pos(EmacsBytePos::new(byte));
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let cur = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .phys_cursor
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (cur.row, cur.col),
+            (expected_row, expected_col as u16),
+            "RTL split ellipsis cursor mismatch at {label} (byte={byte}, prefix={prefix_chars})"
+        );
+    }
+}
