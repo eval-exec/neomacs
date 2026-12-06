@@ -64,12 +64,15 @@ impl Drop for Settings {
 /// is only a relaxed test filename sequence, with no Lisp/source identity.
 #[derive(Debug)]
 #[must_use = "dropping the guard removes its owned test report file"]
-struct FileScope(PathBuf);
+struct FileScope {
+    path: PathBuf,
+    _directory: neomacs_test_env::TestScratchDir,
+}
 impl FileScope {
     #[doc(hidden)]
     pub fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/opt-report-test-files");
+        let dir = neomacs_test_env::TestScratchDir::new("opt-report-files").unwrap();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!(
             "report-{}-{}.tsv",
@@ -77,20 +80,14 @@ impl FileScope {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         assert!(!path.exists());
-        Self(path)
+        Self {
+            path,
+            _directory: dir,
+        }
     }
     #[doc(hidden)]
     pub fn text(&self) -> String {
-        std::fs::read_to_string(&self.0).unwrap()
-    }
-}
-impl Drop for FileScope {
-    fn drop(&mut self) {
-        if self.0.is_dir() {
-            let _ = std::fs::remove_dir(&self.0);
-        } else {
-            let _ = std::fs::remove_file(&self.0);
-        }
+        std::fs::read_to_string(&self.path).unwrap()
     }
 }
 
@@ -192,7 +189,7 @@ fn opt_report_clif_parity_keeps_native_observation_and_source_heat_unchanged() {
             let mut clifs = Vec::new();
             let mut source_facts = Vec::new();
             for enabled in [false, true] {
-                let _scope = Scope::enter(enabled.then(|| file.0.clone()));
+                let _scope = Scope::enter(enabled.then(|| file.path.clone()));
                 clifs.push(normalized(captured_clif(|| {
                     let _label = observe
                         .naming
@@ -220,7 +217,7 @@ fn opt_report_clif_parity_keeps_native_observation_and_source_heat_unchanged() {
                 ));
                 stats::report_at_exit(&context);
                 if !enabled {
-                    assert!(!file.0.exists());
+                    assert!(!file.path.exists());
                 }
             }
             assert!(!clifs[0].is_empty());
@@ -244,7 +241,7 @@ fn opt_report_counts_normal_osr_refusal_and_transient_native_construction() {
     let _cache = CacheScope::enter();
     let mut context = Context::new(crate::test_utils::unit_runtime());
     let file = FileScope::new();
-    let _scope = Scope::enter(Some(file.0.clone()));
+    let _scope = Scope::enter(Some(file.path.clone()));
     let source = loop_body(0);
     let normal = compile(&source);
     assert_eq!(normal.selected_tier(), SelectedTier::Opt);
@@ -302,7 +299,7 @@ fn opt_report_row_budget_preserves_all_refused_attempts() {
     let context = Context::new(crate::test_utils::unit_runtime());
     force_opt_for_test(Some(OptMode::Opt), Some(OptAdmit::default()));
     let file = FileScope::new();
-    let _scope = Scope::enter(Some(file.0.clone()));
+    let _scope = Scope::enter(Some(file.path.clone()));
     let f = function(
         vec![Op::VarRef(0), Op::Return],
         vec![Value::symbol("opt-report-refused-vars")],
@@ -347,7 +344,7 @@ fn opt_report_seal_rejects_inflight_and_postseal_compilation() {
     let context = Context::new(crate::test_utils::unit_runtime());
     let inflight_file = FileScope::new();
     {
-        let scope = Scope::enter(Some(inflight_file.0.clone()));
+        let scope = Scope::enter(Some(inflight_file.path.clone()));
         // Hold the same invocation-owned guard used by the real constructor
         // while exit seals: this models a concurrent unfinished compilation.
         let active = Attempt::begin(ConstructionSite::Normal, Some(request()), 10).unwrap();
@@ -364,7 +361,7 @@ fn opt_report_seal_rejects_inflight_and_postseal_compilation() {
         assert_eq!(scope.snapshot().late, 1);
     }
     let late_file = FileScope::new();
-    let _scope = Scope::enter(Some(late_file.0.clone()));
+    let _scope = Scope::enter(Some(late_file.path.clone()));
     drop(compile(&loop_body(0)));
     stats::report_at_exit(&context);
     assert_eq!(
@@ -399,13 +396,21 @@ fn opt_report_postseal_io_failure_aborts_owned_capture() {
     if std::env::var_os(CHILD).is_some() {
         let _settings = Settings::enter();
         let context = Context::new(crate::test_utils::unit_runtime());
-        let file = FileScope(PathBuf::from(std::env::var_os(FILE).unwrap()));
-        let _scope = Scope::enter(Some(file.0.clone()));
+        let path = PathBuf::from(std::env::var_os(FILE).unwrap());
+        let _scope = Scope::enter(Some(path.clone()));
         drop(compile(&loop_body(0)));
         stats::report_at_exit(&context);
-        assert_eq!(num(records(&file.text()).last().unwrap(), "complete"), 1);
-        std::fs::remove_file(&file.0).unwrap();
-        std::fs::create_dir(&file.0).unwrap(); // Late append now returns an IO error.
+        assert_eq!(
+            num(
+                records(&std::fs::read_to_string(&path).unwrap())
+                    .last()
+                    .unwrap(),
+                "complete"
+            ),
+            1
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap(); // Late append now returns an IO error.
         drop(compile(&loop_body(0)));
         panic!("late invalidation failure must terminate the owned diagnostic capture");
     }
@@ -418,8 +423,8 @@ fn opt_report_postseal_io_failure_aborts_owned_capture() {
     command
         .args(["--exact", &name, "--nocapture"])
         .env(CHILD, "1")
-        .env(FILE, &file.0)
-        .current_dir(file.0.parent().unwrap())
+        .env(FILE, &file.path)
+        .current_dir(file.path.parent().unwrap())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     // Only the owned fixture process disables core dumps. Parent/test-global

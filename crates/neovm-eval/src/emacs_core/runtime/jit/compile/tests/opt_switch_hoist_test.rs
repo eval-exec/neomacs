@@ -164,6 +164,9 @@ fn opt_switch_hoist_schedules_entry_and_every_poll_but_declines_reentry() {
 
 #[test]
 fn opt_switch_hoist_stale_entry_resumes_before_dispatch() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "opt_switch_hoist_stale_entry_resumes_before_dispatch",
+    );
     let _settings = SwitchSettings::enter();
     let mut ctx = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
     let f = source();
@@ -176,7 +179,7 @@ fn opt_switch_hoist_stale_entry_resumes_before_dispatch() {
     );
     let args = [Value::fixnum(3), Value::fixnum(0)];
     let expected = tier0(&mut ctx, &f, &args).unwrap();
-    assert_eq!(print_value(&expected), gnu_control_expect(0));
+    assert_eq!(print_value(&expected), gnu_control_expect(&test_spawn, 0));
     assert_eq!(native_ok(&mut ctx, &leaf, &args), expected);
     put(f.constants()[2], Value::symbol("a"), 14);
     let expected = tier0(&mut ctx, &f, &args).unwrap();
@@ -189,11 +192,14 @@ fn opt_switch_hoist_stale_entry_resumes_before_dispatch() {
     assert_eq!(resume.stack, args);
     let answer = resumed(&mut ctx, &f, &resume).unwrap();
     assert_eq!(answer, expected);
-    assert_eq!(print_value(&answer), gnu_control_expect(1));
+    assert_eq!(print_value(&answer), gnu_control_expect(&test_spawn, 1));
 }
 
 #[test]
 fn opt_switch_hoist_service_poll_mutation_resumes_current_stack() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "opt_switch_hoist_service_poll_mutation_resumes_current_stack",
+    );
     let _settings = SwitchSettings::enter();
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     let f = source();
@@ -222,11 +228,14 @@ fn opt_switch_hoist_service_poll_mutation_resumes_current_stack() {
     let expected = tier0(&mut ctx, &f, &resume.stack).unwrap();
     let answer = resumed(&mut ctx, &f, &resume).unwrap();
     assert_eq!(answer, expected);
-    assert_eq!(print_value(&answer), gnu_control_expect(2));
+    assert_eq!(print_value(&answer), gnu_control_expect(&test_spawn, 2));
 }
 
 #[test]
 fn opt_switch_hoist_osr_stale_entry_checks_the_interpreter_stack() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "opt_switch_hoist_osr_stale_entry_checks_the_interpreter_stack",
+    );
     let _settings = SwitchSettings::enter();
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     let f = source();
@@ -251,7 +260,7 @@ fn opt_switch_hoist_osr_stale_entry_checks_the_interpreter_stack() {
     );
     assert_eq!(
         print_value(&resumed(&mut ctx, &f, &resume).unwrap()),
-        gnu_control_expect(3)
+        gnu_control_expect(&test_spawn, 3)
     );
 }
 
@@ -298,13 +307,21 @@ fn normalize(text: &str) -> String {
     output
 }
 
-fn gnu_fixture(name: &str, form: &str) -> String {
+fn gnu_fixture(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+) -> String {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let fixture = root.join(format!(
         "src/emacs_core/runtime/jit/compile/tests/switch_hoist_{name}.expect"
     ));
     if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
-        let script = root.join(format!("../../tmp/switch-hoist-{name}-oracle.el"));
+        let script = test_spawn.tmpdir().join(
+            std::path::Path::new(&format!("../../tmp/switch-hoist-{name}-oracle.el"))
+                .file_name()
+                .expect("temporary script filename"),
+        );
         std::fs::write(
             &script,
             format!(";;; -*- lexical-binding: t; -*-\n(prin1 {form})\n"),
@@ -312,7 +329,8 @@ fn gnu_fixture(name: &str, form: &str) -> String {
         .unwrap();
         // The campaign sandbox and the editor are one typed command; a
         // misbehaving refresh is bounded by nextest's per-test watchdog.
-        let output = crate::test_utils::gnu_refresh_command()
+        let output = test_spawn
+            .gnu_refresh_command()
             .args(["-Q", "--batch", "-l"])
             .arg(script)
             .output()
@@ -332,8 +350,9 @@ fn gnu_fixture(name: &str, form: &str) -> String {
 
 /// GNU executes the same control loop on each materialized continuation.
 /// Poll cadence itself is a native protocol assertion, not a GNU expectation.
-fn gnu_control_expect(index: usize) -> String {
+fn gnu_control_expect(test_spawn: &crate::test_utils::CanonicalTestSpawn, index: usize) -> String {
     let text = gnu_fixture(
+        test_spawn,
         "control",
         r#"(progn
       (require 'cl-lib)

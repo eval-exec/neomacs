@@ -5252,9 +5252,16 @@ fn vm_make_thread_records_join_error_on_shared_runtime() {
 
 #[test]
 fn vm_buffer_identity_builtins_use_shared_runtime_state() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "vm_buffer_identity_builtins_use_shared_runtime_state",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let path =
-        std::env::temp_dir().join(format!("neovm-vm-gfb-{}-{}", std::process::id(), "shared"));
+    let path = scratch.path().to_path_buf().join(format!(
+        "neovm-vm-gfb-{}-{}",
+        std::process::id(),
+        "shared"
+    ));
     std::fs::write(&path, b"vm-gfb").expect("write test file");
     let file = path.to_string_lossy().to_string();
     let default_dir = format!("{}/", path.parent().unwrap().to_string_lossy());
