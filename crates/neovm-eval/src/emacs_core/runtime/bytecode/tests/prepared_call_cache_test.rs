@@ -822,3 +822,133 @@ fn prepared_call_cache_parallel_era_owners_never_read_and_main_entry_survives_er
     );
     assert_eq!(eval_printed(&mut ctx, "(pcc-era-drv 3)"), "54");
 }
+
+#[test]
+fn prepared_call_cache_adaptive_pre_era_hits_symbol_cache_without_bypassing_jit_tier() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    def_add_k(&mut ctx, "pcc-adapt-a", 3);
+    def_add_k(&mut ctx, "pcc-adapt-b", 4);
+    def_polymorphic_driver(&mut ctx, "pcc-adapt-drv", "pcc-adapt-a", "pcc-adapt-b");
+
+    // Driver calling a plain builtin (`symbol-name`, cached as Builtin/BuiltinLeaf)
+    // alongside the two bytecode callees under default pre-era Adaptive mode.
+    let builtin_drv = make_bc_fn(
+        1,
+        0,
+        vec![Op::Constant(0), Op::StackRef(1), Op::Call(1), Op::Return],
+        vec![Value::symbol("symbol-name")],
+        4,
+    );
+    ctx.obarray
+        .set_symbol_function("pcc-adapt-builtin-drv", builtin_drv);
+
+    let sym_a = intern("pcc-adapt-a");
+    let sym_builtin = intern("symbol-name");
+
+    assert_eq!(eval_printed(&mut ctx, "(pcc-adapt-drv 5)"), "90");
+    assert_eq!(
+        eval_printed(&mut ctx, "(pcc-adapt-builtin-drv 'foo)"),
+        "\"foo\""
+    );
+
+    let epoch = ctx.obarray.function_epoch();
+    assert!(
+        ctx.symbol_bytecode_call_cache.contains(sym_a, epoch),
+        "repeated bytecode call under pre-era Adaptive must populate symbol_bytecode_call_cache"
+    );
+    assert!(
+        ctx.symbol_bytecode_call_cache.contains(sym_builtin, epoch),
+        "builtin call under pre-era Adaptive must populate symbol_bytecode_call_cache"
+    );
+    #[cfg(feature = "jit")]
+    {
+        // Pre-era Adaptive deliberately never promotes a bytecode slot to
+        // `PreparedByteCode`: returning `Interpreter` would bypass
+        // `dispatch_bytecode_tier` (heat bumping and armed JIT leaf entry).
+        assert_eq!(
+            ctx.symbol_bytecode_call_cache
+                .is_prepared_bytecode(sym_a, epoch),
+            None,
+            "pre-era Adaptive must keep bytecode slot as ByteCode so JIT tier dispatch runs"
+        );
+        // Directly exercise `resolve_interpreter_stack_call_target_miss` on the
+        // warm symbol cache slots: Builtin returns Builtin/BuiltinLeaf and
+        // ByteCode returns ByteCode (not Interpreter).
+        let mut vm = Vm::from_context(&mut ctx);
+        assert!(matches!(
+            vm.resolve_interpreter_stack_call_target_miss(
+                Value::from_sym_id(sym_builtin),
+                1,
+                epoch,
+            ),
+            ResolvedStackCallTarget::Builtin { .. } | ResolvedStackCallTarget::BuiltinLeaf { .. }
+        ));
+        assert!(matches!(
+            vm.resolve_interpreter_stack_call_target_miss(Value::from_sym_id(sym_a), 1, epoch),
+            ResolvedStackCallTarget::ByteCode { .. }
+        ));
+        assert_eq!(eval_printed(&mut ctx, "(pcc-adapt-drv 5)"), "90");
+    }
+}
+
+#[test]
+fn prepared_call_cache_builtin_fast_path_preserves_open_era_nmjit_routing() {
+    crate::test_utils::init_test_tracing();
+    let mut ctx = Context::new_with_threading(
+        crate::emacs_core::eval::ThreadingMode::Green,
+        crate::test_utils::unit_runtime(),
+    );
+    ctx.gc_collect_exact();
+    ctx.start_green_threads().expect("start Green threads");
+    // Driver that calls `pcc-era-builtin-or-bc` through Op::Call(1).
+    let drv = make_bc_fn(
+        1,
+        0,
+        vec![Op::Constant(0), Op::StackRef(1), Op::Call(1), Op::Return],
+        vec![Value::symbol("pcc-era-builtin-or-bc")],
+        4,
+    );
+    ctx.obarray.set_symbol_function("pcc-era-builtin-drv", drv);
+    let sym = intern("pcc-era-builtin-or-bc");
+    let builtin_fn = ctx
+        .obarray
+        .symbol_function_id(intern("1+"))
+        .expect("1+ builtin");
+    ctx.obarray
+        .set_symbol_function("pcc-era-builtin-or-bc", builtin_fn);
+
+    // Warm the symbol cache as Builtin/BuiltinLeaf before opening the parallel era.
+    assert_eq!(eval_printed(&mut ctx, "(pcc-era-builtin-drv 41)"), "42");
+    let epoch_pre = ctx.obarray.function_epoch();
+    assert!(matches!(
+        ctx.symbol_bytecode_call_cache.get(sym, epoch_pre),
+        Some(ResolvedStackCallTarget::Builtin { .. } | ResolvedStackCallTarget::BuiltinLeaf { .. })
+    ));
+
+    // Open the parallel era: Builtin calls remain tier-invariant and work in the
+    // open era, and redefining the symbol to a bytecode function bumps
+    // `function_epoch` so the open-era VM routes the new bytecode through
+    // `OpenEraNmjit` (never reusing the stale Builtin slot).
+    ctx.ensure_live_parallel_era().expect("open parallel era");
+    assert_eq!(eval_printed(&mut ctx, "(pcc-era-builtin-drv 41)"), "42");
+    let epoch_open_builtin = ctx.obarray.function_epoch();
+    assert!(matches!(
+        ctx.symbol_bytecode_call_cache.get(sym, epoch_open_builtin),
+        Some(ResolvedStackCallTarget::Builtin { .. } | ResolvedStackCallTarget::BuiltinLeaf { .. })
+    ));
+
+    def_add_k(&mut ctx, "pcc-era-builtin-or-bc", 10);
+    let epoch_redef = ctx.obarray.function_epoch();
+    assert!(
+        epoch_redef > epoch_open_builtin,
+        "fset from builtin to bytecode must bump function_epoch"
+    );
+    assert_eq!(eval_printed(&mut ctx, "(pcc-era-builtin-drv 32)"), "42");
+    assert_eq!(
+        ctx.symbol_bytecode_call_cache
+            .is_prepared_bytecode(sym, epoch_redef),
+        ExpectedPreparedNmjit::PermanentlyIneligible.entry(1, 1),
+        "open-era call after builtin->bytecode redefinition must route through OpenEraNmjit"
+    );
+    ctx.green_teardown();
+}
