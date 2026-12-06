@@ -5108,15 +5108,28 @@ fn insert_file_contents_into_current_buffer_in_state(
     }
 }
 
-fn expect_inserted_char_count(value: &Value) -> Result<i64, Flow> {
-    let inserted = expect_int(value)?;
-    if inserted < 0 {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("integer-or-marker-p"), *value],
-        ));
+/// GNU fileio.c validates each conversion callback's count against the
+/// current accessible suffix: a fixnum in [0, ZV - PT], or inserted-chars.
+fn expect_inserted_char_count(eval: &Context, value: &Value) -> Result<i64, Flow> {
+    let buffer = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    let room = buffer
+        .point_max_char_pos()
+        .get()
+        .checked_sub(buffer.point_char_pos().get());
+    if let Some(inserted) = value.as_fixnum()
+        && let Ok(units) = usize::try_from(inserted)
+        && room.is_some_and(|room| units <= room)
+    {
+        return Ok(inserted);
     }
-    Ok(inserted)
+    Err(signal(
+        LispCondition::WrongTypeArgument,
+        vec![Value::symbol("inserted-chars"), *value],
+    ))
 }
 
 /// INSERTED as GNU takes it from a file name handler's value
@@ -5221,7 +5234,7 @@ fn run_after_insert_file_pipeline(
             vec![Value::fixnum(inserted), visit_value],
         )?;
         if !result.is_nil() {
-            inserted = expect_inserted_char_count(&result)?;
+            inserted = expect_inserted_char_count(eval, &result)?;
         }
     }
 
@@ -5284,7 +5297,7 @@ fn run_after_insert_file_pipeline(
                 vec![Value::NIL, Value::fixnum(inserted), visit_value],
             )?;
             if !format_result.is_nil() {
-                inserted = expect_inserted_char_count(&format_result)?;
+                inserted = expect_inserted_char_count(eval, &format_result)?;
             }
 
             let hook_sym = intern("after-insert-file-functions");
@@ -5304,7 +5317,7 @@ fn run_after_insert_file_pipeline(
                     for function in &hook_functions {
                         let result = eval.apply(*function, vec![Value::fixnum(inserted_now)])?;
                         if !result.is_nil() {
-                            inserted_now = expect_inserted_char_count(&result)?;
+                            inserted_now = expect_inserted_char_count(eval, &result)?;
                         }
                     }
                     Ok(inserted_now)

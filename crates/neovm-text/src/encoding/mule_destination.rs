@@ -168,7 +168,18 @@ impl Written {
         ctx.buffers_view_mut().set_current(self.buffer);
         let result = inhibit_hooks(ctx, |ctx| {
             ctx.buffers_view_mut().set_current(self.buffer);
-            if current != stored {
+            if matches!(self.production, ProductionUndo::OrdinaryFileGap) {
+                // No output has been committed in this mode, including LAST
+                // tails. Use a true insertion: replacing an empty range would
+                // also record an empty deletion and a second first-change entry.
+                debug_assert_eq!(self.end, self.before.byte_start());
+                ctx.buffers_view_mut()
+                    .goto_buffer_emacs_byte_pos(self.buffer, self.before.byte_start())
+                    .ok_or_else(deleted)?;
+                ctx.buffers_view_mut()
+                    .insert_lisp_string_into_buffer(self.buffer, &stored)
+                    .ok_or_else(deleted)?;
+            } else if current != stored {
                 ctx.buffers_view_mut()
                     .replace_buffer_emacs_byte_range_lisp_string(
                         self.buffer,
