@@ -7,6 +7,7 @@
 //! lands in L6.5. The serial ring is L6.7. No production spawner exists yet.
 
 use super::super::super::world::{Baton, PreparedHeapTransferProductionEra};
+use super::super::owner_reserve_hub::{OwnerReserveHub, OwnerReserveStats};
 use super::bootstrap::{PreparedEraStart, ReturnedEraEnd};
 use neovm_value::tagged::gc::heap_transfer::{
     HeapTransferCompletion, RetainedTransferFailure, ScopedEraError, ScopedEraFailure,
@@ -93,12 +94,19 @@ pub(crate) struct KeeperEra<'service, 'heap> {
     era: &'service ParallelHeapEra<'heap, Baton>,
     nmjit_registry: Arc<NmjitCodeRegistry>,
     grace_stats: Arc<EraGraceStats>,
+    /// Per-era production coordinator for owner cons reserve grants and
+    /// retired-book reclamation (ALLOCATION A2b).
+    owner_reserves: Arc<OwnerReserveHub>,
     /// Last `AllStopped` epoch on which `reclaim_grace_stopped` already minted
     /// a receipt and ran reclamation, preventing a single stop (e.g.
     /// `collect_stopped` followed by `with_batch` on the same `AllStopped`)
     /// from running a duplicate grace pass that would clear one-shot
     /// `live_on_stopped_stacks` and double-count deferrals.
     last_grace_reclaim_epoch: std::cell::Cell<Option<std::num::NonZeroU64>>,
+    /// Last `AllStopped` epoch on which `service_owner_reserves_stopped` ran,
+    /// preventing a single stop (`collect_stopped` followed by `with_batch`)
+    /// from running reserve servicing twice on the same stop.
+    last_reserve_service_epoch: std::cell::Cell<Option<std::num::NonZeroU64>>,
 }
 
 impl<'service, 'heap> KeeperEra<'service, 'heap> {
@@ -108,17 +116,53 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
             era,
             nmjit_registry: Arc::new(NmjitCodeRegistry::for_era_heap(era.heap_identity())),
             grace_stats: Arc::new(EraGraceStats::default()),
+            owner_reserves: Arc::new(OwnerReserveHub::new()),
             last_grace_reclaim_epoch: std::cell::Cell::new(None),
+            last_reserve_service_epoch: std::cell::Cell::new(None),
         }
     }
 
-    /// Reclaim retired owner cons reserves and mint the [`OwnerReservesDrained`]
-    /// proof required by `with_production_era` -> `era.finish_drained`.
+    /// Reclaim retired owner cons reserves (draining `OwnerReserveHub` after
+    /// all scoped owner threads have joined) and mint the
+    /// [`OwnerReservesDrained`] proof required by `with_production_era` ->
+    /// `era.finish_drained`.
     pub(crate) fn drain_owner_reserves_for_finish(
         &self,
     ) -> Result<OwnerReservesDrained, RegistrationError> {
-        self.era
-            .drain_owner_cons_reserves_for_finish(std::iter::empty())
+        let retired = self.owner_reserves.drain_all_for_finish();
+        self.era.drain_owner_cons_reserves_for_finish(retired)
+    }
+
+    pub(crate) fn owner_reserves(&self) -> &Arc<OwnerReserveHub> {
+        &self.owner_reserves
+    }
+
+    pub(crate) fn owner_reserve_stats(&self) -> &Arc<OwnerReserveStats> {
+        self.owner_reserves.stats()
+    }
+
+    /// Single `Relaxed` load checking whether any owner cons reserve demand or
+    /// retired book awaits keeper work at this stop.
+    #[inline(always)]
+    pub(crate) fn has_pending_owner_reserve_work(&self) -> bool {
+        self.owner_reserves.has_pending_work()
+    }
+
+    /// Service pending owner cons reserve demands and retired books once per
+    /// `AllStopped` epoch.
+    #[cold]
+    pub(crate) fn service_owner_reserves_stopped(
+        &self,
+        stopped: &AllStopped<'_>,
+        after_collection: bool,
+    ) {
+        let epoch = stopped.epoch();
+        if self.last_reserve_service_epoch.get() == Some(epoch) {
+            return;
+        }
+        self.last_reserve_service_epoch.set(Some(epoch));
+        self.owner_reserves
+            .service_stopped(self.era, stopped, after_collection);
     }
 
     pub(crate) fn nmjit_registry(&self) -> &Arc<NmjitCodeRegistry> {

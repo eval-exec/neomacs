@@ -37,6 +37,7 @@ use super::driver_core::{EscapePhase, TurnStats};
 use super::keeper_custody::CarriedRoots;
 use super::keeper_driver::{ChannelLend, ChannelPort};
 use super::owner_book::{BookCloseError, OwnerAlloc, OwnerRoots, RegionClosed};
+use super::owner_reserve_hub::OwnerReserveHub;
 use super::serial_detach::DetachedSnapshot;
 use super::serial_park::{
     KeeperPort, LendGuard, PortRefusal, SerialRebindFrame, SerialRebindState, TurnStartRefusal,
@@ -111,12 +112,23 @@ pub(super) struct OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     book: OwnerAlloc,
 }
 
-/// The owner's book: no grants in production until A2b; armed test rows get
-/// a mailbox the keeper fills at its stops.
-fn new_owner_book(key: neovm_value::tagged::gc::MutatorKey) -> OwnerAlloc {
+/// The owner's book: uses the per-era production [`OwnerReserveHub`] when
+/// present; armed A1 test rows override with `test_grants::Arm`, and explicit
+/// `NoGrants` rows override with `ForceNoGrantsForTest`.
+fn new_owner_book(
+    key: neovm_value::tagged::gc::MutatorKey,
+    owner_reserves: Option<&Arc<OwnerReserveHub>>,
+) -> OwnerAlloc {
     #[cfg(test)]
     if super::owner_book::test_grants::enabled() {
         return OwnerAlloc::with_channel(key, super::owner_book::test_grants::channel_for(key));
+    }
+    #[cfg(test)]
+    if super::owner_book::force_no_grants_for_test_enabled() {
+        return OwnerAlloc::for_owner(key);
+    }
+    if let Some(hub) = owner_reserves {
+        return OwnerAlloc::with_channel(key, hub.endpoint_for(key));
     }
     OwnerAlloc::for_owner(key)
 }
@@ -147,6 +159,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         control: Arc<Control>,
         hint: SignalHint,
         stats: Option<Arc<TurnStats>>,
+        owner_reserves: Option<&Arc<OwnerReserveHub>>,
     ) -> Result<Self, PreDetachParkError> {
         let obarray: *const Obarray = &*ev.obarray;
         let state = frame.take_state().ok_or(PreDetachParkError::RebindBusy)?;
@@ -163,7 +176,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             polls_since_lifecycle_check: 0,
             detached: DetachedSnapshot::default(),
             stats,
-            book: new_owner_book(owner_key),
+            book: new_owner_book(owner_key, owner_reserves),
         };
         // The owner's first detach: no ticketed work has run, nothing is
         // held outside the Context.
@@ -1540,6 +1553,7 @@ pub(super) fn run_owner_thread_function<A>(
     hint: &SignalHint,
     stats: Option<&Arc<TurnStats>>,
     nmjit_registry: Option<&Arc<NmjitCodeRegistry>>,
+    owner_reserves: Option<&Arc<OwnerReserveHub>>,
 ) -> EvalResult {
     let Ok(bc) = admitted_entry(function) else {
         return ev.apply(function, vec![]);
@@ -1560,6 +1574,7 @@ pub(super) fn run_owner_thread_function<A>(
         Arc::clone(control),
         hint.clone(),
         stats.cloned(),
+        owner_reserves,
     ) {
         Ok(section) => Rc::new(RefCell::new(section)),
         Err(_refusal) => return ev.apply(function, vec![]),

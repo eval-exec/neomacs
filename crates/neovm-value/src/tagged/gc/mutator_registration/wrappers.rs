@@ -522,6 +522,21 @@ macro_rules! era_operations {
                     .grant_owner_cons_reserves_stopped(stopped, requests)
             }
 
+            /// Reclaim closed owner-cons leases for specific registrations
+            /// during an [`AllStopped`] stop (for non-collecting refills and
+            /// eager retired-book reclaim). See
+            /// [`EraCore::reclaim_owner_cons_registrations_stopped`].
+            #[cold]
+            #[doc(hidden)]
+            pub fn reclaim_owner_cons_registrations_stopped(
+                &self,
+                stopped: &AllStopped<'_>,
+                registrations: &[std::num::NonZeroU64],
+            ) -> Result<usize, RegistrationError> {
+                self.core
+                    .reclaim_owner_cons_registrations_stopped(stopped, registrations)
+            }
+
             /// Reclaim closed cons leases queued by retired owners on the
             /// keeper thread without requiring a full GC stop. See
             /// [`EraCore::reclaim_retired_owner_cons`].

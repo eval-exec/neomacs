@@ -150,9 +150,17 @@ impl<'k, 'service, 'heap> KeeperOps for &'k KeeperEra<'service, 'heap> {
     ) -> Result<CollectionReport, RendezvousError> {
         let report = self.collect_requested(stopped)?;
         self.reclaim_grace_stopped(stopped);
+        self.service_owner_reserves_stopped(stopped, true);
         #[cfg(test)]
         self.grant_test_owner_reserves(stopped);
         Ok(report)
+    }
+
+    #[inline(always)]
+    fn before_complete_empty(self, stopped: &mut AllStopped<'k>) {
+        if self.has_pending_owner_reserve_work() {
+            self.service_owner_reserves_stopped(stopped, false);
+        }
     }
 
     fn complete_empty(stopped: AllStopped<'k>) -> Result<(), RendezvousError> {
@@ -170,6 +178,9 @@ impl<'k, 'service, 'heap> KeeperOps for &'k KeeperEra<'service, 'heap> {
     ) -> Result<V::Output, Breach> {
         if self.has_pending_grace_work() {
             self.reclaim_grace_stopped(&mut stopped);
+        }
+        if self.has_pending_owner_reserve_work() {
+            self.service_owner_reserves_stopped(&stopped, false);
         }
         with_stop_scope(|scope| {
             let keeper = StoppedKeeper::from_scope(scope, stopped)

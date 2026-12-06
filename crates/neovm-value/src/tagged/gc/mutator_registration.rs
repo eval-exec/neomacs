@@ -1237,6 +1237,73 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
     ///    owners only bump their own `OwnerAllocRegion` cursors inside their
     ///    own disjoint leased blocks, while the retiring owner already passed
     ///    `Mode::NativeStopped` and closed its book before `retire_rooted`.
+    /// Reclaim closed owner-cons leases for a specific set of registrations
+    /// during an [`AllStopped`] stop (used both for non-collecting reserve
+    /// refills after an owner exhausts its prior block and for eager reclaim
+    /// of books retired by exiting or unwinding owners).
+    ///
+    /// Returns the number of registrations reclaimed. Refuses with `OpenRegion`
+    /// if any listed registration still has an open run, or `Poisoned` if the
+    /// cons allocator is poisoned, without touching those leases.
+    #[cold]
+    pub(crate) fn reclaim_owner_cons_registrations_stopped(
+        &self,
+        stopped: &AllStopped<'_>,
+        registrations: &[NonZeroU64],
+    ) -> Result<usize, RegistrationError> {
+        if std::thread::current().id() != self.registry().keeper_thread {
+            return Err(RegistrationError::WrongThread);
+        }
+        if !stopped.matches_registry(self.registry()) {
+            return Err(RegistrationError::WrongHeap);
+        }
+        if registrations.is_empty() {
+            return Ok(0);
+        }
+        let mut collector_ref = self
+            .collector
+            .try_borrow_mut()
+            .map_err(|_| RegistrationError::Busy)?;
+        let Some(active) = collector_ref.as_mut() else {
+            return Err(RegistrationError::Busy);
+        };
+        let heap = active.registration_heap_mut();
+        if heap.cons_allocator.is_poisoned() {
+            return Err(RegistrationError::Poisoned);
+        }
+        for &registration in registrations {
+            if heap
+                .cons_allocator
+                .owner_cons_registration_has_open_run(registration)
+            {
+                return Err(RegistrationError::OpenRegion);
+            }
+        }
+        let mut reclaimed = Vec::with_capacity(registrations.len());
+        for &registration in registrations {
+            if heap.reclaim_owner_cons_registration(registration) {
+                reclaimed.push(registration);
+            }
+        }
+        drop(collector_ref);
+        if !reclaimed.is_empty() {
+            {
+                let mut queue = self
+                    .registry()
+                    .owner_cons_retire
+                    .lock()
+                    .map_err(|_| RegistrationError::Poisoned)?;
+                for registration in &reclaimed {
+                    queue.leased.remove(registration);
+                }
+            }
+            for &registration in &reclaimed {
+                self.registry().clear_owner_cons_book_any(registration)?;
+            }
+        }
+        Ok(reclaimed.len())
+    }
+
     #[cold]
     pub(crate) fn reclaim_retired_owner_cons(&self) -> Result<(), RegistrationError> {
         self.reclaim_retired_owner_cons_as(std::thread::current().id())

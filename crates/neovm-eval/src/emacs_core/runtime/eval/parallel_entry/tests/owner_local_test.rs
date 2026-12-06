@@ -3074,6 +3074,7 @@ fn a1_the_era_finishes_cleanly_after_owners_retire_their_books() {
 fn a1_with_no_grants_every_owner_cons_takes_the_ticket() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let _admit = AdmitConsListForTest::arm();
+    let _no_grants = super::owner_book::ForceNoGrantsForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     let out = eval_printed(
@@ -3424,6 +3425,310 @@ fn a1_eight_owners_cons_while_main_collects() {
             grants.book_bumps()
         );
     });
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A2b: production `OwnerReserveHub` grants reserves on demand at
+/// non-collecting stops WITHOUT `test_grants::Arm` and WITHOUT Main collecting.
+/// Verifies both `cons` and `list` bump from the book (drastically fewer
+/// tickets than conses) and teardown finishes cleanly with zero trailing GC.
+#[test]
+fn a2b_production_owner_conses_bump_from_book_without_test_grants() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    for (body, n) in [("p4-a1-cons", 1500), ("p4-a1-list", 150)] {
+        let before = ctx
+            .parallel_turn_stats_snapshot()
+            .map_or(0, |stats| stats.tickets_granted);
+        let out = eval_printed(
+            &mut ctx,
+            &format!(
+                "(let ((th (neomacs-make-parallel-thread (p4-thunk '{body} {n}) \"a2b-prod\")))
+                   (equal (thread-join th) ({body} {n})))"
+            ),
+        );
+        assert_eq!(out, "t", "{body}");
+        let stats = ctx
+            .parallel_turn_stats_snapshot()
+            .expect("an open era has turn stats");
+        let tickets = stats.tickets_granted - before;
+        let conses = if body == "p4-a1-cons" { n } else { 3 * n };
+        assert!(
+            tickets < conses / 10,
+            "{body}: production OwnerReserveHub must grant on non-collecting stop ({tickets} tickets for {conses} conses): {stats:?}"
+        );
+    }
+    let reserve_stats = ctx
+        .live_era_owner_reserve_stats()
+        .expect("open era has owner reserve stats");
+    assert!(
+        reserve_stats.grants_issued >= 2 && reserve_stats.non_collecting_grants >= 2,
+        "production hub issued non-collecting grants: {reserve_stats:?}"
+    );
+    assert_eq!(reserve_stats.refusals_recorded, 0);
+    assert_eq!(reserve_stats.ticket_only_escalations, 0);
+    let _ = super::owner_local::take_call_escapes_for_test();
+    // No trailing GC: typed `OwnerReservesDrained` teardown reclaims all retired leases.
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A2b: multi-block refill across a non-collecting stop when an
+/// owner allocates more conses than a single `ConsBlock` (`5000 > 2 * 2048`)
+/// with zero Main GC. Verifies the keeper reclaims the spent lease before
+/// re-granting, scales up via `MeasuredInterval`, produces the exact list with
+/// far fewer tickets than blocks, and tears down cleanly without GC.
+#[test]
+fn a2b_non_collecting_refill_across_multiple_blocks_without_gc() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 5000) \"a2b-refill\")))
+           (equal (thread-join th) (p4-a1-cons 5000)))",
+    );
+    assert_eq!(out, "t");
+    let turn_stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has turn stats");
+    assert!(
+        turn_stats.tickets_granted < 50,
+        "5000 conses across multiple blocks must stay well under 50 tickets: {turn_stats:?}"
+    );
+    let reserve_stats = ctx
+        .live_era_owner_reserve_stats()
+        .expect("open era has owner reserve stats");
+    assert!(
+        reserve_stats.grants_issued >= 2,
+        "5000 conses requires initial grant plus refill(s): {reserve_stats:?}"
+    );
+    assert_eq!(reserve_stats.refusals_recorded, 0);
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A2b: owner-initiated `(garbage-collect)` in an admitted
+/// owner-local body (`p4-a1-consgc`, no `Op::VarSet`) routes through
+/// `collect_stopped` detached, then binds a production reserve and bumps conses
+/// from the book.
+#[test]
+fn a2b_owner_local_gc_binds_grant_and_bumps_from_book() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-a1-consgc 1500) \"a2b-consgc\")))
+           (equal (thread-join th) (p4-a1-cons 1500)))",
+    );
+    assert_eq!(out, "t");
+    let turn_stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has turn stats");
+    assert!(
+        turn_stats.tickets_granted < 50,
+        "owner-initiated GC followed by 1500 conses must bump from book: {turn_stats:?}"
+    );
+    let reserve_stats = ctx
+        .live_era_owner_reserve_stats()
+        .expect("open era has owner reserve stats");
+    assert!(
+        reserve_stats.grants_issued >= 1,
+        "production hub granted after owner-local GC: {reserve_stats:?}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A2b (Condition 4): bounded, traced per-owner refusal escalation.
+/// When reserve grants are persistently refused (non-`Busy`), the keeper
+/// bounds retries at `MAX_CONSECUTIVE_REFUSALS` and escalates that owner to
+/// `ticket_only = true` so it does not keep retrying at every subsequent stop,
+/// while still completing its consing cleanly via serial tickets.
+#[test]
+fn a2b_repeated_refusals_escalate_owner_to_ticket_only() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let _refuse = super::owner_reserve_hub::ForceReserveRefusalForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 200) \"a2b-refuse\")))
+           (equal (thread-join th) (p4-a1-cons 200)))",
+    );
+    assert_eq!(out, "t");
+    let reserve_stats = ctx
+        .live_era_owner_reserve_stats()
+        .expect("open era has owner reserve stats");
+    assert_eq!(
+        reserve_stats.grants_issued, 0,
+        "injected refusal must issue zero grants: {reserve_stats:?}"
+    );
+    assert_eq!(
+        reserve_stats.refusals_recorded,
+        u64::from(super::owner_reserve_hub::MAX_CONSECUTIVE_REFUSALS),
+        "refusals must stop at MAX_CONSECUTIVE_REFUSALS instead of retrying every stop: {reserve_stats:?}"
+    );
+    assert_eq!(
+        reserve_stats.ticket_only_escalations, 1,
+        "owner must escalate to ticket_only exactly once: {reserve_stats:?}"
+    );
+    let turn_stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era has turn stats");
+    assert!(
+        turn_stats.tickets_granted >= 200,
+        "escalated owner completes all conses via serial tickets: {turn_stats:?}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A2b (Condition 3): a panicking owner unwinding through
+/// `OwnerAlloc::drop` while holding a LIVE open cons run from production
+/// `OwnerReserveHub` retires its closed book into the hub, and `keeper_serve`
+/// -> `drain_owner_reserves_for_finish` -> `era.finish_drained` finishes
+/// cleanly with zero `OwnerReserveHeld` and zero trailing GC.
+#[test]
+fn a2b_panicking_owner_unwind_retires_live_book_and_finishes_cleanly() {
+    use super::owned_source::{era_fixture, keeper_serve};
+    use super::owner_book::OwnerAlloc;
+    use neovm_value::tagged::gc::RegistrationError;
+    use neovm_value::value::Value;
+
+    let source = era_fixture::ready();
+    let closed = era_fixture::close(source);
+    let (shell, start) = closed.prepare_era().expect("prepare era start");
+
+    let returned = std::thread::spawn(move || {
+        let (returned, ()) = keeper_serve(start, |keeper| {
+            let permit = keeper.register(77, 4).expect("register owner");
+            let heap_id = keeper.heap_identity();
+            let hub = std::sync::Arc::clone(keeper.owner_reserves());
+            let (demanded_tx, demanded_rx) = std::sync::mpsc::sync_channel::<()>(1);
+            let (granted_tx, granted_rx) = std::sync::mpsc::sync_channel::<()>(1);
+
+            std::thread::scope(|scope| {
+                let handle = scope.spawn(move || {
+                    let mut permit = permit;
+                    let mut mutator = loop {
+                        match permit.activate(heap_id, 77) {
+                            Ok(m) => break m,
+                            Err(f) if f.reason == RegistrationError::Busy => {
+                                permit = f.into_permit();
+                                std::thread::yield_now();
+                            }
+                            Err(f) => panic!("activate failed: {:?}", f.reason),
+                        }
+                    };
+                    let key = mutator.key();
+                    let mut book = OwnerAlloc::with_channel(key, hub.endpoint_for(key));
+
+                    // Miss once so `OwnerReserveHub` records demand, then park native
+                    // while the keeper services a non-collecting stop grant.
+                    assert!(book.alloc_cons(Value::fixnum(1), Value::fixnum(2)).is_none());
+                    let _closed = book.close(&mutator).expect("close empty book");
+                    mutator.enter_native(&[]).expect("enter native");
+                    demanded_tx.send(()).unwrap();
+                    granted_rx.recv().unwrap();
+                    mutator.leave_native().expect("leave native");
+
+                    // Carve and bump a real cons from the production grant, leaving
+                    // the book's cons run OPEN when we panic.
+                    let cons = book
+                        .alloc_cons(Value::fixnum(10), Value::fixnum(20))
+                        .expect("production grant must satisfy cons");
+                    assert!(cons.is_cons());
+
+                    // Unwind `OwnerAlloc` via a real Rust panic while holding a
+                    // live open cons run; `OwnerAlloc::drop` closes and retires
+                    // the book into `OwnerReserveHub`.
+                    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                        let _held_live_book = book;
+                        panic!("simulated owner unwind with live open cons run");
+                    }));
+                    assert!(unwound.is_err(), "simulated panic must unwind OwnerAlloc");
+
+                    // Retire mutator without any trailing GC.
+                    loop {
+                        match mutator.retire_rooted(&[]) {
+                            Ok(()) => break,
+                            Err(f)
+                                if f.reason
+                                    == neovm_value::tagged::gc::RendezvousError::Busy =>
+                            {
+                                mutator = f.into_owner();
+                                std::thread::yield_now();
+                            }
+                            Err(f) => panic!("retire failed: {:?}", f.reason),
+                        }
+                    }
+                });
+
+                demanded_rx.recv().unwrap();
+                let mut stopped = keeper.stop().expect("non-collecting stop");
+                assert!(keeper.has_pending_owner_reserve_work());
+                keeper.service_owner_reserves_stopped(&stopped, false);
+                stopped.trace_serial().expect("trace serial");
+                stopped.complete().expect("complete stop");
+                granted_tx.send(()).unwrap();
+
+                handle.join().expect("owner thread joined after caught unwind");
+            });
+
+            // No trailing stop or GC here: `keeper_serve` immediately invokes
+            // `keeper.drain_owner_reserves_for_finish()` -> `era.finish_drained()`.
+        })
+        .expect(
+            "keeper_serve must finish cleanly via OwnerReservesDrained after panicking owner unwind",
+        );
+        returned
+    })
+    .join()
+    .expect("keeper thread joined cleanly");
+
+    let returned = shell
+        .accept_return(returned)
+        .expect("accept returned era after panicking owner unwind");
+    era_fixture::finish_fixture(returned, Value::NIL);
+}
+
+/// ALLOCATION A2b concurrent TSan stimulus: eight owners cons 2000 cells each
+/// on the production `OwnerReserveHub` (no `test_grants::Arm`) while Main
+/// allocates and collects intermittently, followed by clean typed teardown
+/// without a trailing collection.
+#[test]
+fn a2b_eight_owners_cons_production_hub_concurrent_with_main_gc() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let _admit = AdmitConsListForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 2000) \"a2b-many\"))
+                           '(1 2 3 4 5 6 7 8)))
+               (expect (p4-a1-cons 2000)))
+           (while (memq t (mapcar #'thread-live-p ths))
+             (garbage-collect)
+             (sleep-for 0.002))
+           (mapcar (lambda (th) (equal (thread-join th) expect)) ths))",
+    );
+    assert_eq!(out, "(t t t t t t t t)");
+    let reserve_stats = ctx
+        .live_era_owner_reserve_stats()
+        .expect("open era has owner reserve stats");
+    assert!(
+        reserve_stats.grants_issued >= 8,
+        "eight concurrent owners must receive production grants: {reserve_stats:?}"
+    );
+    assert_eq!(reserve_stats.refusals_recorded, 0);
+    assert_eq!(reserve_stats.ticket_only_escalations, 0);
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }

@@ -126,6 +126,11 @@ pub(crate) trait KeeperOps: Copy {
     fn should_collect(self, stopped: &mut Self::Stopped) -> Result<bool, Self::Error>;
     /// Run one stopped collection on `stopped`, consuming its single trace.
     fn collect_stopped(self, stopped: &mut Self::Stopped) -> Result<Self::Report, Self::Error>;
+    /// Optional hook before completing an empty stop (`bound == 0`). Default
+    /// is a zero-cost no-op; production uses a single relaxed atomic check to
+    /// service pending owner cons reserve work without waking idle stops.
+    #[inline(always)]
+    fn before_complete_empty(self, _stopped: &mut Self::Stopped) {}
     /// Complete a traced stop that has no queued serial turns (GC-only stop).
     fn complete_empty(stopped: Self::Stopped) -> Result<(), Self::Error>;
     /// Serial requests queued or granted under this stop.
@@ -1274,6 +1279,8 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         self.collect_or_trace(&mut stopped, forced)?;
         let bound = O::ring_len(&stopped).map_err(Breach::Rendezvous)?;
         if bound == 0 {
+            let ops = self.ops;
+            ops.before_complete_empty(&mut stopped);
             return O::complete_empty(stopped).map_err(Breach::Rendezvous);
         }
         let ops = self.ops;

@@ -47,9 +47,39 @@ pub(crate) trait OwnerConsReserveChannel {
     fn retire_cons_reserve(&self, closed: ClosedConsReserve);
 }
 
-/// Production until A2b: nothing is ever granted, so every owner cons takes
-/// the ticket and A1 changes no behaviour.
+/// Production until A2b, and retained for tests that explicitly verify
+/// `NoGrants` behavior: nothing is ever granted, so every owner cons takes
+/// the ticket.
 pub(crate) struct NoGrants;
+
+#[cfg(test)]
+static FORCE_NO_GRANTS_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Test-only RAII guard forcing [`NoGrants`] even when a production
+/// `OwnerReserveHub` is present.
+#[cfg(test)]
+pub(crate) struct ForceNoGrantsForTest(());
+
+#[cfg(test)]
+impl ForceNoGrantsForTest {
+    pub(crate) fn arm() -> Self {
+        FORCE_NO_GRANTS_FOR_TEST.store(true, std::sync::atomic::Ordering::SeqCst);
+        Self(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for ForceNoGrantsForTest {
+    fn drop(&mut self) {
+        FORCE_NO_GRANTS_FOR_TEST.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn force_no_grants_for_test_enabled() -> bool {
+    FORCE_NO_GRANTS_FOR_TEST.load(std::sync::atomic::Ordering::Acquire)
+}
 
 impl OwnerConsReserveChannel for NoGrants {
     fn demand_cons_reserve(&self, _conses_since_grant: u64) {}

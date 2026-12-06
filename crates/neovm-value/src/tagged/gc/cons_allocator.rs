@@ -109,6 +109,19 @@ impl ConsAllocatorOwner {
         allocator.owner_cons_leases.push(lease);
     }
 
+    /// Whether any lease recorded under `registration` still has an open run.
+    pub(super) fn owner_cons_registration_has_open_run(
+        &self,
+        registration: std::num::NonZeroU64,
+    ) -> bool {
+        let Some(allocator) = self.0.as_deref() else {
+            return false;
+        };
+        allocator.owner_cons_leases.iter().any(|lease| {
+            lease.registration == Some(registration) && lease.open_run.load(Ordering::Acquire)
+        })
+    }
+
     /// Take the leases recorded under one registration. Others stay, in order.
     ///
     /// Asserts that every matching lease has a closed book before removing any
