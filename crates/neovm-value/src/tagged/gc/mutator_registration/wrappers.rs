@@ -471,6 +471,17 @@ macro_rules! era_operations {
                 self.core.try_stop()
             }
 
+            /// Stop every registered owner and return the exclusive
+            /// [`AllStopped`] guard.
+            ///
+            /// Returns `Err(RendezvousError::Busy)` on transient registry-gate
+            /// or peer-entry mutex contention (e.g. an active owner entering
+            /// `wait_request`, `acknowledge`, or `begin_restore_retry`) as well
+            /// as on keeper self-wait (`Phase::Tracing`, a keeper-thread owner
+            /// in `Running`/`Publishing`, or keeper-thread resume debt). Callers
+            /// with concurrent owners must retry `Busy` and may read
+            /// [`Self::gate_holder`] to distinguish brief contention from
+            /// self-wait.
             pub fn stop(&self) -> Result<AllStopped<'_>, RendezvousError> {
                 self.core.stop()
             }
@@ -483,6 +494,8 @@ macro_rules! era_operations {
 
             /// [`Self::stop`] bounded by BUDGET (L6.7 K8). A pending attempt
             /// leaves the request standing; the next attempt continues it.
+            /// Refuses `Err(RendezvousError::Busy)` under the same transient
+            /// gate/entry contention and self-wait rules as [`Self::stop`].
             pub fn stop_within(
                 &self,
                 budget: std::time::Duration,

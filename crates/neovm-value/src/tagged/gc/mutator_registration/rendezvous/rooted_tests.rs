@@ -1510,6 +1510,87 @@ fn keeper_bounded_stop_pends_and_keeps_its_epoch_body<K: EraKeeper + std::fmt::D
     });
 }
 
+/// Pin the exact transient-contention contract of `stop` and `stop_within`:
+/// while another thread holds the non-blocking registry gate (as an active
+/// owner briefly does inside `wait_request`, `acknowledge`, or
+/// `begin_restore_retry`), both `era.stop()` and `era.stop_within(...)`
+/// intentionally refuse `Err(RendezvousError::Busy)` with `gate_holder()`
+/// non-`None` and leave `Phase::Idle` untouched; once the holder releases the
+/// gate, the subsequent stop completes cleanly.
+fn keeper_stop_returns_busy_while_gate_held_and_succeeds_after_release_body<
+    K: EraKeeper + std::fmt::Debug + 'static,
+>(
+    rooted_era: RootedEraFn<K>,
+) {
+    rooted_era(&mut |era, roots| {
+        let heap = era.heap_identity();
+        let permit = era.register(1943, 1).unwrap();
+        let key = permit.key();
+        let registry = era.registry();
+        let input = vec![roots[0].clone()];
+        thread::scope(|scope| {
+            let (running_tx, running_rx) = mpsc::channel();
+            let (poll_tx, poll_rx) = mpsc::channel();
+            let (held_tx, held_rx) = mpsc::channel();
+            let (release_gate_tx, release_gate_rx) = mpsc::channel();
+
+            let owner = scope.spawn(move || {
+                let mut owner = activate(permit, heap, 1943);
+                running_tx.send(()).unwrap();
+                receive(&poll_rx);
+                let epoch = retry(|| owner.wait_request());
+                retry(|| owner.acknowledge(epoch, &input));
+                apply(owner.begin_restore_retry(false).unwrap());
+                retire(owner, &input);
+            });
+            receive(&running_rx);
+
+            let holder = scope.spawn(move || {
+                let gate = retry(|| registry.lock().map_err(RendezvousError::from));
+                held_tx.send(()).unwrap();
+                receive(&release_gate_rx);
+                drop(gate);
+            });
+            receive(&held_rx);
+
+            assert!(
+                era.gate_holder().is_some(),
+                "held registry gate must surface a non-None gate_holder diagnostic"
+            );
+            assert!(
+                matches!(era.stop(), Err(RendezvousError::Busy)),
+                "stop() must refuse Busy while another thread holds the registry gate"
+            );
+            assert!(
+                matches!(
+                    era.stop_within(Duration::from_secs(1)),
+                    Err(RendezvousError::Busy)
+                ),
+                "stop_within() must refuse Busy while another thread holds the registry gate"
+            );
+
+            release_gate_tx.send(()).unwrap();
+            holder.join().unwrap();
+
+            let snapshot = era.rendezvous().snapshot().unwrap();
+            assert_eq!(
+                snapshot.phase,
+                Phase::Idle,
+                "Busy refusal under gate contention must not partially activate a stop epoch"
+            );
+            assert_eq!(snapshot.request_epoch, 0);
+            assert!(!snapshot.queued);
+
+            poll_tx.send(()).unwrap();
+            let mut stopped = retry(|| era.stop());
+            trace_owners(&mut stopped, &[key]);
+            complete(stopped);
+            owner.join().unwrap();
+        });
+        finish_era(era);
+    });
+}
+
 fn a6_ht_b9_table_scope_gate_contention_retries_before_job_body<
     K: EraKeeper + std::fmt::Debug + 'static,
 >(
@@ -1878,6 +1959,9 @@ pub(crate) fn run_rooted_mutator_case<K: EraKeeper + std::fmt::Debug + 'static>(
         }
         RootedRendezvousCase::KeeperBoundedStopPendsAndKeepsItsEpoch => {
             keeper_bounded_stop_pends_and_keeps_its_epoch_body(rooted_era)
+        }
+        RootedRendezvousCase::KeeperStopReturnsBusyWhileGateHeldAndSucceedsAfterRelease => {
+            keeper_stop_returns_busy_while_gate_held_and_succeeds_after_release_body(rooted_era)
         }
         RootedRendezvousCase::KeeperRoutesABatonGroupHeadAndGrantsItAlone => {
             keeper_routes_a_baton_group_head_and_grants_it_alone_body(rooted_era)

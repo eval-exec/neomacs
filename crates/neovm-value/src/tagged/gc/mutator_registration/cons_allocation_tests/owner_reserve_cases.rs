@@ -20,7 +20,7 @@ where
 {
     stopped.check_world_roots(era.heap_identity()).unwrap();
     let legacy_entry = {
-        let gate = era.core.registry().lock().unwrap();
+        let gate = era.core.registry().lock_for_keeper().unwrap();
         Arc::clone(
             gate.entries
                 .iter()
@@ -2206,7 +2206,7 @@ pub(super) fn owner_cons_reserve_detached_multithreaded_carve_stop_grant_protoco
         thread::scope(|scope| {
             let _abort = PoisonOnUnwind(era.registry());
             scope.spawn(move || {
-                let mut owner = activate(permit, heap_id, 1790);
+                let mut owner = super::contended::activate(permit, heap_id, 1790);
                 let mut region = OwnerAllocRegion::new();
                 for round in 0..ROUNDS {
                     let closed_reserve = receive(&grant_rx);
@@ -2247,7 +2247,7 @@ pub(super) fn owner_cons_reserve_detached_multithreaded_carve_stop_grant_protoco
                     super::contended::retry(|| owner.acknowledge(epoch, &[]));
                     super::contended::apply(owner.begin_restore_retry(false).unwrap());
                 }
-                retire(owner);
+                super::contended::retire(owner);
             });
 
             for round in 0..ROUNDS {
@@ -2255,7 +2255,11 @@ pub(super) fn owner_cons_reserve_detached_multithreaded_carve_stop_grant_protoco
                 assert_eq!(got_round, round);
 
                 // Stop worker, collect (returning the lease + folding pending pacing).
-                let mut stopped = era.stop().unwrap();
+                // `era.stop()` uses the non-blocking registry gate and intentionally
+                // refuses `Busy` while the worker briefly holds the gate in
+                // `wait_request`/`acknowledge`/`begin_restore_retry`; retry as
+                // concurrent schedules (and production `Driver::take_stop`) do.
+                let mut stopped = super::contended::retry(|| era.stop());
                 era.collect_stopped(&mut stopped, |keeper, guard, roots| {
                     world_roots(keeper, guard, roots)
                 })
@@ -2289,7 +2293,7 @@ pub(super) fn owner_cons_reserve_detached_multithreaded_carve_stop_grant_protoco
                 if let Some(grant) = next_grant {
                     grant_tx.send(grant).unwrap();
                 }
-                complete(stopped);
+                super::contended::complete(stopped);
             }
             drop(grant_tx);
         });

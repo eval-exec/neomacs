@@ -286,6 +286,15 @@ impl<K: EraKeeper> EraCore<'_, K> {
     /// [`Self::stop`] bounded by BUDGET (L6.7 K8). When the bound passes
     /// first, the attempt is pending and the request stands: the owners that
     /// stopped stay stopped, and the next attempt continues the same epoch.
+    ///
+    /// Returns `Err(RendezvousError::Busy)` both on transient registry-gate or
+    /// peer-entry mutex contention (for example, a concurrent owner entering
+    /// `wait_request`, `acknowledge`, or `begin_restore_retry`) and on keeper
+    /// self-wait (`Phase::Tracing`, a frozen owner bound to the keeper thread
+    /// in `Running` or `Publishing`, or `Phase::DrainingResumes` debt owned by
+    /// the keeper thread). Because this call is non-consuming, callers with
+    /// concurrent owners retry `Busy` and may inspect [`Self::gate_holder`] to
+    /// distinguish transient contention from self-wait.
     pub(crate) fn stop_within(&self, budget: Duration) -> Result<StopAttempt<'_>, RendezvousError> {
         Ok(match self.stop_by(&Until(Instant::now() + budget))? {
             Ok(stopped) => StopAttempt::Stopped(stopped),
@@ -293,6 +302,18 @@ impl<K: EraKeeper> EraCore<'_, K> {
         })
     }
 
+    /// Stop every registered owner and return the exclusive [`AllStopped`]
+    /// guard.
+    ///
+    /// Returns `Err(RendezvousError::Busy)` both on transient registry-gate or
+    /// peer-entry mutex contention (when another thread briefly holds the
+    /// non-blocking `Registry::lock` gate or an entry mutex, e.g. an active
+    /// owner entering `wait_request`, `acknowledge`, or `begin_restore_retry`)
+    /// and on keeper self-wait (`Phase::Tracing`, a frozen owner bound to the
+    /// keeper thread in `Running` or `Publishing`, or `Phase::DrainingResumes`
+    /// debt owned by the keeper thread). Because `stop` is non-consuming,
+    /// concurrent callers retry `Busy` (inspecting [`Self::gate_holder`] to
+    /// distinguish brief contention from self-wait).
     pub(crate) fn stop(&self) -> Result<AllStopped<'_>, RendezvousError> {
         match self.stop_by(&Unbounded)? {
             Ok(stopped) => Ok(stopped),
