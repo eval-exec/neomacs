@@ -3161,3 +3161,117 @@ pub(super) fn owner_cons_reserve_drain_for_finish_reclaims_closed_and_rejects_li
         drop(keeper);
     });
 }
+
+/// Quiescence-before-fold ordering in `grant_owner_cons_reserves_stopped`:
+/// when an incremental / major mark is live on `heap`,
+/// `grant_owner_cons_reserves_stopped` MUST refuse with `RendezvousError::Busy`
+/// BEFORE taking or folding the frozen legacy image so live collector facts
+/// (`major_cons_writes`, `black_born`, `bytes_since_gc`, resident young shell)
+/// remain intact on `heap` instead of being moved into entry 0.
+pub(super) fn owner_cons_reserve_batch_grant_refuses_busy_before_fold_when_incremental_active<K>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+) where
+    K: EraKeeper + std::fmt::Debug,
+{
+    roots_era(&mut |era, _fixture| {
+        let mut owner_a = activate(era.register(1931, 0).unwrap(), era.heap_identity(), 1931);
+        let key_a = owner_a.key();
+
+        owner_a.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        let legacy_bytes_before = stopped
+            .summaries()
+            .unwrap()
+            .census()
+            .unwrap()
+            .bytes_since_gc;
+
+        // Accrue live serial facts and arm a live incremental major state on `heap`.
+        let heap_bytes_before = {
+            let mut collector = era.core.collector.borrow_mut();
+            let heap = collector.as_mut().unwrap().registration_heap_mut();
+            let cell = heap.alloc_cons(Value::fixnum(7), Value::fixnum(8));
+            heap.close_alloc_regions();
+            heap.current_mutator_gc_mut().major_cons_writes.push(cell);
+            heap.mark_in_progress = true;
+            heap.generational.major_in_progress = true;
+            let bytes = heap.bytes_since_gc();
+            assert!(bytes > 0, "serial cons must accrue bytes_since_gc on heap");
+            bytes
+        };
+
+        // Must refuse with `Busy` BEFORE folding any fact out of `heap`.
+        let err = era
+            .grant_owner_cons_reserves_stopped(&stopped, &[(key_a, MeasuredInterval::zero())])
+            .expect_err("live incremental major must refuse batch grant with Busy");
+        assert_eq!(err, RendezvousError::Busy);
+
+        // Verify ZERO facts moved from `heap` into frozen entry 0.
+        assert_eq!(
+            stopped
+                .summaries()
+                .unwrap()
+                .census()
+                .unwrap()
+                .bytes_since_gc,
+            legacy_bytes_before,
+            "frozen legacy image must be untouched after Busy refusal"
+        );
+        assert!(
+            !era.has_owner_cons_reserves_for_test(&stopped).unwrap(),
+            "Busy refusal must grant zero owner reserves"
+        );
+        {
+            let mut collector = era.core.collector.borrow_mut();
+            let heap = collector.as_mut().unwrap().registration_heap_mut();
+            assert_eq!(
+                heap.bytes_since_gc(),
+                heap_bytes_before,
+                "heap.bytes_since_gc must remain intact on heap after Busy refusal"
+            );
+            assert_eq!(
+                heap.current_mutator_gc().major_cons_writes.len(),
+                1,
+                "major_cons_writes must remain intact on heap after Busy refusal"
+            );
+            assert!(
+                heap.current_mutator_satb()
+                    .young
+                    .resident()
+                    .is_ok_and(|shell| !shell.blocks().is_empty()),
+                "resident young shell must remain intact on heap after Busy refusal"
+            );
+
+            // Disarm incremental state so the subsequent grant folds cleanly.
+            heap.mark_in_progress = false;
+            heap.generational.major_in_progress = false;
+            heap.current_mutator_gc_mut().major_cons_writes.clear();
+        }
+
+        let outcomes = era
+            .grant_owner_cons_reserves_stopped(&stopped, &[(key_a, MeasuredInterval::zero())])
+            .expect("grant succeeds once collector is quiescent");
+        let closed_a = outcomes.into_iter().next().unwrap().1.expect("grant A");
+        assert_eq!(
+            stopped
+                .summaries()
+                .unwrap()
+                .census()
+                .unwrap()
+                .bytes_since_gc,
+            legacy_bytes_before + heap_bytes_before,
+            "quiescent grant folds accrued heap bytes into frozen legacy image"
+        );
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+
+        owner_a.leave_native().unwrap();
+        retire(owner_a);
+        let drained = era
+            .drain_owner_cons_reserves_for_finish(std::iter::once(closed_a))
+            .expect("drain retired reserve");
+        let (collector, keeper) = era.finish_drained(drained).unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+}

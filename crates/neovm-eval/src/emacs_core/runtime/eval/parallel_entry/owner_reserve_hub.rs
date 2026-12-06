@@ -37,10 +37,12 @@ pub(crate) struct OwnerReserveStatsSnapshot {
     pub(crate) grants_issued: u64,
     pub(crate) non_collecting_grants: u64,
     pub(crate) collecting_grants: u64,
+    pub(crate) refill_reclaims: u64,
     pub(crate) retired_reclaimed: u64,
     pub(crate) refusals_recorded: u64,
     pub(crate) ticket_only_escalations: u64,
     pub(crate) busy_deferrals: u64,
+    pub(crate) infrastructure_errors: u64,
 }
 
 /// Era-scoped cold counters for [`OwnerReserveHub`]. Updated strictly with
@@ -50,10 +52,12 @@ pub(crate) struct OwnerReserveStats {
     pub(crate) grants_issued: AtomicU64,
     pub(crate) non_collecting_grants: AtomicU64,
     pub(crate) collecting_grants: AtomicU64,
+    pub(crate) refill_reclaims: AtomicU64,
     pub(crate) retired_reclaimed: AtomicU64,
     pub(crate) refusals_recorded: AtomicU64,
     pub(crate) ticket_only_escalations: AtomicU64,
     pub(crate) busy_deferrals: AtomicU64,
+    pub(crate) infrastructure_errors: AtomicU64,
 }
 
 impl OwnerReserveStats {
@@ -62,10 +66,12 @@ impl OwnerReserveStats {
             grants_issued: self.grants_issued.load(Ordering::Relaxed),
             non_collecting_grants: self.non_collecting_grants.load(Ordering::Relaxed),
             collecting_grants: self.collecting_grants.load(Ordering::Relaxed),
+            refill_reclaims: self.refill_reclaims.load(Ordering::Relaxed),
             retired_reclaimed: self.retired_reclaimed.load(Ordering::Relaxed),
             refusals_recorded: self.refusals_recorded.load(Ordering::Relaxed),
             ticket_only_escalations: self.ticket_only_escalations.load(Ordering::Relaxed),
             busy_deferrals: self.busy_deferrals.load(Ordering::Relaxed),
+            infrastructure_errors: self.infrastructure_errors.load(Ordering::Relaxed),
         }
     }
 }
@@ -217,13 +223,17 @@ impl OwnerReserveHub {
             let mut state = self.lock_state();
             let mut retired = std::mem::take(&mut state.retired);
             if after_collection {
+                // A completed STW collection returned all leases, cleared all
+                // registry book bindings, and reclaimed memory: reset
+                // `has_live_lease`, `consecutive_refusals`, and `ticket_only`
+                // so previously degraded owners get a clean slate.
                 for mailbox in state.mailboxes.values_mut() {
                     mailbox.has_live_lease = false;
+                    mailbox.consecutive_refusals = 0;
+                    mailbox.ticket_only = false;
                     if let Some(stale) = mailbox.granted.take() {
                         retired.push(stale);
-                        if !mailbox.ticket_only {
-                            mailbox.pending_demand.get_or_insert(0);
-                        }
+                        mailbox.pending_demand.get_or_insert(0);
                     }
                 }
             }
@@ -296,8 +306,13 @@ impl OwnerReserveHub {
         let mut refill_reclaimed = false;
         if !refill_regs.is_empty() {
             match era.reclaim_owner_cons_registrations_stopped(stopped, &refill_regs) {
-                Ok(_) => {
+                Ok(reclaimed) => {
                     refill_reclaimed = true;
+                    if reclaimed > 0 {
+                        self.stats
+                            .refill_reclaims
+                            .fetch_add(reclaimed as u64, Ordering::Relaxed);
+                    }
                 }
                 Err(RegistrationError::Busy) => {
                     self.stats.busy_deferrals.fetch_add(1, Ordering::Relaxed);
@@ -307,16 +322,25 @@ impl OwnerReserveHub {
                     return;
                 }
                 Err(err) => {
+                    // Infrastructure / protocol error (e.g. `OpenRegion`,
+                    // `Poisoned`): trace and surface in `infrastructure_errors`
+                    // without charging individual owners toward `ticket_only`.
                     tracing::warn!(
                         ?err,
                         owners = refill_regs.len(),
                         "non-collecting refill reclaim of owner cons leases refused"
                     );
+                    self.stats
+                        .infrastructure_errors
+                        .fetch_add(1, Ordering::Relaxed);
                     let mut state = self.lock_state();
                     state.retired.extend(deferred_retired);
                     for &(key, _, needs_refill) in &requests {
-                        if needs_refill {
-                            self.record_owner_refusal_locked(&mut state, key, "refill_reclaim");
+                        if needs_refill
+                            && let Some(mailbox) = state.mailboxes.get_mut(&key.registration())
+                            && mailbox.key == key
+                        {
+                            mailbox.pending_demand = None;
                         }
                     }
                     self.refresh_pending_flag(&state);
@@ -390,7 +414,25 @@ impl OwnerReserveHub {
                                     retired.push(closed);
                                 }
                             }
-                            Err(err) => {
+                            Err(ReserveError::CollectorBusy) => {
+                                // CollectorBusy is transient: defer without
+                                // charging this owner toward `ticket_only`.
+                                self.stats.busy_deferrals.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Err(
+                                err @ (ReserveError::Capacity
+                                | ReserveError::NotOwnersBook
+                                | ReserveError::ForeignOwner
+                                | ReserveError::ForeignBook
+                                | ReserveError::ReserveHeld
+                                | ReserveError::RegionOpen
+                                | ReserveError::SerialRegionOpen
+                                | ReserveError::InvalidReserve
+                                | ReserveError::WrongHeap
+                                | ReserveError::InvalidStop
+                                | ReserveError::ReserveMiss
+                                | ReserveError::StaleClosedBook),
+                            ) => {
                                 tracing::warn!(
                                     owner = key.owner(),
                                     registration = key.registration().get(),
@@ -412,13 +454,24 @@ impl OwnerReserveHub {
                     self.stats.busy_deferrals.fetch_add(1, Ordering::Relaxed);
                 }
                 Err(err) => {
+                    // Batch-level infrastructure error (e.g. `Publication`,
+                    // `Identity`, `OutstandingLoan`, `ResidualSatb`,
+                    // `Poisoned`): trace and surface without degrading
+                    // requesting owners to `ticket_only`.
                     tracing::warn!(
                         ?err,
                         owners = requests.len(),
                         "owner cons reserve batch grant refused"
                     );
+                    self.stats
+                        .infrastructure_errors
+                        .fetch_add(1, Ordering::Relaxed);
                     for &(key, _, _) in &requests {
-                        self.record_owner_refusal_locked(&mut state, key, "batch_grant");
+                        if let Some(mailbox) = state.mailboxes.get_mut(&key.registration())
+                            && mailbox.key == key
+                        {
+                            mailbox.pending_demand = None;
+                        }
                     }
                 }
             }

@@ -554,6 +554,36 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         if requests.is_empty() {
             return Ok(Vec::new());
         }
+        // Check collector quiescence BEFORE taking or folding the frozen
+        // legacy image (matching `owner_era_reserve::grant_cons_at_stop` and
+        // `CollectorQuiescence::check`, while still permitting other owners'
+        // stopped reserves). If an incremental/concurrent major mark or sweep
+        // is live, refusing here with `Busy` guarantees no serial facts
+        // (`black_born`, `major_cons_writes`, `satb_snapshotted_owners`,
+        // `string_preimage_addrs`, pacing) are moved into entry 0 before the
+        // grant is refused.
+        {
+            let mut collector = self
+                .collector
+                .try_borrow_mut()
+                .map_err(|_| RendezvousError::Busy)?;
+            let heap = collector
+                .as_mut()
+                .ok_or(RendezvousError::Publication)?
+                .registration_heap_mut();
+            if heap.has_unfinished_concurrent_mark()
+                || heap.mark_in_progress
+                || heap.sweep_in_progress
+                || heap.generational.major_in_progress
+                || !heap.gray_queue.is_empty()
+                || heap.pending_obarray_scan.is_some()
+                || heap.staged_mapped_cons_scan.is_some()
+                || heap.staged_mapped_veclikes.is_some()
+                || heap.cons_allocator.is_poisoned()
+            {
+                return Err(RendezvousError::Busy);
+            }
+        }
         let all_entries: Vec<_> = {
             let gate = self.registry().lock_for_keeper()?;
             gate.entries.iter().map(Arc::clone).collect()
@@ -568,14 +598,19 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             .take_for(legacy_entry.key.heap, legacy_entry.young)
             .map_err(|_| RendezvousError::Identity)?
             .ok_or(RendezvousError::Publication)?;
-        let mut collector = self
-            .collector
-            .try_borrow_mut()
-            .map_err(|_| RendezvousError::Busy)?;
-        let heap = collector
-            .as_mut()
-            .ok_or(RendezvousError::Publication)?
-            .registration_heap_mut();
+        let mut collector = match self.collector.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => {
+                reinstall_legacy_or_poison(self.registry(), &legacy_entry, legacy);
+                return Err(RendezvousError::Busy);
+            }
+        };
+        let Some(active_collector) = collector.as_mut() else {
+            drop(collector);
+            reinstall_legacy_or_poison(self.registry(), &legacy_entry, legacy);
+            return Err(RendezvousError::Publication);
+        };
+        let heap = active_collector.registration_heap_mut();
         let young_shell_empty = heap
             .current_mutator_satb()
             .young
@@ -614,15 +649,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             }
             if let Some(err) = lock_error {
                 drop(peer_guards);
-                if let Ok(mut s) = entry_state(&legacy_entry) {
-                    // SAFETY: returning the untouched legacy image just taken from `legacy_entry`.
-                    if let Err(reinstall) = unsafe {
-                        s.image
-                            .install(legacy_entry.key.heap, legacy_entry.young, legacy)
-                    } {
-                        std::mem::forget(reinstall.image);
-                    }
-                }
+                reinstall_legacy_or_poison(self.registry(), &legacy_entry, legacy);
                 return Err(err.into());
             }
             let peer_slice = &mut peer_guards[..];
@@ -646,15 +673,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             result
         };
         if let Err(failure) = restore_result {
-            if let Ok(mut s) = entry_state(&legacy_entry) {
-                // SAFETY: returning the untouched legacy image just taken from `legacy_entry`.
-                if let Err(reinstall) = unsafe {
-                    s.image
-                        .install(legacy_entry.key.heap, legacy_entry.young, failure.image)
-                } {
-                    std::mem::forget(reinstall.image);
-                }
-            }
+            reinstall_legacy_or_poison(self.registry(), &legacy_entry, failure.image);
             return Err(RegistrationError::from(failure.error).into());
         }
         let mut outcomes = Vec::with_capacity(requests.len());
@@ -685,12 +704,14 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                         let _ = active.return_unused_before_sweep(stopped, heap);
                     }
                 }
+                self.registry().poison();
                 return Err(RegistrationError::from(err).into());
             }
         };
-        let mut state = match entry_state(&legacy_entry) {
+        let mut state = match legacy_entry.state.lock() {
             Ok(state) => state,
-            Err(err) => {
+            Err(_) => {
+                self.registry().poison();
                 std::mem::forget(refrozen);
                 for (_, outcome) in outcomes {
                     if let Ok(closed) = outcome {
@@ -698,7 +719,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                         let _ = active.return_unused_before_sweep(stopped, heap);
                     }
                 }
-                return Err(err.into());
+                return Err(RendezvousError::Poisoned);
             }
         };
         debug_assert!(state.image.is_none());
@@ -709,6 +730,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                 .image
                 .install(legacy_entry.key.heap, legacy_entry.young, refrozen)
         } {
+            self.registry().poison();
             std::mem::forget(failure.image);
             drop(state);
             for (_, outcome) in outcomes {
@@ -1052,6 +1074,39 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             .ok_or(RendezvousError::Publication)?
             .registration_heap_mut();
         Ok(heap.drain_pending_native_destroys())
+    }
+}
+
+/// Reinstall the frozen legacy image into `legacy_entry`, never silently
+/// dropping it on lock contention/poison or `install` refusal.
+///
+/// Called only after all peer entry guards have been dropped (so no other
+/// entry mutex or `registry.gate` is held). On mutex poison or install
+/// failure, poisons `registry` and forgets the image so frozen remset /
+/// young-log data is never dropped while the era remains usable.
+#[cold]
+fn reinstall_legacy_or_poison(
+    registry: &Registry,
+    legacy_entry: &MutatorEntry,
+    image: PublishedGcImage,
+) {
+    let mut state = match legacy_entry.state.lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            registry.poison();
+            std::mem::forget(image);
+            return;
+        }
+    };
+    // SAFETY: returning the frozen legacy image belonging to `legacy_entry`'s
+    // `(heap, young)` identity during this stop.
+    if let Err(reinstall) = unsafe {
+        state
+            .image
+            .install(legacy_entry.key.heap, legacy_entry.young, image)
+    } {
+        registry.poison();
+        std::mem::forget(reinstall.image);
     }
 }
 

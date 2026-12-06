@@ -103,10 +103,15 @@ pub(crate) struct KeeperEra<'service, 'heap> {
     /// from running a duplicate grace pass that would clear one-shot
     /// `live_on_stopped_stacks` and double-count deferrals.
     last_grace_reclaim_epoch: std::cell::Cell<Option<std::num::NonZeroU64>>,
-    /// Last `AllStopped` epoch on which `service_owner_reserves_stopped` ran,
-    /// preventing a single stop (`collect_stopped` followed by `with_batch`)
-    /// from running reserve servicing twice on the same stop.
-    last_reserve_service_epoch: std::cell::Cell<Option<std::num::NonZeroU64>>,
+    /// Last `(AllStopped::epoch, after_collection)` serviced by
+    /// `service_owner_reserves_stopped`, preventing a single stop
+    /// (`collect_stopped` followed by `with_batch`) from servicing reserves
+    /// twice on the same stop. Note: in-ticket `(garbage-collect)` returns
+    /// `IntervalEnd::Collect` -> `Step::End(batch)` (`driver_core.rs:1389,1455`)
+    /// and collects in a fresh `AllStopped` epoch; storing the `after_collection`
+    /// flag ensures that even if a collection ever ran after a non-collecting
+    /// service in the same epoch, post-collection bookkeeping would still run.
+    last_reserve_service_epoch: std::cell::Cell<Option<(std::num::NonZeroU64, bool)>>,
 }
 
 impl<'service, 'heap> KeeperEra<'service, 'heap> {
@@ -149,7 +154,8 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
     }
 
     /// Service pending owner cons reserve demands and retired books once per
-    /// `AllStopped` epoch.
+    /// `AllStopped` epoch (and never skipping post-collection bookkeeping if
+    /// `after_collection` escalates from `false` to `true` in the same epoch).
     #[cold]
     pub(crate) fn service_owner_reserves_stopped(
         &self,
@@ -157,10 +163,14 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
         after_collection: bool,
     ) {
         let epoch = stopped.epoch();
-        if self.last_reserve_service_epoch.get() == Some(epoch) {
+        if let Some((prev_epoch, prev_after_collection)) = self.last_reserve_service_epoch.get()
+            && prev_epoch == epoch
+            && (prev_after_collection || !after_collection)
+        {
             return;
         }
-        self.last_reserve_service_epoch.set(Some(epoch));
+        self.last_reserve_service_epoch
+            .set(Some((epoch, after_collection)));
         self.owner_reserves
             .service_stopped(self.era, stopped, after_collection);
     }

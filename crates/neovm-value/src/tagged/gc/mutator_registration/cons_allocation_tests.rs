@@ -244,6 +244,7 @@ pub enum ConsAllocationCase {
     OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce,
     OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell,
     OwnerConsReserveDrainForFinishReclaimsClosedAndRejectsLiveOrStaleProof,
+    OwnerConsReserveBatchGrantRefusesBusyBeforeFoldWhenIncrementalActive,
 }
 
 impl ConsAllocationCase {
@@ -311,6 +312,7 @@ impl ConsAllocationCase {
         Self::OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce,
         Self::OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell,
         Self::OwnerConsReserveDrainForFinishReclaimsClosedAndRejectsLiveOrStaleProof,
+        Self::OwnerConsReserveBatchGrantRefusesBusyBeforeFoldWhenIncrementalActive,
     ];
 }
 
@@ -607,6 +609,11 @@ pub(crate) fn run_cons_allocation_test<K, W>(
         }
         ConsAllocationCase::OwnerConsReserveDrainForFinishReclaimsClosedAndRejectsLiveOrStaleProof => {
             owner_reserve_cases::owner_cons_reserve_drain_for_finish_reclaims_closed_and_rejects_live_or_stale_proof(
+                roots_era,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveBatchGrantRefusesBusyBeforeFoldWhenIncrementalActive => {
+            owner_reserve_cases::owner_cons_reserve_batch_grant_refuses_busy_before_fold_when_incremental_active(
                 roots_era,
             );
         }
