@@ -46,10 +46,10 @@ fn make_test_dir(
     scratch: &neomacs_test_env::TestScratchDir,
     name: &str,
 ) -> (std::path::PathBuf, String) {
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm_dired_test_{}", name));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm_dired_test_{}", name))
+            .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let dir_str = dir.to_string_lossy().to_string();
@@ -57,7 +57,8 @@ fn make_test_dir(
 }
 
 fn create_file(dir: &std::path::Path, name: &str, content: &str) {
-    let path = dir.join(name);
+    let path = dir
+        .join(::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"));
     let mut f = fs::File::create(&path).unwrap();
     f.write_all(content.as_bytes()).unwrap();
 }
@@ -103,10 +104,13 @@ fn directory_files_and_attributes_decodes_names_before_matching_and_returning_th
     )
     .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm_dfa_unicode_{}", std::process::id()));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm_dfa_unicode_{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("Übung – Lösung.zip"), "").unwrap();

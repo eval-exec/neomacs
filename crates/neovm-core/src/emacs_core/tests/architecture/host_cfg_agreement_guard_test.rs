@@ -597,7 +597,14 @@ pub fn configure_all() {
 
     fn write_workspace(root: &Path) {
         std::fs::create_dir_all(root.join("build_support")).expect("build_support");
-        std::fs::write(root.join(SHARED_PROBE), PROBE_FIXTURE).expect("probe fixture");
+        std::fs::write(
+            root.join(
+                ::neomacs_test_env::RelativeTestPath::new(SHARED_PROBE)
+                    .expect("relative test fixture path"),
+            ),
+            PROBE_FIXTURE,
+        )
+        .expect("probe fixture");
         std::fs::write(
             root.join("Cargo.toml"),
             "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"2\"\n",
@@ -619,7 +626,9 @@ pub fn configure_all() {
     }
 
     fn write_member(root: &Path, name: &str, source: &str, build_rs: Option<&str>) {
-        let directory = root.join(name);
+        let directory = root.join(
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"),
+        );
         std::fs::create_dir_all(directory.join("src")).expect("src");
         std::fs::write(
             directory.join("Cargo.toml"),

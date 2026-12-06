@@ -740,7 +740,10 @@ mod tests {
             "subr.el",
         ] {
             std::fs::write(
-                lisp.join(file),
+                lisp.join(
+                    ::neomacs_test_env::RelativeTestPath::new(file)
+                        .expect("relative test fixture path"),
+                ),
                 "(setq neomacs-test-workspace-probe 'from-nextest-remap)\n",
             )
             .expect("probe lisp file");

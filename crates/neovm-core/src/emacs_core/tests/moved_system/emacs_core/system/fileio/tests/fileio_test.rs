@@ -857,9 +857,13 @@ fn file_readable_p_treats_existing_directories_as_readable_on_windows() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    let dir = fileio_scratch
-        .path()
-        .join(format!("neomacs-readable-dir-{}", std::process::id()));
+    let dir = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neomacs-readable-dir-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
 
@@ -889,14 +893,21 @@ fn builtin_file_symlink_p_preserves_raw_unibyte_target_bytes() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    let base = fileio_scratch
-        .path()
-        .join(format!("neovm-raw-symlink-{}", std::process::id()));
+    let base = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-raw-symlink-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).unwrap();
 
     let target_name = b"target-\xFF.txt";
-    let target_path = base.join(std::ffi::OsStr::from_bytes(target_name));
+    let target_path = base.join(
+        ::neomacs_test_env::RelativeTestPath::new(std::ffi::OsStr::from_bytes(target_name))
+            .expect("relative test fixture path"),
+    );
     let RawFilenameFixture::Created = raw_filename_fixture(fs::write(&target_path, b"x")) else {
         fs::remove_dir_all(&base).expect("remove raw filename fixture directory");
         return;
@@ -929,14 +940,21 @@ fn builtin_file_truename_chases_raw_unibyte_symlink_targets() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    let base = fileio_scratch
-        .path()
-        .join(format!("neovm-raw-truename-{}", std::process::id()));
+    let base = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-raw-truename-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).unwrap();
 
     let target_name = b"target-\xFF.txt";
-    let target_path = base.join(std::ffi::OsStr::from_bytes(target_name));
+    let target_path = base.join(
+        ::neomacs_test_env::RelativeTestPath::new(std::ffi::OsStr::from_bytes(target_name))
+            .expect("relative test fixture path"),
+    );
     let RawFilenameFixture::Created = raw_filename_fixture(fs::write(&target_path, b"x")) else {
         fs::remove_dir_all(&base).expect("remove raw filename fixture directory");
         return;
@@ -1345,7 +1363,10 @@ fn builtin_make_symbolic_link_keeps_relative_raw_target_bytes() {
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).unwrap();
 
-    let target = base.join(std::ffi::OsStr::from_bytes(b"target-\xFF"));
+    let target = base.join(
+        ::neomacs_test_env::RelativeTestPath::new(std::ffi::OsStr::from_bytes(b"target-\xFF"))
+            .expect("relative test fixture path"),
+    );
     let link = base.join(std::ffi::OsStr::from_bytes(b"link-\xFE"));
     let RawFilenameFixture::Created = raw_filename_fixture(fs::write(&target, b"x")) else {
         fs::remove_dir_all(&base).expect("remove raw filename fixture directory");
@@ -1400,7 +1421,9 @@ fn test_make_directory_and_directory_files() {
 
     // Create files in the base directory
     for name in &["foo.txt", "bar.txt", "baz.el"] {
-        let p = base.join(name);
+        let p = base.join(
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"),
+        );
         let mut f = fs::File::create(&p).unwrap();
         f.write_all(b"data").unwrap();
     }
@@ -1440,16 +1463,23 @@ fn directory_files_preserves_raw_unibyte_filename() {
     crate::test_utils::init_test_tracing();
     use std::os::unix::ffi::OsStrExt;
 
-    let base = fileio_scratch
-        .path()
-        .join(format!("neovm_dirtest_raw_{}", std::process::id()));
+    let base = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm_dirtest_raw_{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).unwrap();
     // A file whose name carries a raw 0xFF byte (not valid UTF-8). GNU's
     // directory-files DECODE_FILEs each readdir name and keeps the byte; our
     // path_to_lisp_file_name keeps it as a raw unibyte byte. Either way it must
     // NOT be lossily mangled to U+FFFD.
-    let raw_path = base.join(std::ffi::OsStr::from_bytes(b"raw-\xFF-file"));
+    let raw_path = base.join(
+        ::neomacs_test_env::RelativeTestPath::new(std::ffi::OsStr::from_bytes(b"raw-\xFF-file"))
+            .expect("relative test fixture path"),
+    );
     let RawFilenameFixture::Created = raw_filename_fixture(fs::File::create(&raw_path).map(drop))
     else {
         fs::remove_dir_all(&base).expect("remove raw filename fixture directory");
@@ -2178,9 +2208,13 @@ fn test_fileio_eval_prefers_current_buffer_local_default_directory() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    let base = fileio_scratch
-        .path()
-        .join(format!("neovm-fileio-buffer-local-{}", std::process::id()));
+    let base = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-fileio-buffer-local-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(base.join("subdir")).unwrap();
     fs::write(base.join("alpha.txt"), "alpha").unwrap();
@@ -2697,9 +2731,13 @@ fn builtin_file_modes_treats_any_non_nil_flag_as_nofollow() {
     crate::test_utils::init_test_tracing();
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = fileio_scratch
-        .path()
-        .join(format!("neovm-file-modes-nofollow-{}", std::process::id()));
+    let dir = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-file-modes-nofollow-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir(&dir).unwrap();
     let target = dir.join("target");
@@ -3074,9 +3112,13 @@ fn directory_files_decodes_names_before_matching_and_returning_them() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    let dir = fileio_scratch
-        .path()
-        .join(format!("neovm_dirfiles_unicode_{}", std::process::id()));
+    let dir = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm_dirfiles_unicode_{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("Übung – Lösung.zip"), "").unwrap();
@@ -3110,10 +3152,13 @@ fn directory_files_keeps_ascii_decoded_names_unibyte_like_gnu() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    let dir = fileio_scratch.path().join(format!(
-        "neovm_dirfiles_string_width_{}",
-        std::process::id()
-    ));
+    let dir = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm_dirfiles_string_width_{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("répertoire.bmk"), "").unwrap();
@@ -3176,7 +3221,14 @@ fn test_directory_files_count_truncates_raw_stream_before_sort_like_gnu() {
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     for name in &["m.txt", "a.txt", "z.txt", "q.txt", "b.txt"] {
-        fs::write(dir.join(name), "").unwrap();
+        fs::write(
+            dir.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            ),
+            "",
+        )
+        .unwrap();
     }
     let dir_ls = neovm_value::heap_types::LispString::from_unibyte(
         dir.to_string_lossy().as_bytes().to_vec(),
@@ -3260,9 +3312,13 @@ fn directory_files_expands_tilde_from_lisp_process_environment_like_gnu() {
     )
     .expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    let base = fileio_scratch
-        .path()
-        .join(format!("neovm-directory-files-home-{}", std::process::id()));
+    let base = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-directory-files-home-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(base.join("Projects")).expect("create HOME fixture");
     let home = base.to_string_lossy().replace('\\', "\\\\");
@@ -5590,10 +5646,13 @@ fn insert_file_contents_sets_last_coding_before_after_insert_file_set_coding() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = fileio_scratch.path().join(format!(
-        "insert-file-coding-order-{}-{unique}",
-        std::process::id()
-    ));
+    let dir = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "insert-file-coding-order-{}-{unique}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("dos.txt");
     fs::write(&path, b"alpha\r\nbeta\r\n").expect("write dos fixture");
@@ -6469,9 +6528,13 @@ fn write_region_reports_nonvisiting_interactive_operation() {
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
 
-    let dir = fileio_scratch
-        .path()
-        .join(format!("neovm_write_region_report_{}", std::process::id()));
+    let dir = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm_write_region_report_{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
 
@@ -6480,7 +6543,10 @@ fn write_region_reports_nonvisiting_interactive_operation() {
         ("append", Value::T, "old", "Added to "),
         ("seek", Value::fixnum(1), "old", "Updated "),
     ] {
-        let out_path = dir.join(format!("{label}.txt"));
+        let out_path = dir.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{label}.txt"))
+                .expect("relative test fixture path"),
+        );
         let out_str = out_path.to_string_lossy().to_string();
         std::fs::write(&out_str, initial).unwrap();
 
@@ -6529,9 +6595,13 @@ fn write_region_unlocks_a_successfully_saved_file() {
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
 
-    let dir = fileio_scratch
-        .path()
-        .join(format!("neovm_write_region_unlock_{}", std::process::id()));
+    let dir = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm_write_region_unlock_{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let out_path = dir.join("visited.txt");
@@ -6583,10 +6653,13 @@ fn write_region_unlocks_explicit_lockname_after_open_error() {
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
 
-    let dir = fileio_scratch.path().join(format!(
-        "neovm_write_region_error_unlock_{}",
-        std::process::id()
-    ));
+    let dir = fileio_scratch.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm_write_region_error_unlock_{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let out_path = dir.join("missing-parent/out.txt");
@@ -9078,20 +9151,24 @@ fn decoding_panic_cleans_dynamic_suffix_and_roots_but_keeps_inverse_state() {
 }
 
 // These rows live in the executing Core target, not a lower-crate lib-test.
-// All temporary native files stay under this workspace's tmp/v10x directory.
-fn auto_save_write_handler_fixture() -> (tempfile::TempDir, Context, std::path::PathBuf) {
+// All temporary native files stay under this workspace's owned test-scratch directories.
+fn auto_save_write_handler_fixture() -> (
+    neomacs_test_env::TestScratchDir,
+    Context,
+    std::path::PathBuf,
+) {
     auto_save_write_handler_fixture_with_context(crate::test_utils::new_context())
 }
 
 fn auto_save_write_handler_fixture_with_context(
     mut eval: Context,
-) -> (tempfile::TempDir, Context, std::path::PathBuf) {
-    let base = crate::test_utils::workspace_root().join("tmp/v10x");
-    fs::create_dir_all(&base).unwrap();
-    let dir = tempfile::Builder::new()
-        .prefix("auto-save-handler-")
-        .tempdir_in(&base)
-        .unwrap();
+) -> (
+    neomacs_test_env::TestScratchDir,
+    Context,
+    std::path::PathBuf,
+) {
+    let dir = neomacs_test_env::TestScratchDir::new("auto-save-handler")
+        .expect("create owned auto-save handler directory");
     fs::create_dir(dir.path().join("sub")).unwrap();
     let target = dir.path().join("handled-save");
     let visited = dir.path().join("ordinary-file");
@@ -9935,11 +10012,7 @@ fn auto_save_materialized_annotation_property_survives_coding_selector_gc() {
     // table is the observer, not an ownership root. On loss the selector
     // throws BEFORE encoding, so this regression never depends on reading
     // a reclaimed property value or on a native crash.
-    let base = crate::test_utils::workspace_root().join("tmp/v10x");
-    fs::create_dir_all(&base).expect("workspace probe directory");
-    let directory = tempfile::Builder::new()
-        .prefix("materialized-property-")
-        .tempdir_in(&base)
+    let directory = neomacs_test_env::TestScratchDir::new("materialized-property")
         .expect("materialized property directory");
     let target = directory.path().join("auto-save-target");
     fs::write(&target, b"old\n").expect("seed the equal visited/auto-save target");

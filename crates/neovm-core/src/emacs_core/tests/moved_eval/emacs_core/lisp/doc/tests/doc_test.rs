@@ -1016,7 +1016,10 @@ fn documentation_property_eval_reads_compiled_doc_ref() {
             .expect("time should be after epoch")
             .as_nanos()
     );
-    let path = scratch.path().to_path_buf().join(format!("{unique}.elc"));
+    let path = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{unique}.elc"))
+            .expect("relative test fixture path"),
+    );
     std::fs::write(&path, b"#@11 compiled doc\x1f").expect("write doc fixture");
 
     let mut evaluator = crate::test_utils::new_context();

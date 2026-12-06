@@ -1695,10 +1695,10 @@ fn locate_file_finds_first_matching_suffix() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-locate-file-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-locate-file-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp dir");
     fs::write(dir.join("probe.el"), "(setq vm-locate 1)\n").expect("write .el");
     fs::write(dir.join("probe.elc"), "compiled").expect("write .elc");
@@ -1736,10 +1736,10 @@ fn locate_file_respects_symbol_predicates() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-locate-file-predicate-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-locate-file-predicate-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp dir");
     fs::write(dir.join("probe.el"), "(setq vm-locate 1)\n").expect("write .el");
 
@@ -1789,10 +1789,10 @@ fn locate_file_respects_integer_access_predicates() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-locate-file-access-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-locate-file-access-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp dir");
     let script = dir.join("script");
     let data = dir.join("data");
@@ -1849,10 +1849,10 @@ fn locate_file_treats_invalid_path_entries_as_no_match() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-locate-file-path-edge-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-locate-file-path-edge-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp dir");
     fs::write(dir.join("probe"), "x\n").expect("write probe");
 
@@ -1913,10 +1913,12 @@ fn locate_file_unknown_predicate_defaults_to_truthy_match() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-locate-file-bad-predicate-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-locate-file-bad-predicate-{unique}"
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp dir");
     fs::write(dir.join("probe.el"), "(setq vm-locate 1)\n").expect("write .el");
 
@@ -1968,10 +1970,10 @@ fn locate_file_internal_finds_requested_suffix() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-locate-file-internal-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-locate-file-internal-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp dir");
     fs::write(dir.join("probe.elc"), "compiled").expect("write .elc");
 

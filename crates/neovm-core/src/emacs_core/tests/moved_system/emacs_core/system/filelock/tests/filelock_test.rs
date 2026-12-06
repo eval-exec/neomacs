@@ -12,7 +12,13 @@ fn first_text_change_locks_a_clean_file_visiting_buffer_like_gnu() {
     let root = std::env::current_dir()
         .expect("workspace directory")
         .join("tmp/neovm-core-test-artifacts")
-        .join(format!("first-change-lock-{}", std::process::id()));
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "first-change-lock-{}",
+                std::process::id()
+            ))
+            .expect("relative test fixture path"),
+        );
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).expect("create workspace-local fixture directory");
     let visited = root.join("visited.txt");

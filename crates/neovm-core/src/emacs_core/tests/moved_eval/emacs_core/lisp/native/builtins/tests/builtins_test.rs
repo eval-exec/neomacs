@@ -1917,11 +1917,14 @@ fn eval_get_file_buffer_matches_visited_paths() {
     let mut eval = crate::test_utils::new_context();
     let id = eval.edit.buffers.create_buffer("gfb");
 
-    let path =
-        scratch
-            .path()
-            .to_path_buf()
-            .join(format!("neovm-gfb-{}-{}", std::process::id(), "eval"));
+    let path = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-gfb-{}-{}",
+            std::process::id(),
+            "eval"
+        ))
+        .expect("relative test fixture path"),
+    );
     std::fs::write(&path, b"gfb").expect("write test file");
     let file = path.to_string_lossy().to_string();
     eval.edit

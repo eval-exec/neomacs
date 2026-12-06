@@ -371,7 +371,9 @@ fn guard_fixture_workspace(root: &Path, members: &[&str]) {
     )
     .expect("workspace fixture");
     for name in members {
-        let member = root.join("crates").join(name);
+        let member = root.join("crates").join(
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"),
+        );
         std::fs::create_dir_all(member.join("src")).expect("fixture source directory");
         std::fs::write(
             member.join("Cargo.toml"),
@@ -1991,13 +1993,16 @@ fn ta2_fixture(root: &Path) {
         ),
         ("other", "other", ""),
     ] {
-        std::fs::create_dir_all(root.join(dir).join("src")).unwrap();
+        let directory = root.join(
+            ::neomacs_test_env::RelativeTestPath::new(dir).expect("relative test fixture path"),
+        );
+        std::fs::create_dir_all(directory.join("src")).unwrap();
         std::fs::write(
-            root.join(dir).join("Cargo.toml"),
+            directory.join("Cargo.toml"),
             format!("[package]\nname = \"{package}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\n{dependencies}"),
         )
         .unwrap();
-        std::fs::write(root.join(dir).join("src/lib.rs"), "").unwrap();
+        std::fs::write(directory.join("src/lib.rs"), "").unwrap();
     }
     std::fs::write(
         root.join("value/src/lib.rs"),
@@ -2332,24 +2337,27 @@ fn ta2_discovery_fixture(root: &Path) {
     for name in fences {
         let package = format!("neovm-{name}");
         top_deps.push_str(&format!("neovm-{name} = {{ path = \"../{name}\" }}\n"));
-        std::fs::create_dir_all(root.join(name).join("src/test_support")).unwrap();
+        let directory = root.join(
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"),
+        );
+        std::fs::create_dir_all(directory.join("src/test_support")).unwrap();
         std::fs::write(
-            root.join(name).join("Cargo.toml"),
+            directory.join("Cargo.toml"),
             format!("[package]\nname = \"{package}\"\nversion = \"0.0.0\"\nedition = \"2024\"\n"),
         )
         .unwrap();
         std::fs::write(
-            root.join(name).join("src/lib.rs"),
+            directory.join("src/lib.rs"),
             "#[cfg(feature = \"test-support\")] pub mod test_support;\n",
         )
         .unwrap();
         std::fs::write(
-            root.join(name).join("src/test_support.rs"),
+            directory.join("src/test_support.rs"),
             "pub mod authority;\n",
         )
         .unwrap();
         std::fs::write(
-            root.join(name).join("src/test_support/authority.rs"),
+            directory.join("src/test_support/authority.rs"),
             "pub fn forged() {}\n",
         )
         .unwrap();

@@ -47,10 +47,13 @@ fn gnu_expected(test_spawn: &crate::test_utils::CanonicalTestSpawn) -> String {
         return include_str!("float_format_units.expect").to_owned();
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let input = root.join(format!(
-        "../../tmp/float-format-units-{}.el",
-        std::process::id()
-    ));
+    let input = test_spawn.tmpdir().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "float-format-units-{}.el",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     std::fs::write(&input, format!("(prin1 {PROGRAM})\n")).expect("GNU probe");
     let mut command = test_spawn.gnu_probe_command();
     let output = command

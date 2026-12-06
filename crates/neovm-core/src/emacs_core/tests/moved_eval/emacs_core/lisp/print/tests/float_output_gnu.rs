@@ -17,9 +17,11 @@ fn expectation(test_spawn: &crate::test_utils::CanonicalTestSpawn) -> String {
     );
     if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
         let script = test_spawn.tmpdir().join(
-            std::path::Path::new(&format!("../../tmp/float-oracle-{}.el", std::process::id()))
-                .file_name()
-                .expect("temporary script filename"),
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "float-oracle-{}.el",
+                std::process::id()
+            ))
+            .expect("relative test fixture path"),
         );
         std::fs::write(&script, format!("(prin1 {PROGRAM})\n")).unwrap();
         let mut command = test_spawn.gnu_probe_command();

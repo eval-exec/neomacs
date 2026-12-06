@@ -64,7 +64,10 @@ fn p2ht_compile_contracts() {
                 "one model brand for {name}"
             );
             assert!(!before.contains('\n') && !after.contains('\n'));
-            let directory = output.join(name);
+            let directory = output.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).expect("mutation directory");
             fs::write(
                 directory.join("lease_brand.rs"),
@@ -73,7 +76,10 @@ fn p2ht_compile_contracts() {
             .expect("mutated brand");
             let body = fs::read_to_string(manifest.join(format!("tests/p2ht_brand/{name}.rs")))
                 .expect("model body");
-            let path = directory.join(format!("{name}.rs"));
+            let path = directory.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}.rs"))
+                    .expect("relative test fixture path"),
+            );
             fs::write(&path, body).expect("mutated body");
             cases.pass(path);
         }

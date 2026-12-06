@@ -657,10 +657,13 @@ fn autoload_do_load_passes_nomessage_to_load_source_file_function() {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system time")
         .as_nanos();
-    let dir = scratch.path().to_path_buf().join(format!(
-        "neovm-autoload-nomessage-{}-{unique}",
-        std::process::id()
-    ));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-autoload-nomessage-{}-{unique}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create autoload test directory");
     fs::write(
         dir.join("vm-auto-file.el"),
@@ -766,10 +769,13 @@ fn require_passes_nomessage_to_load_source_file_function() {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system time")
         .as_nanos();
-    let dir = scratch.path().to_path_buf().join(format!(
-        "neovm-require-nomessage-{}-{unique}",
-        std::process::id()
-    ));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-require-nomessage-{}-{unique}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create require test directory");
     fs::write(
         dir.join("vm-require-file.el"),

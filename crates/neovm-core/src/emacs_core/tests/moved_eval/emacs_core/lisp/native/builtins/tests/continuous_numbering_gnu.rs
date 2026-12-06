@@ -14,10 +14,13 @@ fn oracle(
     crate::test_utils::init_test_tracing();
     let expected = if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let probe = root.join(format!(
-            "../../tmp/continuous-numbering-gnu-{name}-{}.el",
-            std::process::id()
-        ));
+        let probe = test_spawn.tmpdir().join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "continuous-numbering-gnu-{name}-{}.el",
+                std::process::id()
+            ))
+            .expect("relative test fixture path"),
+        );
         std::fs::write(
             &probe,
             format!(";;; -*- lexical-binding: nil; -*-\n(prin1 {form})\n"),

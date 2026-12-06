@@ -9158,9 +9158,12 @@ fn profile_single_bootstrap_file_load() {
         let source_path = source_suffixed_path(&path.with_extension(""));
         let temp = tempfile::tempdir().expect("tempdir for source-only bootstrap profile");
         let copied = temp.path().join(
-            source_path
-                .file_name()
-                .expect("bootstrap source file should have name"),
+            ::neomacs_test_env::RelativeTestPath::new(
+                source_path
+                    .file_name()
+                    .expect("bootstrap source file should have name"),
+            )
+            .expect("relative test fixture path"),
         );
         std::fs::write(
             &copied,
@@ -9393,10 +9396,10 @@ fn resolve_autoload_load_path_requires_load_suffix_like_gnu() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let root = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-autoload-must-suffix-{unique}"));
+    let root = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-autoload-must-suffix-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&root).expect("create temp root");
     fs::write(root.join("probe"), "(setq bare-probe-loaded t)\n").expect("write bare fixture");
 
@@ -9474,10 +9477,10 @@ fn builtin_load_accepts_raw_unibyte_absolute_filename_values() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-absolute-raw-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-absolute-raw-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let mut path_bytes = dir.as_os_str().as_bytes().to_vec();
@@ -9530,10 +9533,10 @@ fn builtin_load_resolves_raw_unibyte_load_path_entries() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let root = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-path-raw-{unique}"));
+    let root = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-path-raw-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&root).expect("create temp root");
 
     let mut dir_bytes = root.as_os_str().as_bytes().to_vec();
@@ -9592,10 +9595,10 @@ fn builtin_load_substitutes_environment_variables_before_search() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let root = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-env-{unique}"));
+    let root = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-env-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&root).expect("create temp root");
 
     let mut dir_bytes = root.as_os_str().as_bytes().to_vec();
@@ -9685,16 +9688,22 @@ fn find_file_with_suffix_flags() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-flags-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-flags-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let plain = dir.join("choice");
     let el = dir.join("choice.el");
     let elc = dir.join("choice.elc");
-    let module = dir.join(format!("choice{}", std::env::consts::DLL_SUFFIX));
+    let module = dir.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "choice{}",
+            std::env::consts::DLL_SUFFIX
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::write(&plain, "plain").expect("write plain fixture");
     fs::write(&el, "el").expect("write el fixture");
     fs::write(&elc, "elc").expect("write elc fixture");
@@ -9951,10 +9960,10 @@ fn bootstrap_find_file_uses_runtime_loaddefs_when_present() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-bootstrap-ldefs-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-bootstrap-ldefs-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let loaddefs = dir.join("loaddefs.el");
@@ -10023,10 +10032,10 @@ fn find_file_prefers_earlier_load_path_directory() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let root = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-path-order-{unique}"));
+    let root = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-path-order-{unique}"))
+            .expect("relative test fixture path"),
+    );
     let d1 = root.join("d1");
     let d2 = root.join("d2");
     fs::create_dir_all(&d1).expect("create d1");
@@ -10176,10 +10185,10 @@ fn find_file_prefers_newer_source_when_enabled() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-prefer-newer-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-prefer-newer-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let elc = dir.join("choice.elc");
@@ -10215,10 +10224,10 @@ fn load_file_records_load_history() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-history-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-history-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(&file, "(setq vm-load-history-probe t)\n").expect("write fixture");
@@ -10261,10 +10270,10 @@ fn load_file_records_gnu_style_defalias_provide_and_require_history_items() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-history-defs-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-history-defs-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let dep = dir.join("dep.el");
@@ -10339,10 +10348,10 @@ fn builtin_load_uses_hist_file_name_when_purify_flag_is_set() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-purify-history-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-purify-history-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -10418,10 +10427,10 @@ fn builtin_load_records_preloaded_files_only_while_purifying() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-preloaded-list-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-preloaded-list-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     fs::write(dir.join("probe.el"), "(setq vm-preloaded-probe t)\n").expect("write fixture");
 
@@ -10491,10 +10500,10 @@ fn require_records_the_requested_feature_name_not_the_found_path() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-require-requested-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-require-requested-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     fs::write(
         dir.join("neovm-require-probe.el"),
@@ -10553,10 +10562,10 @@ fn builtin_load_prepends_history_entry_and_preserves_existing_tail() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-history-tail-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-history-tail-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(&file, "(setq vm-load-history-tail-probe t)\n").expect("write fixture");
@@ -10601,10 +10610,10 @@ fn load_file_exact_gc_roots_load_history_and_after_load_filename() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-history-exact-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-history-exact-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(&file, "(setq vm-load-history-probe t)\n").expect("write fixture");
@@ -10935,10 +10944,10 @@ fn nested_load_restores_parent_load_file_name() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-file-name-nested-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-file-name-nested-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let parent = dir.join("parent.el");
     let child = dir.join("child.el");
@@ -10996,10 +11005,12 @@ fn nested_load_exact_gc_preserves_reader_load_file_name() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-file-name-reader-exact-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-load-file-name-reader-exact-{unique}"
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let parent = dir.join("parent.el");
     let child = dir.join("child.el");
@@ -11127,10 +11138,10 @@ fn load_file_binds_load_true_file_name_and_current_load_list() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-true-file-name-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-true-file-name-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11192,10 +11203,10 @@ fn load_file_semantics_accept_raw_unibyte_filename_values() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-file-raw-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-file-raw-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let mut path_bytes = dir.as_os_str().as_bytes().to_vec();
@@ -11253,10 +11264,10 @@ fn load_file_accepts_shebang_and_honors_second_line_lexical_binding_cookie() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-shebang-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-shebang-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11300,10 +11311,10 @@ fn load_file_does_not_enable_lexical_binding_from_non_cookie_second_line_text() 
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-shebang-noncookie-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-shebang-noncookie-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11442,10 +11453,10 @@ fn load_file_accepts_utf8_bom_prefixed_source() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-bom-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-bom-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11481,10 +11492,10 @@ fn load_file_preserves_literal_carriage_return_inside_string() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-cr-string-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-cr-string-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11521,10 +11532,10 @@ fn load_file_normalizes_crlf_source_before_reading_forms() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-crlf-source-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-crlf-source-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11556,10 +11567,10 @@ fn load_file_reads_utf8_emacs_extended_char_literals() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-utf8-emacs-char-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-utf8-emacs-char-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11667,10 +11678,10 @@ fn load_file_single_line_shebang_signals_end_of_file() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-shebang-eof-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-shebang-eof-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(&file, "#!/usr/bin/env emacs --script").expect("write shebang-only fixture");
@@ -11769,10 +11780,10 @@ fn load_elc_is_supported() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-elc-supported-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-elc-supported-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let compiled = dir.join("probe.elc");
     // Write a minimal .elc with valid Elisp content (no magic header — just a setq).
@@ -11803,10 +11814,10 @@ fn load_elc_preserves_unibyte_reader_literals() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-elc-unibyte-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-elc-unibyte-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let compiled = dir.join("probe.elc");
 
@@ -11847,10 +11858,10 @@ fn load_elc_gz_is_rejected() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-elcgz-rejected-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-elcgz-rejected-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let compiled = dir.join("probe.elc.gz");
     fs::write(&compiled, "gzipped-data").expect("write compiled fixture");
@@ -11876,12 +11887,15 @@ fn load_module_suffix_dispatches_to_dynamic_module_loader() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-module-dispatch-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-module-dispatch-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
-    let module = dir.join(format!("probe{}", std::env::consts::DLL_SUFFIX));
+    let module = dir.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("probe{}", std::env::consts::DLL_SUFFIX))
+            .expect("relative test fixture path"),
+    );
     fs::write(&module, "not-a-dynamic-library").expect("write module fixture");
 
     let mut eval = crate::test_utils::new_context();
@@ -11905,10 +11919,10 @@ fn find_file_finds_elc_only_artifact_after_elc_loading_enabled() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-elc-only-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-elc-only-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let compiled = dir.join("module.elc");
@@ -11932,10 +11946,12 @@ fn load_elc_gz_is_explicitly_unsupported() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-load-elc-gz-unsupported-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-load-elc-gz-unsupported-{unique}"
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let compiled = dir.join("probe.elc.gz");
     fs::write(&compiled, "compiled-data").expect("write compiled fixture");
@@ -15518,10 +15534,10 @@ fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neovm-generated-loaddefs-{unique}"));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-generated-loaddefs-{unique}"))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("generated-loaddefs.el");
     let source = r#";;; loaddefs.el --- automatically extracted autoloads (do not edit)   -*- lexical-binding: t -*-
@@ -16604,8 +16620,17 @@ fn installed_runtime_roots_override_existing_build_checkout() {
             "Contents/Resources/neomacs",
         ),
     ] {
-        let prefix = dir.path().join(name);
-        let runtime = prefix.join(runtime);
+        let prefix = dir.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"),
+        );
+        let runtime = if runtime == "." {
+            prefix.join(".")
+        } else {
+            prefix.join(
+                ::neomacs_test_env::RelativeTestPath::new(runtime)
+                    .expect("relative test fixture path"),
+            )
+        };
         fs::create_dir_all(runtime.join("lisp")).unwrap();
         fs::create_dir_all(runtime.join("etc")).unwrap();
         let exe = prefix.join(executable);
@@ -16629,9 +16654,12 @@ fn installed_runtime_roots_override_existing_build_checkout() {
 fn runtime_image_candidates_walk_gnu_rungs_in_order() {
     let dir = tempdir().expect("runtime image tempdir");
     let bin = dir.path().join("bin");
-    let archlib = dir
-        .path()
-        .join(crate::emacs_core::path_exec::archlib_relative_path());
+    let archlib = dir.path().join(
+        ::neomacs_test_env::RelativeTestPath::new(
+            crate::emacs_core::path_exec::archlib_relative_path(),
+        )
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&bin).expect("stage bin");
     fs::create_dir_all(&archlib).expect("stage archlib");
     let executable = bin.join("renamed-neomacs");

@@ -33,9 +33,8 @@ fn gnu_output(
     program: &str,
 ) -> Vec<u8> {
     let script = test_spawn.tmpdir().join(
-        std::path::Path::new(&format!("../../tmp/{name}-{}.el", std::process::id()))
-            .file_name()
-            .expect("temporary script filename"),
+        ::neomacs_test_env::RelativeTestPath::new(format!("{name}-{}.el", std::process::id()))
+            .expect("relative test fixture path"),
     );
     std::fs::write(
         &script,

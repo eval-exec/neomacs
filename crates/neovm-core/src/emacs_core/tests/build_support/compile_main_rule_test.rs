@@ -169,14 +169,17 @@ fn the_scan_separates_compiled_exempt_and_missing_bytecode() {
         .path()
         .to_path_buf()
         .join("compile-main-rule-tests")
-        .join(format!(
-            "{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock before epoch")
-                .as_nanos()
-        ));
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("clock before epoch")
+                    .as_nanos()
+            ))
+            .expect("relative test fixture path"),
+        );
     std::fs::create_dir_all(root.join("sub")).expect("create fixture");
 
     std::fs::write(root.join("compiled.el"), ";;; compiled.el\n").expect("write");

@@ -50,14 +50,22 @@ fn assert_dump_environment(mode: LoadupDumpMode, test_name: &str) {
         // the real dump path in a private process and directory, without
         // mutating this test process's environment or build artifacts.
         let directory = tempdir().unwrap();
-        let executable = directory
-            .path()
-            .join(format!("neomacs-temacs{}", std::env::consts::EXE_SUFFIX));
+        let executable = directory.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "neomacs-temacs{}",
+                std::env::consts::EXE_SUFFIX
+            ))
+            .expect("relative test fixture path"),
+        );
         fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
         fs::write(
-            directory
-                .path()
-                .join(format!("neomacs{}", std::env::consts::EXE_SUFFIX)),
+            directory.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(format!(
+                    "neomacs{}",
+                    std::env::consts::EXE_SUFFIX
+                ))
+                .expect("relative test fixture path"),
+            ),
             b"dump fixture",
         )
         .unwrap();

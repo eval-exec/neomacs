@@ -368,9 +368,15 @@ fn tmp_file(scratch: &neomacs_test_env::TestScratchDir, label: &str) -> String {
         .as_nanos();
     let root = scratch.path().to_path_buf();
     std::fs::create_dir_all(&root).expect("create workspace temp root");
-    root.join(format!("neovm-{label}-{}-{nonce}.txt", std::process::id()))
-        .to_string_lossy()
-        .into_owned()
+    root.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-{label}-{}-{nonce}.txt",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    )
+    .to_string_lossy()
+    .into_owned()
 }
 
 fn tmp_dir(scratch: &neomacs_test_env::TestScratchDir, label: &str) -> String {
@@ -381,7 +387,13 @@ fn tmp_dir(scratch: &neomacs_test_env::TestScratchDir, label: &str) -> String {
     let dir = scratch
         .path()
         .to_path_buf()
-        .join(format!("neovm-{label}-{}-{nonce}", std::process::id()))
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "neovm-{label}-{}-{nonce}",
+                std::process::id()
+            ))
+            .expect("relative test fixture path"),
+        )
         .to_string_lossy()
         .into_owned();
     std::fs::create_dir_all(&dir).expect("create temp dir");

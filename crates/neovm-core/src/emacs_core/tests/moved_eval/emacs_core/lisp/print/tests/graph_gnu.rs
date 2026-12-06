@@ -15,9 +15,11 @@ fn compare(
     let expected = if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let script = test_spawn.tmpdir().join(
-            std::path::Path::new(&format!("../../tmp/graph-{name}-{}.el", std::process::id()))
-                .file_name()
-                .expect("temporary script filename"),
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "graph-{name}-{}.el",
+                std::process::id()
+            ))
+            .expect("relative test fixture path"),
         );
         std::fs::write(
             &script,

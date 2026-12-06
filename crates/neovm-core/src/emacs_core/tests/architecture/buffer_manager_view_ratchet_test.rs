@@ -3530,7 +3530,9 @@ fn negative_walk_production_files_errors_on_unreadable_directory() {
             .expect("system time")
             .as_nanos()
     );
-    let base = scratch.path().to_path_buf().join(unique);
+    let base = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(unique).expect("relative test fixture path"),
+    );
     let missing = base.join("does_not_exist");
     let mut out = Vec::new();
     let missing_err = walk_production_files("synthetic", &base, &missing, &mut out);
@@ -5877,7 +5879,9 @@ winit = { git = "https://github.com/neomacs-deps/winit", rev = "0000000" }
         "crates/excluded-crate/Cargo.toml",
         "tools/nested/beta/Cargo.toml",
     ] {
-        let full = tmp.path().join(rel);
+        let full = tmp.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(rel).expect("relative test fixture path"),
+        );
         std::fs::create_dir_all(full.parent().expect("parent")).expect("mkdir");
         std::fs::write(&full, "[package]\nname = \"dummy\"\nversion = \"0.1.0\"\n").expect("write");
     }
@@ -5919,7 +5923,10 @@ exclude = ["crates/excluded-crate"]
 fn build_temp_workspace(files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("create temp cargo workspace");
     for (rel_path, content) in files {
-        let full = dir.path().join(rel_path);
+        let full = dir.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(rel_path)
+                .expect("relative test fixture path"),
+        );
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent)
                 .unwrap_or_else(|err| panic!("mkdir {}: {err}", parent.display()));
