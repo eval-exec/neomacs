@@ -484,3 +484,45 @@ fn emacs_mule_translation_file_ascii_undo_eol_and_post_read_controls() {
         ]],
     );
 }
+
+// Shared callback count protocol RED observed on frozen 864e2b29a7.
+#[test]
+fn emacs_mule_translation_file_callback_count_uses_live_inserted_chars_protocol() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defvar df-count-return nil)
+(defvar df-count-move nil)
+(defun df-count-after-coding (_inserted &optional _visit)
+  (when df-count-move (goto-char (point-max)))
+  df-count-return)
+(defun df-count-case (file value move)
+  (with-temp-buffer
+    (insert "PREOLD")
+    (goto-char 4)
+    (let* ((coding-system-for-read 'utf-8-unix)
+           (standard-translation-table-for-decode nil)
+           (df-count-return value)
+           (df-count-move move)
+           (result (condition-case err
+                       (list 'count (nth 1 (insert-file-contents file)))
+                     (error (list 'error err)))))
+      (list value move result (string-to-list (buffer-string)) (point)))))
+(let ((file (make-temp-file "df-file-count-protocol-"))
+      (saved (symbol-function 'after-insert-file-set-coding)))
+  (unwind-protect
+      (progn
+        (let ((coding-system-for-write 'no-conversion))
+          (write-region "abc" nil file nil 'silent))
+        (fset 'after-insert-file-set-coding #'df-count-after-coding)
+        (list
+         (mapcar (lambda (value) (df-count-case file value nil))
+                 '(0 3 6 -1 7 1.5 t 1000000000000000000000))
+         (df-count-case file 1 t)
+         (df-count-case file 0 t)))
+    (fset 'after-insert-file-set-coding saved)
+    (delete-file file))))"###,
+        expect![[
+            r###""OK (((0 nil (count 0) (80 82 69 97 98 99 79 76 68) 4) (3 nil (count 3) (80 82 69 97 98 99 79 76 68) 4) (6 nil (count 6) (80 82 69 97 98 99 79 76 68) 4) (-1 nil (error (wrong-type-argument inserted-chars -1)) (80 82 69 97 98 99 79 76 68) 4) (7 nil (error (wrong-type-argument inserted-chars 7)) (80 82 69 97 98 99 79 76 68) 4) (1.5 nil (error (wrong-type-argument inserted-chars 1.5)) (80 82 69 97 98 99 79 76 68) 4) (t nil (error (wrong-type-argument inserted-chars t)) (80 82 69 97 98 99 79 76 68) 4) (1000000000000000000000 nil (error (wrong-type-argument inserted-chars 1000000000000000000000)) (80 82 69 97 98 99 79 76 68) 4)) (1 t (error (wrong-type-argument inserted-chars 1)) (80 82 69 97 98 99 79 76 68) 10) (0 t (count 0) (80 82 69 97 98 99 79 76 68) 10))""###
+        ]],
+    );
+}
