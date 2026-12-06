@@ -160,13 +160,16 @@ struct CellAssertionPin {
 /// After adding `tty_window_resize_remainder_oracle.rs::tty_vertical_split_odd_remainder_matches_gnu_for_2_and_3_windows`
 /// (`LispOracleOrProperty`):
 /// `min_total = 1193, min_text_and_cells = 1004, text_and_face = 2, text_only = 187, blocked_chrome_divergence = 0`.
+/// After adding `gnu_redisplay_mutation_oracle.rs::write_region_visiting_and_siblings_mode_line_updates_match_gnu` and
+/// `gnu_redisplay_mutation_oracle.rs::identical_overlay_rebuild_and_default_header_line_match_gnu` (`LispOracleOrProperty`):
+/// `min_total = 1195, min_text_and_cells = 1004, text_and_face = 2, text_only = 189, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1193,
+        min_total: 1195,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 187,
+        text_only: 189,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -374,6 +377,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
     },
     NonCellAllowance {
         file: "tests/gnu_redisplay_mutation_oracle.rs",
+        test: "identical_overlay_rebuild_and_default_header_line_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/gnu_redisplay_mutation_oracle.rs",
         test: "kill_all_local_variables_preserves_other_mode_line_eval_counts_like_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
@@ -399,6 +408,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
     NonCellAllowance {
         file: "tests/gnu_redisplay_mutation_oracle.rs",
         test: "tty_width_preserves_height_and_same_size_hook_counts_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/gnu_redisplay_mutation_oracle.rs",
+        test: "write_region_visiting_and_siblings_mode_line_updates_match_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
     },
