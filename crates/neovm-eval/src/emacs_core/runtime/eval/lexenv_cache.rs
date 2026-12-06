@@ -220,6 +220,67 @@ impl Context {
         cell
     }
 
+    /// Fast evaluation of the bare `nil` atom (GNU `eval_sub(Qnil)`).
+    ///
+    /// - When `self.lexical_binding()`, probes `LexenvConstant::Nil`'s
+    ///   dedicated unevictable cache slot (`slot 14`, asserted disjoint from
+    ///   dynamic slots `0..14` above): a lexical binding cons (e.g. a crafted
+    ///   `(eval form '((nil . val)))`) returns its current `cdr` inline; a
+    ///   negative hit (`cell == nil`) falls through directly to the dynamic
+    ///   value; a miss populates slot 14 out of line.
+    /// - For the dynamic value, `NIL_SYM_ID` is `SymId(0)` (page 0, slot 0), so
+    ///   reading its plain cell directly answers `Value::NIL` (or any dynamic
+    ///   specbinding such as `(lambda (nil) nil)`) with zero `eval_symbol_by_id`
+    ///   or `find_symbol_value_by_id` calls, falling back out of line only if
+    ///   the cell is non-plain or unbound.
+    #[inline(always)]
+    pub(crate) fn eval_nil_constant_fast(&self) -> Value {
+        if self.lexical_binding() {
+            let lexenv_bits = self.lexenv.bits();
+            const NIL_SLOT: usize = LexenvConstant::Nil.slot();
+            if let Some(cell) = self
+                .lexenv_assq_cache
+                .find_at(NIL_SLOT, lexenv_bits, NIL_SYM_ID)
+            {
+                if !cell.is_nil() {
+                    // SAFETY: `LexenvAssqCache` stores `Value::NIL` on miss or
+                    // a binding cons returned by `lexenv_assq` /
+                    // `lexical_symbols::assq`.
+                    return unsafe { cell.cons_cdr_unchecked() };
+                }
+            } else if let Some(val) = self.eval_nil_constant_lexenv_miss(lexenv_bits) {
+                return val;
+            }
+        }
+        if let Some(sym) = self.obarray.get_by_id(NIL_SYM_ID)
+            && let Some(val) = sym.plain_value()
+            && !val.is_unbound()
+        {
+            return val;
+        }
+        self.eval_nil_constant_dynamic_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn eval_nil_constant_lexenv_miss(&self, lexenv_bits: usize) -> Option<Value> {
+        const NIL_SLOT: usize = LexenvConstant::Nil.slot();
+        self.lexenv_assq_cached_fill(self.lexenv, lexenv_bits, NIL_SYM_ID, NIL_SLOT)
+            .map(|cell| {
+                // SAFETY: `Some` from `lexenv_assq_cached_fill` is a binding cons.
+                unsafe { cell.cons_cdr_unchecked() }
+            })
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn eval_nil_constant_dynamic_slow(&self) -> Value {
+        match self.find_symbol_value_by_id(NIL_SYM_ID) {
+            Ok(super::SymbolValueLookup::Bound(val)) => val,
+            _ => Value::NIL,
+        }
+    }
+
     /// The interpreter's symbol read path.
     ///
     /// Out of line: `eval_symbol_by_id` is instruction-size gated, and the

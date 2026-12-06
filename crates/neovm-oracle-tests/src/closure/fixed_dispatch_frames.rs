@@ -242,6 +242,44 @@ fn fixed_dispatch_nil_suffix_respects_lexical_nil_shadow() {
     );
 }
 
+// Multi-slot omitted fixed-subr suffix under a shadowed lexical `nil` binding,
+// plus live `setcdr` mutation of the shared binding cell across calls.
+#[test]
+fn fixed_dispatch_nil_suffix_multi_slot_shadow_and_live_setcdr() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    crate::common::assert_oracle_parity_under_envs_expect(
+        r##"(let ((env (list (cons nil 2) (cons 'x 1))))
+  (list
+   (eval '(substring "abcdef") env)
+   (progn
+     (setcdr (car env) 99)
+     (condition-case err
+         (eval '(substring "abcdef") env)
+       (error err)))
+   (progn
+     (setcdr (car env) 2)
+     (with-temp-buffer
+       (insert "abbb")
+       (goto-char 1)
+       (list
+        (eval '(search-forward "b") t)
+        (progn
+          (goto-char 1)
+          (eval '(search-forward "b") env))
+        (progn
+          (setcdr (car env) 4)
+          (goto-char 1)
+          (eval '(search-forward "b") env)))))))"##,
+        &[
+            &[("NEOVM_ITU", "off"), ("NEOVM_JIT", "off")],
+            &[("NEOVM_ITU", "off"), ("NEOVM_JIT", "on")],
+            &[("NEOVM_ITU", "on"), ("NEOVM_JIT", "off")],
+            &[("NEOVM_ITU", "on"), ("NEOVM_JIT", "on")],
+        ],
+        expect_test::expect![[r#""OK (\"\" (args-out-of-range \"abcdef\" 99 99) (3 nil nil))""#]],
+    );
+}
+
 // Source-derived expectations, UNATTESTED until an explicit VERIFY run.
 // GNU eval.c:2686-2689 reads the live CDR after each child. An atom is an
 // error only if another physical slot tries to take its CAR.

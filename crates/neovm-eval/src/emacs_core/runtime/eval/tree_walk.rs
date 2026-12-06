@@ -129,6 +129,9 @@ impl Context {
         if form.is_cons() {
             return None;
         }
+        if form.is_nil() {
+            return Some(Ok(self.eval_nil_constant_fast()));
+        }
         #[cfg(debug_assertions)]
         let collections_before_lookup = self.tagged_heap.gc_collections();
         let form_unwrapped = self.unwrap_symbol(form);
@@ -804,18 +807,20 @@ impl Context {
                 // can change, so read the observed CDR only AFTER the child.
                 cursor = cursor.cons_cdr();
             } else if cursor.is_nil() {
-                // GNU evaluates omitted NIL slots in the current lexenv: NIL
-                // itself can have a lexical binding. A successful atom lookup
-                // cannot collect, run Lisp or park, so its value is unchanged
-                // throughout this suffix. Fill the existing operand buffer.
-                if let Some(Ok(padding)) = self.try_eval_atom_undispatched(Value::NIL) {
-                    self.bc_buf.resize(first_arg + max_args, padding);
-                    break;
-                }
-                // Signal/debugger delivery may reenter and change bindings.
-                // Keep that uncommon path's original per-slot evaluation.
-                let arg_val = self.eval_call_arg(Value::NIL, cursor_slot, cursor)?;
-                self.bc_buf.push(arg_val);
+                // GNU eval.c:2686-2689 evaluates omitted fixed-subr slots as
+                // `eval_sub(Qnil)`, consulting the lexical environment first
+                // (so a crafted `((nil . val))` binding applies to every
+                // omitted slot) before reading dynamic `nil`. While GNU treats
+                // canonical `nil` as a constant, `eval_nil_constant_fast` checks
+                // `LexenvConstant::Nil`'s dedicated unevictable cache slot
+                // (`slot 14`) inline and then reads `NIL_SYM_ID`'s plain cell
+                // directly so Neomacs's preserved dynamic `(lambda (nil) nil)`
+                // shadowing stays intact without entering `eval_symbol_by_id`
+                // or `find_symbol_value_by_id`, and cannot collect, run Lisp,
+                // park, or signal.
+                let padding = self.eval_nil_constant_fast();
+                self.bc_buf.resize(first_arg + max_args, padding);
+                break;
             } else {
                 return Err(self.listp_error(cursor));
             }
