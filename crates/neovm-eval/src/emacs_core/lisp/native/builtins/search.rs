@@ -520,6 +520,8 @@ impl LiteralSearchKind {
 /// `set_search_regs` on EVERY matched step (`src/search.c:2046`), and
 /// `boyer_moore_ok == false` to `simple_search`, which calls `set_search_regs`
 /// only after all `count` steps succeed (`src/search.c:1730-1737`).
+#[cold]
+#[inline(never)]
 fn literal_search_is_boyer_moore_eligible(
     eval: &mut super::eval::Context,
     buffer_id: neovm_edit::buffer::BufferId,
@@ -617,6 +619,7 @@ fn literal_search_is_boyer_moore_eligible(
     }
 }
 
+#[inline(always)]
 fn builtin_search_literal_in_context(
     eval: &mut super::eval::Context,
     kind: LiteralSearchKind,
@@ -657,6 +660,7 @@ pub(crate) fn builtin_search_literal_in_context_with_step_hook(
     )
 }
 
+#[inline(always)]
 fn builtin_search_literal_in_context_inner(
     eval: &mut super::eval::Context,
     kind: LiteralSearchKind,
@@ -670,6 +674,101 @@ fn builtin_search_literal_in_context_inner(
     let pattern = expect_lisp_string(&args[0])?;
     let (current_id, opts, start_pt, start_char) =
         current_search_context_in_manager(&eval.edit.buffers, args, kind.as_search_kind())?;
+
+    // Single-step hot path (`opts.steps == 1`, the overwhelming common case):
+    // GNU `boyer_moore` (`src/search.c:2046`) and `simple_search`
+    // (`src/search.c:1730-1737`) are 100% identical when `count == 1` (both
+    // poll `maybe_quit()` before matching and publish `match-data` only if
+    // the single match succeeds). Keeping `opts.steps != 1` (zero-count,
+    // `literal_search_is_boyer_moore_eligible`, multi-step point rollback,
+    // deferred match-data publication) in a `#[cold] #[inline(never)]` helper
+    // keeps `builtin_search_forward_4` / `builtin_search_backward_4` small
+    // and avoids the redundant second `buffers.get` + `publish_buffer_into`.
+    if opts.steps == 1 {
+        on_step(eval)?;
+        let mut regs = super::regex::SearchRegisters::default();
+        let result = {
+            let buf = eval
+                .edit
+                .buffers
+                .get(current_id)
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+            match opts.direction {
+                SearchDirection::Forward => super::regex::search_forward_into_with_symbols(
+                    buf,
+                    pattern,
+                    opts.bound.map(|bound| bound.get()),
+                    false,
+                    case_fold,
+                    &mut regs,
+                    mode,
+                ),
+                SearchDirection::Backward => super::regex::search_backward_into_with_symbols(
+                    buf,
+                    pattern,
+                    opts.bound.map(|bound| bound.get()),
+                    false,
+                    case_fold,
+                    &mut regs,
+                    mode,
+                ),
+            }
+        };
+        return match result {
+            Ok(Some(point)) => {
+                let match_data = update_match_data.then_some(&mut eval.match_data);
+                let end = commit_buffer_search_success(
+                    &mut eval.edit.buffers,
+                    current_id,
+                    point,
+                    &regs,
+                    match_data,
+                )?;
+                buffer_byte_to_char_result_in_manager(&eval.edit.buffers, current_id, end)
+            }
+            Ok(None) => Err(signal(LispCondition::SearchFailed, vec![args[0]])),
+            Err(_) => handle_search_failure_in_manager(
+                &mut eval.edit.buffers,
+                current_id,
+                args[0],
+                opts,
+                start_pt,
+                SearchErrorKind::NotFound,
+            ),
+        };
+    }
+
+    builtin_search_literal_multi_step(
+        eval,
+        current_id,
+        pattern,
+        args[0],
+        opts,
+        start_pt,
+        start_char,
+        case_fold,
+        update_match_data,
+        mode,
+        on_step,
+    )
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn builtin_search_literal_multi_step(
+    eval: &mut super::eval::Context,
+    current_id: neovm_edit::buffer::BufferId,
+    pattern: &neovm_value::heap_types::LispString,
+    pattern_value: Value,
+    opts: SearchOptions,
+    start_pt: EmacsBytePos,
+    start_char: i64,
+    case_fold: bool,
+    update_match_data: bool,
+    mode: SymbolMode,
+    mut on_step: impl FnMut(&mut super::eval::Context) -> Result<(), Flow>,
+) -> EvalResult {
     if opts.steps == 0 {
         let match_data = update_match_data.then_some(&mut eval.match_data);
         commit_zero_count_search(&eval.edit.buffers, current_id, start_pt, match_data);
@@ -684,11 +783,7 @@ fn builtin_search_literal_in_context_inner(
     // - In both cases `search_command` (`src/search.c:1101`) calls `SET_PT`
     //   only after all `count` steps succeed, so a failed count or mid-count
     //   quit leaves buffer point at `start_pt`.
-    // When `opts.steps == 1` (the overwhelming common case) or `update_match_data`
-    // is false, `boyer_moore` and `simple_search` are 100% indistinguishable:
-    // skip the `current_case_canon_table` + per-character eqv char-table scan.
     let publish_per_step = update_match_data
-        && opts.steps > 1
         && literal_search_is_boyer_moore_eligible(eval, current_id, pattern, case_fold, mode);
 
     let mut regs = super::regex::SearchRegisters::default();
@@ -745,13 +840,13 @@ fn builtin_search_literal_in_context_inner(
                     .edit
                     .buffers
                     .goto_buffer_emacs_byte_pos(current_id, start_pt);
-                return Err(signal(LispCondition::SearchFailed, vec![args[0]]));
+                return Err(signal(LispCondition::SearchFailed, vec![pattern_value]));
             }
             Err(_) => {
                 return handle_search_failure_in_manager(
                     &mut eval.edit.buffers,
                     current_id,
-                    args[0],
+                    pattern_value,
                     opts,
                     start_pt,
                     SearchErrorKind::NotFound,

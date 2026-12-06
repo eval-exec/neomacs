@@ -311,9 +311,45 @@ fn oracle_prop_search_literal_failed_count_match_data_boyer_moore_vs_simple() {
                       (let ((case-fold-search nil))
                         (string-match "keep" "xxkeepyy")
                         (let ((r (search-forward "éα" nil t 3)))
-                          (list r (point) (match-beginning 0) (match-end 0) (bufferp (nth 2 (match-data t))))))))"#;
+                          (list r (point) (match-beginning 0) (match-end 0) (bufferp (nth 2 (match-data t)))))))
+                    ;; 7. count == 1 (omitted & explicit 1) with case-fold=t: ASCII (BM) vs cross-group (simple) agree on both hit and miss (#20951)
+                    (with-temp-buffer
+                      (insert "xx AB yy")
+                      (goto-char 1)
+                      (let ((case-fold-search t))
+                        (string-match "keep" "xxkeepyy")
+                        (let ((hit (search-forward "ab" nil t)))
+                          (list hit (point) (match-beginning 0) (match-end 0) (bufferp (nth 2 (match-data t)))))))
+                    (with-temp-buffer
+                      (insert "xx zz yy")
+                      (goto-char 1)
+                      (let ((case-fold-search t))
+                        (string-match "keep" "xxkeepyy")
+                        (let ((miss (search-forward "ab" nil t 1)))
+                          (list miss (point) (match-data t)))))
+                    (with-temp-buffer
+                      (insert "xx Ÿ yy")
+                      (goto-char 1)
+                      (let ((case-fold-search t))
+                        (string-match "keep" "xxkeepyy")
+                        (let ((hit (search-forward "ÿ" nil t)))
+                          (list hit (point) (match-beginning 0) (match-end 0) (bufferp (nth 2 (match-data t)))))))
+                    (with-temp-buffer
+                      (insert "xx zz yy")
+                      (goto-char 1)
+                      (let ((case-fold-search t))
+                        (string-match "keep" "xxkeepyy")
+                        (let ((miss (search-forward "ÿ" nil t 1)))
+                          (list miss (point) (match-data t)))))
+                    (with-temp-buffer
+                      (insert "xx Ÿ yy")
+                      (goto-char (point-max))
+                      (let ((case-fold-search t))
+                        (string-match "keep" "xxkeepyy")
+                        (let ((hit (search-backward "ÿ" nil t 1)))
+                          (list hit (point) (match-beginning 0) (match-end 0) (bufferp (nth 2 (match-data t))))))))"#;
     let expect = expect_test::expect![[
-        r#""OK ((nil 1 3 4 t) (nil 4 1 2 t) (nil 1 (2 6)) (nil 4 (2 6)) (nil 1 (2 6)) (nil 1 4 6 t))""#
+        r#""OK ((nil 1 3 4 t) (nil 4 1 2 t) (nil 1 (2 6)) (nil 4 (2 6)) (nil 1 (2 6)) (nil 1 4 6 t) (6 6 4 6 t) (nil 1 (2 6)) (5 5 4 5 t) (nil 1 (2 6)) (4 4 4 5 t))""#
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }

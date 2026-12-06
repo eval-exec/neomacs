@@ -106,12 +106,23 @@ struct LiveQuitPollView {
     buffers_storage: std::ptr::NonNull<neovm_edit::buffer::buffer::BufferStorage>,
     current_buffer_id: std::sync::Arc<std::sync::atomic::AtomicU64>,
     owner_slab: Option<std::ptr::NonNull<super::owner_bindings::OwnerSlab>>,
-    shutdown_requested: bool,
+    // Stored as `usize` (0 = false, 1 = true) rather than `bool` so `Option<LiveQuitPollView>::None`
+    // uses `NonNull`'s all-zero niche instead of `bool`'s niche value `2`, keeping
+    // `LIVE_QUIT_POLL_VIEW_TLS` in `.tbss` with zero `PT_TLS` `.tdata` growth (#20979).
+    shutdown_requested: usize,
 }
 
 // Keep `LIVE_QUIT_POLL_VIEW_TLS` strictly within its pre-existing 40-byte
-// budget (zero PT_TLS growth, #20882 Item 2).
+// budget (zero PT_TLS growth, #20882 Item 2) AND all-zero-initialized (.tbss, #20979).
 const _: () = assert!(std::mem::size_of::<Option<LiveQuitPollView>>() <= 40);
+const _: () = {
+    let zeroed: Option<LiveQuitPollView> = unsafe { std::mem::zeroed() };
+    assert!(
+        zeroed.is_none(),
+        "Option<LiveQuitPollView>::None must be all-zero (.tbss)"
+    );
+    std::mem::forget(zeroed);
+};
 
 fn live_quit_flag_symbol_id() -> SymId {
     static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
@@ -303,7 +314,7 @@ pub(super) fn live_os_signal_context_for_active_carrier()
         Some(neovm_value::quit::LeafOsSignalContext {
             debug_on_event_name,
             throw_on_input_non_nil,
-            shutdown_requested: view.shutdown_requested,
+            shutdown_requested: view.shutdown_requested != 0,
         })
     })
 }
@@ -3786,7 +3797,7 @@ impl Context {
             buffers_storage,
             current_buffer_id,
             owner_slab: self.owner.raw_slab_ptr(),
-            shutdown_requested: self.shutdown_request.is_some(),
+            shutdown_requested: usize::from(self.shutdown_request.is_some()),
         };
         LIVE_QUIT_POLL_VIEW_TLS.with(|slot| *slot.borrow_mut() = Some(view));
     }
@@ -3799,7 +3810,7 @@ impl Context {
             if let Some(view) = slot.borrow_mut().as_mut()
                 && std::sync::Arc::ptr_eq(&view.current_buffer_id, my_id_cell)
             {
-                view.shutdown_requested = shutdown_requested;
+                view.shutdown_requested = usize::from(shutdown_requested);
             }
         });
     }
