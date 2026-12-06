@@ -387,3 +387,50 @@ fn emacs_mule_translation_post_read_negative_count_reaches_caller() {
         ]],
     );
 }
+
+// ASCII file undo RED observed on frozen f0c58d1aaf.
+#[test]
+fn emacs_mule_translation_file_ascii_nil_table_keeps_ordinary_undo_point() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defun df-file-undo-normalize (entries)
+  (mapcar (lambda (entry)
+            (if (and (consp entry) (eq (car entry) t)) '(t . TIME) entry)) entries))
+(defun df-file-undo-case (source coding kind)
+  (let ((file (make-temp-file "df-file-undo-")))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region source nil file nil 'silent))
+          (with-temp-buffer
+            (insert "OLD")
+            (set-buffer-modified-p nil)
+            (buffer-enable-undo)
+            (setq buffer-undo-list nil)
+            (goto-char 4)
+            (undo-boundary)
+            (goto-char 1)
+            (let ((coding-system-for-read coding)
+                  (enable-character-translation t)
+                  (standard-translation-table-for-decode
+                   (when kind
+                     (let ((table (make-char-table 'translation-table)))
+                       (if (eq kind 'active) (aset table ?a ?Z) (aset table ?x ?X))
+                       table))))
+              (let ((result (condition-case err (nth 1 (insert-file-contents file))
+                              (error (list 'error err)))))
+                (list (string-to-list source) coding kind result
+                      (string-to-list (buffer-string)) (point)
+                      (df-file-undo-normalize buffer-undo-list))))))
+      (delete-file file))))
+(list
+ (df-file-undo-case (unibyte-string ?a ?b ?c) 'emacs-mule-unix nil)
+ (df-file-undo-case (unibyte-string #x81 #xe9) 'emacs-mule-unix nil)
+ (df-file-undo-case (unibyte-string ?a ?b ?c) 'emacs-mule-unix 'active)
+ (df-file-undo-case (unibyte-string ?a ?b ?c) 'emacs-mule-unix 'unused)
+ (df-file-undo-case (unibyte-string ?a ?b ?c) 'utf-8-unix nil)))"###,
+        expect![[
+            r###""OK (((97 98 99) emacs-mule-unix nil 3 (97 98 99 79 76 68) 1 ((1 . 4) 4 (t . TIME))) ((129 233) emacs-mule-unix nil 1 (233 79 76 68) 1 ((1 . 2) (t . TIME))) ((97 98 99) emacs-mule-unix active 3 (90 98 99 79 76 68) 1 ((1 . 4) (t . TIME))) ((97 98 99) emacs-mule-unix unused 3 (97 98 99 79 76 68) 1 ((1 . 4) (t . TIME))) ((97 98 99) utf-8-unix nil 3 (97 98 99 79 76 68) 1 ((1 . 4) 4 (t . TIME))))""###
+        ]],
+    );
+}
