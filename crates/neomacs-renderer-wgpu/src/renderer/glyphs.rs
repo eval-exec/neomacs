@@ -1953,8 +1953,8 @@ impl WgpuRenderer {
                 &chrome.behind_text_cursor,
             );
 
-            // === Steps 4-6: buffer text, overlay backgrounds, overlay text ===
-            self.draw_text_and_overlay_passes(
+            // === Steps 4-7: buffer text + inline media, overlay backgrounds, overlay text + media ===
+            let _submitted = self.draw_text_and_overlay_passes(
                 &mut ctx,
                 &box_spans,
                 &overlay_rect_vertices,
@@ -1962,17 +1962,12 @@ impl WgpuRenderer {
                 &mut stats,
                 &mut seen_single_keys,
                 &mut seen_composed_keys,
+                super::layer_media::MediaVideoPolicy::Include,
             );
-
-            // === Step 7: inline media ===
-            self.draw_inline_images(&mut ctx);
             #[cfg(feature = "video")]
             {
-                submitted_video_ids = self.draw_inline_videos(&mut ctx);
+                submitted_video_ids = _submitted;
             }
-            #[cfg(all(feature = "webview", target_os = "linux"))]
-            self.draw_inline_webkit_views(&mut ctx);
-            self.draw_inline_surfaces(&mut ctx);
 
             // === Step 8: front cursors, borders, scroll bar tracks + thumbs ===
             self.draw_cursor_layer(&mut ctx, &chrome);
@@ -2377,7 +2372,7 @@ impl WgpuRenderer {
                         &cell_chrome.cursor_bg,
                         &cell_chrome.behind_text_cursor,
                     );
-                    self.draw_text_and_overlay_passes(
+                    let _ = self.draw_text_and_overlay_passes(
                         &mut ctx,
                         box_spans,
                         overlay_rect_vertices,
@@ -2385,11 +2380,8 @@ impl WgpuRenderer {
                         &mut stats,
                         &mut seen_single_keys,
                         &mut seen_composed_keys,
+                        super::layer_media::MediaVideoPolicy::Skip,
                     );
-                    self.draw_inline_images(&mut ctx);
-                    #[cfg(all(feature = "webview", target_os = "linux"))]
-                    self.draw_inline_webkit_views(&mut ctx);
-                    self.draw_inline_surfaces(&mut ctx);
                     self.draw_cursor_layer(&mut ctx, cell_chrome);
                     self.draw_post_content_effects(&mut ctx.pass, &ectx, &mini.faces);
 
