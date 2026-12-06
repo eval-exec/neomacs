@@ -669,7 +669,7 @@ pub(crate) fn reset_buffer_local_variables(
     // bump global `display_var_change_count` or call global
     // `invalidate_redisplay()`, either of which would wake unrelated windows'
     // `RetainedWindowKey` and re-evaluate their mode-line `:eval` forms.
-    eval.mark_buffer_body_redisplay(buffer);
+    eval.mark_buffer_display_var_redisplay(buffer);
 }
 
 #[cfg(test)]

@@ -1091,6 +1091,17 @@ impl Context {
         entry.body = entry.body.wrapping_add(1);
     }
 
+    /// Record a buffer-local display-variable write or kill on `buffer`.
+    /// Invalidates retained layout/query/composition caches for `buffer`
+    /// without masquerading as an explicit `force-window-update` across late
+    /// chrome callbacks (GNU xdisp.c:21419-21483).
+    #[doc(hidden)]
+    pub fn mark_buffer_display_var_redisplay(&mut self, buffer: BufferId) {
+        self.invalidate_display_var_fingerprint_pass_memo();
+        let entry = self.body_redisplay_by_buffer.entry(buffer).or_default();
+        entry.display_var = entry.display_var.wrapping_add(1);
+    }
+
     /// Raise GNU `prevent_redisplay_optimizations_p` on BUFFER.
     ///
     /// GNU sets the flag in `set-buffer-redisplay` (src/xdisp.c:929) and in
@@ -1128,16 +1139,19 @@ impl Context {
         window: WindowId,
         buffer: BufferId,
     ) -> BodyRedisplayRevision {
-        BodyRedisplayRevision::new(
+        let entry = self
+            .body_redisplay_by_buffer
+            .get(&buffer)
+            .copied()
+            .unwrap_or_default();
+        BodyRedisplayRevision::with_buffer_display_var(
             self.body_redisplay_all,
             self.body_redisplay_by_window
                 .get(&window)
                 .copied()
                 .unwrap_or(0),
-            self.body_redisplay_by_buffer
-                .get(&buffer)
-                .map(|entry| entry.body)
-                .unwrap_or(0),
+            entry.body,
+            entry.display_var,
         )
     }
 
@@ -1201,11 +1215,7 @@ impl Context {
 
         match target {
             ModeLineUpdateTarget::CurrentBuffer(buffer) => {
-                if gnu_redisplay_hooks_enabled() {
-                    self.gnu_mark_buffer_mode_line(buffer);
-                } else {
-                    self.request_global_mode_line_update();
-                }
+                self.gnu_mark_buffer_mode_line(buffer);
             }
             ModeLineUpdateTarget::AllBuffers => {
                 self.gnu_mark_mode_lines_all();
@@ -1312,7 +1322,7 @@ impl Context {
 
     /// Buffer-local counterpart of [`Self::mark_redisplay_dirty_if_display_var_resolved`].
     ///
-    /// Under GNU redisplay scoping (`gnu_redisplay_hooks_enabled()`), writing or
+    /// Under GNU redisplay scoping, writing or
     /// killing a buffer-local display variable in `buffer` (such as
     /// `font-lock-change-mode`'s `(setq-local char-property-alias-alist ...)`
     /// inside `kill-all-local-variables`, `lisp/font-core.el:174-183`) must
@@ -1334,427 +1344,13 @@ impl Context {
             if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved) {
                 self.gnu_mark_buffer_chrome_cache(buffer);
             }
-            if gnu_redisplay_hooks_enabled() {
-                self.mark_buffer_body_redisplay(buffer);
-            } else {
-                self.display_var_change_count = self.display_var_change_count.wrapping_add(1);
-            }
+            self.mark_buffer_display_var_redisplay(buffer);
         }
     }
 
     #[doc(hidden)]
     pub fn redisplay_with_force(&mut self, force: bool) -> Result<(), Flow> {
         self.redisplay_with_force_flow(force).map(|_| ())
-    }
-
-    #[doc(hidden)]
-    pub fn redisplay_with_force_legacy(&mut self, force: bool) -> Result<(), Flow> {
-        if let Some(flow) = self.take_mode_line_display_flow() {
-            return Err(flow);
-        }
-        // Mirrors GNU `redisplay_internal` (xdisp.c:17242-17245): bail out
-        // when `inhibit-redisplay` is non-nil. `run_window_change_functions`
-        // (window.c:4116) specbinds this to t so any nested redisplay
-        // triggered by a window-change hook is a no-op. Without this check
-        // a hook that indirectly calls `redisplay` infinitely recurses.
-        if !self.input_wait_redisplay_allowed() {
-            // Mirrors GNU `redisplay_internal` (xdisp.c:17375-17378): skip
-            // redisplay on the initial frame while `redisplay-skip-initial-frame`
-            // is non-nil (default t), without running `pre-redisplay-function`
-            // or window-change hooks.
-            return Ok(());
-        }
-        let inhibit_redisplay = self.builtin_var_value(CommandLoopSymbol::InhibitRedisplay.id());
-        if inhibit_redisplay.as_ref().is_some_and(|v| v.is_truthy())
-            && (!force
-                || display_query_hooks::mode_line_flow_enabled()?
-                || display_query_hooks::face_realization_enabled()?)
-        {
-            tracing::debug!(
-                "redisplay inhibited by inhibit-redisplay={}",
-                inhibit_redisplay.as_ref().unwrap()
-            );
-            return Ok(());
-        }
-        let guard = self.enter_legacy_redisplay_pass();
-        let eval = &mut *guard.eval;
-        let mut garbaged_frame_retries = 0usize;
-        let mut end_of_pass_retries = 0usize;
-        let mut retry_pass = false;
-        let mut retry_all_windows = false;
-        loop {
-            let visible_frames_before = eval.visible_redisplay_frame_count();
-            eval.sync_pending_resize_events();
-            eval.do_pending_window_change(true);
-            let cleared_garbaged = eval.take_garbaged_frames();
-            let current_matrices_cleared = !cleared_garbaged.is_empty();
-            eval.gnu_prune_dead_owners();
-            // Sync window position caches from markers.  After text edits,
-            // markers have auto-adjusted but the usize caches on Window::Leaf
-            // may be stale.  Refresh them before redisplay reads positions.
-            if let Some(buffer) = eval.edit.buffers.current_buffer() {
-                let buf_id = buffer.id();
-                crate::emacs_core::eval::data::window_markers::sync_all_frames_for_buffer(
-                    &mut eval.frames,
-                    buf_id,
-                );
-            }
-            // GNU's selected-window point belongs to the selected window's buffer,
-            // even when Lisp has temporarily made another buffer current.  Refresh
-            // only the selected window cache from its own buffer; redisplay must
-            // not realign `current-buffer` with the selected window here.
-            if let Some(frame_id) = eval.frames.selected_frame().map(|frame| frame.id) {
-                let mut buffers = neovm_edit::buffer::BufferManagerMut::new(&mut eval.edit.buffers);
-                super::display_query_hooks::remember_selected_window_point(
-                    &mut eval.frames,
-                    &mut buffers,
-                    frame_id,
-                );
-            }
-            super::redisplay_hooks::prepare_pending_gui_glyph_matrices(eval);
-            let sig_debug =
-                tracing::enabled!(target: "neomacs::redisplay_sig", tracing::Level::DEBUG);
-            let before_signature = if eval.last_redisplay_signature.is_some() || sig_debug {
-                Some(eval.redisplay_signature())
-            } else {
-                None
-            };
-            // A pending exact echo-area resize (GNU `resize_echo_area_exactly`)
-            // must still drive a redisplay even when the visible signature is
-            // otherwise unchanged: the message text can be identical while the
-            // mini-window is still grown from a previous longer message and needs
-            // to shrink back to fit. Don't skip while the request is pending.
-            if sig_debug && let Some(before_signature) = before_signature.as_ref() {
-                let captured: Vec<String> = before_signature
-                    .frame
-                    .as_ref()
-                    .map(|frame| {
-                        frame
-                            .windows
-                            .iter()
-                            .map(|window| match &window.buffer {
-                                Some(buffer) => format!(
-                                    "w{}:b{}:tick{}:chars{}:total{}",
-                                    window.layout.id.0,
-                                    buffer.layout.id.0,
-                                    buffer.layout.modified_tick,
-                                    buffer.layout.chars_modified_tick,
-                                    buffer.layout.total_chars.get()
-                                ),
-                                None => format!(
-                                    "w{}:b{}:NO-BUFFER-SIG",
-                                    window.layout.id.0, window.layout.buffer_id.0
-                                ),
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                tracing::debug!(
-                    target: "neomacs::redisplay_sig",
-                    "signature windows=[{}] last_is_some={}",
-                    captured.join(" "),
-                    eval.last_redisplay_signature.is_some()
-                );
-            }
-            if sig_debug
-                && let Some(last) = eval.last_redisplay_signature.as_ref()
-                && let Some(before_signature) = before_signature.as_ref()
-                && *last != *before_signature
-            {
-                // P3.5 C0: which part of the visible state moved since the last
-                // redisplay -- the question behind every redisplay that could
-                // have been skipped and was not.
-                tracing::debug!(
-                    target: "neomacs::redisplay_sig",
-                    moved = ?last.moved_fields(before_signature),
-                    "signature moved"
-                );
-            }
-            // GNU `prepare_menu_bars` (xdisp.c:14237-14262) runs
-            // `pre-redisplay-function` on EVERY redisplay that is not inhibited,
-            // before the window layout, so hooks on `pre-redisplay-functions`
-            // (e.g. `global-hl-line-mode` with sticky-flag 'window, the region
-            // overlay) can refresh their overlays before redisplay reads them.
-            // It passes nil -- the selected window only -- when no window needs
-            // redisplay, which is what an unchanged visible state means here, and
-            // t otherwise (GNU's per-window list is not tracked). The skip check
-            // then reads the state the hooks left.
-            let unchanged = before_signature.is_some()
-                && eval.last_redisplay_signature.as_ref() == before_signature.as_ref();
-            let pre_all = !unchanged || current_matrices_cleared || retry_all_windows;
-            eval.run_pre_redisplay_function(if pre_all { Value::T } else { Value::NIL });
-            // GNU xdisp.c:17494-17499: snapshot `sw = XWINDOW (selected_window)`
-            // AFTER `do_pending_window_change` and `prepare_menu_bars`.
-            let selected_window_after_pre = eval.gnu_selected_window();
-            let skip_when_forced = display_query_hooks::redisplay_idle_skip_enabled()?;
-            if !retry_pass
-                && !current_matrices_cleared
-                && (!force || skip_when_forced)
-                && !eval.echo_area_resize_exact_pending
-                && !eval.has_pending_visible_window_redisplay_marks()
-                && eval.last_redisplay_signature.is_some()
-                && eval.last_redisplay_signature.as_ref() == Some(&eval.redisplay_signature())
-                && !(force && eval.displayed_buffer_changes_unacknowledged())
-            {
-                // GNU xdisp.c:17761-17765: even on the idle fast-exit path,
-                // check mid-pass garbaged frames, pending window changes,
-                // visible frame count, and `selected_window != sw`.
-                if eval.any_visible_frame_garbaged()
-                    && garbaged_frame_retries < super::redisplay_hooks::MAX_GARBAGED_FRAME_RETRIES
-                {
-                    garbaged_frame_retries += 1;
-                    retry_pass = true;
-                    retry_all_windows = pre_all;
-                    continue;
-                }
-                let visible_frames_changed =
-                    eval.visible_redisplay_frame_count() != visible_frames_before;
-                let pending_resize_applied = eval.sync_pending_resize_events_for_redisplay()
-                    | eval.do_pending_window_change(true);
-                let selected_window_changed =
-                    eval.gnu_selected_window() != selected_window_after_pre;
-                if (visible_frames_changed || pending_resize_applied || selected_window_changed)
-                    && end_of_pass_retries < super::redisplay_hooks::MAX_END_OF_PASS_RETRIES
-                {
-                    end_of_pass_retries += 1;
-                    retry_pass = true;
-                    retry_all_windows = visible_frames_changed || pending_resize_applied;
-                    continue;
-                }
-                tracing::debug!("redisplay skipped: visible state unchanged");
-                return Ok(());
-            }
-            eval.resize_minibuffer_only_frames();
-            // GNU `redisplay_internal` lifts labeled restrictions first
-            // (`reset_outermost_restrictions`, src/xdisp.c:17415) and runs the
-            // window change functions next (`run_window_change_functions`,
-            // xdisp.c:17563), BEFORE any window is hscrolled or laid out
-            // (`redisplay_windows`, then `hscroll_windows` at xdisp.c:17942).
-            // A `window-size-change-functions` member therefore observes the
-            // window as the previous redisplay left it: a fresh buffer in a
-            // `truncate-lines` window with point past the right edge reads
-            // `window-hscroll' 0 there, and the ttykey `truncate' scene recorded
-            // exactly that from GNU while this path ran the hooks after layout
-            // and read the auto-hscroll of 85 it had just computed. Same hook
-            // pass per redisplay as before; only its position moved.
-            let saved = eval.edit.buffers.reset_outermost_restrictions();
-            let _ = crate::emacs_core::eval::lifecycle::run_redisplay_window_change_hooks(eval);
-            // GNU `redisplay_internal` calls `hscroll_window_tree` (src/xdisp.c)
-            // before laying out windows so each window's `hscroll` follows point;
-            // for a truncated line whose point has moved off the right edge (the
-            // `C-e` case, issue #140) this keeps the cursor visible. Updating
-            // `Window::Leaf.hscroll` here makes both the layout render and
-            // `(window-hscroll)` reflect the new value (no post-layout write-back).
-            super::display_query_hooks::update_auto_hscroll(eval);
-            let selected_frame_before_layout = eval.frames.selected_frame().map(|f| f.id);
-            let pass_considered_all_windows = current_matrices_cleared
-                || retry_all_windows
-                || eval.last_redisplay_signature.is_none()
-                || selected_frame_before_layout
-                    .and_then(|sf| eval.frames.get(sf))
-                    .is_some_and(|frame| {
-                        frame.redisplay_requested
-                            || eval.chrome_dirty.is_all_dirty_for(frame.selected_window)
-                    });
-            if !pass_considered_all_windows
-                && let Some(sf) = selected_frame_before_layout
-                && let Some(frame) = eval.frames.get_mut(sf)
-            {
-                frame.redisplay_requested = false;
-            }
-            let accepted_before = eval.redisplay_accepted_serial();
-            let has_fn = eval.redisplay_fn.is_some();
-            tracing::debug!("redisplay called (has_fn={})", has_fn);
-            eval.gnu_redisplay_hooks.garbaged_retry_budget =
-                super::redisplay_hooks::MAX_GARBAGED_FRAME_RETRIES
-                    .saturating_sub(garbaged_frame_retries) as u8;
-            if let Some(mut f) = eval.redisplay_fn.take() {
-                neovm_edit::emacs_core::indent::invalidate_current_column();
-                let outcome = eval.run_main_lisp_in_read_char(|ctx| f(ctx));
-                eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
-                if let Some(flow) = eval.take_mode_line_display_flow() {
-                    eval.echo_area_resize_exact_pending = false;
-                    eval.edit.buffers.restore_outermost_restrictions(saved);
-                    eval.redisplay_fn = Some(f);
-                    return Err(flow);
-                }
-                // Face realization also runs with the legacy hook policy. Its
-                // callback flow belongs to this restored transaction boundary,
-                // otherwise one failed lookup poisons subsequent redisplays.
-                if display_query_hooks::face_realization_enabled()?
-                    && let Some(flow) = eval.take_deferred_redisplay_layout_flow()
-                {
-                    eval.echo_area_resize_exact_pending = false;
-                    eval.edit.buffers.restore_outermost_restrictions(saved);
-                    eval.redisplay_fn = Some(f);
-                    return Err(flow);
-                }
-                eval.edit.buffers.restore_outermost_restrictions(saved);
-                eval.redisplay_fn = Some(f);
-                if outcome != RedisplayOutcome::Painted {
-                    // Nothing reached the screen (the display was busy in
-                    // another owner's pass or query, or the pass aborted): no
-                    // retry, and nothing is recorded, so the frame stays owed
-                    // to the next redisplay (C4b-redisplay R4). The frames this
-                    // pass un-garbaged were not painted either.
-                    eval.restore_garbaged_frames(&cleared_garbaged);
-                    return Ok(());
-                }
-            } else {
-                eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
-                eval.edit.buffers.restore_outermost_restrictions(saved);
-            }
-            // GNU xdisp.c:17971-17973: if a redisplayable frame became garbaged
-            // during the pass, abort before acknowledging display / clearing
-            // causes and retry from `retry:`.
-            if eval.any_visible_frame_garbaged()
-                && garbaged_frame_retries < super::redisplay_hooks::MAX_GARBAGED_FRAME_RETRIES
-            {
-                garbaged_frame_retries += 1;
-                retry_pass = true;
-                retry_all_windows = pre_all;
-                continue;
-            }
-            // GNU xdisp.c:18054-18067: on the single-window fast path, if a
-            // mid-pass hook (e.g. `redraw-frame`, `redraw-display`, or face
-            // invalidation) raised `fset_redisplay(sf)`, upgrade to cause 50
-            // (`windows_or_buffers_changed = 50`) and retry from `retry:`.
-            let sf_redisplay_raised = !pass_considered_all_windows
-                && selected_frame_before_layout
-                    .and_then(|sf| eval.frames.get(sf))
-                    .is_some_and(|frame| frame.redisplay_requested);
-            if sf_redisplay_raised
-                && end_of_pass_retries < super::redisplay_hooks::MAX_END_OF_PASS_RETRIES
-            {
-                if let Some(sf) = selected_frame_before_layout
-                    && let Some(frame) = eval.frames.get_mut(sf)
-                {
-                    frame.redisplay_requested = false;
-                }
-                end_of_pass_retries += 1;
-                retry_pass = true;
-                retry_all_windows = true;
-                continue;
-            }
-            // The layout pass inside `f` consumes any pending exact echo-area
-            // resize (GNU `resize_echo_area_exactly`). Clear it now, once per
-            // completed pass, so a later mid-command redisplay does not keep
-            // shrinking a freshly grown message.
-            eval.echo_area_resize_exact_pending = false;
-            for id in eval.frames.frame_list() {
-                if eval.frames.frame_redisplay_p(id)
-                    && let Some(frame) = eval.frames.get_mut(id)
-                {
-                    frame.redisplay_requested = false;
-                }
-            }
-            eval.clear_all_windows_obligation();
-            if eval.redisplay_accepted_serial() == accepted_before {
-                eval.clear_visible_window_redisplay_marks();
-            }
-            // The state this pass painted; recorded once per call, by the
-            // pass that ends the loop (C4b-redisplay R4), so a retried pass
-            // never records a frame a later pass repaints.
-            let painted_signature = eval.redisplay_signature();
-            // GNU xdisp.c:18158-18177: end-of-pass retry when visible frame
-            // count changed (cause 52), a pending resize actually changed frame
-            // bounds, or `selected_window` changed after `prepare_menu_bars`.
-            let visible_frames_changed =
-                eval.visible_redisplay_frame_count() != visible_frames_before;
-            let pending_resize_applied = eval.sync_pending_resize_events_for_redisplay()
-                | eval.do_pending_window_change(true);
-            let selected_window_changed = eval.gnu_selected_window() != selected_window_after_pre;
-            if (visible_frames_changed || pending_resize_applied || selected_window_changed)
-                && end_of_pass_retries < super::redisplay_hooks::MAX_END_OF_PASS_RETRIES
-            {
-                end_of_pass_retries += 1;
-                retry_pass = true;
-                retry_all_windows = visible_frames_changed || pending_resize_applied;
-                continue;
-            }
-            eval.record_redisplay_signature(painted_signature);
-            return Ok(());
-        }
-    }
-
-    /// Run `pre-redisplay-function` (the driver of the `pre-redisplay-functions`
-    /// hook) just before laying out, mirroring GNU `prepare_menu_bars`
-    /// (xdisp.c:14230-14246). Features such as `global-hl-line-mode`
-    /// (`global-hl-line-sticky-flag` = 'window) and the region overlay register
-    /// on `pre-redisplay-functions` and depend on this to refresh their overlays
-    /// before redisplay reads them; without it hl-line never highlights the
-    /// current line.
-    ///
-    /// `inhibit-redisplay` is bound to t (GNU's redisplay is already
-    /// `redisplaying_p`, and `run_redisplay_window_change_hooks` does the same)
-    /// so a nested redisplay triggered by a hook is a no-op; an error from the
-    /// hook is demoted (GNU calls via `dsafe_calln`, and the lisp driver wraps
-    /// each hook in `with-demoted-errors`).
-    #[doc(hidden)]
-    pub fn run_pre_redisplay_function(&mut self, windows: Value) {
-        let Some(function) = self.builtin_var_value(CommandLoopSymbol::PreRedisplayFunction.id())
-        else {
-            return;
-        };
-        if function.is_nil() {
-            return;
-        }
-        let specpdl_count = self.specpdl.len();
-        if let Err(flow) = self.try_specbind_or_unwind_to(
-            specpdl_count,
-            CommandLoopSymbol::InhibitRedisplay.id(),
-            Value::T,
-        ) {
-            tracing::debug!("pre-redisplay binding signalled (ignored): {flow:?}");
-            return;
-        }
-        // GNU `src/xdisp.c:14258` invokes `pre-redisplay-function` via
-        // `dsafe_calln (true, Vpre_redisplay_function, windows)` (`dsafe__call`
-        // at `src/xdisp.c:3124-3126`), binding both `inhibit-redisplay` and
-        // `inhibit-quit` so a pending `C-g` is never consumed and swallowed.
-        if let Err(flow) = self.try_specbind_or_unwind_to(
-            specpdl_count,
-            CommandLoopSymbol::InhibitQuit.id(),
-            Value::T,
-        ) {
-            tracing::debug!("pre-redisplay inhibit-quit binding signalled (ignored): {flow:?}");
-            return;
-        }
-        // GNU passes the list of windows being redisplayed: `t` makes
-        // `redisplay--pre-redisplay-functions` iterate every live window, nil
-        // runs the hooks for the selected window only.
-        let result = self.funcall_general(function, vec![windows]);
-        let result = self.unbind_to_with_result(specpdl_count, result);
-        if let Err(flow) = result {
-            tracing::debug!("pre-redisplay-function signalled (ignored): {flow:?}");
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn resize_minibuffer_only_frames(&mut self) {
-        if !self
-            .builtin_var_value(CommandLoopSymbol::ResizeMiniFrames.id())
-            .is_some_and(|value| value.is_truthy())
-        {
-            return;
-        }
-        let frames: Vec<Value> = self
-            .frames
-            .frame_list()
-            .into_iter()
-            .filter_map(|frame_id| {
-                self.frames.get(frame_id).and_then(|frame| {
-                    (frame.visibility.is_visible()
-                        && frame.minibuffer_window == Some(frame.root_window().id()))
-                    .then_some(Value::make_frame(frame_id.0))
-                })
-            })
-            .collect();
-        for frame in frames {
-            // GNU's fixed `Qwindow_resize_mini_frame` command symbol.
-            static WINDOW_RESIZE_MINI_FRAME: WellKnown = WellKnown::WindowResizeMiniFrame;
-            let _ = self.safe_funcall(Value::symbol(&WINDOW_RESIZE_MINI_FRAME), vec![frame]);
-        }
     }
 
     /// Whether a buffer the selected frame shows changed since redisplay last

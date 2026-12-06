@@ -670,6 +670,9 @@ impl WindowLayoutAttemptFreshness {
                 expected_after.source_buffer =
                     Self::late_chrome_source(&self.source_buffer, &after.source_buffer);
                 expected_after.source_layout_variables = after.source_layout_variables;
+                expected_after.body_redisplay = self
+                    .body_redisplay
+                    .with_late_chrome_display_var(after.body_redisplay);
                 // Late edits can move the existing start/point markers. Scroll
                 // settings, partitions and allocated capacity remain strict.
                 expected_after.window.window_start = after.window.window_start;
@@ -852,15 +855,13 @@ fn make_split_sibling(
         *history = WindowHistoryState::default();
         *position_markers = WindowPositionMarkerState::Detached;
         *window_end = WindowEndState::Unrecorded;
-        if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-            // GNU make_window starts old_buffer NIL and change_stamp zero.
-            // A cloned decoration is not a recorded redisplay epoch: the new
-            // leaf must run its first buffer-change callback even when it
-            // shows the reference's buffer. Each frame's exclusive mutator
-            // owns these numeric IDs/stamps; no shared Lisp state is added.
-            *old_buffer = None;
-            *change_stamp = None;
-        }
+        // GNU make_window starts old_buffer NIL and change_stamp zero.
+        // A cloned decoration is not a recorded redisplay epoch: the new
+        // leaf must run its first buffer-change callback even when it
+        // shows the reference's buffer. Each frame's exclusive mutator
+        // owns these numeric IDs/stamps; no shared Lisp state is added.
+        *old_buffer = None;
+        *change_stamp = None;
         if !same_buffer {
             *window_start = LispCharPos1::ONE;
             *point = LispCharPos1::ONE;

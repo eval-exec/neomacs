@@ -36,32 +36,18 @@ fn clean_context() -> (Context, [WindowId; 2]) {
 
 #[test]
 fn starting_and_ending_keyboard_macro_refreshes_all_mode_lines() {
-    for hooks in [false, true] {
-        let _policy = if hooks {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
-        let (mut eval, windows) = clean_context();
-        for (form, defining) in [("(start-kbd-macro nil)", true), ("(end-kbd-macro)", false)] {
-            let generation = eval.redisplay_generation();
-            eval.eval_str(form).expect("macro transition");
-            assert_eq!(
-                eval.eval_str("defining-kbd-macro").unwrap().is_truthy(),
-                defining
-            );
-            assert_ne!(
-                eval.redisplay_generation(),
-                generation,
-                "{form}, hooks={hooks}"
-            );
-            for window in windows {
-                assert!(
-                    eval.chrome_dirty().is_dirty(window),
-                    "{form}, hooks={hooks}"
-                );
-                eval.note_chrome_generated(window);
-            }
+    let (mut eval, windows) = clean_context();
+    for (form, defining) in [("(start-kbd-macro nil)", true), ("(end-kbd-macro)", false)] {
+        let generation = eval.redisplay_generation();
+        eval.eval_str(form).expect("macro transition");
+        assert_eq!(
+            eval.eval_str("defining-kbd-macro").unwrap().is_truthy(),
+            defining
+        );
+        assert_ne!(eval.redisplay_generation(), generation, "{form}");
+        for window in windows {
+            assert!(eval.chrome_dirty().is_dirty(window), "{form}");
+            eval.note_chrome_generated(window);
         }
     }
 }
@@ -83,12 +69,7 @@ fn observe_recursive_entry(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 
 #[test]
 fn recursive_edit_entry_and_unwind_refresh_all_mode_lines() {
-    for hooks in [false, true] {
-        let _policy = if hooks {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         for abort in [false, true] {
             let (mut eval, windows) = clean_context();
             eval.register_subr(SubrSpec::new(
@@ -140,7 +121,7 @@ fn recursive_edit_entry_and_unwind_refresh_all_mode_lines() {
             for window in windows {
                 assert!(
                     eval.chrome_dirty().is_dirty(window),
-                    "recursive-edit unwind, abort={abort}, hooks={hooks}"
+                    "recursive-edit unwind, abort={abort}"
                 );
             }
         }

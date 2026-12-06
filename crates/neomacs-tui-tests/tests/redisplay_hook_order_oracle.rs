@@ -254,9 +254,6 @@ fn run_probe(name: &str, program: PathBuf, scenario: Scenario, extra: &[&str]) -
         .env("TMPDIR", home.path())
         .env("D5_HOOK_ORDER_CASE", scenario.name())
         .env("D5_HOOK_ORDER_OUT", &out);
-    if name == "Neomacs" {
-        launch = launch.env("NEOMACS_REDISPLAY_GNU_HOOKS", "on");
-    }
     let mut session = TuiSession::spawn_launch_on_terminal(
         launch,
         name,

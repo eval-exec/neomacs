@@ -532,9 +532,9 @@ where
                 boundary == GnuMiniEobSourceBoundary::FreshLineAfterBufferNewline,
             crate::buffer_source::row_lifecycle::BufferSourceEobTailProgress::Complete => false,
         }
-        && source_render.output_render().with_output_target_parts(|_, _, eval| {
-            eval.gnu_redisplay_hooks_policy_enabled() && eval.gnu_redisplay_transaction_active()
-        })
+        && source_render
+            .output_render()
+            .with_output_target_parts(|_, _, eval| eval.gnu_redisplay_transaction_active())
     {
         // GNU row_for_charpos_p admits a continued string row or an explicit
         // cursor property, but an ordinary overlay newline cannot own point.

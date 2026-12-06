@@ -480,6 +480,7 @@ fn probe_row_stays_out_after_a_restored_narrowing() {
     install_recording_fontification_hook(&mut eval, "p640-restored-narrow-calls");
     let mut engine = LayoutEngine::new_without_font_metrics();
     engine.layout_frame_rust(&mut eval, frame_id);
+    eval.settle_gnu_redisplay_marks_for_test();
     let buffer_z = eval
         .buffer_manager()
         .get(buffer_id)
@@ -588,7 +589,6 @@ fn probe_row_runs_for_unknown_accuracy_while_body_rows_still_reuse() {
     // Direct engine calls intentionally do not own RedisplayTransaction's
     // pending scopes. Keep those unrelated refusal inputs out of this cache
     // authority test; actual whole-frame acceptance still stamps accuracy.
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let text = ("a".repeat(150) + "\n").repeat(60);
     let (mut eval, frame_id, buffer_id, window_id) = tty_probe_frame(&text, 160, 37);
     eval.edit.buffers.set_current(buffer_id);
@@ -609,6 +609,7 @@ fn probe_row_runs_for_unknown_accuracy_while_body_rows_still_reuse() {
     let target = DisplayWindowId::new(window_id.0 as i64);
     let mut engine = LayoutEngine::new_without_font_metrics();
     engine.layout_frame_rust(&mut eval, frame_id);
+    eval.settle_gnu_redisplay_marks_for_test();
     let buffer_z = eval
         .buffer_manager()
         .get(buffer_id)

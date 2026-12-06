@@ -2641,14 +2641,10 @@ pub fn builtin_rename_buffer(eval: &mut super::eval::Context, args: Vec<Value>) 
     // `update_mode_lines` even when CURRENT-BUFFER is offscreen, which makes
     // a subsequent file/Dired buffer switch rebuild the selected window's
     // menu as well as its chrome.
-    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        // GNU bset_update_mode_line is SOME. The typed helper marks only
-        // windows sharing this buffer's text and requests the menu rebuild.
-        // Broad chrome cache dirtiness would evaluate unrelated :eval forms.
-        eval.gnu_mark_buffer_mode_line(current_id);
-    } else {
-        eval.request_global_mode_line_update();
-    }
+    // GNU bset_update_mode_line is SOME. The typed helper marks only
+    // windows sharing this buffer's text and requests the menu rebuild.
+    // Broad chrome cache dirtiness would evaluate unrelated :eval forms.
+    eval.gnu_mark_buffer_mode_line(current_id);
 
     // GNU `Frename_buffer` (buffer.c:1726) runs `buffer-list-update-hook'
     // after updating the buffer's name in `Vbuffer_alist', unless the buffer

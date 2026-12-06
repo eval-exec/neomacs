@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::window_layout::WindowPartitionSignature;
-use neovm_core::emacs_core::eval::RedisplayHookPolicyGuard;
 use neovm_core::window::PresentedWindowRegions;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -140,12 +139,7 @@ fn partition_outer_and_non_chrome_match_ignores_chrome_height_only() {
     assert!(!sig_base.outer_and_non_chrome_match(sig_margin));
 }
 
-fn assert_f4_skip_and_wake_contract(gnu_hooks: bool) {
-    let _policy = if gnu_hooks {
-        RedisplayHookPolicyGuard::gnu()
-    } else {
-        RedisplayHookPolicyGuard::legacy()
-    };
+fn assert_f4_skip_and_wake_contract() {
     let (mut eval, frame_id, _w1, w2, _b1, _b2) = split_two_window_eval();
     let w2_disp = DisplayWindowId::new(w2.0 as i64);
     let engine = Rc::new(RefCell::new(
@@ -184,7 +178,7 @@ fn assert_f4_skip_and_wake_contract(gnu_hooks: bool) {
     assert_eq!(counter(&mut eval, "f4u-ml2"), 0, "w2 mode-line skipped");
     assert!(
         engine.borrow().gnu_skipped_window_ids.contains(&w2_disp),
-        "w2 must take GnuNoRedisplaySkip (gnu_hooks={gnu_hooks})"
+        "w2 must take GnuNoRedisplaySkip"
     );
     let carried_accuracy = eval
         .frame_manager()
@@ -285,21 +279,11 @@ fn assert_f4_skip_and_wake_contract(gnu_hooks: bool) {
 }
 
 #[test]
-fn gnu_no_redisplay_skip_and_wake_legacy_policy() {
-    assert_f4_skip_and_wake_contract(false);
-}
-
-#[test]
 fn gnu_no_redisplay_skip_and_wake_gnu_hooks_policy() {
-    assert_f4_skip_and_wake_contract(true);
+    assert_f4_skip_and_wake_contract();
 }
 
-fn assert_set_window_cursor_type_wakes_and_repaints(gnu_hooks: bool) {
-    let _policy = if gnu_hooks {
-        RedisplayHookPolicyGuard::gnu()
-    } else {
-        RedisplayHookPolicyGuard::legacy()
-    };
+fn assert_set_window_cursor_type_wakes_and_repaints() {
     let (mut eval, frame_id, _w1, w2, _b1, _b2) = split_two_window_eval();
     let w2_disp = DisplayWindowId::new(w2.0 as i64);
     let engine = Rc::new(RefCell::new(
@@ -317,7 +301,7 @@ fn assert_set_window_cursor_type_wakes_and_repaints(gnu_hooks: bool) {
     assert_eq!(
         initial_cursor_kind,
         Some(neovm_core::window::WindowCursorKind::HollowBox),
-        "baseline non-selected w2 cursor is hollow box (gnu_hooks={gnu_hooks})"
+        "baseline non-selected w2 cursor is hollow box"
     );
 
     // 1. Set global header-line-format from b1 so w2 skips with pending chrome.
@@ -352,12 +336,12 @@ fn assert_set_window_cursor_type_wakes_and_repaints(gnu_hooks: bool) {
     assert_eq!(
         counter(&mut eval, "f4u-hl2"),
         1,
-        "set-window-cursor-type wakes w2 header-line (gnu_hooks={gnu_hooks})"
+        "set-window-cursor-type wakes w2 header-line"
     );
     assert_eq!(
         counter(&mut eval, "f4u-ml2"),
         1,
-        "set-window-cursor-type wakes w2 mode-line (gnu_hooks={gnu_hooks})"
+        "set-window-cursor-type wakes w2 mode-line"
     );
     assert!(!engine.borrow().gnu_skipped_window_ids.contains(&w2_disp));
     let bar_cursor_kind = eval
@@ -369,7 +353,7 @@ fn assert_set_window_cursor_type_wakes_and_repaints(gnu_hooks: bool) {
     assert_eq!(
         bar_cursor_kind,
         Some(neovm_core::window::WindowCursorKind::Bar),
-        "w2 physical cursor repainted to Bar (gnu_hooks={gnu_hooks})"
+        "w2 physical cursor repainted to Bar"
     );
 
     // 3. Even a SAME-VALUE (set-window-cursor-type w2 'bar) after a new skip
@@ -395,19 +379,14 @@ fn assert_set_window_cursor_type_wakes_and_repaints(gnu_hooks: bool) {
     assert_eq!(
         counter(&mut eval, "f4u-ml2"),
         1,
-        "same-value set-window-cursor-type still wakes w2 (gnu_hooks={gnu_hooks})"
+        "same-value set-window-cursor-type still wakes w2"
     );
     assert!(!engine.borrow().gnu_skipped_window_ids.contains(&w2_disp));
 }
 
 #[test]
-fn set_window_cursor_type_wakes_and_repaints_legacy_policy() {
-    assert_set_window_cursor_type_wakes_and_repaints(false);
-}
-
-#[test]
 fn set_window_cursor_type_wakes_and_repaints_gnu_hooks_policy() {
-    assert_set_window_cursor_type_wakes_and_repaints(true);
+    assert_set_window_cursor_type_wakes_and_repaints();
 }
 
 fn run_counted_redisplay_pass(
@@ -439,7 +418,6 @@ fn run_counted_redisplay_pass(
 ///     when laid out so subsequent idle redisplays take the fast-exit again.
 #[test]
 fn invisible_frame_and_one_row_window_marks_restore_idle_fast_exit() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, frame_id, _w1, w2, b1, b2) = split_two_window_eval();
     let engine = Rc::new(RefCell::new(
         crate::font::metrics::test_catalog::layout_engine(),
@@ -456,8 +434,9 @@ fn invisible_frame_and_one_row_window_marks_restore_idle_fast_exit() {
         "settled frame takes idle fast-exit"
     );
 
-    // (a) Create an invisible frame and mark its root window (same path as
-    // `(set-window-start (frame-root-window hidden) 1)`).
+    // (a) Create an invisible frame (and settle its initial GNU
+    // window-change hook pass once) and then mark its root window (same path
+    // as `(set-window-start (frame-root-window hidden) 1)`).
     let hidden_fid = eval
         .frame_manager_mut()
         .create_frame("hidden-posframe", 200, 100, b1);
@@ -469,6 +448,12 @@ fn invisible_frame_and_one_row_window_marks_restore_idle_fast_exit() {
         frame.visibility = neovm_core::window::FrameVisibility::Invisible;
         frame.selected_window
     };
+    run_counted_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(
+        run_counted_redisplay_pass(&mut eval, &engine, frame_id, false),
+        0,
+        "settled frame with invisible child frame takes idle fast-exit"
+    );
     eval.gnu_mark_window_redisplay(hidden_root);
     assert_eq!(
         run_counted_redisplay_pass(&mut eval, &engine, frame_id, false),

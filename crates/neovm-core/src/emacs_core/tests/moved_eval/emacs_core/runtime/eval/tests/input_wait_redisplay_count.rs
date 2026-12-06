@@ -69,7 +69,6 @@ fn assert_pre_count(eval: &mut Context, expected: i64) {
 
 #[test]
 fn command_input_idle_maintenance_deadlines_do_not_replay_pre_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     for deadlines in [0, 1, 8] {
         let mut eval = counted_context();
         let calls = install_no_progress_deadlines(&mut eval, deadlines);
@@ -92,7 +91,6 @@ fn command_input_idle_maintenance_deadlines_do_not_replay_pre_redisplay() {
 
 #[test]
 fn native_publication_and_deferral_deadlines_do_not_replay_pre_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     for publication in [
         DisplayMaintenancePublication::PublishedNatively,
         DisplayMaintenancePublication::Deferred,
@@ -115,7 +113,6 @@ fn native_publication_and_deferral_deadlines_do_not_replay_pre_redisplay() {
 
 #[test]
 fn command_input_queued_unread_key_bypasses_pre_redisplay_and_maintenance() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     eval.eval_str("(setq unread-command-events '(120))")
         .expect("one already queued command event");
@@ -131,7 +128,6 @@ fn command_input_queued_unread_key_bypasses_pre_redisplay_and_maintenance() {
 
 #[test]
 fn command_input_idle_maintenance_preserves_real_resize_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     let calls = install_no_progress_deadlines(&mut eval, 8);
     let owner = InputGateOwner::install(&mut eval);
@@ -170,7 +166,6 @@ fn command_input_idle_maintenance_preserves_real_resize_redisplay() {
 
 #[test]
 fn command_input_idle_maintenance_preserves_monitor_hook_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     let calls = Rc::new(Cell::new(0));
     let observed = Rc::clone(&calls);
@@ -230,7 +225,6 @@ fn command_input_idle_maintenance_preserves_monitor_hook_redisplay() {
 
 #[test]
 fn command_input_idle_maintenance_preserves_pending_safe_funcall_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     eval.eval_str(
         "(progn
@@ -279,7 +273,6 @@ fn command_input_idle_maintenance_preserves_pending_safe_funcall_redisplay() {
 
 #[test]
 fn command_input_idle_maintenance_preserves_bound_window_close_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     install_minimal_special_event_command_runtime(&mut eval);
     eval.eval_str(
@@ -352,7 +345,6 @@ fn command_input_idle_maintenance_preserves_bound_window_close_redisplay() {
 fn wait_service_pending_safe_funcall_redisplays_without_timer_activity() {
     use crate::emacs_core::wait::{WaitContextExt, WaitRequest};
 
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     eval.eval_str(
         "(progn
@@ -486,7 +478,6 @@ fn bounded_native_maintenance_wait(
 fn native_maintenance_wait_redisplays_timer_fired_inside_the_wait() {
     use std::sync::atomic::Ordering;
 
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     eval.eval_str(
         "(progn
@@ -545,7 +536,6 @@ fn native_maintenance_wait_redisplays_timer_fired_inside_the_wait() {
 fn native_maintenance_wait_redisplays_process_filter_changes() {
     use std::sync::atomic::Ordering;
 
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     eval.eval_str(
         "(progn
@@ -600,7 +590,6 @@ fn native_maintenance_wait_redisplays_after_block_exit_sentinel_without_eof() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     eval.eval_str(
         "(progn
@@ -731,7 +720,6 @@ fn tracked_motion(frame: u64, x: f32, y: f32) -> InputEvent {
 /// preliminary redisplay runs.
 #[test]
 fn suppressed_motion_wake_does_not_replay_pre_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, owner, frame) = motion_fixture();
     let (gate, publication) = owner.gate(vec![tracked_motion(frame, 10.0, 20.0)]);
     gate.arm(&mut eval, WaitWitness::InputWaitEntered);
@@ -748,7 +736,6 @@ fn suppressed_motion_wake_does_not_replay_pre_redisplay() {
 /// consumes in the same wake still owes its redisplay, in either order.
 #[test]
 fn consumed_event_beside_suppressed_motion_keeps_its_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     for motion_first in [true, false] {
         let (mut eval, owner, frame) = motion_fixture();
         let motion = tracked_motion(frame, 10.0, 20.0);
@@ -784,7 +771,6 @@ fn consumed_event_beside_suppressed_motion_keeps_its_redisplay() {
 /// performs the final redisplay.
 #[test]
 fn queued_host_burst_runs_one_initial_redisplay_then_skips_until_queue_drains() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     let owner = InputGateOwner::install(&mut eval);
     owner
@@ -826,7 +812,6 @@ fn queued_host_burst_runs_one_initial_redisplay_then_skips_until_queue_drains() 
 /// skipped even if a timer is due.
 #[test]
 fn due_timer_under_pending_input_does_not_force_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = counted_context();
     eval.eval_str(
         "(setq burst-timer-runs 0)

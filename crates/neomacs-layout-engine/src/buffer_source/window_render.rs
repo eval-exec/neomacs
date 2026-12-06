@@ -604,10 +604,6 @@ where
             && state
                 .output_mut()
                 .evaluator()
-                .gnu_redisplay_hooks_policy_enabled()
-            && state
-                .output_mut()
-                .evaluator()
                 .gnu_redisplay_transaction_active()
         {
             // GNU resize_mini_window already measured and committed allocation.

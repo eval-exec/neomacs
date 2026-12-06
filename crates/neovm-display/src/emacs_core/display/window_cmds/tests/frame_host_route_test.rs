@@ -1287,10 +1287,12 @@ fn main_and_worker_modify_frame_title_and_name_reach_display_host() {
     let run_seq = |worker: bool| {
         let (mut ev, host, root) = hosted();
         // Ensure root starts with implicit name (matching x-create-frame without name)
-        // and clean chrome so we observe the exact false -> true transition.
+        // and settle the initial GNU redisplay scope so we observe the exact
+        // false -> true transition.
         ev.frame_manager_mut().get_mut(root).unwrap().explicit_name = false;
         let sel_win = ev.frame_manager().get(root).unwrap().selected_window;
         ev.note_chrome_generated(sel_win);
+        ev.settle_gnu_redisplay_marks_for_test();
         let eval_step = |ev: &mut Context, form: &str| {
             if worker {
                 assert_eq!(on_worker(ev, form), "ok", "{form}");
@@ -1371,6 +1373,7 @@ fn main_and_worker_modify_frame_title_and_name_reach_display_host() {
         ev.frame_manager_mut().get_mut(root).unwrap().explicit_name = false;
         let sel_win = ev.frame_manager().get(root).unwrap().selected_window;
         ev.note_chrome_generated(sel_win);
+        ev.settle_gnu_redisplay_marks_for_test();
         let eval_step = |ev: &mut Context, form: &str| {
             if worker {
                 assert_eq!(on_worker(ev, form), "ok", "{form}");

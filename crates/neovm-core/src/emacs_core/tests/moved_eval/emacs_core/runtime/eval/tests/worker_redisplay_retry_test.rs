@@ -61,61 +61,49 @@ fn selected_frame_id(eval: &Context) -> crate::window::FrameId {
 /// signature, so the next NON-forced redisplay still paints.
 #[test]
 fn a_retry_pass_that_hits_busy_ends_the_call_unrecorded() {
-    for gnu in [false, true] {
-        let _policy = if gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
-        let mut eval = fixture(|_| ());
-        let frame = selected_frame_id(&eval);
-        let passes = Rc::new(Cell::new(0usize));
-        let counted = passes.clone();
-        eval.install_frontend_redisplay(move |eval| {
-            let n = counted.get() + 1;
-            counted.set(n);
-            match n {
-                // Pass 1 garbages its frame: GNU retries (xdisp.c:17971).
-                1 => {
-                    eval.set_frame_garbaged(frame);
-                    RedisplayOutcome::Painted
-                }
-                // The retry finds the display held elsewhere, and the frame
-                // is garbaged again: without the Busy stop the loop would
-                // spin into another pass against a busy display.
-                2 => {
-                    eval.set_frame_garbaged(frame);
-                    RedisplayOutcome::Busy
-                }
-                _ => {
-                    accept_selected_frame(eval);
-                    RedisplayOutcome::Painted
-                }
+    let mut eval = fixture(|_| ());
+    let frame = selected_frame_id(&eval);
+    let passes = Rc::new(Cell::new(0usize));
+    let counted = passes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        let n = counted.get() + 1;
+        counted.set(n);
+        match n {
+            // Pass 1 garbages its frame: GNU retries (xdisp.c:17971).
+            1 => {
+                eval.set_frame_garbaged(frame);
+                RedisplayOutcome::Painted
             }
-        });
-        eval.eval_str("(redisplay t)").expect("redisplay");
-        assert_eq!(
-            passes.get(),
-            2,
-            "gnu={gnu}: Busy ends the loop, no third pass"
-        );
-        eval.eval_str("(redisplay)").expect("non-forced redisplay");
-        assert_eq!(
-            passes.get(),
-            3,
-            "gnu={gnu}: nothing was recorded, so the frame is still owed"
-        );
-    }
+            // The retry finds the display held elsewhere, and the frame
+            // is garbaged again: without the Busy stop the loop would
+            // spin into another pass against a busy display.
+            2 => {
+                eval.set_frame_garbaged(frame);
+                RedisplayOutcome::Busy
+            }
+            _ => {
+                accept_selected_frame(eval);
+                RedisplayOutcome::Painted
+            }
+        }
+    });
+    eval.eval_str("(redisplay t)").expect("redisplay");
+    assert_eq!(passes.get(), 2, "Busy ends the loop, no third pass");
+    eval.eval_str("(redisplay)").expect("non-forced redisplay");
+    assert_eq!(
+        passes.get(),
+        3,
+        "nothing was recorded, so the frame is still owed"
+    );
 }
 
-/// Row 2 (legacy): the painted state is recorded once per call, by the pass
+/// Row 2: the painted state is recorded once per call, by the pass
 /// that ends the loop. Pass 1 paints and an end-of-pass retry follows (the
 /// selected window changed after `prepare_menu_bars`, xdisp.c:18174-18177);
 /// the retry is Busy. Recording per pass would have stored pass 1's state and
 /// the next non-forced redisplay would skip a frame that was never finished.
 #[test]
 fn a_painted_pass_followed_by_a_busy_retry_records_nothing() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut eval = fixture(|_| ());
     let other = eval
         .eval_str(
@@ -176,7 +164,6 @@ fn garbage_selected_frame(
 /// the garbaged flag with a retry pass and repaints.
 #[test]
 fn a_frame_garbaged_by_a_worker_mid_call_is_consumed_by_the_marker_holder() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut eval = fixture(|eval| {
         eval.register_subr(SubrSpec::new(
             "r4-garbage-frame",
@@ -229,7 +216,6 @@ fn a_frame_garbaged_by_a_worker_mid_call_is_consumed_by_the_marker_holder() {
 /// fails to compile if the feature is off).
 #[test]
 fn a_painted_pass_and_a_painted_retry_record_the_signature_exactly_once() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut eval = fixture(|_| ());
     // Wiring check: a plain painted redisplay counts one write.
     eval.install_frontend_redisplay(|eval| {
@@ -290,80 +276,55 @@ fn a_painted_pass_and_a_painted_retry_record_the_signature_exactly_once() {
 /// exactly that.
 #[test]
 fn a_nested_redisplay_inside_a_frontend_pass_matches_main_in_a_single_owner_session() {
-    for gnu in [false, true] {
-        let _policy = if gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
-        let mut eval = fixture(|_| ());
-        let paints = Rc::new(Cell::new(0usize));
-        let nested = Rc::new(Cell::new(None::<(usize, u64, usize)>));
-        let (painted, observed) = (paints.clone(), nested.clone());
-        eval.install_frontend_redisplay(move |eval| {
-            painted.set(painted.get() + 1);
-            if observed.get().is_none() {
-                // A recursive edit entered inside this pass releases the
-                // marker and redisplays from the same owner.
-                eval.release_world_redisplay_marker();
-                let pre_before = eval
-                    .eval_str("(length r4-pre)")
-                    .ok()
-                    .and_then(|v| v.as_fixnum())
-                    .unwrap_or(0) as usize;
-                let paints_before = painted.get();
-                reset_redisplay_signature_writes_for_test();
-                eval.eval_str("(redisplay t)").expect("nested redisplay");
-                let pre_after = eval
-                    .eval_str("(length r4-pre)")
-                    .ok()
-                    .and_then(|v| v.as_fixnum())
-                    .unwrap_or(0) as usize;
-                observed.set(Some((
-                    pre_after - pre_before,
-                    redisplay_signature_writes_for_test(),
-                    painted.get() - paints_before,
-                )));
-            }
-            accept_selected_frame(eval);
-            RedisplayOutcome::Painted
-        });
-        eval.eval_str("(redisplay t)").expect("outer redisplay");
-        let (hooks, writes, nested_paints) = nested.get().expect("nested redisplay observed");
-        assert_eq!(
-            nested_paints, 0,
-            "gnu={gnu}: the nested redisplay paints nothing (as main)"
-        );
-        if gnu {
-            assert_eq!((hooks, writes), (0, 0), "GNU hooks: early return, as main");
-        } else {
-            assert_eq!(
-                (hooks, writes),
-                (1, 1),
-                "legacy: hooks run and the None arm records once, as main"
-            );
+    let mut eval = fixture(|_| ());
+    let paints = Rc::new(Cell::new(0usize));
+    let nested = Rc::new(Cell::new(None::<(usize, u64, usize)>));
+    let (painted, observed) = (paints.clone(), nested.clone());
+    eval.install_frontend_redisplay(move |eval| {
+        painted.set(painted.get() + 1);
+        if observed.get().is_none() {
+            // A recursive edit entered inside this pass releases the
+            // marker and redisplays from the same owner.
+            eval.release_world_redisplay_marker();
+            let pre_before = eval
+                .eval_str("(length r4-pre)")
+                .ok()
+                .and_then(|v| v.as_fixnum())
+                .unwrap_or(0) as usize;
+            let paints_before = painted.get();
+            reset_redisplay_signature_writes_for_test();
+            eval.eval_str("(redisplay t)").expect("nested redisplay");
+            let pre_after = eval
+                .eval_str("(length r4-pre)")
+                .ok()
+                .and_then(|v| v.as_fixnum())
+                .unwrap_or(0) as usize;
+            observed.set(Some((
+                pre_after - pre_before,
+                redisplay_signature_writes_for_test(),
+                painted.get() - paints_before,
+            )));
         }
-    }
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    eval.eval_str("(redisplay t)").expect("outer redisplay");
+    let (hooks, writes, nested_paints) = nested.get().expect("nested redisplay observed");
+    assert_eq!(nested_paints, 0, "the nested redisplay paints nothing");
+    assert_eq!((hooks, writes), (0, 0), "GNU hooks: early return");
 }
 
 /// R4 review N3: a call whose pass is Busy painted nothing, so the garbaged
 /// frames its pass cleared stay garbaged for the next redisplay.
 #[test]
 fn a_busy_pass_leaves_garbaged_frames_garbaged() {
-    for gnu in [false, true] {
-        let _policy = if gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
-        let mut eval = fixture(|_| ());
-        let frame = selected_frame_id(&eval);
-        eval.install_frontend_redisplay(|_| RedisplayOutcome::Busy);
-        eval.set_frame_garbaged(frame);
-        eval.eval_str("(redisplay t)").expect("busy redisplay");
-        assert!(
-            eval.frame_manager().get(frame).expect("frame").garbaged,
-            "gnu={gnu}: the busy pass painted nothing; the frame is still garbaged"
-        );
-    }
+    let mut eval = fixture(|_| ());
+    let frame = selected_frame_id(&eval);
+    eval.install_frontend_redisplay(|_| RedisplayOutcome::Busy);
+    eval.set_frame_garbaged(frame);
+    eval.eval_str("(redisplay t)").expect("busy redisplay");
+    assert!(
+        eval.frame_manager().get(frame).expect("frame").garbaged,
+        "the busy pass painted nothing; the frame is still garbaged"
+    );
 }

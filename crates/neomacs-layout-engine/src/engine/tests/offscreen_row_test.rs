@@ -3159,7 +3159,6 @@ fn idle_worker_prefix_publication_does_not_repeat_logical_redisplay() {
         }
     }
 
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let line = "ordinary offscreen text\n";
     let (mut eval, frame, _, window) = incr_editing_frame(&line.repeat(300), 800, 600);
     assert!(eval.frame_manager_mut().select_frame(frame));

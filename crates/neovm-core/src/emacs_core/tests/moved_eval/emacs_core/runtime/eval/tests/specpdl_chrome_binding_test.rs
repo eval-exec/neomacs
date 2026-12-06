@@ -6,7 +6,7 @@
 //! the display-variable counter are the existing copied observers. Assertions
 //! are unchanged.
 
-use crate::emacs_core::eval::{Context, RedisplayHookPolicyGuard};
+use crate::emacs_core::eval::Context;
 use crate::window::DisplayFrameManagerExt;
 use neovm_value::intern::intern;
 use neovm_value::value::Value;
@@ -54,7 +54,6 @@ fn chrome_context(name: &'static str) -> (Context, Rc<RefCell<Vec<String>>>) {
 #[test]
 fn local_chrome_binding_repaints_the_bound_format_without_a_force() {
     // This spy acknowledges text, but does not seal a GNU accepted frame.
-    let _policy = RedisplayHookPolicyGuard::legacy();
     for name in ["mode-line-format", "header-line-format", "tab-line-format"] {
         let (mut eval, rendered) = chrome_context(name);
         eval.redisplay().expect("initial presentation");
@@ -70,7 +69,6 @@ fn local_chrome_binding_repaints_the_bound_format_without_a_force() {
 
 #[test]
 fn local_chrome_unwind_repaints_the_restored_format_without_a_force() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     for name in ["mode-line-format", "header-line-format", "tab-line-format"] {
         let (mut eval, rendered) = chrome_context(name);
         let scope = eval.specpdl_len_for_test();
@@ -91,7 +89,6 @@ fn local_chrome_unwind_repaints_the_restored_format_without_a_force() {
 
 #[test]
 fn local_chrome_alias_binding_repaints_bound_and_restored_formats() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     for name in ["mode-line-format", "header-line-format", "tab-line-format"] {
         let (mut eval, rendered) = chrome_context(name);
         eval.eval_str(&format!("(defvaralias 'ttykey-chrome-alias '{name})"))
@@ -222,7 +219,6 @@ fn non_chrome_local_bindings_do_not_publish_chrome() {
 
 #[test]
 fn f1_non_selected_visible_frame_let_triggers_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     let b1 = eval
         .edit
@@ -282,7 +278,6 @@ fn f1_non_selected_visible_frame_let_triggers_redisplay() {
 
 #[test]
 fn f2_uncacheable_wrap_prefix_preserves_idle_redisplay_skip() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     let b1 = eval
         .edit
@@ -300,6 +295,7 @@ fn f2_uncacheable_wrap_prefix_preserves_idle_redisplay_skip() {
         if let Some(buf) = eval.edit.buffers.get(b1) {
             buf.reset_unchanged_region();
         }
+        eval.accept_all_frames_for_test();
     }));
 
     // >4 KB wrap-prefix exceeds MAX_STRING_BYTES (4096) -> fail-closed Uncacheable
@@ -350,7 +346,6 @@ fn f2_uncacheable_wrap_prefix_preserves_idle_redisplay_skip() {
 
 #[test]
 fn f4_global_chrome_write_scopes_to_current_buffer_like_gnu_set_buffer_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = crate::test_utils::new_context();
     let b1 = eval
         .edit
@@ -398,7 +393,6 @@ fn f4_global_chrome_write_scopes_to_current_buffer_like_gnu_set_buffer_redisplay
 #[test]
 fn n1_window_scroll_functions_in_place_setcdr_invalidates_pass_memo() {
     use crate::emacs_core::xdisp::XdispContextExt as _;
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     let b1 = eval
         .edit

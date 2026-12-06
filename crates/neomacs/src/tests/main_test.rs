@@ -853,14 +853,14 @@ fn rejected_chrome_convergence_restores_the_last_accepted_window_end() {
     let seen_provisional_ends = list_to_vec(
         &eval
             .eval_str("neomacs-rejected-end-seen")
-            .expect("provisional ends observed by chrome"),
+            .expect("ends observed by snapshot chrome"),
     )
-    .expect("provisional end list");
+    .expect("snapshot end list");
     assert!(
         seen_provisional_ends
             .iter()
-            .any(|end| end.as_fixnum().is_some_and(|pos| pos != accepted_end)),
-        "chrome must observe the speculative body's provisional end before rejection: {seen_provisional_ends:?}"
+            .all(|end| end.as_fixnum() == Some(accepted_end)),
+        "renderer-inert snapshot must not leak speculative window ends: {seen_provisional_ends:?}"
     );
     let after = eval
         .eval_form(Value::list(vec![
@@ -873,15 +873,17 @@ fn rejected_chrome_convergence_restores_the_last_accepted_window_end() {
         .expect("stored end position");
     assert_eq!(
         after, accepted_end,
-        "a rejected body's provisional end is visible to its chrome, but must never become previous accepted viewport evidence"
+        "a rejected snapshot must never alter accepted viewport evidence"
     );
 
-    // 2. Live `Redisplay` exhausts the same 2 converging attempts, rolls back
-    //    those rejected attempts, then publishes one callback-inhibited
+    // 2. Live `Redisplay` exposes each attempt's speculative body end to its
+    //    chrome, exhausts the same 2 converging attempts, rolls back those
+    //    rejected attempts, then publishes one callback-inhibited
     //    ExhaustionSnapshot (GNU safety net) with reused chrome and live margins.
     eval.eval_str(
         "(progn
            (setq neomacs-rejected-end-attempt 0)
+           (setq neomacs-rejected-end-seen nil)
            (set-window-margins (selected-window) 0 0))",
     )
     .expect("reset counter and margins for live redisplay");
@@ -891,6 +893,18 @@ fn rejected_chrome_convergence_restores_the_last_accepted_window_end() {
         super::super::frame_layout::FrameLayoutPurpose::Redisplay,
     )
     .expect("live redisplay must publish callback-inhibited ExhaustionSnapshot at exhaustion");
+    let redisplay_seen_ends = list_to_vec(
+        &eval
+            .eval_str("neomacs-rejected-end-seen")
+            .expect("provisional ends observed by redisplay chrome"),
+    )
+    .expect("redisplay provisional end list");
+    assert!(
+        redisplay_seen_ends
+            .iter()
+            .any(|end| end.as_fixnum().is_some_and(|pos| pos != accepted_end)),
+        "live redisplay chrome must observe the speculative body's provisional end: {redisplay_seen_ends:?}"
+    );
     assert_eq!(
         eval.eval_str("neomacs-rejected-end-attempt")
             .expect("redisplay attempt count")
@@ -1612,6 +1626,7 @@ fn current_fresh_window_end_does_not_reenter_the_layout_adapter() {
     .activate(&mut eval)
     .expect("activate current presentation");
     drop(activated);
+    eval.settle_gnu_redisplay_marks_for_test();
     let expected = eval
         .eval_form(Value::list(vec![
             Value::symbol("window-end"),
@@ -1860,7 +1875,6 @@ fn synchronous_window_end_uses_the_final_source_buffer_identity() {
 /// borrow panic.
 #[test]
 fn redisplay_from_a_fontifier_inside_a_window_end_query_does_not_panic() {
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let (mut eval, _buffer_id, frame_id, window_id) = initialized_redisplay_test_frame(
         "query-reentrant-redisplay",
         800,
@@ -1934,7 +1948,6 @@ fn synchronous_window_end_fontification_message_reenters_geometry_preparation() 
     use neovm_core::emacs_core::eval::data::window_layout_query::WindowLayoutQueryAdapter;
     use std::cell::Cell;
 
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let (mut eval, _buffer_id, frame_id, window_id) = initialized_redisplay_test_frame(
         "query-fontification-message",
         800,
@@ -1949,7 +1962,6 @@ fn synchronous_window_end_fontification_message_reenters_geometry_preparation() 
         assert!(!frame.initial);
     }
     assert!(!eval.noninteractive());
-    assert!(eval.gnu_redisplay_hooks_policy_enabled());
     super::super::frame_layout::install_frame_snapshot_fn(&mut eval);
     eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
         move |eval| {
@@ -11070,12 +11082,7 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
     ) {
         return;
     }
-    for (cosmic, use_gnu) in [(false, false), (false, true), (true, false), (true, true)] {
-        let _policy = if use_gnu {
-            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu()
-        } else {
-            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::legacy()
-        };
+    for cosmic in [false, true] {
         let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
             .expect("cached bootstrap evaluator");
         eval.set_variable("noninteractive", Value::NIL);
@@ -11210,7 +11217,7 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
         assert_eq!(
             print_value_with_eval(&eval, &res),
             "((default-to-ml 1 1) (nil-to-all 1 1 1) (bold-to-plain 1 1) (idle 0 0 0) (edit 1 1 1) (split 2 2 2 2))",
-            "cosmic={cosmic} use_gnu={use_gnu}"
+            "cosmic={cosmic}"
         );
 
         #[cfg(target_os = "linux")]
@@ -11233,7 +11240,7 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
         assert_eq!(
             eval.eval_str("c-ft").expect("c-ft").as_fixnum(),
             Some(1),
-            "cosmic={cosmic} use_gnu={use_gnu}: frame-title-format must evaluate once per title sync"
+            "cosmic={cosmic}: frame-title-format must evaluate once per title sync"
         );
     }
 }
@@ -11262,12 +11269,7 @@ fn chrome_height_change_retries_real_layout_and_publishes_last_value() {
         HeightChange::FormattedModeLineGrows,
         HeightChange::EnabledTabLineShrinks,
     ] {
-        for use_gnu in [false, true] {
-            let _policy = if use_gnu {
-                neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu()
-            } else {
-                neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::legacy()
-            };
+        {
             let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"]).unwrap();
             eval.set_variable("noninteractive", Value::NIL);
             let _bootstrap = bootstrap_chrome_test(&mut eval);
@@ -11363,7 +11365,7 @@ fn chrome_height_change_retries_real_layout_and_publishes_last_value() {
                 .unwrap();
             assert!(
                 count > 1,
-                "real height discovery must retry; {change:?} use_gnu={use_gnu}, count={count}"
+                "real height discovery must retry; {change:?}, count={count}"
             );
             let last = eval.eval_str("chrome-height-last").unwrap();
             let snapshot = published.borrow();
@@ -11392,7 +11394,7 @@ fn chrome_height_change_retries_real_layout_and_publishes_last_value() {
             assert_eq!(
                 text.trim(),
                 last.as_utf8_str().unwrap(),
-                "accepted row must show last formatted value; {change:?} use_gnu={use_gnu}"
+                "accepted row must show last formatted value; {change:?}"
             );
             let info = state
                 .window_infos
@@ -11439,12 +11441,7 @@ fn chrome_height_change_retries_real_layout_and_publishes_last_value() {
 
 #[test]
 fn publish_gui_frame_matches_gnu_title_call_sites_and_pass1_toolbar_order() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu()
-        } else {
-            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
             .expect("cached bootstrap evaluator");
         eval.set_variable("noninteractive", Value::NIL);
@@ -11494,7 +11491,7 @@ fn publish_gui_frame_matches_gnu_title_call_sites_and_pass1_toolbar_order() {
         assert_eq!(
             print_value_with_eval(&eval, &unwarmed),
             expected_unwarmed,
-            "use_gnu={use_gnu}: un-warmed GUI frame must match GNU Pass-1 mode-line/toolbar/title order"
+            "un-warmed GUI frame must match GNU Pass-1 mode-line/toolbar/title order"
         );
 
         // F1: warmed GUI frame with bars off — verify Call site 1 (prepare_menu_bars)
@@ -11576,7 +11573,7 @@ fn publish_gui_frame_matches_gnu_title_call_sites_and_pass1_toolbar_order() {
         assert_eq!(
             print_value_with_eval(&eval, &warmed),
             "((idle nil) (point-move nil) (edit (ml ft)) (force-nil (ft ml ft)) (force-t (ft ml ft)) (split-force-t 2 2) (edit-other-buf (ml)))",
-            "use_gnu={use_gnu}: warmed GUI frame title call sites must match GNU"
+            "warmed GUI frame title call sites must match GNU"
         );
     }
 }

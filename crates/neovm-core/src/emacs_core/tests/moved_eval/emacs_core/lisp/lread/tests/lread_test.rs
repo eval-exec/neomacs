@@ -1157,7 +1157,6 @@ fn read_event_echoes_invoking_keys_and_new_event_after_gnu_delay() {
         InputGateOwner, Readiness, WaitWitness, install_after_redisplay,
     };
     crate::test_utils::init_test_tracing();
-    let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut ev = crate::test_utils::new_context();
     ev.assign("noninteractive", Value::NIL);
     ev.assign("echo-keystrokes", Value::make_float(0.005));

@@ -149,7 +149,7 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
 (run-with-timer 0.05 nil #'dbr-main)
 "##;
 
-fn run_probe(name: &str, binary: PathBuf, gnu: bool, hooks_policy: &str) -> String {
+fn run_probe(name: &str, binary: PathBuf, gnu: bool) -> String {
     let dir = TuiTempDirectory::new("tty-deferred-bar-resize-");
     let script = dir.path().join("probe.el");
     let out = dir.path().join("out.el");
@@ -159,8 +159,6 @@ fn run_probe(name: &str, binary: PathBuf, gnu: bool, hooks_policy: &str) -> Stri
         launch = launch.arg("-no-comp-spawn").arg(
             "--eval=(progn(set'native-comp-jit-compilation())(set'native-comp-async-report-warnings-errors'silent))",
         );
-    } else {
-        launch = launch.env("NEOMACS_REDISPLAY_GNU_HOOKS", hooks_policy);
     }
     launch = launch
         .arg("-l")
@@ -182,30 +180,10 @@ fn run_probe(name: &str, binary: PathBuf, gnu: bool, hooks_policy: &str) -> Stri
 
 #[test]
 fn tty_menu_bar_and_tab_bar_resizes_defer_until_redisplay_like_gnu() {
-    let gnu = run_probe(
-        "GNU",
-        neomacs_tui_tests::oracle::gnu_oracle_program(),
-        true,
-        "on",
-    );
-    let neo_default = run_probe(
-        "Neomacs-default",
-        neomacs_tui_tests::neomacs_binary(),
-        false,
-        "off",
-    );
+    let gnu = run_probe("GNU", neomacs_tui_tests::oracle::gnu_oracle_program(), true);
+    let neo = run_probe("Neomacs", neomacs_tui_tests::neomacs_binary(), false);
     assert_eq!(
-        neo_default, gnu,
-        "TTY deferred bar-line resize mismatch (default hooks policy)\nGNU:\n{gnu}\nNEO:\n{neo_default}"
-    );
-    let neo_gnu_hooks = run_probe(
-        "Neomacs-gnu-hooks",
-        neomacs_tui_tests::neomacs_binary(),
-        false,
-        "on",
-    );
-    assert_eq!(
-        neo_gnu_hooks, gnu,
-        "TTY deferred bar-line resize mismatch (gnu hooks policy)\nGNU:\n{gnu}\nNEO:\n{neo_gnu_hooks}"
+        neo, gnu,
+        "TTY deferred bar-line resize mismatch\nGNU:\n{gnu}\nNEO:\n{neo}"
     );
 }

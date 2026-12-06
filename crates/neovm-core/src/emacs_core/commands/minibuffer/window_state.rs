@@ -174,19 +174,7 @@ pub(crate) fn activate_minibuffer_window(
     minibuf_id: crate::buffer::BufferId,
     entry_level: neovm_value::minibuffer_state::MinibufferEntryLevel,
 ) -> Option<ActiveMinibufferWindowState> {
-    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        return super::redisplay::activate(eval, minibuf_id, entry_level);
-    }
-    let (frames, mut buffers, minibuffer_selected_window, active_minibuffer_window) =
-        eval.frame_manager_buffer_view_and_minibuffer_selection_mut();
-    activate_minibuffer_window_in_state(
-        frames,
-        &mut buffers,
-        minibuffer_selected_window,
-        active_minibuffer_window,
-        minibuf_id,
-        entry_level,
-    )
+    super::redisplay::activate(eval, minibuf_id, entry_level)
 }
 
 #[cold]
@@ -201,6 +189,7 @@ pub(crate) fn unwind_minibuffer_buffer(
     Ok(Value::NIL)
 }
 
+#[cfg(test)]
 pub(crate) fn restore_minibuffer_window_in_state(
     frames: &mut crate::window::FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
@@ -281,6 +270,7 @@ pub(crate) fn erase_expired_minibuffer_buffer_in_state(
 /// The mode runs only after the erase borrow has ended and before the
 /// restore re-borrows frame and buffer fields. A closure is not invoked
 /// while those borrows are live.
+#[cfg(test)]
 pub(crate) fn teardown_expired_minibuffer_phased(
     shared: &mut crate::emacs_core::eval::Context,
     minibuf_id: crate::buffer::BufferId,
@@ -348,16 +338,8 @@ pub(crate) fn unwind_minibuffer_session(
             .edit
             .buffers
             .switch_current_unrecorded(state.minibuf_id);
-        if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-            let depth_after_pop = shared.minibuffers().depth();
-            super::redisplay::teardown(shared, state.minibuf_id, depth_after_pop, saved)
-        } else {
-            // Erase, run Lisp, then re-borrow. The mode hook must not run
-            // while frame and buffer field borrows of this context are live:
-            // it can make a frame or kill a buffer and reallocate that storage.
-            let depth_after_pop = shared.minibuffers().depth();
-            teardown_expired_minibuffer_phased(shared, state.minibuf_id, depth_after_pop, saved)
-        }
+        let depth_after_pop = shared.minibuffers().depth();
+        super::redisplay::teardown(shared, state.minibuf_id, depth_after_pop, saved)
     } else {
         super::redisplay::publish_expired_buffer(shared, state.minibuf_id);
         erase_expired_minibuffer_buffer_in_state(&mut shared.edit.buffers, state.minibuf_id);
@@ -378,9 +360,7 @@ pub(crate) fn unwind_minibuffer_session(
     // A sizing/inactive-mode transfer skips the remaining read_minibuf_unwind
     // statements. Separate configuration and minibuffer restoration still run.
     // A failed focus-redirect sync likewise skips the selection record.
-    let selection_record_result = if redirect_result.is_err()
-        || (crate::emacs_core::eval::gnu_redisplay_hooks_enabled() && inactive_mode_result.is_err())
-    {
+    let selection_record_result = if redirect_result.is_err() || inactive_mode_result.is_err() {
         Ok(Value::NIL)
     } else {
         restored_calling_selection

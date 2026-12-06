@@ -16,8 +16,7 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn gnu_display_message_geometry_flow(&mut self) -> EvalResult {
-        if !gnu_redisplay_hooks_enabled()
-            || self.noninteractive()
+        if self.noninteractive()
             || self.gnu_redisplay_hooks.active.is_active()
             || self
                 .special_variable_value_by_id(INHIBIT_REDISPLAY.id())

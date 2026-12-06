@@ -3129,6 +3129,11 @@ pub struct BodyRedisplayRevision {
     all: u64,
     window: u64,
     buffer: u64,
+    /// Per-buffer display-variable mutation counter (distinct from explicit
+    /// `force-window-update`). Invalidates retained matrices, queries, and
+    /// compositions for this buffer, while allowing late chrome callbacks to
+    /// preserve already-completed body rows (GNU xdisp.c:21419-21483).
+    buffer_display_var: u64,
 }
 
 impl BodyRedisplayRevision {
@@ -3138,6 +3143,31 @@ impl BodyRedisplayRevision {
             all,
             window,
             buffer,
+            buffer_display_var: 0,
+        }
+    }
+
+    #[doc(hidden)]
+    pub const fn with_buffer_display_var(
+        all: u64,
+        window: u64,
+        buffer: u64,
+        buffer_display_var: u64,
+    ) -> Self {
+        Self {
+            all,
+            window,
+            buffer,
+            buffer_display_var,
+        }
+    }
+
+    /// Admit buffer-local display-variable mutations across a late chrome
+    /// boundary while keeping explicit `force-window-update` requests strict.
+    pub const fn with_late_chrome_display_var(self, after: Self) -> Self {
+        Self {
+            buffer_display_var: after.buffer_display_var,
+            ..self
         }
     }
 }
@@ -3168,11 +3198,13 @@ impl RedisplayOptimizationsRevision {
     }
 }
 
-/// The two per-buffer redisplay counters kept in one map entry: the body
-/// revision component and the GNU prevent-optimizations revision.
+/// Per-buffer redisplay counters kept in one map entry: explicit body
+/// invalidation (`force-window-update`), buffer-local display-variable writes,
+/// and the GNU prevent-optimizations revision.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BufferRedisplayRevisions {
     pub(crate) body: u64,
+    pub(crate) display_var: u64,
     pub(crate) prevent: u64,
 }
 

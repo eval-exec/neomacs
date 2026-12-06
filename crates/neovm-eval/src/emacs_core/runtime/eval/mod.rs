@@ -8145,10 +8145,6 @@ mod gc_rows_tests;
 
 #[doc(hidden)]
 pub mod redisplay_hooks;
-#[cfg(any(test, feature = "redisplay-test-policy", feature = "test-support"))]
-pub use neovm_edit::emacs_core::redisplay_policy::RedisplayHookPolicyGuard;
-#[doc(hidden)]
-pub use neovm_edit::emacs_core::redisplay_policy::gnu_redisplay_hooks_enabled;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use redisplay_hooks::RedisplayMiniGeometrySource;
 pub use redisplay_hooks::{

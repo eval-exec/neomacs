@@ -43,7 +43,6 @@ fn hook_events(eval: &Context) -> Vec<Value> {
 #[test]
 fn selected_mini_only_fallback_observes_dynamic_policy_and_precedes_hooks() {
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::gnu();
     // A normal inactive mini has no selected-mini request, even with sizing
     // enabled. Its preparation producer must not be entered at all.
     {
@@ -123,7 +122,6 @@ fn selected_mini_only_fallback_observes_dynamic_policy_and_precedes_hooks() {
 #[test]
 fn mini_only_fallback_throw_restores_transaction_without_paint() {
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, _) = mini_only_context();
     eval.eval_str(
         "(progn

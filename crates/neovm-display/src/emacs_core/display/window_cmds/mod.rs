@@ -145,8 +145,6 @@ pub fn builtin_resize_mini_window_internal(
 
     let char_width = frame.char_width;
     let char_height = frame.char_height;
-    let geometry_changed = root_height != root_new || mini_height != mini_new;
-    let is_tty = frame.effective_window_system().is_none();
     let root = frame.tree().root_id();
     crate::window::window_resize_apply(frame.tree_mut(), root, false, char_width, char_height);
     let mini = frame
@@ -162,16 +160,6 @@ pub fn builtin_resize_mini_window_internal(
     ));
     mini.set_new_pixel(None);
     frame.recalculate_minibuffer_bounds();
-    // Legacy has no GNU frame-local redisplay/current-matrix validity flag.
-    // A real allocation change must therefore forget the physical matrix,
-    // including a shrink/grow cycle completed before its next presentation.
-    // This uses existing output ownership, not the optional callback policy.
-    if geometry_changed && !eval.gnu_redisplay_hooks_policy_enabled() {
-        eval.invalidate_redisplay();
-        if is_tty {
-            eval.gnu_request_frame_redraw(fid);
-        }
-    }
     // The successful primitive is the common GNU resize_mini_window_apply
     // seam, including direct window.el calls outside preparatory redisplay.
     eval.gnu_publish_mini_geometry_changed(fid);
@@ -306,8 +294,7 @@ pub fn builtin_split_window_internal(
     {
         adjust_frame_glyph_matrices(eval, frame);
     }
-    if neovm_edit::emacs_core::redisplay_policy::gnu_redisplay_hooks_enabled()
-        && let Some(window) = result.as_window_id().map(crate::window::WindowId)
+    if let Some(window) = result.as_window_id().map(crate::window::WindowId)
         && let Some(frame) = eval.frame_manager().find_window_frame_id(window)
     {
         // No arbitrary Lisp occurs between the structural commit above and
@@ -2944,15 +2931,13 @@ pub fn builtin_set_window_parameter(
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("set-window-parameter", &args, 3)?;
-    let gnu_filtered_parameter = neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled()
-        && args[1].as_symbol_id(symbol_mode).is_some_and(|parameter| {
-            eval.obarray()
-                .get_property_id(parameter, intern(":filtered"))
-                == Some(Value::T)
-        })
-        && eval
-            .special_variable_value_by_id(intern("window-auto-redraw-on-parameter-change"))
-            .is_none_or(|enabled| enabled.is_truthy());
+    let gnu_filtered_parameter = args[1].as_symbol_id(symbol_mode).is_some_and(|parameter| {
+        eval.obarray()
+            .get_property_id(parameter, intern(":filtered"))
+            == Some(Value::T)
+    }) && eval
+        .special_variable_value_by_id(intern("window-auto-redraw-on-parameter-change"))
+        .is_none_or(|enabled| enabled.is_truthy());
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     let _ = ensure_selected_frame_id_in_state(frames, &mut buffers);
     let wid = resolve_window_object_id_with_pred_in_state(
@@ -3425,14 +3410,7 @@ pub fn builtin_set_window_point(
                 && let Some(clamped) =
                     clamped_window_position_in_state(frames, &buffers, fid, wid, pos)
             {
-                let selected_live_window =
-                    if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                        globally_selected == Some(wid)
-                    } else {
-                        frames
-                            .get(fid)
-                            .is_some_and(|frame| frame.selected_window == wid)
-                    };
+                let selected_live_window = globally_selected == Some(wid);
                 let mut buffer_to_move = None;
                 if let Some(window) = frames
                     .get_mut(fid)
@@ -3470,14 +3448,7 @@ pub fn builtin_set_window_point(
             })?;
             if let Some(clamped) = clamped_window_position_in_state(frames, &buffers, fid, wid, pos)
             {
-                let selected_live_window =
-                    if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                        globally_selected == Some(wid)
-                    } else {
-                        frames
-                            .get(fid)
-                            .is_some_and(|frame| frame.selected_window == wid)
-                    };
+                let selected_live_window = globally_selected == Some(wid);
                 let mut buffer_to_move = None;
                 if let Some(window) = frames
                     .get_mut(fid)
@@ -5981,15 +5952,11 @@ pub(crate) fn select_window(
         // GNU window.c marks old/new chrome only for recorded selection or
         // mark-for-redisplay. Temporary hook selection raises SOME through
         // gnu_mark_selection without invalidating retained mode-line output.
-        if eval.gnu_redisplay_hooks_policy_enabled() {
-            if norecord.is_nil() || norecord.is_symbol_named("mark-for-redisplay", symbol_mode) {
-                if let Some(old) = old_selected {
-                    eval.mark_chrome_dirty_window(old);
-                }
-                eval.mark_chrome_dirty_window(wid);
+        if norecord.is_nil() || norecord.is_symbol_named("mark-for-redisplay", symbol_mode) {
+            if let Some(old) = old_selected {
+                eval.mark_chrome_dirty_window(old);
             }
-        } else {
-            eval.mark_chrome_dirty_all();
+            eval.mark_chrome_dirty_window(wid);
         }
         eval.request_menu_bar_rebuild(
             neovm_eval::emacs_core::eval::MenuBarRebuildReason::WindowsOrBuffersChanged,
@@ -7351,7 +7318,7 @@ pub fn builtin_scroll_up(
 ) -> EvalResult {
     expect_max_args("scroll-up", &args, 1)?;
     let arg = args.first().cloned();
-    if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
+    {
         let frame = ensure_selected_frame_id(eval);
         if let Some(window) = eval
             .frame_manager()
@@ -7396,7 +7363,7 @@ pub fn builtin_scroll_down(
 ) -> EvalResult {
     expect_max_args("scroll-down", &args, 1)?;
     let arg = args.first().cloned();
-    if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
+    {
         let frame = ensure_selected_frame_id(eval);
         if let Some(window) = eval
             .frame_manager()
@@ -10182,10 +10149,8 @@ pub(crate) fn delete_frame_owned(
     // GNU frame.c:3096 raises update_mode_lines ALL after deleting a
     // non-tooltip frame and before the after-deletion hooks. Neo's window
     // frame manager does not represent tooltip pseudo-frames.
-    if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        eval.gnu_mark_mode_lines_all();
-        eval.request_global_mode_line_update();
-    }
+    eval.gnu_mark_mode_lines_all();
+    eval.request_global_mode_line_update();
     if mode.runs_hooks_immediately() {
         let after_delete_hook = neovm_eval::emacs_core::hook_runtime::hook_symbol_by_name(
             eval,
@@ -10544,27 +10509,24 @@ pub fn builtin_force_window_update(
     // Explicit forcing always moves the retained-body revision, independently
     // of the optional GNU hook owner. Both policies use this one body request.
     eval.force_body_redisplay(target);
-    if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        match target {
-            ForcedBodyRedisplay::AllWindows => eval.gnu_mark_windows_all(),
-            ForcedBodyRedisplay::Window(window) => eval.gnu_mark_window_redisplay(window),
-            ForcedBodyRedisplay::Buffer(buffer) => {
-                let mut windows = Vec::new();
-                for fid in eval.frame_manager().frame_list() {
-                    if let Some(frame) = eval.frame_manager().get(fid)
-                        && frame.visibility.is_visible()
-                    {
-                        for window in frame.window_list() {
-                            if frame.find_window(window).and_then(Window::buffer_id) == Some(buffer)
-                            {
-                                windows.push(window);
-                            }
+    match target {
+        ForcedBodyRedisplay::AllWindows => eval.gnu_mark_windows_all(),
+        ForcedBodyRedisplay::Window(window) => eval.gnu_mark_window_redisplay(window),
+        ForcedBodyRedisplay::Buffer(buffer) => {
+            let mut windows = Vec::new();
+            for fid in eval.frame_manager().frame_list() {
+                if let Some(frame) = eval.frame_manager().get(fid)
+                    && frame.visibility.is_visible()
+                {
+                    for window in frame.window_list() {
+                        if frame.find_window(window).and_then(Window::buffer_id) == Some(buffer) {
+                            windows.push(window);
                         }
                     }
                 }
-                for window in windows {
-                    eval.gnu_mark_window_redisplay(window);
-                }
+            }
+            for window in windows {
+                eval.gnu_mark_window_redisplay(window);
             }
         }
     }

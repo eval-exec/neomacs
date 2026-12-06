@@ -28,8 +28,6 @@ pub mod navigation;
 pub mod position;
 #[path = "editing/rect/mod.rs"]
 pub mod rect;
-#[path = "editing/redisplay_policy.rs"]
-pub mod redisplay_policy;
 #[path = "editing/textprop/mod.rs"]
 pub mod textprop;
 #[path = "editing/undo/mod.rs"]

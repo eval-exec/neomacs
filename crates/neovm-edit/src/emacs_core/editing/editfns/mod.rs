@@ -606,11 +606,6 @@ fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
     let mut start = range.char_start();
     let mut live = LiveChangeRange::new(range);
 
-    let gnu_hooks = super::redisplay_policy::gnu_redisplay_hooks_enabled();
-    if !gnu_hooks {
-        verify_change_text_read_only(host, range.byte_range())?;
-    }
-
     let mut range = range;
     if let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() {
         let undo_enabled = host
@@ -633,10 +628,8 @@ fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
     };
     // GNU insdel.c:2145 publishes after undoable-change and before any
     // interval callback, including the inhibited-modification-hooks arm.
-    if gnu_hooks {
-        host.mark_buffer_redisplay(current_id);
-        verify_change_text_read_only(host, range.byte_range())?;
-    }
+    host.mark_buffer_redisplay(current_id);
+    verify_change_text_read_only(host, range.byte_range())?;
 
     if kind == BufferChangeKind::Characters && host.treesit_has_editable_tree(current_id) {
         host.treesit_begin_buffer_edit(current_id, range.byte_range());

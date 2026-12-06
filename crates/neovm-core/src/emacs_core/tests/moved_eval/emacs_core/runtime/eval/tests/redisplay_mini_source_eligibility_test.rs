@@ -1,10 +1,10 @@
 //! GNU's cleared-echo branch cannot displace a selected active mini source.
 //! These fixtures retain the real Context-owned echo history and reader owner;
 //! only the frontend producer is replaced with a typed request observer.
+use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::redisplay_hooks::{
     RedisplayMiniGeometryRequest, RedisplayMiniGeometrySource,
 };
-use crate::emacs_core::eval::{Context, RedisplayHookPolicyGuard};
 use crate::window::DisplayFrameManagerExt;
 use neovm_edit::buffer::BufferId;
 use neovm_edit::emacs_core::display_metrics::WindowId;
@@ -63,7 +63,6 @@ fn context_with_remembered_echo() -> (
 #[test]
 fn remembered_cleared_echo_does_not_displace_selected_active_mini_preparation() {
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, window, echo_buffer, requests) = context_with_remembered_echo();
     let active = eval.edit.buffers.create_buffer(" *Minibuf-1*");
     eval.edit
@@ -109,7 +108,6 @@ fn remembered_cleared_echo_does_not_displace_selected_active_mini_preparation() 
 #[test]
 fn remembered_cleared_echo_still_prepares_inactive_nonselected_mini() {
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, window, echo_buffer, requests) = context_with_remembered_echo();
     assert!(!eval.minibuffer_is_active());
     assert_ne!(eval.gnu_selected_window(), Some(window));

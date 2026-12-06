@@ -108,36 +108,18 @@ fn window_skip_needs_no_redisplay_matches_gnu_gui_x11() {
     let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("neo-session"))
         .unwrap();
-    let actual_default = observe(
+    let actual = observe(
         &root,
-        &artifacts.join("neo-default"),
+        &artifacts.join("neo"),
         GuiBackend::LinuxX11,
-        neo.clone(),
+        neo,
         &neo_session.env(),
-        &[("NEOMACS_REDISPLAY_GNU_HOOKS", "off")],
+        &[],
     );
     drop(neo_session);
 
     assert_eq!(
-        actual_default, gnu,
-        "Neomacs GUI needs_no_redisplay window-skip parity (default policy) diverged from attested GNU Emacs 31.1"
-    );
-
-    let gnu_hooks_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
-        .start_session(&artifacts.join("neo-gnu-hooks-session"))
-        .unwrap();
-    let actual_gnu_hooks = observe(
-        &root,
-        &artifacts.join("neo-gnu-hooks"),
-        GuiBackend::LinuxX11,
-        neo,
-        &gnu_hooks_session.env(),
-        &[("NEOMACS_REDISPLAY_GNU_HOOKS", "on")],
-    );
-    drop(gnu_hooks_session);
-
-    assert_eq!(
-        actual_gnu_hooks, gnu,
-        "Neomacs GUI needs_no_redisplay window-skip parity (GNU hooks policy) diverged from attested GNU Emacs 31.1"
+        actual, gnu,
+        "Neomacs GUI needs_no_redisplay window-skip parity diverged from attested GNU Emacs 31.1"
     );
 }

@@ -109,7 +109,6 @@ pub use neovm_edit::emacs_core::marker;
 pub use neovm_edit::emacs_core::mode;
 pub use neovm_edit::emacs_core::navigation;
 pub use neovm_edit::emacs_core::rect;
-pub(crate) use neovm_edit::emacs_core::redisplay_policy;
 pub use neovm_edit::emacs_core::undo;
 pub use neovm_edit::emacs_core::word_wrap;
 

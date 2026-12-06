@@ -56,14 +56,6 @@ pub(crate) fn register_bootstrap_vars(obarray: &mut neovm_value::symbol::Obarray
     ] {
         obarray.define_special_variable(name, Value::NIL);
     }
-    // GNU window.c:9383–9398 initializes this C-owned default before Lisp
-    // runs. The GNU transaction uses Fdefault_value, so a missing binding
-    // must be repaired at its owner, rather than hidden by the reader. Each
-    // Context's exclusive bootstrap owns this cell; no shared Lisp cache.
-    // Preserve the legacy unbound projection while the policy is disabled.
-    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        obarray.define_special_variable("window-configuration-change-hook", Value::NIL);
-    }
     obarray.seed_value("window-sides-vertical", Value::NIL);
     // `window-sides-slots` and `fit-frame-to-buffer-sizes` are deliberately NOT
     // seeded.  GNU defines both in Lisp (`window.el`, `frame.el`) with a

@@ -388,7 +388,8 @@ impl Context {
     /// `call_debugger` (eval.c:305): a recursive edit or debugger entered
     /// from inside a redisplay may redisplay. Not restored on exit, as in GNU.
     #[doc(hidden)]
-    pub fn release_world_redisplay_marker(&self) {
+    pub fn release_world_redisplay_marker(&mut self) {
+        self.gnu_redisplay_hooks.release_active_owner();
         self.world_lease()
             .frontend_seams()
             .borrow_mut()

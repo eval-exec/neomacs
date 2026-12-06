@@ -18584,7 +18584,6 @@ fn subprocess_output_during_idle_does_not_reset_the_idle_epoch() {
         InputGateOwner, Readiness, WaitWitness, install_after_redisplay,
     };
     crate::test_utils::init_test_tracing();
-    let _policy = neovm_eval::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut ev = crate::test_utils::runtime_startup_context();
     crate::test_utils::input_wait::select_visible_fixture(&mut ev, "*vm-chatter*");
     ev.eval_str(

@@ -2238,9 +2238,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                     emacs_frame_id,
                 ) {
                     size_changed = true;
-                    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                        publications.push(frame);
-                    }
+                    publications.push(frame);
                 }
                 applied_resize = true;
             }
@@ -3610,12 +3608,8 @@ impl crate::emacs_core::eval::Context {
         }
         for fid in &changed_frames {
             super::redisplay_hooks::adjust_gui_glyph_matrices(self, *fid, false);
-            if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                self.gnu_mark_frame_redisplay(*fid);
-                self.gnu_mark_frame_window_change(*fid);
-            } else {
-                self.invalidate_redisplay();
-            }
+            self.gnu_mark_frame_redisplay(*fid);
+            self.gnu_mark_frame_window_change(*fid);
         }
         !changed_frames.is_empty()
     }
@@ -3668,11 +3662,7 @@ impl crate::emacs_core::eval::Context {
         );
         if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
             size_changed = true;
-            if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                publications.push(frame);
-            } else {
-                super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
-            }
+            publications.push(frame);
         }
         for frame in publications {
             super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
@@ -5557,9 +5547,6 @@ impl crate::emacs_core::eval::Context {
                 emacs_frame_id,
             } => {
                 self.apply_resize_input_event(width, height, scale_factor, emacs_frame_id, true)?;
-                if !crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                    self.redisplay()?;
-                }
                 idle_policy.resume_idle(self);
                 Ok(ReadCharInputOutcome::Consumed)
             }

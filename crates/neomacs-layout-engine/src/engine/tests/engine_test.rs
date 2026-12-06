@@ -39819,6 +39819,7 @@ fn display_when_change_invalidates_retained_body() {
     eval.eval_str("(progn (setq pr354-flag t pr354-calls 0) (put-text-property 1 2 'display '(when (progn (setq pr354-calls (1+ pr354-calls)) pr354-flag) . \"REPLACED\")))").expect("setup");
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.layout_frame_rust(&mut eval, frame_id);
+    eval.settle_gnu_redisplay_marks_for_test();
     let before = trace_text_rows(&selected_window_layout_trace(&eval, &engine, frame_id));
     eval.eval_str("(setq pr354-flag nil)").expect("toggle");
     engine.layout_frame_rust(&mut eval, frame_id);
@@ -40615,6 +40616,7 @@ fn display_when_cursor_motion_reuses_rows_without_evaluating_like_gnu() {
         trace_text_rows(&selected_window_layout_trace(eval, engine, frame_id))
     };
     engine.layout_frame_rust(&mut eval, frame_id);
+    eval.settle_gnu_redisplay_marks_for_test();
     assert!(rows(&eval, &engine)[5].starts_with("REPLACED"));
     let evaluated = count(&mut eval);
     assert!(evaluated >= 1);
@@ -40738,6 +40740,7 @@ fn display_when_reuse_needs_a_valid_window_end_not_a_mode_line() {
         trace_text_rows(&selected_window_layout_trace(eval, engine, frame_id))[5].clone()
     };
     engine.layout_frame_rust(&mut eval, frame_id);
+    eval.settle_gnu_redisplay_marks_for_test();
     let evaluated = count(&mut eval);
     eval.eval_str("(setq dw-flag nil)").expect("flag");
     {

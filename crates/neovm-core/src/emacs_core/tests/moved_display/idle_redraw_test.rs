@@ -120,17 +120,11 @@ fn force_window_update_invalidates_idle_redisplay() {
 
 #[test]
 fn paint_frame_parameters_invalidate_idle_redisplay_on_main_and_worker() {
-    use crate::emacs_core::eval::RedisplayHookPolicyGuard;
     use crate::window::DisplayFrameExt;
     use neovm_value::value::Value;
 
     let _idle_skip = IdleSkipOverride::enable();
-    for gnu in [false, true] {
-        let _policy = if gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         for from_worker in [false, true] {
             crate::test_utils::init_test_tracing();
             let mut eval = crate::test_utils::new_green_context();
@@ -167,7 +161,7 @@ fn paint_frame_parameters_invalidate_idle_redisplay_on_main_and_worker() {
             assert_eq!(
                 layouts.get(),
                 1,
-                "gnu={gnu} worker={from_worker}: unchanged (redisplay t) must idle-skip"
+                "worker={from_worker}: unchanged (redisplay t) must idle-skip"
             );
 
             let run_modify = |eval: &mut Context, alist: &str| {
@@ -178,9 +172,8 @@ fn paint_frame_parameters_invalidate_idle_redisplay_on_main_and_worker() {
                 } else {
                     format!("(modify-frame-parameters (selected-frame) '{alist})")
                 };
-                eval.eval_str(&form).unwrap_or_else(|err| {
-                    panic!("gnu={gnu} worker={from_worker} {alist}: {err:?}")
-                });
+                eval.eval_str(&form)
+                    .unwrap_or_else(|err| panic!("worker={from_worker} {alist}: {err:?}"));
             };
 
             // Both generic-fallthrough paint parameters and matrix-geometry
@@ -235,14 +228,14 @@ fn paint_frame_parameters_invalidate_idle_redisplay_on_main_and_worker() {
                 assert_eq!(
                     layouts.get(),
                     before + 1,
-                    "gnu={gnu} worker={from_worker}: {label} must defeat idle-skip on (redisplay t)"
+                    "worker={from_worker}: {label} must defeat idle-skip on (redisplay t)"
                 );
                 eval.eval_str("(redisplay t)")
                     .expect("second idle redisplay");
                 assert_eq!(
                     layouts.get(),
                     before + 1,
-                    "gnu={gnu} worker={from_worker}: {label} must return to idle after painting"
+                    "worker={from_worker}: {label} must return to idle after painting"
                 );
             }
 
@@ -264,7 +257,7 @@ fn paint_frame_parameters_invalidate_idle_redisplay_on_main_and_worker() {
                 assert_eq!(
                     layouts.get(),
                     before,
-                    "gnu={gnu} worker={from_worker}: non-paint {label} must not spuriously repaint"
+                    "worker={from_worker}: non-paint {label} must not spuriously repaint"
                 );
             }
         }

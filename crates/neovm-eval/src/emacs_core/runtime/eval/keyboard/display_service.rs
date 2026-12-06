@@ -60,7 +60,6 @@ impl crate::emacs_core::Context {
         // command boundary runs only bounded native maintenance — never timers,
         // `pre-redisplay-function`, or `redisplay_for_input_wait` — even when
         // redisplay debt or a due timer exists.
-        let _policy = super::super::RedisplayHookPolicyGuard::legacy();
         let mut eval = make_context();
         eval.eval_str(
             "(setq inhibit-redisplay nil
@@ -86,8 +85,9 @@ impl crate::emacs_core::Context {
         }));
         let paints = Rc::new(Cell::new(0));
         let observed = paints.clone();
-        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
-            observed.set(observed.get() + 1)
+        eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
+            observed.set(observed.get() + 1);
+            eval.accept_all_frames_for_test();
         }));
         eval.redisplay().expect("accept an ordinary baseline first");
         assert_eq!(paints.get(), 1);

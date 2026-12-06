@@ -2752,6 +2752,12 @@ impl Context {
         obarray.make_special("keyboard-translate-table");
 
         Self::seed_core_eval_variables(&mut obarray);
+        if surface.seeds_well_known_members() {
+            // GNU window.c:9383–9398 initializes this C-owned default before
+            // Lisp runs. `LegacyImageWithoutDefsyms` omits it so portable-image
+            // restore tests can exercise repairing older dumps.
+            obarray.define_special_variable("window-configuration-change-hook", Value::NIL);
+        }
         let mut custom = CustomManager::new();
         Self::seed_c_level_defvars(&mut obarray, &mut custom);
 

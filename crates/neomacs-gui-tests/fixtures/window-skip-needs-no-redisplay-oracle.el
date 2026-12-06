@@ -47,6 +47,10 @@
 ;;  25. `wake-identical-overlay-rebuild`: recreating an identical overlay in b2
 ;;      still bumps overlay modiff / `bset_redisplay` (GNU `buffer.c:3681`) and
 ;;      wakes skipped w2.
+;;  26. `hl-default-from-hidden-buffer`: `setq-default header-line-format` from
+;;      a temporary/hidden buffer marks only that hidden buffer (`Fset_buffer_redisplay`
+;;      marks `current_buffer`), so neither displayed window w1 nor w2 evaluates
+;;      its header-line or mode-line on `(redisplay)` (`#20129`).
 
 (defvar wskip-hl1 0)
 (defvar wskip-hl2 0)
@@ -493,7 +497,29 @@
                             :ml (list wskip-ml1 wskip-ml2))
                       res)
                 (with-current-buffer b2
-                  (remove-overlays 1 6))))))
+                  (remove-overlays 1 6))
+
+                ;; Case 26: setq-default header-line-format from a hidden/unselected
+                ;; buffer marks only that hidden buffer (GNU `Fset_buffer_redisplay`),
+                ;; so neither w1 nor w2 evaluates its header-line or mode-line (#20129).
+                (setq-default header-line-format nil)
+                (force-mode-line-update t)
+                (redisplay t)
+                (wskip-reset-counts)
+                (with-temp-buffer
+                  (setq-default header-line-format
+                                '((:eval (progn
+                                           (if (eq (current-buffer) (get-buffer "*wskip-b1*"))
+                                               (setq wskip-hl1 (1+ wskip-hl1))
+                                             (setq wskip-hl2 (1+ wskip-hl2)))
+                                           " HL-HIDDEN ")))))
+                (redisplay)
+                (push (list :hl-default-from-hidden-buffer
+                            :hl (list wskip-hl1 wskip-hl2)
+                            :ml (list wskip-ml1 wskip-ml2)
+                            :hh (list (window-header-line-height w1)
+                                      (window-header-line-height w2)))
+                      res)))))
       (setq-default header-line-format old-hl)
       (setq-default tab-line-format old-tl)
       (setq-default truncate-lines old-tr))

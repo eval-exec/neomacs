@@ -90,28 +90,6 @@ fn committed_scroll_guard_keeps_outer_active_owner_and_restores_idle_owner() {
     assert!(eval.gnu_redisplay_hooks.active.is_active());
 }
 
-#[test]
-fn redisplay_policy_guard_restores_nested_numeric_selector_on_unwind() {
-    let initial = gnu_redisplay_hooks_enabled();
-    {
-        let _outer = RedisplayHookPolicyGuard::legacy();
-        assert!(!gnu_redisplay_hooks_enabled());
-        {
-            let _inner = RedisplayHookPolicyGuard::gnu();
-            assert!(gnu_redisplay_hooks_enabled());
-        }
-        assert!(!gnu_redisplay_hooks_enabled());
-        let result = std::panic::catch_unwind(|| {
-            let _inner = RedisplayHookPolicyGuard::gnu();
-            assert!(gnu_redisplay_hooks_enabled());
-            panic!("exercise numeric redisplay policy cleanup");
-        });
-        assert!(result.is_err());
-        assert!(!gnu_redisplay_hooks_enabled());
-    }
-    assert_eq!(gnu_redisplay_hooks_enabled(), initial);
-}
-
 /// A Rust panic through the frontend callback must not evaluate Lisp while
 /// unwinding (P4.11): the transaction's Drop retires the pushed bindings
 /// storage-only, so neither the unwind form nor the variable watcher runs.
@@ -122,7 +100,6 @@ fn redisplay_transaction_panic_fallback_never_calls_panicking_lisp() {
             .set_symbol_value("redisplay-recovery-lisp-ran", Value::T);
         panic!("Lisp callback must not run during Rust panic recovery");
     }
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let sentinel = neovm_value::intern::intern("redisplay-recovery-lisp-ran");
     let symbol = neovm_value::intern::intern("redisplay-recovery-watched");
@@ -223,7 +200,6 @@ fn two_window_context() -> (Context, FrameId, WindowId, WindowId, BufferId, Buff
 
 #[test]
 fn gnu_window_needs_no_redisplay_gnu_policy_contract() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, w1, w2, b1, b2) = two_window_context();
     let p1 = eval.gnu_window_point(frame, w1).expect("w1 point");
     let p2 = eval.gnu_window_point(frame, w2).expect("w2 point");
@@ -272,128 +248,68 @@ fn gnu_window_needs_no_redisplay_gnu_policy_contract() {
     assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
 }
 
+/// Rule: window-only redisplay/mode-line marks (`gnu_mark_window_redisplay`,
+/// `gnu_mark_window_mode_line`) must stay pending until acknowledged for that window.
 #[test]
-fn gnu_window_needs_no_redisplay_legacy_policy_contract() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
-    let (mut eval, frame, w1, w2, b1, _b2) = two_window_context();
+fn window_only_redisplay_marks_stay_pending_until_acknowledged() {
+    let (mut eval, frame, w1, w2, _b1, _b2) = two_window_context();
+    let p1 = eval.gnu_window_point(frame, w1).expect("w1 point");
+    let p2 = eval.gnu_window_point(frame, w2).expect("w2 point");
+    eval.gnu_redisplay_hooks.last_points.insert(w1, p1);
+    eval.gnu_redisplay_hooks.last_points.insert(w2, p2);
     eval.gnu_redisplay_hooks.windows = PendingScope::None;
     eval.gnu_redisplay_hooks.mode_lines = PendingScope::None;
-
-    // Outside an active redisplay pass, never skip.
-    assert!(!eval.gnu_window_needs_no_redisplay(frame, w1));
-    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
-
-    // Inside a legacy redisplay pass: global selected window never skips,
-    // clean non-selected window skips.
     eval.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
-    assert!(!eval.gnu_window_needs_no_redisplay(frame, w1));
-    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
 
-    // Typed all-windows obligations (`PendingScope::All`) wake w2 under legacy policy.
-    eval.gnu_mark_mode_lines_all();
-    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
-    eval.clear_all_windows_obligation();
-    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
-    eval.gnu_mark_windows_all();
-    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
-    eval.clear_all_windows_obligation();
-    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+    assert!(
+        eval.gnu_window_needs_no_redisplay(frame, w2),
+        "baseline clean w2 skips"
+    );
 
-    // Marking only b1 chrome cache leaves w2 skippable.
-    eval.gnu_mark_buffer_chrome_cache(b1);
-    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+    // Window-only redisplay mark (e.g. `set-window-cursor-type`, GNU window.c:8658).
+    eval.gnu_mark_window_redisplay(w2);
+    assert!(
+        !eval.gnu_window_needs_no_redisplay(frame, w2),
+        "gnu_mark_window_redisplay must wake w2"
+    );
 
-    // Marking all chrome dirty wakes w2.
-    eval.mark_chrome_dirty_all();
-    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    // Acknowledging another window does NOT clear w2's mark.
+    eval.note_gnu_frame_display_accepted(frame, [w1]);
+    assert!(
+        !eval.gnu_window_needs_no_redisplay(frame, w2),
+        "unacknowledged w2 stays awake"
+    );
+
+    // Acknowledging w2 clears its mark so w2 becomes skippable again.
+    eval.note_gnu_frame_display_accepted(frame, [w2]);
+    eval.gnu_redisplay_hooks.windows = PendingScope::None;
+    assert!(
+        eval.gnu_window_needs_no_redisplay(frame, w2),
+        "acknowledged w2 skips again"
+    );
+
+    // Window-only mode-line mark likewise wakes w2.
+    eval.gnu_mark_window_mode_line(w2);
+    assert!(
+        !eval.gnu_window_needs_no_redisplay(frame, w2),
+        "gnu_mark_window_mode_line must wake w2"
+    );
     eval.note_chrome_generated(w2);
-    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
-
-    // Frame redisplay_requested / garbaged wakes w2.
-    eval.frames
-        .get_mut(frame)
-        .expect("frame")
-        .redisplay_requested = true;
-    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
-    eval.frames
-        .get_mut(frame)
-        .expect("frame")
-        .redisplay_requested = false;
-    eval.frames.get_mut(frame).expect("frame").garbaged = true;
-    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
-}
-
-/// Rule: window-only redisplay/mode-line marks (`gnu_mark_window_redisplay`,
-/// `gnu_mark_window_mode_line`) must NEVER be invisible to the default/legacy
-/// policy, and must stay pending until acknowledged for that window.
-#[test]
-fn window_only_redisplay_marks_are_visible_under_both_policies() {
-    for gnu_policy in [false, true] {
-        let _policy = if gnu_policy {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
-        let (mut eval, frame, w1, w2, _b1, _b2) = two_window_context();
-        let p1 = eval.gnu_window_point(frame, w1).expect("w1 point");
-        let p2 = eval.gnu_window_point(frame, w2).expect("w2 point");
-        eval.gnu_redisplay_hooks.last_points.insert(w1, p1);
-        eval.gnu_redisplay_hooks.last_points.insert(w2, p2);
-        eval.gnu_redisplay_hooks.windows = PendingScope::None;
-        eval.gnu_redisplay_hooks.mode_lines = PendingScope::None;
-        eval.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
-
-        assert!(
-            eval.gnu_window_needs_no_redisplay(frame, w2),
-            "baseline clean w2 skips (gnu_policy={gnu_policy})"
-        );
-
-        // Window-only redisplay mark (e.g. `set-window-cursor-type`, GNU window.c:8658).
-        eval.gnu_mark_window_redisplay(w2);
-        assert!(
-            !eval.gnu_window_needs_no_redisplay(frame, w2),
-            "gnu_mark_window_redisplay must wake w2 (gnu_policy={gnu_policy})"
-        );
-
-        // Acknowledging another window does NOT clear w2's mark.
-        eval.note_gnu_frame_display_accepted(frame, [w1]);
-        assert!(
-            !eval.gnu_window_needs_no_redisplay(frame, w2),
-            "unacknowledged w2 stays awake (gnu_policy={gnu_policy})"
-        );
-
-        // Acknowledging w2 clears its mark so w2 becomes skippable again.
-        eval.note_gnu_frame_display_accepted(frame, [w2]);
-        eval.gnu_redisplay_hooks.windows = PendingScope::None;
-        assert!(
-            eval.gnu_window_needs_no_redisplay(frame, w2),
-            "acknowledged w2 skips again (gnu_policy={gnu_policy})"
-        );
-
-        // Window-only mode-line mark likewise wakes w2 under both policies.
-        eval.gnu_mark_window_mode_line(w2);
-        assert!(
-            !eval.gnu_window_needs_no_redisplay(frame, w2),
-            "gnu_mark_window_mode_line must wake w2 (gnu_policy={gnu_policy})"
-        );
-        eval.note_chrome_generated(w2);
-        eval.note_gnu_frame_display_accepted(frame, [w2]);
-        eval.gnu_redisplay_hooks.windows = PendingScope::None;
-        assert!(
-            eval.gnu_window_needs_no_redisplay(frame, w2),
-            "acknowledged mode-line mark clears (gnu_policy={gnu_policy})"
-        );
-    }
+    eval.note_gnu_frame_display_accepted(frame, [w2]);
+    eval.gnu_redisplay_hooks.windows = PendingScope::None;
+    assert!(
+        eval.gnu_window_needs_no_redisplay(frame, w2),
+        "acknowledged mode-line mark clears"
+    );
 }
 
 /// Marks on windows belonging to invisible frames (e.g. hidden posframe/corfu
 /// child frames) must NOT disable the idle fast-exit on visible frames.
 #[test]
-fn invisible_frame_window_mark_does_not_defeat_legacy_idle_fast_exit() {
+fn invisible_frame_window_mark_does_not_defeat_idle_fast_exit() {
     use crate::emacs_core::eval::data::window_state::{Frame, Window};
     use neovm_edit::emacs_core::display_metrics::Rect;
     use neovm_value::display_vocab::FrameVisibility;
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, visible_frame, _w1, _w2, b1, _b2) = two_window_context();
     eval.clear_all_windows_obligation();
 

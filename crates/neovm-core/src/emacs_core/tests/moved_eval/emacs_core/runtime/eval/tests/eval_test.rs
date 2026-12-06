@@ -60,8 +60,6 @@ mod moved_eval_prelude {
     pub use neovm_edit::emacs_core::display_metrics::WindowId;
     pub use neovm_edit::emacs_core::mode::ModeRegistry;
     pub use neovm_edit::emacs_core::rect::RectangleState;
-    pub use neovm_edit::emacs_core::redisplay_policy::RedisplayHookPolicyGuard;
-    pub use neovm_edit::emacs_core::redisplay_policy::gnu_redisplay_hooks_enabled;
     pub use neovm_text::emacs_core::coding::CodingSystemManager;
     pub use neovm_text::emacs_core::regex::MatchData;
     pub use neovm_value::display_vocab::XwidgetScriptRequestId;
@@ -199,14 +197,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-/// These spies test the legacy signature/callback contract, and the two
-/// batch hook fixtures intentionally run without a display backend. Returning
-/// from a spy is not a GNU accepted frame seal. GNU accepted ownership and
-/// hook order are exercised by dedicated ownership and live frontend tests.
-fn legacy_redisplay_fixture_policy() -> RedisplayHookPolicyGuard {
-    RedisplayHookPolicyGuard::legacy()
-}
 
 fn eval_one(src: &str) -> String {
     let mut ev = crate::test_utils::new_context();
@@ -367,6 +357,19 @@ fn eval_one_with_frame(src: &str) -> String {
     // These tests exercise `make-frame`, which requires a usable terminal (in
     // production --batch deliberately has none, so it errors like GNU).
     crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(&ev);
+    let result = ev.eval_str(src);
+    format_eval_result(&result)
+}
+
+fn eval_one_with_frame_and_redisplay(src: &str) -> String {
+    let mut ev = crate::test_utils::new_context();
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(&ev);
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|ev| {
+        ev.accept_all_frames_for_test();
+    }));
     let result = ev.eval_str(src);
     format_eval_result(&result)
 }
@@ -2433,6 +2436,7 @@ fn read_char_triggers_redisplay_after_resize_event() {
             redisplay_calls_in_cb
                 .borrow_mut()
                 .push((frame.width, frame.height));
+            ev.accept_all_frames_for_test();
         },
     ));
 
@@ -2545,7 +2549,6 @@ fn read_char_respects_inhibit_redisplay_during_input_wait() {
 
 #[test]
 fn redisplay_skips_callback_when_visible_state_is_unchanged() {
-    let _policy = legacy_redisplay_fixture_policy();
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let buf = ev
@@ -2557,8 +2560,9 @@ fn redisplay_skips_callback_when_visible_state_is_unchanged() {
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
     ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
-        move |_ev: &mut Context| {
+        move |ev: &mut Context| {
             *redisplay_count_in_cb.borrow_mut() += 1;
+            ev.accept_all_frames_for_test();
         },
     ));
 
@@ -2720,7 +2724,6 @@ fn redisplay_frame_signature_omits_hook_identity_while_full_freshness_refuses() 
 
 #[test]
 fn redisplay_skips_callback_after_unwatched_symbol_value_change() {
-    let _policy = legacy_redisplay_fixture_policy();
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.obarray_mut()
@@ -2729,8 +2732,9 @@ fn redisplay_skips_callback_after_unwatched_symbol_value_change() {
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
     ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
-        move |_ev: &mut Context| {
+        move |ev: &mut Context| {
             *redisplay_count_in_cb.borrow_mut() += 1;
+            ev.accept_all_frames_for_test();
         },
     ));
 
@@ -2745,15 +2749,15 @@ fn redisplay_skips_callback_after_unwatched_symbol_value_change() {
 
 #[test]
 fn set_buffer_redisplay_watcher_invalidates_redisplay() {
-    let _policy = legacy_redisplay_fixture_policy();
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
 
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
     ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
-        move |_ev: &mut Context| {
+        move |ev: &mut Context| {
             *redisplay_count_in_cb.borrow_mut() += 1;
+            ev.accept_all_frames_for_test();
         },
     ));
 
@@ -2781,7 +2785,6 @@ fn set_buffer_redisplay_watcher_invalidates_redisplay() {
 /// stale until the next keystroke (the "Doom blank pane" class of bug).
 #[test]
 fn setq_display_var_invalidates_redisplay_without_watcher() {
-    let _policy = legacy_redisplay_fixture_policy();
     crate::test_utils::init_test_tracing();
 
     for form in [
@@ -2796,8 +2799,9 @@ fn setq_display_var_invalidates_redisplay_without_watcher() {
         let redisplay_count = Rc::new(RefCell::new(0usize));
         let redisplay_count_in_cb = Rc::clone(&redisplay_count);
         ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
-            move |_ev: &mut Context| {
+            move |ev: &mut Context| {
                 *redisplay_count_in_cb.borrow_mut() += 1;
+                ev.accept_all_frames_for_test();
             },
         ));
 
@@ -2833,7 +2837,6 @@ fn setq_display_var_invalidates_redisplay_without_watcher() {
 /// requirement.
 #[test]
 fn setq_non_display_var_does_not_invalidate_redisplay() {
-    let _policy = legacy_redisplay_fixture_policy();
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     ev.obarray_mut()
@@ -2842,8 +2845,9 @@ fn setq_non_display_var_does_not_invalidate_redisplay() {
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
     ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
-        move |_ev: &mut Context| {
+        move |ev: &mut Context| {
             *redisplay_count_in_cb.borrow_mut() += 1;
+            ev.accept_all_frames_for_test();
         },
     ));
 
@@ -2870,8 +2874,9 @@ fn set_default_display_var_invalidates_redisplay() {
     let redisplay_count = Rc::new(RefCell::new(0usize));
     let redisplay_count_in_cb = Rc::clone(&redisplay_count);
     ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
-        move |_ev: &mut Context| {
+        move |ev: &mut Context| {
             *redisplay_count_in_cb.borrow_mut() += 1;
+            ev.accept_all_frames_for_test();
         },
     ));
 
@@ -2939,8 +2944,9 @@ fn read_char_does_not_redisplay_again_when_monitor_change_arrives_after_pre_bloc
     let injected_in_cb = Rc::clone(&injected);
 
     ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
-        move |_ev: &mut Context| {
+        move |ev: &mut Context| {
             *redisplay_count_in_cb.borrow_mut() += 1;
+            ev.accept_all_frames_for_test();
 
             if !*injected_in_cb.borrow() {
                 *injected_in_cb.borrow_mut() = true;
@@ -2998,6 +3004,7 @@ fn redisplay_applies_pending_resize_before_callback() {
             redisplay_calls_in_cb
                 .borrow_mut()
                 .push((frame.width, frame.height));
+            ev.accept_all_frames_for_test();
         },
     ));
 
@@ -3658,7 +3665,6 @@ fn retirement_wakeup_returns_to_same_blocking_read_without_redisplay_loop() {
         InputGateOwner, Readiness, WaitWitness, install_after_redisplay,
     };
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut ev = crate::test_utils::new_context();
     let input_owner = InputGateOwner::install(&mut ev);
 
@@ -6994,7 +7000,6 @@ fn read_char_fires_bootstrapped_gnu_run_with_timer_while_waiting_for_input() {
         InputGateOwner, Readiness, WaitWitness, install_after_redisplay,
     };
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut ev = runtime_startup_context();
     crate::test_utils::input_wait::select_visible_fixture(&mut ev, "*timer-wait*");
 
@@ -7046,7 +7051,6 @@ fn read_char_fires_bootstrapped_gnu_run_with_idle_timer_while_waiting_for_input(
         InputGateOwner, Readiness, WaitWitness, install_after_redisplay,
     };
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut ev = runtime_startup_context();
     crate::test_utils::input_wait::select_visible_fixture(&mut ev, "*idle-wait*");
 
@@ -7116,7 +7120,6 @@ fn repeating_idle_timer_rearms_after_user_input_starts_new_idle_epoch() {
         InputGateOwner, Readiness, WaitWitness, install_after_redisplay,
     };
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut ev = runtime_startup_context();
     crate::test_utils::input_wait::select_visible_fixture(&mut ev, "*repeating-idle-wait*");
 
@@ -7218,7 +7221,6 @@ fn read_key_sequence_clears_stale_this_command_keys_at_entry_for_idle_probe() {
         InputGateOwner, Readiness, WaitWitness, install_after_redisplay,
     };
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut ev = runtime_startup_context();
     let scratch = ev.edit.buffers.create_buffer("*rks-entry-clear*");
     ev.edit.buffers.set_current(scratch);
@@ -13500,9 +13502,8 @@ fn run_window_configuration_change_hook_ignores_sides_inhibit_check() {
 
 #[test]
 fn redisplay_runs_window_change_functions_with_selected_frame_context() {
-    let _policy = legacy_redisplay_fixture_policy();
     crate::test_utils::init_test_tracing();
-    let result = eval_one_with_frame(
+    let result = eval_one_with_frame_and_redisplay(
         "(progn
            (setq hook-log nil)
            (let* ((buf1 (get-buffer-create \"wcf-a\"))
@@ -13543,9 +13544,8 @@ fn redisplay_runs_window_change_functions_with_selected_frame_context() {
 
 #[test]
 fn set_frame_window_state_change_forces_state_hooks_on_redisplay() {
-    let _policy = legacy_redisplay_fixture_policy();
     crate::test_utils::init_test_tracing();
-    let result = eval_one_with_frame(
+    let result = eval_one_with_frame_and_redisplay(
         "(progn
            (setq hook-log nil)
            (setq window-state-change-functions
@@ -27432,11 +27432,18 @@ fn overlay_arrow_string_setq_does_not_bump_display_var_change_count() {
         before,
         "moving the overlay-arrow marker must not bump display_var_change_count"
     );
+    let current_buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+    let probe_win = neovm_edit::emacs_core::display_metrics::WindowId(1);
+    let body_before = eval.body_redisplay_revision(probe_win, current_buf);
     eval.eval_str("(setq truncate-lines t)")
         .expect("setq truncate-lines");
     assert!(
-        eval.display_var_change_count_for_test() > before,
-        "truncate-lines stays a display-var wake"
+        eval.body_redisplay_revision(probe_win, current_buf) != body_before,
+        "truncate-lines stays a buffer-scoped display-var wake"
     );
 }
 
@@ -30299,13 +30306,13 @@ fn native_input_progress_completion_requires_a_fresh_presentation() {
 
 #[test]
 fn fontset_changes_invalidate_redisplay_skip_signature() {
-    let _policy = legacy_redisplay_fixture_policy();
     let mut ev = crate::test_utils::new_context();
     let calls = Rc::new(RefCell::new(0usize));
     let observed = Rc::clone(&calls);
     ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(
-        move |_ev: &mut Context| {
+        move |ev: &mut Context| {
             *observed.borrow_mut() += 1;
+            ev.accept_all_frames_for_test();
         },
     ));
     ev.redisplay().expect("redisplay");

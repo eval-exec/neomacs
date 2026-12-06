@@ -23,7 +23,6 @@
 //! | `NEOMACS_POSN_BOUNDED_TEXT` | `on` | `off`; `on`/`1`/`true`/`yes` | Bound text copied by approximate window-position fallbacks |
 //! | `NEOMACS_MODE_LINE_PROP_BORROW` | `off` | `off`; `on`/`1`/`true`/`yes` | Borrow source string intervals during synchronous mode-line property reads |
 //! | `NEOMACS_MODE_LINE_NUMERIC_PADDING` | `on` | `off`; `on`/`1`/`true`/`yes` | Keep numeric-wrapper padding independent of inherited mode-line properties |
-//! | `NEOMACS_REDISPLAY_GNU_HOOKS` | `on` | `off`/`0`/`false`/`no`; `on` | GNU redisplay transaction, owned pre targets, live hook order and core configuration-hook default; selected-mini preparation; renderer-inert snapshot positions |
 
 mod eval_display_queries;
 mod mode_line_append;
@@ -171,40 +170,7 @@ pub fn run_window_scroll_functions_for_window(
         return Ok(Value::NIL);
     };
     let window_id = WindowId(wid);
-    if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        return run_eager_scroll(eval, window_id);
-    }
-    let frame_id = eval
-        .frame_manager()
-        .find_window_frame_id(window_id)
-        .ok_or_else(|| {
-            signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("window-live-p"), window_arg],
-            )
-        })?;
-    let window_start = super::window_cmds::builtin_window_start(eval, &[window_arg])?;
-    let hook_sym = hook_runtime::hook_symbol_by_id(eval, WINDOW_SCROLL_FUNCTIONS.id());
-    let saved_buffer_id = eval.edit.buffers.current_buffer_id();
-    if let Some(buffer_id) = window_buffer_id_in_state(eval, frame_id, window_id) {
-        // GNU `set_window_buffer` temporarily enters the displayed buffer
-        // with `Fset_buffer` before running `window-scroll-functions`
-        // (window.c), which does not call `record_buffer` or change
-        // `buffer-list` recency.
-        let _ = eval.set_current_buffer_unrecorded(buffer_id);
-    }
-    let hook_value = hook_runtime::hook_value_by_id(eval, hook_sym).unwrap_or(Value::NIL);
-    let result = hook_runtime::run_hook_value(
-        eval,
-        hook_sym,
-        hook_value,
-        &[window_arg, window_start],
-        true,
-    );
-    if let Some(buffer_id) = saved_buffer_id {
-        eval.restore_current_buffer_if_live(buffer_id);
-    }
-    result
+    run_eager_scroll(eval, window_id)
 }
 
 /// Explicit/eager run-window-scroll-functions has ordinary hook error and
@@ -287,8 +253,6 @@ pub trait XdispContextExt {
         &mut self,
         window_id: WindowId,
     ) -> EvalResult;
-
-    fn run_window_scroll_functions_for_committed_start_legacy(&mut self, window_id: WindowId);
 }
 
 impl XdispContextExt for neovm_eval::emacs_core::eval::Context {
@@ -410,33 +374,7 @@ impl XdispContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         window_id: WindowId,
     ) -> EvalResult {
-        if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-            return run_committed_scroll_functions(self, window_id);
-        }
-        self.run_window_scroll_functions_for_committed_start_legacy(window_id);
-        Ok(Value::NIL)
-    }
-
-    fn run_window_scroll_functions_for_committed_start_legacy(&mut self, window_id: WindowId) {
-        // No global-value early-out: `window-scroll-functions` may be
-        // buffer-local, and the builtin enters the displayed buffer before it
-        // reads the hook (GNU `run_window_scroll_functions` runs with the
-        // window's buffer current).
-        let window = Value::make_window(window_id.0);
-        let specpdl_count = self.specpdl().len();
-        if let Err(flow) = self.try_specbind_or_unwind_to(
-            specpdl_count,
-            ModeLineSymbol::InhibitRedisplay.id(),
-            Value::T,
-        ) {
-            tracing::debug!("window-scroll binding signalled (ignored): {flow:?}");
-            return;
-        }
-        let result = run_window_scroll_functions_for_window(self, window);
-        let result = self.unbind_to_with_result(specpdl_count, result);
-        if let Err(flow) = result {
-            tracing::debug!("window-scroll-functions signalled (ignored): {flow:?}");
-        }
+        run_committed_scroll_functions(self, window_id)
     }
 }
 

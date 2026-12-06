@@ -148,7 +148,7 @@ fn a_worker_redisplay_returns_before_its_hooks_while_main_prepares() {
 // ---------------------------------------------------------------------------
 // R4 r2 rows (review #17388).
 
-use crate::emacs_core::eval::{RedisplayHookPolicyGuard, RedisplayOutcome};
+use crate::emacs_core::eval::RedisplayOutcome;
 use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -262,7 +262,6 @@ fn main_returns_early_while_a_worker_is_parked_in_its_pre_redisplay_hook() {
 /// catches errors, not throws).
 #[test]
 fn a_redisplay_left_by_a_throw_releases_the_marker() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut main = started_green(|_| ());
     main.install_frontend_redisplay_painting(|_| record_frontend_pass());
     let thrown = main
@@ -282,39 +281,23 @@ fn a_redisplay_left_by_a_throw_releases_the_marker() {
     );
 }
 
-/// A worker row under the GNU-hooks policy (the fixture policy reaches the
-/// worker through the Green bootstrap). The hook asks, on the worker's own
-/// thread, which policy is in effect; the row fails if the worker ran legacy.
+/// A worker redisplay runs its hooks under the GNU transaction path.
 #[test]
 fn a_worker_redisplay_runs_its_hooks_under_the_gnu_policy() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
-    let mut main = started_green(|main| {
-        main.register_subr(SubrSpec::new(
-            "r4-gnu-policy-p",
-            NativeFn::ContextVec(gnu_policy_p),
-            SubrArity::new(0, Some(0)),
-        ));
-    });
+    let mut main = started_green(|_| ());
     main.install_frontend_redisplay_painting(|_| record_frontend_pass());
     main.eval_str(
         "(progn (defvar r4-args nil) \
                 (setq pre-redisplay-function \
                       (lambda (_windows) \
-                        (setq r4-args (cons (list r4-v (eq (current-thread) main-thread) \
-                                                  (r4-gnu-policy-p)) \
+                        (setq r4-args (cons (list r4-v (eq (current-thread) main-thread)) \
                                             r4-args)))))",
     )
     .unwrap();
     let value = main.eval_str(WORKER_REDISPLAY).unwrap();
     assert_eq!(print_value(&value), "t");
     let seen = main.eval_str("r4-args").unwrap();
-    assert_eq!(print_value(&seen), "((worker nil t))");
-}
-
-fn gnu_policy_p(_context: &mut Context, _args: Vec<Value>) -> crate::emacs_core::error::EvalResult {
-    Ok(Value::bool_val(
-        crate::emacs_core::eval::gnu_redisplay_hooks_enabled(),
-    ))
+    assert_eq!(print_value(&seen), "((worker nil))");
 }
 
 /// GNU `call_debugger` clears `redisplaying_p` (eval.c:301-305): a debugger
@@ -388,6 +371,7 @@ fn a_recursive_edit_inside_main_redisplay_releases_the_marker() {
                      (recursive-edit)))))",
     )
     .unwrap();
+    main.command_loop_mut().recursive_depth = 1;
     main.eval_str("(redisplay t)").unwrap();
     let seen = main.eval_str("(reverse r4-seen)").unwrap();
     assert_eq!(

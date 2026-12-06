@@ -657,11 +657,10 @@ pub(crate) fn builtin_set_buffer_multibyte(
 
     // GNU buffer.c:2985-2989: a real displayed-buffer conversion raises
     // windows_or_buffers_changed ALL after remapping text and overlays.
-    if crate::emacs_core::redisplay_policy::gnu_redisplay_hooks_enabled()
-        && eval
-            .frame_manager()
-            .buffer_window_count(&eval.edit.buffers, current_id)
-            > 0
+    if eval
+        .frame_manager()
+        .buffer_window_count(&eval.edit.buffers, current_id)
+        > 0
     {
         eval.gnu_mark_windows_all();
         eval.request_menu_bar_rebuild(

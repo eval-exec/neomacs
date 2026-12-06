@@ -10,7 +10,6 @@ use std::time::Instant;
 
 #[test]
 fn timer_requeued_command_input_completes_the_first_service_pass() {
-    let _policy = neovm_eval::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut context = crate::emacs_core::eval_hook_installers::new_context();
     context
         .eval_str(
@@ -54,7 +53,6 @@ fn timer_requeued_command_input_completes_the_first_service_pass() {
 
 #[test]
 fn redisplay_consumed_input_does_not_leave_stale_command_completion() {
-    let _policy = neovm_eval::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut context = crate::emacs_core::eval_hook_installers::new_context();
     context
         .eval_str(

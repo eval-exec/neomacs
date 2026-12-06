@@ -3,7 +3,6 @@
 //! the complete row producer is exercised by the separate #832 engine rows.
 use neovm_core::buffer::{BufferId, EmacsBytePos, LispCharPos1};
 use neovm_core::emacs_core::Context;
-use neovm_core::emacs_core::eval::RedisplayHookPolicyGuard;
 use neovm_core::window::display::WindowDisplayContextExt;
 use neovm_core::window::geometry::PresentationId;
 use neovm_core::window::{
@@ -117,7 +116,6 @@ fn observe_exact_hover(
 #[test]
 fn prepared_accuracy_cannot_authorize_an_older_active_text_hover_hit() {
     use neovm_value::value::list_to_vec;
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, frame, buffer, window) = super::incr_editing_frame("abc", 800, 240);
     super::realize_test_gui_frame(&mut eval, frame);
     eval.eval_str("(put-text-property 1 2 'help-echo \"A-tip\")")

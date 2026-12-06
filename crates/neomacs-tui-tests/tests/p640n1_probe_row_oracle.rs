@@ -25,7 +25,6 @@
 
 use crate::support::*;
 use neomacs_tui_tests::{TuiSession, TuiTempDirectory};
-use std::ffi::OsStr;
 use std::fs;
 use std::time::Duration;
 
@@ -144,13 +143,7 @@ fn probe_row_follows_gnus_matrix_reuse_predicate() {
     fs::write(&init_path, INIT).expect("write the arm init file");
     let extra_args = format!("-l {}", init_path.display());
 
-    // Neo's GNU redisplay-hook policy owns fontification-functions in this
-    // path; GNU needs no knob.
-    let (mut gnu, mut neo) = boot_pair_with_envs(
-        &extra_args,
-        &[],
-        &[("NEOMACS_REDISPLAY_GNU_HOOKS", OsStr::new("on"))],
-    );
+    let (mut gnu, mut neo) = boot_pair_with_envs(&extra_args, &[], &[]);
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     // Absorb the startup-hook insertion's redisplay with a no-op command so
     // the first measured arm is a plain point move.

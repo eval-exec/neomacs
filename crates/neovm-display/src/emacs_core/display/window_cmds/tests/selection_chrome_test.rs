@@ -1,10 +1,8 @@
 //! GNU window.c select_window marks the old/new windows only for a recorded
 //! selection or mark-for-redisplay. Temporary hook selections raise SOME
-//! without making another window's mode line dirty. Each fixture owns its
-//! Context exclusively and uses only a cfg(test) numeric policy guard.
+//! without making another window's mode line dirty.
 
 use super::*;
-use neovm_eval::emacs_core::eval::RedisplayHookPolicyGuard;
 
 fn fixture() -> (
     neovm_eval::emacs_core::eval::Context,
@@ -53,7 +51,6 @@ fn fixture() -> (
 
 #[test]
 fn gnu_temporary_selection_preserves_clean_chrome_and_recorded_selection_marks_only_owners() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     for norecord in [
         Value::T,
         Value::symbol("temporary-selection"),
@@ -85,16 +82,4 @@ fn gnu_temporary_selection_preserves_clean_chrome_and_recorded_selection_marks_o
             assert!(!eval.chrome_dirty().is_dirty(new));
         }
     }
-}
-
-#[test]
-fn legacy_temporary_selection_preserves_global_chrome_invalidation() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
-    let (mut eval, old, new, untouched) = fixture();
-    builtin_select_window(&mut eval, vec![Value::make_window(new.0), Value::T]).expect("selection");
-    assert!(
-        [old, new, untouched]
-            .into_iter()
-            .all(|window| eval.chrome_dirty().is_dirty(window))
-    );
 }

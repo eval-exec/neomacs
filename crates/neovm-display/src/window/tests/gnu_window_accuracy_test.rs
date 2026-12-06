@@ -6,10 +6,10 @@ use crate::window::{
     WindowEndRecord, WindowId, WindowPresentationSnapshot,
 };
 use neovm_edit::buffer::{BufferId, EmacsBytePos, LispCharPos1};
+use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::data::window_layout_query::{
     WindowLayoutQuery, WindowLayoutQueryOutcome,
 };
-use neovm_eval::emacs_core::eval::{Context, RedisplayHookPolicyGuard};
 
 // The test supplies numeric completed geometry, then uses the real Frame
 // presentation/accepted-output APIs. Original whole-layout RED rows separately
@@ -61,6 +61,7 @@ fn accepted_late_overlay() -> (Context, FrameId, WindowId, BufferId) {
             .unwrap()
             .set_gnu_redisplay_accuracy(PresentationId::new(1), accuracy)
     );
+    eval.settle_gnu_redisplay_marks_for_test();
     eval.buffer_manager()
         .get(buffer)
         .unwrap()
@@ -70,7 +71,6 @@ fn accepted_late_overlay() -> (Context, FrameId, WindowId, BufferId) {
 
 #[test]
 fn post_chrome_accuracy_is_current_without_renewing_original_rows() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, frame, window, buffer) = accepted_late_overlay();
     let original = eval
         .frame_manager()
@@ -138,7 +138,6 @@ fn post_chrome_accuracy_is_current_without_renewing_original_rows() {
 
 #[test]
 fn text_hover_uses_source_accuracy_not_prevent_gate() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, frame, window, buffer) = accepted_late_overlay();
     assert_eq!(
         eval.frame_manager()
@@ -182,7 +181,6 @@ fn text_hover_uses_source_accuracy_not_prevent_gate() {
 
 #[test]
 fn matrix_accuracy_refuses_a_later_restriction_without_changing_source_ticks() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, frame, window, buffer) = accepted_late_overlay();
     let accepted = eval.gnu_window_accuracy(frame, window, buffer).unwrap();
     assert!(
@@ -217,7 +215,6 @@ fn matrix_accuracy_refuses_a_later_restriction_without_changing_source_ticks() {
 
 #[test]
 fn a_query_or_wrong_generation_cannot_stamp_accepted_window_output() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, frame, window, buffer) = accepted_late_overlay();
     let accepted = eval
         .frame_manager()
@@ -298,7 +295,6 @@ fn a_query_or_wrong_generation_cannot_stamp_accepted_window_output() {
 
 #[test]
 fn another_window_uses_accepted_ticks_then_detects_a_subsequent_overlay_write() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, frame, window, buffer) = accepted_late_overlay();
     assert!(
         eval.buffer_manager()

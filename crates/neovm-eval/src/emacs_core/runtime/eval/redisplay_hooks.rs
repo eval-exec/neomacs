@@ -517,6 +517,9 @@ impl RedisplayHookOwnership {
         self.redisplay_frames.remove(&frame);
         self.accepted_serial = self.accepted_serial.wrapping_add(1);
     }
+    pub(super) fn release_active_owner(&mut self) {
+        self.active = RedisplayActiveOwner::Idle;
+    }
 }
 
 /// A numeric failure reason local to one exclusively owned display attempt.
@@ -564,71 +567,67 @@ impl Context {
             return Err(Refusal::UnacknowledgedBufferChanges);
         }
         let pending = &self.gnu_redisplay_hooks;
-        // Legacy display does not consume the unused initial GNU scopes.
-        // Only the GNU policy interprets these marks as pending work.
-        if gnu_redisplay_hooks_enabled() {
-            if pending.windows == PendingScope::All {
-                return Err(Refusal::PendingWindowScope);
-            }
-            if pending.mode_lines == PendingScope::All {
-                return Err(Refusal::PendingModeLineScope);
-            }
-            if pending
-                .redisplay_frames
-                .iter()
-                .any(|&frame| self.frames.frame_redisplay_p(frame))
-            {
-                return Err(Refusal::PendingFrameTargets);
-            }
-            if !pending.redisplay_windows.is_empty()
-                || !pending.mode_line_windows.is_empty()
-                || !pending.redisplay_text.is_empty()
-            {
-                let any_indirect = self.edit.buffers.any_indirect_buffers();
-                for (&fid, frame) in &self.frames.frames {
-                    if !self.frames.frame_redisplay_p(fid) {
-                        continue;
+        if pending.windows == PendingScope::All {
+            return Err(Refusal::PendingWindowScope);
+        }
+        if pending.mode_lines == PendingScope::All {
+            return Err(Refusal::PendingModeLineScope);
+        }
+        if pending
+            .redisplay_frames
+            .iter()
+            .any(|&frame| self.frames.frame_redisplay_p(frame))
+        {
+            return Err(Refusal::PendingFrameTargets);
+        }
+        if !pending.redisplay_windows.is_empty()
+            || !pending.mode_line_windows.is_empty()
+            || !pending.redisplay_text.is_empty()
+        {
+            let any_indirect = self.edit.buffers.any_indirect_buffers();
+            for (&fid, frame) in &self.frames.frames {
+                if !self.frames.frame_redisplay_p(fid) {
+                    continue;
+                }
+                for window in frame
+                    .tree
+                    .nodes
+                    .values()
+                    .chain(frame.minibuffer_leaf.as_ref())
+                {
+                    let wid = window.id();
+                    if pending.redisplay_windows.contains(&wid) {
+                        return Err(Refusal::PendingWindowTargets);
                     }
-                    for window in frame
-                        .tree
-                        .nodes
-                        .values()
-                        .chain(frame.minibuffer_leaf.as_ref())
+                    if pending.mode_line_windows.contains(&wid) {
+                        return Err(Refusal::PendingModeLineTargets);
+                    }
+                    if !pending.redisplay_text.is_empty()
+                        && let Some(buffer) = window.buffer_id()
                     {
-                        let wid = window.id();
-                        if pending.redisplay_windows.contains(&wid) {
-                            return Err(Refusal::PendingWindowTargets);
-                        }
-                        if pending.mode_line_windows.contains(&wid) {
-                            return Err(Refusal::PendingModeLineTargets);
-                        }
-                        if !pending.redisplay_text.is_empty()
-                            && let Some(buffer) = window.buffer_id()
-                        {
-                            let root = if any_indirect {
-                                self.edit.buffers.shared_text_root_id(buffer)
-                            } else {
-                                Some(buffer)
-                            };
-                            if root.is_some_and(|root| pending.redisplay_text.contains(&root)) {
-                                return Err(Refusal::PendingTextTargets);
-                            }
+                        let root = if any_indirect {
+                            self.edit.buffers.shared_text_root_id(buffer)
+                        } else {
+                            Some(buffer)
+                        };
+                        if root.is_some_and(|root| pending.redisplay_text.contains(&root)) {
+                            return Err(Refusal::PendingTextTargets);
                         }
                     }
                 }
             }
-            // Note: `frame_window_change` is intentionally NOT checked here,
-            // matching `RedisplayTransaction::run`'s skip predicate. Accepting
-            // a frame whose materialized body height changed sets
-            // `frame_window_change` for the NEXT redisplay's window-change
-            // hooks without leaving display debt on the accepted frame; any
-            // real topology/geometry/buffer change before redisplay is already
-            // caught by `redisplay_frames`, `redisplay_windows`, and
-            // `last_redisplay_signature`.
-            // Likewise, marks owned solely by invisible frames or undisplayed
-            // buffers (e.g. `*Messages*` after `bset_update_mode_line`) carry
-            // no display debt on visible frames and match `skip_layout`.
         }
+        // Note: `frame_window_change` is intentionally NOT checked here,
+        // matching `RedisplayTransaction::run`'s skip predicate. Accepting
+        // a frame whose materialized body height changed sets
+        // `frame_window_change` for the NEXT redisplay's window-change
+        // hooks without leaving display debt on the accepted frame; any
+        // real topology/geometry/buffer change before redisplay is already
+        // caught by `redisplay_frames`, `redisplay_windows`, and
+        // `last_redisplay_signature`.
+        // Likewise, marks owned solely by invisible frames or undisplayed
+        // buffers (e.g. `*Messages*` after `bset_update_mode_line`) carry
+        // no display debt on visible frames and match `skip_layout`.
         // Note: `physical_redraw_frames` is intentionally NOT checked here,
         // matching `RedisplayTransaction::run`'s skip predicate. It tracks
         // TTY-only physical terminal damage consumed exclusively by
@@ -854,9 +853,6 @@ impl Context {
     /// flags before window-change hooks; it is not a painted-frame acceptance.
     pub fn gnu_publish_mini_geometry_changed(&mut self, frame: FrameId) {
         adjust_gui_glyph_matrices(self, frame, false);
-        if !gnu_redisplay_hooks_enabled() {
-            return;
-        }
         // GNU resize_mini_window_apply (window.c:5876–5889) invalidates the
         // whole current frame when redisplay was already pending. Both direct
         // Lisp commits and preparatory commits pass through this publication.
@@ -889,9 +885,6 @@ impl Context {
         start: LispCharPos1,
         _source_screen_line_aligned: bool,
     ) {
-        if !gnu_redisplay_hooks_enabled() {
-            return;
-        }
         if let Some(window) = self
             .frames
             .get_mut(frame)
@@ -963,9 +956,6 @@ impl Context {
         window: WindowId,
         requested_height: f32,
     ) -> EvalResult {
-        if !gnu_redisplay_hooks_enabled() {
-            return Ok(Value::NIL);
-        }
         self.apply_prepared_minibuffer_resize(frame, window, Px(requested_height))
             .map(|outcome| match outcome {
                 PreparedMiniResizeOutcome::Unchanged => Value::NIL,
@@ -973,20 +963,21 @@ impl Context {
             })
     }
 
-    /// Resize through window.el's achievable root-window policy in either
-    /// redisplay mode. The policy owns recursive child minima, fixed windows
-    /// and the distribution of reclaimed space, not just a scalar root cap.
-    /// Return a typed outcome only after a live geometry commit or refusal.
+    /// Resize through window.el's achievable root-window policy. The policy
+    /// owns recursive child minima, fixed windows and the distribution of
+    /// reclaimed space, not just a scalar root cap. Return a typed outcome
+    /// only after a live geometry commit or refusal.
     pub fn apply_prepared_minibuffer_resize(
         &mut self,
         frame: FrameId,
         window: WindowId,
         requested_height: Px,
     ) -> Result<PreparedMiniResizeOutcome, Flow> {
-        // Before window.el is installed, native bootstrap/layout fixtures have
-        // only the frame geometry primitive. Never use this fallback after a
-        // Lisp error or transfer, or in the GNU preparatory-hook path.
-        if !gnu_redisplay_hooks_enabled()
+        // Before window.el is installed (bare non-bootstrapped layout fixtures),
+        // native callers outside a GNU redisplay transaction have only the
+        // frame geometry primitive. Never use this fallback after a Lisp error
+        // or transfer, or inside a GNU redisplay transaction.
+        if !self.gnu_redisplay_transaction_active()
             && !self
                 .obarray
                 .fboundp("window--resize-root-window-vertically")
@@ -1070,10 +1061,9 @@ impl Context {
     /// or echo request. Callers own the outdated predicate and start reset;
     /// this never scans every visible mini-only frame on idle redisplay.
     pub fn gnu_resize_prepared_mini_frame(&mut self, frame: FrameId) -> EvalResult {
-        if !gnu_redisplay_hooks_enabled()
-            || !self
-                .special_variable_value_by_id(RESIZE_MINI_FRAMES.id())
-                .is_some_and(|value| value.is_truthy())
+        if !self
+            .special_variable_value_by_id(RESIZE_MINI_FRAMES.id())
+            .is_some_and(|value| value.is_truthy())
         {
             return Ok(Value::NIL);
         }
@@ -1140,14 +1130,7 @@ impl Context {
 
     #[doc(hidden)]
     pub fn gnu_mark_window_redisplay(&mut self, window: WindowId) {
-        // Record per-window redisplay marks regardless of hook policy so
-        // callers that only mark `w->redisplay` (e.g. `set-window-cursor-type`,
-        // GNU `src/window.c:8658`) are never invisible to default-policy skip
-        // gates (`redisplay_with_force_legacy` and `gnu_window_needs_no_redisplay`).
         self.gnu_redisplay_hooks.redisplay_windows.insert(window);
-        if !gnu_redisplay_hooks_enabled() {
-            return;
-        }
         if self.gnu_selected_window() != Some(window) {
             self.gnu_redisplay_hooks.windows.raise(PendingScope::Some);
         }
@@ -1192,36 +1175,16 @@ impl Context {
         false
     }
 
+    #[cfg(test)]
     pub(super) fn clear_all_windows_obligation(&mut self) {
         self.gnu_redisplay_hooks.windows = PendingScope::None;
         self.gnu_redisplay_hooks.mode_lines = PendingScope::None;
-    }
-
-    pub(super) fn redisplay_accepted_serial(&self) -> u64 {
-        self.gnu_redisplay_hooks.accepted_serial
-    }
-
-    pub(super) fn clear_visible_window_redisplay_marks(&mut self) {
-        let visible_windows: Vec<_> = self
-            .frames
-            .frame_list()
-            .into_iter()
-            .filter(|id| self.frames.frame_redisplay_p(*id))
-            .flat_map(|id| self.gnu_window_order(id))
-            .collect();
-        for window in visible_windows {
-            self.gnu_redisplay_hooks.redisplay_windows.remove(&window);
-            self.gnu_redisplay_hooks.mode_line_windows.remove(&window);
-        }
     }
 
     #[doc(hidden)]
     pub fn gnu_mark_frame_redisplay(&mut self, frame: FrameId) {
         if let Some(state) = self.frames.get_mut(frame) {
             state.redisplay_requested = true;
-        }
-        if !gnu_redisplay_hooks_enabled() {
-            return;
         }
         self.gnu_redisplay_hooks.redisplay_frames.insert(frame);
         self.gnu_redisplay_hooks.windows.raise(PendingScope::Some);
@@ -1298,12 +1261,54 @@ impl Context {
         self.gnu_redisplay_hooks.redisplay_frames.clear();
     }
 
+    /// Clear pending GNU redisplay obligations for unit fixtures below
+    /// `neovm-core` that settle a synthetic accepted frame without running the
+    /// command-loop redisplay transaction.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn settle_gnu_redisplay_marks_for_test(&mut self) {
+        self.gnu_redisplay_hooks.windows = PendingScope::None;
+        self.gnu_redisplay_hooks.mode_lines = PendingScope::None;
+        self.gnu_redisplay_hooks.redisplay_frames.clear();
+        self.gnu_redisplay_hooks.redisplay_windows.clear();
+        self.gnu_redisplay_hooks.mode_line_windows.clear();
+        self.gnu_redisplay_hooks.redisplay_text.clear();
+    }
+
+    /// Accept every visible frame's windows in counter-only test spies that
+    /// stand in for the real layout frontend.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn accept_all_frames_for_test(&mut self) {
+        let frames: Vec<_> = self
+            .frames
+            .frame_list()
+            .into_iter()
+            .filter(|&id| self.frames.frame_redisplay_p(id))
+            .collect();
+        if frames.is_empty() {
+            let all = self.frames.frame_list();
+            if all.is_empty() {
+                self.gnu_redisplay_hooks.accepted_serial =
+                    self.gnu_redisplay_hooks.accepted_serial.wrapping_add(1);
+                return;
+            }
+            for id in all {
+                let windows = self.gnu_window_order(id);
+                self.note_gnu_frame_display_accepted(id, windows);
+            }
+            return;
+        }
+        for id in frames {
+            let windows = self.gnu_window_order(id);
+            self.note_gnu_frame_display_accepted(id, windows);
+        }
+    }
+
     /// FRAME_WINDOW_CHANGE is distinct from fset_redisplay (xdisp.c:879).
     #[doc(hidden)]
     pub fn gnu_mark_frame_window_change(&mut self, frame: FrameId) {
-        if gnu_redisplay_hooks_enabled() {
-            self.gnu_redisplay_hooks.frame_window_change.insert(frame);
-        }
+        self.gnu_redisplay_hooks.frame_window_change.insert(frame);
     }
 
     /// Publish bset_redisplay at mutation time, before Lisp before-change work.
@@ -1311,9 +1316,6 @@ impl Context {
     /// operations in GNU; indirect buffers must not collapse the latter test.
     #[doc(hidden)]
     pub fn gnu_mark_buffer_redisplay(&mut self, buffer: BufferId) {
-        if !gnu_redisplay_hooks_enabled() {
-            return;
-        }
         let count = self.frames.buffer_window_count(&self.edit.buffers, buffer);
         if count == 0 {
             return;
@@ -1366,9 +1368,6 @@ impl Context {
 
     #[doc(hidden)]
     pub fn gnu_mark_buffer_mode_line(&mut self, buffer: BufferId) {
-        if !gnu_redisplay_hooks_enabled() {
-            return;
-        }
         self.gnu_redisplay_hooks
             .mode_lines
             .raise(PendingScope::Some);
@@ -1399,25 +1398,17 @@ impl Context {
         self.gnu_redisplay_hooks.take_physical_redraw(frame)
     }
 
-    pub fn gnu_redisplay_hooks_policy_enabled(&self) -> bool {
-        gnu_redisplay_hooks_enabled()
-    }
-
     /// GNU `try_cursor_movement` refuses while `windows_or_buffers_changed`
-    /// or `update_mode_lines` is set (src/xdisp.c:19866-19876).  Under the
-    /// GNU hook policy those are the pending window and mode-line scopes of
-    /// the redisplay in progress; the legacy policy keeps no such flags and
-    /// answers false (callers combine this with the chrome-dirty generation).
+    /// or `update_mode_lines` is set (src/xdisp.c:19866-19876).
     pub fn gnu_redisplay_refuses_cursor_movement(&self) -> bool {
-        gnu_redisplay_hooks_enabled()
-            && (self.gnu_redisplay_hooks.windows != PendingScope::None
-                || self.gnu_redisplay_hooks.mode_lines != PendingScope::None)
+        self.gnu_redisplay_hooks.windows != PendingScope::None
+            || self.gnu_redisplay_hooks.mode_lines != PendingScope::None
     }
 
     /// GNU current-matrix query gate: window/buffer changes, independently of
     /// the mode-line-only flag used by try_cursor_movement.
     pub fn gnu_current_matrix_change_pending(&self) -> bool {
-        gnu_redisplay_hooks_enabled() && self.gnu_redisplay_hooks.windows != PendingScope::None
+        self.gnu_redisplay_hooks.windows != PendingScope::None
     }
 
     /// True only while the complete GNU transaction owns mini preparation.
@@ -1425,8 +1416,7 @@ impl Context {
     /// but it does not own sizing for a later renderer-facing layout attempt.
     #[inline]
     pub fn gnu_redisplay_transaction_active(&self) -> bool {
-        gnu_redisplay_hooks_enabled()
-            && self.gnu_redisplay_hooks.active == RedisplayActiveOwner::RedisplayTransaction
+        self.gnu_redisplay_hooks.active == RedisplayActiveOwner::RedisplayTransaction
     }
 
     /// True while either the GNU redisplay transaction or the legacy redisplay
@@ -1478,32 +1468,28 @@ impl Context {
             return false;
         }
         let selected_window = frame.selected_window;
-        if gnu_redisplay_hooks_enabled() {
-            let state = &self.gnu_redisplay_hooks;
-            let all_windows =
-                state.windows != PendingScope::None || state.mode_lines != PendingScope::None;
-            if !all_windows {
-                return false;
-            }
-            let some_windows =
-                state.windows != PendingScope::All && state.mode_lines != PendingScope::All;
-            if !some_windows {
-                return true;
-            }
-            if state.redisplay_frames.contains(&frame_id)
-                || state.redisplay_windows.contains(&selected_window)
-                || state.mode_line_windows.contains(&selected_window)
-            {
-                return true;
-            }
-            let selected_buf_dirty = frame
-                .find_window(selected_window)
-                .and_then(Window::buffer_id)
-                .and_then(|buffer| self.edit.buffers.shared_text_root_id(buffer))
-                .is_some_and(|root| state.redisplay_text.contains(&root));
-            return selected_buf_dirty;
+        let state = &self.gnu_redisplay_hooks;
+        let all_windows =
+            state.windows != PendingScope::None || state.mode_lines != PendingScope::None;
+        if !all_windows {
+            return false;
         }
-        frame.redisplay_requested || self.chrome_dirty.is_dirty(selected_window)
+        let some_windows =
+            state.windows != PendingScope::All && state.mode_lines != PendingScope::All;
+        if !some_windows {
+            return true;
+        }
+        if state.redisplay_frames.contains(&frame_id)
+            || state.redisplay_windows.contains(&selected_window)
+            || state.mode_line_windows.contains(&selected_window)
+        {
+            return true;
+        }
+        frame
+            .find_window(selected_window)
+            .and_then(Window::buffer_id)
+            .and_then(|buffer| self.edit.buffers.shared_text_root_id(buffer))
+            .is_some_and(|root| state.redisplay_text.contains(&root))
     }
 
     /// GNU `redisplay_window` (`src/xdisp.c:20479-20495`): whether `frame_id`'s
@@ -1518,13 +1504,10 @@ impl Context {
         if self.chrome_dirty.is_dirty(selected_window) {
             return true;
         }
-        if gnu_redisplay_hooks_enabled() {
-            let state = &self.gnu_redisplay_hooks;
-            return state.windows == PendingScope::All
-                || state.mode_lines == PendingScope::All
-                || state.mode_line_windows.contains(&selected_window);
-        }
-        false
+        let state = &self.gnu_redisplay_hooks;
+        state.windows == PendingScope::All
+            || state.mode_lines == PendingScope::All
+            || state.mode_line_windows.contains(&selected_window)
     }
 
     /// GNU `needs_no_redisplay` (`src/xdisp.c:14213-14231`, `:17578-17580`,
@@ -1563,21 +1546,6 @@ impl Context {
             || self.chrome_dirty.is_dirty(window_id)
         {
             return false;
-        }
-        if !gnu_redisplay_hooks_enabled() {
-            // Legacy hook policy does not maintain `PendingScope::Some` /
-            // `redisplay_text` marks, so it cannot distinguish
-            // `consider_all_windows_p == false` (`just_this_one_p = true` for
-            // the global `selected_window`) from `consider_all_windows_p ==
-            // true` on the selected window. Keep the global selected window on
-            // the normal layout/cursor-only path so non-watcher mutations there
-            // always repaint, while letting unmarked non-selected windows with
-            // clean `redisplay_windows`, `mode_line_windows`, and `chrome_dirty`
-            // take the verbatim skip (which additionally checks
-            // `prevent_redisplay_optimizations_revision`, buffer ticks,
-            // overlays, modified flag, faces, fonts, cursor shape, geometry,
-            // and `body_redisplay`).
-            return self.gnu_selected_window() != Some(window_id);
         }
         // GNU `consider_all_windows_p == false` (`xdisp.c:17578-17580`):
         // redisplay enters `just_this_one_p = true` for `selected_window`
@@ -1695,30 +1663,6 @@ impl Context {
             .count()
     }
 
-    /// Enter a legacy redisplay pass, reusing `RedisplayActiveOwner::RedisplayTransaction`
-    /// to preserve `PreviousBoolHookOwnership`'s 3-variant niche layout.
-    ///
-    /// Benign under the legacy policy because:
-    /// - `gnu_redisplay_transaction_active()` additionally gates on
-    ///   `gnu_redisplay_hooks_enabled()`, so GNU-only layout/mini paths stay off;
-    /// - `auxiliary_redisplay_readiness()` properly refuses with
-    ///   `RedisplayInProgress` while any redisplay pass is active;
-    /// - `gnu_guard_committed_scroll()` preserves an outer active owner.
-    #[doc(hidden)]
-    pub(super) fn enter_legacy_redisplay_pass(&mut self) -> LegacyRedisplayGuard<'_> {
-        let previous = self.gnu_redisplay_hooks.active;
-        let previous_budget = self.gnu_redisplay_hooks.garbaged_retry_budget;
-        if !previous.is_active() {
-            self.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
-        }
-        self.enter_display_var_fingerprint_memo_raw();
-        LegacyRedisplayGuard {
-            eval: self,
-            previous,
-            previous_budget,
-        }
-    }
-
     #[doc(hidden)]
     pub fn gnu_mark_windows_all(&mut self) {
         self.gnu_redisplay_hooks.windows.raise(PendingScope::All);
@@ -1728,9 +1672,6 @@ impl Context {
     /// other nonnil NORECORD selections raise SOME without either window mark.
     #[doc(hidden)]
     pub fn gnu_mark_selection(&mut self, old: Option<WindowId>, new: WindowId, mark_windows: bool) {
-        if !gnu_redisplay_hooks_enabled() {
-            return;
-        }
         if mark_windows {
             if let Some(old) = old {
                 self.gnu_mark_window_redisplay(old);
@@ -1881,15 +1822,6 @@ impl Context {
         frame: FrameId,
         windows: impl IntoIterator<Item = WindowId>,
     ) {
-        if !gnu_redisplay_hooks_enabled() {
-            for window in windows {
-                self.gnu_redisplay_hooks.redisplay_windows.remove(&window);
-                self.gnu_redisplay_hooks.mode_line_windows.remove(&window);
-            }
-            self.gnu_redisplay_hooks.accepted_serial =
-                self.gnu_redisplay_hooks.accepted_serial.wrapping_add(1);
-            return;
-        }
         self.gnu_distribute_text_marks();
         for window in windows {
             // GNU init_iterator raises FRAME_WINDOW_CHANGE when a completed
@@ -2069,10 +2001,6 @@ impl Context {
     }
 
     fn redisplay_with_force_flow_marked(&mut self, force: bool) -> EvalResult {
-        if !gnu_redisplay_hooks_enabled() {
-            self.redisplay_with_force_legacy(force)?;
-            return Ok(Value::NIL);
-        }
         if self.gnu_redisplay_hooks.active.is_active()
             || self
                 .special_variable_value_by_id(INHIBIT_REDISPLAY.id())
@@ -2362,8 +2290,11 @@ impl RedisplayTransaction<'_> {
             if outcome != RedisplayOutcome::Painted {
                 // Busy (another owner holds the display) or aborted: end the
                 // call like an unaccepted pass, with no retry. The frames this
-                // pass un-garbaged were not painted.
+                // pass un-garbaged were not painted, and any prior pass's
+                // accepted signature must not cause the next non-forced
+                // redisplay to skip.
                 self.eval.restore_garbaged_frames(&cleared_garbaged);
+                *self.eval.last_redisplay_signature = None;
                 if let Some(frame) = self.eval.no_safe_handled_frame.take() {
                     self.eval.settle_no_safe_handled_frame(frame);
                 }
@@ -2400,13 +2331,13 @@ impl RedisplayTransaction<'_> {
                 retry_pass = true;
                 continue;
             }
-            if self.eval.gnu_redisplay_hooks.accepted_serial != accepted_before {
+            let accepted_this_pass =
+                self.eval.gnu_redisplay_hooks.accepted_serial != accepted_before;
+            if accepted_this_pass {
                 self.eval.no_safe_handled_frame = None;
                 self.eval.echo_area_resize_exact_pending = false;
                 self.eval.gnu_redisplay_hooks.windows = PendingScope::None;
                 self.eval.gnu_redisplay_hooks.mode_lines = PendingScope::None;
-                let signature = self.eval.redisplay_signature();
-                self.eval.record_redisplay_signature(signature);
             } else if let Some(frame) = self.eval.no_safe_handled_frame.take() {
                 self.eval.settle_no_safe_handled_frame(frame);
             }
@@ -2437,22 +2368,14 @@ impl RedisplayTransaction<'_> {
                 retry_pass = true;
                 continue;
             }
+            // Record the signature once per completed call, never per retried
+            // pass, so a Busy retry cannot leave the frame skipped.
+            if accepted_this_pass {
+                let signature = self.eval.redisplay_signature();
+                self.eval.record_redisplay_signature(signature);
+            }
             return Ok(Value::NIL);
         }
-    }
-}
-
-pub(super) struct LegacyRedisplayGuard<'a> {
-    pub(super) eval: &'a mut Context,
-    previous: RedisplayActiveOwner,
-    previous_budget: u8,
-}
-
-impl Drop for LegacyRedisplayGuard<'_> {
-    fn drop(&mut self) {
-        self.eval.exit_display_var_fingerprint_memo_raw();
-        self.eval.gnu_redisplay_hooks.active = self.previous;
-        self.eval.gnu_redisplay_hooks.garbaged_retry_budget = self.previous_budget;
     }
 }
 
@@ -2722,9 +2645,6 @@ impl Drop for CommittedScrollGuard<'_> {
 
 #[doc(hidden)]
 pub fn restore_gnu_configuration_hook_default(obarray: &mut Obarray) {
-    if !crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        return;
-    }
     let id = neovm_value::intern::WellKnown::WindowConfigurationChangeHook.id();
     // A legacy image dumped before the port seeded GNU's initial DEFSYM
     // membership lacks the symbol slot entirely; any present slot (a plain

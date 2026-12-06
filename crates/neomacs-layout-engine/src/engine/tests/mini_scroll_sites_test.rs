@@ -20,13 +20,11 @@ enum MiniScrollCase {
 }
 
 fn real_mini_scroll_log(case: MiniScrollCase) -> String {
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let mut eval = neovm_core::emacs_core::load_boot::create_runtime_startup_evaluator_cached()
         .expect("real runtime startup includes GNU window sizing Lisp");
     // Exercise the live display entry, not native test batch suppression.
     eval.set_variable("noninteractive", Value::NIL);
     eval.set_variable("inhibit-redisplay", Value::NIL);
-    assert!(eval.gnu_redisplay_hooks_policy_enabled());
     let root = eval
         .buffer_manager()
         .current_buffer()
@@ -260,7 +258,6 @@ fn gnu_final_newline_mini_reaches_scroll_sites_with_fresh_source_motion() {
 
 #[test]
 fn pure_echo_preparation_stamp_hits_on_unchanged_message_and_invalidates_on_changes() {
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let mut eval = neovm_core::emacs_core::load_boot::create_runtime_startup_evaluator_cached()
         .expect("real runtime startup");
     eval.set_variable("noninteractive", Value::NIL);

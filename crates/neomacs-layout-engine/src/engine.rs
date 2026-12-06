@@ -437,10 +437,8 @@ fn window_position_publication(
     }
     // A real GNU transaction already performed the pre-hook resize walk.
     // Its presentation now enters redisplay_window. Standalone engine calls
-    // and the explicit legacy policy retain the original measurement route.
-    if evaluator.gnu_redisplay_hooks_policy_enabled()
-        && evaluator.gnu_redisplay_transaction_active()
-    {
+    // retain the measurement route.
+    if evaluator.gnu_redisplay_transaction_active() {
         return WindowPositionPublication::Redisplay;
     }
     if params.is_minibuffer() {
@@ -2786,17 +2784,12 @@ impl LayoutEngine {
             LayoutPurpose::SynchronousQuery { scope, .. } => {
                 WindowLayoutWalkPurpose::SynchronousQuery(scope)
             }
-            LayoutPurpose::Snapshot if evaluator.gnu_redisplay_hooks_policy_enabled() => {
-                WindowLayoutWalkPurpose::Snapshot
-            }
-            LayoutPurpose::Redisplay | LayoutPurpose::Snapshot => {
-                WindowLayoutWalkPurpose::Redisplay
-            }
+            LayoutPurpose::Snapshot => WindowLayoutWalkPurpose::Snapshot,
+            LayoutPurpose::Redisplay => WindowLayoutWalkPurpose::Redisplay,
         };
         let mut minibuffer_measurement_needs_begv = query_window.is_none()
             && layout_walk_purpose != WindowLayoutWalkPurpose::Snapshot
-            && !(evaluator.gnu_redisplay_hooks_policy_enabled()
-                && evaluator.gnu_redisplay_transaction_active());
+            && !evaluator.gnu_redisplay_transaction_active();
 
         // Position normalization measured once before body observation. Every
         // physical retry consumes the same numeric partition without Lisp.
@@ -4922,8 +4915,7 @@ impl LayoutEngine {
             // shared convergence budget. Resize policy controls which planned
             // growth or shrink is permitted; the frame owns its geometry.
             if attempt_mode == FrameAttemptMode::Converging
-                && !(evaluator.gnu_redisplay_hooks_policy_enabled()
-                    && evaluator.gnu_redisplay_transaction_active())
+                && !evaluator.gnu_redisplay_transaction_active()
                 && let Some(mini_params) = window_params_list.last()
                 && mini_params.is_minibuffer()
                 && let Some(mini_content_height_px) = self.output_window_automatic_mini_height_px(
@@ -6285,24 +6277,15 @@ impl LayoutEngine {
                         .last()?
                         .y
                         .saturating_sub((max_height - char_height).round() as i64);
-                    if evaluator.gnu_redisplay_hooks_policy_enabled() {
-                        let end = evaluator
-                            .buffer_manager()
-                            .get(request.buffer)
-                            .map(|buffer| {
-                                LispCharPos1::from_one_based_usize(
-                                    buffer.point_max_char_pos().get().saturating_add(1),
-                                )
-                            })?;
-                        mini_source_start::aligned_after_string_start(snapshot, target_y, end)
-                    } else {
-                        snapshot
-                            .rows
-                            .iter()
-                            .rev()
-                            .find(|row| row.y <= target_y)
-                            .and_then(|row| row.start_buffer_pos)
-                    }
+                    let end = evaluator
+                        .buffer_manager()
+                        .get(request.buffer)
+                        .map(|buffer| {
+                            LispCharPos1::from_one_based_usize(
+                                buffer.point_max_char_pos().get().saturating_add(1),
+                            )
+                        })?;
+                    mini_source_start::aligned_after_string_start(snapshot, target_y, end)
                 })
                 .unwrap_or(begv)
         } else if height <= max_height {
@@ -7604,7 +7587,6 @@ impl LayoutEngine {
             WindowPositionPublication::RedisplayResumedScrollHook
         } else if params.is_minibuffer()
             && matches!(position_publication, WindowPositionPublication::Redisplay)
-            && evaluator.gnu_redisplay_hooks_policy_enabled()
             && evaluator.gnu_redisplay_transaction_active()
             && lisp_ledger
                 .mini_eob_scroll
@@ -7792,9 +7774,7 @@ impl LayoutEngine {
                 crate::display_when::DisplayWhenConditions::reused_without_evaluation(
                     neovm_core::emacs_core::value::Value::make_buffer(buf_id),
                 )
-            } else if params.source_extent == WindowSourceExtent::AccessibleEnd
-                && evaluator.gnu_redisplay_hooks_policy_enabled()
-            {
+            } else if params.source_extent == WindowSourceExtent::AccessibleEnd {
                 let scan_end = window_start
                     .saturating_add(max_rows.saturating_mul(200))
                     .min(walk_end);

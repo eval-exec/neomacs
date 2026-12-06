@@ -229,7 +229,6 @@ fn class2_mode_line_mutating_buffer_matches_gnu_pre_chrome_body() {
 /// live buffer at exhaustion (documented Neomacs degraded approximation).
 #[test]
 fn class2_mode_line_eval_source_invalidated_publishes_last_evaluated_mode_line() {
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, buffer_a, window) = incr_editing_frame("seed-a\n", 800, 240);
     realize_test_gui_frame(&mut eval, frame);
     let buffer_b = eval.buffer_manager_mut().create_buffer("*832-ml-alt*");
@@ -723,7 +722,6 @@ fn n3_exhaustion_snapshot_aborts_on_unexpected_tty_face_mutation() {
             pure::reset_terminal_runtime();
         }
     }
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, buffer_a, window) = incr_editing_frame("tty n3 body a\n", 800, 240);
     let _restore_tty = RestoreTty;
     pure::configure_terminal_runtime(pure::TerminalRuntimeConfig::interactive(
