@@ -1095,6 +1095,9 @@ fn lisp_string_quote(value: &str) -> String {
 
 pub mod fresh_build_stamp;
 
+mod scratch;
+pub use scratch::{DiagnosticScratchDir, TestScratchDir};
+
 #[cfg(test)]
 #[path = "canonical_env_test.rs"]
 mod tests;
