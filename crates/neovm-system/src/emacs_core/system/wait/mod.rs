@@ -1209,6 +1209,8 @@ pub trait WaitContextExt {
 
     fn service_timers_without_redisplay(&mut self) -> Result<(), Flow>;
 
+    fn swallow_events(&mut self, do_display: bool) -> Result<(), Flow>;
+
     fn service_wait_request_once_outcome(
         &mut self,
         request: &WaitRequest,
@@ -1427,6 +1429,46 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         let mut request = WaitRequest::timer_service(false);
         request.quit = WaitQuitPolicy::PreserveForReadChar;
         self.service_wait_request_once(&request)
+    }
+
+    /// Mirrors GNU `swallow_events (bool do_display)` (`src/keyboard.c:4675-4686`),
+    /// `get_input_pending (READABLE_EVENTS_DO_TIMERS_NOW)` (`src/keyboard.c:8049-8063`),
+    /// and `readable_events (READABLE_EVENTS_DO_TIMERS_NOW)` (`src/keyboard.c:3637-3714`).
+    ///
+    /// Parallel owners: only Main runs timers and owns host input.
+    fn swallow_events(&mut self, do_display: bool) -> Result<(), Flow> {
+        if !self.is_main_owner() {
+            return Ok(());
+        }
+        self.sync_keyboard_terminal_owner();
+        // GNU `process_special_events ()` (`src/keyboard.c:4679`):
+        // stage ready transport events and service leading internal frontend
+        // events without discarding readable command input.
+        self.pull_ready_host_events_into_pending_queue()?;
+
+        let old_timers_run = self.timers_run();
+        // GNU `get_input_pending (READABLE_EVENTS_DO_TIMERS_NOW)` (`src/keyboard.c:8052`):
+        // `input_pending = (!NILP (Vquit_flag) || readable_events (flags));`
+        // Short-circuit on `quit-flag` BEFORE `readable_events` / `timer_check`.
+        let input_pending = if !self.quit_flag_value().is_nil() {
+            true
+        } else {
+            // GNU `readable_events (READABLE_EVENTS_DO_TIMERS_NOW)` (`src/keyboard.c:3639-3640`):
+            // run `timer_check ()` before checking low-level readable events.
+            let _ = self.service_pending_timers_with_wait_policy(false)?;
+            // GNU `gobble_input ()` + `readable_events`: stage any host input
+            // that arrived before or during timers and check low-level readable
+            // events (excluding Lisp `unread-command-events`).
+            self.pull_ready_host_events_into_pending_queue()?;
+            self.has_pending_readable_events()
+        };
+
+        if !input_pending && self.timers_run() != old_timers_run && do_display {
+            // GNU `swallow_events` (`src/keyboard.c:4684-4685`):
+            // `redisplay_preserve_echo_area (7)`.
+            self.redisplay()?;
+        }
+        Ok(())
     }
 
     fn service_wait_request_once_outcome(

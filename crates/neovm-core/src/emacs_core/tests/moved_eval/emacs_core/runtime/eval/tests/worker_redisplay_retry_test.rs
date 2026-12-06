@@ -440,3 +440,198 @@ fn a_painted_pass_followed_by_a_no_safe_retry_records_the_signature_once() {
         "pass 1 acceptance + pass 2 no-safe settle must record the signature once per call"
     );
 }
+
+/// Parallel-owner contract for `Fredisplay` -> `swallow_events (true)`:
+/// only Main runs timers. A non-Main Green worker calling `(redisplay t)` with
+/// a ripe timer on `timer-list` must leave the timer pending; Main's own
+/// `(redisplay t)` then fires it via `swallow_events (true)` and runs both
+/// `redisplay_preserve_echo_area (7)` and `redisplay_preserve_echo_area (2)`.
+#[test]
+fn worker_redisplay_does_not_run_timers_only_main_does() {
+    let mut eval = fixture(|_| ());
+    let passes = Rc::new(Cell::new(0usize));
+    let counted = passes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        counted.set(counted.get() + 1);
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    eval.eval_str(
+        "(progn
+           (defvar r4-timer-log nil)
+           (setq r4-timer-log nil r4-pre nil timer-idle-list nil)
+           (fset 'timer-event-handler
+                 (lambda (timer)
+                   (setq timer-list (delq timer timer-list))
+                   (funcall (aref timer 5))))
+           (setq timer-list
+                 (list (vector nil 0 0 0 nil
+                               (lambda ()
+                                 (setq r4-timer-log
+                                       (cons (if (eq (current-thread) main-thread) 'main 'worker)
+                                             r4-timer-log))
+                                 (force-mode-line-update t))
+                               nil nil 0 nil))))",
+    )
+    .expect("install ripe timer");
+
+    // Non-Main worker calls `(redisplay t)`: must NOT fire the timer.
+    eval.eval_str("(thread-join (make-thread (lambda () (redisplay t))))")
+        .expect("worker redisplay");
+    assert_eq!(
+        print_value(&eval.eval_str("r4-timer-log").expect("timer log")),
+        "nil",
+        "non-Main worker calling (redisplay) must not run timers"
+    );
+    assert_eq!(eval.timers_run(), 0, "worker must not increment timers_run");
+    assert_eq!(
+        print_value(&eval.eval_str("(length timer-list)").expect("timer count")),
+        "1",
+        "ripe timer must remain queued for Main"
+    );
+
+    // Main calls `(redisplay t)`: `swallow_events (true)` fires the timer and
+    // runs `redisplay_preserve_echo_area (7)` before `Fredisplay` runs `(2)`.
+    eval.eval_str("(setq r4-pre nil)").expect("reset pre log");
+    let ret = eval.eval_str("(redisplay t)").expect("main redisplay");
+    assert_eq!(ret, Value::T);
+    assert_eq!(
+        print_value(&eval.eval_str("r4-timer-log").expect("timer log")),
+        "(main)",
+        "Main's (redisplay) must fire the ripe timer via swallow_events"
+    );
+    assert_eq!(eval.timers_run(), 1, "Main must increment timers_run once");
+    assert_eq!(
+        print_value(&eval.eval_str("(reverse r4-pre)").expect("pre log")),
+        "(main main)",
+        "Main's (redisplay) must run swallow_events(true) pass and Fredisplay pass"
+    );
+}
+
+/// GNU `--batch` parity: `Fredisplay` calls `swallow_events (true)` before
+/// `redisplay_internal` skips the initial batch frame, so a ripe timer still
+/// fires inside `(redisplay t)`.
+#[test]
+fn batch_redisplay_runs_ripe_timer_via_swallow_events() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    eval.eval_str(
+        "(progn
+           (defvar se-batch-ran nil)
+           (setq se-batch-ran nil timer-idle-list nil)
+           (fset 'timer-event-handler
+                 (lambda (timer)
+                   (setq timer-list (delq timer timer-list))
+                   (funcall (aref timer 5))))
+           (setq timer-list
+                 (list (vector nil 0 0 0 nil (lambda () (setq se-batch-ran t)) nil nil 0 nil))))",
+    )
+    .expect("setup batch timer");
+    let ret = eval.eval_str("(redisplay t)").expect("batch redisplay");
+    assert_eq!(ret, Value::T);
+    assert_eq!(
+        eval.eval_str("se-batch-ran").expect("se-batch-ran"),
+        Value::T
+    );
+    assert_eq!(eval.timers_run(), 1);
+}
+
+/// Direct unit coverage of GNU `swallow_events (true)` gating branches:
+/// - low-level queued kboard input runs the timer (`readable_events`) but
+///   suppresses the extra `redisplay_preserve_echo_area (7)` pass;
+/// - `quit-flag` short-circuits `get_input_pending` before `readable_events`,
+///   leaving the timer unrun and skipping the extra pass;
+/// - `executing-kbd-macro` still runs `swallow_events (true)` (timer + pass 1)
+///   before returning `nil` without pass 2.
+#[test]
+fn redisplay_swallow_events_input_pending_quit_flag_and_kbd_macro_contracts() {
+    let mut eval = fixture(|_| ());
+    eval.install_frontend_redisplay(|eval| {
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    eval.eval_str(
+        "(progn
+           (defvar se-trace nil)
+           (setq timer-idle-list nil)
+           (fset 'timer-event-handler
+                 (lambda (timer)
+                   (setq timer-list (delq timer timer-list))
+                   (funcall (aref timer 5))))
+           (setq pre-redisplay-function
+                 (lambda (w) (setq se-trace (cons (list 'pre w) se-trace)))))",
+    )
+    .expect("setup hooks");
+
+    // 1. Low-level kboard unread event: timer runs, 1 redisplay pass only.
+    eval.eval_str(
+        "(progn
+           (setq se-trace nil)
+           (setq timer-list
+                 (list (vector nil 0 0 0 nil
+                               (lambda ()
+                                 (setq se-trace (cons 'timer se-trace))
+                                 (force-mode-line-update t))
+                               nil nil 0 nil))))",
+    )
+    .expect("arm timer 1");
+    eval.command_loop_mut().unread_event(Value::char('x'));
+    let ret = eval
+        .eval_str("(redisplay t)")
+        .expect("redisplay with kboard input");
+    assert_eq!(ret, Value::T);
+    assert_eq!(
+        print_value(&eval.eval_str("(reverse se-trace)").expect("trace 1")),
+        "(timer (pre t))",
+        "low-level input pending must run timer but skip swallow_events extra pass"
+    );
+    let _ = eval.command_loop_mut().read_key_event();
+
+    // 2. `quit-flag` non-nil: short-circuits before `readable_events` / timer_check.
+    eval.eval_str(
+        "(progn
+           (setq se-trace nil)
+           (setq timer-list
+                 (list (vector nil 0 0 0 nil
+                               (lambda ()
+                                 (setq se-trace (cons 'timer se-trace))
+                                 (force-mode-line-update t))
+                               nil nil 0 nil)))
+           (let ((inhibit-quit t))
+             (setq quit-flag t)
+             (redisplay t)
+             (setq quit-flag nil)))",
+    )
+    .expect("redisplay with quit-flag");
+    assert_eq!(
+        print_value(&eval.eval_str("(reverse se-trace)").expect("trace 2")),
+        "((pre nil))",
+        "quit-flag must short-circuit timers and swallow_events redisplay"
+    );
+    assert_eq!(
+        print_value(
+            &eval
+                .eval_str("(length timer-list)")
+                .expect("remaining timer")
+        ),
+        "1",
+        "timer must remain unrun when quit-flag short-circuits"
+    );
+
+    // 3. `executing-kbd-macro` non-nil: swallow_events(true) runs timer + pass 1,
+    //    then `Fredisplay` returns nil without pass 2.
+    let ret = eval
+        .eval_str(
+            "(progn
+               (setq se-trace nil)
+               (let ((executing-kbd-macro [?a]))
+                 (redisplay t)))",
+        )
+        .expect("redisplay in kbd macro");
+    assert_eq!(ret, Value::NIL);
+    assert_eq!(
+        print_value(&eval.eval_str("(reverse se-trace)").expect("trace 3")),
+        "(timer (pre t))",
+        "executing-kbd-macro must still run swallow_events(true) before returning nil"
+    );
+}

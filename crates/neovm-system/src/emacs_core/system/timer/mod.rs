@@ -296,6 +296,9 @@ impl TimerContextExt for neovm_eval::emacs_core::eval::Context {
                     Value::symbol("timer-event-handler"),
                     vec![timer],
                 )?;
+                // GNU `timer_check_2` (`src/keyboard.c:4876`): increment
+                // `timers_run` after `timer-event-handler` returns normally.
+                self.increment_timers_run();
             }
             Ok(())
         })();

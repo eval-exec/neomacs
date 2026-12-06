@@ -262,6 +262,8 @@ mod issue_937_dead_frame_oracle;
 
 #[path = "tab_stop_list_display_tui_oracle.rs"]
 mod tab_stop_list_display_tui_oracle;
-
 #[path = "continuation_window_start_oracle.rs"]
 mod continuation_window_start_oracle;
+
+#[path = "redisplay_swallow_events_oracle.rs"]
+mod redisplay_swallow_events_oracle;

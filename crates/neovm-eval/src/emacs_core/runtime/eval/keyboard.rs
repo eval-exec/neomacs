@@ -6290,6 +6290,33 @@ impl crate::emacs_core::eval::Context {
         self.has_frontend_input(super::frontend_events::FrontendInputQuery::Readable)
     }
 
+    /// Whether low-level readable terminal or kboard events are pending,
+    /// mirroring GNU `readable_events (0)` (`src/keyboard.c:3649-3713`):
+    /// includes buffered host input and kboard `unread_events`, and excludes
+    /// Lisp `unread-command-events` and `unread_switch_frame`.
+    #[doc(hidden)]
+    pub fn has_pending_readable_events(&self) -> bool {
+        self.has_pending_read_char_host_input()
+            || self
+                .command_loop
+                .keyboard
+                .has_pending_kboard_unread_events()
+    }
+
+    /// Monotonic count of completed timer callbacks (GNU `unsigned timers_run`,
+    /// `src/keyboard.c:340`, `:4876`).
+    #[doc(hidden)]
+    pub fn timers_run(&self) -> u32 {
+        self.command_loop.timers_run
+    }
+
+    /// Record one completed `timer-event-handler` invocation (GNU
+    /// `timers_run++`, `src/keyboard.c:4876`).
+    #[doc(hidden)]
+    pub fn increment_timers_run(&mut self) {
+        self.command_loop.timers_run = self.command_loop.timers_run.wrapping_add(1);
+    }
+
     /// GNU `read_char` exit (`src/keyboard.c:3424`): `input_was_pending = input_pending;`
     /// Must not consume leading internal frontend events (e.g. a
     /// `PresentationRetired` following a just-read `PresentedPointer`).

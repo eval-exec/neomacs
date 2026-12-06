@@ -111,6 +111,13 @@ fn wait_service_timers_without_redisplay(
     ctx.service_timers_without_redisplay()
 }
 
+fn wait_swallow_events(
+    ctx: &mut crate::emacs_core::eval::Context,
+    do_display: bool,
+) -> Result<(), neovm_value::error::Flow> {
+    ctx.swallow_events(do_display)
+}
+
 fn wait_for_command_input_with_idle_policy(
     ctx: &mut crate::emacs_core::eval::Context,
     deadline: Option<std::time::Instant>,
@@ -179,6 +186,7 @@ static CANONICAL_WAIT_SERVICE: WaitServiceHooks = WaitServiceHooks {
     service_input_pending_with_timers: wait_service_input_pending_with_timers,
     service_read_char_preliminary_redisplay: wait_service_read_char_preliminary_redisplay,
     service_timers_without_redisplay: wait_service_timers_without_redisplay,
+    swallow_events: wait_swallow_events,
     wait_for_command_input_with_idle_policy: wait_for_command_input_with_idle_policy,
     wait_for_resize_ack_until: wait_for_resize_ack_until,
     wait_for_duration_until_timer_deadline: wait_for_duration_until_timer_deadline,
