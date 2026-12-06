@@ -472,11 +472,54 @@ impl RowMeasurer {
             self.frame,
             self.window,
             self.buffer,
-            crate::window::WindowLayoutQueryScope::Pixels { start, height },
+            crate::window::WindowLayoutQueryScope::PixelsGeometry { start, height },
         )
     }
 
     fn pixel_rows_until(
+        &self,
+        eval: &mut Context,
+        start: LispCharPos1,
+        height: i64,
+        stop_after: LispCharPos1,
+    ) -> Result<Option<WindowDisplaySnapshot>, Flow> {
+        let height = usize::try_from(height.max(1))
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .ok_or_else(|| failure("Scroll pixel extent exceeds the address space"))?;
+        measurement::query_scope(
+            eval,
+            self.frame,
+            self.window,
+            self.buffer,
+            crate::window::WindowLayoutQueryScope::PixelsGeometryUntil {
+                start,
+                height,
+                stop_after,
+            },
+        )
+    }
+
+    fn pixel_rows_with_points(
+        &self,
+        eval: &mut Context,
+        start: LispCharPos1,
+        height: i64,
+    ) -> Result<Option<WindowDisplaySnapshot>, Flow> {
+        let height = usize::try_from(height.max(1))
+            .ok()
+            .and_then(NonZeroUsize::new)
+            .ok_or_else(|| failure("Scroll pixel extent exceeds the address space"))?;
+        measurement::query_scope(
+            eval,
+            self.frame,
+            self.window,
+            self.buffer,
+            crate::window::WindowLayoutQueryScope::Pixels { start, height },
+        )
+    }
+
+    fn pixel_rows_with_points_until(
         &self,
         eval: &mut Context,
         start: LispCharPos1,
@@ -498,6 +541,48 @@ impl RowMeasurer {
                 stop_after,
             },
         )
+    }
+
+    /// Measure a single row with per-character `DisplayPointSnapshot`s for
+    /// `scroll-preserve-screen-position` when a `GuiRowGeometryOnly` /
+    /// `TtyRowGeometryOnly` snapshot lacks points.
+    fn single_row_with_points(
+        &self,
+        eval: &mut Context,
+        row_start: LispCharPos1,
+        row_height: i64,
+        max_height: i64,
+        accessible: AccessibleCharRange,
+    ) -> Result<Option<(WindowDisplaySnapshot, DisplayRowSnapshot)>, Flow> {
+        let clean = eval
+            .edit
+            .buffers
+            .get(self.buffer)
+            .is_some_and(|buffer| is_clean_line_boundary(buffer, row_start, accessible));
+        let snap = if clean {
+            self.pixel_rows_with_points(eval, row_start, 1)?
+        } else {
+            let line_start = self.backtrack(eval, row_start, 0)?;
+            let budget = row_height.max(1).saturating_mul(32).max(max_height.max(1));
+            self.pixel_rows_with_points_until(eval, line_start, budget, row_start)?
+        };
+        let Some(snap) = snap else {
+            return Ok(None);
+        };
+        let rows = snapshot_text_rows(&snap);
+        let row = rows
+            .iter()
+            .find(|r| r.start_buffer_pos == Some(row_start))
+            .or_else(|| {
+                snapshot_row_index_for_pos_or_truncated_line(
+                    &rows,
+                    row_start,
+                    accessible.end_lisp(),
+                )
+                .map(|idx| rows.at(idx))
+            })
+            .cloned();
+        Ok(row.map(|row| (snap, row)))
     }
 }
 
@@ -906,76 +991,107 @@ fn plan_scroll(
         return Err(signal(LispCondition::BeginningOfBuffer, vec![]));
     }
     let margin = policy.margin_pixels(height, line_height);
-    let goal = (policy.preserve != PreservePoint::KeepVisible).then(|| {
-        eval.scroll_goal
-            .filter(|goal| {
-                policy.continues_scroll
-                    && goal.frame == frame_id
-                    && goal.window == window_id
-                    && goal.buffer == buffer_id
-            })
-            .unwrap_or_else(|| ScrollGoal {
-                frame: frame_id,
-                window: window_id,
-                buffer: buffer_id,
-                y: point_geometry.map_or(0, |(_, top, _)| top),
-                x: scroll_preserve_goal_x(
+    let goal = if policy.preserve != PreservePoint::KeepVisible {
+        let reused = eval.scroll_goal.filter(|goal| {
+            policy.continues_scroll
+                && goal.frame == frame_id
+                && goal.window == window_id
+                && goal.buffer == buffer_id
+        });
+        match reused {
+            Some(goal) => Some(goal),
+            None => {
+                let point_row = point_index.map(|idx| {
+                    let row = rows.at(idx);
+                    (row.start_buffer_pos, row.height.max(1))
+                });
+                let goal_x = scroll_preserve_goal_x(
                     eval,
+                    &measurer,
                     frame_id,
                     buffer_id,
                     &snapshot,
                     viewport_start,
                     point,
-                    accessible.start_lisp(),
-                ),
-            })
-    });
-    let (next_point, carried_viewport) = match resolve_candidate_point_from_spliced_snapshots(
-        eval,
-        frame_id,
-        window_id,
-        buffer_id,
-        &snapshot,
-        &rows,
-        &backward_prefix_snapshots,
-        viewport_start,
-        new_start,
-        hidden_top,
-        height,
-        margin,
-        delta,
-        point,
-        accessible,
-        policy.preserve,
-        goal,
-    ) {
-        Some((next_point, carried)) => (next_point, carried),
-        None => {
-            let candidate = measurer
-                .pixel_rows(eval, new_start, height)?
-                .ok_or_else(|| failure("Scroll row producer disappeared"))?;
-            let candidate_rows = snapshot_text_rows(&candidate);
-            let first_y = candidate_rows[0].y;
-            let entries: Vec<CandidateRow<'_>> = candidate_rows
-                .iter()
-                .map(|row| CandidateRow {
-                    row,
-                    top: row.y - first_y,
-                    snapshot: &candidate,
+                    point_row,
+                    height,
+                    accessible,
+                )?;
+                Some(ScrollGoal {
+                    frame: frame_id,
+                    window: window_id,
+                    buffer: buffer_id,
+                    y: point_geometry.map_or(0, |(_, top, _)| top),
+                    x: goal_x,
                 })
-                .collect();
-            let next_point = select_candidate_point(
-                &entries,
-                new_start,
-                height,
-                margin,
-                delta,
-                point,
-                accessible.end_lisp(),
-                policy.preserve,
-                goal,
-            );
-            (next_point, Some(candidate))
+            }
+        }
+    } else {
+        None
+    };
+    let (candidate_resolution, carried_viewport) =
+        match resolve_candidate_point_from_spliced_snapshots(
+            eval,
+            frame_id,
+            window_id,
+            buffer_id,
+            &snapshot,
+            &rows,
+            &backward_prefix_snapshots,
+            viewport_start,
+            new_start,
+            hidden_top,
+            height,
+            margin,
+            delta,
+            point,
+            accessible,
+            policy.preserve,
+            goal,
+        ) {
+            Some((resolution, carried)) => (resolution, carried),
+            None => {
+                let candidate = measurer
+                    .pixel_rows(eval, new_start, height)?
+                    .ok_or_else(|| failure("Scroll row producer disappeared"))?;
+                let candidate_rows = snapshot_text_rows(&candidate);
+                let first_y = candidate_rows[0].y;
+                let entries: Vec<CandidateRow<'_>> = candidate_rows
+                    .iter()
+                    .map(|row| CandidateRow {
+                        row,
+                        top: row.y - first_y,
+                        snapshot: &candidate,
+                    })
+                    .collect();
+                let resolution = select_candidate_point(
+                    &entries,
+                    new_start,
+                    height,
+                    margin,
+                    delta,
+                    point,
+                    accessible.end_lisp(),
+                    policy.preserve,
+                    goal,
+                );
+                (resolution, Some(candidate))
+            }
+        };
+    let next_point = match candidate_resolution {
+        CandidatePointResolution::Resolved(pos) => pos,
+        CandidatePointResolution::NeedsGoalXRow {
+            row_start,
+            row_height,
+            goal_x,
+        } => {
+            if let Some((row_snap, row)) =
+                measurer.single_row_with_points(eval, row_start, row_height, height, accessible)?
+            {
+                pick_stop_for_goal_x(&row_snap, &row, goal_x)
+            } else {
+                row_start
+            }
         }
     };
     Ok(Some(ScrollPlan {
@@ -1295,6 +1411,34 @@ pub(super) fn build_spliced_carried_snapshot<'a>(
     }
 }
 
+enum CandidatePointResolution {
+    Resolved(LispCharPos1),
+    NeedsGoalXRow {
+        row_start: LispCharPos1,
+        row_height: i64,
+        goal_x: i64,
+    },
+}
+
+fn resolve_goal_x_candidate(
+    snapshot: &WindowDisplaySnapshot,
+    row: &DisplayRowSnapshot,
+    goal_x: i64,
+) -> CandidatePointResolution {
+    if snapshot.content_kind.has_points() {
+        return CandidatePointResolution::Resolved(pick_stop_for_goal_x(snapshot, row, goal_x));
+    }
+    let row_start = row.start_buffer_pos.expect("source row");
+    if goal_x <= 0 {
+        return CandidatePointResolution::Resolved(row_start);
+    }
+    CandidatePointResolution::NeedsGoalXRow {
+        row_start,
+        row_height: row.height.max(1),
+        goal_x,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resolve_candidate_point_from_spliced_snapshots(
     eval: &Context,
@@ -1314,7 +1458,7 @@ fn resolve_candidate_point_from_spliced_snapshots(
     accessible: AccessibleCharRange,
     preserve: PreservePoint,
     goal: Option<ScrollGoal>,
-) -> Option<(LispCharPos1, Option<WindowDisplaySnapshot>)> {
+) -> Option<(CandidatePointResolution, Option<WindowDisplaySnapshot>)> {
     let visual_upper_bound = if new_start < viewport_start {
         rows.last().and_then(|r| r.end_buffer_pos)
     } else {
@@ -1436,7 +1580,7 @@ fn resolve_candidate_point_from_spliced_snapshots(
             entry.top >= margin && entry.top + entry.row.height <= height - margin
         });
         if point_in_known_visible && preserve != PreservePoint::Always {
-            return Some((point, None));
+            return Some((CandidatePointResolution::Resolved(point), None));
         }
         // Only decide without measuring the newly exposed bottom strip when
         // `point` cannot possibly land inside that unmeasured strip.
@@ -1460,12 +1604,15 @@ fn resolve_candidate_point_from_spliced_snapshots(
                 })
                 .unwrap_or(first);
             return Some((
-                pick_stop_for_goal_x(target.snapshot, target.row, goal.x),
+                resolve_goal_x_candidate(target.snapshot, target.row, goal.x),
                 None,
             ));
         }
         if point < new_start || delta >= 0 {
-            return first.row.start_buffer_pos.map(|pos| (pos, None));
+            return first
+                .row
+                .start_buffer_pos
+                .map(|pos| (CandidatePointResolution::Resolved(pos), None));
         }
         return None;
     }
@@ -1593,7 +1740,59 @@ fn resolve_candidate_point_from_spliced_snapshots(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scroll_preserve_goal_x(
+    eval: &mut Context,
+    measurer: &RowMeasurer,
+    frame_id: FrameId,
+    buffer_id: BufferId,
+    snapshot: &WindowDisplaySnapshot,
+    viewport_start: LispCharPos1,
+    point: LispCharPos1,
+    point_row: Option<(Option<LispCharPos1>, i64)>,
+    max_height: i64,
+    accessible: AccessibleCharRange,
+) -> Result<i64, Flow> {
+    let accessible_start = accessible.start_lisp();
+    if let Some(buffer) = eval.edit.buffers.get(buffer_id) {
+        let point_byte = buffer.lisp_pos_to_emacs_byte_pos(point);
+        let at_physical_line_start = point <= accessible_start
+            || buffer.char_before_emacs_byte_pos(point_byte) == Some('\n');
+        // GNU `window_scroll_pixel_based` (`src/window.c:6448-6452`) captures
+        // `preserve_x` via `start_display(&it, w, start); move_it_to(&it, PT, -1,
+        // -1, -1, MOVE_TO_POS)`. When `PT > start` and `PT` starts a physical line,
+        // `move_it_to` (`src/xdisp.c:11092-11103`) exits before entering
+        // `move_it_in_display_line_to`, so `current_x == 0` regardless of any
+        // `before-string`, `line-prefix`, `display-line-numbers`, or `display`
+        // property at `PT`.
+        if point > viewport_start && at_physical_line_start {
+            return Ok(0);
+        }
+    }
+    let single_row_snapshot;
+    let source_snapshot = if snapshot.content_kind.has_points() {
+        snapshot
+    } else if let Some((Some(row_start), row_height)) = point_row
+        && let Some((snap, _)) =
+            measurer.single_row_with_points(eval, row_start, row_height, max_height, accessible)?
+    {
+        single_row_snapshot = snap;
+        &single_row_snapshot
+    } else {
+        return Ok(0);
+    };
+    Ok(scroll_preserve_goal_x_from_snapshot(
+        eval,
+        frame_id,
+        buffer_id,
+        source_snapshot,
+        viewport_start,
+        point,
+        accessible_start,
+    ))
+}
+
+fn scroll_preserve_goal_x_from_snapshot(
     eval: &Context,
     frame_id: FrameId,
     buffer_id: BufferId,
@@ -1614,13 +1813,6 @@ fn scroll_preserve_goal_x(
     let point_byte = buffer.lisp_pos_to_emacs_byte_pos(point);
     let at_physical_line_start =
         point <= accessible_start || buffer.char_before_emacs_byte_pos(point_byte) == Some('\n');
-    // GNU `window_scroll_pixel_based` (`src/window.c:6448-6452`) captures
-    // `preserve_x` via `start_display(&it, w, start); move_it_to(&it, PT, -1,
-    // -1, -1, MOVE_TO_POS)`. When `PT > start` and `PT` starts a physical line,
-    // `move_it_to` (`src/xdisp.c:11092-11103`) exits before entering
-    // `move_it_in_display_line_to`, so `current_x == 0` regardless of any
-    // `before-string`, `line-prefix`, `display-line-numbers`, or `display`
-    // property at `PT`.
     if point > viewport_start && at_physical_line_start {
         return 0;
     }
@@ -1686,7 +1878,7 @@ fn select_candidate_point(
     accessible_end: LispCharPos1,
     preserve: PreservePoint,
     goal: Option<ScrollGoal>,
-) -> LispCharPos1 {
+) -> CandidatePointResolution {
     // A backwards scroll must not leave point on a partially visible bottom
     // row. A row taller than the entire body is the unavoidable exception.
     let mut visible = entries.iter().enumerate().filter(|(_, entry)| {
@@ -1704,17 +1896,21 @@ fn select_candidate_point(
     )
     .is_some_and(|index| index >= first_idx && index <= last_idx);
     if point_stays_visible && preserve != PreservePoint::Always {
-        point
+        CandidatePointResolution::Resolved(point)
     } else if let Some(goal) = goal {
         let goal_y = goal.y.clamp(margin, (height - margin - 1).max(margin));
         let target = entries[first_idx..=last_idx]
             .iter()
             .rfind(|entry| entry.top <= goal_y)
             .unwrap_or(&entries[first_idx]);
-        pick_stop_for_goal_x(target.snapshot, target.row, goal.x)
+        resolve_goal_x_candidate(target.snapshot, target.row, goal.x)
     } else if point < new_start || delta >= 0 {
-        entries[first_idx].row.start_buffer_pos.expect("source row")
+        CandidatePointResolution::Resolved(
+            entries[first_idx].row.start_buffer_pos.expect("source row"),
+        )
     } else {
-        entries[last_idx].row.start_buffer_pos.expect("source row")
+        CandidatePointResolution::Resolved(
+            entries[last_idx].row.start_buffer_pos.expect("source row"),
+        )
     }
 }

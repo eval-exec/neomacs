@@ -28,7 +28,9 @@ impl PreparedViewports {
             | WindowLayoutQueryScope::RowGeometry { start, .. }
             | WindowLayoutQueryScope::RowGeometryUntil { start, .. }
             | WindowLayoutQueryScope::Pixels { start, .. }
-            | WindowLayoutQueryScope::PixelsUntil { start, .. } => start,
+            | WindowLayoutQueryScope::PixelsUntil { start, .. }
+            | WindowLayoutQueryScope::PixelsGeometry { start, .. }
+            | WindowLayoutQueryScope::PixelsGeometryUntil { start, .. } => start,
             WindowLayoutQueryScope::Viewport
             | WindowLayoutQueryScope::Position { .. }
             | WindowLayoutQueryScope::TextExtent { .. } => {
@@ -94,7 +96,9 @@ impl PreparedViewports {
             let available = original.rows.get(first..)?;
             let pixel_bottom = match scope {
                 WindowLayoutQueryScope::Pixels { height, .. }
-                | WindowLayoutQueryScope::PixelsUntil { height, .. } => Some(
+                | WindowLayoutQueryScope::PixelsUntil { height, .. }
+                | WindowLayoutQueryScope::PixelsGeometry { height, .. }
+                | WindowLayoutQueryScope::PixelsGeometryUntil { height, .. } => Some(
                     available
                         .first()?
                         .y
@@ -115,11 +119,13 @@ impl PreparedViewports {
                     .take(count.get())
                     .take_while(|row| row.start_buffer_pos.is_none_or(|pos| pos <= stop_after))
                     .count(),
-                WindowLayoutQueryScope::Pixels { .. } => available
+                WindowLayoutQueryScope::Pixels { .. }
+                | WindowLayoutQueryScope::PixelsGeometry { .. } => available
                     .iter()
                     .take_while(|row| row.y < pixel_bottom.expect("pixel extent"))
                     .count(),
-                WindowLayoutQueryScope::PixelsUntil { stop_after, .. } => available
+                WindowLayoutQueryScope::PixelsUntil { stop_after, .. }
+                | WindowLayoutQueryScope::PixelsGeometryUntil { stop_after, .. } => available
                     .iter()
                     .take_while(|row| {
                         row.y < pixel_bottom.expect("pixel extent")

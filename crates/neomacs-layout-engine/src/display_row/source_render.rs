@@ -1207,6 +1207,14 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         face_ids: &FrameFaceAttempt,
         fallback: DisplayRowFallbackMetrics,
     ) -> DisplayRowVerticalMetrics {
+        if self.content_kind.omits_glyph_rows() {
+            return self
+                .output_render
+                .current_row_output()
+                .current_row_vertical_metrics()
+                .map(|(height, ascent)| DisplayRowVerticalMetrics::new(height, ascent))
+                .unwrap_or_else(|| DisplayRowVerticalMetrics::new(1.0, 1.0));
+        }
         let Some(row) = self
             .output_render
             .current_row_output()
@@ -1234,6 +1242,10 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         fallback: DisplayRowFallbackMetrics,
         geometry: &mut DisplayRowGeometryState,
     ) {
+        if self.content_kind.omits_glyph_rows() {
+            self.include_current_row_metrics(geometry);
+            return;
+        }
         let metrics = if self.measurement_mode.uses_concrete_font_geometry() {
             let Some(row) = self
                 .output_render
@@ -1256,6 +1268,45 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         } else {
             self.current_row_visible_content_metrics(face_ids, fallback)
         };
+        self.output_render
+            .current_row_output()
+            .apply_current_row_mutation(IncludeCurrentRowVerticalMetricsMutation { metrics });
+        geometry.include_glyph_vertical_metrics(metrics.height_px(), metrics.ascent_px());
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn measure_gui_ascii_segment_for_row<
+        B: crate::neovm_bridge::LayoutBufferView + ?Sized,
+    >(
+        &mut self,
+        buffer: &B,
+        range: neovm_core::buffer::EmacsByteRange,
+        face_id: FaceId,
+        face: &ResolvedFace,
+        fallback: crate::display_row::metrics::DisplayRowMeasuredFaceMetrics,
+        frame_char_width: f32,
+        start: DisplayRowPosition,
+        right_edge: f32,
+    ) -> crate::display_row::face_state::GuiAsciiSegmentMeasure {
+        crate::display_row::face_state::measure_gui_ascii_segment(
+            buffer,
+            range,
+            face_id,
+            face,
+            fallback,
+            frame_char_width,
+            self.measurement_mode,
+            self.font_metrics,
+            start,
+            right_edge,
+        )
+    }
+
+    pub(crate) fn include_row_vertical_metrics(
+        &mut self,
+        metrics: DisplayRowVerticalMetrics,
+        geometry: &mut DisplayRowGeometryState,
+    ) {
         self.output_render
             .current_row_output()
             .apply_current_row_mutation(IncludeCurrentRowVerticalMetricsMutation { metrics });

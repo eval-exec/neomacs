@@ -2791,7 +2791,18 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         let glyph_start = self.area_len();
         let slot_start = slots.len();
         let face_id = self.writer.face_id(face);
-        let measurement = self.text_run_measurement(text, face_id);
+        // Geometry-only measurement mode (GNU `it->glyph_row == NULL`,
+        // `src/xdisp.c:10134`, `src/term.c:1631`): printable-ASCII independent
+        // runs use per-char cached font metrics directly, avoiding the
+        // `text_run_measurement` Vec allocations.
+        let printable_ascii_independent = self.content_kind.omits_glyph_rows()
+            && matches!(clustering, DisplayTextClustering::Independent)
+            && text.as_bytes().iter().all(|&b| (0x20..0x7f).contains(&b));
+        let measurement = if printable_ascii_independent {
+            DisplayTextRunMeasurement::PerChar
+        } else {
+            self.text_run_measurement(text, face_id)
+        };
         // An explicit or supplied measured plan remains authoritative. Query
         // a pure capability once for an unmeasured item, never per character.
         let fixed_terminal_advances = if matches!(&measurement, DisplayTextRunMeasurement::PerChar)
@@ -2805,16 +2816,17 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
         } else {
             None
         };
-        // Monospace TTY geometry-only measurement mode (GNU `it->glyph_row == NULL`,
-        // `src/xdisp.c:10134`, `src/term.c:1631`): advance row position and emit
-        // source slots without constructing presentation `Glyph`s or running
-        // box/pointer-appearance mutations.
+        // Geometry-only measurement mode (GNU `it->glyph_row == NULL`,
+        // `src/xdisp.c:10134`, `src/term.c:1631`): advance row position, update
+        // row vertical metrics (`height_px`/`ascent_px`), and emit source slots
+        // without constructing presentation `Glyph`s or running box/pointer
+        // mutations.
         if self.content_kind.omits_glyph_rows() {
             if let Some(fixed) = fixed_terminal_advances
                 && item_layout.space_width.is_none()
                 && item_layout.raise.is_none()
                 && item_layout.height.is_none()
-                && text.as_bytes().iter().all(|&b| (0x20..0x7f).contains(&b))
+                && printable_ascii_independent
             {
                 let char_w = fixed.one_column_px;
                 let total = text.len();
@@ -2836,7 +2848,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     }
                     n
                 };
-                let mut clipped = fit_chars < total;
+                let clipped = fit_chars < total;
                 if clipped
                     && self.writer.overflow_policy()
                         != DisplayRowOverflowPolicy::RejectOverflowingGlyph
@@ -2874,6 +2886,9 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     );
                 }
                 if fit_chars > 0 {
+                    if self.writer.area_index() == GlyphArea::Text.index() {
+                        self.writer.row.displays_text = true;
+                    }
                     let total_px = if clipped && start_x + fit_chars as f32 * char_w > self.max_x_px
                     {
                         (self.max_x_px - start_x).max(0.0)
@@ -2891,8 +2906,26 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                 };
             }
             if matches!(clustering, DisplayTextClustering::Independent) {
+                let geometry_backend = self
+                    .writer
+                    .glyph_measurer
+                    .as_deref()
+                    .map(DisplayGlyphMeasurer::display_geometry_backend)
+                    .unwrap_or(DisplayGeometryBackend::WindowSystemPixels);
+                let applied_space_width = match geometry_backend {
+                    DisplayGeometryBackend::TerminalCells => None,
+                    DisplayGeometryBackend::WindowSystemPixels => item_layout.space_width,
+                };
+                let face_space_vertical_metrics = applied_space_width.and_then(|_| {
+                    self.writer
+                        .glyph_measurer
+                        .as_deref_mut()
+                        .and_then(|measurer| measurer.face_vertical_metrics_px(face_id))
+                });
+                let mut ascii_vertical_applied = false;
                 let mut status = DisplayRowAppendStatus::Complete;
                 let mut byte_offset = 0usize;
+                let mut admitted_any = false;
                 for (char_offset, ch) in text.chars().enumerate() {
                     let char_state = DisplayRowTextCharState::independent(ch);
                     let advance_request = DisplayRowTextCharAdvanceRequest::new(
@@ -2922,6 +2955,50 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                         status = DisplayRowAppendStatus::Clipped;
                         break;
                     }
+                    admitted_any = true;
+                    // Mirror `push_text_char_state_with_advance_resolution` +
+                    // `apply_item_layout_since`: keep `row.height_px` and
+                    // `row.ascent_px` identical to `FullPresentation` on GUI
+                    // frames (concrete fonts, `:box`, `:height`, `raise`, and
+                    // non-ASCII fallback fonts).
+                    let glyph_vertical = if ch == ' ' && applied_space_width.is_some() {
+                        face_space_vertical_metrics.or_else(|| {
+                            self.writer
+                                .glyph_measurer
+                                .as_deref_mut()
+                                .and_then(|measurer| {
+                                    measurer.glyph_vertical_metrics_px(ch, face_id)
+                                })
+                        })
+                    } else if ch.is_ascii() {
+                        if !ascii_vertical_applied {
+                            ascii_vertical_applied = true;
+                            self.writer
+                                .glyph_measurer
+                                .as_deref_mut()
+                                .and_then(|measurer| {
+                                    measurer.glyph_vertical_metrics_px(ch, face_id)
+                                })
+                        } else {
+                            None
+                        }
+                    } else {
+                        self.writer
+                            .glyph_measurer
+                            .as_deref_mut()
+                            .and_then(|measurer| measurer.glyph_vertical_metrics_px(ch, face_id))
+                    };
+                    if let Some(vmetrics) = glyph_vertical {
+                        let ref_h = if vmetrics.height_px > 0.0 {
+                            vmetrics.height_px
+                        } else {
+                            self.writer.layout.height_px
+                        };
+                        let offset = item_layout.vertical_offset_px(ref_h);
+                        vmetrics
+                            .with_vertical_offset(offset)
+                            .include_in_row(self.writer.row);
+                    }
                     let slot_start = self.position;
                     let width_px = if overflowing {
                         status = DisplayRowAppendStatus::Clipped;
@@ -2950,6 +3027,7 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                             ch == '\t'
                                 && matches!(source_mapping, DisplayTextSourceMapping::NaturalText),
                         )
+                        .with_tab(ch == '\t')
                         .with_text_glyph_offset(char_offset),
                     );
                     self.advance(written);
@@ -2958,6 +3036,9 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     if overflowing {
                         break;
                     }
+                }
+                if admitted_any && self.writer.area_index() == GlyphArea::Text.index() {
+                    self.writer.row.displays_text = true;
                 }
                 return status;
             }

@@ -73,8 +73,8 @@ pub enum WindowLayoutQueryScope {
     /// Like [`Self::Rows`], but requests only row boundaries, heights,
     /// `line_number_cols`, and `eob_overlay_motion` (no per-character display
     /// points). On monospace TTY frames this enables
-    /// [`SnapshotContentKind::TtyRowGeometryOnly`]; GUI frames always produce
-    /// [`SnapshotContentKind::FullPresentation`].
+    /// [`SnapshotContentKind::TtyRowGeometryOnly`]; on GUI frames it enables
+    /// [`SnapshotContentKind::GuiRowGeometryOnly`].
     RowGeometry {
         start: LispCharPos1,
         count: std::num::NonZeroUsize,
@@ -102,17 +102,52 @@ pub enum WindowLayoutQueryScope {
         height: std::num::NonZeroUsize,
         stop_after: LispCharPos1,
     },
+    /// Like [`Self::Pixels`], requesting only row boundaries, pixel `y`, pixel
+    /// `height`, `line_number_cols`, and `eob_overlay_motion` (no glyph rows or
+    /// per-character display points; GNU `it->glyph_row == NULL`).
+    PixelsGeometry {
+        start: LispCharPos1,
+        height: std::num::NonZeroUsize,
+    },
+    /// Like [`Self::PixelsUntil`], requesting only pixel row geometry without
+    /// glyph rows or per-character display points.
+    PixelsGeometryUntil {
+        start: LispCharPos1,
+        height: std::num::NonZeroUsize,
+        stop_after: LispCharPos1,
+    },
 }
 
 impl WindowLayoutQueryScope {
+    /// Snapshot content kind required to satisfy this query scope.
+    pub const fn content_kind(self, is_gui: bool) -> SnapshotContentKind {
+        if is_gui {
+            match self {
+                Self::RowGeometry { .. }
+                | Self::RowGeometryUntil { .. }
+                | Self::PixelsGeometry { .. }
+                | Self::PixelsGeometryUntil { .. } => SnapshotContentKind::GuiRowGeometryOnly,
+                Self::Viewport
+                | Self::Position { .. }
+                | Self::TextExtent { .. }
+                | Self::Rows { .. }
+                | Self::RowsUntil { .. }
+                | Self::Pixels { .. }
+                | Self::PixelsUntil { .. } => SnapshotContentKind::FullPresentation,
+            }
+        } else {
+            self.tty_content_kind()
+        }
+    }
+
     /// Snapshot content kind required to satisfy this query scope on a
     /// monospace TTY frame (when `window_system` and font metrics are absent).
-    /// Graphical frames always require [`SnapshotContentKind::FullPresentation`].
     pub const fn tty_content_kind(self) -> SnapshotContentKind {
         match self {
-            Self::RowGeometry { .. } | Self::RowGeometryUntil { .. } => {
-                SnapshotContentKind::TtyRowGeometryOnly
-            }
+            Self::RowGeometry { .. }
+            | Self::RowGeometryUntil { .. }
+            | Self::PixelsGeometry { .. }
+            | Self::PixelsGeometryUntil { .. } => SnapshotContentKind::TtyRowGeometryOnly,
             Self::Rows { .. } | Self::RowsUntil { .. } => {
                 SnapshotContentKind::TtyGeometryWithPoints
             }

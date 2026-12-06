@@ -3236,38 +3236,44 @@ pub enum ForcedBodyRedisplay {
 
 /// Describes which data a [`WindowDisplaySnapshot`] populated.
 ///
-/// Production redisplay and GUI queries populate [`Self::FullPresentation`].
-/// Synchronous monospace TTY row-measurement queries (`!FRAME_WINDOW_P`, GNU
+/// Production redisplay and presentation queries populate
+/// [`Self::FullPresentation`]. Synchronous geometry queries (GNU
 /// `it->glyph_row == NULL`, `src/xdisp.c:10134`, `src/term.c:1631`) omit
 /// presentation-only glyph rows and bidi/pointer-run finalization:
 /// - [`Self::TtyGeometryWithPoints`] retains per-character `points`/`point_rows`
-///   for column-targeted queries (`goal_column.is_some()` or scroll goal capture).
-/// - [`Self::TtyRowGeometryOnly`] omits per-character `points`/`point_rows` as
-///   well, retaining exact row boundaries, heights, `line_number_cols`,
-///   `eob_overlay_motion`, and `layout_freshness`.
+///   for column-targeted monospace TTY queries (`goal_column.is_some()` or
+///   scroll goal capture).
+/// - [`Self::TtyRowGeometryOnly`] omits per-character `points`/`point_rows` on
+///   monospace TTY frames, retaining exact row boundaries, heights,
+///   `line_number_cols`, `eob_overlay_motion`, and `layout_freshness`.
+/// - [`Self::GuiRowGeometryOnly`] omits presentation `GlyphRow`s and
+///   per-character `points`/`point_rows` on graphical frames while using
+///   concrete font metrics to retain exact pixel row boundaries, heights,
+///   `line_number_cols`, `eob_overlay_motion`, and `layout_freshness`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SnapshotContentKind {
     #[default]
     FullPresentation,
     TtyGeometryWithPoints,
     TtyRowGeometryOnly,
+    GuiRowGeometryOnly,
 }
 
 impl SnapshotContentKind {
     /// Whether this snapshot populated per-character `points`/`point_rows`.
     pub const fn has_points(self) -> bool {
-        !matches!(self, Self::TtyRowGeometryOnly)
+        !matches!(self, Self::TtyRowGeometryOnly | Self::GuiRowGeometryOnly)
     }
 
     /// Whether this snapshot omits presentation-only `GlyphRow` cells and
-    /// bidi/pointer-run finalization (monospace TTY measurement walk).
+    /// bidi/pointer-run finalization (GNU `it->glyph_row == NULL`).
     pub const fn omits_glyph_rows(self) -> bool {
         !matches!(self, Self::FullPresentation)
     }
 
     /// Whether `self` provides at least the level of detail required by
     /// `required`. A stronger snapshot (`FullPresentation`) satisfies weaker
-    /// requirements, while `TtyRowGeometryOnly` only satisfies itself.
+    /// requirements, while row-geometry-only snapshots only satisfy themselves.
     pub const fn satisfies(self, required: Self) -> bool {
         match (self, required) {
             (Self::FullPresentation, _) => true,
@@ -3276,6 +3282,7 @@ impl SnapshotContentKind {
                 Self::TtyGeometryWithPoints | Self::TtyRowGeometryOnly,
             ) => true,
             (Self::TtyRowGeometryOnly, Self::TtyRowGeometryOnly) => true,
+            (Self::GuiRowGeometryOnly, Self::GuiRowGeometryOnly) => true,
             _ => false,
         }
     }
@@ -3285,6 +3292,9 @@ impl SnapshotContentKind {
         match (self, other) {
             (Self::TtyRowGeometryOnly, _) | (_, Self::TtyRowGeometryOnly) => {
                 Self::TtyRowGeometryOnly
+            }
+            (Self::GuiRowGeometryOnly, _) | (_, Self::GuiRowGeometryOnly) => {
+                Self::GuiRowGeometryOnly
             }
             (Self::TtyGeometryWithPoints, _) | (_, Self::TtyGeometryWithPoints) => {
                 Self::TtyGeometryWithPoints

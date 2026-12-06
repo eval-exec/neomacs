@@ -4778,7 +4778,13 @@ fn one_line_scroll_reuses_fresh_viewport_without_full_window_queries() {
         let scopes = recorded_scopes.borrow().clone();
         let pixel_queries = scopes
             .iter()
-            .filter(|s| matches!(s, WindowLayoutQueryScope::Pixels { .. }))
+            .filter(|s| {
+                matches!(
+                    s,
+                    WindowLayoutQueryScope::Pixels { .. }
+                        | WindowLayoutQueryScope::PixelsGeometry { .. }
+                )
+            })
             .count();
         assert_eq!(
             pixel_queries, 0,
@@ -4808,7 +4814,13 @@ fn one_line_scroll_reuses_fresh_viewport_without_full_window_queries() {
         let scopes = recorded_scopes.borrow().clone();
         let pixel_queries = scopes
             .iter()
-            .filter(|s| matches!(s, WindowLayoutQueryScope::Pixels { .. }))
+            .filter(|s| {
+                matches!(
+                    s,
+                    WindowLayoutQueryScope::Pixels { .. }
+                        | WindowLayoutQueryScope::PixelsGeometry { .. }
+                )
+            })
             .count();
         assert_eq!(
             pixel_queries, 0,
@@ -5570,7 +5582,13 @@ fn scroll_down_gui_collapsed_invisible_section_bounds_backward_queries_and_rows(
         let calls = recorded.borrow().clone();
         let backward_calls: Vec<_> = calls
             .iter()
-            .filter(|(s, _)| matches!(s, WindowLayoutQueryScope::PixelsUntil { .. }))
+            .filter(|(s, _)| {
+                matches!(
+                    s,
+                    WindowLayoutQueryScope::PixelsUntil { .. }
+                        | WindowLayoutQueryScope::PixelsGeometryUntil { .. }
+                )
+            })
             .collect();
         let backward_queries = backward_calls.len();
         let backward_rows: usize = backward_calls.iter().map(|(_, r)| *r).sum();
@@ -5784,9 +5802,11 @@ fn scroll_up_gui_with_display_line_numbers_remeasures_across_digit_boundary() {
             .line_number_cols;
         if next_cols != prev_cols {
             assert!(
-                calls
-                    .iter()
-                    .any(|s| matches!(s, WindowLayoutQueryScope::Pixels { .. })),
+                calls.iter().any(|s| matches!(
+                    s,
+                    WindowLayoutQueryScope::Pixels { .. }
+                        | WindowLayoutQueryScope::PixelsGeometry { .. }
+                )),
                 "crossing line-number digit boundary ({prev_cols} -> {next_cols}) must re-measure: {calls:?}"
             );
             saw_boundary_remeasure = true;
@@ -6980,5 +7000,359 @@ fn tty_row_geometry_only_consumer_and_query_cache_guards() {
     assert_eq!(
         col_after, 10,
         "goal-column vertical-motion after TtyRowGeometryOnly carried scroll must land on column 10"
+    );
+}
+
+#[test]
+fn gui_row_geometry_only_matches_full_presentation_on_rich_buffer() {
+    use neovm_core::{
+        buffer::LispCharPos1,
+        window::{SnapshotContentKind, WindowLayoutQueryScope},
+    };
+
+    let (mut eval, frame, window) = position_query_fixture("", 640, 578);
+    eval.eval_str(
+        r##"(progn
+             (erase-buffer)
+             (setq truncate-lines t
+                   mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil)
+             (insert (propertize "Head:     main 3602ad070d\n" 'face '(:weight bold :foreground "#d7af5f")))
+             (insert (propertize "@@ -100,24 +100,28 @@ tall heading\n" 'face '(:height 150 :background "#3a3a4a" :extend t)))
+             (insert (propertize "boxed row content\n" 'face '(:box (:line-width 2))))
+             (insert (propertize "+    let added = measure_row_geometry_only();\n" 'face '(:background "#223822" :extend t)))
+             (insert (propertize "-    let removed = build_full_presentation();\n" 'face '(:background "#3a2222" :extend t)))
+             (insert "tab\tseparated\tcolumns\tand\ttext\n")
+             (insert "unicode ◐ café 日本語 mixed line\n")
+             (let ((p (point)))
+               (insert "overlay anchored line\n")
+               (let ((ov (make-overlay (+ p 8) (+ p 16))))
+                 (overlay-put ov 'before-string "[PRE]")
+                 (overlay-put ov 'after-string "[POST]")
+                 (overlay-put ov 'face 'bold)))
+             (insert (propertize "prefixed line body text\n" 'line-prefix ">> "))
+             (insert (propertize "explicit line-height row\n" 'line-height 1.5))
+             (insert "wrapped ascii line: the quick brown fox jumps over the lazy dog repeatedly so it crosses the 640px GUI text area and forces a visual continuation row\n")
+             (let ((i 0))
+               (while (< i 25)
+                 (insert (format "     let row_%02d = viewport.measure_row(start_pos, %d);\n" i i))
+                 (setq i (1+ i))))
+             (let ((root-ov (make-overlay (point-min) (point-max))))
+               (overlay-put root-ov 'magit-section 'root))
+             (goto-char (point-min))
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"##,
+    )
+    .expect("setup rich gui buffer");
+
+    let px_height = std::num::NonZeroUsize::new(578).unwrap();
+    for truncate in [true, false] {
+        eval.eval_str(if truncate {
+            "(setq truncate-lines t)"
+        } else {
+            "(setq truncate-lines nil)"
+        })
+        .unwrap();
+        for (label_base, with_fonts) in
+            [("real_font_metrics", true), ("without_font_metrics", false)]
+        {
+            let label = format!("{label_base}/truncate={truncate}");
+            let mut engine = if with_fonts {
+                LayoutEngine::new()
+            } else {
+                LayoutEngine::new_without_font_metrics()
+            };
+            let full = engine
+                .query_window_layout(
+                    &mut eval,
+                    frame,
+                    window,
+                    WindowLayoutQueryScope::Pixels {
+                        start: LispCharPos1::ONE,
+                        height: px_height,
+                    },
+                )
+                .expect("gui full pixels query")
+                .into_geometry()
+                .expect("gui full pixels geometry");
+            assert_eq!(full.content_kind, SnapshotContentKind::FullPresentation);
+            assert!(full.point_count() > 0);
+            assert!(full.rows.len() >= 15);
+
+            let mut geom_engine = if with_fonts {
+                LayoutEngine::new()
+            } else {
+                LayoutEngine::new_without_font_metrics()
+            };
+            let geom_only = geom_engine
+                .query_window_layout(
+                    &mut eval,
+                    frame,
+                    window,
+                    WindowLayoutQueryScope::PixelsGeometry {
+                        start: LispCharPos1::ONE,
+                        height: px_height,
+                    },
+                )
+                .expect("gui pixels geometry query")
+                .into_geometry()
+                .expect("gui pixels geometry snapshot");
+            assert_eq!(
+                geom_only.content_kind,
+                SnapshotContentKind::GuiRowGeometryOnly,
+                "{label}: GUI PixelsGeometry query must produce GuiRowGeometryOnly"
+            );
+            assert_eq!(
+                geom_only.point_count(),
+                0,
+                "{label}: GuiRowGeometryOnly must omit per-character DisplayPointSnapshot entries"
+            );
+            assert_eq!(geom_only.line_number_cols, full.line_number_cols);
+            assert_eq!(
+                geom_only.rows.len(),
+                full.rows.len(),
+                "{label}: row count mismatch"
+            );
+            for (idx, (got, want)) in geom_only.rows.iter().zip(full.rows.iter()).enumerate() {
+                assert_eq!(
+                    (
+                        got.row,
+                        got.y,
+                        got.height,
+                        got.start_buffer_pos,
+                        got.end_buffer_pos,
+                        got.end_source,
+                    ),
+                    (
+                        want.row,
+                        want.y,
+                        want.height,
+                        want.start_buffer_pos,
+                        want.end_buffer_pos,
+                        want.end_source,
+                    ),
+                    "{label}: GUI row {idx} geometry mismatch between GuiRowGeometryOnly and FullPresentation"
+                );
+            }
+
+            // PixelsGeometryUntil stops right after the target row and matches prefix rows.
+            let stop_after = full.rows[10].start_buffer_pos.unwrap();
+            let mut until_engine = if with_fonts {
+                LayoutEngine::new()
+            } else {
+                LayoutEngine::new_without_font_metrics()
+            };
+            let geom_until = until_engine
+                .query_window_layout(
+                    &mut eval,
+                    frame,
+                    window,
+                    WindowLayoutQueryScope::PixelsGeometryUntil {
+                        start: LispCharPos1::ONE,
+                        height: px_height,
+                        stop_after,
+                    },
+                )
+                .expect("gui pixels geometry until query")
+                .into_geometry()
+                .expect("gui pixels geometry until snapshot");
+            assert_eq!(
+                geom_until.content_kind,
+                SnapshotContentKind::GuiRowGeometryOnly
+            );
+            assert_eq!(geom_until.point_count(), 0);
+            assert_eq!(geom_until.rows.len(), 11);
+            for (idx, (got, want)) in geom_until.rows.iter().zip(full.rows.iter()).enumerate() {
+                assert_eq!(
+                    (got.y, got.height, got.start_buffer_pos, got.end_buffer_pos),
+                    (
+                        want.y,
+                        want.height,
+                        want.start_buffer_pos,
+                        want.end_buffer_pos
+                    ),
+                    "{label}: GUI PixelsGeometryUntil row {idx} mismatch"
+                );
+            }
+
+            // QueryCache must NEVER serve a cached GuiRowGeometryOnly entry to a
+            // FullPresentation Pixels caller.
+            let full_after_geom = geom_engine
+                .query_window_layout(
+                    &mut eval,
+                    frame,
+                    window,
+                    WindowLayoutQueryScope::Pixels {
+                        start: LispCharPos1::ONE,
+                        height: px_height,
+                    },
+                )
+                .expect("gui full pixels query after geom")
+                .into_geometry()
+                .expect("gui full pixels snapshot");
+            assert_eq!(
+                full_after_geom.content_kind,
+                SnapshotContentKind::FullPresentation,
+                "{label}: FullPresentation Pixels query must not receive cached GuiRowGeometryOnly"
+            );
+            assert!(full_after_geom.point_count() > 0);
+        }
+    }
+}
+
+#[test]
+fn gui_scroll_down_and_burst_use_gui_row_geometry_only_and_bound_work() {
+    use neovm_core::window::{SnapshotContentKind, WindowLayoutQueryScope};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (mut eval, frame, window) = position_query_fixture("", 640, 578);
+    eval.eval_str(
+        r##"(progn
+             (erase-buffer)
+             (setq truncate-lines t
+                   mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   scroll-preserve-screen-position nil)
+             (let ((i 0))
+               (while (< i 240)
+                 (let ((face (cond ((= (% i 8) 0) '(:weight bold :foreground "#87afff"))
+                                   ((= (% i 3) 0) '(:background "#223822" :extend t))
+                                   ((= (% i 3) 1) '(:background "#3a2222" :extend t))
+                                   (t '(:foreground "#999999")))))
+                   (insert (propertize
+                            (format "%c    let row_%03d = viewport.measure_row(start_pos, %d);\n"
+                                    (if (= (% i 3) 0) ?+ ?-) i i)
+                            'face face)))
+                 (setq i (1+ i))))
+             (let ((root-ov (make-overlay (point-min) (point-max))))
+               (overlay-put root-ov 'magit-section 'root))
+             (goto-char (point-min))
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"##,
+    )
+    .expect("setup gui magit buffer");
+
+    let recorded: Rc<RefCell<Vec<(WindowLayoutQueryScope, SnapshotContentKind)>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    let recorded_cb = Rc::clone(&recorded);
+    let mut query_engine = LayoutEngine::new();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => {
+                if let Some(geom) = query.geometry() {
+                    recorded_cb.borrow_mut().push((scope, geom.content_kind));
+                }
+                WindowLayoutQueryOutcome::Ready(query)
+            }
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install gui layout query");
+
+    let mut display = LayoutEngine::new();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+
+    // 1. Burst forward scroll-up must use PixelsGeometry (GuiRowGeometryOnly),
+    //    never FullPresentation.
+    recorded.borrow_mut().clear();
+    eval.eval_str("(let ((noninteractive nil)) (scroll-up nil) (scroll-up nil) (scroll-up nil))")
+        .expect("burst scroll-up");
+    let fwd_queries = recorded.borrow().clone();
+    assert!(
+        !fwd_queries.is_empty(),
+        "burst scroll-up past initial viewport must issue pixel geometry queries"
+    );
+    assert!(
+        fwd_queries.iter().all(|(scope, kind)| {
+            matches!(scope, WindowLayoutQueryScope::PixelsGeometry { .. })
+                && *kind == SnapshotContentKind::GuiRowGeometryOnly
+        }),
+        "burst GUI scroll-up (preserve=nil) must use GuiRowGeometryOnly: {fwd_queries:?}"
+    );
+
+    // 2. Refresh viewport presentation at deep offset, then scroll-down:
+    //    must use ONLY PixelsGeometryUntil (GuiRowGeometryOnly) and carry a
+    //    point-free GuiRowGeometryOnly snapshot.
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    recorded.borrow_mut().clear();
+    eval.eval_str("(let ((noninteractive nil)) (scroll-down nil))")
+        .expect("gui scroll-down");
+    let bwd_queries = recorded.borrow().clone();
+    assert!(
+        !bwd_queries.is_empty()
+            && bwd_queries.iter().all(|(scope, kind)| {
+                matches!(scope, WindowLayoutQueryScope::PixelsGeometryUntil { .. })
+                    && *kind == SnapshotContentKind::GuiRowGeometryOnly
+            }),
+        "GUI scroll-down (preserve=nil) must use ONLY PixelsGeometryUntil / GuiRowGeometryOnly: {bwd_queries:?}"
+    );
+    let carried = eval
+        .frame_manager()
+        .get(frame)
+        .unwrap()
+        .shared_scroll_carried_snapshot(window)
+        .expect("gui scroll-down carried snapshot");
+    assert_eq!(
+        carried.content_kind,
+        SnapshotContentKind::GuiRowGeometryOnly
+    );
+    assert_eq!(carried.point_count(), 0);
+
+    // 3. scroll-preserve-screen-position = t with non-zero column (col 12):
+    //    scroll-down still runs PixelsGeometryUntil for the page and settles
+    //    column 12 accurately via the 1-row point lookup.
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    eval.eval_str(
+        "(progn (setq scroll-preserve-screen-position t) (forward-line 5) (move-to-column 12))",
+    )
+    .expect("position at row 5 col 12");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    recorded.borrow_mut().clear();
+    let col_after = eval
+        .eval_str("(let ((noninteractive nil)) (scroll-down nil) (current-column))")
+        .expect("gui scroll-down preserve=t")
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        col_after, 12,
+        "GUI scroll-down with scroll-preserve-screen-position=t must preserve column 12"
+    );
+    let preserve_queries = recorded.borrow().clone();
+    assert!(
+        preserve_queries.iter().any(|(scope, kind)| {
+            matches!(scope, WindowLayoutQueryScope::PixelsGeometryUntil { .. })
+                && *kind == SnapshotContentKind::GuiRowGeometryOnly
+        }),
+        "GUI scroll-down preserve=t must measure backward page with GuiRowGeometryOnly: {preserve_queries:?}"
+    );
+    // Point lookup for preserve=t must touch ONLY a single target row (height == 1),
+    // never a full-viewport FullPresentation walk.
+    assert!(
+        preserve_queries
+            .iter()
+            .filter(|(_, kind)| *kind == SnapshotContentKind::FullPresentation)
+            .all(|(scope, _)| matches!(
+                scope,
+                WindowLayoutQueryScope::Pixels { height, .. } if height.get() == 1
+            )),
+        "GUI scroll-down preserve=t point lookup must be bounded to 1 row: {preserve_queries:?}"
+    );
+    // Subsequent goal-column vertical-motion after a carried GuiRowGeometryOnly
+    // snapshot must still land accurately on column 10.
+    let vm_col = eval
+        .eval_str("(let ((noninteractive nil)) (vertical-motion '(10 . 1)) (current-column))")
+        .expect("gui vertical-motion after carried GuiRowGeometryOnly")
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        vm_col, 10,
+        "goal-column vertical-motion after carried GuiRowGeometryOnly scroll must land on column 10"
     );
 }

@@ -868,6 +868,64 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     continue;
                 }
 
+                // Graphical row-geometry-only ASCII fast path (GNU
+                // `it->glyph_row == NULL`, `src/xdisp.c:10134`): for a
+                // classified single-cell ASCII segment (no tabs, wide chars,
+                // or compositions), measure exact per-face font widths and
+                // vertical metrics directly over buffer chunks without
+                // allocating `String`s, `DisplayRowGlyphSlot`s, or `Glyph`s.
+                if self.source_render.content_kind()
+                    == neovm_core::window::SnapshotContentKind::GuiRowGeometryOnly
+                    && !plan.has_tab
+                    && !plan.has_wide
+                    && plan.composed.is_empty()
+                {
+                    let seg_chars = segment.end.get().saturating_sub(segment.start.get());
+                    let start_byte = buffer.layout_char_pos_to_emacs_byte_pos(segment.start);
+                    let end_byte = buffer.layout_char_pos_to_emacs_byte_pos(segment.end);
+                    if end_byte.get().saturating_sub(start_byte.get()) == seg_chars {
+                        match self.source_render.measure_gui_ascii_segment_for_row(
+                            buffer,
+                            neovm_core::buffer::EmacsByteRange::new(start_byte, end_byte),
+                            active_face_state.face_id(),
+                            active_face_state.resolved_face(),
+                            active_face_state.metrics(),
+                            params.char_width,
+                            render_position,
+                            self.surface.append_surface.right_edge(),
+                        ) {
+                            crate::display_row::face_state::GuiAsciiSegmentMeasure::Fit {
+                                end_pos,
+                                metrics,
+                            } => {
+                                if seg_chars > 0 {
+                                    let start_lisp = segment.start.to_lisp();
+                                    let last_lisp = CharPos0::new(segment.end.get() - 1).to_lisp();
+                                    let emitter = self.source_render.output_emitter();
+                                    emitter.note_display_buffer_pos(start_lisp);
+                                    if last_lisp != start_lisp {
+                                        emitter.note_display_buffer_pos(last_lisp);
+                                    }
+                                }
+                                self.source_render
+                                    .output_render()
+                                    .move_text_output_to(self.row_build.row_geometry, end_pos);
+                                self.source_render.include_row_vertical_metrics(
+                                    metrics,
+                                    self.row_build.row_geometry,
+                                );
+                                render_position = end_pos;
+                                self.progress.apply_row_position(render_position);
+                                continue;
+                            }
+                            crate::display_row::face_state::GuiAsciiSegmentMeasure::Overflow => {
+                                return Err(());
+                            }
+                            crate::display_row::face_state::GuiAsciiSegmentMeasure::Fallback => {}
+                        }
+                    }
+                }
+
                 // The segment's text becomes ONE `TextRun` item and is pushed
                 // through the shared writer once: no separate measurement
                 // pass consumed the same captured text before this render.

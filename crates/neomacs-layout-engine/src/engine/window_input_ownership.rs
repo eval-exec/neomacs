@@ -123,11 +123,17 @@ pub(super) fn resolve_window_display_source_params_legacy(
                 ));
                 Some(start)
             }
-            WindowLayoutQueryScope::Pixels { start, height } => {
+            WindowLayoutQueryScope::Pixels { start, height }
+            | WindowLayoutQueryScope::PixelsGeometry { start, height } => {
                 params.measurement_pixels = Some(height);
                 Some(start)
             }
             WindowLayoutQueryScope::PixelsUntil {
+                start,
+                height,
+                stop_after,
+            }
+            | WindowLayoutQueryScope::PixelsGeometryUntil {
                 start,
                 height,
                 stop_after,
@@ -158,9 +164,7 @@ pub(super) fn resolve_window_display_source_params_legacy(
             params.vscroll = 0;
             params.previous_visible_end = None;
         }
-        if !params.window_system {
-            params.snapshot_content_kind = scope.tty_content_kind();
-        }
+        params.snapshot_content_kind = scope.content_kind(params.window_system);
     }
     params.space_image_catalog = evaluator
         .local_display_host_ref()
@@ -299,11 +303,17 @@ pub(super) fn resolve_window_display_source_params(
                 ));
                 Some(start)
             }
-            WindowLayoutQueryScope::Pixels { start, height } => {
+            WindowLayoutQueryScope::Pixels { start, height }
+            | WindowLayoutQueryScope::PixelsGeometry { start, height } => {
                 params.measurement_pixels = Some(height);
                 Some(start)
             }
             WindowLayoutQueryScope::PixelsUntil {
+                start,
+                height,
+                stop_after,
+            }
+            | WindowLayoutQueryScope::PixelsGeometryUntil {
                 start,
                 height,
                 stop_after,
@@ -334,9 +344,7 @@ pub(super) fn resolve_window_display_source_params(
             params.vscroll = 0;
             params.previous_visible_end = None;
         }
-        if !params.window_system {
-            params.snapshot_content_kind = scope.tty_content_kind();
-        }
+        params.snapshot_content_kind = scope.content_kind(params.window_system);
     }
     params.space_image_catalog = evaluator
         .local_display_host_ref()

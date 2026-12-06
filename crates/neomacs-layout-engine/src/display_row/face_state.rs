@@ -619,6 +619,160 @@ impl DisplayRowMeasurementMode {
     }
 }
 
+/// Outcome of measuring a printable-ASCII buffer segment directly for
+/// [`neovm_core::window::SnapshotContentKind::GuiRowGeometryOnly`] without
+/// allocating `DisplayRowGlyphSlot`s, `Glyph`s, or `TextOutputSpan`s.
+pub(crate) enum GuiAsciiSegmentMeasure {
+    Fit {
+        end_pos: crate::display_row::builder::DisplayRowPosition,
+        metrics: crate::display_row::builder::DisplayRowVerticalMetrics,
+    },
+    Overflow,
+    Fallback,
+}
+
+/// Zero-allocation printable-ASCII measurement for `GuiRowGeometryOnly` on
+/// classified plain-text segments (`!has_tab && !has_wide && composed.is_empty()`).
+///
+/// Shares the exact same `resolved_face_ascii_metrics`, `quantization`,
+/// `minimum_glyph_advance_px`, and `positive_box_edge_px` rules as
+/// [`DisplayRowGlyphMeasurer`] so pixel widths and row heights match
+/// `FullPresentation` bit-for-bit.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn measure_gui_ascii_segment<B: crate::neovm_bridge::LayoutBufferView + ?Sized>(
+    buffer: &B,
+    range: neovm_core::buffer::EmacsByteRange,
+    face_id: FaceId,
+    face: &ResolvedFace,
+    fallback: DisplayRowMeasuredFaceMetrics,
+    frame_char_width: f32,
+    mode: DisplayRowMeasurementMode,
+    font_metrics: &mut Option<FontMetricsService>,
+    start: crate::display_row::builder::DisplayRowPosition,
+    right_edge: f32,
+) -> GuiAsciiSegmentMeasure {
+    let fallback_char_w = frame_char_width.max(1.0);
+    let face_char_w = fallback.char_width().max(0.0);
+    let quantization = mode.quantization();
+
+    let (ascii_widths, vertical) = if let Some(service) = font_metrics.as_mut() {
+        let device_scale = service.device_scale();
+        let (frame, face_epoch) = service.realized_fontset_context();
+        let font_family: &str = if face.font_family.is_empty() {
+            "monospace"
+        } else {
+            face.font_family.as_ref()
+        };
+        let selection = crate::font::metrics::RealizedFaceFontSelection::new(
+            font_family,
+            face.font_weight,
+            face.font_slant.is_italic(),
+            face.font_size.max(1.0),
+        )
+        .with_foundry(face.font_foundry.as_deref())
+        .with_slant(face.font_slant)
+        .with_width(face.font_width)
+        .with_fontset(frame, face_id.get(), face_epoch);
+        let resolved = service.resolved_face_ascii_metrics(selection);
+        let box_type = BoxType::from_gnu_code(face.box_type).unwrap_or_default();
+        let box_edge = if box_type != BoxType::None {
+            face.box_line_width
+                .logical_geometry(device_scale)
+                .row_expansion_per_edge()
+                .get()
+        } else {
+            0.0
+        };
+        let vmetrics = match resolved.ascii_vertical {
+            Some(Some(m)) if m.line_height > 0.0 => {
+                crate::display_row::builder::DisplayRowVerticalMetrics::new(
+                    m.line_height + 2.0 * box_edge,
+                    m.ascent + box_edge,
+                )
+            }
+            Some(_) => crate::display_row::builder::DisplayRowVerticalMetrics::new(
+                fallback.row_height(),
+                fallback.ascent(),
+            ),
+            // Heterogeneous per-character ASCII vertical metrics (e.g. mixed
+            // fallback fonts): defer to the canonical per-character path.
+            None => return GuiAsciiSegmentMeasure::Fallback,
+        };
+        (Some(resolved.ascii_widths), vmetrics)
+    } else {
+        (
+            None,
+            crate::display_row::builder::DisplayRowVerticalMetrics::new(
+                fallback.row_height(),
+                fallback.ascent(),
+            ),
+        )
+    };
+
+    let mut x_px = start.x_px();
+    let mut col = start.col();
+    let fallback_adv = fallback_char_w.max(face_char_w);
+    let fixed_adv = ascii_widths.is_none().then(|| {
+        let minimum = mode.minimum_glyph_advance_px(None, face_char_w);
+        quantization.resolve(None, fallback_adv, minimum)
+    });
+    let fixed_cols = fixed_adv.map(|adv| {
+        if adv > 0.0 {
+            (adv / fallback_char_w).round().max(1.0) as usize
+        } else {
+            0
+        }
+    });
+
+    enum StopReason {
+        Overflow,
+        NonPrintableAscii,
+    }
+
+    let walk = buffer.layout_try_for_each_emacs_byte_range_chunk(range, |chunk| {
+        if let Some(widths) = ascii_widths {
+            for &b in chunk {
+                if !(0x20..0x7f).contains(&b) {
+                    return Err(StopReason::NonPrintableAscii);
+                }
+                let measured = Some(widths[b as usize]);
+                let minimum = mode.minimum_glyph_advance_px(measured, face_char_w);
+                let adv = quantization.resolve(measured, fallback_adv, minimum);
+                x_px += adv;
+                if x_px > right_edge {
+                    return Err(StopReason::Overflow);
+                }
+                if adv > 0.0 {
+                    col += (adv / fallback_char_w).round().max(1.0) as usize;
+                }
+            }
+        } else {
+            let adv = fixed_adv.unwrap_or(fallback_char_w);
+            let cols = fixed_cols.unwrap_or(1);
+            for &b in chunk {
+                if !(0x20..0x7f).contains(&b) {
+                    return Err(StopReason::NonPrintableAscii);
+                }
+                x_px += adv;
+                if x_px > right_edge {
+                    return Err(StopReason::Overflow);
+                }
+                col += cols;
+            }
+        }
+        Ok(())
+    });
+
+    match walk {
+        Ok(()) => GuiAsciiSegmentMeasure::Fit {
+            end_pos: crate::display_row::builder::DisplayRowPosition::new(x_px, col),
+            metrics: vertical,
+        },
+        Err(StopReason::Overflow) => GuiAsciiSegmentMeasure::Overflow,
+        Err(StopReason::NonPrintableAscii) => GuiAsciiSegmentMeasure::Fallback,
+    }
+}
+
 fn realized_selection<'face>(
     service: Option<&crate::font::metrics::FontMetricsService>,
     face: &'face DisplayRowFace,

@@ -4904,7 +4904,11 @@ impl LayoutEngine {
                 if let LayoutPurpose::SynchronousQuery {
                     scope:
                         neovm_core::window::WindowLayoutQueryScope::Pixels { height, .. }
-                        | neovm_core::window::WindowLayoutQueryScope::PixelsUntil { height, .. },
+                        | neovm_core::window::WindowLayoutQueryScope::PixelsUntil { height, .. }
+                        | neovm_core::window::WindowLayoutQueryScope::PixelsGeometry { height, .. }
+                        | neovm_core::window::WindowLayoutQueryScope::PixelsGeometryUntil {
+                            height, ..
+                        },
                     ..
                 } = purpose
                     && let Some(snapshot) = &mut geometry
@@ -7683,8 +7687,11 @@ impl LayoutEngine {
         };
         let resolved_params;
         let force_full_presentation = self.font_metrics.is_some()
-            && params.snapshot_content_kind
-                != neovm_core::window::SnapshotContentKind::FullPresentation;
+            && matches!(
+                params.snapshot_content_kind,
+                neovm_core::window::SnapshotContentKind::TtyGeometryWithPoints
+                    | neovm_core::window::SnapshotContentKind::TtyRowGeometryOnly
+            );
         let params =
             if resolved_window_start.get() == params.window_start && !force_full_presentation {
                 params
