@@ -17,9 +17,9 @@
 //! with a fresh HOME/XDG/TMPDIR tree below the fixture root, an owned
 //! runtime directory published through `/proc/<pid>/fd/<fd>`, no inherited
 //! user display, Wayland socket, D-Bus session, `EMACSLOADPATH`, or Telegram
-//! path.  The editor is spawned in its own process group; teardown sends a
-//! graceful quit and then signals exactly that recorded group, so the mock
-//! and editor cannot leak (see `fixture_tears_down_its_owned_process_group`).
+//! path. A foreground fixture-owned bus has no host service activation. The
+//! editor keeps its own PID/process group; teardown releases the editor,
+//! private bus and display before either scratch tree is dropped.
 
 #![cfg(target_os = "linux")]
 
@@ -432,6 +432,8 @@ fn fixture_cleans_up_after_a_panicking_scenario() {
 /// authentication failure cannot masquerade as successful display teardown.
 struct CleanupProbe {
     pgid: i32,
+    bus_pgid: i32,
+    bus_socket: PathBuf,
     display: String,
     authority: PathBuf,
 }
@@ -448,12 +450,22 @@ impl CleanupProbe {
             .expect("restrict the copied private display credentials");
         let probe = Self {
             pgid: fixture.pgid(),
+            bus_pgid: fixture.bus.pgid(),
+            bus_socket: fixture.bus.socket.clone(),
             display: fixture.env_value("DISPLAY").expect("private DISPLAY"),
             authority,
         };
         assert!(
             process_group_alive(probe.pgid),
             "the owned group must be live"
+        );
+        assert!(
+            process_group_alive(probe.bus_pgid),
+            "the owned session bus group must be live before teardown"
+        );
+        assert!(
+            probe.bus_alive(),
+            "the owned session bus socket must accept connections before teardown"
         );
         assert!(
             probe.display_alive(),
@@ -471,6 +483,10 @@ impl CleanupProbe {
             .status()
             .expect("execute the authenticated display probe")
             .success()
+    }
+
+    fn bus_alive(&self) -> bool {
+        std::os::unix::net::UnixStream::connect(&self.bus_socket).is_ok()
     }
 
     fn assert_released(self) {
@@ -493,6 +509,15 @@ impl CleanupProbe {
                 !deadline.is_expired(),
                 "private display {} leaked after fixture teardown",
                 self.display
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
+        while process_group_alive(self.bus_pgid) || self.bus_alive() {
+            assert!(
+                !deadline.is_expired(),
+                "owned session bus {} leaked after fixture teardown",
+                self.bus_pgid
             );
             thread::sleep(Duration::from_millis(50));
         }
@@ -579,8 +604,121 @@ impl OwnedRuntimeDirectory {
     }
 }
 
+/// A private foreground session bus with no host service activation.
+/// The daemon is owned before address reads can fail, and always reaped before
+/// its descriptor-backed socket directory and scratch owner are released.
+struct PrivateSessionBus {
+    child: Child,
+    address: String,
+    socket: PathBuf,
+    _runtime: OwnedRuntimeDirectory,
+    _scratch: neomacs_test_env::TestScratchDir,
+}
+
+impl PrivateSessionBus {
+    fn start(root: &Path) -> Result<Self, String> {
+        let scratch = neomacs_test_env::TestScratchDir::bounded("gui-telega-bus")
+            .map_err(|error| format!("create private bus scratch: {error}"))?;
+        let result = (|| {
+            let runtime = OwnedRuntimeDirectory::create(&scratch)
+                .map_err(|error| format!("create private bus runtime: {error}"))?;
+            // The published address contains only /proc plus numeric PID/FD
+            // components, independent of checkout depth or TMPDIR characters.
+            let listen = format!("unix:path={}/bus", runtime.published.display());
+            let socket = runtime.path.join("bus");
+            let config = root.join("session-bus.conf");
+            let address_file = root.join("session-bus.address");
+            fs::write(
+                &config,
+                format!(
+                    r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>{listen}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow own="*"/>
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+  </policy>
+</busconfig>
+"#,
+                ),
+            )
+            .map_err(|error| format!("write private bus configuration: {error}"))?;
+            // No include/servicedir/standard_session_servicedirs: this fixture
+            // needs a connection, not activated host desktop services. With
+            // --nofork, the daemon is the only process this bus can create.
+            let child = Command::new("dbus-daemon")
+                .arg("--config-file")
+                .arg(&config)
+                .args(["--nofork", "--nopidfile", "--nosyslog", "--print-address=1"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::from(fs::File::create(&address_file).map_err(
+                    |error| format!("create private bus address log: {error}"),
+                )?))
+                .stderr(Stdio::from(
+                    fs::File::create(root.join("session-bus.stderr"))
+                        .map_err(|error| format!("create private bus error log: {error}"))?,
+                ))
+                .process_group(0)
+                .spawn()
+                .map_err(|error| format!("start private session bus: {error}"))?;
+            let mut bus = Self {
+                child,
+                address: String::new(),
+                socket,
+                _runtime: runtime,
+                _scratch: scratch.clone(),
+            };
+            let deadline = neomacs_gui_tests::HangCap::from_secs(5);
+            loop {
+                if let Some(status) = bus.child.try_wait().map_err(|error| error.to_string())? {
+                    return Err(format!(
+                        "private session bus exited before readiness: {status}"
+                    ));
+                }
+                let text = fs::read_to_string(&address_file)
+                    .map_err(|error| format!("read private bus address: {error}"))?;
+                if let Some(address) = text.strip_suffix('\n') {
+                    if !address.starts_with(&format!("{listen},guid=")) {
+                        return Err(format!("unexpected private bus address: {address:?}"));
+                    }
+                    bus.address = address.to_owned();
+                    return Ok(bus);
+                }
+                if deadline.is_expired() {
+                    return Err("private session bus did not publish its address".to_owned());
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        })();
+        if result.is_err() {
+            // Result-based setup failures occur before the caller's expect
+            // unwinds; preserve opt-in failure evidence on the last owner too.
+            scratch.mark_failed();
+        }
+        result
+    }
+
+    fn pgid(&self) -> i32 {
+        self.child.id() as i32
+    }
+}
+
+impl Drop for PrivateSessionBus {
+    fn drop(&mut self) {
+        // Same kill+wait ownership rule as the existing ScopedProcess seam.
+        // Service activation is absent, so there is no detached service tree.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 struct Fixture {
     provisioned_elpa: PathBuf,
+    bus: PrivateSessionBus,
     session: neomacs_infra::display::DisplaySession,
     runtime: OwnedRuntimeDirectory,
     child: Option<Child>,
@@ -637,6 +775,7 @@ impl Fixture {
         let load_path = package_load_path(&elpa_dir);
 
         let paths = Paths::new(&root);
+        let bus = PrivateSessionBus::start(&root).expect("start the owned session bus");
         let mut command = Command::new(neomacs_binary());
         command
             .args(["-Q", "-l"])
@@ -661,7 +800,11 @@ impl Fixture {
             // Never route private tests at the user's session, bus, loading
             // overrides, or package discovery paths.
             .env_remove("WAYLAND_SOCKET")
-            .env_remove("DBUS_SESSION_BUS_ADDRESS")
+            .env("DBUS_SESSION_BUS_ADDRESS", &bus.address)
+            .env_remove("DBUS_SESSION_BUS_PID")
+            .env_remove("DBUS_SESSION_BUS_WINDOWID")
+            .env_remove("DBUS_STARTER_ADDRESS")
+            .env_remove("DBUS_STARTER_BUS_TYPE")
             .env_remove("EMACSLOADPATH")
             .env_remove("EMACSNATIVELOADPATH")
             .env_remove("EMACSDATA")
@@ -689,6 +832,7 @@ impl Fixture {
         let mut fixture = Self {
             root: root.clone(),
             provisioned_elpa: elpa_dir,
+            bus,
             session,
             runtime,
             child: Some(child),
@@ -858,6 +1002,8 @@ impl Fixture {
                 ready.then_some(checkpoint)
             },
         );
+        // Every scenario must agree with the Lisp-owned bus identity report.
+        self.assert_isolation();
         self.wait_for_rendered_rows(8);
         // Chat arrivals may preserve a point near the old insertion boundary.
         // Wait until the fixture reports the character content has settled
@@ -1240,7 +1386,12 @@ impl Fixture {
             "WAYLAND_DISPLAY must not route to a user session"
         );
         assert!(
-            value("DBUS_SESSION_BUS_ADDRESS").is_none(),
+            !self.bus.address.is_empty(),
+            "the fixture-owned session bus address must be nonempty"
+        );
+        assert_eq!(
+            value("DBUS_SESSION_BUS_ADDRESS").as_deref(),
+            Some(self.bus.address.as_str()),
             "the fixture must not reach the user's D-Bus session"
         );
         assert!(
@@ -1258,6 +1409,16 @@ impl Fixture {
             &fs::read(self.root.join("isolation.json")).expect("scenario isolation report"),
         )
         .expect("isolation report is JSON");
+        assert_eq!(
+            isolation["dbus"].as_str(),
+            Some(self.bus.address.as_str()),
+            "the scenario must receive this fixture's session bus address"
+        );
+        assert_eq!(
+            isolation["private-dbus"].as_str(),
+            Some(self.bus.address.as_str()),
+            "the scenario must verify the address published by this fixture's bus"
+        );
         for key in [
             "telega-directory",
             "telega-database-dir",

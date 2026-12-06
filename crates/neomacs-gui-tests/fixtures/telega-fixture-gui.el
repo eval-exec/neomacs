@@ -7,9 +7,11 @@
 ;; offline mock process (`NEOMACS_TELEGA_MOCK'), and drives the real root
 ;; buffer: chat list, avatars, paging.
 ;;
-;; Isolation contract: every writable path is below
+;; Isolation contract: Telega's writable paths are below
 ;; `NEOMACS_TELEGA_FIXTURE_ROOT' (which the harness creates fresh), HOME/XDG
-;; point into that tree, and no personal configuration, Telegram account,
+;; point into that tree, and a separate scoped private bus is identified by
+;; the harness-owned session-bus.address file. No personal configuration,
+;; Telegram account,
 ;; database, cache, photo, or network connection is used.  This is
 ;; *configuration* isolation: the fixture never reads a user path through
 ;; Telega, but it does not create a filesystem/network sandbox, so the
@@ -39,6 +41,8 @@
 (defconst tf/quit-path (expand-file-name "quit-request" tf/root))
 (defconst tf/error-path (expand-file-name "scenario-error.json" tf/root))
 (defconst tf/isolation-path (expand-file-name "isolation.json" tf/root))
+(defconst tf/bus-address-path (expand-file-name "session-bus.address" tf/root)
+  "Address published by the harness-owned private session bus.")
 (defconst tf/snapshot-path (getenv "NEOMACS_GUI_FRAME_SNAPSHOT_JSON"))
 
 (defvar tf/chats-loaded nil)
@@ -68,6 +72,21 @@
   "Run BODY, turning any error into a recorded scenario failure."
   `(condition-case err (progn ,@body) (error (tf/fail err))))
 
+(defun tf/private-bus-address ()
+  "Read the nonempty address published by this fixture's owned bus."
+  (unless (file-readable-p tf/bus-address-path)
+    (error "fixture-owned session-bus.address is missing or unreadable"))
+  (with-temp-buffer
+    (insert-file-contents tf/bus-address-path)
+    (goto-char (point-min))
+    (let ((address (buffer-substring-no-properties (point) (line-end-position))))
+      (when (string-empty-p address)
+        (error "fixture-owned session-bus.address is empty"))
+      (forward-line 1)
+      (unless (eobp)
+        (error "fixture-owned session-bus.address must contain exactly one line"))
+      address)))
+
 (defun tf/assert-isolation ()
   "Refuse to run outside the fixture-owned environment."
   (unless (and tf/root (file-directory-p tf/root))
@@ -94,8 +113,10 @@
       (error "WAYLAND_DISPLAY must not route the X11 fixture at a user session"))
     (when (getenv "WAYLAND_SOCKET")
       (error "WAYLAND_SOCKET must be absent, not merely empty"))
-    (when (getenv "DBUS_SESSION_BUS_ADDRESS")
-      (error "DBUS_SESSION_BUS_ADDRESS must not point at the user's bus"))
+    (let ((bus (getenv "DBUS_SESSION_BUS_ADDRESS"))
+          (private-bus (tf/private-bus-address)))
+      (unless (and bus (not (string-empty-p bus)) (string= bus private-bus))
+        (error "DBUS_SESSION_BUS_ADDRESS must exactly match the fixture-owned bus")))
     ;; The harness publishes the owned runtime directory through
     ;; /proc/<pid>/fd/<fd>; the Rust side canonicalizes it against the owned
     ;; directory, so here it is enough that it exists and is a directory.
@@ -124,7 +145,8 @@
                                (error "unresolved"))
            :wayland-display (or (getenv "WAYLAND_DISPLAY") "unset")
            :wayland-socket (or (getenv "WAYLAND_SOCKET") "unset")
-           :dbus (or (getenv "DBUS_SESSION_BUS_ADDRESS") "unset")
+           :dbus (getenv "DBUS_SESSION_BUS_ADDRESS")
+           :private-dbus (tf/private-bus-address)
            :emacsloadpath (or (getenv "EMACSLOADPATH") "unset")
            :source tf/source
            :load-path (split-string tf/load-path ":" t)
