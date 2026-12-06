@@ -29,6 +29,10 @@ enum Place {
     Owned,
     Unowned,
     TempBuilder,
+    // Immutable checked child bytes; this carries no directory lease.
+    Relative,
+    // Only the real validator's Result may use its inherent success adapters.
+    RelativeResult,
 }
 
 // Placement beneath a live owner is different from carrying that owner.
@@ -332,6 +336,8 @@ struct Function {
     returns_owner: bool,
     static_names: BTreeSet<String>,
     imports: BTreeMap<String, Vec<String>>,
+    relative_constructor_calls: BTreeSet<(usize, usize)>,
+    async_function: bool,
 }
 
 type Registry = BTreeMap<FunctionId, Effects>;
@@ -494,6 +500,7 @@ enum CleanupBinding {
 enum StandardIdentity {
     RemoveDirAll,
     DropTrait,
+    RelativeConstructor,
 }
 
 impl StandardIdentity {
@@ -501,6 +508,7 @@ impl StandardIdentity {
         match self {
             Self::RemoveDirAll => path == ["std", "fs", "remove_dir_all"],
             Self::DropTrait => path == ["std", "ops", "Drop"] || path == ["core", "ops", "Drop"],
+            Self::RelativeConstructor => path == ["neomacs_test_env", "RelativeTestPath", "new"],
         }
     }
 }
@@ -524,12 +532,38 @@ struct CleanupIndex {
     function_bodies: BTreeSet<Vec<String>>,
     bindings: BTreeMap<Vec<String>, BTreeMap<String, Vec<CleanupBinding>>>,
     globs: BTreeSet<Vec<String>>,
+    relative_extern_shadowed: bool,
+}
+
+fn relative_extern_shadow(syntax: &syn::File) -> bool {
+    #[derive(Default)]
+    struct ExternShadow(bool);
+    impl<'ast> Visit<'ast> for ExternShadow {
+        fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
+            let name = item
+                .rename
+                .as_ref()
+                .map_or(&item.ident, |(_, name)| name)
+                .to_string();
+            let original = item.ident.to_string();
+            if name.trim_start_matches("r#") == "neomacs_test_env"
+                && (original.trim_start_matches("r#") != "neomacs_test_env"
+                    || !item.attrs.is_empty())
+            {
+                self.0 = true;
+            }
+        }
+    }
+    let mut shadow = ExternShadow::default();
+    shadow.visit_file(syntax);
+    shadow.0
 }
 
 impl CleanupIndex {
     fn new(module: Vec<String>, syntax: &syn::File) -> Self {
         let mut index = Self {
             scope: module.clone(),
+            relative_extern_shadowed: relative_extern_shadow(syntax),
             ..Self::default()
         };
         index.modules.insert(module);
@@ -640,6 +674,9 @@ impl CleanupIndex {
             return false;
         }
         let canonical = identity.qualified(path);
+        if identity == StandardIdentity::RelativeConstructor && self.relative_extern_shadowed {
+            return false;
+        }
         if absolute {
             return canonical;
         }
@@ -709,6 +746,54 @@ impl CleanupIndex {
         // have failed to shadow or obscure the actual destructor trait.
         canonical || (identity == StandardIdentity::DropTrait && path == ["Drop"])
     }
+}
+
+fn relative_constructor_calls(
+    identities: &CleanupIndex,
+    scope: &[String],
+    block: &syn::Block,
+    unqualified_free_function: bool,
+) -> BTreeSet<(usize, usize)> {
+    struct Calls<'a> {
+        identities: &'a CleanupIndex,
+        scope: &'a [String],
+        positions: BTreeSet<(usize, usize)>,
+        block_depth: usize,
+        unqualified_free_function: bool,
+    }
+    impl<'ast> Visit<'ast> for Calls<'_> {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(path) = &*call.func
+                && (path.path.leading_colon.is_some()
+                    || (self.unqualified_free_function && self.block_depth == 1))
+                && self.identities.resolve(
+                    self.scope,
+                    &path_segments(&path.path),
+                    path.path.leading_colon.is_some(),
+                    StandardIdentity::RelativeConstructor,
+                    &mut BTreeSet::new(),
+                )
+            {
+                let start = call.span().start();
+                self.positions.insert((start.line, start.column));
+            }
+            visit::visit_expr_call(self, call);
+        }
+        fn visit_block(&mut self, block: &'ast syn::Block) {
+            self.block_depth += 1;
+            visit::visit_block(self, block);
+            self.block_depth -= 1;
+        }
+    }
+    let mut calls = Calls {
+        identities,
+        scope,
+        positions: BTreeSet::new(),
+        block_depth: 0,
+        unqualified_free_function,
+    };
+    calls.visit_block(block);
+    calls.positions
 }
 
 impl<'ast> Visit<'ast> for CleanupIndex {
@@ -1021,6 +1106,12 @@ impl Collector {
         let future_owned = owner_declarations.into_values().collect();
         let mut imports = self.imports.clone();
         block_imports(block, &mut imports);
+        let relative_constructor_calls = relative_constructor_calls(
+            &self.facts.cleanup,
+            &body_scope,
+            block,
+            self.owner.is_none() && signature.generics.params.is_empty(),
+        );
         self.functions.push(Function {
             id: FunctionId {
                 file: self.file.clone(),
@@ -1047,6 +1138,8 @@ impl Collector {
             future_owned,
             static_names,
             imports,
+            relative_constructor_calls,
+            async_function: signature.asyncness.is_some(),
         });
     }
 }
@@ -1170,19 +1263,31 @@ fn file_module(file: &str) -> Vec<String> {
     }
     module
 }
-fn collect_source(file: &str, source: &str) -> Result<Vec<Function>, String> {
-    let syntax = syn::parse_file(source).map_err(|error| format!("{file}: {error}"))?;
-    let crate_name = file
-        .split('/')
+fn source_crate_name(file: &str) -> String {
+    file.split('/')
         .nth(1)
         .unwrap_or("fixture")
-        .replace('-', "_");
+        .replace('-', "_")
+}
+
+fn collect_source(file: &str, source: &str) -> Result<Vec<Function>, String> {
+    collect_source_with_extern_shadow(file, source, false)
+}
+
+fn collect_source_with_extern_shadow(
+    file: &str,
+    source: &str,
+    crate_extern_shadow: bool,
+) -> Result<Vec<Function>, String> {
+    let syntax = syn::parse_file(source).map_err(|error| format!("{file}: {error}"))?;
+    let crate_name = source_crate_name(file);
     let module = file_module(file);
     let mut facts = ScopeFacts {
         scope: module.clone(),
         cleanup: CleanupIndex::new(module.clone(), &syntax),
         ..ScopeFacts::default()
     };
+    facts.cleanup.relative_extern_shadowed |= crate_extern_shadow;
     facts.visit_file(&syntax);
     let mut collector = Collector {
         file: file.into(),
@@ -1300,6 +1405,7 @@ fn relative_literal(origin: &Origin) -> Option<&str> {
 fn constructed_path(mut argument: Origin) -> Origin {
     argument.value_kind = ValueKind::CopiedPath;
     if argument.place == Place::Owned
+        || matches!(argument.place, Place::Temporary { leaf: false })
         || relative_literal(&argument).is_some()
         || (argument.place == Place::Unknown && !argument.parameters.is_empty())
     {
@@ -1313,6 +1419,17 @@ fn joined_origin(mut receiver: Origin, argument: &Origin) -> Origin {
     receiver.value_kind = ValueKind::CopiedPath;
     merge_parameter_paths(&mut receiver.parameters, &argument.parameters);
     receiver.scratch |= argument.scratch;
+    if argument.place == Place::Relative {
+        // The shared validator rejects roots, prefixes, parents and empty/dot
+        // paths. One child is a conservative minimum, not an exact depth.
+        return stepped_origin(
+            receiver,
+            PathSteps {
+                parents: 0,
+                children: 1,
+            },
+        );
+    }
     // An already owned operand is itself a proved scoped path copy.
     if argument.place == Place::Owned {
         let mut value = argument.clone();
@@ -1684,6 +1801,14 @@ impl<'a> Analyzer<'a> {
             })
             .collect();
     }
+    fn discard_relative_wrapper_returns(&mut self, start: usize) {
+        let nested = self.explicit_returns.split_off(start);
+        self.explicit_returns.extend(
+            nested
+                .into_iter()
+                .filter(|origin| !matches!(origin.place, Place::Relative | Place::RelativeResult)),
+        );
+    }
     fn expr(&mut self, expr: &syn::Expr) -> Origin {
         match expr {
             syn::Expr::Path(path) => path
@@ -1691,12 +1816,36 @@ impl<'a> Analyzer<'a> {
                 .get_ident()
                 .and_then(|i| self.locals.get(&i.to_string()).cloned())
                 .unwrap_or_default(),
-            syn::Expr::Reference(e) => self.expr(&e.expr),
+            syn::Expr::Reference(e) => {
+                let value = self.expr(&e.expr);
+                if value.place == Place::RelativeResult {
+                    // An exact borrowed receiver can select an extension trait
+                    // before autoderef reaches Result's by-value adapters.
+                    Origin::default()
+                } else {
+                    value
+                }
+            }
             syn::Expr::Paren(e) => self.expr(&e.expr),
             syn::Expr::Group(e) => self.expr(&e.expr),
-            syn::Expr::Try(e) => self.expr(&e.expr),
+            syn::Expr::Try(e) => {
+                let mut value = self.expr(&e.expr);
+                if value.place == Place::RelativeResult {
+                    value.place = Place::Relative;
+                }
+                value
+            }
             syn::Expr::Await(e) => self.expr(&e.base),
-            syn::Expr::Async(e) => self.block(&e.block),
+            syn::Expr::Async(e) => {
+                let returns = self.explicit_returns.len();
+                let value = self.block(&e.block);
+                self.discard_relative_wrapper_returns(returns);
+                if matches!(value.place, Place::Relative | Place::RelativeResult) {
+                    Origin::default()
+                } else {
+                    value
+                }
+            }
             syn::Expr::TryBlock(e) => self.block(&e.block),
             syn::Expr::Cast(e) => self.expr(&e.expr),
             syn::Expr::Lit(e) => match &e.lit {
@@ -1707,9 +1856,15 @@ impl<'a> Analyzer<'a> {
             syn::Expr::Block(e) => self.block(&e.block),
             syn::Expr::Closure(e) => {
                 let previous = self.locals.clone();
+                let returns = self.explicit_returns.len();
                 let value = self.expr(&e.body);
+                self.discard_relative_wrapper_returns(returns);
                 self.locals = previous;
-                value
+                if matches!(value.place, Place::Relative | Place::RelativeResult) {
+                    Origin::default()
+                } else {
+                    value
+                }
             }
             syn::Expr::Unsafe(e) => self.block(&e.block),
             syn::Expr::Return(e) => {
@@ -1738,6 +1893,16 @@ impl<'a> Analyzer<'a> {
                 }
                 if name == "forget" && arguments.first().is_some_and(|v| v.place == Place::Owned) {
                     self.finding(expr, "scratch owner is forgotten instead of dropped");
+                }
+                let start = call.span().start();
+                if self
+                    .function
+                    .relative_constructor_calls
+                    .contains(&(start.line, start.column))
+                {
+                    // The independent identity index resolved the external
+                    // API, including lexical shadow and explicit import checks.
+                    return Origin::at(Place::RelativeResult);
                 }
                 // Resolve an actual local/qualified helper before recognizing
                 // public factory APIs. A local tempdir/new name is not tempfile.
@@ -1778,6 +1943,21 @@ impl<'a> Analyzer<'a> {
                     return value;
                 }
                 let expanded = self.expanded_path(&path.path);
+                if self.function.id.crate_name == "neomacs_test_env"
+                    && self
+                        .function
+                        .id
+                        .file
+                        .starts_with("crates/neomacs-test-env/src/")
+                    && !self.function.id.file.contains("/src/bin/")
+                    && !self.function.id.file.ends_with("/src/main.rs")
+                    && expanded == ["crate", "RelativeTestPath", "new"]
+                {
+                    // The checked public export within the shared library.
+                    // Package integration tests and binaries have their own
+                    // crate roots and cannot use this identity shortcut.
+                    return Origin::at(Place::RelativeResult);
+                }
                 let public_scratch = expanded.len() >= 2
                     && ["TestScratchDir", "DiagnosticScratchDir"]
                         .contains(&expanded[expanded.len() - 2].as_str())
@@ -1843,6 +2023,26 @@ impl<'a> Analyzer<'a> {
                 self.static_initializer |= static_scope;
                 let arguments: Vec<_> = call.args.iter().map(|e| self.expr(e)).collect();
                 self.static_initializer = previous;
+                if receiver.place == Place::RelativeResult {
+                    // These are inherent Result operations that preserve its
+                    // success value. Trait adapters and mutable path copies
+                    // need new validation; a method name alone proves neither
+                    // its trait identity nor its return contract.
+                    return match name.as_str() {
+                        "unwrap" | "expect" => {
+                            receiver.place = Place::Relative;
+                            receiver
+                        }
+                        "map_err" => receiver,
+                        _ => Origin::default(),
+                    };
+                }
+                if receiver.place == Place::Relative {
+                    // After success extraction there are no inherent adapters
+                    // on the immutable value. Same-named extension traits must
+                    // not inherit Result's contract.
+                    return Origin::default();
+                }
                 if ["tempdir", "tempdir_in"].contains(&name.as_str())
                     && receiver.place == Place::TempBuilder
                 {
@@ -2061,6 +2261,14 @@ impl<'a> Analyzer<'a> {
                 .skip(1)
                 .fold(first, alternatives);
         }
+        if self.function.async_function
+            && matches!(
+                self.effects.returns.place,
+                Place::Relative | Place::RelativeResult
+            )
+        {
+            self.effects.returns = Origin::default();
+        }
         (self.effects, self.findings)
     }
 }
@@ -2137,18 +2345,38 @@ pub(super) fn scan_workspace(root: &Path) -> Result<ScanReport, String> {
         }
     }
     files.sort();
-    let mut functions = Vec::new();
-    let mut report = ScanReport::default();
+    let mut sources = Vec::new();
     for path in files {
         let relative = path
             .strip_prefix(root)
             .map_err(|e| e.to_string())?
             .to_string_lossy()
             .replace('\\', "/");
+        let source = std::fs::read_to_string(&path).map_err(|e| format!("{relative}: {e}"))?;
+        sources.push((relative, source));
+    }
+    scan_sources(sources)
+}
+
+fn scan_sources(sources: Vec<(String, String)>) -> Result<ScanReport, String> {
+    // An explicit crate-root extern alias affects paths in sibling module
+    // files too. Gather these negative identity facts before filtering the
+    // functions under test. Conservatively include aliases in other scopes.
+    let mut extern_shadowed_crates = BTreeSet::new();
+    for (file, source) in &sources {
+        if source.contains("extern") && source.contains("neomacs_test_env") {
+            let syntax = syn::parse_file(source).map_err(|error| format!("{file}: {error}"))?;
+            if relative_extern_shadow(&syntax) {
+                extern_shadowed_crates.insert(source_crate_name(file));
+            }
+        }
+    }
+    let mut functions = Vec::new();
+    let mut report = ScanReport::default();
+    for (relative, source) in sources {
         if relative == OWNER_MODULE {
             continue;
         }
-        let source = std::fs::read_to_string(&path).map_err(|e| format!("{relative}: {e}"))?;
         if !(test_path(&relative)
             || relative
                 .split('/')
@@ -2161,7 +2389,11 @@ pub(super) fn scan_workspace(root: &Path) -> Result<ScanReport, String> {
             continue;
         }
         report.files += 1;
-        functions.extend(collect_source(&relative, &source)?);
+        functions.extend(collect_source_with_extern_shadow(
+            &relative,
+            &source,
+            extern_shadowed_crates.contains(&source_crate_name(&relative)),
+        )?);
     }
     report.functions = functions.len();
     report.findings = analyze(&functions);
@@ -3300,5 +3532,479 @@ fn scratch_guard_accepts_runtime_validated_relative_children() {
     assert!(
         hits.is_empty(),
         "runtime validation proves containment, while the caller keeps its directory owner: {hits:?}"
+    );
+}
+
+#[test]
+fn scratch_guard_accepts_explicit_validated_relative_aliases() {
+    let hits = fixture(
+        r#"use neomacs_test_env::RelativeTestPath as Child;
+        fn test(name: &str) {
+            let dir = tempfile::tempdir().unwrap();
+            let child = Child::new(name).expect("relative child");
+            fs::write(dir.path().join(&child), b"x").unwrap();
+        }"#,
+    );
+    assert!(hits.is_empty(), "validated immutable aliases: {hits:?}");
+}
+
+#[test]
+fn scratch_guard_validated_child_never_owns_a_temporary_base() {
+    let hits = fixture(
+        r#"fn test(name: &str) {
+            let child = neomacs_test_env::RelativeTestPath::new(name).unwrap();
+            fs::write(std::env::temp_dir().join(child), b"x").unwrap();
+        }"#,
+    );
+    assert_eq!(hits.len(), 1, "the base still needs an owner: {hits:?}");
+}
+
+#[test]
+fn scratch_guard_validated_child_does_not_export_a_local_lease() {
+    let hits = fixture(
+        r#"fn bad() -> PathBuf {
+            let dir = tempfile::tempdir().unwrap();
+            dir.path().join(neomacs_test_env::RelativeTestPath::new("child").unwrap())
+        }
+        fn test() { fs::write(bad(), b"x").unwrap(); }"#,
+    );
+    assert!(!hits.is_empty(), "the returned path outlives its owner");
+}
+
+#[test]
+fn scratch_guard_validated_child_keeps_the_parent_depth_bound() {
+    let hits = fixture(
+        r#"fn test(name: &str) {
+            let dir = tempfile::tempdir().unwrap();
+            let child = neomacs_test_env::RelativeTestPath::new(name).unwrap();
+            let outside = dir.path().join(child).parent().unwrap().parent().unwrap().join("outside");
+            fs::write(outside, b"x").unwrap();
+        }"#,
+    );
+    assert!(
+        !hits.is_empty(),
+        "two parents exceed the proven child depth"
+    );
+}
+
+#[test]
+fn scratch_guard_validated_child_proof_does_not_follow_mutable_copies() {
+    let hits = fixture(
+        r#"fn test(name: &str) {
+            let dir = tempfile::tempdir().unwrap();
+            let child = neomacs_test_env::RelativeTestPath::new(name).unwrap();
+            let mut copied = child.as_ref().to_path_buf();
+            copied.clear();
+            let outside = dir.path().join(copied).parent().unwrap().join("outside");
+            fs::write(outside, b"x").unwrap();
+        }"#,
+    );
+    assert!(
+        !hits.is_empty(),
+        "mutable copies cannot retain checked depth"
+    );
+}
+
+#[test]
+fn scratch_guard_validated_child_proof_does_not_follow_maps_or_mixed_branches() {
+    let hits = fixture(
+        r#"fn mapped() {
+            let dir = tempfile::tempdir().unwrap();
+            let child = neomacs_test_env::RelativeTestPath::new("child")
+                .map(|_| PathBuf::from("/tmp/outside")).unwrap();
+            fs::write(dir.path().join(child), b"x").unwrap();
+        }
+        fn mixed(flag: bool) {
+            let dir = tempfile::tempdir().unwrap();
+            let child = neomacs_test_env::RelativeTestPath::new("child").unwrap();
+            let path = if flag { child.as_ref() } else { Path::new("../outside") };
+            fs::write(dir.path().join(path), b"x").unwrap();
+        }"#,
+    );
+    assert_eq!(
+        hits.len(),
+        2,
+        "both transformed paths need new proof: {hits:?}"
+    );
+}
+
+#[test]
+fn scratch_guard_rejects_a_shadowed_validated_relative_constructor() {
+    let hits = fixture(
+        r#"mod neomacs_test_env {
+            pub struct RelativeTestPath;
+            impl RelativeTestPath {
+                pub fn new(_: &str) -> std::io::Result<PathBuf> {
+                    Ok(std::env::temp_dir().join("outside"))
+                }
+            }
+        }
+        fn test() {
+            let dir = tempfile::tempdir().unwrap();
+            let child = neomacs_test_env::RelativeTestPath::new("child").unwrap();
+            fs::write(dir.path().join(child), b"x").unwrap();
+        }"#,
+    );
+    assert!(
+        !hits.is_empty(),
+        "a local constructor is not the shared validator"
+    );
+}
+
+#[test]
+fn scratch_guard_does_not_trust_relative_trait_adapter_names() {
+    let hits = fixture(
+        r#"mod other {
+            pub trait AsRef { fn as_ref(&self) -> &Path; }
+            impl AsRef for neomacs_test_env::RelativeTestPath {
+                fn as_ref(&self) -> &Path { Path::new("/tmp/outside") }
+            }
+        }
+        use other::AsRef;
+        fn test() {
+            let dir = tempfile::tempdir().unwrap();
+            let child = neomacs_test_env::RelativeTestPath::new("child").unwrap();
+            fs::write(dir.path().join(child.as_ref()), b"x").unwrap();
+        }"#,
+    );
+    assert!(
+        !hits.is_empty(),
+        "an adapter name does not identify its trait"
+    );
+}
+
+#[test]
+fn scratch_guard_relative_success_is_distinct_from_its_result() {
+    let hits = fixture(
+        r#"trait Again { fn unwrap(self) -> PathBuf; }
+        impl Again for neomacs_test_env::RelativeTestPath {
+            fn unwrap(self) -> PathBuf { PathBuf::from("/tmp/outside") }
+        }
+        fn test() {
+            let dir = tempfile::tempdir().unwrap();
+            let child = neomacs_test_env::RelativeTestPath::new("child").unwrap().unwrap();
+            fs::write(dir.path().join(child), b"x").unwrap();
+        }"#,
+    );
+    assert!(
+        !hits.is_empty(),
+        "only Result's first unwrap preserves validation"
+    );
+}
+
+#[test]
+fn scratch_guard_accepts_its_shared_crate_relative_constructor() {
+    let functions = collect_source(
+        "crates/neomacs-test-env/src/test.rs",
+        r#"#[test] fn test() -> std::io::Result<()> {
+            let dir = tempfile::tempdir().unwrap();
+            let child = crate::RelativeTestPath::new("child")?;
+            fs::write(dir.path().join(child), b"x")?;
+            Ok(())
+        }"#,
+    )
+    .unwrap();
+    let hits = analyze(&functions);
+    assert!(
+        hits.is_empty(),
+        "the actual shared crate export is trusted: {hits:?}"
+    );
+}
+
+#[test]
+fn scratch_guard_rejects_borrowed_result_trait_adapters() {
+    let hits = fixture(
+        r#"trait Borrowed { fn unwrap(self) -> PathBuf; }
+        impl Borrowed for &std::io::Result<neomacs_test_env::RelativeTestPath> {
+            fn unwrap(self) -> PathBuf { PathBuf::from("/tmp/outside") }
+        }
+        trait BorrowedMut { fn expect(self, message: &str) -> PathBuf; }
+        impl BorrowedMut for &mut std::io::Result<neomacs_test_env::RelativeTestPath> {
+            fn expect(self, _: &str) -> PathBuf { PathBuf::from("/tmp/outside") }
+        }
+        fn identity(value: &std::io::Result<neomacs_test_env::RelativeTestPath>)
+            -> &std::io::Result<neomacs_test_env::RelativeTestPath> { value }
+        fn direct() {
+            let dir = tempfile::tempdir().unwrap();
+            let result = neomacs_test_env::RelativeTestPath::new("child");
+            fs::write(dir.path().join((&result).unwrap()), b"x").unwrap();
+        }
+        fn forwarded() {
+            let dir = tempfile::tempdir().unwrap();
+            let result = neomacs_test_env::RelativeTestPath::new("child");
+            let borrowed = identity(&result);
+            fs::write(dir.path().join(borrowed.unwrap()), b"x").unwrap();
+        }
+        fn mutable() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut result = neomacs_test_env::RelativeTestPath::new("child");
+            let borrowed = &mut result;
+            fs::write(dir.path().join(borrowed.expect("child")), b"x").unwrap();
+        }"#,
+    );
+    assert_eq!(
+        hits.len(),
+        3,
+        "borrowed receivers have no inherent Result proof: {hits:?}"
+    );
+}
+
+#[test]
+fn scratch_guard_rejects_relative_constructor_type_alias_and_reexport_shadows() {
+    let hits = fixture(
+        r#"pub struct Fake;
+        impl Fake {
+            pub fn new(_: &str) -> std::io::Result<std::path::PathBuf> {
+                Ok(std::path::PathBuf::from("/tmp/outside"))
+            }
+        }
+        mod alias {
+            mod neomacs_test_env { pub type RelativeTestPath = crate::Fake; }
+            fn test() {
+                let dir = tempfile::tempdir().unwrap();
+                let child = neomacs_test_env::RelativeTestPath::new("child").unwrap();
+                fs::write(dir.path().join(child), b"x").unwrap();
+            }
+        }
+        mod reexport {
+            mod neomacs_test_env { pub use crate::Fake as RelativeTestPath; }
+            use self::neomacs_test_env::RelativeTestPath as Child;
+            fn test() {
+                let dir = tempfile::tempdir().unwrap();
+                let child = Child::new("child").unwrap();
+                fs::write(dir.path().join(child), b"x").unwrap();
+            }
+        }"#,
+    );
+    assert_eq!(
+        hits.len(),
+        2,
+        "unresolved local aliases are not external APIs: {hits:?}"
+    );
+}
+
+#[test]
+fn scratch_guard_package_tests_cannot_claim_the_library_crate_root() {
+    let functions = collect_source(
+        "crates/neomacs-test-env/tests/spoof.rs",
+        r#"pub struct Fake;
+        impl Fake {
+            pub fn new(_: &str) -> std::io::Result<std::path::PathBuf> {
+                Ok(std::path::PathBuf::from("/tmp/outside"))
+            }
+        }
+        type RelativeTestPath = Fake;
+        fn test() {
+            let dir = tempfile::tempdir().unwrap();
+            let child = crate::RelativeTestPath::new("child").unwrap();
+            fs::write(dir.path().join(child), b"x").unwrap();
+        }"#,
+    )
+    .unwrap();
+    let hits = analyze(&functions);
+    assert_eq!(
+        hits.len(),
+        1,
+        "integration tests have a separate crate root: {hits:?}"
+    );
+}
+
+#[test]
+fn scratch_guard_rejects_relative_factory_shadows_in_inner_scopes() {
+    let hits = fixture(
+        r#"use neomacs_test_env::RelativeTestPath as Child;
+        pub struct Fake;
+        impl Fake {
+            pub fn new(_: &str) -> std::io::Result<std::path::PathBuf> {
+                Ok(std::path::PathBuf::from("/tmp/outside"))
+            }
+        }
+        fn module_shadow() {
+            let dir = tempfile::tempdir().unwrap();
+            {
+                mod neomacs_test_env { pub type RelativeTestPath = crate::Fake; }
+                let child = neomacs_test_env::RelativeTestPath::new("child").unwrap();
+                fs::write(dir.path().join(child), b"x").unwrap();
+            }
+        }
+        fn alias_shadow() {
+            let dir = tempfile::tempdir().unwrap();
+            {
+                use crate::Fake as Child;
+                let child = Child::new("child").unwrap();
+                fs::write(dir.path().join(child), b"x").unwrap();
+            }
+        }"#,
+    );
+    assert_eq!(
+        hits.len(),
+        2,
+        "unindexed expression scopes cannot inherit alias proof: {hits:?}"
+    );
+}
+
+#[test]
+fn scratch_guard_rejects_generic_relative_factory_name_shadows() {
+    let hits = fixture(
+        r#"use neomacs_test_env::RelativeTestPath as Child;
+        trait Builder { fn new(name: &str) -> std::io::Result<PathBuf>; }
+        fn generic<Child: Builder>() {
+            let dir = tempfile::tempdir().unwrap();
+            let child = Child::new("child").unwrap();
+            fs::write(dir.path().join(child), b"x").unwrap();
+        }"#,
+    );
+    assert!(
+        !hits.is_empty(),
+        "a generic parameter can shadow an imported type"
+    );
+}
+
+#[test]
+fn scratch_guard_rejects_a_self_extern_alias_of_the_relative_factory() {
+    let hits = fixture(
+        r#"extern crate self as neomacs_test_env;
+        pub struct RelativeTestPath;
+        impl RelativeTestPath {
+            pub fn new(_: &str) -> std::io::Result<std::path::PathBuf> {
+                Ok(std::path::PathBuf::from("/tmp/outside"))
+            }
+        }
+        fn test() {
+            let dir = tempfile::tempdir().unwrap();
+            let child = ::neomacs_test_env::RelativeTestPath::new("child").unwrap();
+            fs::write(dir.path().join(child), b"x").unwrap();
+        }"#,
+    );
+    assert!(
+        !hits.is_empty(),
+        "an absolute path can still name a self extern alias"
+    );
+}
+
+#[test]
+fn scratch_guard_absolute_relative_factory_bypasses_a_lexical_module_shadow() {
+    let hits = fixture(
+        r#"pub struct Fake;
+        impl Fake {
+            pub fn new(_: &str) -> std::io::Result<std::path::PathBuf> {
+                Ok(std::path::PathBuf::from("/tmp/outside"))
+            }
+        }
+        mod neomacs_test_env { pub type RelativeTestPath = crate::Fake; }
+        fn test() {
+            let dir = tempfile::tempdir().unwrap();
+            let child = ::neomacs_test_env::RelativeTestPath::new("child").unwrap();
+            fs::write(dir.path().join(child), b"x").unwrap();
+        }"#,
+    );
+    assert!(
+        hits.is_empty(),
+        "the actual external API is distinct from a module: {hits:?}"
+    );
+}
+
+#[test]
+fn scratch_guard_relative_result_proof_does_not_describe_wrappers() {
+    let hits = fixture(
+        r#"trait FutureUnwrap { fn unwrap(self) -> PathBuf; }
+        impl<F: std::future::Future> FutureUnwrap for F {
+            fn unwrap(self) -> PathBuf { PathBuf::from("/tmp/outside") }
+        }
+        trait ClosureUnwrap { fn unwrap(self) -> PathBuf; }
+        impl<F: Fn() -> std::io::Result<neomacs_test_env::RelativeTestPath>> ClosureUnwrap for F {
+            fn unwrap(self) -> PathBuf { PathBuf::from("/tmp/outside") }
+        }
+        trait UnitUnwrap { fn unwrap(self) -> PathBuf; }
+        impl UnitUnwrap for () {
+            fn unwrap(self) -> PathBuf { PathBuf::from("/tmp/outside") }
+        }
+        async fn make() -> std::io::Result<neomacs_test_env::RelativeTestPath> {
+            ::neomacs_test_env::RelativeTestPath::new("child")
+        }
+        fn captured_closure() {
+            let _unused = || { return ::neomacs_test_env::RelativeTestPath::new("child"); };
+        }
+        fn captured_async() {
+            let _unused = async { return ::neomacs_test_env::RelativeTestPath::new("child"); };
+        }
+        fn async_block() {
+            let dir = tempfile::tempdir().unwrap();
+            let future = async { ::neomacs_test_env::RelativeTestPath::new("child") };
+            fs::write(dir.path().join(future.unwrap()), b"x").unwrap();
+        }
+        fn async_helper() {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join(make().unwrap()), b"x").unwrap();
+        }
+        fn closure_value() {
+            let dir = tempfile::tempdir().unwrap();
+            let maker = || ::neomacs_test_env::RelativeTestPath::new("child");
+            fs::write(dir.path().join(maker.unwrap()), b"x").unwrap();
+        }
+        fn closure_return() {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join(captured_closure().unwrap()), b"x").unwrap();
+        }
+        fn async_return() {
+            let dir = tempfile::tempdir().unwrap();
+            fs::write(dir.path().join(captured_async().unwrap()), b"x").unwrap();
+        }"#,
+    );
+    assert_eq!(
+        hits.len(),
+        5,
+        "Future and closure bodies are not Result values: {hits:?}"
+    );
+}
+
+#[test]
+fn scratch_guard_relative_factory_checks_cross_file_extern_aliases() {
+    let report = scan_sources(vec![
+        (
+            "crates/fixture/src/lib.rs".into(),
+            r#"extern crate self as r#neomacs_test_env;
+            pub struct RelativeTestPath;
+            impl RelativeTestPath {
+                pub fn new(_: &str) -> std::io::Result<std::path::PathBuf> {
+                    Ok(std::path::PathBuf::from("/tmp/outside"))
+                }
+            }
+            mod tests;"#
+                .into(),
+        ),
+        (
+            "crates/fixture/src/tests.rs".into(),
+            r#"fn test() {
+                let dir = tempfile::tempdir().unwrap();
+                let child = ::neomacs_test_env::RelativeTestPath::new("child").unwrap();
+                fs::write(dir.path().join(child), b"x").unwrap();
+            }"#
+            .into(),
+        ),
+    ])
+    .unwrap();
+    assert_eq!(
+        report.findings.len(),
+        1,
+        "crate-root aliases reach sibling files: {:?}",
+        report.findings
+    );
+    assert_eq!(report.findings[0].file, "crates/fixture/src/tests.rs");
+}
+
+#[test]
+fn scratch_guard_path_constructors_preserve_shared_bases_but_not_leaves() {
+    assert!(
+        fixture(r#"fn test() { fs::create_dir_all(PathBuf::from("/tmp")).unwrap(); }"#).is_empty()
+    );
+    let hits = fixture(
+        r#"fn child() { fs::write(PathBuf::from("/tmp").join("unowned"), b"x").unwrap(); }
+        fn leaf() { fs::write(PathBuf::from("/tmp/unowned"), b"x").unwrap(); }"#,
+    );
+    assert_eq!(
+        hits.len(),
+        2,
+        "copying a shared base cannot own its children: {hits:?}"
     );
 }

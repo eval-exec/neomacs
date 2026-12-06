@@ -1097,6 +1097,8 @@ pub mod fresh_build_stamp;
 
 mod scratch;
 pub use scratch::{DiagnosticScratchDir, TestScratchDir};
+mod relative_path;
+pub use relative_path::RelativeTestPath;
 
 #[cfg(test)]
 #[path = "canonical_env_test.rs"]
