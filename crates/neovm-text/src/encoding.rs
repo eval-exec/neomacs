@@ -6262,7 +6262,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     effective_decoder: EffectiveDecoder,
     codecs: &ResolvedCodecs,
     entry: CodingEntry,
-    dst_multibyte: bool,
+    mut dst_multibyte: bool,
     run: &mut CodingRun<'_>,
     nocopy_source: Option<Value>,
 ) -> Result<(DecodedCoreText, RuntimeCodingSystem), neovm_value::error::Flow> {
@@ -6360,76 +6360,56 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     let mut mule_tail = None;
     // The prepared source owns post-before-change bytes until LAST tail flush.
     let mut prepared_source = None;
-    let decoded =
-        if effective_decoder == EffectiveDecoder::RetainedUndecided || codecs.custom_raw_text {
-            Some(decode_raw_text_source(bytes, dos_eol))
-        } else if let Some(imap) = codecs.utf7 {
-            // GNU implements utf-7 in Lisp, as a `:post-read-conversion` over
-            // `raw-text` (lisp/international/utf-7.el), so the C decoder under
-            // it consumes every byte and each chunk is converted on its own.
-            // Measured: a child writing `a+MEI` and then `-b` gives GNU the
-            // characters `a U+3042` and then the LITERAL `-b`.
-            Some(DecodedSource::whole(decode_via_utf7(bytes, imap), bytes))
-        } else if let Some(gb2312) = codecs.hz {
-            // The same, through lisp/language/china-util.el.
-            Some(DecodedSource::whole(decode_via_hz(bytes, gb2312), bytes))
-        } else if codecs.emacs_mule {
-            let last_block = run.flushes_last_block();
-            let source = mule_source.unwrap_or(emacs_mule::Source::ExternalBytes(bytes));
-            let destination = match run.mule_destination.as_ref() {
-                Some(MuleDestination::Requested(request)) => Some(*request),
-                _ => None,
-            };
-            let state = &mut run.decoder_state(&mut scratch).emacs_mule;
-            let (decoded, tail) = if let Some(destination) = destination {
-                let mut sink = mule_destination::Sink::begin(ctx, destination)?;
-                if let Some(source) = sink.source() {
-                    prepared_source = Some(source.clone());
-                } else if let Some(object) = source_object {
-                    prepared_source = Some(
-                        object
-                            .as_lisp_string()
-                            .expect("rooted source remains a string")
-                            .clone(),
-                    );
-                }
-                let source = prepared_source.as_ref().map_or(source, |text| {
-                    if text.is_multibyte() {
-                        emacs_mule::Source::InternalMultibyte(text.as_bytes())
-                    } else {
-                        emacs_mule::Source::ExternalBytes(text.as_bytes())
-                    }
-                });
-                // Tables and mutable source contents are read only AFTER preparation.
-                let live_translation = sink.translation(coding);
-                file_gap_ascii_opt &= live_translation.is_empty();
-                let _live_tables = live_translation.retain_tables();
-                let mode = sink.symbol_mode();
-                let origin = sink.origin();
-                let (mut decoded, tail) = if live_translation.is_empty() {
-                    // Keep the existing empty-table scalar parser and workspace budget.
-                    // Its completed bytes/intervals are committed once at production finish.
-                    emacs_mule::decode(source, dos_eol, last_block, state)
+    let decoded = if effective_decoder == EffectiveDecoder::RetainedUndecided
+        || codecs.custom_raw_text
+    {
+        Some(decode_raw_text_source(bytes, dos_eol))
+    } else if let Some(imap) = codecs.utf7 {
+        // GNU implements utf-7 in Lisp, as a `:post-read-conversion` over
+        // `raw-text` (lisp/international/utf-7.el), so the C decoder under
+        // it consumes every byte and each chunk is converted on its own.
+        // Measured: a child writing `a+MEI` and then `-b` gives GNU the
+        // characters `a U+3042` and then the LITERAL `-b`.
+        Some(DecodedSource::whole(decode_via_utf7(bytes, imap), bytes))
+    } else if let Some(gb2312) = codecs.hz {
+        // The same, through lisp/language/china-util.el.
+        Some(DecodedSource::whole(decode_via_hz(bytes, gb2312), bytes))
+    } else if codecs.emacs_mule {
+        let last_block = run.flushes_last_block();
+        let source = mule_source.unwrap_or(emacs_mule::Source::ExternalBytes(bytes));
+        let destination = match run.mule_destination.as_ref() {
+            Some(MuleDestination::Requested(request)) => Some(*request),
+            _ => None,
+        };
+        let state = &mut run.decoder_state(&mut scratch).emacs_mule;
+        let (decoded, tail) = if let Some(destination) = destination {
+            let mut sink = mule_destination::Sink::begin(ctx, destination)?;
+            if let Some(source) = sink.source() {
+                prepared_source = Some(source.clone());
+            } else if let Some(object) = source_object {
+                prepared_source = Some(
+                    object
+                        .as_lisp_string()
+                        .expect("rooted source remains a string")
+                        .clone(),
+                );
+            }
+            let source = prepared_source.as_ref().map_or(source, |text| {
+                if text.is_multibyte() {
+                    emacs_mule::Source::InternalMultibyte(text.as_bytes())
                 } else {
-                    emacs_mule::decode_translated(
-                        source,
-                        dos_eol,
-                        last_block,
-                        state,
-                        &live_translation,
-                        mode,
-                        origin,
-                        Some(&mut sink),
-                    )?
-                };
-                let written = sink.written();
-                drop(sink);
-                if !live_translation.is_empty() {
-                    decoded.runs = written.runs(ctx)?;
+                    emacs_mule::Source::ExternalBytes(text.as_bytes())
                 }
-                run.mule_destination = Some(MuleDestination::Written(Box::new(written)));
-                (decoded, tail)
-            } else if decode_translation.is_empty() {
+            });
+            // Tables and mutable source contents are read only AFTER preparation.
+            let live_translation = sink.translation(coding);
+            file_gap_ascii_opt &= live_translation.is_empty();
+            let _live_tables = live_translation.retain_tables();
+            let mode = sink.symbol_mode();
+            let origin = sink.origin();
+            let (mut decoded, tail) = if live_translation.is_empty() {
+                // Keep the existing empty-table scalar parser and workspace budget.
+                // Its completed bytes/intervals are committed once at production finish.
                 emacs_mule::decode(source, dos_eol, last_block, state)
             } else {
                 emacs_mule::decode_translated(
@@ -6437,56 +6417,85 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                     dos_eol,
                     last_block,
                     state,
-                    &decode_translation,
-                    ctx.symbol_mode(),
-                    1,
-                    None,
+                    &live_translation,
+                    mode,
+                    origin,
+                    Some(&mut sink),
                 )?
             };
-            mule_tail = Some(tail);
-            Some(decoded)
-        } else if codecs.no_conv_multibyte {
-            Some(DecodedSource::whole(
-                decode_raw_text_multibyte(bytes),
-                bytes,
-            ))
-        } else if codecs.utf8_signature {
-            Some(decode_utf8_signature_source(
-                bytes,
-                &mut run.decoder_state(&mut scratch).utf8_signature,
-                dos_eol,
-            ))
-        } else if codecs.custom_utf8_plain {
-            Some(decode_via_utf8(bytes, dos_eol))
-        } else if let Some((endian, bom)) = codecs.custom_utf16 {
-            Some(decode_via_utf16(bytes, endian, bom, dos_eol))
-        } else if let Some(spec) = &codecs.ccl {
-            // A CCL program decides for itself how many bytes it reads, and
-            // this port drives it to the end of the source; GNU's
-            // `decode_coding_ccl` does report `coding->consumed`
-            // (src/coding.c:5185), so a CCL coding system across a subprocess
-            // read boundary is the one decoder still owed an answer.
-            Some(DecodedSource::whole(
-                decode_via_ccl_eol(bytes, *spec, EolType::Unix, ctx.symbol_mode())?,
-                bytes,
-            ))
-        } else if let Some((spec, charsets)) = &codecs.full_iso {
-            Some(decode_via_iso2022(
-                bytes,
-                spec,
-                charsets,
-                run.decoder_state(&mut scratch).iso_2022_mut(),
-                dos_eol,
-            ))
-        } else if let Some((spec, _)) = &codecs.euc {
-            Some(decode_via_euc(bytes, spec, dos_eol))
-        } else if let Some(charsets) = &codecs.sjis {
-            Some(decode_via_sjis(bytes, charsets, dos_eol))
-        } else if let Some(charset_list) = &codecs.charset {
-            Some(decode_via_charset_list(bytes, charset_list, dos_eol))
+            let written = sink.written();
+            drop(sink);
+            // GNU reads the destination mode after preparation, which
+            // may have changed it in a before-change callback.
+            dst_multibyte = ctx
+                .buffers()
+                .get(written.buffer)
+                .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?
+                .get_multibyte();
+            run.dst_multibyte = dst_multibyte;
+            if !live_translation.is_empty() {
+                decoded.runs = written.runs(ctx)?;
+            }
+            run.mule_destination = Some(MuleDestination::Written(Box::new(written)));
+            (decoded, tail)
+        } else if decode_translation.is_empty() {
+            emacs_mule::decode(source, dos_eol, last_block, state)
         } else {
-            decode_registered_fallthrough_source(bytes, codecs, dos_eol)
+            emacs_mule::decode_translated(
+                source,
+                dos_eol,
+                last_block,
+                state,
+                &decode_translation,
+                ctx.symbol_mode(),
+                1,
+                None,
+            )?
         };
+        mule_tail = Some(tail);
+        Some(decoded)
+    } else if codecs.no_conv_multibyte {
+        Some(DecodedSource::whole(
+            decode_raw_text_multibyte(bytes),
+            bytes,
+        ))
+    } else if codecs.utf8_signature {
+        Some(decode_utf8_signature_source(
+            bytes,
+            &mut run.decoder_state(&mut scratch).utf8_signature,
+            dos_eol,
+        ))
+    } else if codecs.custom_utf8_plain {
+        Some(decode_via_utf8(bytes, dos_eol))
+    } else if let Some((endian, bom)) = codecs.custom_utf16 {
+        Some(decode_via_utf16(bytes, endian, bom, dos_eol))
+    } else if let Some(spec) = &codecs.ccl {
+        // A CCL program decides for itself how many bytes it reads, and
+        // this port drives it to the end of the source; GNU's
+        // `decode_coding_ccl` does report `coding->consumed`
+        // (src/coding.c:5185), so a CCL coding system across a subprocess
+        // read boundary is the one decoder still owed an answer.
+        Some(DecodedSource::whole(
+            decode_via_ccl_eol(bytes, *spec, EolType::Unix, ctx.symbol_mode())?,
+            bytes,
+        ))
+    } else if let Some((spec, charsets)) = &codecs.full_iso {
+        Some(decode_via_iso2022(
+            bytes,
+            spec,
+            charsets,
+            run.decoder_state(&mut scratch).iso_2022_mut(),
+            dos_eol,
+        ))
+    } else if let Some((spec, _)) = &codecs.euc {
+        Some(decode_via_euc(bytes, spec, dos_eol))
+    } else if let Some(charsets) = &codecs.sjis {
+        Some(decode_via_sjis(bytes, charsets, dos_eol))
+    } else if let Some(charset_list) = &codecs.charset {
+        Some(decode_via_charset_list(bytes, charset_list, dos_eol))
+    } else {
+        decode_registered_fallthrough_source(bytes, codecs, dos_eol)
+    };
 
     // The single decode-side EOL pass (GNU `decode_coding`, src/coding.c:7481).
     // `for_decode` resolves a VECTOR eol_type by scanning the decoded text
