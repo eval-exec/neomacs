@@ -472,3 +472,58 @@ fn hidden_pending_scope_some_allows_gnu_idle_skip_while_visible_buffer_runs_layo
         "invisible-frame PendingScope::Some must be preserved until that frame is acknowledged"
     );
 }
+
+/// B1 regression: GNU `xdisp.c:17375-17378` skips redisplay (pre-redisplay-function,
+/// window-change hooks, and frontend painting) while `FRAME_INITIAL_P (SELECTED_FRAME ())`
+/// and `redisplay-skip-initial-frame` is non-nil — even when a frontend `redisplay_fn`
+/// is installed — and runs all three once `redisplay-skip-initial-frame` is bound to nil.
+#[test]
+fn redisplay_skip_initial_frame_skips_hooks_and_paint_even_with_frontend_installed() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let mut eval = crate::test_utils::new_context();
+    let b1 = eval.edit.buffers.create_buffer("*b1-init-skip*");
+    eval.edit.buffers.set_current(b1);
+    let initial_frame = eval
+        .frame_manager_mut()
+        .create_frame("initial-frame", 800, 480, b1);
+    eval.frame_manager_mut()
+        .get_mut(initial_frame)
+        .expect("initial frame")
+        .initial = true;
+
+    let paints = Rc::new(Cell::new(0usize));
+    let paints_cb = paints.clone();
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |ctx| {
+        paints_cb.set(paints_cb.get() + 1);
+        ctx.accept_all_frames_for_test();
+    }));
+
+    eval.eval_str(
+        "(progn
+           (setq b1-pre 0 b1-state 0)
+           (setq pre-redisplay-function (lambda (_w) (setq b1-pre (1+ b1-pre))))
+           (setq window-state-change-functions (list (lambda (_f) (setq b1-state (1+ b1-state)))))
+           (set-frame-window-state-change nil t))",
+    )
+    .expect("setup");
+
+    // Default `redisplay-skip-initial-frame` is t: skip everything.
+    eval.eval_str("(redisplay t)")
+        .expect("skipped initial redisplay");
+    assert_eq!(
+        paints.get(),
+        0,
+        "initial frame must not paint while skipped"
+    );
+    assert_eq!(eval.eval_symbol("b1-pre").unwrap(), Value::fixnum(0));
+    assert_eq!(eval.eval_symbol("b1-state").unwrap(), Value::fixnum(0));
+
+    // Binding `redisplay-skip-initial-frame` to nil allows hooks and paint.
+    eval.eval_str("(let ((redisplay-skip-initial-frame nil)) (redisplay t))")
+        .expect("unskipped initial redisplay");
+    assert_eq!(paints.get(), 1, "unskipped initial frame paints");
+    assert_eq!(eval.eval_symbol("b1-pre").unwrap(), Value::fixnum(1));
+    assert_eq!(eval.eval_symbol("b1-state").unwrap(), Value::fixnum(1));
+}

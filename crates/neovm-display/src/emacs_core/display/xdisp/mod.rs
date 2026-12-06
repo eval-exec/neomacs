@@ -12130,29 +12130,18 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
         "long-line-optimizations-in-fontification-functions",
     );
 
-    // GNU `handle_fontified_prop` calls each function with `dsafe_call1`,
-    // which binds `inhibit-redisplay` and logs ordinary errors without
-    // aborting the redisplay pass.  Do the same per function so one broken
-    // hook cannot prevent later hooks from running.
+    // GNU `handle_fontified_prop` (`src/xdisp.c:4723,4747,4751`) calls each
+    // function with `dsafe_call1`, which binds `inhibit-redisplay`, mutes
+    // ordinary signals so later hooks still run, and aborts to `top-level` if
+    // a nested redisplay advanced `redisplay_counter`. Non-local exits defer
+    // to the enclosing `RedisplayTransaction` when active.
     for function in functions {
-        let call_count = ctx.specpdl().len();
-        if let Err(flow) = ctx.try_specbind_or_unwind_to(
-            call_count,
-            ModeLineSymbol::InhibitRedisplay.id(),
-            Value::T,
-        ) {
-            let rendered = neovm_eval::emacs_core::print::format_flow_with_eval(ctx, &flow);
-            tracing::warn!(
-                "error binding redisplay inhibition at {}: {}",
-                pos,
-                rendered
-            );
-            continue;
-        }
         observer.callback();
-        let result = ctx.apply(function, vec![arg]);
-        let result = ctx.unbind_to_with_result(call_count, result);
-        if let Err(flow) = result {
+        if let Err(flow) = ctx.dsafe_call(false, function, vec![arg]) {
+            if ctx.gnu_redisplay_transaction_active() {
+                ctx.defer_redisplay_hook_flow(flow);
+                break;
+            }
             let rendered = neovm_eval::emacs_core::print::format_flow_with_eval(ctx, &flow);
             tracing::warn!(
                 "error during redisplay fontification at {}: {}",

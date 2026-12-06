@@ -24,12 +24,15 @@ fn callback_and_active_guard_restore_during_rust_unwind() {
         observed.set(true)
     }));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        eval.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
+        let pass_id = eval.begin_redisplay_transaction_pass();
         let binding_count = eval.specpdl.len();
         let restrictions = eval.edit.buffers.reset_outermost_restrictions();
         let callback = eval.redisplay_fn.take();
+        eval.set_redisplay_callback_in_progress(true);
         let _guard = RedisplayTransaction {
             eval: &mut eval,
+            pass_id,
+            callback_active: true,
             restrictions: Some(restrictions),
             callback,
             preparation: None,
@@ -39,6 +42,7 @@ fn callback_and_active_guard_restore_during_rust_unwind() {
     }));
     assert!(outcome.is_err());
     assert!(!eval.gnu_redisplay_hooks.active.is_active());
+    assert!(!eval.redisplay_callback_in_progress());
     let mut callback = eval.redisplay_fn.take().expect("restored frontend");
     callback(&mut eval);
     assert!(restored.get());
@@ -245,6 +249,63 @@ fn gnu_window_needs_no_redisplay_gnu_policy_contract() {
 
     // Marking b2 text or frame redisplay wakes w2.
     eval.gnu_mark_buffer_mode_line(b2);
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+}
+
+/// N2: non-policy-specific wake conditions (`PendingScope::All` raises/clears,
+/// `mark_chrome_dirty_all`, `redisplay_requested`, and `garbaged`) must wake a
+/// clean non-selected window and return it to skippable once cleared.
+#[test]
+fn gnu_window_needs_no_redisplay_frame_and_scope_wake_contract() {
+    let (mut eval, frame, w1, w2, b1, _b2) = two_window_context();
+    let p1 = eval.gnu_window_point(frame, w1).expect("w1 point");
+    let p2 = eval.gnu_window_point(frame, w2).expect("w2 point");
+    eval.gnu_redisplay_hooks.last_points.insert(w1, p1);
+    eval.gnu_redisplay_hooks.last_points.insert(w2, p2);
+    eval.gnu_redisplay_hooks.windows = PendingScope::None;
+    eval.gnu_redisplay_hooks.mode_lines = PendingScope::None;
+
+    // Outside an active redisplay pass, never skip.
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w1));
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Inside a redisplay pass: global selected window never skips,
+    // clean non-selected window skips.
+    eval.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w1));
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Typed all-windows obligations (`PendingScope::All`) wake w2 and clear cleanly.
+    eval.gnu_mark_mode_lines_all();
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.clear_all_windows_obligation();
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.gnu_mark_windows_all();
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.clear_all_windows_obligation();
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Marking only b1 chrome cache leaves w2 skippable.
+    eval.gnu_mark_buffer_chrome_cache(b1);
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Marking all chrome dirty wakes w2 until chrome is generated for w2.
+    eval.mark_chrome_dirty_all();
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.note_chrome_generated(w2);
+    assert!(eval.gnu_window_needs_no_redisplay(frame, w2));
+
+    // Frame `redisplay_requested` and `garbaged` wake w2.
+    eval.frames
+        .get_mut(frame)
+        .expect("frame")
+        .redisplay_requested = true;
+    assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
+    eval.frames
+        .get_mut(frame)
+        .expect("frame")
+        .redisplay_requested = false;
+    eval.frames.get_mut(frame).expect("frame").garbaged = true;
     assert!(!eval.gnu_window_needs_no_redisplay(frame, w2));
 }
 

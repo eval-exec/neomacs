@@ -408,25 +408,15 @@ fn message_echo_result(
         return Ok(EchoMessageSetResult::EchoArea(msg.clone()));
     }
 
-    // GNU xdisp.c `set_message` calls `set-message-function` through
-    // `dsafe_call1`: redisplay is inhibited, quit is inhibited, and hook
-    // errors are demoted instead of escaping from `message`.
-    let specpdl_count = ctx.specpdl.len();
-    ctx.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-redisplay"), Value::T)?;
-    ctx.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-quit"), Value::T)?;
-    let result = ctx.funcall_general(set_message_function, vec![Value::heap_string(msg.clone())]);
-    let result = ctx.unbind_to_with_result(specpdl_count, result);
-
-    let result = match result {
-        Ok(result) => result,
-        Err(err) => {
-            tracing::warn!(
-                "set-message-function signaled while setting echo message: {:?}",
-                err
-            );
-            return Ok(EchoMessageSetResult::EchoArea(msg.clone()));
-        }
-    };
+    // GNU xdisp.c:13567-13569 `set_message` binds `inhibit-quit` and calls
+    // `set-message-function` through `dsafe_call1`: redisplay and quit are
+    // inhibited, signals are muted to `nil`, and non-local exits (including
+    // `top-level` after a nested redisplay) propagate.
+    let result = ctx.dsafe_call(
+        true,
+        set_message_function,
+        vec![Value::heap_string(msg.clone())],
+    )?;
     if result.is_nil() {
         return Ok(EchoMessageSetResult::EchoArea(msg.clone()));
     }

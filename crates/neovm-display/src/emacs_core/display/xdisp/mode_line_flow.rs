@@ -37,6 +37,7 @@ pub(super) fn eval_form(
     let count = eval.specpdl().len();
     eval.try_specbind_or_unwind_to(count, ModeLineSymbol::InhibitRedisplay.id(), Value::T)?;
     eval.try_specbind_or_unwind_to(count, ModeLineSymbol::InhibitQuit.id(), Value::T)?;
+    let redisplay_counter_before = eval.gnu_redisplay_counter();
     let condition_stack_base = eval.condition_stack_len();
     eval.push_condition_frame(ConditionFrame::ConditionCase {
         conditions: Value::T,
@@ -55,6 +56,17 @@ pub(super) fn eval_form(
     eval.truncate_condition_stack(condition_stack_base);
     let result = if result.is_err() {
         handle_error(eval, form, result)
+    } else {
+        result
+    };
+    // GNU `dsafe__call` (`src/xdisp.c:3132-3136`): abort to `top-level` if a
+    // nested redisplay advanced `redisplay_counter`, before unbinding.
+    let result = if result.is_ok() && eval.gnu_redisplay_counter() != redisplay_counter_before {
+        Err(Flow::throw_with_symbols(
+            Value::symbol("top-level"),
+            Value::NIL,
+            eval.symbol_mode(),
+        ))
     } else {
         result
     };

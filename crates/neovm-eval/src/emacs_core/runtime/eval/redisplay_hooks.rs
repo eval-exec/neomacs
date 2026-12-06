@@ -520,6 +520,12 @@ impl RedisplayHookOwnership {
     pub(super) fn release_active_owner(&mut self) {
         self.active = RedisplayActiveOwner::Idle;
     }
+    pub(super) fn enter_transaction(&mut self) {
+        self.active = RedisplayActiveOwner::RedisplayTransaction;
+    }
+    pub(super) fn active_transaction_p(&self) -> bool {
+        self.active == RedisplayActiveOwner::RedisplayTransaction
+    }
 }
 
 /// A numeric failure reason local to one exclusively owned display attempt.
@@ -1067,7 +1073,8 @@ impl Context {
         {
             return Ok(Value::NIL);
         }
-        self.safe_funcall(
+        self.dsafe_call(
+            false,
             Value::symbol(&WINDOW_RESIZE_MINI_FRAME),
             vec![Value::make_frame(frame.0)],
         )
@@ -1229,6 +1236,8 @@ impl Context {
         }
         // A `Some` scope whose sets are empty names no remaining owner.
         // Shared-text marks stay, so this does not clear that demand.
+        // Signature recording is owned once at `RedisplayTransaction::run` exit
+        // (never per settled pass or on Busy outcomes).
         if self.gnu_redisplay_hooks.redisplay_windows.is_empty()
             && self.gnu_redisplay_hooks.mode_line_windows.is_empty()
             && self.gnu_redisplay_hooks.redisplay_frames.is_empty()
@@ -1241,8 +1250,6 @@ impl Context {
                 self.gnu_redisplay_hooks.mode_lines = PendingScope::None;
             }
         }
-        let signature = self.redisplay_signature();
-        self.record_redisplay_signature(signature);
     }
 
     /// Whether a frame-level redisplay request is pending for `frame`
@@ -1419,9 +1426,9 @@ impl Context {
         self.gnu_redisplay_hooks.active == RedisplayActiveOwner::RedisplayTransaction
     }
 
-    /// True while either the GNU redisplay transaction or the legacy redisplay
-    /// pass is actively executing. Direct test calls to frontend helpers
-    /// outside `redisplay_with_force` observe `false`.
+    /// True while the GNU redisplay transaction is actively executing. Direct
+    /// test calls to frontend helpers outside `redisplay_with_force` observe
+    /// `false`.
     #[inline]
     pub fn is_redisplay_pass_active(&self) -> bool {
         self.gnu_redisplay_hooks.active == RedisplayActiveOwner::RedisplayTransaction
@@ -1970,12 +1977,10 @@ impl Context {
         self.push_specpdl_root(function);
         let windows = self.gnu_pre_targets();
         self.push_specpdl_root(windows);
-        let count = self.specpdl.len();
-        let result = (|| {
-            self.try_specbind_or_unwind_to(count, INHIBIT_QUIT.id(), Value::T)?;
-            self.safe_funcall(function, vec![windows])
-        })();
-        let result = self.unbind_to_with_result(count, result);
+        // GNU `xdisp.c:14258`: `dsafe_calln (true, Vpre_redisplay_function, windows)`
+        // binds `inhibit-redisplay` and `inhibit-quit`, catches signals with Qt,
+        // and aborts to `top-level` if a nested redisplay advanced `redisplay_counter`.
+        let result = self.dsafe_call(true, function, vec![windows]);
         self.restore_specpdl_roots(roots);
         result
     }
@@ -2001,21 +2006,34 @@ impl Context {
     }
 
     fn redisplay_with_force_flow_marked(&mut self, force: bool) -> EvalResult {
+        // GNU `redisplay_internal` (`src/xdisp.c:17369-17378`):
+        // 1. Return immediately while a redisplay is already in progress.
+        // 2. Skip the initial frame while `redisplay-skip-initial-frame` is
+        //    non-nil (default t), without running `pre-redisplay-function` or
+        //    window-change hooks.
+        // 3. Return when `inhibit-redisplay` is non-nil.
+        // 4. Return if a frontend callback is currently executing on this
+        //    owner (e.g. a nested same-owner redisplay after releasing the
+        //    world marker inside a frontend pass). Batch mode with no
+        //    `redisplay_fn` still runs hooks when unskipped, matching GNU.
         if self.gnu_redisplay_hooks.active.is_active()
+            || !self.input_wait_redisplay_allowed()
             || self
                 .special_variable_value_by_id(INHIBIT_REDISPLAY.id())
                 .is_some_and(|value| value.is_truthy())
-            || self.redisplay_fn.is_none()
+            || self.redisplay_callback_in_progress()
         {
             return Ok(Value::NIL);
         }
         self.run_main_lisp_in_read_char(|ctx| {
-            ctx.gnu_redisplay_hooks.active = RedisplayActiveOwner::RedisplayTransaction;
+            let pass_id = ctx.begin_redisplay_transaction_pass();
             ctx.enter_display_var_fingerprint_memo_raw();
             let binding_count = ctx.specpdl.len();
             let restrictions = ctx.edit.buffers.reset_outermost_restrictions();
             let mut guard = RedisplayTransaction {
                 eval: ctx,
+                pass_id,
+                callback_active: false,
                 restrictions: Some(restrictions),
                 callback: None,
                 preparation: None,
@@ -2031,6 +2049,8 @@ impl Context {
 /// during Rust unwinding; no raw pointer or single-mutator global is needed.
 struct RedisplayTransaction<'a> {
     eval: &'a mut Context,
+    pass_id: u64,
+    callback_active: bool,
     restrictions: Option<neovm_edit::buffer::buffer::OutermostRestrictionResetState>,
     callback: Option<Box<dyn FnMut(&mut Context) -> RedisplayOutcome>>,
     preparation: Option<Box<dyn FnMut(&mut Context, RedisplayMiniGeometryRequest) -> EvalResult>>,
@@ -2043,6 +2063,7 @@ impl RedisplayTransaction<'_> {
         let mut garbaged_frame_retries = 0usize;
         let mut end_of_pass_retries = 0usize;
         let mut retry_pass = false;
+        let mut record_signature_at_exit = false;
         loop {
             let visible_frames_before = self.eval.visible_redisplay_frame_count();
             self.eval.sync_pending_resize_events();
@@ -2267,11 +2288,17 @@ impl RedisplayTransaction<'_> {
                 // `last_known_column_point`. Neomacs lays out windows without
                 // switching `current_buffer`, so mirror that invalidation here.
                 neovm_edit::emacs_core::indent::invalidate_current_column();
+                self.eval.set_redisplay_callback_in_progress(true);
+                self.callback_active = true;
             }
             let outcome = self
                 .callback
                 .as_mut()
                 .map_or(RedisplayOutcome::Painted, |callback| callback(self.eval));
+            if self.callback_active {
+                self.callback_active = false;
+                self.eval.set_redisplay_callback_in_progress(false);
+            }
             self.eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
             if let Some(callback) = self.callback.take() {
                 self.eval.redisplay_fn = Some(callback);
@@ -2290,14 +2317,15 @@ impl RedisplayTransaction<'_> {
             if outcome != RedisplayOutcome::Painted {
                 // Busy (another owner holds the display) or aborted: end the
                 // call like an unaccepted pass, with no retry. The frames this
-                // pass un-garbaged were not painted, and any prior pass's
-                // accepted signature must not cause the next non-forced
-                // redisplay to skip.
+                // pass un-garbaged were not painted. Clear
+                // `last_redisplay_signature` so a multi-frame pass with one
+                // no-safe frame and one Busy frame leaves the refused frame
+                // owed for the next non-forced redisplay.
                 self.eval.restore_garbaged_frames(&cleared_garbaged);
-                *self.eval.last_redisplay_signature = None;
                 if let Some(frame) = self.eval.no_safe_handled_frame.take() {
                     self.eval.settle_no_safe_handled_frame(frame);
                 }
+                *self.eval.last_redisplay_signature = None;
                 return Ok(Value::NIL);
             }
             // GNU xdisp.c:17971-17973: if a redisplayable frame became garbaged
@@ -2334,12 +2362,14 @@ impl RedisplayTransaction<'_> {
             let accepted_this_pass =
                 self.eval.gnu_redisplay_hooks.accepted_serial != accepted_before;
             if accepted_this_pass {
+                record_signature_at_exit = true;
                 self.eval.no_safe_handled_frame = None;
                 self.eval.echo_area_resize_exact_pending = false;
                 self.eval.gnu_redisplay_hooks.windows = PendingScope::None;
                 self.eval.gnu_redisplay_hooks.mode_lines = PendingScope::None;
             } else if let Some(frame) = self.eval.no_safe_handled_frame.take() {
                 self.eval.settle_no_safe_handled_frame(frame);
+                record_signature_at_exit = true;
             }
             for id in self.eval.frames.frame_list() {
                 if self.eval.frames.frame_redisplay_p(id)
@@ -2369,8 +2399,10 @@ impl RedisplayTransaction<'_> {
                 continue;
             }
             // Record the signature once per completed call, never per retried
-            // pass, so a Busy retry cannot leave the frame skipped.
-            if accepted_this_pass {
+            // pass, so a Busy retry cannot leave the frame skipped, while a
+            // pass-1 acceptance followed by a non-accepting or no-safe retry
+            // still records exactly once.
+            if record_signature_at_exit {
                 let signature = self.eval.redisplay_signature();
                 self.eval.record_redisplay_signature(signature);
             }
@@ -2382,6 +2414,10 @@ impl RedisplayTransaction<'_> {
 impl Drop for RedisplayTransaction<'_> {
     fn drop(&mut self) {
         self.eval.exit_display_var_fingerprint_memo_raw();
+        if self.callback_active {
+            self.callback_active = false;
+            self.eval.set_redisplay_callback_in_progress(false);
+        }
         if let Some(callback) = self.callback.take() {
             self.eval.redisplay_fn = Some(callback);
         }
@@ -2394,7 +2430,10 @@ impl Drop for RedisplayTransaction<'_> {
                 .buffers
                 .restore_outermost_restrictions(restrictions);
         }
-        self.eval.gnu_redisplay_hooks.active = RedisplayActiveOwner::Idle;
+        // Only clear the active transaction owner if this transaction's pass
+        // token still owns it (B2: an unwinding outer pass after a debugger or
+        // recursive-edit abort must not clear a parked worker's live pass).
+        self.eval.end_redisplay_transaction_pass(self.pass_id);
         self.eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
         if std::thread::panicking() {
             // A Rust panic must not evaluate Lisp while unwinding (P4.11):

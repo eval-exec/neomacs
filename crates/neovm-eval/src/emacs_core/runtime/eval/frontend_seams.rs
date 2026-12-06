@@ -114,6 +114,20 @@ pub(crate) struct FrontendSeams {
     /// `context_instance_id` of the owner whose redisplay is in progress,
     /// including while that owner is parked in a redisplay callback.
     redisplaying: Option<u64>,
+    /// GNU's global `redisplay_counter` (xdisp.c:3094, incremented at :17399):
+    /// advances on every entered redisplay transaction so `call_debugger`
+    /// (eval.c:326-330) and `dsafe__call` (xdisp.c:3132-3136) detect nested
+    /// redisplays and abort the interrupted outer pass to `top-level`.
+    redisplay_counter: u64,
+    /// Pass token of the currently active `RedisplayTransaction`, cleared on
+    /// `release_world_redisplay_marker` or when the owning transaction drops.
+    /// Prevents an unwinding outer pass from clobbering another owner's live
+    /// `RedisplayTransaction` active state across a green-thread park.
+    active_transaction_pass: Option<u64>,
+    /// True while a `RedisplayTransaction` is actively invoking its frontend
+    /// `redisplay_fn` callback (so a nested same-owner redisplay inside the
+    /// frontend callback returns early without re-running hooks).
+    redisplay_callback_in_progress: bool,
 }
 
 impl FrontendSeams {
@@ -384,16 +398,111 @@ impl Context {
             .is_some_and(|holder| holder != owner)
     }
 
-    /// GNU `redisplaying_p = 0` at `recursive_edit_1` (keyboard.c:739) and
-    /// `call_debugger` (eval.c:305): a recursive edit or debugger entered
-    /// from inside a redisplay may redisplay. Not restored on exit, as in GNU.
+    /// GNU's global `redisplay_counter` (xdisp.c:3094, :17399) for this World.
+    #[inline]
     #[doc(hidden)]
-    pub fn release_world_redisplay_marker(&mut self) {
-        self.gnu_redisplay_hooks.release_active_owner();
+    pub fn gnu_redisplay_counter(&self) -> u64 {
+        self.world_lease()
+            .frontend_seams()
+            .borrow()
+            .redisplay_counter
+    }
+
+    /// Whether any redisplay transaction is currently active for this World
+    /// (GNU `redisplaying_p`, checked by `call_debugger` at eval.c:303).
+    #[inline]
+    pub(crate) fn is_redisplaying_for_debugger(&self) -> bool {
+        self.gnu_redisplay_hooks.active_transaction_p()
+            || self
+                .world_lease()
+                .frontend_seams()
+                .borrow()
+                .redisplaying
+                .is_some()
+    }
+
+    /// True while a frontend `redisplay_fn` callback is actively executing.
+    #[inline]
+    pub(crate) fn redisplay_callback_in_progress(&self) -> bool {
+        self.world_lease()
+            .frontend_seams()
+            .borrow()
+            .redisplay_callback_in_progress
+    }
+
+    /// Mark whether a frontend `redisplay_fn` callback is actively executing.
+    #[inline]
+    pub(crate) fn set_redisplay_callback_in_progress(&self, in_progress: bool) {
         self.world_lease()
             .frontend_seams()
             .borrow_mut()
-            .redisplaying = None;
+            .redisplay_callback_in_progress = in_progress;
+    }
+
+    /// Mint a new GNU `redisplay_counter` pass token and claim the active
+    /// `RedisplayTransaction` owner slot for this pass.
+    ///
+    /// Ownership invariant across Baton (Green) AND parallel N-mutator serial
+    /// turns: `gnu_redisplay_hooks` (including `active`) travels inside
+    /// `OwnerCarried` (`green/owner_carried.rs:49`). Every Green switch and
+    /// every parallel-owner serial turn enforces Condition A-1
+    /// (`world_seat.rs:29-38`, `serial_detach.rs:13-37`), stowing
+    /// `OwnerCarried` on exit and unstowing it into the incoming serial turn.
+    /// `frontend_seams` is a `!Sync` `RefCell` on `World` accessible only
+    /// under that serial turn, so any worker that enters `call_debugger` or
+    /// `redisplay` holds the World's sole `gnu_redisplay_hooks` and returns
+    /// its updated `active` state to Main via `OwnerCarried`; a parallel
+    /// worker cannot leave Main's `gnu_redisplay_hooks.active` stuck.
+    pub(crate) fn begin_redisplay_transaction_pass(&mut self) -> u64 {
+        let pass_id = {
+            let mut seams = self.world_lease().frontend_seams().borrow_mut();
+            let mut next = seams.redisplay_counter.wrapping_add(1);
+            if next == 0 {
+                next = 1;
+            }
+            seams.redisplay_counter = next;
+            seams.active_transaction_pass = Some(next);
+            next
+        };
+        self.gnu_redisplay_hooks.enter_transaction();
+        pass_id
+    }
+
+    /// Release the active `RedisplayTransaction` owner slot only if `pass_id`
+    /// is still the live owner (an outer pass unwinding after another thread
+    /// claimed a nested transaction must not clear the worker's live marker).
+    pub(crate) fn end_redisplay_transaction_pass(&mut self, pass_id: u64) {
+        let owns_active = {
+            let mut seams = self.world_lease().frontend_seams().borrow_mut();
+            if seams.active_transaction_pass == Some(pass_id) {
+                seams.active_transaction_pass = None;
+                true
+            } else {
+                false
+            }
+        };
+        if owns_active {
+            self.gnu_redisplay_hooks.release_active_owner();
+        }
+    }
+
+    /// GNU `redisplaying_p = 0` at `recursive_edit_1` (keyboard.c:739) and
+    /// `call_debugger` (eval.c:305): a recursive edit or debugger entered
+    /// from inside a redisplay may redisplay. Not restored on exit, as in GNU.
+    ///
+    /// Deliberately leaves `redisplay_callback_in_progress` intact: while the
+    /// frontend `redisplay_fn` callback is actively executing, the World's
+    /// `redisplay` seam is `Seam::Lent` (and `self.redisplay_fn` is taken), so
+    /// a nested pass inside the frontend callback cannot recursively paint in
+    /// R4; keeping `redisplay_callback_in_progress` preserves the R4
+    /// single-owner equivalence pinned by
+    /// `a_nested_redisplay_inside_a_frontend_pass_matches_main_in_a_single_owner_session`.
+    #[doc(hidden)]
+    pub fn release_world_redisplay_marker(&mut self) {
+        self.gnu_redisplay_hooks.release_active_owner();
+        let mut seams = self.world_lease().frontend_seams().borrow_mut();
+        seams.redisplaying = None;
+        seams.active_transaction_pass = None;
     }
 }
 

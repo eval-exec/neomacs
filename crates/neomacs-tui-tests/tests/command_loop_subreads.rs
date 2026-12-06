@@ -505,3 +505,69 @@ fn single_keyboard_quit_aborts_zap_char_read() {
 
     assert_pair_exact_display("single_keyboard_quit_aborts_zap_char_read", &gnu, &neo);
 }
+
+/// GNU Emacs 31.1 runs `window-state-change-functions` via `safe_calln`
+/// (`src/window.c:4018`, `src/eval.c:3229-3242`), NOT `dsafe__call`. When a
+/// `window-state-change-functions` entry calls `read-string` during redisplay,
+/// the minibuffer recursive edit releases `redisplaying_p` (`keyboard.c:739`)
+/// and minibuffer redisplays advance `redisplay_counter`, yet when the hook
+/// returns GNU continues the outer command instead of throwing to `top-level`.
+#[test]
+fn read_string_in_window_state_change_functions_continues_like_gnu() {
+    let init = r#";;; -*- lexical-binding: t; -*-
+(progn
+  (defvar wsc-rs-done nil)
+  (defvar wsc-rs-val nil)
+  (defun wsc-rs-cmd ()
+    (interactive)
+    (let ((buf (get-buffer-create "*wsc-rs*")))
+      (switch-to-buffer buf)
+      (erase-buffer)
+      (setq wsc-rs-done nil wsc-rs-val nil)
+      (let ((window-state-change-functions
+             (list (lambda (_frame)
+                     (unless wsc-rs-done
+                       (setq wsc-rs-done t)
+                       (setq wsc-rs-val (read-string "WSC-PROMPT: ")))))))
+        (let ((res (catch 'top-level
+                     (redisplay t)
+                     'continued)))
+          (insert (format "DONE:%S:%S" res wsc-rs-val))))))
+  (global-set-key (kbd "C-c r") #'wsc-rs-cmd))"#;
+    let init_file = write_shared_temp_file("wsc-rs.el", init);
+    let (mut gnu, mut neo) = boot_pair(&format!("-l {}", init_file.path().display()));
+
+    send_both(&mut gnu, &mut neo, "C-c r");
+    let prompt_visible = |grid: &[String]| grid.iter().any(|row| row.contains("WSC-PROMPT:"));
+    gnu.read_until(Duration::from_secs(6), prompt_visible);
+    neo.read_until(Duration::from_secs(8), prompt_visible);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(200));
+
+    send_both(&mut gnu, &mut neo, "o k RET");
+    let finished = |grid: &[String]| grid.iter().any(|row| row.contains("DONE:"));
+    gnu.read_until(Duration::from_secs(6), finished);
+    neo.read_until(Duration::from_secs(8), finished);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+
+    let gnu_grid = gnu.text_grid();
+    let neo_grid = neo.text_grid();
+    assert!(
+        gnu_grid
+            .iter()
+            .any(|row| row.contains("DONE:continued:\"ok\"")),
+        "GNU oracle must continue after read-string in window-state-change-functions:\n{}",
+        gnu_grid.join("\n")
+    );
+    assert!(
+        neo_grid
+            .iter()
+            .any(|row| row.contains("DONE:continued:\"ok\"")),
+        "Neomacs must continue after read-string in window-state-change-functions like GNU:\n{}",
+        neo_grid.join("\n")
+    );
+    assert_pair_exact_display(
+        "read_string_in_window_state_change_functions_continues_like_gnu",
+        &gnu,
+        &neo,
+    );
+}

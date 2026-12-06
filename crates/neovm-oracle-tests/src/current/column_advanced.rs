@@ -488,3 +488,123 @@ fn redisplay_skip_initial_frame_controls_batch_hooks_and_pre_redisplay() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn call_debugger_during_redisplay_binds_may_continue_nil_and_aborts_on_nested_redisplay() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // GNU Emacs 31.1 (`src/eval.c:303-332`, `src/xdisp.c:3127-3138, 17399`):
+    // entering `call_debugger` while redisplaying binds `debugger-may-continue`
+    // to nil, resets `redisplaying_p`, and aborts to `top-level` if a nested
+    // redisplay advances `redisplay_counter` before the debugger returns.
+    let form = r#"(progn
+  (defvar b2-obs nil)
+  (defvar b2-entered nil)
+  (defun b2-trigger () (setq debug-on-next-call t) (identity 1))
+  (list
+    ;; Case 1: call_debugger from pre-redisplay-function, NO nested redisplay
+    (let ((redisplay-skip-initial-frame nil)
+          (b2-obs nil)
+          (b2-entered nil)
+          (debugger (lambda (&rest _args)
+                      (push (list :dbg :may-continue debugger-may-continue
+                                  :inhibit-redisplay inhibit-redisplay)
+                            b2-obs)
+                      'dbg-ret)))
+      (let ((pre-redisplay-function
+             (lambda (_w)
+               (push :outer-pre b2-obs)
+               (unless b2-entered
+                 (setq b2-entered t)
+                 (b2-trigger)
+                 (push :after-debug b2-obs)))))
+        (let ((outer (catch 'top-level (redisplay t) :finished)))
+          (list :case1 :outer outer :obs (nreverse b2-obs)))))
+    ;; Case 2: call_debugger from pre-redisplay-function, WITH nested (redisplay t)
+    (let ((redisplay-skip-initial-frame nil)
+          (b2-obs nil)
+          (b2-entered nil)
+          (debugger (lambda (&rest _args)
+                      (push (list :dbg :may-continue debugger-may-continue
+                                  :inhibit-redisplay inhibit-redisplay)
+                            b2-obs)
+                      (let ((pre-redisplay-function (lambda (_w) (push :nested-pre b2-obs))))
+                        (redisplay t))
+                      'dbg-ret)))
+      (let ((pre-redisplay-function
+             (lambda (_w)
+               (push :outer-pre b2-obs)
+               (unless b2-entered
+                 (setq b2-entered t)
+                 (b2-trigger)
+                 (push :after-debug b2-obs)))))
+        (let ((outer (catch 'top-level (redisplay t) :finished)))
+          (list :case2 :outer outer :obs (nreverse b2-obs)))))
+    ;; Case 3: call_debugger OUTSIDE redisplay (control: debugger-may-continue is t)
+    (let ((b2-obs nil)
+          (debugger (lambda (&rest _args)
+                      (push (list :dbg :may-continue debugger-may-continue) b2-obs)
+                      'dbg-ret)))
+      (b2-trigger)
+      (list :case3 :obs (nreverse b2-obs)))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((:case1 :outer :finished :obs (:outer-pre (:dbg :may-continue nil :inhibit-redisplay nil) (:dbg :may-continue t :inhibit-redisplay nil) :after-debug)) (:case2 :outer nil :obs (:outer-pre (:dbg :may-continue nil :inhibit-redisplay nil) :nested-pre)) (:case3 :obs ((:dbg :may-continue t) (:dbg :may-continue t))))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn window_state_change_safe_calln_continues_while_pre_redisplay_dsafe_aborts_on_nested_redisplay() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // GNU Emacs 31.1:
+    // - `window-state-change-functions` runs via `safe_calln` (`src/window.c:4018`,
+    //   `src/eval.c:3229-3242`), which binds `inhibit-redisplay` and catches signals
+    //   with `Qt` but does NOT abort on a nested `redisplay_counter` change.
+    // - `pre-redisplay-function` runs via `dsafe_calln` (`src/xdisp.c:14258`,
+    //   `src/xdisp.c:3113-3142`), which DOES call `Ftop_level ()` when a nested
+    //   redisplay advances `redisplay_counter`.
+    let form = r#"(let ((redisplay-skip-initial-frame nil))
+  (let* ((wsc-log nil)
+         (wsc-done nil)
+         (wsc-res
+          (let ((window-state-change-functions
+                 (list (lambda (_frame)
+                         (unless wsc-done
+                           (setq wsc-done t)
+                           (push (list 'wsc-enter (bound-and-true-p inhibit-redisplay)) wsc-log)
+                           (let ((inhibit-redisplay nil)
+                                 (unread-command-events (list (aref (kbd "C-M-c") 0)))
+                                 (pre-command-hook
+                                  (list (lambda ()
+                                          (push 'nested-redisplay wsc-log)
+                                          (redisplay t)))))
+                             (recursive-edit))
+                           (push 'wsc-after wsc-log))))))
+            (catch 'top-level
+              (redisplay t)
+              'continued)))
+         (pre-log nil)
+         (pre-done nil)
+         (pre-res
+          (let ((pre-redisplay-function
+                 (lambda (_windows)
+                   (unless pre-done
+                     (setq pre-done t)
+                     (push (list 'pre-enter (bound-and-true-p inhibit-redisplay)) pre-log)
+                     (let ((inhibit-redisplay nil)
+                           (unread-command-events (list (aref (kbd "C-M-c") 0)))
+                           (pre-command-hook
+                            (list (lambda ()
+                                    (push 'nested-redisplay pre-log)
+                                    (redisplay t)))))
+                       (recursive-edit))
+                     (push 'pre-after pre-log)))))
+            (catch 'top-level
+              (redisplay t)
+              'continued))))
+    (list :wsc-res wsc-res :wsc-log (nreverse wsc-log)
+          :pre-res pre-res :pre-log (nreverse pre-log))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (:wsc-res continued :wsc-log ((wsc-enter t) nested-redisplay wsc-after) :pre-res nil :pre-log ((pre-enter t) nested-redisplay pre-after))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

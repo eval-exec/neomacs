@@ -263,9 +263,9 @@ impl DisplayWhenContextExt for Context {
     /// `inhibit-eval-during-redisplay` short-circuit (no such variable
     /// here), `dsafe_eval_handler`'s "Error during redisplay" line in
     /// `*Messages*` (src/xdisp.c:3098-3104; the error is logged instead),
-    /// the abort of a nested redisplay through `Ftop_level`
-    /// (src/xdisp.c:3127-3136; `inhibit-redisplay` is bound, so none can
-    /// start), and `backtrace-on-redisplay-error` (src/xdisp.c:3159-3160).
+    /// and `backtrace-on-redisplay-error` (src/xdisp.c:3159-3160). Like GNU
+    /// `dsafe__call` (src/xdisp.c:3127-3136), a nested redisplay advancing
+    /// `redisplay_counter` during evaluation aborts to `top-level`.
     fn display_when_form_holds(
         &mut self,
         form: Value,
@@ -281,6 +281,7 @@ impl DisplayWhenContextExt for Context {
             return Ok(true);
         }
         let count = self.specpdl().len();
+        let redisplay_counter_before = self.gnu_redisplay_counter();
         let result = (|| {
             // GNU evaluates a display `when` form under these fixed
             // bindings (`Qinhibit_redisplay`, `Qinhibit_quit`,
@@ -306,6 +307,15 @@ impl DisplayWhenContextExt for Context {
             }
             self.funcall_general(Value::symbol(&EVAL_SYMBOL), vec![form, Value::T])
         })();
+        let result = if result.is_ok() && self.gnu_redisplay_counter() != redisplay_counter_before {
+            Err(Flow::throw_with_symbols(
+                Value::symbol("top-level"),
+                Value::NIL,
+                self.symbol_mode(),
+            ))
+        } else {
+            result
+        };
         match self.unbind_to_with_result(count, result).kinded() {
             Ok(value) => Ok(!value.is_nil()),
             Err(FlowKind::Signal(signal)) => {

@@ -145,3 +145,42 @@ fn gd_b_safe_call_its_own_binding_is_outside_the_qt_handler() {
         assert!(ctx.specpdl().is_empty());
     }
 }
+
+#[test]
+fn safe_funcall_does_not_abort_when_redisplay_counter_advances() {
+    let mut ctx = crate::test_utils::new_context();
+    ctx.assign("redisplay-skip-initial-frame", Value::NIL);
+    let callback = ctx
+        .eval_str("(lambda () (let ((inhibit-redisplay nil)) (redisplay t)) 'kept)")
+        .unwrap();
+    let result = ctx
+        .safe_funcall(callback, vec![])
+        .expect("GNU safe_funcall (eval.c:3229-3242) must not throw top-level on nested redisplay");
+    assert_eq!(result, Value::symbol("kept"));
+    assert!(ctx.condition_stack_for_test().is_empty());
+    assert!(ctx.specpdl().is_empty());
+}
+
+#[test]
+fn dsafe_call_aborts_to_top_level_unconditionally_when_redisplay_counter_advances() {
+    let mut ctx = crate::test_utils::new_context();
+    ctx.assign("redisplay-skip-initial-frame", Value::NIL);
+    // Called OUTSIDE any outer redisplay pass: GNU `dsafe__call`
+    // (`src/xdisp.c:3127-3136`) captures `redisplay_counter` unconditionally
+    // and throws `top-level` with `nil` when it changes.
+    let callback = ctx
+        .eval_str("(lambda () (let ((inhibit-redisplay nil)) (redisplay t)) 'kept)")
+        .unwrap();
+    let flow = ctx
+        .dsafe_call(true, callback, vec![])
+        .expect_err("GNU dsafe__call must throw top-level when redisplay_counter changes");
+    match flow.kind() {
+        neovm_value::error::FlowRef::Throw(thrown) => {
+            assert_eq!(thrown.tag, Value::symbol("top-level"));
+            assert!(thrown.value.is_nil());
+        }
+        other => panic!("expected top-level throw, got {other:?}"),
+    }
+    assert!(ctx.condition_stack_for_test().is_empty());
+    assert!(ctx.specpdl().is_empty());
+}

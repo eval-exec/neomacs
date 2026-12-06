@@ -9,6 +9,18 @@ use crate::emacs_core::bytecode::ByteCodeFunctionExt;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::eval::subr_abi::SubrValueExt;
 use crate::emacs_core::jit::RuntimeStateTieringExt;
+
+/// GNU `safe_funcall` (`eval.c:3229-3242`) vs `dsafe__call` (`xdisp.c:3113-3142`).
+#[derive(Clone, Copy)]
+enum SafeCallPolicy {
+    /// `safe_funcall`: bind `inhibit-redisplay`, catch signals with `Qt`, no
+    /// `inhibit-quit`, no `redisplay_counter` abort.
+    Safe,
+    /// `dsafe__call`: bind `inhibit-redisplay` (and `inhibit-quit` when
+    /// requested), catch signals with `Qt`, and throw `top-level` if
+    /// `redisplay_counter` changed during the call.
+    DisplaySafe { inhibit_quit: bool },
+}
 /// The GC root that keeps an interpreted callable alive for one
 /// [`Context::apply_lambda`] call.
 #[derive(Clone, Copy)]
@@ -2658,29 +2670,74 @@ impl Context {
     /// `nil` is deliberately both the error sentinel and a valid callback
     /// result.  Callers that need a fallback use it in either case, exactly as
     /// GNU's `safe_calln` callers do.
+    /// GNU `safe_funcall` (`src/eval.c:3229-3242`): bind `inhibit-redisplay`
+    /// to `t`, install a catch-all `Qt` condition handler muting signals to
+    /// `nil`, and restore bindings on exit. Does NOT abort on a nested
+    /// `redisplay_counter` change (GNU reserves that for `dsafe__call` and
+    /// `call_debugger`).
     #[doc(hidden)]
     pub fn safe_funcall<A>(&mut self, function: Value, args: A) -> EvalResult
     where
         A: Into<LispArgVec>,
     {
-        self.with_redisplay_lisp_reentry(|ctx| ctx.safe_funcall_inner(function, args))
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.safe_call_with_policy(SafeCallPolicy::Safe, function, args)
+        })
     }
 
-    fn safe_funcall_inner<A>(&mut self, function: Value, args: A) -> EvalResult
+    /// GNU `dsafe__call` / `dsafe_calln` / `dsafe_call1`
+    /// (`src/xdisp.c:3113-3167`): bind `inhibit-redisplay` to `t` (and
+    /// `inhibit-quit` to `t` when `inhibit_quit` is true), install a catch-all
+    /// `Qt` condition handler muting signals to `nil`, and if `redisplay_counter`
+    /// changed during the call (unconditionally, as in `src/xdisp.c:3127-3136`),
+    /// abort the interrupted outer redisplay to `top-level` before restoring
+    /// bindings.
+    #[doc(hidden)]
+    pub fn dsafe_call<A>(&mut self, inhibit_quit: bool, function: Value, args: A) -> EvalResult
+    where
+        A: Into<LispArgVec>,
+    {
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.safe_call_with_policy(SafeCallPolicy::DisplaySafe { inhibit_quit }, function, args)
+        })
+    }
+
+    fn safe_call_with_policy<A>(
+        &mut self,
+        policy: SafeCallPolicy,
+        function: Value,
+        args: A,
+    ) -> EvalResult
     where
         A: Into<LispArgVec>,
     {
         let specpdl_count = self.specpdl.len();
         self.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-redisplay"), Value::T)?;
+        let redisplay_counter_before = match policy {
+            SafeCallPolicy::Safe => None,
+            SafeCallPolicy::DisplaySafe { inhibit_quit } => {
+                if inhibit_quit {
+                    self.try_specbind_or_unwind_to(
+                        specpdl_count,
+                        intern("inhibit-quit"),
+                        Value::T,
+                    )?;
+                }
+                // GNU `dsafe__call` (`src/xdisp.c:3127`) captures
+                // `redisplay_counter` unconditionally (not gated on
+                // `redisplaying_p`).
+                Some(self.gnu_redisplay_counter())
+            }
+        };
         let condition_stack_base = self.condition_stack_len();
         let resume = ResumeTarget::SafeFuncall {
             condition_stack_base,
         };
         // GNU internal_condition_case_n installs Qt on the handler stack
-        // (eval.c:1782, 3239). This stops the search before outer handler-bind
-        // handlers and suppresses the ordinary signal debugger. The callback
-        // still observes its caller's inhibit-debugger binding, and GNU's
-        // debug-on-signal override remains effective (eval.c:2044).
+        // (eval.c:1782, 3239; xdisp.c:3130). This stops the search before outer
+        // handler-bind handlers and suppresses the ordinary signal debugger.
+        // The callback still observes its caller's inhibit-debugger binding,
+        // and GNU's debug-on-signal override remains effective (eval.c:2044).
         // The barrier is owned by this Context's mutator, as is condition_stack;
         // no Lisp state is shared with another concurrently executing Context.
         self.push_condition_frame(ConditionFrame::ConditionCase {
@@ -2692,14 +2749,35 @@ impl Context {
         self.truncate_condition_stack(condition_stack_base);
         let result = match result.kinded() {
             Err(FlowKind::Signal(flow)) if flow.selected_resume().as_ref() == Some(&resume) => {
-                tracing::debug!(?flow, "error muted by safe_funcall");
+                match policy {
+                    SafeCallPolicy::Safe => tracing::debug!(?flow, "error muted by safe_funcall"),
+                    SafeCallPolicy::DisplaySafe { .. } => {
+                        tracing::debug!(?flow, "error muted by dsafe_call");
+                    }
+                }
                 Ok(Value::NIL)
             }
             other => other.map_err(Flow::from_kind),
         };
+        // GNU `dsafe__call` (`src/xdisp.c:3132-3136`): if a nested redisplay
+        // happened while this display-safe callback ran (e.g. via
+        // `recursive-edit` or `call_debugger`), abort the interrupted outer
+        // redisplay to `top-level` before restoring bindings.
+        let result = if result.is_ok()
+            && redisplay_counter_before.is_some_and(|before| self.gnu_redisplay_counter() != before)
+        {
+            Err(Flow::throw_with_symbols(
+                Value::symbol("top-level"),
+                Value::NIL,
+                self.symbol_mode(),
+            ))
+        } else {
+            result
+        };
         // GNU removes the condition handler before the callback's error is
-        // muted and before safe_funcall restores inhibit-redisplay
-        // (eval.c:1787-1788, 1794, 3241). Errors from this restoration escape.
+        // muted and before safe_funcall / dsafe__call restores its bindings
+        // (eval.c:1787-1788, 1794, 3241; xdisp.c:3138). Errors from this
+        // restoration escape.
         self.unbind_to_with_result(specpdl_count, result)
     }
 

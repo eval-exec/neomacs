@@ -328,3 +328,115 @@ fn a_busy_pass_leaves_garbaged_frames_garbaged() {
         "the busy pass painted nothing; the frame is still garbaged"
     );
 }
+
+/// B3 regression: a multi-frame pass where one frame recorded a no-safe-handled
+/// outcome (e.g. `engine.rs:2390`) and another frame returned `Busy` must NOT
+/// leave `last_redisplay_signature` populated by `settle_no_safe_handled_frame`,
+/// or the next non-forced `(redisplay)` will skip the refused frame.
+#[test]
+fn a_busy_pass_with_a_no_safe_frame_still_records_nothing() {
+    let mut eval = fixture(|_| ());
+    let frame = selected_frame_id(&eval);
+    let passes = Rc::new(Cell::new(0usize));
+    let counted = passes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        let n = counted.get() + 1;
+        counted.set(n);
+        if n == 1 {
+            eval.note_no_safe_handled_frame(frame);
+            RedisplayOutcome::Busy
+        } else {
+            accept_selected_frame(eval);
+            RedisplayOutcome::Painted
+        }
+    });
+    eval.eval_str("(redisplay t)").expect("busy+no-safe pass");
+    assert_eq!(passes.get(), 1);
+    eval.eval_str("(redisplay)")
+        .expect("next non-forced redisplay must still paint");
+    assert_eq!(
+        passes.get(),
+        2,
+        "settle_no_safe_handled_frame must not leave a signature after a Busy outcome"
+    );
+}
+
+/// N1 regression: when pass 1 accepts a frame and triggers an end-of-pass retry,
+/// and the retry returns `Painted` without accepting another frame, the call
+/// still accepted a frame and must record `last_redisplay_signature` once.
+#[test]
+fn a_painted_pass_followed_by_a_non_accepting_retry_records_the_signature_once() {
+    let mut eval = fixture(|_| ());
+    let other = eval
+        .eval_str(
+            "(let* ((old (selected-window)) (size (/ (window-pixel-height old) 2))) \
+               (set-window-new-pixel old (- (window-pixel-height old) size)) \
+               (split-window-internal old size nil nil))",
+        )
+        .expect("split");
+    let other =
+        neovm_edit::emacs_core::display_metrics::WindowId(other.as_window_id().expect("window id"));
+    let passes = Rc::new(Cell::new(0usize));
+    let counted = passes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        let n = counted.get() + 1;
+        counted.set(n);
+        if n == 1 {
+            accept_selected_frame(eval);
+            if let Some(frame) = eval.frame_manager_mut().selected_frame_mut() {
+                let _ = frame.select_window(other);
+            }
+        }
+        RedisplayOutcome::Painted
+    });
+    reset_redisplay_signature_writes_for_test();
+    eval.eval_str("(redisplay t)").expect("redisplay");
+    assert_eq!(passes.get(), 2, "pass 1 accepted, pass 2 retried");
+    assert_eq!(
+        redisplay_signature_writes_for_test(),
+        1,
+        "acceptance in pass 1 must still record the signature once at call exit"
+    );
+}
+
+/// Review N5 regression: when pass 1 accepts a frame and triggers an
+/// end-of-pass retry, and the retry settles a no-safe frame without accepting,
+/// `last_redisplay_signature` must still be recorded only once per call (not
+/// once inside `settle_no_safe_handled_frame` and again at call exit).
+#[test]
+fn a_painted_pass_followed_by_a_no_safe_retry_records_the_signature_once() {
+    let mut eval = fixture(|_| ());
+    let frame = selected_frame_id(&eval);
+    let other = eval
+        .eval_str(
+            "(let* ((old (selected-window)) (size (/ (window-pixel-height old) 2))) \
+               (set-window-new-pixel old (- (window-pixel-height old) size)) \
+               (split-window-internal old size nil nil))",
+        )
+        .expect("split");
+    let other =
+        neovm_edit::emacs_core::display_metrics::WindowId(other.as_window_id().expect("window id"));
+    let passes = Rc::new(Cell::new(0usize));
+    let counted = passes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        let n = counted.get() + 1;
+        counted.set(n);
+        if n == 1 {
+            accept_selected_frame(eval);
+            if let Some(frame) = eval.frame_manager_mut().selected_frame_mut() {
+                let _ = frame.select_window(other);
+            }
+        } else {
+            eval.note_no_safe_handled_frame(frame);
+        }
+        RedisplayOutcome::Painted
+    });
+    reset_redisplay_signature_writes_for_test();
+    eval.eval_str("(redisplay t)").expect("redisplay");
+    assert_eq!(passes.get(), 2, "pass 1 accepted, pass 2 retried no-safe");
+    assert_eq!(
+        redisplay_signature_writes_for_test(),
+        1,
+        "pass 1 acceptance + pass 2 no-safe settle must record the signature once per call"
+    );
+}

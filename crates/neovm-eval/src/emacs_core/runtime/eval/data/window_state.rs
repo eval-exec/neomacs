@@ -3113,14 +3113,16 @@ impl WindowTree {
 ///
 /// This is deliberately separate from `Context::redisplay_generation`: that
 /// counter also moves for presentation-only work (mode-line/chrome/menu
-/// updates) which must NOT relayout body text. Only an explicit body
-/// invalidation — today GNU `force-window-update` — moves these counters, and
-/// the three scopes below keep a targeted request from escalating unrelated
-/// windows:
+/// updates) which must NOT relayout body text. Explicit body invalidation
+/// (GNU `force-window-update`) moves the three scoped fields below, while
+/// buffer-local display-variable writes and kills move `buffer_display_var`
+/// (kept distinct so late chrome callbacks preserve already-completed body
+/// rows per GNU `xdisp.c:21419-21483`):
 ///
-/// - `all`    — every window (nil OBJECT),
-/// - `window` — one live window (and, through `buffer`, its displayed buffer),
-/// - `buffer` — every window displaying that buffer.
+/// - `all`                — every window (nil OBJECT),
+/// - `window`             — one live window (and, through `buffer`, its displayed buffer),
+/// - `buffer`             — every window displaying that buffer (`force-window-update`),
+/// - `buffer_display_var` — buffer-local display-variable mutations for that buffer.
 ///
 /// Equality is the reuse predicate: any move for this window/buffer pair makes
 /// the retained key differ, which escalates to a full rebuild.
