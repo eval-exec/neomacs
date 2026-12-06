@@ -150,3 +150,77 @@ fn file_read_error_zero_bytes_rolls_back_preparation() {
         ]],
     );
 }
+
+#[test]
+fn file_read_empty_unlock_handler_preserves_mark_binding_locality() {
+    assert_oracle_parity_expect(
+        r#####"(progn
+(defvar df-unlock-other nil)
+(defvar df-unlock-events nil)
+(defun df-unlock-mark-state ()
+  (list deactivate-mark (local-variable-p 'deactivate-mark)
+        (default-value 'deactivate-mark)))
+(defun df-unlock-handler (operation &rest args)
+  (let ((inhibit-file-name-handlers
+         (cons #'df-unlock-handler
+               (and (eq inhibit-file-name-operation operation)
+                    inhibit-file-name-handlers)))
+        (inhibit-file-name-operation operation))
+    (prog1 (apply operation args)
+      (when (eq operation 'unlock-file)
+        (set-buffer df-unlock-other)
+        (push (list 'unlock-selected-other (df-unlock-mark-state))
+              df-unlock-events)))))
+(let* ((visited (make-temp-file "df-unlock-visited-"))
+       (input (make-temp-file "df-unlock-input-"))
+       (origin (generate-new-buffer " *df-unlock-origin*"))
+       (other (generate-new-buffer " *df-unlock-other*"))
+       (entry-default (default-value 'deactivate-mark))
+       (create-lockfiles t)
+       (lock-file-name-transforms nil)
+       (lock (make-lock-file-name visited)))
+  (unwind-protect
+      (progn
+        (set-default 'deactivate-mark t)
+        (with-current-buffer other
+          (insert "TARGET") (goto-char 3)
+          (kill-local-variable 'deactivate-mark))
+        (with-current-buffer origin
+          (insert "OLD") (goto-char 2)
+          (setq buffer-file-name visited
+                buffer-file-truename (file-truename visited))
+          (set-buffer-modified-p nil)
+          (setq deactivate-mark nil)
+          (let* ((df-unlock-other other)
+                 (df-unlock-events nil)
+                 (coding-system-for-read 'utf-8-unix)
+                 (format-alist nil)
+                 (after-insert-file-functions nil)
+                 (file-name-handler-alist
+                  (cons (cons (concat "\\`" (regexp-quote visited) "\\'")
+                              #'df-unlock-handler)
+                        file-name-handler-alist))
+                 (before-origin (df-unlock-mark-state))
+                 (before-other
+                  (with-current-buffer other (df-unlock-mark-state)))
+                 (result (insert-file-contents input nil 0 1)))
+            (list (nth 1 result) (eq (current-buffer) other)
+                  before-origin before-other
+                  (nreverse df-unlock-events)
+                  (df-unlock-mark-state)
+                  (with-current-buffer origin (df-unlock-mark-state))
+                  (file-locked-p visited)
+                  (and (or (file-symlink-p lock) (file-exists-p lock)) t)))))
+    (ignore-errors (unlock-file visited))
+    (when (or (file-symlink-p lock) (file-exists-p lock))
+      (delete-file lock))
+    (when (buffer-live-p origin) (kill-buffer origin))
+    (when (buffer-live-p other) (kill-buffer other))
+    (set-default 'deactivate-mark entry-default)
+    (delete-file input)
+    (delete-file visited))))"#####,
+        expect![[
+            r#####""OK (0 t (nil t t) (t nil t) ((unlock-selected-other (t nil t))) (nil nil nil) (t t nil) nil nil)""#####
+        ]],
+    );
+}
