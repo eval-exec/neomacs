@@ -32,7 +32,7 @@ int emacs_module_init (struct emacs_runtime *rt)
 }
 "#;
 
-fn checked_output(mut command: Command) -> Output {
+fn checked_output(mut command: neomacs_test_env::PinnedCommand) -> Output {
     let output = command.output().expect("start module lifetime child");
     assert!(
         output.status.success(),
@@ -108,13 +108,7 @@ enum ChildIsolation {
     Launch(PathBuf),
 }
 
-fn lifetime_case(
-    test_spawn: &crate::test_utils::CanonicalTestSpawn,
-    case: &str,
-    result_code: i32,
-    init_status: i32,
-    pending_exit: &str,
-) {
+fn lifetime_case(case: &str, result_code: i32, init_status: i32, pending_exit: &str) {
     let function = format!("{case}-hello");
     if std::env::var(CHILD_CASE).as_deref() == Ok(case) {
         let path = PathBuf::from(std::env::var_os(CHILD_LIBRARY).expect("child library"));
@@ -163,6 +157,11 @@ fn lifetime_case(
         );
         return;
     }
+
+    // Keep canonical roots in the parent through child teardown and assertions.
+    // The re-executed child may be in a user namespace where host-root-owned
+    // ancestors have unmapped owners, so it must use these inherited roots.
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(&format!("module-lifetime-{case}"));
 
     let isolation = if std::env::var("CARFRAME_TEST_IN_SANDBOX").as_deref() == Ok("1") {
         ChildIsolation::Inherited
@@ -261,7 +260,7 @@ fn lifetime_case(
         ChildIsolation::Inherited => (executable, Vec::new()),
         ChildIsolation::Launch(sandbox) => (sandbox, vec![executable]),
     };
-    let mut child = Command::new(program);
+    let mut child = test_spawn.canonical_test_command(program);
     child
         .args(prefix)
         .args([
@@ -292,17 +291,12 @@ fn lifetime_case(
 
 #[test]
 fn failinit_keeps_published_function_callable() {
-    let test_spawn =
-        crate::test_utils::CanonicalTestSpawn::new("failinit_keeps_published_function_callable");
-    lifetime_case(&test_spawn, "failinit", 42, 1, "");
+    lifetime_case("failinit", 42, 1, "");
 }
 
 #[test]
 fn signalinit_keeps_published_function_callable() {
-    let test_spawn =
-        crate::test_utils::CanonicalTestSpawn::new("signalinit_keeps_published_function_callable");
     lifetime_case(
-        &test_spawn,
         "signalinit",
         43,
         0,
@@ -313,11 +307,7 @@ fn signalinit_keeps_published_function_callable() {
 /// GNU processes a nonzero return code before a pending module signal.
 #[test]
 fn combinedinit_keeps_published_function_callable() {
-    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
-        "combinedinit_keeps_published_function_callable",
-    );
     lifetime_case(
-        &test_spawn,
         "combinedinit",
         44,
         1,
