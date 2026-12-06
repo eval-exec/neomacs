@@ -35,6 +35,14 @@ impl Request {
     }
 }
 
+/// Undo policy is chosen only after preparation and live table resolution.
+enum ProductionUndo {
+    Prepared,
+    OrdinaryFileGap,
+    Decoder(RetainedLispValue),
+    Completed,
+}
+
 /// Conversion-local owning state. Retained values survive the public decode
 /// wrapper's temporary root truncation; dropping an unsuccessful conversion
 /// releases them but deliberately does not restore GNU's disabled undo list.
@@ -43,9 +51,8 @@ pub(super) struct Written {
     before: TextEditRange,
     end: EmacsBytePos,
     saved_point: TextPositionAnchor,
-    undo: Option<RetainedLispValue>,
+    production: ProductionUndo,
     boundary_markers: Vec<RetainedLispValue>,
-    completed: bool,
     produced: i64,
     produced_bytes: i64,
     file_gap: bool,
@@ -105,7 +112,9 @@ impl Written {
     }
 
     pub(super) fn append<H: TextHost>(&mut self, ctx: &mut H, bytes: &[u8]) -> Result<(), Flow> {
-        if bytes.is_empty() {
+        if bytes.is_empty() || matches!(self.production, ProductionUndo::OrdinaryFileGap) {
+            // The ASCII gap shortcut publishes only its final EOL-adjusted
+            // text. Even LAST tail bytes must not create a separate undo edit.
             return Ok(());
         }
         let text = LispString::from_emacs_bytes(bytes.to_vec());
@@ -221,21 +230,30 @@ impl Written {
         text: &LispString,
         produced: CharLen,
     ) -> Result<(), Flow> {
-        if self.completed {
+        if matches!(self.production, ProductionUndo::Completed) {
             return Ok(());
         }
         self.synchronize(ctx, text)?;
         self.restore_origin(ctx)?;
-        let saved = self.undo.take().expect("production owns saved undo list");
-        ctx.buffers_view_mut()
-            .set_buffer_undo_list(self.buffer, *saved.as_ref())
-            .ok_or_else(deleted)?;
-        // GNU's record_insert runs record_point against the restored list,
-        // after coding's earlier first-change entry (coding.c:7364-7373).
-        ctx.buffers_view_mut()
-            .record_coding_insert_undo(self.buffer, self.before.char_start(), produced)
-            .ok_or_else(deleted)?;
-        self.completed = true;
+        match std::mem::replace(&mut self.production, ProductionUndo::Completed) {
+            ProductionUndo::OrdinaryFileGap => {
+                // synchronize performed the one ordinary insertion with undo
+                // enabled, preserving record_point's pre-first-change boundary.
+            }
+            ProductionUndo::Decoder(saved) => {
+                ctx.buffers_view_mut()
+                    .set_buffer_undo_list(self.buffer, *saved.as_ref())
+                    .ok_or_else(deleted)?;
+                // Full decode pre-recorded first-change, then suppressed all
+                // incremental writes. Record the grouped insert against that list.
+                ctx.buffers_view_mut()
+                    .record_coding_insert_undo(self.buffer, self.before.char_start(), produced)
+                    .ok_or_else(deleted)?;
+            }
+            ProductionUndo::Prepared | ProductionUndo::Completed => {
+                unreachable!("production policy is selected once before decoding")
+            }
+        }
         self.produced = produced.get() as i64;
         self.produced_bytes = (self.end.get() - self.before.byte_start().get()) as i64;
         Ok(())
@@ -280,7 +298,10 @@ impl Written {
         hook: SymId,
         produced: i64,
     ) -> Result<i64, Flow> {
-        debug_assert!(self.completed, "production precedes post-read conversion");
+        debug_assert!(
+            matches!(self.production, ProductionUndo::Completed),
+            "production precedes post-read conversion"
+        );
         let previous = ctx.buffers().current_buffer_id();
         let buffer = ctx.buffers().get(self.buffer).ok_or_else(deleted)?;
         let old_chars = buffer.total_char_len().get() as i64;
@@ -335,7 +356,10 @@ impl Written {
     /// Repair successful-conversion geometry without replaying text captured
     /// before arbitrary after-change or post-read callbacks.
     pub(super) fn finish<H: TextHost>(self, ctx: &mut H, restore_point: bool) -> Result<(), Flow> {
-        debug_assert!(self.completed, "production must finish before completion");
+        debug_assert!(
+            matches!(self.production, ProductionUndo::Completed),
+            "production must finish before completion"
+        );
         let start = TextPositionAnchor::new(self.before.char_start(), self.before.byte_start());
         let root = ctx.buffers().shared_text_root_id(self.buffer);
         for value in &self.boundary_markers {
@@ -485,23 +509,14 @@ impl<'a, H: TextHost> Sink<'a, H> {
             ctx.buffers_view_mut()
                 .goto_buffer_emacs_byte_pos(id, before.byte_start())
                 .ok_or_else(deleted)?;
-            ctx.buffers_view_mut()
-                .prepare_coding_insert_undo(id)
-                .ok_or_else(deleted)?;
-            let undo =
-                RetainedLispValue::from(ctx.buffers().get(id).ok_or_else(deleted)?.get_undo_list());
-            ctx.buffers_view_mut()
-                .set_buffer_undo_list(id, Value::T)
-                .ok_or_else(deleted)?;
             Ok((
                 Written {
                     buffer: id,
                     before,
                     end: before.byte_start(),
                     saved_point,
-                    undo: Some(undo),
+                    production: ProductionUndo::Prepared,
                     boundary_markers,
-                    completed: false,
                     produced: 0,
                     produced_bytes: 0,
                     file_gap: matches!(request, Request::FileGap { .. }),
@@ -523,6 +538,53 @@ impl<'a, H: TextHost> Sink<'a, H> {
                 Err(flow)
             }
         }
+    }
+
+    /// GNU's ASCII gap shortcut bypasses decode_coding's early first-change
+    /// record. All other paths retain its suppressed/grouped-insert protocol.
+    pub(super) fn select_production(
+        &mut self,
+        coding: RuntimeCodingSystem,
+        ascii_file_gap: bool,
+    ) -> Result<(), Flow> {
+        let plain_gap = ascii_file_gap
+            && self
+                .ctx
+                .coding_systems()
+                .registered_coding(coding)
+                .is_some_and(|view| view.post_read_conversion().is_none())
+            && !self
+                .ctx
+                .forwarded_variable_value(intern("disable-ascii-optimization"))
+                .unwrap_or_else(|| {
+                    self.ctx
+                        .visible_variable_value_or_nil(intern("disable-ascii-optimization"))
+                })
+                .is_truthy();
+        let written = self.written.as_mut().expect("active sink");
+        debug_assert!(matches!(written.production, ProductionUndo::Prepared));
+        written.production = if plain_gap {
+            debug_assert!(written.file_gap);
+            ProductionUndo::OrdinaryFileGap
+        } else {
+            self.ctx
+                .buffers_view_mut()
+                .prepare_coding_insert_undo(written.buffer)
+                .ok_or_else(deleted)?;
+            let undo = RetainedLispValue::from(
+                self.ctx
+                    .buffers()
+                    .get(written.buffer)
+                    .ok_or_else(deleted)?
+                    .get_undo_list(),
+            );
+            self.ctx
+                .buffers_view_mut()
+                .set_buffer_undo_list(written.buffer, Value::T)
+                .ok_or_else(deleted)?;
+            ProductionUndo::Decoder(undo)
+        };
+        Ok(())
     }
 
     pub(super) fn source(&self) -> Option<&LispString> {

@@ -6404,6 +6404,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
             // Tables and mutable source contents are read only AFTER preparation.
             let live_translation = sink.translation(coding);
             file_gap_ascii_opt &= live_translation.is_empty();
+            sink.select_production(coding, file_gap_ascii_opt)?;
             let _live_tables = live_translation.retain_tables();
             let mode = sink.symbol_mode();
             let origin = sink.origin();
