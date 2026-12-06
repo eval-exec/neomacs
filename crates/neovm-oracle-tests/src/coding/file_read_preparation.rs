@@ -322,3 +322,123 @@ fn file_read_preparation_preparation_precedes_postread_and_short_circuits_errors
         ]],
     );
 }
+
+#[test]
+fn file_read_preparation_retains_early_setup_when_before_hook_adds_postread() {
+    assert_oracle_parity_expect(
+        r###"(progn
+  (defvar df-early-setup-events nil)
+  (defun df-early-setup-post (n)
+    (push 'post df-early-setup-events)
+    n)
+  (defun df-early-setup-before (_beg _end)
+    (push 'before df-early-setup-events)
+    (coding-system-put 'df-early-setup-raw :post-read-conversion
+                       'df-early-setup-post))
+  (define-coding-system 'df-early-setup-raw "Early setup diagnostic"
+    :coding-type 'raw-text :mnemonic ?R :eol-type 'unix)
+  (let ((file (make-temp-file "df-early-setup-")))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region "a" nil file nil 'silent))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert "OLD")
+            (goto-char 2)
+            (add-hook 'before-change-functions 'df-early-setup-before nil t)
+            (let ((coding-system-for-read 'df-early-setup-raw)
+                  (set-auto-coding-function nil)
+                  (file-coding-system-alist nil)
+                  (df-early-setup-events nil))
+              (let ((n (nth 1 (insert-file-contents file))))
+                (list n (buffer-string) (point)
+                      (nreverse df-early-setup-events))))))
+      (delete-file file))))"###,
+        expect![[r###""OK (1 \"OaLD\" 2 (before))""###]],
+    );
+}
+
+#[test]
+fn file_read_preparation_ccl_empty_flush_respects_numerical_budget_notifications() {
+    assert_oracle_parity_expect(
+        r###"(progn
+  ;; Literal program reused unchanged from ccl_zero_charset_id_writes_character_identity.
+  ;; Fresh coding decoders initialize r0=r1=0, so this writes one NUL and ends.
+  (register-ccl-program 'df-zero-budget-ccl [1 3 16447 22])
+  ;; Same 16-argument CCL coding definition shape as
+  ;; ccl_coding_system_executes_registered_identity_program.
+  (define-coding-system-internal
+    'df-zero-budget-coding ?C 'ccl nil nil nil nil nil nil 63 nil nil
+    'unix 'df-zero-budget-ccl 'df-zero-budget-ccl nil)
+  (defvar df-zero-budget-events nil)
+  (defun df-zero-budget-before (beg end)
+    (push (list 'before beg end) df-zero-budget-events))
+  (defun df-zero-budget-after (beg end old)
+    (push (list 'after beg end old) df-zero-budget-events))
+  (let ((file (make-temp-file "df-zero-budget-")))
+    (unwind-protect
+        (mapcar
+         (lambda (zero)
+           (with-temp-buffer
+             (insert "PRE" "SUFFIX")
+             (goto-char 4)
+             (add-hook 'before-change-functions 'df-zero-budget-before nil t)
+             (add-hook 'after-change-functions 'df-zero-budget-after nil t)
+             (let ((coding-system-for-read 'df-zero-budget-coding)
+                   (set-auto-coding-function nil)
+                   (file-coding-system-alist nil)
+                   (df-zero-budget-events nil))
+               (let ((n (nth 1 (insert-file-contents file nil 0 (and zero 0)))))
+                 (list (if zero 'zero 'eof) n
+                       (string-to-list (buffer-string)) (point)
+                       (nreverse df-zero-budget-events))))))
+         '(t nil))
+      (delete-file file))))"###,
+        expect![[
+            r###""OK ((zero 1 (80 82 69 0 83 85 70 70 73 88) 4 nil) (eof 1 (80 82 69 0 83 85 70 70 73 88) 4 ((before 4 4) (after 4 5 0))))""###
+        ]],
+    );
+}
+
+#[test]
+fn file_read_preparation_ascii_gap_eol_shortcut_ignores_late_inhibit() {
+    assert_oracle_parity_expect(
+        r###"(progn
+  (defvar df-eol-next nil)
+  (defvar df-eol-events nil)
+  (defun df-eol-before (_beg _end)
+    (push 'before df-eol-events)
+    (setq inhibit-eol-conversion df-eol-next))
+  (defun df-eol-case (label text initial next)
+    (let ((file (make-temp-file "df-eol-phase-")))
+      (unwind-protect
+          (progn
+            (let ((coding-system-for-write 'no-conversion))
+              (write-region (encode-coding-string text 'utf-8-unix)
+                            nil file nil 'silent))
+            (with-temp-buffer
+              (insert "PRE" "SUFFIX")
+              (goto-char 4)
+              (add-hook 'before-change-functions 'df-eol-before nil t)
+              (let ((coding-system-for-read 'utf-8-dos)
+                    (set-auto-coding-function nil)
+                    (file-coding-system-alist nil)
+                    (inhibit-eol-conversion initial)
+                    (df-eol-next next)
+                    (df-eol-events nil))
+                (let ((n (nth 1 (insert-file-contents file))))
+                  (list label initial next n
+                        (string-to-list (buffer-string)) (point)
+                        inhibit-eol-conversion (nreverse df-eol-events))))))
+        (delete-file file))))
+  (list
+   (df-eol-case 'ascii-enable-inhibit "a\r\n" nil t)
+   (df-eol-case 'ascii-disable-inhibit "a\r\n" t nil)
+   (df-eol-case 'unicode-enable-inhibit (concat (string #xe9) "\r\n") nil t)
+   (df-eol-case 'unicode-disable-inhibit (concat (string #xe9) "\r\n") t nil)))"###,
+        expect![[
+            r###""OK ((ascii-enable-inhibit nil t 2 (80 82 69 97 10 83 85 70 70 73 88) 4 t (before)) (ascii-disable-inhibit t nil 2 (80 82 69 97 10 83 85 70 70 73 88) 4 nil (before)) (unicode-enable-inhibit nil t 3 (80 82 69 233 13 10 83 85 70 70 73 88) 4 t (before)) (unicode-disable-inhibit t nil 2 (80 82 69 233 10 83 85 70 70 73 88) 4 nil (before)))""###
+        ]],
+    );
+}
