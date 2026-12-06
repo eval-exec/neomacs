@@ -1041,6 +1041,17 @@ pub fn leaf_quit_attention_bits() -> u32 {
     ASYNC_ATTENTION.load() & LEAF_QUIT_ATTENTION_MASK
 }
 
+/// Boolean single-load global fast path for pure-Rust leaf safe points:
+/// returns `true` iff any `QuitRequest`, `OsSignal`, or `TerminationSignal`
+/// attention bit is raised. Unlike returning `bits` into the caller, a bool
+/// lets LLVM emit a 3-instruction fall-through (`mov; test $mask, %eax; jne`)
+/// without keeping a masked value live in a second register across hot loops.
+#[doc(hidden)]
+#[inline(always)]
+pub fn any_leaf_quit_attention_raised() -> bool {
+    (ASYNC_ATTENTION.load() & LEAF_QUIT_ATTENTION_MASK) != 0
+}
+
 /// Poll GNU `maybe_quit()`'s live decision for a pure-Rust leaf without needing
 /// `&mut Context` (#18052 r9 Items 1+3, #20153).
 ///
@@ -1048,25 +1059,26 @@ pub fn leaf_quit_attention_bits() -> u32 {
 /// [`LEAF_QUIT_ATTENTION_MASK`] (`0` -> `Continue` with zero TLS/RefCell
 /// overhead).
 /// Cold slow path:
-/// - `TerminationSignal` -> immediate `AbortForQuit` (zero TLS borrow; never
-///   inhibited by `inhibit-quit`, matching GNU `terminate_due_to_signal`).
+/// - `TerminationSignal` -> delegates to `poll_termination_for_leaf()`.
 /// - `QuitRequest` -> checks this thread's `owned_pending()` and the live
 ///   `(inhibit-quit, raw quit-flag)` hook.
-/// - `OsSignal` -> `AbortForPendingSignal` (zero TLS borrow; retryable leaves
-///   unwind to `maybe_quit()?` and restart if the signal does not quit).
+/// - `OsSignal` -> delegates to `poll_os_signal_for_leaf()`.
 #[doc(hidden)]
 #[inline(always)]
 pub fn poll_quit_for_leaf() -> LeafQuitPoll {
-    let bits = leaf_quit_attention_bits();
-    if bits == 0 {
+    if !any_leaf_quit_attention_raised() {
         return LeafQuitPoll::Continue;
     }
-    poll_quit_for_leaf_with_bits(bits)
+    poll_quit_for_leaf_cold()
 }
 
 #[cold]
 #[inline(never)]
-fn poll_quit_for_leaf_with_bits(bits: u32) -> LeafQuitPoll {
+fn poll_quit_for_leaf_cold() -> LeafQuitPoll {
+    let bits = leaf_quit_attention_bits();
+    if bits == 0 {
+        return LeafQuitPoll::Continue;
+    }
     let mut os_signal_checked = false;
     if (bits & (AsyncSource::TerminationSignal as u32)) != 0 {
         os_signal_checked = true;

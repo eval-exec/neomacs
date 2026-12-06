@@ -684,8 +684,12 @@ fn builtin_search_literal_in_context_inner(
     // - In both cases `search_command` (`src/search.c:1101`) calls `SET_PT`
     //   only after all `count` steps succeed, so a failed count or mid-count
     //   quit leaves buffer point at `start_pt`.
-    let publish_per_step =
-        literal_search_is_boyer_moore_eligible(eval, current_id, pattern, case_fold, mode);
+    // When `opts.steps == 1` (the overwhelming common case) or `update_match_data`
+    // is false, `boyer_moore` and `simple_search` are 100% indistinguishable:
+    // skip the `current_case_canon_table` + per-character eqv char-table scan.
+    let publish_per_step = update_match_data
+        && opts.steps > 1
+        && literal_search_is_boyer_moore_eligible(eval, current_id, pattern, case_fold, mode);
 
     let mut regs = super::regex::SearchRegisters::default();
     let mut last_pos = None;
@@ -1680,29 +1684,6 @@ pub(crate) fn builtin_re_search_forward(
 /// (`SIGTSTP` + `Auto-save?` + `Abort?`), and if the user continues we restart
 /// the search cleanly (see `SOURCE_AUDIT_DIVERGENCES.md` for restart-from-scratch
 /// effects vs GNU in-place resume).
-/// Typed outcome of a single retryable regex/search attempt inside
-/// [`run_with_tty_escape_retry`]. Keeping `Aborted` distinct from `Completed`
-/// makes it unrepresentable for an early leaf abort (e.g. a stale
-/// `TerminationSignal` bit or parallel-owner race where `maybe_quit()` returns
-/// `Ok(())`) to leak a placeholder `nil` to Lisp.
-enum SearchAttempt {
-    Completed(Value),
-    Aborted,
-}
-
-type SearchAttemptResult = Result<SearchAttempt, Flow>;
-
-#[inline]
-fn finish_search_attempt(
-    result: EvalResult,
-    quit_ctrl: &super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
-    if quit_ctrl.aborted() {
-        return Ok(SearchAttempt::Aborted);
-    }
-    result.map(SearchAttempt::Completed)
-}
-
 #[cfg(any(test, feature = "test-support"))]
 static REGEX_RETRY_ATTEMPTS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -1713,14 +1694,59 @@ pub fn regex_retry_attempts_for_test() -> usize {
     REGEX_RETRY_ATTEMPTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+#[cold]
+#[inline(never)]
+fn handle_tty_escape_retry_abort(
+    eval: &mut super::eval::Context,
+    saved_point: Option<(neovm_edit::buffer::BufferId, EmacsBytePos)>,
+    quit_ctrl: &super::regex::RegexQuitControl,
+    declined_pending: &mut u32,
+) -> Result<(), Flow> {
+    #[cfg(any(test, feature = "test-support"))]
+    REGEX_RETRY_ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let Some((buf_id, pt)) = saved_point {
+        let _ = eval.edit.buffers.goto_buffer_emacs_byte_pos(buf_id, pt);
+    }
+    if quit_ctrl.tty_emergency_escaped() {
+        let pending_before = eval.quit_requested.owned_pending();
+        eval.maybe_quit()?;
+        let pending_after = eval.quit_requested.owned_pending();
+        // If the host declined emergency escape (`run_emergency_escape`
+        // returned `false`) without consuming a press and `force_quit_count`
+        // did not signal `quit`, seed `continued_pending` so the retry runs
+        // to completion instead of hot-spinning while still waking if a 3rd
+        // `C-g` arrives mid-match (#18052 r10 Item 2).
+        *declined_pending = if pending_after == pending_before {
+            pending_after
+        } else {
+            0
+        };
+        return Ok(());
+    }
+    // Covers both `RetryablePendingSignal` (`debug-on-event` /
+    // `throw-on-input`) and `Aborted` (`C-g` or `TerminationSignal`,
+    // including a stale `TerminationSignal` bit, parallel-owner race,
+    // or regex inside `kill-emacs-hook` where `maybe_quit()` clears
+    // the bit and returns `Ok(())`).
+    //
+    // Two-step `maybe_quit()`: `finish_maybe_quit_after_request_drain`
+    // mirrors GNU `probably_quit`'s `if (!NILP (Vquit_flag) && ...)
+    // ... else if (pending_signals)`, draining OS signals AFTER the
+    // `Vquit_flag` check. When `drain_pending_os_signals` arms
+    // `quit-flag` (e.g. `debug-on-event` or `throw-on-input`), the
+    // second `maybe_quit()` is the call that signals `quit` or throws.
+    eval.maybe_quit()?;
+    if !eval.maybe_quit_hot_ok() {
+        eval.maybe_quit()?;
+    }
+    Ok(())
+}
+
 #[inline]
 fn run_with_tty_escape_retry(
     eval: &mut super::eval::Context,
     restore_point: bool,
-    mut body: impl FnMut(
-        &mut super::eval::Context,
-        &mut super::regex::RegexQuitControl,
-    ) -> SearchAttemptResult,
+    mut body: impl FnMut(&mut super::eval::Context, &mut super::regex::RegexQuitControl) -> EvalResult,
 ) -> EvalResult {
     let saved_point = restore_point
         .then(|| {
@@ -1734,57 +1760,13 @@ fn run_with_tty_escape_retry(
     loop {
         let mut quit_ctrl =
             super::regex::RegexQuitControl::retryable_tty_escape_skip_pending(declined_pending);
-        match body(eval, &mut quit_ctrl) {
-            Ok(SearchAttempt::Aborted) => {
-                debug_assert!(quit_ctrl.aborted());
-                #[cfg(any(test, feature = "test-support"))]
-                REGEX_RETRY_ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if let Some((buf_id, pt)) = saved_point {
-                    let _ = eval.edit.buffers.goto_buffer_emacs_byte_pos(buf_id, pt);
-                }
-                if quit_ctrl.tty_emergency_escaped() {
-                    let pending_before = eval.quit_requested.owned_pending();
-                    eval.maybe_quit()?;
-                    let pending_after = eval.quit_requested.owned_pending();
-                    // If the host declined emergency escape (`run_emergency_escape`
-                    // returned `false`) without consuming a press and `force_quit_count`
-                    // did not signal `quit`, seed `continued_pending` so the retry runs
-                    // to completion instead of hot-spinning while still waking if a 3rd
-                    // `C-g` arrives mid-match (#18052 r10 Item 2).
-                    declined_pending = if pending_after == pending_before {
-                        pending_after
-                    } else {
-                        0
-                    };
-                    continue;
-                }
-                // Covers both `RetryablePendingSignal` (`debug-on-event` /
-                // `throw-on-input`) and `Aborted` (`C-g` or `TerminationSignal`,
-                // including a stale `TerminationSignal` bit, parallel-owner race,
-                // or regex inside `kill-emacs-hook` where `maybe_quit()` clears
-                // the bit and returns `Ok(())`).
-                //
-                // Two-step `maybe_quit()`: `finish_maybe_quit_after_request_drain`
-                // mirrors GNU `probably_quit`'s `if (!NILP (Vquit_flag) && ...)
-                // ... else if (pending_signals)`, draining OS signals AFTER the
-                // `Vquit_flag` check. When `drain_pending_os_signals` arms
-                // `quit-flag` (e.g. `debug-on-event` or `throw-on-input`), the
-                // second `maybe_quit()` is the call that signals `quit` or throws.
-                eval.maybe_quit()?;
-                if !eval.maybe_quit_hot_ok() {
-                    eval.maybe_quit()?;
-                }
-                continue;
-            }
-            Ok(SearchAttempt::Completed(value)) => {
-                eval.maybe_quit()?;
-                return Ok(value);
-            }
-            Err(flow) => {
-                eval.maybe_quit()?;
-                return Err(flow);
-            }
+        let result = body(eval, &mut quit_ctrl);
+        if quit_ctrl.aborted() {
+            handle_tty_escape_retry_abort(eval, saved_point, &quit_ctrl, &mut declined_pending)?;
+            continue;
         }
+        eval.maybe_quit()?;
+        return result;
     }
 }
 
@@ -1808,7 +1790,7 @@ fn builtin_re_search_forward_4_once(
     noerror: Value,
     count: Value,
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     let args: [Value; 4] = [regexp, bound, noerror, count];
     expect_args_range("re-search-forward", &args, 1, 4)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
@@ -1899,7 +1881,7 @@ fn re_search_forward_with_state_posix_and_syntax_properties(
     args: &[Value],
     compiled: Option<&neovm_text::emacs_core::regex_emacs::CompiledPattern>,
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     let name = if posix {
         "posix-search-forward"
     } else {
@@ -1968,7 +1950,7 @@ fn run_buffer_regexp_search(
     compiled: Option<&neovm_text::emacs_core::regex_emacs::CompiledPattern>,
     context: BufferSearchContext,
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     let BufferSearchContext {
         buffer: current_id,
         opts,
@@ -1977,7 +1959,7 @@ fn run_buffer_regexp_search(
     } = context;
     if opts.steps == 0 {
         commit_zero_count_search(buffers, current_id, start_pt, match_data);
-        return Ok(SearchAttempt::Completed(Value::fixnum(start_char)));
+        return Ok(Value::fixnum(start_char));
     }
 
     let mut regs = super::regex::SearchRegisters::default();
@@ -2036,7 +2018,7 @@ fn run_buffer_regexp_search(
         };
 
         if quit_ctrl.aborted() {
-            return Ok(SearchAttempt::Aborted);
+            return Ok(Value::NIL);
         }
 
         match result {
@@ -2064,16 +2046,15 @@ fn run_buffer_regexp_search(
                     opts,
                     start_pt,
                     SearchErrorKind::NotFound,
-                )
-                .map(SearchAttempt::Completed);
+                );
             }
         }
     }
 
     let Some(end) = last_pos else {
-        return Ok(SearchAttempt::Completed(Value::fixnum(start_char)));
+        return Ok(Value::fixnum(start_char));
     };
-    buffer_byte_to_char_result_in_manager(buffers, current_id, end).map(SearchAttempt::Completed)
+    buffer_byte_to_char_result_in_manager(buffers, current_id, end)
 }
 
 /// U2.8 front end of a buffer regexp search: GNU `search_command` parses its
@@ -2103,7 +2084,7 @@ fn buffer_regexp_search_fast(
     case_fold: bool,
     posix: bool,
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> Option<SearchAttemptResult> {
+) -> Option<EvalResult> {
     if !crate::emacs_core::eval::builtin_frontend_on() || !args[0].is_string() {
         return None;
     }
@@ -2198,7 +2179,7 @@ fn builtin_re_search_backward_once(
     eval: &mut super::eval::Context,
     args: &[Value],
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     expect_args_range("re-search-backward", args, 1, 4)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
@@ -2261,7 +2242,7 @@ fn re_search_backward_with_state_posix_and_syntax_properties(
     args: &[Value],
     compiled: Option<&neovm_text::emacs_core::regex_emacs::CompiledPattern>,
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     let name = if posix {
         "posix-search-backward"
     } else {
@@ -2298,7 +2279,7 @@ fn builtin_posix_search_forward_once(
     eval: &mut super::eval::Context,
     args: &[Value],
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     expect_args_range("posix-search-forward", args, 1, 4)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
@@ -2362,7 +2343,7 @@ fn builtin_posix_search_backward_once(
     eval: &mut super::eval::Context,
     args: &[Value],
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     expect_args_range("posix-search-backward", args, 1, 4)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
@@ -2438,7 +2419,7 @@ fn builtin_looking_at_2_once(
     regexp: Value,
     inhibit_modify: Value,
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     let args: [Value; 2] = [regexp, inhibit_modify];
     expect_args_range("looking-at", &args, 1, 2)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
@@ -2446,7 +2427,7 @@ fn builtin_looking_at_2_once(
         .unwrap_or(true);
     let inhibit_changing = read_inhibit_changing_match_data(eval);
     if let Some(result) = looking_at_fast(eval, &args, case_fold, inhibit_changing, quit_ctrl) {
-        return finish_search_attempt(result, quit_ctrl);
+        return result;
     }
     let mut lazy = AnchoredPropertize::new(&eval.edit.buffers);
     loop {
@@ -2491,14 +2472,14 @@ fn builtin_looking_at_2_once(
             quit_ctrl,
         );
         if quit_ctrl.aborted() {
-            return Ok(SearchAttempt::Aborted);
+            return Ok(Value::NIL);
         }
         if let Some(byte) = crossed.get()
             && lazy.advance(&eval.edit.buffers, byte)
         {
             continue;
         }
-        return finish_search_attempt(result, quit_ctrl);
+        return result;
     }
 }
 
@@ -2630,7 +2611,7 @@ fn builtin_looking_at_p_once(
     eval: &mut super::eval::Context,
     args: &[Value],
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     expect_args("looking-at-p", args, 1)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
@@ -2664,14 +2645,14 @@ fn builtin_looking_at_p_once(
             quit_ctrl,
         );
         if quit_ctrl.aborted() {
-            return Ok(SearchAttempt::Aborted);
+            return Ok(Value::NIL);
         }
         if let Some(byte) = crossed.get()
             && lazy.advance(&eval.edit.buffers, byte)
         {
             continue;
         }
-        return finish_search_attempt(result, quit_ctrl);
+        return result;
     }
 }
 
@@ -2732,7 +2713,7 @@ fn builtin_posix_looking_at_once(
     eval: &mut super::eval::Context,
     args: &[Value],
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     expect_args_range("posix-looking-at", args, 1, 2)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
@@ -2769,14 +2750,14 @@ fn builtin_posix_looking_at_once(
             quit_ctrl,
         );
         if quit_ctrl.aborted() {
-            return Ok(SearchAttempt::Aborted);
+            return Ok(Value::NIL);
         }
         if let Some(byte) = crossed.get()
             && lazy.advance(&eval.edit.buffers, byte)
         {
             continue;
         }
-        return finish_search_attempt(result, quit_ctrl);
+        return result;
     }
 }
 
@@ -2972,12 +2953,12 @@ fn builtin_string_match_slice_once(
     eval: &mut super::eval::Context,
     args: &[Value],
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
     if let Some(result) = string_match_fast(eval, args, case_fold, quit_ctrl) {
-        return finish_search_attempt(result, quit_ctrl);
+        return result;
     }
     // The canon TABLE only: regexp compile builds (and caches) the actual
     // CaseTranslation; constructing its 1KB memo per call was pure waste.
@@ -2999,7 +2980,7 @@ fn builtin_string_match_slice_once(
         args.get(1),
     );
     let match_data = (!inhibit_changing).then_some(&mut eval.match_data);
-    let result = builtin_string_match_with_state_and_quit(
+    builtin_string_match_with_state_and_quit(
         case_fold,
         case_translation_table,
         syntax_table.as_ref(),
@@ -3009,8 +2990,7 @@ fn builtin_string_match_slice_once(
         match_data,
         args,
         quit_ctrl,
-    );
-    finish_search_attempt(result, quit_ctrl)
+    )
 }
 
 /// U2.8 front end of `string-match` over two strings: GNU `string_match_1`
@@ -3334,7 +3314,7 @@ fn builtin_posix_string_match_once(
     eval: &mut super::eval::Context,
     args: &[Value],
     quit_ctrl: &mut super::regex::RegexQuitControl,
-) -> SearchAttemptResult {
+) -> EvalResult {
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
@@ -3358,7 +3338,7 @@ fn builtin_posix_string_match_once(
         args.get(1),
     );
     let match_data = (!inhibit_changing).then_some(&mut eval.match_data);
-    let result = builtin_posix_string_match_with_state_and_quit(
+    builtin_posix_string_match_with_state_and_quit(
         case_fold,
         case_translation_table,
         syntax_table.as_ref(),
@@ -3368,8 +3348,7 @@ fn builtin_posix_string_match_once(
         match_data,
         args,
         quit_ctrl,
-    );
-    finish_search_attempt(result, quit_ctrl)
+    )
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

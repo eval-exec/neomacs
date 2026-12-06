@@ -1488,9 +1488,28 @@ impl RegexQuitControl {
         }
         // Single-load global fast path (#20153 + SIGTERM/OsSignal fix): ONE
         // relaxed load of `ASYNC_ATTENTION` masked to `QuitRequest` units,
-        // `OsSignal`, and `TerminationSignal`. Zero TLS lookup or `RefCell`
-        // borrow in `re_match_loop` when neither `C-g` nor an OS signal is
-        // pending anywhere in the process.
+        // `OsSignal`, and `TerminationSignal` (`mov; test $mask, %eax; jne`).
+        // Zero extra registers, zero inline cold code, zero TLS lookup or
+        // `RefCell` borrow in `re_match_loop` when neither `C-g` nor an OS
+        // signal is pending anywhere in the process.
+        if !neovm_value::quit::any_leaf_quit_attention_raised() {
+            return false;
+        }
+        self.poll_abort_with_attention()
+    }
+
+    /// Out-of-line poll for cold periodic candidate checks (`re_search_with_quit`
+    /// failed-candidate loop) so the 13 macro expansion sites never bloat the
+    /// hot search function or spill its `pattern` register.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn poll_abort_cold(&mut self) -> bool {
+        self.poll_abort()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn poll_abort_with_attention(&mut self) -> bool {
         let bits = neovm_value::quit::leaf_quit_attention_bits();
         if bits == 0 {
             return false;
@@ -1500,12 +1519,6 @@ impl RegexQuitControl {
         {
             return false;
         }
-        self.poll_abort_with_attention(bits)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn poll_abort_with_attention(&mut self, bits: u32) -> bool {
         // Fatal termination signals (`SIGTERM`/`SIGHUP`/`SIGINT`) abort every
         // matcher leaf immediately when actionable (`TERMINATION_SIGNAL > 0`
         // and shutdown not yet published), even under `inhibit-quit = t` or
@@ -10974,11 +10987,6 @@ pub(crate) fn re_search_with_quit(
     let mut candidate_polls: u32 = 0;
     macro_rules! try_candidate {
         ($pos:expr, $stop:expr) => {{
-            candidate_polls = candidate_polls.wrapping_add(1);
-            if (candidate_polls & 255) == 0 && scratch.quit_ctrl.poll_abort() {
-                *quit_ctrl = scratch.quit_ctrl;
-                return None;
-            }
             let found = match dfa_lease.as_mut() {
                 None => {
                     #[cfg(any(test, feature = "test-support"))]
@@ -11011,6 +11019,11 @@ pub(crate) fn re_search_with_quit(
                 Some(end) => Some((end, std::mem::take(&mut regs))),
                 None => {
                     if scratch.quit_ctrl.aborted() {
+                        *quit_ctrl = scratch.quit_ctrl;
+                        return None;
+                    }
+                    candidate_polls = candidate_polls.wrapping_add(1);
+                    if (candidate_polls & 255) == 0 && scratch.quit_ctrl.poll_abort_cold() {
                         *quit_ctrl = scratch.quit_ctrl;
                         return None;
                     }
@@ -11765,11 +11778,6 @@ fn re_search_haystack<H: Haystack + ?Sized>(
             ))
         };
         ($pos:expr, $stop:expr, $lease:ident => $skip:expr) => {{
-            candidate_polls = candidate_polls.wrapping_add(1);
-            if (candidate_polls & 255) == 0 && scratch.quit_ctrl.poll_abort() {
-                *quit_ctrl = scratch.quit_ctrl;
-                return None;
-            }
             let found = match dfa_lease.as_mut() {
                 None => {
                     #[cfg(any(test, feature = "test-support"))]
@@ -11801,6 +11809,11 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                 Some(end) => Some((end, std::mem::take(&mut regs))),
                 None => {
                     if scratch.quit_ctrl.aborted() {
+                        *quit_ctrl = scratch.quit_ctrl;
+                        return None;
+                    }
+                    candidate_polls = candidate_polls.wrapping_add(1);
+                    if (candidate_polls & 255) == 0 && scratch.quit_ctrl.poll_abort_cold() {
                         *quit_ctrl = scratch.quit_ctrl;
                         return None;
                     }
