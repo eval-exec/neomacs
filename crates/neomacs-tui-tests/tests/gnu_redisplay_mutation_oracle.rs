@@ -547,3 +547,230 @@ fn write_region_visiting_and_siblings_mode_line_updates_match_gnu() {
         "write-region visiting / save-buffer / siblings mode-line updates diverge from GNU 31.1\nGNU:\n{gnu}\nNeomacs:\n{neo}"
     );
 }
+
+const IDENTICAL_OVERLAY_AND_DEFAULT_HL_PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
+(defvar d5-ov-b1 nil)
+(defvar d5-ov-b2 nil)
+(defvar d5-ov-w1 nil)
+(defvar d5-ov-w2 nil)
+(defvar d5-ov-ml1 0)
+(defvar d5-ov-ml2 0)
+(defvar d5-ov-hl1 0)
+(defvar d5-ov-hl2 0)
+(defvar d5-ov-wh1 0)
+(defvar d5-ov-wh2 0)
+
+(defun d5-ov-main ()
+  (let ((output (getenv "D5_OV_OUT")))
+    (condition-case err
+        (let* ((b1 (get-buffer-create "*d5-ov-b1*"))
+               (b2 (get-buffer-create "*d5-ov-b2*"))
+               (results nil))
+          (setq d5-ov-b1 b1 d5-ov-b2 b2)
+          (with-current-buffer b1
+            (erase-buffer)
+            (insert "alpha one two\nalpha line2\n")
+            (goto-char (point-min)))
+          (with-current-buffer b2
+            (erase-buffer)
+            (insert "beta one two\nbeta line2\n")
+            (goto-char (point-min)))
+          (delete-other-windows)
+          (redisplay t)
+          (let* ((w1 (selected-window))
+                 (w2 (split-window-below)))
+            (setq d5-ov-w1 w1 d5-ov-w2 w2)
+            (set-window-buffer w1 b1)
+            (set-window-buffer w2 b2)
+            (setq-default header-line-format nil)
+            (with-current-buffer b1
+              (kill-local-variable 'header-line-format)
+              (setq-local mode-line-format
+                          '((:eval (progn (setq d5-ov-ml1 (1+ d5-ov-ml1)) "M1")))))
+            (with-current-buffer b2
+              (kill-local-variable 'header-line-format)
+              (setq-local mode-line-format
+                          '((:eval (progn (setq d5-ov-ml2 (1+ d5-ov-ml2)) "M2")))))
+            (redisplay t)
+
+            ;; 1. TUI setq-default header-line-format from b1 marks only b1.
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-hl1 0 d5-ov-hl2 0)
+            (with-current-buffer b1
+              (setq-default header-line-format
+                            '((:eval (if (eq (current-buffer) d5-ov-b1)
+                                         (progn (setq d5-ov-hl1 (1+ d5-ov-hl1)) "H1")
+                                       (progn (setq d5-ov-hl2 (1+ d5-ov-hl2)) "H2"))))))
+            (redisplay)
+            (push (list 'tui-setq-default-hl
+                        :hl (list d5-ov-hl1 d5-ov-hl2)
+                        :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+            (setq-default header-line-format nil)
+            (force-mode-line-update t)
+            (redisplay t)
+
+            ;; 2. Identical overlay rebuild in selected window w1 (b1 only in w1).
+            (with-current-buffer b1
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0)
+            (with-current-buffer b1
+              (remove-overlays 1 6)
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'ident-ov-w1-ml :ml (list d5-ov-ml1 d5-ov-ml2)) results)
+
+            ;; 3. Identical overlay rebuild in non-selected window w2 (b2).
+            (with-current-buffer b2
+              (let ((ov (make-overlay 1 5)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0)
+            (with-current-buffer b2
+              (remove-overlays 1 5)
+              (let ((ov (make-overlay 1 5)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'ident-ov-b2-ml :ml (list d5-ov-ml1 d5-ov-ml2)) results)
+
+            ;; 4. Identical overlay rebuild when b1 is shared in both w1 and w2.
+            (set-window-buffer w2 b1)
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0)
+            (with-current-buffer b1
+              (remove-overlays 1 6)
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'ident-ov-shared-buf-ml :ml-total d5-ov-ml1) results)
+            (set-window-buffer w2 b2)
+            (redisplay t)
+
+            ;; 5. Identical overlay rebuild in w1 with display (when ...) text prop.
+            (with-current-buffer b1
+              (put-text-property 7 10 'display
+                                 '(when (progn (setq d5-ov-wh1 (1+ d5-ov-wh1)) t) "XYZ")))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0)
+            (with-current-buffer b1
+              (remove-overlays 1 6)
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'ident-ov-w1-text-when
+                        :wh-ran (> d5-ov-wh1 0)
+                        :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+
+            ;; 6. Identical overlay rebuild where the overlay itself carries display (when ...).
+            (with-current-buffer b1
+              (remove-overlays 1 6)
+              (remove-text-properties 7 10 '(display nil))
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'display
+                             '(when (progn (setq d5-ov-wh1 (1+ d5-ov-wh1)) t) "OV"))))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0)
+            (with-current-buffer b1
+              (remove-overlays 1 6)
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'display
+                             '(when (progn (setq d5-ov-wh1 (1+ d5-ov-wh1)) t) "OV"))))
+            (redisplay)
+            (push (list 'ident-ov-w1-ov-when
+                        :wh-ran (> d5-ov-wh1 0)
+                        :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+
+            ;; 7. Identical overlay rebuild in w2 while untouched w1 has a display (when ...) overlay.
+            (with-current-buffer b2
+              (put-text-property 6 9 'display
+                                 '(when (progn (setq d5-ov-wh2 (1+ d5-ov-wh2)) t) "B2X")))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0 d5-ov-wh2 0)
+            (with-current-buffer b2
+              (remove-overlays 1 5)
+              (let ((ov (make-overlay 1 5)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'ident-ov-w2-skips-w1-when
+                        :w1-wh-ran (> d5-ov-wh1 0)
+                        :w2-wh-ran (> d5-ov-wh2 0)
+                        :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results))
+          (with-temp-file output
+            (prin1 (nreverse results) (current-buffer))
+            (terpri (current-buffer))))
+      (error
+       (with-temp-file output
+         (insert "ERROR: " (prin1-to-string err) "\n"))))
+    (kill-emacs 0)))
+
+(setq inhibit-startup-screen t initial-scratch-message nil
+      native-comp-jit-compilation nil native-comp-async-report-warnings-errors 'silent
+      redisplay-dont-pause t)
+(when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
+(when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+(run-with-timer 0.1 nil #'d5-ov-main)
+"##;
+
+fn run_identical_overlay_probe(name: &str, program: PathBuf, extra: &[&str]) -> String {
+    let home = neomacs_tui_tests::TuiTempDirectory::new("neomacs-ident-ov-oracle-");
+    let script = home.path().join("ident-ov-oracle.el");
+    std::fs::write(&script, IDENTICAL_OVERLAY_AND_DEFAULT_HL_PROBE_EL)
+        .expect("write ident-ov probe");
+    let out = home.path().join("ident-ov-oracle.out");
+    let mut launch = TuiLaunch::new(program.as_os_str()).arg("-nw").arg("-Q");
+    for arg in extra {
+        launch = launch.arg(*arg);
+    }
+    launch = launch
+        .arg("--load")
+        .arg(&script)
+        .env("HOME", home.path())
+        .env("TMPDIR", home.path())
+        .env("D5_OV_OUT", &out);
+    let mut session = TuiSession::spawn_launch_on_terminal(
+        launch,
+        name,
+        TuiTerminalConfig::new("xterm-256color", 40, 120),
+    );
+    assert_eq!(
+        session.run_to_completion(Duration::from_secs(60)),
+        TuiProcessOutcome::Exited,
+        "{name} ident-ov probe did not finish; grid:\n{}",
+        session.text_grid().join("\n")
+    );
+    let result = std::fs::read_to_string(&out)
+        .unwrap_or_else(|error| panic!("{name} ident-ov probe wrote no trace: {error}"));
+    assert!(
+        !result.starts_with("ERROR:"),
+        "{name} ident-ov probe errored: {result}"
+    );
+    result
+}
+
+#[test]
+fn identical_overlay_rebuild_and_default_header_line_match_gnu() {
+    let gnu = run_identical_overlay_probe(
+        "GNU",
+        neomacs_melpa_test_support::EmacsRuntime::gnu_emacs().executable,
+        &[
+            "-no-comp-spawn",
+            "--eval=(progn(set'native-comp-jit-compilation())(set'native-comp-async-report-warnings-errors'silent))",
+        ],
+    );
+    let program = neomacs_tui_tests::neomacs_binary();
+    assert!(
+        program.exists(),
+        "neomacs binary missing: {}",
+        program.display()
+    );
+    let neo = run_identical_overlay_probe("Neomacs", program, &[]);
+    assert_eq!(
+        neo, gnu,
+        "identical overlay rebuild / setq-default header-line behavior diverges from GNU 31.1\nGNU:\n{gnu}\nNeomacs:\n{neo}"
+    );
+}

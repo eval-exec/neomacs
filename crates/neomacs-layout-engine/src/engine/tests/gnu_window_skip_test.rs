@@ -27,6 +27,7 @@ fn split_two_window_eval() -> (
     let frame_id = eval
         .frame_manager_mut()
         .create_frame("f4-unit", 800, 480, b1);
+    bind_minibuffer_buffer(&mut eval, frame_id);
     let w1 = eval
         .frame_manager()
         .get(frame_id)
@@ -495,5 +496,72 @@ fn invisible_frame_and_one_row_window_marks_restore_idle_fast_exit() {
         run_counted_redisplay_pass(&mut eval, &engine, frame_id, false),
         0,
         "non-retained window mark was acknowledged on layout so idle fast-exit returns"
+    );
+}
+
+#[test]
+fn identical_overlay_rebuild_reuses_body_while_matching_gnu_mode_line_scope() {
+    let (mut eval, frame_id, w1, w2, _b1, _b2) = split_two_window_eval();
+    let w1_disp = DisplayWindowId::new(w1.0 as i64);
+    let w2_disp = DisplayWindowId::new(w2.0 as i64);
+    let engine = Rc::new(RefCell::new(
+        crate::font::metrics::test_catalog::layout_engine(),
+    ));
+
+    // Seed identical overlays on b1 (selected w1) and b2 (non-selected w2).
+    eval.eval_str(
+        r#"(progn
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (let ((ov (make-overlay 1 6))) (overlay-put ov 'face 'bold)))
+             (save-current-buffer
+               (set-buffer "*f4-b2*")
+               (let ((ov (make-overlay 1 5))) (overlay-put ov 'face 'bold))))"#,
+    )
+    .expect("seed overlays");
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+
+    // 1. Identical overlay rebuild in selected-only b1: reuses BOTH body and
+    //    mode-line (`:ml (0 0)`, GNU xdisp.c:892 leaves windows_or_buffers_changed = 0).
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-ml1 0 f4u-ml2 0)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (delete-overlay (car (overlays-in 1 6)))
+               (let ((ov (make-overlay 1 6))) (overlay-put ov 'face 'bold))))"#,
+    )
+    .expect("rebuild b1 overlay identically");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-ml1"), 0);
+    assert_eq!(counter(&mut eval, "f4u-ml2"), 0);
+    assert!(
+        engine.borrow().cursor_only_window_ids.contains(&w1_disp),
+        "identical overlay rebuild in plain buffer keeps cursor-only body reuse"
+    );
+
+    // 2. Identical overlay rebuild in non-selected b2: bset_redisplay(b2)
+    //    raises windows = Some (promoted to update_mode_lines = Some at
+    //    xdisp.c:17565-17570), so w2 refreshes its mode-line while STILL
+    //    reusing its identical-overlay body via cursor_only, and w1 stays 0.
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-ml1 0 f4u-ml2 0)
+             (save-current-buffer
+               (set-buffer "*f4-b2*")
+               (delete-overlay (car (overlays-in 1 5)))
+               (let ((ov (make-overlay 1 5))) (overlay-put ov 'face 'bold))))"#,
+    )
+    .expect("rebuild b2 overlay identically");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-ml1"), 0, "untouched w1 ml stays 0");
+    assert_eq!(
+        counter(&mut eval, "f4u-ml2"),
+        1,
+        "non-selected b2 identical overlay rebuild updates w2 mode-line like GNU"
+    );
+    assert!(
+        engine.borrow().cursor_only_window_ids.contains(&w2_disp),
+        "w2 still reuses its identical-overlay body rows via cursor_only"
     );
 }

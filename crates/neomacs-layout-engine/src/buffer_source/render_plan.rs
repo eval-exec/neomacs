@@ -925,6 +925,10 @@ impl BufferSourceOutputSetup {
         buf_access: &RustBufferAccess<'buf, B>,
         cursor_only: Option<CursorOnlyReplay>,
         scroll: Option<ScrollReplay>,
+        full_walk_retained_chrome: Option<(
+            crate::incremental_layout::RetainedChrome,
+            Option<neovm_core::buffer::LispCharPos1>,
+        )>,
     ) -> BufferSourceRenderAttemptOutcome
     where
         B: LayoutBufferView,
@@ -2301,6 +2305,21 @@ impl BufferSourceOutputSetup {
             // query.  This result is discarded rather than presented, so no
             // chrome rows need to be emitted.
             WindowChromeRowSource::PreserveReservedMetrics(WindowChromeMetrics::from_params(params))
+        } else if let Some((ref chrome, expected_end)) = full_walk_retained_chrome
+            && expected_end
+                .is_some_and(|prev_end| prev_end == redisplay_positions.window_end_lisp())
+            && !evaluator
+                .chrome_dirty()
+                .is_dirty(neovm_core::window::WindowId(params.window_id as u64))
+            && !evaluator.gnu_window_needs_mode_line_update(
+                publish_request.frame_id(),
+                neovm_core::window::WindowId(params.window_id as u64),
+                buffer_id,
+            )
+        {
+            crate::neovm_bridge::CHROME_ROWS_REUSED
+                .fetch_add(chrome.rows.len(), std::sync::atomic::Ordering::Relaxed);
+            WindowChromeRowSource::for_replay(Some(chrome), None)
         } else {
             WindowChromeRowSource::Recompute
         };

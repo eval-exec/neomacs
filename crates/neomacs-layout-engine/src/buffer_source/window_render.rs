@@ -202,6 +202,10 @@ where
     resolved_window_start: ResolvedWindowStart,
     forward_viewport_measurement: Option<ForwardViewportMeasurement>,
     tall_point_row_scroll_mode: TallPointRowScrollMode,
+    full_walk_retained_chrome: Option<(
+        crate::incremental_layout::RetainedChrome,
+        Option<neovm_core::buffer::LispCharPos1>,
+    )>,
 }
 
 impl<'a, B> BufferWindowRenderRequest<'a, B>
@@ -236,6 +240,7 @@ where
             resolved_window_start,
             forward_viewport_measurement: None,
             tall_point_row_scroll_mode: TallPointRowScrollMode::default(),
+            full_walk_retained_chrome: None,
         }
     }
 
@@ -262,6 +267,17 @@ where
 
     pub(crate) fn with_tall_point_row_scroll_mode(mut self, mode: TallPointRowScrollMode) -> Self {
         self.tall_point_row_scroll_mode = mode;
+        self
+    }
+
+    pub(crate) fn with_full_walk_retained_chrome(
+        mut self,
+        retained: Option<(
+            crate::incremental_layout::RetainedChrome,
+            Option<neovm_core::buffer::LispCharPos1>,
+        )>,
+    ) -> Self {
+        self.full_walk_retained_chrome = retained;
         self
     }
 
@@ -334,6 +350,7 @@ where
                     resolved_window_start: self.resolved_window_start,
                     forward_viewport_measurement: self.forward_viewport_measurement.clone(),
                     tall_point_row_scroll_mode: self.tall_point_row_scroll_mode,
+                    full_walk_retained_chrome: self.full_walk_retained_chrome.clone(),
                 };
                 let outcome = request.render_once(
                     context.reborrow(),
@@ -396,6 +413,7 @@ where
             resolved_window_start: self.resolved_window_start,
             forward_viewport_measurement: self.forward_viewport_measurement.clone(),
             tall_point_row_scroll_mode: self.tall_point_row_scroll_mode,
+            full_walk_retained_chrome: self.full_walk_retained_chrome.clone(),
         };
         let checkpoint = context
             .output_mut()
@@ -522,6 +540,7 @@ where
             resolved_window_start,
             forward_viewport_measurement,
             tall_point_row_scroll_mode,
+            full_walk_retained_chrome,
         } = self;
         let mut state = context;
         let buf_access = RustBufferAccess::new(buffer);
@@ -827,6 +846,7 @@ where
             &buf_access,
             cursor_only,
             scroll,
+            full_walk_retained_chrome,
         )
     }
 }
