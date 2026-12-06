@@ -301,15 +301,7 @@ pub fn run_neovm_eval(form: &str) -> Result<String, String> {
                 .map_err(|_| "NeoVM bootstrap failed".to_string())?;
             apply_runtime_startup_state(&mut template)
                 .map_err(|_| "NeoVM runtime startup failed".to_string())?;
-            // The spawned GNU above runs under the canonical environment; an
-            // in-process evaluator has no child environment to pin, so it gets
-            // the same `getenv` and identity answers through the Lisp-visible
-            // seams.  Applied after startup state, which derives identity from
-            // the real host.
-            let canonical = canonical_harness().environment.lisp_environment_form();
-            template
-                .eval_str(&canonical)
-                .map_err(|_| "NeoVM canonical environment failed".to_string())?;
+            // Cache startup state without any test owner's canonical paths.
             *slot.borrow_mut() = Some(pdump::snapshot_evaluator(&template));
         }
 
@@ -323,7 +315,99 @@ pub fn run_neovm_eval(form: &str) -> Result<String, String> {
         )
         .map_err(|e| format!("NeoVM runtime clone failed: {e}"))
     })?;
+    // Every restore must receive THIS owner's paths, even when another scope
+    // initialized the runtime template on the same thread.
+    let canonical = canonical_harness().environment.lisp_environment_form();
+    eval.eval_str(&canonical)
+        .map_err(|_| "NeoVM canonical environment failed".to_string())?;
     eval.set_lexical_binding(true);
     let result = eval.eval_str(form);
     Ok(format_eval_result_with_eval(&eval, &result))
+}
+
+impl CanonicalHarness {
+    pub fn run_neovm_eval(&self, form: &str) -> Result<String, String> {
+        let mut eval = RUNTIME_TEMPLATE.with(|slot| {
+            if slot.borrow().is_none() {
+                let mut template = create_bootstrap_evaluator_cached()
+                    .map_err(|_| "NeoVM bootstrap failed".to_string())?;
+                apply_runtime_startup_state(&mut template)
+                    .map_err(|_| "NeoVM runtime startup failed".to_string())?;
+                // Cache startup state without any test owner's canonical paths.
+                *slot.borrow_mut() = Some(pdump::snapshot_evaluator(&template));
+            }
+
+            let template = slot.borrow();
+            let snapshot = template
+                .as_ref()
+                .ok_or_else(|| "NeoVM runtime template unavailable".to_string())?;
+            pdump::restore_snapshot(
+                snapshot,
+                neovm_core::emacs_core::eval_hook_installers::install_eval_hooks(),
+            )
+            .map_err(|e| format!("NeoVM runtime clone failed: {e}"))
+        })?;
+        // Every restore must receive THIS owner's paths, even when another scope
+        // initialized the runtime template on the same thread.
+        let canonical = self.environment.lisp_environment_form();
+        eval.eval_str(&canonical)
+            .map_err(|_| "NeoVM canonical environment failed".to_string())?;
+        eval.set_lexical_binding(true);
+        let result = eval.eval_str(form);
+        Ok(format_eval_result_with_eval(&eval, &result))
+    }
+}
+
+#[cfg(test)]
+mod canonical_scope_tests {
+    use super::*;
+
+    #[test]
+    fn canonical_scope_removes_home_and_tmp_after_its_owner_drops() {
+        let (home, tmp) = {
+            let harness = CanonicalHarness::new("core-scope-cleanup");
+            let home = harness.environment.home().to_path_buf();
+            let tmp = harness.environment.tmpdir().to_path_buf();
+            assert!(home.is_dir() && tmp.is_dir());
+            assert_ne!(home, tmp);
+            (home, tmp)
+        };
+        assert!(!home.exists());
+        assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn canonical_scope_reapplies_current_paths_after_every_runtime_restore() {
+        let form = "(list (getenv \"HOME\") (getenv \"TMPDIR\"))";
+        let expected = |harness: &CanonicalHarness| {
+            format!(
+                "OK ({} {})",
+                elisp_string(harness.environment.home()),
+                elisp_string(harness.environment.tmpdir()),
+            )
+        };
+        let (first_home, first_tmp) = {
+            let first = CanonicalHarness::new("core-scope-template-first");
+            assert_eq!(first.run_neovm_eval(form).unwrap(), expected(&first));
+            (
+                first.environment.home().to_path_buf(),
+                first.environment.tmpdir().to_path_buf(),
+            )
+        };
+        assert!(!first_home.exists() && !first_tmp.exists());
+        assert!(RUNTIME_TEMPLATE.with(|slot| slot.borrow().is_some()));
+        let second = CanonicalHarness::new("core-scope-template-second");
+        assert_ne!(second.environment.home(), first_home.as_path());
+        assert_ne!(second.environment.tmpdir(), first_tmp.as_path());
+        assert_eq!(second.run_neovm_eval(form).unwrap(), expected(&second));
+        // A form may change its evaluator's environment. The next restore must
+        // receive the owner's pins again, without modifying the shared template.
+        assert_eq!(
+            second
+                .run_neovm_eval("(progn (setenv \"HOME\" \"scope-mutation\") (getenv \"HOME\"))")
+                .unwrap(),
+            "OK \"scope-mutation\"",
+        );
+        assert_eq!(second.run_neovm_eval(form).unwrap(), expected(&second));
+    }
 }
