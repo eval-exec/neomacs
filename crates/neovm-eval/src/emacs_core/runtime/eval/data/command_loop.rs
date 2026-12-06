@@ -1112,9 +1112,13 @@ impl KeyboardRuntime {
     }
 
     /// Return whether any kboard has queued low-level unread events (GNU
-    /// `kboard->kbd_queue_has_data`, `src/keyboard.c:3703`, `:3710`),
+    /// `kboard->kbd_queue_has_data`, `src/keyboard.c:3701-3712`),
     /// excluding deferred `unread_switch_frame` (`unread_selection_event`) and
     /// Lisp `unread-command-events`.
+    ///
+    /// GNU narrows this scan to `current_kboard` when `single_kboard` is set;
+    /// Neomacs does not yet track `single_kboard`, so like the other
+    /// `KeyboardRuntime` predicates below this scans `self.kboards()`.
     pub(crate) fn has_pending_kboard_unread_events(&self) -> bool {
         self.kboards()
             .any(|kboard| !kboard.unread_events.is_empty())

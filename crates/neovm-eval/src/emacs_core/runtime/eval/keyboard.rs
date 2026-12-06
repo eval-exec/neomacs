@@ -6282,6 +6282,32 @@ impl crate::emacs_core::eval::Context {
         Ok(())
     }
 
+    /// Stage ready transport and thread events for `swallow_events`, servicing
+    /// leading internal frontend events only when no redisplay transaction,
+    /// frontend callback, or lent display seam is active.
+    ///
+    /// Nested `(redisplay)` calls from `pre-redisplay-function`, window-change
+    /// hooks, mode-line `:eval`, fontification, or a lent frontend callback run
+    /// while a redisplay pass may hold `display_host` or presentation state.
+    /// Draining `PresentationRetired`, `LayoutInvalidated`, or
+    /// `ImageStateChanged` mid-transaction would mutate presentation/media state
+    /// or observe `HostRouteTier::NoHost` and consume `ImageStateChanged`
+    /// without its host half. Leaving internal events queued while still staging
+    /// transport/thread events preserves `has_pending_readable_events()` and
+    /// services internal events cleanly once the outer transaction ends.
+    #[doc(hidden)]
+    pub fn pull_ready_host_events_for_swallow_events(
+        &mut self,
+    ) -> Result<(), neovm_value::error::Flow> {
+        if self.is_redisplay_transaction_active() {
+            self.stage_ready_host_input_events_nonblocking();
+            self.stage_pending_thread_events()?;
+            Ok(())
+        } else {
+            self.pull_ready_host_events_into_pending_queue()
+        }
+    }
+
     /// Whether readable host/terminal input is queued for `read_char` (GNU
     /// `input_pending` after `swallow_events(false)` — buffered terminal
     /// events only, not `Vquit_flag`).

@@ -441,13 +441,13 @@ fn a_painted_pass_followed_by_a_no_safe_retry_records_the_signature_once() {
     );
 }
 
-/// Parallel-owner contract for `Fredisplay` -> `swallow_events (true)`:
-/// only Main runs timers. A non-Main Green worker calling `(redisplay t)` with
-/// a ripe timer on `timer-list` must leave the timer pending; Main's own
-/// `(redisplay t)` then fires it via `swallow_events (true)` and runs both
-/// `redisplay_preserve_echo_area (7)` and `redisplay_preserve_echo_area (2)`.
+/// GNU parity + uniform wait-path contract for `Fredisplay` -> `swallow_events (true)`:
+/// a Green `make-thread` worker calling `(redisplay t)` with a ripe timer on
+/// `timer-list` runs the timer on the worker thread and runs both
+/// `redisplay_preserve_echo_area (7)` and `redisplay_preserve_echo_area (2)`,
+/// matching GNU Emacs 31.1 and Neomacs's `sit-for`/`sleep-for`/`accept-process-output`.
 #[test]
-fn worker_redisplay_does_not_run_timers_only_main_does() {
+fn green_worker_redisplay_runs_ripe_timers_like_gnu() {
     let mut eval = fixture(|_| ());
     let passes = Rc::new(Cell::new(0usize));
     let counted = passes.clone();
@@ -475,37 +475,248 @@ fn worker_redisplay_does_not_run_timers_only_main_does() {
     )
     .expect("install ripe timer");
 
-    // Non-Main worker calls `(redisplay t)`: must NOT fire the timer.
-    eval.eval_str("(thread-join (make-thread (lambda () (redisplay t))))")
+    // Green worker calls `(redisplay t)`: runs ripe timer and both passes.
+    let ret = eval
+        .eval_str("(thread-join (make-thread (lambda () (redisplay t))))")
         .expect("worker redisplay");
-    assert_eq!(
-        print_value(&eval.eval_str("r4-timer-log").expect("timer log")),
-        "nil",
-        "non-Main worker calling (redisplay) must not run timers"
-    );
-    assert_eq!(eval.timers_run(), 0, "worker must not increment timers_run");
-    assert_eq!(
-        print_value(&eval.eval_str("(length timer-list)").expect("timer count")),
-        "1",
-        "ripe timer must remain queued for Main"
-    );
-
-    // Main calls `(redisplay t)`: `swallow_events (true)` fires the timer and
-    // runs `redisplay_preserve_echo_area (7)` before `Fredisplay` runs `(2)`.
-    eval.eval_str("(setq r4-pre nil)").expect("reset pre log");
-    let ret = eval.eval_str("(redisplay t)").expect("main redisplay");
     assert_eq!(ret, Value::T);
     assert_eq!(
         print_value(&eval.eval_str("r4-timer-log").expect("timer log")),
-        "(main)",
-        "Main's (redisplay) must fire the ripe timer via swallow_events"
+        "(worker)",
+        "Green worker calling (redisplay) must run ripe timers like GNU"
     );
-    assert_eq!(eval.timers_run(), 1, "Main must increment timers_run once");
+    assert_eq!(
+        eval.timers_run(),
+        1,
+        "worker must increment shared timers_run"
+    );
+    assert_eq!(
+        print_value(&eval.eval_str("(length timer-list)").expect("timer count")),
+        "0",
+        "ripe timer must be consumed by worker's swallow_events"
+    );
     assert_eq!(
         print_value(&eval.eval_str("(reverse r4-pre)").expect("pre log")),
-        "(main main)",
-        "Main's (redisplay) must run swallow_events(true) pass and Fredisplay pass"
+        "(worker worker)",
+        "Green worker's (redisplay) must run swallow_events(true) pass and Fredisplay pass"
     );
+}
+
+/// Uniform wait-path contract for `ParallelActive` (`neomacs-make-parallel-thread`)
+/// owners: `redisplay` is `ParallelClass::World` and acquires serial `WorldTurn`
+/// just like `sit-for`/`sleep-for`/`accept-process-output`, so `swallow_events (true)`
+/// runs ripe timers and both redisplay passes uniformly with no Main-only gate.
+#[test]
+fn parallel_active_owner_redisplay_runs_ripe_timers_uniformly() {
+    let mut eval = fixture(|_| ());
+    let passes = Rc::new(Cell::new(0usize));
+    let counted = passes.clone();
+    eval.install_frontend_redisplay(move |eval| {
+        counted.set(counted.get() + 1);
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    eval.eval_str(
+        "(progn
+           (defvar r4-par-timer-log nil)
+           (setq r4-par-timer-log nil r4-pre nil timer-idle-list nil)
+           (fset 'timer-event-handler
+                 (lambda (timer)
+                   (setq timer-list (delq timer timer-list))
+                   (funcall (aref timer 5))))
+           (setq timer-list
+                 (list (vector nil 0 0 0 nil
+                               (lambda ()
+                                 (setq r4-par-timer-log
+                                       (cons (if (eq (current-thread) main-thread) 'main 'worker)
+                                             r4-par-timer-log))
+                                 (force-mode-line-update t))
+                               nil nil 0 nil))))",
+    )
+    .expect("install ripe timer");
+
+    let out = eval
+        .eval_str(
+            "(let ((th (neomacs-make-parallel-thread
+                         (lambda () (redisplay t))
+                         \"swallow-events-par\")))
+               (list (neomacs-thread-parallel-p th)
+                     (thread-join th)
+                     (thread-last-error th)))",
+        )
+        .expect("parallel owner redisplay");
+    assert_eq!(print_value(&out), "(t t nil)");
+    assert_eq!(
+        print_value(&eval.eval_str("r4-par-timer-log").expect("timer log")),
+        "(worker)",
+        "ParallelActive owner calling (redisplay) must run ripe timers uniformly"
+    );
+    assert_eq!(eval.timers_run(), 1);
+    assert_eq!(
+        print_value(&eval.eval_str("(reverse r4-pre)").expect("pre log")),
+        "(worker worker)",
+        "ParallelActive owner's (redisplay) must run both swallow_events(true) and Fredisplay passes"
+    );
+}
+
+/// Nested `(redisplay t)` from inside a mode-line `:eval` / frontend redisplay
+/// callback (while `display_host` is temporarily taken and the redisplay
+/// transaction is active) must STILL run ripe timers (GNU-faithful), while
+/// deferring internal frontend events such as `ImageStateChanged` so they are
+/// neither mutated mid-transaction nor consumed with `HostRouteTier::NoHost`
+/// without their host half. Once the outer redisplay finishes and `display_host`
+/// is restored, the next `swallow_events` drains the event and runs its host half.
+#[test]
+fn nested_redisplay_from_mode_line_eval_defers_image_state_change_host_half() {
+    use neomacs_display_protocol::{ImageId, ImageStateEvent};
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingImageStateHost {
+        reconciled: Arc<Mutex<Vec<ImageStateEvent>>>,
+    }
+
+    impl DisplayHost for RecordingImageStateHost {
+        fn realize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize_gui_frame(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+        fn reconcile_image_catalog_for_media_rebuild(&self, event: ImageStateEvent) {
+            self.reconciled.lock().expect("lock").push(event);
+        }
+    }
+
+    let mut eval = fixture(|_| ());
+    let reconciled = Arc::new(Mutex::new(Vec::new()));
+    eval.set_display_host(Box::new(RecordingImageStateHost {
+        reconciled: Arc::clone(&reconciled),
+    }));
+
+    let ev = ImageStateEvent::Evicted(ImageId::new(42));
+    let nested_ran = Rc::new(Cell::new(false));
+    let nested_flag = Rc::clone(&nested_ran);
+    let pending_after_nested = Rc::new(Cell::new(0usize));
+    let pending_cell = Rc::clone(&pending_after_nested);
+    let host_calls_after_nested = Rc::new(Cell::new(0usize));
+    let host_calls_cell = Rc::clone(&host_calls_after_nested);
+    let reconciled_in_cb = Arc::clone(&reconciled);
+
+    eval.eval_str(
+        "(progn
+           (defvar se-nested-timer-ran nil)
+           (setq se-nested-timer-ran nil timer-idle-list nil timer-list nil)
+           (fset 'timer-event-handler
+                 (lambda (timer)
+                   (setq timer-list (delq timer timer-list))
+                   (funcall (aref timer 5)))))",
+    )
+    .expect("setup timer handler");
+
+    eval.install_frontend_redisplay(move |eval| {
+        if !nested_flag.replace(true) {
+            // Simulate a GUI redisplay pass where `display_host` is temporarily
+            // taken on Main's Rust call stack while a mode-line `:eval` runs
+            // `(redisplay t)` and an `ImageStateChanged` event arrives.
+            let _ = eval.with_local_display_host(|eval, _host| {
+                eval.command_loop_mut()
+                    .keyboard
+                    .pending_input_events
+                    .push_back(
+                        neovm_eval::emacs_core::eval::keyboard::InputEvent::ImageStateChanged {
+                            event: ev,
+                        },
+                    );
+                eval.eval_str(
+                    "(progn
+                       (setq timer-list
+                             (list (vector nil 0 0 0 nil
+                                           (lambda () (setq se-nested-timer-ran t))
+                                           nil nil 0 nil)))
+                       (redisplay t))",
+                )
+                .expect("nested redisplay from mode-line :eval");
+                pending_cell.set(eval.command_loop().keyboard.pending_input_events.len());
+                host_calls_cell.set(reconciled_in_cb.lock().expect("lock").len());
+            });
+        }
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+
+    eval.eval_str("(redisplay t)").expect("outer redisplay");
+    assert!(nested_ran.get(), "frontend callback ran nested redisplay");
+    assert_eq!(
+        eval.eval_str("se-nested-timer-ran").expect("timer flag"),
+        Value::T,
+        "nested (redisplay) inside redisplay transaction must still run ripe timers like GNU"
+    );
+    assert_eq!(eval.timers_run(), 1);
+    assert_eq!(
+        pending_after_nested.get(),
+        1,
+        "ImageStateChanged must remain queued during active redisplay transaction"
+    );
+    assert_eq!(
+        host_calls_after_nested.get(),
+        0,
+        "ImageStateChanged host half must not run or be dropped while display_host is taken"
+    );
+
+    // After the outer redisplay transaction completes and `display_host` is
+    // restored, the next `(redisplay t)` drains `ImageStateChanged` and runs
+    // its host half cleanly.
+    eval.eval_str("(redisplay t)")
+        .expect("post-transaction redisplay");
+    assert_eq!(
+        eval.command_loop().keyboard.pending_input_events.len(),
+        0,
+        "queued ImageStateChanged must drain once redisplay transaction ends"
+    );
+    assert_eq!(
+        *reconciled.lock().expect("lock"),
+        vec![ev],
+        "ImageStateChanged host half must run once display_host is restored"
+    );
+}
+
+/// GNU `Fredisplay` (`src/dispnew.c:7021-7034`) ignores `FORCE`: a buffer change
+/// made after the previous layout acknowledged the buffer must be laid out by
+/// unforced `(redisplay)` just as by `(redisplay t)`.
+#[test]
+fn unforced_redisplay_lays_out_unacknowledged_post_layout_change_like_forced() {
+    let mut eval = fixture(|_| ());
+    let passes = Rc::new(Cell::new(0usize));
+    let counted = Rc::clone(&passes);
+    let mutated = Rc::new(Cell::new(false));
+    let mutated_cb = Rc::clone(&mutated);
+    eval.eval_str("(insert \"abcdef\")").expect("seed buffer");
+    eval.install_frontend_redisplay(move |eval| {
+        counted.set(counted.get() + 1);
+        if let Some(buf) = eval.buffer_manager().current_buffer() {
+            buf.reset_unchanged_region();
+        }
+        accept_selected_frame(eval);
+        if !mutated_cb.replace(true) {
+            eval.eval_str("(put-text-property 1 4 'face 'bold)")
+                .expect("post-layout change");
+        }
+        RedisplayOutcome::Painted
+    });
+
+    eval.eval_str("(redisplay)")
+        .expect("first unforced redisplay");
+    assert_eq!(passes.get(), 1);
+    eval.eval_str("(redisplay)")
+        .expect("second unforced redisplay");
+    assert_eq!(
+        passes.get(),
+        2,
+        "unforced (redisplay) must lay out an unacknowledged post-layout buffer change like GNU"
+    );
+    eval.eval_str("(redisplay)")
+        .expect("third unforced redisplay");
+    assert_eq!(passes.get(), 2, "once acknowledged, idle redisplay skips");
 }
 
 /// GNU `--batch` parity: `Fredisplay` calls `swallow_events (true)` before

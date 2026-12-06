@@ -124,17 +124,94 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
                                 (force-mode-line-update t)))
               (let ((ret (redisplay t)))
                 (se-note (list 'ret ret)))))
+           ((equal case-name "green-worker-thread")
+            ;; Omit `(force-mode-line-update t)` here because Neomacs's TTY
+            ;; frontend intentionally returns `Busy` off Main's display OS
+            ;; thread (C4b-redisplay R4 review S1, `frame_layout.rs:312-320`),
+            ;; which leaves dirty marks for Main's next redisplay. Both GNU and
+            ;; Neomacs still run the timer on the worker and run both the
+            ;; `swallow_events (true)` pass and the `Fredisplay` pass.
+            (setq pre-redisplay-function
+                  (lambda (windows)
+                    (se-note (list 'pre windows
+                                   (if (eq (current-thread) main-thread) 'main 'worker)))))
+            (run-with-timer 0 nil
+                            (lambda ()
+                              (se-note (list 'timer-on
+                                             (if (eq (current-thread) main-thread) 'main 'worker)))))
+            (let* ((th (make-thread (lambda () (redisplay t))))
+                   (ret (thread-join th)))
+              (se-note (list 'ret ret))))
+           ((equal case-name "timer-throws")
+            (run-with-timer 0 nil
+                            (lambda ()
+                              (se-note 'before-throw)
+                              (throw 'se-throw-tag 'thrown-val)))
+            (let ((caught (catch 'se-throw-tag
+                            (redisplay t))))
+              (se-note (list 'ret caught))))
+           ((equal case-name "self-rearming-timer")
+            (setq pre-redisplay-function nil)
+            (let ((max-lisp-eval-depth 120)
+                  (count 0)
+                  (rearm nil))
+              (setq rearm
+                    (lambda ()
+                      (setq count (1+ count))
+                      (when (< count 300)
+                        (run-with-timer 0 nil rearm)
+                        (redisplay t))))
+              (run-with-timer 0 nil rearm)
+              (let* ((ret (redisplay t))
+                     (msgs (with-current-buffer "*Messages*" (buffer-string))))
+                (dolist (tm (copy-sequence timer-list)) (cancel-timer tm))
+                (se-note (list 'ret ret
+                               'nested (> count 1)
+                               'stopped-before-cap (< count 300)
+                               'depth-error (and (string-match-p "max-lisp-eval-depth" msgs) t)
+                               'timer-error (and (string-match-p "Error running timer" msgs) t))))))
+           ((equal case-name "idle-not-idle-command")
+            (local-set-key
+             (kbd "z")
+             (lambda ()
+               (interactive)
+               (condition-case err
+                   (progn
+                     (dolist (tm (copy-sequence timer-idle-list)) (cancel-timer tm))
+                     (dolist (tm (copy-sequence timer-list)) (cancel-timer tm))
+                     (setq se-log nil se-recording t)
+                     (se-note (list 'idle-before (not (null (current-idle-time)))))
+                     (run-with-idle-timer 0 nil
+                                          (lambda ()
+                                            (se-note 'idle-timer-fired)
+                                            (force-mode-line-update t)))
+                     (let ((ret (redisplay)))
+                       (se-note (list 'ret ret (not (null (current-idle-time))))))
+                     (setq se-recording nil)
+                     (with-temp-file out
+                       (let ((print-length nil) (print-level nil))
+                         (prin1 (nreverse se-log) (current-buffer))
+                         (insert "\n"))))
+                 (error
+                  (setq se-recording nil)
+                  (with-temp-file out
+                    (insert "ERROR: " (prin1-to-string err) "\n"))))
+               (kill-emacs 0)))
+            (setq se-recording nil)
+            (with-temp-file ready (insert "ready\n")))
            (t (error "Unknown swallow-events scenario %S" case-name)))
-          (setq se-recording nil)
-          (with-temp-file out
-            (let ((print-length nil) (print-level nil))
-              (prin1 (nreverse se-log) (current-buffer))
-              (insert "\n"))))
+          (unless (equal case-name "idle-not-idle-command")
+            (setq se-recording nil)
+            (with-temp-file out
+              (let ((print-length nil) (print-level nil))
+                (prin1 (nreverse se-log) (current-buffer))
+                (insert "\n")))))
       (error
        (setq se-recording nil)
        (with-temp-file out
          (insert "ERROR: " (prin1-to-string err) "\n"))))
-    (kill-emacs 0)))
+    (unless (equal case-name "idle-not-idle-command")
+      (kill-emacs 0))))
 
 (run-with-timer 0.1 nil #'se-main)
 "##;
@@ -144,7 +221,7 @@ fn run_probe(
     program: PathBuf,
     scenario: &str,
     gnu: bool,
-    send_pty_key: bool,
+    send_pty_key: Option<&[u8]>,
 ) -> String {
     let home = neomacs_tui_tests::TuiTempDirectory::new("neomacs-swallow-events-oracle-");
     let script = home.path().join("swallow-events.el");
@@ -172,14 +249,14 @@ fn run_probe(
         name,
         TuiTerminalConfig::new("xterm-256color", 24, 80),
     );
-    if send_pty_key {
+    if let Some(bytes) = send_pty_key {
         session.read_until(Duration::from_secs(20), |_| ready.exists());
         assert!(
             ready.exists(),
             "{name} {scenario} never signaled readiness; grid:\n{}",
             session.text_grid().join("\n")
         );
-        session.send(b"x");
+        session.send(bytes);
         std::fs::write(&sent, "done\n").expect("write sent handshake");
     }
     assert_eq!(
@@ -197,7 +274,7 @@ fn run_probe(
     result
 }
 
-fn assert_swallow_events_matches_gnu(scenario: &str, send_pty_key: bool) {
+fn assert_swallow_events_matches_gnu(scenario: &str, send_pty_key: Option<&[u8]>) {
     let gnu = run_probe(
         "GNU",
         neomacs_tui_tests::oracle::gnu_oracle_program(),
@@ -220,40 +297,60 @@ fn assert_swallow_events_matches_gnu(scenario: &str, send_pty_key: bool) {
 
 #[test]
 fn non_idle_timer_force_t_matches_gnu() {
-    assert_swallow_events_matches_gnu("non-idle-force-t", false);
+    assert_swallow_events_matches_gnu("non-idle-force-t", None);
 }
 
 #[test]
 fn non_idle_timer_force_nil_matches_gnu() {
-    assert_swallow_events_matches_gnu("non-idle-force-nil", false);
+    assert_swallow_events_matches_gnu("non-idle-force-nil", None);
 }
 
 #[test]
 fn non_idle_timer_no_dirty_force_nil_matches_gnu() {
-    assert_swallow_events_matches_gnu("non-idle-no-dirty-force-nil", false);
+    assert_swallow_events_matches_gnu("non-idle-no-dirty-force-nil", None);
 }
 
 #[test]
 fn idle_timer_while_idle_matches_gnu() {
-    assert_swallow_events_matches_gnu("idle-force-t", false);
+    assert_swallow_events_matches_gnu("idle-force-t", None);
 }
 
 #[test]
 fn pty_input_pending_runs_timer_but_skips_extra_pass_like_gnu() {
-    assert_swallow_events_matches_gnu("pty-input-pending", true);
+    assert_swallow_events_matches_gnu("pty-input-pending", Some(b"x"));
 }
 
 #[test]
 fn unread_command_events_still_runs_extra_pass_like_gnu() {
-    assert_swallow_events_matches_gnu("unread-command-events", false);
+    assert_swallow_events_matches_gnu("unread-command-events", None);
 }
 
 #[test]
 fn quit_flag_short_circuits_timers_and_extra_pass_like_gnu() {
-    assert_swallow_events_matches_gnu("quit-flag", false);
+    assert_swallow_events_matches_gnu("quit-flag", None);
 }
 
 #[test]
 fn executing_kbd_macro_still_runs_swallow_events_before_returning_nil_like_gnu() {
-    assert_swallow_events_matches_gnu("executing-kbd-macro", false);
+    assert_swallow_events_matches_gnu("executing-kbd-macro", None);
+}
+
+#[test]
+fn green_worker_thread_redisplay_runs_ripe_timer_like_gnu() {
+    assert_swallow_events_matches_gnu("green-worker-thread", None);
+}
+
+#[test]
+fn idle_timer_does_not_fire_from_non_idle_command_like_gnu() {
+    assert_swallow_events_matches_gnu("idle-not-idle-command", Some(b"z"));
+}
+
+#[test]
+fn timer_callback_throw_propagates_out_of_redisplay_like_gnu() {
+    assert_swallow_events_matches_gnu("timer-throws", None);
+}
+
+#[test]
+fn self_rearming_zero_delay_timer_hits_lisp_depth_not_rust_stack_like_gnu() {
+    assert_swallow_events_matches_gnu("self-rearming-timer", None);
 }

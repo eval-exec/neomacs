@@ -2577,13 +2577,16 @@ pub fn builtin_redisplay(
     expect_args_range("redisplay", &args, 0, 1)?;
     // GNU `Fredisplay` (`src/dispnew.c:7021-7034`):
     // 1. Call `swallow_events (true)` BEFORE checking `executing-kbd-macro`.
-    //    Parallel owners: only Main runs timers and services host input.
+    //    Ungated across Main, Green, and `ParallelActive` owners (under
+    //    `ParallelClass::World` serial `WorldTurn`), matching GNU and
+    //    Neomacs's other timer-servicing wait paths (`sit-for`, `sleep-for`,
+    //    `accept-process-output`, `input-pending-p`).
     // 2. If `executing-kbd-macro` is non-nil, return nil without running
     //    `redisplay_preserve_echo_area (2)`.
     // 3. Run `redisplay_preserve_echo_area (2)` and return t.
-    if eval.is_main_owner() {
-        crate::emacs_core::eval::hooks_proof::wait::swallow_events(eval, true)?;
-    }
+    //    GNU ignores FORCE; default `NEOMACS_REDISPLAY_IDLE_SKIP=on` ignores
+    //    FORCE as well (explicit `off` is retained as a diagnostic knob).
+    crate::emacs_core::eval::hooks_proof::wait::swallow_events(eval, true)?;
     if eval
         .eval_symbol_by_id(neovm_value::intern::WellKnown::ExecutingKbdMacro.id())
         .is_ok_and(|value| !value.is_nil())
