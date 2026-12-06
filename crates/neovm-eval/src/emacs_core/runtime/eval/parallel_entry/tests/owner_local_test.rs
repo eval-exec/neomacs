@@ -3979,3 +3979,265 @@ fn a2b_eight_owners_cons_production_hub_concurrent_with_main_gc() {
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
+
+/// Main's `thread-yield` lets a parallel owner make progress: GNU's
+/// `thread-yield` releases the global lock so another thread runs
+/// (thread.c `thread_yield_callback`, `sys_thread_yield`); on the attested
+/// GNU 31.1 oracle a `make-thread` body that sets a flag after its
+/// `(garbage-collect)` is seen by a Main `thread-yield` loop within a few
+/// thousand yields. Here the owner runs owner-locally, so its polls can park
+/// it on a batch stop the keeper holds while it lends Main the World; that
+/// parked owner is a waiter Main's yield must hand the interval back to
+/// (`keeper_driver::ParkSignal`). The flag must appear well within the
+/// bound (GNU needed 12 to 3139 yields; the bound is 300000).
+///
+/// Returns the printed `(FLAG WITHIN-BOUND JOIN PARALLEL-P)` for an owner
+/// running `(p4-thunk FN ARG)`; FN sets `p4-yw` and returns `(7 . 8)` or a
+/// cons whose cdr is that.
+fn main_yields_until_the_owner_flag(ctx: &mut Context, thunk: &str) -> String {
+    eval_printed(
+        ctx,
+        &format!(
+            "(progn (defvar p4-yw nil) (setq p4-yw nil)
+               (let ((th (neomacs-make-parallel-thread {thunk} \"yw\")) (k 0))
+                 (while (and (null p4-yw) (< k 300000)) (thread-yield) (setq k (1+ k)))
+                 (list p4-yw (< k 300000) (thread-join th) (neomacs-thread-parallel-p th))))"
+        ),
+    )
+}
+
+/// A `garbage-collect` call, `(setq p4-yw t)`, then an N-step loop summing
+/// `(% i 7)`, returning `(cons SUM '(7 . 8))` (hand-assembled); for N = 1000
+/// the sum is 2997.
+const P4_YW_BODY: &str = "(fset 'p4-yw-body (p4-bc 257 '(193 32 136 194 195 66 196 137 197 16 137 4 87 131 27 0 1 1 194 166 92 178 2 84 130 10 0 1 3 66 135) [p4-yw garbage-collect 7 8 0 t] 7))";
+
+/// The serial VM's owner mode (`SerialOwnerPort::stop_or_interrupt`, its
+/// back-edge poll). The owner first spins owner-locally (`p4-loop-rem`,
+/// 300000 steps) so it is running when Main starts yielding and parks at
+/// the serial VM's poll, then runs `p4-yw-body`:
+/// `(lambda (n) (p4-loop-rem n) (p4-yw-body 1000))`. RED before the park
+/// signal: `(nil nil ...)`, Main yielded 300000 times while the owner sat
+/// parked on the held stop (main 4/4 with the bare `p4-yw-body`; M1 with
+/// this body).
+#[test]
+fn main_thread_yield_ends_its_interval_for_an_owner_parked_on_a_held_stop() {
+    use super::super::parallel_exec::owner_ports::{ParkSiteForTest, parks_for_test};
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            &format!(
+                "(progn (defvar p4-yw nil) {P4_YW_BODY}
+                   (fset 'p4-yw-spin (p4-bc 257 '(192 1 33 136 193 194 33 135) [p4-loop-rem p4-yw-body 1000] 3))
+                   (p4-yw-spin 1))"
+            )
+        ),
+        "(2997 7 . 8)"
+    );
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = main_yields_until_the_owner_flag(&mut ctx, "(p4-thunk 'p4-yw-spin 300000)");
+    assert_eq!(
+        out, "(t t (2997 7 . 8) t)",
+        "the owner's flag appeared within the yield bound"
+    );
+    assert!(
+        super::owner_local::serial_owner_runs_for_test() > runs_before,
+        "the serial VM ran the owner"
+    );
+    assert!(
+        parks_for_test(ParkSiteForTest::SerialVm) >= 1,
+        "the owner parked at the serial VM's poll"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// The same contract on VmExec: its `OwnerPoll` back-edge, call and
+/// serial-request polls (one `poll_with` through `poll_running`). The owner
+/// first spins owner-locally (`p4-loop-rem`, 300000 steps) so it is running
+/// when Main starts yielding and parks at a VmExec poll, then runs
+/// `p4-yw-body`: `(lambda (n) (p4-loop-rem n) (p4-yw-body 1000))`. Without the
+/// spin the owner could set the flag before Main's first stop, and the row
+/// would not reach a park (seen once on treeroot under nojit).
+#[test]
+fn main_thread_yield_ends_its_interval_for_a_vmexec_owner_parked_on_a_held_stop() {
+    use super::super::parallel_exec::owner_ports::{ParkSiteForTest, parks_for_test};
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            &format!(
+                "(progn (defvar p4-yw nil) {P4_YW_BODY}
+                   (fset 'p4-yw-spin (p4-bc 257 '(192 1 33 136 193 194 33 135) [p4-loop-rem p4-yw-body 1000] 3))
+                   (p4-yw-spin 1))"
+            )
+        ),
+        "(2997 7 . 8)"
+    );
+    super::owner_local::force_vmexec_for_test(true);
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = main_yields_until_the_owner_flag(&mut ctx, "(p4-thunk 'p4-yw-spin 300000)");
+    super::owner_local::force_vmexec_for_test(false);
+    assert_eq!(
+        out, "(t t (2997 7 . 8) t)",
+        "the owner's flag appeared within the yield bound"
+    );
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test(),
+        runs_before,
+        "VmExec ran the owner"
+    );
+    assert!(
+        parks_for_test(ParkSiteForTest::VmExec) >= 1,
+        "the owner parked at a VmExec poll"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// The `nmjit` safepoint, and the compile's native extent: the owner runs
+/// `p4-yw-sum`, 3000 calls of `p4-loop-rem` over 2000 steps; past the hot
+/// threshold the era compiles the callee and the rest run natively, where
+/// the owner polls at the compiled loop's safepoints. Main yields until the
+/// owner is done (`thread-live-p`). Sized for the TSan gate: 20000 calls
+/// timed out there (600 s), each yield giving the owner one slice.
+#[cfg(feature = "jit")]
+#[test]
+fn main_thread_yield_ends_its_interval_for_an_owner_parked_at_an_nmjit_safepoint() {
+    use super::super::parallel_exec::owner_ports::{ParkSiteForTest, parks_for_test};
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    s3b_sum_caller(&mut ctx, "p4-yw-sum", "p4-loop-rem");
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-yw-sum 3000 2000) \"yw-nm\")) (k 0))
+           (while (and (thread-live-p th) (< k 300000)) (thread-yield) (setq k (1+ k)))
+           (list (null (thread-live-p th)) (< k 300000) (thread-join th) (neomacs-thread-parallel-p th)))",
+    );
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
+    let main = eval_printed(&mut ctx, "(p4-yw-sum 3000 2000)");
+    assert_eq!(
+        out,
+        format!("(t t {main} t)"),
+        "the owner finished within the yield bound"
+    );
+    assert!(
+        stats.nmjit_dispatches >= 1,
+        "the owner ran the compiled loop: {stats:?}"
+    );
+    assert!(
+        parks_for_test(ParkSiteForTest::Nmjit) >= 1,
+        "the owner parked at an nmjit safepoint"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Blocking points hand an owner parked on the held stop its turn too, with
+/// no parked-owner hand-back involved: a Main that waits in `sleep-for`
+/// ends its interval (the era transfer's Case (i)), so the stop is released
+/// and the owner runs (GNU releases the global lock in every blocking wait,
+/// thread.c `thread_select`). The same owner as the serial row; Main sleeps
+/// 1 ms per iteration instead of yielding.
+#[test]
+fn main_sleep_for_ends_its_interval_for_an_owner_parked_on_a_held_stop() {
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            &format!(
+                "(progn (defvar p4-yw nil) {P4_YW_BODY}
+                   (fset 'p4-yw-spin (p4-bc 257 '(192 1 33 136 193 194 33 135) [p4-loop-rem p4-yw-body 1000] 3))
+                   (p4-yw-spin 1))"
+            )
+        ),
+        "(2997 7 . 8)"
+    );
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (setq p4-yw nil)
+           (let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-yw-spin 300000) \"yw-sleep\")) (k 0))
+             (while (and (null p4-yw) (< k 20000)) (sleep-for 0.001) (setq k (1+ k)))
+             (list p4-yw (< k 20000) (thread-join th) (neomacs-thread-parallel-p th))))",
+    );
+    assert_eq!(
+        out, "(t t (2997 7 . 8) t)",
+        "the owner's flag appeared while Main slept"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// The park signal counts only on a poll's stop path, keeps the count
+/// across the park, and drops it on return, on error and on unwind (lead: a
+/// count left behind would make every later Main `thread-yield` give its
+/// interval back for nobody). It never touches the waiter bit Main's quit
+/// polls read. Drives `ParkSignal::poll`, the body of
+/// `OwnerSerial::poll_running`, with a stand-in for the poll.
+#[test]
+fn a_park_signal_is_raised_only_by_a_parking_poll_and_dropped_on_unwind() {
+    use super::driver_core::RingWaiter;
+    use super::keeper_driver::ParkSignal;
+    use neovm_value::tagged::gc::RendezvousError;
+    let waiter = RingWaiter::new_for_test();
+    let signal = ParkSignal::for_test(&waiter);
+    let quiet = |waiter: &RingWaiter| (waiter.owner_parked(), waiter.load_bits());
+    // The fast path (and a non-targeting stop): the batch is never called.
+    assert_eq!(signal.poll((), |(), _batch| 7, || Ok(Vec::new())), 7);
+    assert_eq!(quiet(&waiter), (false, 0));
+    // The stop path: counted from the batch until the poll returns, even
+    // when `acknowledge`'s Busy retry reuses the batch; the bits stay clear.
+    let seen = signal.poll(
+        (),
+        |(), batch| {
+            let _ = batch();
+            let _ = batch();
+            (waiter.owner_parked(), waiter.load_bits())
+        },
+        || Ok(Vec::new()),
+    );
+    assert_eq!(seen, (true, 0));
+    assert_eq!(quiet(&waiter), (false, 0));
+    // Two owners parked at once: the count, not a flag.
+    let outer = signal.poll(
+        (),
+        |(), batch| {
+            let _ = batch();
+            signal.poll(
+                (),
+                |(), inner| {
+                    let _ = inner();
+                    waiter.owner_parked()
+                },
+                || Ok(Vec::new()),
+            ) && waiter.owner_parked()
+        },
+        || Ok(Vec::new()),
+    );
+    assert!(outer);
+    assert_eq!(quiet(&waiter), (false, 0));
+    // A batch that fails (the poll returns before `acknowledge`).
+    let failed = signal.poll(
+        (),
+        |(), batch| batch().map(|_| ()),
+        || Err(RendezvousError::Capacity),
+    );
+    assert_eq!(failed, Err(RendezvousError::Capacity));
+    assert_eq!(quiet(&waiter), (false, 0));
+    // An unwind out of the parked poll.
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        signal.poll(
+            (),
+            |(), batch| -> () {
+                let _ = batch();
+                panic!("a parked poll unwinds")
+            },
+            || Ok(Vec::new()),
+        )
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(quiet(&waiter), (false, 0));
+}

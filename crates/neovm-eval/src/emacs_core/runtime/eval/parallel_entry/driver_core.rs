@@ -444,6 +444,12 @@ struct RingWaiterHook {
 
 struct RingWaiterInner {
     bits: sync::atomic::AtomicU64,
+    /// Parallel owners parked on a stop (`RingWaiter::park_owner`). Kept out
+    /// of `bits`, so the attention hook never mirrors it and Main's ordinary
+    /// quit polls never yield for it: only an explicit `thread-yield` reads
+    /// it (Green `Control::yield_peer_ready_or_parked`, one hand-back per
+    /// yield), and so does the end of a group interval.
+    parked_owners: sync::atomic::AtomicUsize,
     hook_installed: sync::atomic::AtomicBool,
     hook: sync::Mutex<Option<RingWaiterHook>>,
 }
@@ -504,6 +510,7 @@ impl RingWaiter {
     fn new() -> Self {
         Self(sync::Arc::new(RingWaiterInner {
             bits: sync::atomic::AtomicU64::new(0),
+            parked_owners: sync::atomic::AtomicUsize::new(0),
             hook_installed: sync::atomic::AtomicBool::new(false),
             hook: sync::Mutex::new(None),
         }))
@@ -512,6 +519,28 @@ impl RingWaiter {
     /// Whether a client is waiting behind the group's interval.
     pub(crate) fn raised(&self) -> bool {
         self.0.bits.load(sync::atomic::Ordering::Acquire) & Self::RING_WAITER_BIT != 0
+    }
+
+    /// Whether a parallel owner is parked on a stop: an owner whose safepoint
+    /// poll published for a stop and now waits for it to end. While the
+    /// keeper holds a stop for a Baton group's interval, that owner can run
+    /// again only once the interval ends, so Main's explicit `thread-yield`
+    /// ends it once (GNU's `thread-yield` lets another thread run, thread.c
+    /// `thread_yield_callback`). Not a `bits` flag and not a standing waiter:
+    /// a busy owner parks on every stop the keeper takes for Main, so Main's
+    /// quit polls or blocking waits reading it would hand every turn back
+    /// (slice 3.1's condition-wait row took 266 s that way).
+    pub(crate) fn owner_parked(&self) -> bool {
+        self.0.parked_owners.load(sync::atomic::Ordering::SeqCst) != 0
+    }
+
+    /// Count one parallel owner as parked until the guard drops (on the
+    /// owner's return from its park, or on unwind).
+    pub(crate) fn park_owner(&self) -> ParkedOwner<'_> {
+        self.0
+            .parked_owners
+            .fetch_add(1, sync::atomic::Ordering::SeqCst);
+        ParkedOwner { waiter: self }
     }
 
     /// Acquire load of all bits (`RING_WAITER_BIT | CLOSING_BIT`).
@@ -586,6 +615,21 @@ impl RingWaiter {
     #[cfg(test)]
     pub(crate) fn set_for_test(&self, raised: bool) {
         self.set(raised);
+    }
+}
+
+/// One parallel owner counted in [`RingWaiter::owner_parked`]; dropping it
+/// ends the count.
+pub(crate) struct ParkedOwner<'w> {
+    waiter: &'w RingWaiter,
+}
+
+impl Drop for ParkedOwner<'_> {
+    fn drop(&mut self) {
+        self.waiter
+            .0
+            .parked_owners
+            .fetch_sub(1, sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -946,6 +990,14 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         if let Some(group) = &self.group {
             group.waiter.set(raised);
         }
+    }
+
+    /// Whether a parallel owner is parked on the stop this group interval
+    /// holds ([`RingWaiter::owner_parked`]).
+    fn group_owner_parked(&self) -> bool {
+        self.group
+            .as_ref()
+            .is_some_and(|group| group.waiter.owner_parked())
     }
 
     /// Requests in the ring: queued owners, and the group's if it has one.
@@ -1452,7 +1504,14 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
             Settle::Retire(error) => Breach::Rendezvous(error),
         })?;
         match end {
-            IntervalEnd::Done if self.wake_pending || self.has_publishing_owners() => {
+            // An owner parked on this stop runs again only once the stop
+            // ends: a group that gave its turn back for it (an explicit
+            // `thread-yield`) must not be granted again inside the same stop.
+            IntervalEnd::Done
+                if self.wake_pending
+                    || self.has_publishing_owners()
+                    || self.group_owner_parked() =>
+            {
                 Ok(Step::End(batch))
             }
             IntervalEnd::Done => Ok(Step::Next(batch)),

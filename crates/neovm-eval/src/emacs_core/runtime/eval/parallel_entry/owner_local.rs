@@ -49,7 +49,7 @@ use crate::emacs_core::bytecode::owner_mode::{OwnerPollCause, OwnerPollWords, Ow
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::bytecode::vm::bytecode_frame_bytes;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Vm};
-use crate::emacs_core::eval::world::poll::poll_vm_back_edge;
+use crate::emacs_core::eval::world::poll::{PollOutcome, poll_vm_back_edge};
 use crate::emacs_core::jit::parallel::{
     NmjitCodeRegistry, NmjitPollStatus, assert_not_in_nmjit_leaf_call,
 };
@@ -419,13 +419,13 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
                 Instant::now() < deadline,
                 "a grant reached the leaving owner within 120 s"
             );
-            let polled = self.with_running_mutator(closed, |mutator| {
-                poll_vm_back_edge(mutator, || {
-                    Ok(OwnerRoots::new(ev, heap, &[], closed).into_vec())
-                })
-            });
+            let polled = self.poll_running(
+                closed,
+                |mutator, roots| poll_vm_back_edge(mutator, roots),
+                || Ok(OwnerRoots::new(ev, heap, &[], closed).into_vec()),
+            );
             assert!(
-                matches!(polled, Ok(Ok(_))),
+                matches!(polled, Ok(_)),
                 "the leaving owner's poll was refused: {polled:?}"
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -456,7 +456,8 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
 impl<A> OwnerLocalSection<'_, '_, '_, '_, A> {
     /// Read the running `Mutator` (its entry, its poll word). Shared only: a
     /// poll, which can park and publish, goes through
-    /// [`OwnerSerial::with_running_mutator`] and its closed-book proof.
+    /// [`OwnerSerial::poll_running`], which takes the closed-book proof and
+    /// carries the park signal.
     fn read_running_mutator<R>(
         &mut self,
         f: impl FnOnce(&Mutator<'_>) -> R,
@@ -486,18 +487,45 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
         })
     }
 
-    fn with_running_mutator<R>(
+    fn poll_running(
         &mut self,
         _closed: &RegionClosed,
-        f: impl FnOnce(&mut Mutator<'_>) -> R,
-    ) -> Result<R, RendezvousError> {
+        poll: impl FnOnce(
+            &mut Mutator<'_>,
+            &mut dyn FnMut() -> Result<Vec<SharedRoot>, RendezvousError>,
+        ) -> Result<PollOutcome, RendezvousError>,
+        roots: impl FnMut() -> Result<Vec<SharedRoot>, RendezvousError>,
+    ) -> Result<PollOutcome, RendezvousError> {
         let Phase::Local(state) = &mut self.phase else {
             return Err(RendezvousError::Busy);
         };
-        match state.port.running_mutator() {
-            Some(mutator) => Ok(f(mutator)),
-            None => Err(RendezvousError::Busy),
-        }
+        let Some((mutator, park)) = state.port.running_mutator_with_park() else {
+            return Err(RendezvousError::Busy);
+        };
+        park.poll(mutator, poll, roots)
+    }
+
+    fn native_extent_running(
+        &mut self,
+        _closed: &RegionClosed,
+        roots: &[SharedRoot],
+        body: &mut dyn FnMut(),
+    ) -> Result<(), RendezvousError> {
+        let Phase::Local(state) = &mut self.phase else {
+            return Err(RendezvousError::Busy);
+        };
+        let Some((mutator, park)) = state.port.running_mutator_with_park() else {
+            return Err(RendezvousError::Busy);
+        };
+        // The return to `Mode::Running` at the end of the extent waits out
+        // an open stop, so the signal is raised once the body is done.
+        let mut parked = None;
+        let returned = mutator.with_native_extent(roots, |_| {
+            body();
+            parked = Some(park.parking());
+        });
+        drop(parked);
+        returned.map(|_| ())
     }
 
     fn poll_word_load(&mut self) -> Result<u64, RendezvousError> {
@@ -786,17 +814,22 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         // word under the gate and publishes the Context's roots only when an
         // epoch targets this owner (the same wrapper VmExec's back edge
         // took; the poll-seam guard lists this site).
-        let polled = section.with_running_mutator(&closed, |mutator| {
-            poll_vm_back_edge(mutator, || {
-                Ok(OwnerRoots::new(ctx, heap, &[], &closed).into_vec())
-            })
-        });
+        let polled = section.poll_running(
+            &closed,
+            |mutator, roots| poll_vm_back_edge(mutator, roots),
+            || Ok(OwnerRoots::new(ctx, heap, &[], &closed).into_vec()),
+        );
+        #[cfg(test)]
+        super::super::parallel_exec::owner_ports::note_park_for_test(
+            super::super::parallel_exec::owner_ports::ParkSiteForTest::SerialVm,
+            &polled,
+        );
         match polled {
-            Ok(Ok(_outcome)) => {}
+            Ok(_outcome) => {}
             // A refused poll is a stop-protocol fault; the owner is detached
             // (no heap for a signal's data), so this fails closed as the
             // post-detach refusals do.
-            Ok(Err(error)) | Err(error) => {
+            Err(error) => {
                 panic!(
                     "neovm internal error: owner-mode poll refused between tickets \
                      (carrier TLS parked): {error:?}"

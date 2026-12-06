@@ -8,7 +8,8 @@
 #![forbid(unsafe_code)]
 
 use super::driver_core::{
-    self, Attempt, Batch, BatchVisitor, CustodyRefused, Head, KeeperOps, Refusal, Settle,
+    self, Attempt, Batch, BatchVisitor, CustodyRefused, Head, KeeperOps, ParkedOwner, Refusal,
+    RingWaiter, Settle,
 };
 pub(crate) use super::driver_core::{CollectRefusal, LendDrop};
 use super::keeper_custody::{
@@ -529,6 +530,9 @@ pub(crate) struct ChannelPort<'era> {
     inbox: mpsc::Sender<KeeperMsg>,
     grants: mpsc::Receiver<GrantMsg>,
     publishing_owners: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The era's ring waiter, where a safepoint park is counted
+    /// ([`ParkSignal`]). `None` for a port a row builds without an era.
+    park_waiter: Option<std::sync::Arc<RingWaiter>>,
 }
 
 struct PublishingGuard<'a> {
@@ -547,6 +551,70 @@ impl Drop for PublishingGuard<'_> {
         self.counter
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
+}
+
+/// What an owner raises while a safepoint poll has it parked on a stop
+/// (`Mutator::poll` published for the stop and waits in `restore_wait`),
+/// lent with the running Mutator by [`ChannelPort::running_mutator_with_park`].
+///
+/// A stop the keeper holds for a Baton-group interval (`Driver::serve_group`)
+/// ends only when the group gives its turn back, and an owner parked on it
+/// cannot request anything. The park is counted on the era's
+/// [`RingWaiter`] (`RingWaiter::park_owner`), which Main's explicit switch
+/// points read: a Main `thread-yield` then ends its interval and the stop is
+/// released, as GNU's `thread-yield` lets another thread run (thread.c
+/// `thread_yield_callback`). Main's quit polls do not read it.
+pub(crate) struct ParkSignal<'p> {
+    waiter: Option<&'p RingWaiter>,
+}
+
+impl<'p> ParkSignal<'p> {
+    /// The owner is about to park for a stop. The returned guard keeps the
+    /// count until it drops, on the owner's return from the park or on
+    /// unwind. A port with no era waiter (a row that builds its own port)
+    /// counts nothing.
+    pub(crate) fn parking(&self) -> ParkingGuard<'p> {
+        ParkingGuard {
+            _parked: self.waiter.map(RingWaiter::park_owner),
+        }
+    }
+
+    /// Run one safepoint poll on TARGET with this signal raised from the
+    /// first call of the poll's batch (the stop path: the gate confirmed a
+    /// targeting epoch, the owner is about to acknowledge and park) until
+    /// the poll returns or unwinds. A poll that never calls its batch (the
+    /// fast path, or a non-targeting stop) counts nothing.
+    pub(crate) fn poll<T, R>(
+        &self,
+        target: T,
+        poll: impl FnOnce(T, &mut dyn FnMut() -> Result<Vec<SharedRoot>, RendezvousError>) -> R,
+        mut roots: impl FnMut() -> Result<Vec<SharedRoot>, RendezvousError>,
+    ) -> R {
+        let mut parked = None;
+        let mut publish = || {
+            if parked.is_none() {
+                parked = Some(self.parking());
+            }
+            roots()
+        };
+        let outcome = poll(target, &mut publish);
+        drop(parked);
+        outcome
+    }
+
+    /// A signal over WAITER, for rows that drive it without an era.
+    #[cfg(test)]
+    pub(crate) fn for_test(waiter: &'p RingWaiter) -> Self {
+        Self {
+            waiter: Some(waiter),
+        }
+    }
+}
+
+/// An owner parked for a stop, counted on the era's [`RingWaiter`] (see
+/// [`ParkSignal::parking`]). Dropping it ends the count.
+pub(crate) struct ParkingGuard<'p> {
+    _parked: Option<ParkedOwner<'p>>,
 }
 
 /// How many times one request republishes before it refuses with `Retry`.
@@ -568,7 +636,15 @@ impl<'era> ChannelPort<'era> {
             inbox,
             grants,
             publishing_owners,
+            park_waiter: None,
         }
+    }
+
+    /// Count this owner's safepoint parks on the era's ring waiter
+    /// ([`ParkSignal`]).
+    pub(crate) fn with_park_waiter(mut self, waiter: Option<std::sync::Arc<RingWaiter>>) -> Self {
+        self.park_waiter = waiter;
+        self
     }
 
     /// The owner is done: tell the keeper and hand the mutator back for its
@@ -773,6 +849,22 @@ impl<'era> ChannelPort<'era> {
     /// published active book id.
     pub(crate) fn mutator_view(&self) -> &Mutator<'era> {
         &self.mutator
+    }
+
+    /// [`Self::running_mutator`] with the owner's [`ParkSignal`], for a
+    /// safepoint poll that may park on a stop.
+    pub(crate) fn running_mutator_with_park(
+        &mut self,
+    ) -> Option<(&mut Mutator<'era>, ParkSignal<'_>)> {
+        if self.native {
+            return None;
+        }
+        Some((
+            &mut self.mutator,
+            ParkSignal {
+                waiter: self.park_waiter.as_deref(),
+            },
+        ))
     }
 
     /// [`KeeperPort::request_turn`] publishing `roots` (the owner's

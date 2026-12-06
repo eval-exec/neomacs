@@ -2697,7 +2697,7 @@ impl Context {
             return Err(signal("error", vec![Value::string(refusal)]));
         }
         if self.with_green_runtime(|runtime| runtime.exit.get().is_some())
-            || control.yield_peer_ready(key)
+            || control.yield_peer_ready_or_parked(key)
         {
             self.green_wait(Wait::Runnable)?;
             // If an idle `read_char` yielded a pending `C-g` turn back to this

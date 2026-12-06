@@ -1111,6 +1111,65 @@ fn nmjit_poll_word_delivers_thread_signal_to_running_native_loop() {
     ctx.green_teardown();
 }
 
+/// Ring waiter (#20466) regression row: a parallel owner parked on a stop
+/// must not cost Main its turns. A worker in a long compiled native loop
+/// parks on every stop the keeper takes for Main. When that park was a
+/// standing "waiter" read at Main's switch points, Main's condition-wait
+/// wake-up handed every turn straight back (Case (ii), then End), and this
+/// hand-off took 266 s instead of 0.15 s; only an explicit `thread-yield`
+/// may hand a turn to a parked owner, once. The same shape as
+/// `nmjit_poll_word_delivers_thread_signal_to_running_native_loop`, timed:
+/// the worker's notify, Main's wake-up and `(sleep-for 0.1)` must finish
+/// well within the bound (10 s).
+#[test]
+fn nmjit_parked_native_owner_does_not_slow_mains_condition_wait_wakeup() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, R1_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+    assert_eq!(eval_printed(&mut ctx, "(s31-hot-loop 100)"), "4950");
+    let t0 = std::time::Instant::now();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (setq s31-pk-mx (make-mutex \"s31-pk-mx\"))
+               (setq s31-pk-cv (make-condition-variable s31-pk-mx \"s31-pk-cv\"))
+               (setq s31-pk-entered nil)
+               (fset 's31-pk-ready
+                     (lambda ()
+                       (mutex-lock s31-pk-mx)
+                       (setq s31-pk-entered t)
+                       (condition-notify s31-pk-cv)
+                       (mutex-unlock s31-pk-mx)))
+               (let ((worker-fn (s31-bc 0 '(192 32 136 193 194 33 135)
+                                        [s31-pk-ready s31-hot-loop 20000000000] 4)))
+                 (mutex-lock s31-pk-mx)
+                 (setq s31-pk-th (neomacs-make-parallel-thread worker-fn \"s31-pk\"))
+                 (while (null s31-pk-entered)
+                   (condition-wait s31-pk-cv))
+                 (mutex-unlock s31-pk-mx))
+               (sleep-for 0.1)
+               (neomacs-thread-parallel-p s31-pk-th))",
+        ),
+        "t"
+    );
+    let elapsed = t0.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "Main's condition-wait wake-up beside a parked native owner took {elapsed:?}"
+    );
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (thread-signal s31-pk-th 'error '(\"s31-pk-stop\"))
+               (condition-case e (thread-join s31-pk-th) (error e)))",
+        ),
+        "(error \"s31-pk-stop\")"
+    );
+    ctx.green_teardown();
+}
+
 /// `S1` regression row (Main `C-g` quit):
 /// Open era, Main executes a long compiled `nmjit` loop (`s31-hot-loop 2000000000`),
 /// while another OS thread raises `quit_requested.request()` after 15 ms.

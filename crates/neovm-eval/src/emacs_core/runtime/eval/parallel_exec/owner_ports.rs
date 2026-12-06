@@ -80,15 +80,38 @@ pub(crate) trait OwnerSerial {
     /// stop-protocol fault.
     fn close_book(&mut self) -> Result<RegionClosed, RendezvousError>;
 
-    /// Lend the owner's `Mutator` in `Mode::Running` for one poll, which may
-    /// park the owner and publish its roots, so it takes the closed-book
-    /// proof. `Err` when the owner is not between tickets (a contract
-    /// fault: the ports only run in that state).
-    fn with_running_mutator<R>(
+    /// One safepoint poll of the owner's `Mutator` in `Mode::Running`, which
+    /// may park the owner and publish its roots, so it takes the closed-book
+    /// proof. `poll` is the `world/poll.rs` wrapper for the site; the batch
+    /// closure it is handed runs `roots` only once a stop targets this owner,
+    /// just before the owner parks. From then until the poll returns (or
+    /// unwinds) the owner counts as publishing and has woken the keeper
+    /// (`keeper_driver::ParkSignal`), so a stop held for a Baton group's
+    /// interval ends at the group's next switch point instead of waiting
+    /// on an owner that cannot request. The fast path (no stop requested)
+    /// is the wrapper's single poll-word load. `Err` when the owner is not
+    /// between tickets (a contract fault: the ports only run in that state).
+    fn poll_running(
         &mut self,
         closed: &RegionClosed,
-        f: impl FnOnce(&mut Mutator<'_>) -> R,
-    ) -> Result<R, RendezvousError>;
+        poll: impl FnOnce(
+            &mut Mutator<'_>,
+            &mut dyn FnMut() -> Result<Vec<SharedRoot>, RendezvousError>,
+        ) -> Result<PollOutcome, RendezvousError>,
+        roots: impl FnMut() -> Result<Vec<SharedRoot>, RendezvousError>,
+    ) -> Result<PollOutcome, RendezvousError>;
+
+    /// Run `body` with the owner `NativeStopped` publishing `roots`
+    /// (`Mutator::with_native_extent`), under the closed-book proof. The
+    /// return to `Mode::Running` waits out a stop that is open, so it raises
+    /// the same park signal as [`Self::poll_running`] for the span of that
+    /// return.
+    fn native_extent_running(
+        &mut self,
+        closed: &RegionClosed,
+        roots: &[SharedRoot],
+        body: &mut dyn FnMut(),
+    ) -> Result<(), RendezvousError>;
 
     /// Acquire load of this owner's rendezvous `poll_word` (`JIT-MODERN-r1` Q4).
     fn poll_word_load(&mut self) -> Result<u64, RendezvousError>;
@@ -287,6 +310,39 @@ pub(crate) fn owner_admission_of(ops: &[Op]) -> (OwnerAdmissionGeneration, bool)
     (owner_admission_policy(), ops_admit_owner_local(ops))
 }
 
+/// Test-only: the owner poll sites, for counting where an owner parked.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ParkSiteForTest {
+    /// `SerialOwnerPort::stop_or_interrupt` (the serial VM's back edges).
+    SerialVm = 0,
+    /// [`OwnerPoll`]'s back edge, call and serial-request polls (VmExec).
+    VmExec = 1,
+    /// [`OwnerPoll`]'s `nmjit` safepoint.
+    Nmjit = 2,
+}
+
+#[cfg(test)]
+static PARKS_FOR_TEST: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// Test-only: count a poll at SITE that parked on a stop (`Resumed`).
+#[cfg(test)]
+pub(crate) fn note_park_for_test(
+    site: ParkSiteForTest,
+    outcome: &Result<PollOutcome, RendezvousError>,
+) {
+    if matches!(outcome, Ok(PollOutcome::Resumed { .. })) {
+        PARKS_FOR_TEST[site as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Test-only: how many polls at SITE parked on a stop in this process.
+#[cfg(test)]
+pub(crate) fn parks_for_test(site: ParkSiteForTest) -> u64 {
+    PARKS_FOR_TEST[site as usize].load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The owner's poll capability over its `Mutator`, publishing the arena
 /// scan at every stop (the production `VmEraPoll`).
 pub(crate) struct OwnerPoll<S> {
@@ -309,8 +365,10 @@ impl<S: OwnerSerial> OwnerPoll<S> {
         let mut section = self.section.borrow_mut();
         let heap = section.heap();
         let closed = section.close_book()?;
-        let mut roots = || arena_roots(arena, heap);
-        section.with_running_mutator(&closed, |mutator| poll(mutator, &mut roots))?
+        let outcome = section.poll_running(&closed, poll, || arena_roots(arena, heap));
+        #[cfg(test)]
+        note_park_for_test(ParkSiteForTest::VmExec, &outcome);
+        outcome
     }
 }
 
@@ -349,10 +407,14 @@ impl<S: OwnerSerial> VmPoll for OwnerPoll<S> {
         let mut section = self.section.borrow_mut();
         let heap = section.heap();
         let closed = section.close_book()?;
-        let _outcome = section.with_running_mutator(&closed, |mutator| {
-            let mut roots = || build_roots(heap);
-            poll_nmjit_safepoint(mutator, &mut roots)
-        })??;
+        let outcome = section.poll_running(
+            &closed,
+            |mutator, roots| poll_nmjit_safepoint(mutator, roots),
+            || build_roots(heap),
+        );
+        #[cfg(test)]
+        note_park_for_test(ParkSiteForTest::Nmjit, &outcome);
+        let _outcome = outcome?;
         let word = section.poll_word_load()?;
         if word
             & (neovm_value::tagged::gc::MutatorEntry::POLL_SIGNAL_PENDING
@@ -373,10 +435,7 @@ impl<S: OwnerSerial> VmPoll for OwnerPoll<S> {
         let heap = section.heap();
         let closed = section.close_book()?;
         let roots = roots.engine_roots(heap)?;
-        let _ret = section.with_running_mutator(&closed, |mutator| {
-            mutator.with_native_extent(&roots, |_| body())
-        })??;
-        Ok(())
+        section.native_extent_running(&closed, &roots, body)
     }
 }
 

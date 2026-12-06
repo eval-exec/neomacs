@@ -1317,6 +1317,13 @@ pub(crate) struct EraLink {
     /// in `GroupPort::await_world()`.
     port: Option<GroupPort>,
     turn: GroupTurn,
+    /// Set by a `thread-yield` that found a parallel owner parked on the
+    /// stop this interval holds ([`Control::yield_peer_ready_or_parked`]);
+    /// the next era transfer consumes it and gives the interval back once
+    /// (Case (ii)). One-shot on purpose: a busy owner parks on every stop the
+    /// keeper takes for Main, so a standing "owner parked" condition would
+    /// hand every switch point back and Main would never keep a turn.
+    yield_to_parked_owner: bool,
 }
 
 impl std::fmt::Debug for EraLink {
@@ -4693,6 +4700,27 @@ impl Control {
         self.yield_peer_ready_at(me, Instant::now())
     }
 
+    /// [`Self::yield_peer_ready`] for an explicit `thread-yield`: also true
+    /// when a parallel owner is parked on the stop the open era's interval
+    /// holds (`RingWaiter::owner_parked`). GNU's `thread-yield` lets another
+    /// thread run (thread.c `thread_yield_callback`); such an owner runs again
+    /// only once the interval ends, so this marks the era for one hand-back
+    /// that the next era transfer consumes (`EraLink::yield_to_parked_owner`).
+    /// Main's quit polls and its blocking waits do not come here.
+    pub(crate) fn yield_peer_ready_or_parked(&self, me: ThreadKey) -> bool {
+        if self.yield_peer_ready(me) {
+            return true;
+        }
+        let mut state = self.state();
+        match &mut state.era {
+            EraState::EraOpen(era) if era.waiter.owner_parked() => {
+                era.yield_to_parked_owner = true;
+                true
+            }
+            EraState::EraOpen(_) | EraState::SoloActive | EraState::SoloSurrendered => false,
+        }
+    }
+
     pub(crate) fn yield_peer_ready_at(&self, me: ThreadKey, now: Instant) -> bool {
         let mut state = self.state();
         if state.closing
@@ -5501,13 +5529,15 @@ impl Control {
             requester: Some(requester),
             port: Some(port),
             turn: GroupTurn::Idle,
+            yield_to_parked_owner: false,
         });
         Ok(())
     }
 
     /// Lock-free clone of the open era's `RingWaiter` handle for Main's `nmjit`
-    /// safepoint poll (`S1`), falling back to `self.state()` only after era reuse.
-    #[cfg(feature = "jit")]
+    /// safepoint poll (`S1`) and for each parallel owner's park count
+    /// (`ChannelPort::with_park_waiter`), falling back to `self.state()` only
+    /// after era reuse.
     pub(crate) fn era_ring_waiter_handle(&self) -> Option<Arc<RingWaiter>> {
         if !self
             .era_waiter_reused
@@ -6720,7 +6750,11 @@ impl Control {
             let step = {
                 let mut state = self.state();
                 let eligible_now = self.has_eligible_owner_now(&mut state);
-                if self.era_ring_waiter(&state) {
+                let yield_to_parked = match &mut state.era {
+                    EraState::EraOpen(era) => std::mem::take(&mut era.yield_to_parked_owner),
+                    EraState::SoloActive | EraState::SoloSurrendered => false,
+                };
+                if self.era_ring_waiter(&state) || yield_to_parked {
                     if eligible_now {
                         let EraState::EraOpen(era) = &mut state.era else {
                             std::process::abort();

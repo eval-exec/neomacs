@@ -1349,7 +1349,8 @@ fn run_parallel_opt_in_owner<'era>(
     let wake_inbox = inbox.clone();
     let mutator = activate_owner_permit(permit, home, &wake_inbox);
     control.bind_parallel_poll_entry(thread_key, mutator.entry());
-    let mut port = ChannelPort::new(home.owner, mutator, inbox, grants, publishing_owners);
+    let mut port = ChannelPort::new(home.owner, mutator, inbox, grants, publishing_owners)
+        .with_park_waiter(control.era_ring_waiter_handle());
 
     // Acquire our first SerialSeat BEFORE touching World or constructing Context.
     let bootstrap_witness = super::serial_park::RootlessTurnWitness::bootstrap_before_context(
