@@ -526,3 +526,104 @@ fn emacs_mule_translation_file_callback_count_uses_live_inserted_chars_protocol(
         ]],
     );
 }
+
+// Replacement callback point/unwind RED observed on frozen 163974504d.
+#[test]
+fn emacs_mule_translation_file_replace_defers_point_restore_until_pipeline_exit() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defvar df-replace-original nil)
+(defvar df-replace-events nil)
+(defvar df-replace-mode nil)
+(defun df-replace-after (inserted &optional visit)
+  (push (list 'before inserted visit (point) (point-min) (point-max)) df-replace-events)
+  (when (memq df-replace-mode '(move-end)) (goto-char (point-max)))
+  (when (memq df-replace-mode '(move-start float-move-start)) (goto-char (point-min)))
+  (let ((result (funcall df-replace-original inserted visit)))
+    (push (list 'after result (point) (point-min) (point-max)) df-replace-events)
+    (cond ((eq df-replace-mode 'zero) 0)
+          ((eq df-replace-mode 'invalid) 7)
+          ((memq df-replace-mode '(float float-move-start)) 1.5)
+          (t result))))
+(defun df-replace-case (file label prefix visit replace &optional mode)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (when prefix (insert prefix))
+    (let* ((coding-system-for-read 'utf-8-dos)
+           (set-auto-coding-function nil)
+           (file-coding-system-alist nil)
+           (df-replace-events nil)
+           (df-replace-mode mode)
+           (result (condition-case err
+                       (list 'count (nth 1 (insert-file-contents file visit nil nil replace)))
+                     (error (list 'error err)))))
+      (list label result (string-to-list (buffer-string)) (point)
+            (and buffer-file-name t) (nreverse df-replace-events)))))
+(let ((file (make-temp-file "df-file-replace-point-"))
+      (df-replace-original (symbol-function 'after-insert-file-set-coding)))
+  (unwind-protect
+      (progn
+        (let ((coding-system-for-write 'no-conversion))
+          (write-region (unibyte-string #xff 13 10) nil file nil 'silent))
+        (fset 'after-insert-file-set-coding #'df-replace-after)
+        (list (df-replace-case file 'visit nil t nil)
+              (df-replace-case file 'replace "old" nil t)
+              (df-replace-case file 'visit-replace "old" t t)
+              (df-replace-case file 'identical (unibyte-string #xff 10) nil t)
+              (df-replace-case file 'ordinary "PRE" nil nil)
+              (mapcar (lambda (mode) (df-replace-case file mode "old" nil t mode))
+                      '(zero invalid float move-end move-start float-move-start))))
+    (fset 'after-insert-file-set-coding df-replace-original)
+    (delete-file file))))"###,
+        expect![[
+            r###""OK ((visit (count 2) (255 10) 1 t ((before 2 t 1 1 3) (after 2 1 1 3))) (replace (count 2) (255 10) 3 nil ((before 2 nil 1 1 3) (after 2 1 1 3))) (visit-replace (count 2) (255 10) 3 t ((before 2 t 1 1 3) (after 2 1 1 3))) (identical (count 0) (255 10) 3 nil ((before 0 nil 3 1 3) (after 0 3 1 3))) (ordinary (count 2) (80 82 69 255 10) 4 nil ((before 2 nil 4 1 6) (after 2 4 1 6))) ((zero (count 0) (255 10) 3 nil ((before 2 nil 1 1 3) (after 2 1 1 3))) (invalid (error (wrong-type-argument inserted-chars 7)) (255 10) 3 nil ((before 2 nil 1 1 3) (after 2 1 1 3))) (float (error (wrong-type-argument inserted-chars 1.5)) (255 10) 3 nil ((before 2 nil 1 1 3) (after 2 1 1 3))) (move-end (error (wrong-type-argument inserted-chars 2)) (255 10) 3 nil ((before 2 nil 1 1 3) (after 2 3 1 3))) (move-start (count 2) (255 10) 3 nil ((before 2 nil 1 1 3) (after 2 1 1 3))) (float-move-start (error (wrong-type-argument inserted-chars 1.5)) (255 10) 3 nil ((before 2 nil 1 1 3) (after 2 1 1 3)))))""###
+        ]],
+    );
+}
+
+// Replacement callback point/unwind RED observed on frozen 163974504d.
+#[test]
+fn emacs_mule_translation_file_replace_unwind_restores_marker_in_current_buffer() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defvar df-replace-switch-target nil)
+(defvar df-replace-switch-mode nil)
+(defun df-replace-switch-after (_inserted &optional _visit)
+  (set-buffer df-replace-switch-target)
+  (if (eq df-replace-switch-mode 'signal) (error "replace-phase-test") 1.5))
+(defun df-replace-switch-case (file mode)
+  (let ((origin (generate-new-buffer " *df-replace-origin*"))
+        (other (generate-new-buffer " *df-replace-other*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer other (insert "0123456789") (goto-char 8))
+          (with-current-buffer origin
+            (set-buffer-multibyte nil)
+            (insert "old")
+            (let* ((coding-system-for-read 'utf-8-dos)
+                   (df-replace-switch-target other)
+                   (df-replace-switch-mode mode)
+                   (result (condition-case err
+                               (insert-file-contents file nil nil nil t)
+                             (error (list 'error err)))))
+              (list mode result (eq (current-buffer) other) (point)
+                    (with-current-buffer origin (point))
+                    (with-current-buffer origin (string-to-list (buffer-string)))))))
+      (kill-buffer origin)
+      (kill-buffer other))))
+(let ((file (make-temp-file "df-replace-switch-"))
+      (saved (symbol-function 'after-insert-file-set-coding)))
+  (unwind-protect
+      (progn
+        (let ((coding-system-for-write 'no-conversion))
+          (write-region (unibyte-string #xff 13 10) nil file nil 'silent))
+        (fset 'after-insert-file-set-coding #'df-replace-switch-after)
+        (list (df-replace-switch-case file 'signal)
+              (df-replace-switch-case file 'float)))
+    (fset 'after-insert-file-set-coding saved)
+    (delete-file file))))"###,
+        expect![[
+            r###""OK ((signal (error (error \"replace-phase-test\")) t 3 1 (255 10)) (float (error (wrong-type-argument inserted-chars 1.5)) t 3 1 (255 10)))""###
+        ]],
+    );
+}
