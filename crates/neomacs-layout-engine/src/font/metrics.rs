@@ -5501,53 +5501,74 @@ fn realize_frame_char_fonts(
     // screen. Bounded by the number of distinct non-ASCII chars/clusters
     // visible, not by grid size.
     let mut wanted: Vec<(FaceId, char)> = Vec::new();
-    let mut seen: std::collections::HashSet<(FaceId, char)> = std::collections::HashSet::new();
     let mut wanted_clusters: Vec<(FaceId, Box<str>)> = Vec::new();
-    let mut seen_clusters: std::collections::HashSet<(FaceId, Box<str>)> =
-        std::collections::HashSet::new();
-    let mut collect_row = |row: &GlyphRow| {
-        if !row.enabled {
-            return;
-        }
-        for area in &row.glyphs {
-            for glyph in area {
-                if glyph.padding {
-                    continue;
-                }
-                let repr = match &glyph.glyph_type {
-                    GlyphType::Char { ch } => {
-                        if crate::composition::is_composition_joiner(*ch) {
-                            continue;
-                        }
-                        *ch
+    {
+        let mut seen: rustc_hash::FxHashSet<(FaceId, char)> = rustc_hash::FxHashSet::default();
+        let mut seen_clusters: rustc_hash::FxHashSet<(FaceId, &str)> =
+            rustc_hash::FxHashSet::default();
+        fn collect_row<'a>(
+            row: &'a GlyphRow,
+            seen: &mut rustc_hash::FxHashSet<(FaceId, char)>,
+            wanted: &mut Vec<(FaceId, char)>,
+            seen_clusters: &mut rustc_hash::FxHashSet<(FaceId, &'a str)>,
+            wanted_clusters: &mut Vec<(FaceId, Box<str>)>,
+        ) {
+            if !row.enabled {
+                return;
+            }
+            for area in &row.glyphs {
+                for glyph in area {
+                    if glyph.padding {
+                        continue;
                     }
-                    GlyphType::Composite { text } | GlyphType::AutomaticComposite { text, .. } => {
-                        if seen_clusters.insert((glyph.face_id, text.clone())) {
-                            wanted_clusters.push((glyph.face_id, text.clone()));
+                    let repr = match &glyph.glyph_type {
+                        GlyphType::Char { ch } => {
+                            if crate::composition::is_composition_joiner(*ch) {
+                                continue;
+                            }
+                            *ch
                         }
-                        match crate::composition::representative_char_for_cluster(text) {
-                            Some(ch) => ch,
-                            None => continue,
+                        GlyphType::Composite { text }
+                        | GlyphType::AutomaticComposite { text, .. } => {
+                            if seen_clusters.insert((glyph.face_id, text.as_ref())) {
+                                wanted_clusters.push((glyph.face_id, text.clone()));
+                            }
+                            match crate::composition::representative_char_for_cluster(text) {
+                                Some(ch) => ch,
+                                None => continue,
+                            }
                         }
+                        _ => continue,
+                    };
+                    if seen.insert((glyph.face_id, repr)) {
+                        wanted.push((glyph.face_id, repr));
                     }
-                    _ => continue,
-                };
-                if seen.insert((glyph.face_id, repr)) {
-                    wanted.push((glyph.face_id, repr));
                 }
             }
         }
-    };
-    for entry in &state.window_matrices {
-        for row in &entry.matrix.rows {
-            collect_row(row);
+        for entry in &state.window_matrices {
+            for row in &entry.matrix.rows {
+                collect_row(
+                    row,
+                    &mut seen,
+                    &mut wanted,
+                    &mut seen_clusters,
+                    &mut wanted_clusters,
+                );
+            }
         }
-    }
-    for band in state.frame_chrome.bands() {
-        if let neomacs_display_protocol::frame_chrome::FrameChromeContent::DisplayRow(content) =
-            band.content()
-        {
-            collect_row(content.row());
+        for band in state.frame_chrome.bands() {
+            if let neomacs_display_protocol::frame_chrome::FrameChromeContent::DisplayRow(content) =
+                band.content()
+            {
+                collect_row(
+                    content.row(),
+                    &mut seen,
+                    &mut wanted,
+                    &mut seen_clusters,
+                    &mut wanted_clusters,
+                );
+            }
         }
     }
 
