@@ -4149,6 +4149,7 @@ dependencies = [
  "neomacs-font-materializer",
  "neomacs-infra",
  "neomacs-layout-engine",
+ "neomacs-test-env",
  "neomacs-test-fonts",
  "neomacs-video",
  "objc2-core-foundation",

@@ -30,7 +30,9 @@ fn decode_data(bytes: &[u8], frame: u64, policy: ImageAnimationPolicy) -> Option
 }
 
 fn with_file(bytes: &[u8], name: &str, test: impl FnOnce(&str)) {
-    let directory = std::path::Path::new("tmp/svg-forms").join(std::process::id().to_string());
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("svg-forms").expect("create SVG fixture scratch");
+    let directory = scratch.path().to_path_buf();
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join(name);
     std::fs::write(&path, bytes).unwrap();
