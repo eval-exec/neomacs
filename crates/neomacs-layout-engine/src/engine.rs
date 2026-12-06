@@ -7630,9 +7630,21 @@ impl LayoutEngine {
                 return None;
             }
             if selective_display > 0 && selective_display < i32::MAX {
-                let mut col = 0usize;
-                let mut scan = cand_byte;
+                // GNU `indented_beyond_p` (`src/indent.c:1097-1106`): blank
+                // lines inherit the preceding non-empty line's indentation,
+                // and lines with `position_indentation >= selective_display`
+                // are hidden.
                 let zv_byte = buffer.point_max_emacs_byte_pos();
+                let mut check_byte = cand_byte;
+                while check_byte > begv_byte && buffer.emacs_byte_at_pos(check_byte) == Some(b'\n')
+                {
+                    let prev_search = EmacsBytePos::new(check_byte.get().saturating_sub(1));
+                    check_byte = buffer
+                        .prev_newline_emacs_byte(prev_search, begv_byte)
+                        .map_or(begv_byte, |p| EmacsBytePos::new(p.get().saturating_add(1)));
+                }
+                let mut col = 0usize;
+                let mut scan = check_byte;
                 while scan < zv_byte {
                     match buffer.emacs_byte_at_pos(scan) {
                         Some(b' ') => col += 1,
@@ -7641,7 +7653,7 @@ impl LayoutEngine {
                     }
                     scan = EmacsBytePos::new(scan.get().saturating_add(1));
                 }
-                if col > selective_display as usize {
+                if col >= selective_display as usize {
                     cur_byte = nl_byte;
                     continue;
                 }

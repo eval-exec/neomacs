@@ -2521,10 +2521,7 @@ impl<'a> BufferSourceSelectiveDisplayContext<'a> {
     ) -> BufferSourceSelectiveDisplayHiddenLines {
         let mut hidden_line_count = 0;
         while position.byte_idx() < self.text.len() {
-            let Some(indent) = self.indentation_columns_at(position.byte_idx()) else {
-                break;
-            };
-            if indent <= self.selective_display {
+            if !self.indented_beyond_p(position.byte_idx()).unwrap_or(false) {
                 break;
             }
 
@@ -2547,6 +2544,23 @@ impl<'a> BufferSourceSelectiveDisplayContext<'a> {
         let hidden_lines = self.skip_hidden_indented_lines_after_line_break(position);
         hidden_lines.apply_to_line_numbers(line_numbers);
         hidden_lines
+    }
+
+    /// GNU `indented_beyond_p` (`src/indent.c:1097-1106`): blank lines inherit
+    /// the indentation of the preceding non-empty line, and a line is hidden
+    /// when `position_indentation >= selective_display`.
+    fn indented_beyond_p(self, mut byte_idx: usize) -> Option<bool> {
+        if byte_idx >= self.text.len() {
+            return None;
+        }
+        while byte_idx > 0 && self.text[byte_idx] == b'\n' {
+            byte_idx -= 1;
+            while byte_idx > 0 && self.text[byte_idx - 1] != b'\n' {
+                byte_idx -= 1;
+            }
+        }
+        let indent = self.indentation_columns_at(byte_idx)?;
+        Some(indent >= self.selective_display)
     }
 
     fn indentation_columns_at(self, mut byte_idx: usize) -> Option<i32> {

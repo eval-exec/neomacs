@@ -2162,8 +2162,11 @@ fn buffer_selective_display_context_reports_exhausted_carriage_return_tail() {
 
 #[test]
 fn buffer_selective_display_context_skips_hidden_indented_lines() {
+    // GNU `indented_beyond_p` (src/indent.c:1105) hides lines with
+    // `position_indentation >= selective_display`; with `selective_display = 2`,
+    // indents 2 and 4 are hidden while indent 1 remains visible.
     let text = b"  hidden\n\talso\n visible\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 1, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
     let mut position = DisplaySourceTextPosition::new(0, 0);
     let mut line_numbers = LineNumberRenderState::new(true, 7, 9);
 
@@ -2185,7 +2188,7 @@ fn buffer_selective_display_context_skips_hidden_indented_lines() {
 #[test]
 fn buffer_selective_display_context_applies_hidden_indented_lines_after_line_break() {
     let text = b"  hidden\n\talso\n visible\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 1, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
     let mut position = DisplaySourceTextPosition::new(0, 0);
     let mut line_numbers = LineNumberRenderState::new(true, 7, 9);
 
@@ -2221,13 +2224,42 @@ fn buffer_selective_display_context_apply_hidden_indented_lines_noops_when_disab
 #[test]
 fn buffer_selective_display_context_keeps_visible_indented_line() {
     let text = b" visible\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 1, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
     let mut position = DisplaySourceTextPosition::new(0, 0);
 
     let hidden_lines = context.skip_hidden_indented_lines_after_line_break(&mut position);
 
     assert_eq!(hidden_lines.hidden_line_count(), 0);
     assert_eq!(position, DisplaySourceTextPosition::new(0, 0));
+}
+
+#[test]
+fn buffer_selective_display_context_hides_equal_indent_and_trailing_blank_lines() {
+    // GNU `indented_beyond_p` (src/indent.c:1097-1106): indent == selective_display
+    // is hidden, and blank lines inherit the preceding non-empty line's indentation.
+    let text = b"hdr\n  eq\n\n one\n";
+    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
+    let mut position = DisplaySourceTextPosition::new(b"hdr\n".len(), b"hdr\n".len() as i64);
+
+    let hidden_lines = context.skip_hidden_indented_lines_after_line_break(&mut position);
+
+    assert_eq!(hidden_lines.hidden_line_count(), 2);
+    assert_eq!(
+        position,
+        DisplaySourceTextPosition::new(b"hdr\n  eq\n\n".len(), b"hdr\n  eq\n\n".len() as i64)
+    );
+
+    // A blank line following a visible header inherits the header's indent (0 < 2)
+    // and therefore stays visible.
+    let visible_blank = b"hdr\n\n  eq\n one\n";
+    let vis_context = BufferSourceSelectiveDisplayContext::new(visible_blank, 2, 4);
+    let mut vis_pos = DisplaySourceTextPosition::new(b"hdr\n".len(), b"hdr\n".len() as i64);
+    let vis_hidden = vis_context.skip_hidden_indented_lines_after_line_break(&mut vis_pos);
+    assert_eq!(vis_hidden.hidden_line_count(), 0);
+    assert_eq!(
+        vis_pos,
+        DisplaySourceTextPosition::new(b"hdr\n".len(), b"hdr\n".len() as i64)
+    );
 }
 
 #[test]
