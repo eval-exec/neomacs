@@ -297,3 +297,46 @@ fn emacs_mule_translation_file_post_read_precedes_after_change_and_keeps_point()
         ]],
     );
 }
+
+// Additional preparation-mode RED observed on frozen 2f5db400f8.
+#[test]
+fn emacs_mule_translation_destination_mode_follows_before_change() {
+    assert_oracle_parity_expect(
+        r###"(progn
+(defvar df-mode-target nil)
+(defvar df-mode-called nil)
+(defun df-mode-before (_beg _end)
+  (setq df-mode-called t)
+  (set-buffer-multibyte df-mode-target))
+(defun df-mode-case (initial target active hook)
+  (with-temp-buffer
+    (set-buffer-multibyte initial)
+    (insert "PRESUFFIX")
+    (goto-char 4)
+    (let ((df-mode-called nil)
+          (df-mode-target target)
+          (enable-character-translation t)
+          (standard-translation-table-for-decode
+           (when active (let ((table (make-char-table 'translation-table)))
+                          (aset table ?a ?Z) table))))
+      (when hook (add-hook 'before-change-functions #'df-mode-before nil t))
+      (let ((result (condition-case err
+                        (decode-coding-string (concat "a" (unibyte-string #x81 #xe9) "---")
+                                              'emacs-mule-unix nil (current-buffer))
+                      (error (list 'error err)))))
+        (list initial target active hook result df-mode-called
+              enable-multibyte-characters (string-to-list (buffer-string)) (point))))))
+(list
+ (df-mode-case nil t nil t)
+ (df-mode-case nil t t t)
+ (df-mode-case t nil nil t)
+ (df-mode-case t nil t t)
+ (df-mode-case nil nil nil nil)
+ (df-mode-case nil nil t nil)
+ (df-mode-case t t nil nil)
+ (df-mode-case t t t nil)))"###,
+        expect![[
+            r###""OK ((nil t nil t 5 t t (80 82 69 97 233 45 45 45 83 85 70 70 73 88) 4) (nil t t t 5 t t (80 82 69 90 233 45 45 45 83 85 70 70 73 88) 4) (t nil nil t 5 t nil (80 82 69 97 195 169 45 45 45 83 85 70 70 73 88) 4) (t nil t t 5 t nil (80 82 69 90 195 169 45 45 45 83 85 70 70 73 88) 4) (nil nil nil nil 5 nil nil (80 82 69 97 195 169 45 45 45 83 85 70 70 73 88) 4) (nil nil t nil 5 nil nil (80 82 69 90 195 169 45 45 45 83 85 70 70 73 88) 4) (t t nil nil 5 nil t (80 82 69 97 233 45 45 45 83 85 70 70 73 88) 4) (t t t nil 5 nil t (80 82 69 90 233 45 45 45 83 85 70 70 73 88) 4))""###
+        ]],
+    );
+}
