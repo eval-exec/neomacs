@@ -3920,6 +3920,7 @@ dependencies = [
  "neomacs-infra",
  "neomacs-layout-engine",
  "neomacs-renderer-wgpu",
+ "neomacs-test-env",
  "neomacs-video",
  "neomacs-video-model",
  "neomacs-webview",

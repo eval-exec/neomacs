@@ -7,6 +7,7 @@ use crate::thread_comm::{
     AssetCommand, InputEvent, LifecycleCommand, RenderCommand, ThreadComms, WindowCommand,
 };
 use neomacs_display_protocol::ImageCacheUsage;
+use neomacs_test_env::TestScratchDir;
 use neovm_core::keyboard::{FrontendKey, InputEvent as CoreInput, Key};
 use serde_json::{Value, json};
 use std::{
@@ -89,19 +90,13 @@ fn assert_complete(result: &Value) {
 
 struct OwnedFixture {
     child: Child,
-    path: PathBuf,
+    path: TestScratchDir,
     reaped: bool,
 }
 
 impl OwnedFixture {
     fn spawn(label: &str) -> Self {
-        let root = neomacs_infra::workspace_root().join("tmp/input-backpressure");
-        fs::create_dir_all(&root).unwrap();
-        let path = tempfile::Builder::new()
-            .prefix(label)
-            .tempdir_in(root)
-            .unwrap()
-            .keep();
+        let path = TestScratchDir::new(&format!("input-{label}")).unwrap();
         eprintln!("input backpressure artifacts: {}", path.display());
         let child = Command::new(std::env::current_exe().unwrap())
             .args([
@@ -111,21 +106,22 @@ impl OwnedFixture {
                 "--nocapture",
                 "--test-threads=1",
             ])
-            .env(DIRECTORY, &path)
+            .env(DIRECTORY, path.path())
             .stdin(Stdio::null())
             .stdout(fs::File::create(path.join("stdout.log")).unwrap())
             .stderr(fs::File::create(path.join("stderr.log")).unwrap())
             .spawn()
             .unwrap();
-        write_json(
-            &path.join("owned-child.json"),
-            &json!({"pid":child.id(),"fixture":FIXTURE}),
-        );
-        Self {
+        let fixture = Self {
             child,
             path,
             reaped: false,
-        }
+        };
+        write_json(
+            &fixture.path.join("owned-child.json"),
+            &json!({"pid":fixture.child.id(),"fixture":FIXTURE}),
+        );
+        fixture
     }
 
     fn wait_json(&mut self, name: &str) -> Value {
