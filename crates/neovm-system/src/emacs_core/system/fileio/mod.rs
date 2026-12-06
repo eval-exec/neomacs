@@ -7762,6 +7762,13 @@ fn write_region_without_handler(
         native_auto_save_active(eval) && buffer_file_is_auto_save_file(eval, current_id);
     if let Some(visit_path) = visit.visited_file() {
         finish_write_region_visit(eval, current_id, visit_path);
+        // GNU `write_region` (`src/fileio.c:5839-5845`): the native visiting
+        // branch unconditionally sets `update_mode_lines = 14`, unlike the
+        // file-name-handler branch (`src/fileio.c:5572-5579`) and the quiet
+        // non-visiting branch (`src/fileio.c:5848-5857`).
+        eval.request_mode_line_update(
+            neovm_eval::emacs_core::eval::ModeLineUpdateTarget::AllBuffers,
+        );
         if let Some((sec, nsec, size)) = visiting_modtime
             && let Some(buf) = eval.edit.buffers.get_mut(current_id)
         {

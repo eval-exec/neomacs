@@ -677,6 +677,12 @@ impl Context {
 
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
+    pub fn gnu_redisplay_hooks_mode_lines_are_all(&self) -> bool {
+        self.gnu_redisplay_hooks.mode_lines == PendingScope::All
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn gnu_redisplay_hooks_accepted_serial(&self) -> u64 {
         self.gnu_redisplay_hooks.accepted_serial
     }

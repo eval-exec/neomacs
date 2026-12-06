@@ -347,3 +347,203 @@ fn hidden_buffer_rename_preserves_other_mode_line_eval_counts_like_gnu() {
 fn kill_all_local_variables_preserves_other_mode_line_eval_counts_like_gnu() {
     assert_order_matches_gnu(Scenario::KillLocal);
 }
+
+const SAVE_AND_SIBLINGS_ML_PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
+(require 'cl-lib)
+
+(defvar d5-save-ml-b1 nil)
+(defvar d5-save-ml-b2 nil)
+(defvar d5-save-ml-c1 0)
+(defvar d5-save-ml-c2 0)
+
+(defun d5-save-ml-write-handler (op &rest args)
+  (if (eq op 'write-region)
+      nil
+    (let ((inhibit-file-name-handlers
+           (cons 'd5-save-ml-write-handler
+                 (and (eq inhibit-file-name-operation op)
+                      inhibit-file-name-handlers)))
+          (inhibit-file-name-operation op))
+      (apply op args))))
+
+(defun d5-save-ml-main ()
+  (let ((output (getenv "D5_SAVE_ML_OUT"))
+        (dir (getenv "D5_SAVE_ML_DIR")))
+    (condition-case err
+        (let* ((f1 (expand-file-name "f1.txt" dir))
+               (f2 (expand-file-name "f2.txt" dir))
+               (f3 (expand-file-name "f3.txt" dir))
+               (f4 (expand-file-name "f4.txt" dir))
+               (f5 (expand-file-name "f5.txt" dir))
+               (b1 (progn
+                     (with-temp-file f1 (insert "hello\n"))
+                     (find-file-noselect f1)))
+               (b2 (get-buffer-create "*d5-save-ml-other*"))
+               (b-hidden (get-buffer-create "*d5-save-ml-hidden*"))
+               (results nil))
+          (setq d5-save-ml-b1 b1 d5-save-ml-b2 b2)
+          (delete-other-windows)
+          (redisplay t)
+          (let* ((w1 (selected-window))
+                 (w2 (split-window-below)))
+            (set-window-buffer w1 b1)
+            (set-window-buffer w2 b2)
+            (setq-default mode-line-format
+                          '((:eval (cond ((eq (current-buffer) d5-save-ml-b1)
+                                          (setq d5-save-ml-c1 (1+ d5-save-ml-c1)) "M1")
+                                         ((eq (current-buffer) d5-save-ml-b2)
+                                          (setq d5-save-ml-c2 (1+ d5-save-ml-c2)) "M2")
+                                         (t "MX")))))
+            (with-current-buffer b1 (kill-local-variable 'mode-line-format))
+            (with-current-buffer b2 (kill-local-variable 'mode-line-format))
+            (with-current-buffer b-hidden (insert "hidden\n"))
+            (cl-labels ((measure (label fn)
+                          (select-window w1)
+                          (set-buffer b1)
+                          (redisplay t)
+                          (redisplay)
+                          (setq d5-save-ml-c1 0 d5-save-ml-c2 0)
+                          (funcall fn)
+                          (redisplay)
+                          (push (list label d5-save-ml-c1 d5-save-ml-c2) results)))
+              (measure 'save-buffer
+                       (lambda ()
+                         (insert "a")
+                         (redisplay)
+                         (setq d5-save-ml-c1 0 d5-save-ml-c2 0)
+                         (save-buffer)))
+              (measure 'write-region-visit-t
+                       (lambda ()
+                         (write-region (point-min) (point-max) f1 nil t)))
+              (measure 'write-region-visit-str
+                       (lambda ()
+                         (write-region (point-min) (point-max) f2 nil f1)))
+              (measure 'write-region-hidden-visit-t
+                       (lambda ()
+                         (with-current-buffer b-hidden
+                           (write-region (point-min) (point-max) f5 nil t))))
+              (measure 'write-region-visit-nil
+                       (lambda ()
+                         (write-region (point-min) (point-max) f2 nil nil)))
+              (measure 'write-region-visit-quiet
+                       (lambda ()
+                         (write-region (point-min) (point-max) f2 nil 'quiet)))
+              (measure 'write-region-handler-visit-t
+                       (lambda ()
+                         (let ((file-name-handler-alist
+                                (cons (cons (concat "\\`" (regexp-quote f4) "\\'")
+                                            'd5-save-ml-write-handler)
+                                      file-name-handler-alist)))
+                           (write-region (point-min) (point-max) f4 nil t))
+                         (setq buffer-file-name f1)))
+              (measure 'set-modified-t
+                       (lambda () (set-buffer-modified-p t)))
+              (measure 'set-modified-nil
+                       (lambda () (set-buffer-modified-p nil)))
+              (measure 'set-visited-new
+                       (lambda () (set-visited-file-name f3 t nil)))
+              (measure 'set-visited-along
+                       (lambda () (set-visited-file-name f1 t t)))
+              (measure 'set-visited-nil
+                       (lambda () (set-visited-file-name nil t nil)))
+              (with-current-buffer b1
+                (set-visited-file-name f1 t t)
+                (set-buffer-modified-p nil))
+              (measure 'revert-modified
+                       (lambda ()
+                         (insert "x")
+                         (redisplay)
+                         (setq d5-save-ml-c1 0 d5-save-ml-c2 0)
+                         (revert-buffer t t)))
+              (measure 'revert-unmodified
+                       (lambda () (revert-buffer t t)))
+              (measure 'do-auto-save-normal
+                       (lambda ()
+                         (setq buffer-auto-save-file-name (concat f1 ".autosave"))
+                         (insert "z")
+                         (redisplay)
+                         (setq d5-save-ml-c1 0 d5-save-ml-c2 0)
+                         (let ((auto-save-visited-file-name nil))
+                           (do-auto-save t t))))
+              (measure 'do-auto-save-visited
+                       (lambda ()
+                         (setq buffer-auto-save-file-name f1)
+                         (insert "q")
+                         (redisplay)
+                         (setq d5-save-ml-c1 0 d5-save-ml-c2 0)
+                         (let ((auto-save-visited-file-name t))
+                           (do-auto-save t t))))))
+          (with-temp-file output
+            (prin1 (nreverse results) (current-buffer))
+            (terpri (current-buffer))))
+      (error
+       (with-temp-file output
+         (insert "ERROR: " (prin1-to-string err) "\n"))))
+    (kill-emacs 0)))
+
+(setq inhibit-startup-screen t initial-scratch-message nil
+      native-comp-jit-compilation nil native-comp-async-report-warnings-errors 'silent
+      redisplay-dont-pause t)
+(when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
+(when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+(run-with-timer 0.1 nil #'d5-save-ml-main)
+"##;
+
+fn run_save_ml_probe(name: &str, program: PathBuf, extra: &[&str]) -> String {
+    let home = neomacs_tui_tests::TuiTempDirectory::new("neomacs-save-ml-oracle-");
+    let script = home.path().join("save-ml-oracle.el");
+    std::fs::write(&script, SAVE_AND_SIBLINGS_ML_PROBE_EL).expect("write save-ml probe");
+    let out = home.path().join("save-ml-oracle.out");
+    let mut launch = TuiLaunch::new(program.as_os_str()).arg("-nw").arg("-Q");
+    for arg in extra {
+        launch = launch.arg(*arg);
+    }
+    launch = launch
+        .arg("--load")
+        .arg(&script)
+        .env("HOME", home.path())
+        .env("TMPDIR", home.path())
+        .env("D5_SAVE_ML_DIR", home.path())
+        .env("D5_SAVE_ML_OUT", &out);
+    let mut session = TuiSession::spawn_launch_on_terminal(
+        launch,
+        name,
+        TuiTerminalConfig::new("xterm-256color", 40, 120),
+    );
+    assert_eq!(
+        session.run_to_completion(Duration::from_secs(60)),
+        TuiProcessOutcome::Exited,
+        "{name} save-ml probe did not finish; grid:\n{}",
+        session.text_grid().join("\n")
+    );
+    let result = std::fs::read_to_string(&out)
+        .unwrap_or_else(|error| panic!("{name} save-ml probe wrote no trace: {error}"));
+    assert!(
+        !result.starts_with("ERROR:"),
+        "{name} save-ml probe errored: {result}"
+    );
+    result
+}
+
+#[test]
+fn write_region_visiting_and_siblings_mode_line_updates_match_gnu() {
+    let gnu = run_save_ml_probe(
+        "GNU",
+        neomacs_melpa_test_support::EmacsRuntime::gnu_emacs().executable,
+        &[
+            "-no-comp-spawn",
+            "--eval=(progn(set'native-comp-jit-compilation())(set'native-comp-async-report-warnings-errors'silent))",
+        ],
+    );
+    let program = neomacs_tui_tests::neomacs_binary();
+    assert!(
+        program.exists(),
+        "neomacs binary missing: {}",
+        program.display()
+    );
+    let neo = run_save_ml_probe("Neomacs", program, &[]);
+    assert_eq!(
+        neo, gnu,
+        "write-region visiting / save-buffer / siblings mode-line updates diverge from GNU 31.1\nGNU:\n{gnu}\nNeomacs:\n{neo}"
+    );
+}
