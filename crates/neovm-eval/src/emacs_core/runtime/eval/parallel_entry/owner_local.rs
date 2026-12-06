@@ -215,7 +215,11 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             return Err((state, PreDetachParkError::MissingEpoch));
         };
         // The detach mints what the owner may read of the World until its
-        // next ticket.
+        // next ticket. `ParkRootToken` is a zero-sized proof with no `Drop`
+        // effect that authorizes a follow-up `request_turn_rootless`; this
+        // bridge never re-enters rootless (`give_back` below carries `roots`
+        // directly and `request_and_reattach` calls `request_turn_with_roots`),
+        // so discarding `_park_token` here is sound.
         match state
             .ops
             .detach_owner_for_collect_closed(ev, epoch, &closed)
