@@ -1276,6 +1276,85 @@ pub struct GlyphRow {
     /// of the row's content: rows compare and serialize without it.
     #[serde(skip)]
     appearance: RowAppearance,
+    /// Visible-content vertical extents accumulated by glyphs omitted from
+    /// `glyphs` in geometry-only measurement mode (GNU `it->glyph_row == NULL`).
+    /// Always empty for `FullPresentation` rows; never rendered, serialized, or
+    /// included in row equality comparisons.
+    #[serde(skip)]
+    pub omitted_visible_extents: OmittedRowVisibleExtents,
+}
+
+/// Visible-content vertical extents accumulated by glyphs omitted from
+/// `GlyphRow::glyphs` in geometry-only measurement mode (GNU
+/// `it->glyph_row == NULL`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OmittedRowVisibleExtents {
+    /// Accumulated `(max_ascent, max_descent)` from omitted glyphs whose height
+    /// and ascent were known at emission time (either explicit glyph metrics or
+    /// realized face fallback metrics), after GNU `take_vertical_position_into_account`.
+    explicit: Option<(f32, f32)>,
+    /// Largest `(neg_offset_mag, pos_offset_mag)` from omitted glyphs that had
+    /// neither explicit vertical metrics nor realized face metrics, resolved
+    /// against the caller's fallback `(height, ascent)` at query time.
+    fallback_offsets: Option<(f32, f32)>,
+}
+
+impl PartialEq for OmittedRowVisibleExtents {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl OmittedRowVisibleExtents {
+    #[inline]
+    pub const fn has_any(self) -> bool {
+        self.explicit.is_some() || self.fallback_offsets.is_some()
+    }
+
+    /// Record an omitted glyph with known `(height_px, ascent_px)` and
+    /// `vertical_offset_px`, mirroring GNU `take_vertical_position_into_account`.
+    #[inline]
+    pub fn record_metrics(&mut self, height_px: f32, ascent_px: f32, vertical_offset_px: f32) {
+        let ascent = ascent_px.max(0.0).min(height_px.max(0.0));
+        let descent = (height_px - ascent).max(0.0);
+        let eff_ascent = ascent - vertical_offset_px.min(0.0);
+        let eff_descent = descent + vertical_offset_px.max(0.0);
+        self.explicit = Some(match self.explicit {
+            Some((a, d)) => (a.max(eff_ascent), d.max(eff_descent)),
+            None => (eff_ascent, eff_descent),
+        });
+    }
+
+    /// Record an omitted glyph whose metrics fall back to the row's
+    /// `(fallback_height, fallback_ascent)` at visible-content query time.
+    #[inline]
+    pub fn record_fallback(&mut self, vertical_offset_px: f32) {
+        let neg = -vertical_offset_px.min(0.0);
+        let pos = vertical_offset_px.max(0.0);
+        self.fallback_offsets = Some(match self.fallback_offsets {
+            Some((a, d)) => (a.max(neg), d.max(pos)),
+            None => (neg, pos),
+        });
+    }
+
+    /// Combine recorded omitted extents with the query-time fallback metrics,
+    /// returning `Some((max_ascent, max_descent))` if any omitted glyph was seen.
+    #[inline]
+    pub fn resolve(self, fallback_height: f32, fallback_ascent: f32) -> Option<(f32, f32)> {
+        let mut out = self.explicit;
+        if let Some((neg, pos)) = self.fallback_offsets {
+            let height = fallback_height.max(1.0);
+            let ascent = fallback_ascent.max(0.0).min(height);
+            let descent = (height - ascent).max(0.0);
+            let eff_ascent = ascent + neg;
+            let eff_descent = descent + pos;
+            out = Some(match out {
+                Some((a, d)) => (a.max(eff_ascent), d.max(eff_descent)),
+                None => (eff_ascent, eff_descent),
+            });
+        }
+        out
+    }
 }
 
 /// The identity of what a [`GlyphRow`] DRAWS: its glyphs and every other
@@ -1382,6 +1461,7 @@ impl GlyphRow {
             right_fringe_bitmap: None,
             overlay_arrow_bitmap: None,
             appearance: RowAppearance::fresh(),
+            omitted_visible_extents: OmittedRowVisibleExtents::default(),
         }
     }
 
@@ -1815,6 +1895,7 @@ impl GlyphRow {
         self.ascent_px = 0.0;
         self.start_charpos = 0;
         self.end_charpos = 0;
+        self.omitted_visible_extents = OmittedRowVisibleExtents::default();
     }
 }
 

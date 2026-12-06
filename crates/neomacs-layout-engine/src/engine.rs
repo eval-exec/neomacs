@@ -7689,8 +7689,10 @@ impl LayoutEngine {
         let force_full_presentation = self.font_metrics.is_some()
             && matches!(
                 params.snapshot_content_kind,
-                neovm_core::window::SnapshotContentKind::TtyGeometryWithPoints
-                    | neovm_core::window::SnapshotContentKind::TtyRowGeometryOnly
+                neovm_core::window::SnapshotContentKind::GeometryOnly {
+                    backend: neovm_core::window::WindowLayoutBackend::TerminalCells,
+                    ..
+                }
             );
         let params =
             if resolved_window_start.get() == params.window_start && !force_full_presentation {

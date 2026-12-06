@@ -199,6 +199,10 @@ fn display_row_glyph_count(row: &GlyphRow) -> usize {
     row.glyphs.iter().map(Vec::len).sum()
 }
 
+fn display_row_has_glyphs(row: &GlyphRow) -> bool {
+    display_row_glyph_count(row) > 0 || row.omitted_visible_extents.has_any()
+}
+
 impl DisplayRowLayout {
     fn natural_text_advance_policy(&self) -> DisplayRowTextNaturalAdvancePolicy {
         DisplayRowTextNaturalAdvancePolicy::new(self.tab_policy.clone())
@@ -218,7 +222,7 @@ impl DisplayRowLayout {
         row.mode_line = matches!(self.role, GlyphRowRole::ModeLine);
         row.pixel_y = self.y_px;
         if self.height_px <= 0.0 {
-            if display_row_glyph_count(row) == 0 {
+            if !display_row_has_glyphs(row) {
                 row.height_px = 0.0;
                 row.ascent_px = 0.0;
             }
@@ -226,7 +230,7 @@ impl DisplayRowLayout {
         }
         let layout_metrics =
             DisplayRowVerticalMetrics::new(self.row_height_px(), self.row_ascent_px());
-        if display_row_glyph_count(row) == 0 {
+        if !display_row_has_glyphs(row) {
             row.height_px = self.row_height_px();
             row.ascent_px = self.row_ascent_px();
         } else {
@@ -619,6 +623,13 @@ pub(crate) trait DisplayGlyphMeasurer {
         None
     }
 
+    /// Realized face fallback vertical metrics `(height, ascent)` matching
+    /// `FrameFaceAttempt::face_vertical_metrics`, used when an omitted glyph
+    /// has `pixel_height == 0.0` in geometry-only mode.
+    fn face_fallback_vertical_metrics_px(&self, _face_id: FaceId) -> Option<(f32, f32)> {
+        None
+    }
+
     /// Global metrics of the face's primary font, independent of which font
     /// would cover a concrete character.  GNU uses these for stretch glyphs
     /// produced by `(space-width ...)`.
@@ -888,7 +899,7 @@ impl PendingDisplayRowWriteMetrics {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct DisplayRowGlyphCheckpoint {
     area_lengths: [usize; 3],
     displays_text: bool,
@@ -897,6 +908,7 @@ pub(crate) struct DisplayRowGlyphCheckpoint {
     pointer_appearances_len: usize,
     image_margins_len: usize,
     string_sources_len: usize,
+    omitted_visible_extents: neomacs_display_protocol::glyph_matrix::OmittedRowVisibleExtents,
 }
 
 impl DisplayRowGlyphCheckpoint {
@@ -913,6 +925,7 @@ impl DisplayRowGlyphCheckpoint {
             pointer_appearances_len: row.pointer_appearances().len(),
             image_margins_len: row.image_margins_table().len(),
             string_sources_len: row.string_sources().len(),
+            omitted_visible_extents: row.omitted_visible_extents,
         }
     }
 
@@ -930,6 +943,7 @@ impl DisplayRowGlyphCheckpoint {
         row.truncate_pointer_appearances(self.pointer_appearances_len);
         row.truncate_image_margins(self.image_margins_len);
         row.truncate_string_sources(self.string_sources_len);
+        row.omitted_visible_extents = self.omitted_visible_extents;
     }
 
     /// Keep only glyphs appended after this checkpoint while retaining the
@@ -989,6 +1003,11 @@ impl DisplayRowGlyphCheckpoint {
                 after_append.string_sources_len
             } else {
                 self.string_sources_len
+            },
+            omitted_visible_extents: if added > 0 {
+                after_append.omitted_visible_extents
+            } else {
+                self.omitted_visible_extents
             },
         }
     }
@@ -2514,10 +2533,12 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                                         slots,
                                     );
                                 };
+                                let row_is_empty = before_len == 0
+                                    && !self.writer.row.omitted_visible_extents.has_any();
                                 let action = DisplayXwidgetOverflowAction::for_xwidget(
                                     xwidget.layout_advance(),
                                     extent,
-                                    before_len == 0,
+                                    row_is_empty,
                                 );
                                 let admission = match action {
                                     DisplayXwidgetOverflowAction::Fits
@@ -2556,7 +2577,12 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                                             DisplayImageOverflowAction::for_image(
                                                 image.layout_advance_px(),
                                                 extent,
-                                                before_len == 0,
+                                                before_len == 0
+                                                    && !self
+                                                        .writer
+                                                        .row
+                                                        .omitted_visible_extents
+                                                        .has_any(),
                                                 self.writer.layout.char_width_px,
                                                 self.writer.layout.line_number_width_px,
                                                 self.writer.layout.line_wrap,
@@ -2889,6 +2915,18 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                     if self.writer.area_index() == GlyphArea::Text.index() {
                         self.writer.row.displays_text = true;
                     }
+                    let face_fallback_vertical =
+                        self.writer.glyph_measurer.as_deref().and_then(|measurer| {
+                            measurer.face_fallback_vertical_metrics_px(face_id)
+                        });
+                    if let Some((fh, fa)) = face_fallback_vertical {
+                        self.writer
+                            .row
+                            .omitted_visible_extents
+                            .record_metrics(fh, fa, 0.0);
+                    } else {
+                        self.writer.row.omitted_visible_extents.record_fallback(0.0);
+                    }
                     let total_px = if clipped && start_x + fit_chars as f32 * char_w > self.max_x_px
                     {
                         (self.max_x_px - start_x).max(0.0)
@@ -2922,7 +2960,11 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                         .as_deref_mut()
                         .and_then(|measurer| measurer.face_vertical_metrics_px(face_id))
                 });
-                let mut ascii_vertical_applied = false;
+                let face_fallback_vertical = self
+                    .writer
+                    .glyph_measurer
+                    .as_deref()
+                    .and_then(|measurer| measurer.face_fallback_vertical_metrics_px(face_id));
                 let mut status = DisplayRowAppendStatus::Complete;
                 let mut byte_offset = 0usize;
                 let mut admitted_any = false;
@@ -2956,11 +2998,10 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                         break;
                     }
                     admitted_any = true;
-                    // Mirror `push_text_char_state_with_advance_resolution` +
-                    // `apply_item_layout_since`: keep `row.height_px` and
-                    // `row.ascent_px` identical to `FullPresentation` on GUI
-                    // frames (concrete fonts, `:box`, `:height`, `raise`, and
-                    // non-ASCII fallback fonts).
+                    // Mirror `push_text_char_state_with_advance_resolution`,
+                    // `apply_item_layout_since`, and `display_row_visible_content_metrics_opt`
+                    // so `row.height_px`, `row.ascent_px`, and `omitted_visible_extents`
+                    // match `FullPresentation` bit-for-bit.
                     let glyph_vertical = if ch == ' ' && applied_space_width.is_some() {
                         face_space_vertical_metrics.or_else(|| {
                             self.writer
@@ -2970,48 +3011,57 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
                                     measurer.glyph_vertical_metrics_px(ch, face_id)
                                 })
                         })
-                    } else if ch.is_ascii() {
-                        if !ascii_vertical_applied {
-                            ascii_vertical_applied = true;
-                            self.writer
-                                .glyph_measurer
-                                .as_deref_mut()
-                                .and_then(|measurer| {
-                                    measurer.glyph_vertical_metrics_px(ch, face_id)
-                                })
-                        } else {
-                            None
-                        }
                     } else {
                         self.writer
                             .glyph_measurer
                             .as_deref_mut()
                             .and_then(|measurer| measurer.glyph_vertical_metrics_px(ch, face_id))
                     };
+                    let ref_h = glyph_vertical
+                        .map(|m| m.height_px)
+                        .filter(|h| *h > 0.0)
+                        .unwrap_or(self.writer.layout.height_px);
+                    let offset = item_layout.vertical_offset_px(ref_h);
                     if let Some(vmetrics) = glyph_vertical {
-                        let ref_h = if vmetrics.height_px > 0.0 {
-                            vmetrics.height_px
-                        } else {
-                            self.writer.layout.height_px
-                        };
-                        let offset = item_layout.vertical_offset_px(ref_h);
                         vmetrics
                             .with_vertical_offset(offset)
                             .include_in_row(self.writer.row);
+                        self.writer.row.omitted_visible_extents.record_metrics(
+                            vmetrics.height_px,
+                            vmetrics.ascent_px,
+                            offset,
+                        );
+                    } else if let Some((fh, fa)) = face_fallback_vertical {
+                        self.writer
+                            .row
+                            .omitted_visible_extents
+                            .record_metrics(fh, fa, offset);
+                    } else {
+                        self.writer
+                            .row
+                            .omitted_visible_extents
+                            .record_fallback(offset);
                     }
                     let slot_start = self.position;
+                    let (emitted_px, width_cols) = if ch == '\t' {
+                        let tab_adv = self.writer.tab_advance_at_position(face_id, slot_start);
+                        (
+                            tab_adv.pixel_width,
+                            tab_adv.width_cols.min(usize::from(u16::MAX)).max(1),
+                        )
+                    } else {
+                        let cols = match base_width_cols(ch) {
+                            0 => 0,
+                            1 => 1,
+                            _ => 2,
+                        };
+                        (advance, cols)
+                    };
                     let width_px = if overflowing {
                         status = DisplayRowAppendStatus::Clipped;
                         (self.max_x_px - slot_start.x_px()).max(0.0)
                     } else {
-                        advance
-                    };
-                    let width_cols = if width_px > 0.0 {
-                        (width_px / self.writer.layout.char_width_px.max(1.0))
-                            .round()
-                            .max(1.0) as usize
-                    } else {
-                        0
+                        emitted_px
                     };
                     let written = DisplayRowWriteMetrics::new(width_px, width_cols);
                     slots.push(
@@ -3895,12 +3945,11 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             .unwrap_or(DisplayTextRunMeasurement::PerChar)
     }
 
-    fn push_tab_at_position(
+    fn tab_advance_at_position(
         &mut self,
         face_id: FaceId,
         position: DisplayRowPosition,
-        provenance: GlyphProvenance,
-    ) {
+    ) -> DisplayTabAdvance {
         // GNU's gui_produce_glyphs uses the TAB face's primary font
         // `space_width`, not character fallback selection for U+0020.
         let space_width_px = self
@@ -3909,10 +3958,18 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             .and_then(|measurer| measurer.face_space_width_px(face_id))
             .filter(|width| width.is_finite() && *width > 0.0)
             .unwrap_or_else(|| self.glyph_advance_px(' ', face_id, 1));
-        let advance = self
-            .layout
+        self.layout
             .tab_policy
-            .advance_from(position, space_width_px);
+            .advance_from(position, space_width_px)
+    }
+
+    fn push_tab_at_position(
+        &mut self,
+        face_id: FaceId,
+        position: DisplayRowPosition,
+        provenance: GlyphProvenance,
+    ) {
+        let advance = self.tab_advance_at_position(face_id, position);
         let width_cols = advance.width_cols.min(usize::from(u16::MAX)) as u16;
         glyph_row_writer::push_stretch_to_area(
             self.row,
@@ -3944,7 +4001,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
     /// non-empty row already owns its origin and must never be repositioned by
     /// a later append fragment.
     fn set_empty_row_start(&mut self, requested: DisplayRowPosition) {
-        if self.area != GlyphArea::Text || display_row_glyph_count(self.row) != 0 {
+        if self.area != GlyphArea::Text || display_row_has_glyphs(self.row) {
             return;
         }
 
@@ -4108,7 +4165,8 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             return;
         };
         if let Some(metrics) = DisplayRowVerticalMetrics::from_glyph(glyph) {
-            if display_row_glyph_count(self.row) == 1 {
+            if display_row_glyph_count(self.row) == 1 && !self.row.omitted_visible_extents.has_any()
+            {
                 self.row.height_px = metrics.height_px.max(1.0);
                 self.row.ascent_px = metrics.ascent_px.max(0.0);
             } else {

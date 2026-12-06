@@ -164,7 +164,9 @@ pub(super) fn resolve_window_display_source_params_legacy(
             params.vscroll = 0;
             params.previous_visible_end = None;
         }
-        params.snapshot_content_kind = scope.content_kind(params.window_system);
+        params.snapshot_content_kind = scope.content_kind(
+            neovm_core::window::WindowLayoutBackend::from_window_system(params.window_system),
+        );
     }
     params.space_image_catalog = evaluator
         .local_display_host_ref()
@@ -344,7 +346,9 @@ pub(super) fn resolve_window_display_source_params(
             params.vscroll = 0;
             params.previous_visible_end = None;
         }
-        params.snapshot_content_kind = scope.content_kind(params.window_system);
+        params.snapshot_content_kind = scope.content_kind(
+            neovm_core::window::WindowLayoutBackend::from_window_system(params.window_system),
+        );
     }
     params.space_image_catalog = evaluator
         .local_display_host_ref()

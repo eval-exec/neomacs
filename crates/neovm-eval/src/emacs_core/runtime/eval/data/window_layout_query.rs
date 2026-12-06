@@ -5,7 +5,7 @@
 //! display walk name the same boundary without reaching up into
 //! `crate::window`.
 
-use super::window_state::{SnapshotContentKind, WindowDisplaySnapshot};
+use super::window_state::{SnapshotContentKind, WindowDisplaySnapshot, WindowLayoutBackend};
 use neovm_edit::buffer::{BufferId, LispCharPos1};
 use neovm_edit::emacs_core::display_metrics::WindowId;
 use neovm_value::display_vocab::FrameId;
@@ -73,8 +73,8 @@ pub enum WindowLayoutQueryScope {
     /// Like [`Self::Rows`], but requests only row boundaries, heights,
     /// `line_number_cols`, and `eob_overlay_motion` (no per-character display
     /// points). On monospace TTY frames this enables
-    /// [`SnapshotContentKind::TtyRowGeometryOnly`]; on GUI frames it enables
-    /// [`SnapshotContentKind::GuiRowGeometryOnly`].
+    /// [`SnapshotContentKind::TTY_ROW_GEOMETRY_ONLY`]; on GUI frames it stays
+    /// on [`SnapshotContentKind::FullPresentation`] (`vertical-motion`).
     RowGeometry {
         start: LispCharPos1,
         count: std::num::NonZeroUsize,
@@ -119,43 +119,40 @@ pub enum WindowLayoutQueryScope {
 }
 
 impl WindowLayoutQueryScope {
-    /// Snapshot content kind required to satisfy this query scope.
-    pub const fn content_kind(self, is_gui: bool) -> SnapshotContentKind {
-        if is_gui {
-            match self {
-                Self::RowGeometry { .. }
-                | Self::RowGeometryUntil { .. }
-                | Self::PixelsGeometry { .. }
-                | Self::PixelsGeometryUntil { .. } => SnapshotContentKind::GuiRowGeometryOnly,
+    /// Snapshot content kind required to satisfy this query scope for `backend`.
+    pub const fn content_kind(self, backend: WindowLayoutBackend) -> SnapshotContentKind {
+        match backend {
+            WindowLayoutBackend::GraphicalPixels => match self {
+                // Scope GUI geometry-only strictly to pixel-based scroll paging.
+                // Keep `RowGeometry` / `RowGeometryUntil` (`vertical-motion`) on
+                // `FullPresentation`.
+                Self::PixelsGeometry { .. } | Self::PixelsGeometryUntil { .. } => {
+                    SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY
+                }
                 Self::Viewport
                 | Self::Position { .. }
                 | Self::TextExtent { .. }
                 | Self::Rows { .. }
                 | Self::RowsUntil { .. }
+                | Self::RowGeometry { .. }
+                | Self::RowGeometryUntil { .. }
                 | Self::Pixels { .. }
                 | Self::PixelsUntil { .. } => SnapshotContentKind::FullPresentation,
-            }
-        } else {
-            self.tty_content_kind()
-        }
-    }
-
-    /// Snapshot content kind required to satisfy this query scope on a
-    /// monospace TTY frame (when `window_system` and font metrics are absent).
-    pub const fn tty_content_kind(self) -> SnapshotContentKind {
-        match self {
-            Self::RowGeometry { .. }
-            | Self::RowGeometryUntil { .. }
-            | Self::PixelsGeometry { .. }
-            | Self::PixelsGeometryUntil { .. } => SnapshotContentKind::TtyRowGeometryOnly,
-            Self::Rows { .. } | Self::RowsUntil { .. } => {
-                SnapshotContentKind::TtyGeometryWithPoints
-            }
-            Self::Viewport
-            | Self::Position { .. }
-            | Self::TextExtent { .. }
-            | Self::Pixels { .. }
-            | Self::PixelsUntil { .. } => SnapshotContentKind::FullPresentation,
+            },
+            WindowLayoutBackend::TerminalCells => match self {
+                Self::RowGeometry { .. }
+                | Self::RowGeometryUntil { .. }
+                | Self::PixelsGeometry { .. }
+                | Self::PixelsGeometryUntil { .. } => SnapshotContentKind::TTY_ROW_GEOMETRY_ONLY,
+                Self::Rows { .. } | Self::RowsUntil { .. } => {
+                    SnapshotContentKind::TTY_GEOMETRY_WITH_POINTS
+                }
+                Self::Viewport
+                | Self::Position { .. }
+                | Self::TextExtent { .. }
+                | Self::Pixels { .. }
+                | Self::PixelsUntil { .. } => SnapshotContentKind::FullPresentation,
+            },
         }
     }
 }

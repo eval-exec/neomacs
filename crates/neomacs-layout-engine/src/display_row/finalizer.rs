@@ -222,9 +222,13 @@ pub(crate) fn display_row_visible_content_metrics_opt(
     fallback_ascent: f32,
     mut face_metrics: impl FnMut(FaceId) -> Option<(f32, f32)>,
 ) -> Option<(f32, f32)> {
-    let mut max_ascent = 0.0f32;
-    let mut max_descent = 0.0f32;
-    let mut saw_glyph = false;
+    let (mut max_ascent, mut max_descent, mut saw_glyph) = match row
+        .omitted_visible_extents
+        .resolve(fallback_height, fallback_ascent)
+    {
+        Some((ascent, descent)) => (ascent, descent, true),
+        None => (0.0f32, 0.0f32, false),
+    };
     for glyph in row.glyphs.iter().flatten() {
         saw_glyph = true;
         let (height, ascent) = display_glyph_visible_metrics(

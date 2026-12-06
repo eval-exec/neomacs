@@ -3234,72 +3234,171 @@ pub enum ForcedBodyRedisplay {
 
 // --- E5-FM-3a window display snapshot (stage-4 W2/E5) ---
 
+/// Display backend governing a layout query's geometry units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowLayoutBackend {
+    TerminalCells,
+    GraphicalPixels,
+}
+
+impl WindowLayoutBackend {
+    pub const fn from_window_system(window_system: bool) -> Self {
+        if window_system {
+            Self::GraphicalPixels
+        } else {
+            Self::TerminalCells
+        }
+    }
+}
+
+/// Level of detail populated inside a geometry-only snapshot (GNU
+/// `it->glyph_row == NULL`, `src/xdisp.c:10134`, `src/term.c:1631`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeometrySnapshotDetail {
+    /// Retains per-character `points`/`point_rows` (used for column-targeted
+    /// monospace TTY queries).
+    WithPoints,
+    /// Omits per-character `points`/`point_rows`, retaining exact row
+    /// boundaries, heights, `line_number_cols`, `eob_overlay_motion`, and
+    /// `layout_freshness`.
+    RowGeometryOnly,
+}
+
 /// Describes which data a [`WindowDisplaySnapshot`] populated.
 ///
 /// Production redisplay and presentation queries populate
 /// [`Self::FullPresentation`]. Synchronous geometry queries (GNU
 /// `it->glyph_row == NULL`, `src/xdisp.c:10134`, `src/term.c:1631`) omit
-/// presentation-only glyph rows and bidi/pointer-run finalization:
-/// - [`Self::TtyGeometryWithPoints`] retains per-character `points`/`point_rows`
-///   for column-targeted monospace TTY queries (`goal_column.is_some()` or
-///   scroll goal capture).
-/// - [`Self::TtyRowGeometryOnly`] omits per-character `points`/`point_rows` on
-///   monospace TTY frames, retaining exact row boundaries, heights,
-///   `line_number_cols`, `eob_overlay_motion`, and `layout_freshness`.
-/// - [`Self::GuiRowGeometryOnly`] omits presentation `GlyphRow`s and
-///   per-character `points`/`point_rows` on graphical frames while using
-///   concrete font metrics to retain exact pixel row boundaries, heights,
-///   `line_number_cols`, `eob_overlay_motion`, and `layout_freshness`.
+/// presentation-only glyph rows and bidi/pointer-run finalization via
+/// [`Self::GeometryOnly`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SnapshotContentKind {
     #[default]
     FullPresentation,
-    TtyGeometryWithPoints,
-    TtyRowGeometryOnly,
-    GuiRowGeometryOnly,
+    GeometryOnly {
+        backend: WindowLayoutBackend,
+        detail: GeometrySnapshotDetail,
+    },
 }
 
 impl SnapshotContentKind {
+    pub const TTY_GEOMETRY_WITH_POINTS: Self = Self::GeometryOnly {
+        backend: WindowLayoutBackend::TerminalCells,
+        detail: GeometrySnapshotDetail::WithPoints,
+    };
+
+    pub const TTY_ROW_GEOMETRY_ONLY: Self = Self::GeometryOnly {
+        backend: WindowLayoutBackend::TerminalCells,
+        detail: GeometrySnapshotDetail::RowGeometryOnly,
+    };
+
+    pub const GUI_ROW_GEOMETRY_ONLY: Self = Self::GeometryOnly {
+        backend: WindowLayoutBackend::GraphicalPixels,
+        detail: GeometrySnapshotDetail::RowGeometryOnly,
+    };
+
     /// Whether this snapshot populated per-character `points`/`point_rows`.
     pub const fn has_points(self) -> bool {
-        !matches!(self, Self::TtyRowGeometryOnly | Self::GuiRowGeometryOnly)
+        match self {
+            Self::FullPresentation => true,
+            Self::GeometryOnly { detail, .. } => match detail {
+                GeometrySnapshotDetail::WithPoints => true,
+                GeometrySnapshotDetail::RowGeometryOnly => false,
+            },
+        }
     }
 
     /// Whether this snapshot omits presentation-only `GlyphRow` cells and
     /// bidi/pointer-run finalization (GNU `it->glyph_row == NULL`).
     pub const fn omits_glyph_rows(self) -> bool {
-        !matches!(self, Self::FullPresentation)
+        match self {
+            Self::FullPresentation => false,
+            Self::GeometryOnly { .. } => true,
+        }
     }
 
     /// Whether `self` provides at least the level of detail required by
     /// `required`. A stronger snapshot (`FullPresentation`) satisfies weaker
-    /// requirements, while row-geometry-only snapshots only satisfy themselves.
+    /// requirements; geometry-only snapshots only satisfy compatible details
+    /// on the same backend.
     pub const fn satisfies(self, required: Self) -> bool {
         match (self, required) {
-            (Self::FullPresentation, _) => true,
+            (Self::FullPresentation, Self::FullPresentation | Self::GeometryOnly { .. }) => true,
+            (Self::GeometryOnly { .. }, Self::FullPresentation) => false,
             (
-                Self::TtyGeometryWithPoints,
-                Self::TtyGeometryWithPoints | Self::TtyRowGeometryOnly,
-            ) => true,
-            (Self::TtyRowGeometryOnly, Self::TtyRowGeometryOnly) => true,
-            (Self::GuiRowGeometryOnly, Self::GuiRowGeometryOnly) => true,
-            _ => false,
+                Self::GeometryOnly {
+                    backend: have_backend,
+                    detail: have_detail,
+                },
+                Self::GeometryOnly {
+                    backend: need_backend,
+                    detail: need_detail,
+                },
+            ) => {
+                let same_backend = match (have_backend, need_backend) {
+                    (WindowLayoutBackend::TerminalCells, WindowLayoutBackend::TerminalCells)
+                    | (
+                        WindowLayoutBackend::GraphicalPixels,
+                        WindowLayoutBackend::GraphicalPixels,
+                    ) => true,
+                    (WindowLayoutBackend::TerminalCells, WindowLayoutBackend::GraphicalPixels)
+                    | (WindowLayoutBackend::GraphicalPixels, WindowLayoutBackend::TerminalCells) => {
+                        false
+                    }
+                };
+                if !same_backend {
+                    return false;
+                }
+                match (have_detail, need_detail) {
+                    (
+                        GeometrySnapshotDetail::WithPoints,
+                        GeometrySnapshotDetail::WithPoints
+                        | GeometrySnapshotDetail::RowGeometryOnly,
+                    )
+                    | (
+                        GeometrySnapshotDetail::RowGeometryOnly,
+                        GeometrySnapshotDetail::RowGeometryOnly,
+                    ) => true,
+                    (
+                        GeometrySnapshotDetail::RowGeometryOnly,
+                        GeometrySnapshotDetail::WithPoints,
+                    ) => false,
+                }
+            }
         }
     }
 
     /// Weakest common content kind when splicing two snapshots together.
     pub const fn combine_for_splice(self, other: Self) -> Self {
         match (self, other) {
-            (Self::TtyRowGeometryOnly, _) | (_, Self::TtyRowGeometryOnly) => {
-                Self::TtyRowGeometryOnly
-            }
-            (Self::GuiRowGeometryOnly, _) | (_, Self::GuiRowGeometryOnly) => {
-                Self::GuiRowGeometryOnly
-            }
-            (Self::TtyGeometryWithPoints, _) | (_, Self::TtyGeometryWithPoints) => {
-                Self::TtyGeometryWithPoints
-            }
-            (Self::FullPresentation, Self::FullPresentation) => Self::FullPresentation,
+            (Self::FullPresentation, other) => other,
+            (this, Self::FullPresentation) => this,
+            (
+                Self::GeometryOnly {
+                    backend: left_backend,
+                    detail: left_detail,
+                },
+                Self::GeometryOnly {
+                    backend: _right_backend,
+                    detail: right_detail,
+                },
+            ) => Self::GeometryOnly {
+                backend: left_backend,
+                detail: match (left_detail, right_detail) {
+                    (
+                        GeometrySnapshotDetail::RowGeometryOnly,
+                        GeometrySnapshotDetail::RowGeometryOnly
+                        | GeometrySnapshotDetail::WithPoints,
+                    )
+                    | (
+                        GeometrySnapshotDetail::WithPoints,
+                        GeometrySnapshotDetail::RowGeometryOnly,
+                    ) => GeometrySnapshotDetail::RowGeometryOnly,
+                    (GeometrySnapshotDetail::WithPoints, GeometrySnapshotDetail::WithPoints) => {
+                        GeometrySnapshotDetail::WithPoints
+                    }
+                },
+            },
         }
     }
 }

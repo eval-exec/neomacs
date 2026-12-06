@@ -56,6 +56,10 @@ impl<'builder> DisplayRowCurrentRowOutput<'builder> {
             .map(|row| (row.height_px, row.ascent_px))
     }
 
+    pub(crate) fn current_row_for_render(&self) -> Option<&GlyphRow> {
+        self.builder.current_row_for_render()
+    }
+
     pub(crate) fn current_row_snapshot(&self) -> Option<GlyphRow> {
         self.builder.current_row_for_render().cloned()
     }

@@ -834,7 +834,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 // in O(1) without constructing `DisplayRowGlyphSlot`s or
                 // `TextOutputSpan`s.
                 if self.source_render.content_kind()
-                    == neovm_core::window::SnapshotContentKind::TtyRowGeometryOnly
+                    == neovm_core::window::SnapshotContentKind::TTY_ROW_GEOMETRY_ONLY
                     && !plan.has_tab
                     && !plan.has_wide
                     && plan.composed.is_empty()
@@ -855,6 +855,15 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         if last_lisp != start_lisp {
                             emitter.note_display_buffer_pos(last_lisp);
                         }
+                        let omitted_extents = self
+                            .face_ids
+                            .face_vertical_metrics(active_face_state.face_id());
+                        self.source_render.record_omitted_fast_segment(
+                            None,
+                            omitted_extents,
+                            true,
+                            self.row_build.row_geometry,
+                        );
                     }
                     self.source_render
                         .output_render()
@@ -875,7 +884,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 // vertical metrics directly over buffer chunks without
                 // allocating `String`s, `DisplayRowGlyphSlot`s, or `Glyph`s.
                 if self.source_render.content_kind()
-                    == neovm_core::window::SnapshotContentKind::GuiRowGeometryOnly
+                    == neovm_core::window::SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY
                     && !plan.has_tab
                     && !plan.has_wide
                     && plan.composed.is_empty()
@@ -890,7 +899,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                             active_face_state.face_id(),
                             active_face_state.resolved_face(),
                             active_face_state.metrics(),
-                            params.char_width,
+                            active_face_state.metrics().char_width(),
                             render_position,
                             self.surface.append_surface.right_edge(),
                         ) {
@@ -906,14 +915,22 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                                     if last_lisp != start_lisp {
                                         emitter.note_display_buffer_pos(last_lisp);
                                     }
+                                    let omitted_extents = metrics
+                                        .map(|m| (m.height_px(), m.ascent_px()))
+                                        .or_else(|| {
+                                            self.face_ids
+                                                .face_vertical_metrics(active_face_state.face_id())
+                                        });
+                                    self.source_render.record_omitted_fast_segment(
+                                        metrics,
+                                        omitted_extents,
+                                        true,
+                                        self.row_build.row_geometry,
+                                    );
                                 }
                                 self.source_render
                                     .output_render()
                                     .move_text_output_to(self.row_build.row_geometry, end_pos);
-                                self.source_render.include_row_vertical_metrics(
-                                    metrics,
-                                    self.row_build.row_geometry,
-                                );
                                 render_position = end_pos;
                                 self.progress.apply_row_position(render_position);
                                 continue;

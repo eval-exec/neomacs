@@ -180,11 +180,10 @@ impl QueryCache {
         partition: PartitionRequest,
     ) -> Option<WindowLayoutQuery> {
         let frame_owner = evaluator.frame_manager().get(frame)?;
-        let required_content_kind = if frame_owner.effective_window_system().is_none() {
-            scope.tty_content_kind()
-        } else {
-            neovm_core::window::SnapshotContentKind::FullPresentation
-        };
+        let backend = neovm_core::window::WindowLayoutBackend::from_window_system(
+            frame_owner.effective_window_system().is_some(),
+        );
+        let required_content_kind = scope.content_kind(backend);
         let buffer = frame_owner.find_window(window)?.buffer_id()?;
         // Scalar symbol values are not captured collection reads. A hook
         // installed after a callback-free prefix must run the full viewport,

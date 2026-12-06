@@ -123,6 +123,31 @@ impl DisplayCurrentRowMutation for IncludeCurrentRowVerticalMetricsMutation {
     }
 }
 
+struct RecordOmittedFastSegmentMutation {
+    row_metrics: Option<DisplayRowVerticalMetrics>,
+    omitted_extents: Option<(f32, f32)>,
+    mark_displays_text: bool,
+}
+
+impl DisplayCurrentRowMutation for RecordOmittedFastSegmentMutation {
+    type Output = ();
+
+    fn apply(self, row: &mut GlyphRow) -> Self::Output {
+        if self.mark_displays_text {
+            row.displays_text = true;
+        }
+        if let Some(metrics) = self.row_metrics {
+            metrics.include_in_row(row);
+        }
+        if let Some((height, ascent)) = self.omitted_extents {
+            row.omitted_visible_extents
+                .record_metrics(height, ascent, 0.0);
+        } else if self.mark_displays_text {
+            row.omitted_visible_extents.record_fallback(0.0);
+        }
+    }
+}
+
 /// Complete a structural margin segment to its authoritative window-owned
 /// extent.  Explicit margin content paints inside this segment; it must never
 /// become extra horizontal flow that moves line numbers or buffer text.
@@ -1207,23 +1232,12 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         face_ids: &FrameFaceAttempt,
         fallback: DisplayRowFallbackMetrics,
     ) -> DisplayRowVerticalMetrics {
-        if self.content_kind.omits_glyph_rows() {
-            return self
-                .output_render
-                .current_row_output()
-                .current_row_vertical_metrics()
-                .map(|(height, ascent)| DisplayRowVerticalMetrics::new(height, ascent))
-                .unwrap_or_else(|| DisplayRowVerticalMetrics::new(1.0, 1.0));
-        }
-        let Some(row) = self
-            .output_render
-            .current_row_output()
-            .current_row_snapshot()
-        else {
+        let row_output = self.output_render.current_row_output();
+        let Some(row) = row_output.current_row_for_render() else {
             return DisplayRowVerticalMetrics::new(1.0, 1.0);
         };
         let (height, ascent) = crate::display_row::finalizer::display_row_visible_content_metrics(
-            &row,
+            row,
             fallback.row_height(),
             fallback.ascent(),
             |face_id| face_ids.face_vertical_metrics(face_id),
@@ -1242,21 +1256,14 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         fallback: DisplayRowFallbackMetrics,
         geometry: &mut DisplayRowGeometryState,
     ) {
-        if self.content_kind.omits_glyph_rows() {
-            self.include_current_row_metrics(geometry);
-            return;
-        }
         let metrics = if self.measurement_mode.uses_concrete_font_geometry() {
-            let Some(row) = self
-                .output_render
-                .current_row_output()
-                .current_row_snapshot()
-            else {
+            let row_output = self.output_render.current_row_output();
+            let Some(row) = row_output.current_row_for_render() else {
                 return;
             };
             let Some((height, ascent)) =
                 crate::display_row::finalizer::display_row_visible_content_metrics_opt(
-                    &row,
+                    row,
                     fallback.row_height(),
                     fallback.ascent(),
                     |face_id| face_ids.face_vertical_metrics(face_id),
@@ -1284,7 +1291,7 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         face_id: FaceId,
         face: &ResolvedFace,
         fallback: crate::display_row::metrics::DisplayRowMeasuredFaceMetrics,
-        frame_char_width: f32,
+        row_char_width: f32,
         start: DisplayRowPosition,
         right_edge: f32,
     ) -> crate::display_row::face_state::GuiAsciiSegmentMeasure {
@@ -1294,7 +1301,7 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
             face_id,
             face,
             fallback,
-            frame_char_width,
+            row_char_width,
             self.measurement_mode,
             self.font_metrics,
             start,
@@ -1302,15 +1309,23 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         )
     }
 
-    pub(crate) fn include_row_vertical_metrics(
+    pub(crate) fn record_omitted_fast_segment(
         &mut self,
-        metrics: DisplayRowVerticalMetrics,
+        row_metrics: Option<DisplayRowVerticalMetrics>,
+        omitted_extents: Option<(f32, f32)>,
+        mark_displays_text: bool,
         geometry: &mut DisplayRowGeometryState,
     ) {
         self.output_render
             .current_row_output()
-            .apply_current_row_mutation(IncludeCurrentRowVerticalMetricsMutation { metrics });
-        geometry.include_glyph_vertical_metrics(metrics.height_px(), metrics.ascent_px());
+            .apply_current_row_mutation(RecordOmittedFastSegmentMutation {
+                row_metrics,
+                omitted_extents,
+                mark_displays_text,
+            });
+        if let Some(metrics) = row_metrics {
+            geometry.include_glyph_vertical_metrics(metrics.height_px(), metrics.ascent_px());
+        }
     }
 
     pub(crate) fn measure_state(&mut self) -> TextRowSourceMeasureState<'_> {

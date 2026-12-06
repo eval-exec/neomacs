@@ -504,3 +504,74 @@ fn hscrolled_out_query_target_is_published_left_of_the_text_area() {
         );
     }
 }
+
+#[test]
+fn gui_query_cache_serves_row_geometry_only_without_leaking_to_full_20934() {
+    use neovm_core::{
+        buffer::LispCharPos1,
+        window::{SnapshotContentKind, WindowLayoutQueryScope},
+    };
+
+    let (mut eval, frame, _buffer, window) =
+        incr_editing_frame("line 1\nline 2\nline 3\nline 4\nline 5\n", 640, 320);
+    eval.frame_manager_mut()
+        .get_mut(frame)
+        .unwrap()
+        .set_window_system(Some(neovm_core::emacs_core::value::Value::symbol("x")));
+    let mut engine = LayoutEngine::new();
+    let px_height = std::num::NonZeroUsize::new(320).unwrap();
+    let geom_scope = WindowLayoutQueryScope::PixelsGeometry {
+        start: LispCharPos1::ONE,
+        height: px_height,
+    };
+    let full_scope = WindowLayoutQueryScope::Pixels {
+        start: LispCharPos1::ONE,
+        height: px_height,
+    };
+
+    let first = engine
+        .query_window_layout(&mut eval, frame, window, geom_scope)
+        .expect("first PixelsGeometry")
+        .into_geometry()
+        .expect("first geometry");
+    assert_eq!(first.point_count(), 0);
+
+    // 1. QueryCache must HIT for a repeat PixelsGeometry query on GUI.
+    let cached_geom = engine
+        .query_cache
+        .get(&eval, frame, window, geom_scope)
+        .expect("QueryCache must serve cached GuiRowGeometryOnly to PixelsGeometry callers");
+    assert_eq!(cached_geom.geometry().unwrap().point_count(), 0);
+
+    // 2. QueryCache must MISS for a FullPresentation Pixels query on GUI.
+    assert!(
+        engine
+            .query_cache
+            .get(&eval, frame, window, full_scope)
+            .is_none(),
+        "QueryCache must never serve cached GuiRowGeometryOnly to FullPresentation Pixels callers"
+    );
+
+    // 3. After running FullPresentation Pixels, BOTH FullPresentation and PixelsGeometry hit!
+    let full = engine
+        .query_window_layout(&mut eval, frame, window, full_scope)
+        .expect("FullPresentation Pixels")
+        .into_geometry()
+        .expect("full geometry");
+    assert_eq!(full.content_kind, SnapshotContentKind::FullPresentation);
+    assert!(full.point_count() > 0);
+    assert!(
+        engine
+            .query_cache
+            .get(&eval, frame, window, full_scope)
+            .is_some(),
+        "QueryCache must serve cached FullPresentation to Pixels callers"
+    );
+    assert!(
+        engine
+            .query_cache
+            .get(&eval, frame, window, geom_scope)
+            .is_some(),
+        "QueryCache must serve cached FullPresentation to PixelsGeometry callers"
+    );
+}
