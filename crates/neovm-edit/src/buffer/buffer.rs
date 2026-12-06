@@ -1296,7 +1296,7 @@ pub fn variable_affects_display_by_sym_id(sym_id: SymId) -> bool {
 pub fn buffer_slot_affects_display(slot: BufferSlot) -> bool {
     static DISPLAY_SLOT_MASK: OnceLock<u64> = OnceLock::new();
     let mask = *DISPLAY_SLOT_MASK.get_or_init(|| {
-        debug_assert!(BUFFER_SLOT_COUNT <= 64);
+        const { assert!(BUFFER_SLOT_COUNT <= 64) };
         let mut bits = 0u64;
         for info in BUFFER_SLOT_INFO {
             if variable_affects_display_by_sym_id(intern(info.name)) {

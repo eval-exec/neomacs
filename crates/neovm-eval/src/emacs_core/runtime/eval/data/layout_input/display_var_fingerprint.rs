@@ -186,7 +186,7 @@ pub struct DisplayVarFingerprintMemo {
     wdt_slot_table_bits: [AtomicU64; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
     wdt_slot_hashes: [AtomicU64; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
     wdt_slot_kinds: [AtomicU8; DISPLAY_VAR_FINGERPRINT_MEMO_SLOTS],
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
     tier2_hits: AtomicU64,
 }
 
@@ -236,7 +236,7 @@ impl DisplayVarFingerprintMemo {
             wdt_slot_table_bits: std::array::from_fn(|_| AtomicU64::new(0)),
             wdt_slot_hashes: std::array::from_fn(|_| AtomicU64::new(0)),
             wdt_slot_kinds: std::array::from_fn(|_| AtomicU8::new(MEMO_KIND_UNCACHEABLE)),
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
             tier2_hits: AtomicU64::new(0),
         }
     }
@@ -1202,8 +1202,68 @@ impl Context {
         self.display_var_fingerprint_memo.invalidate_pass_only();
     }
 
+    /// Inspect the cached Tier 2 `recheck_len` for `buffer_id`, or `None` if
+    /// Tier 2 does not currently hold a valid entry for `buffer_id`.
+    #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
+    #[doc(hidden)]
+    pub fn display_var_fingerprint_tier2_recheck_len_for_test(
+        &self,
+        buffer_id: BufferId,
+    ) -> Option<usize> {
+        let buffer = self.edit.buffers.get(buffer_id)?;
+        let hit = self
+            .display_var_fingerprint_memo
+            .get_immutable_prefix(buffer_id, buffer.display_var_write_epoch())?;
+        Some(hit.recheck_len)
+    }
+
+    /// Whether `value` is a mapped (pdump) cons cell on this Context's heap.
+    #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
+    #[doc(hidden)]
+    pub fn is_mapped_cons_value_for_test(&self, value: Value) -> bool {
+        self.tagged_heap.is_mapped_cons_value(value)
+    }
+
+    /// Whether the named symbol's function cell is a JIT-compiled bytecode
+    /// function.
+    #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
+    #[doc(hidden)]
+    pub fn jit_function_compiled_for_test(&self, name: &str) -> bool {
+        #[cfg(feature = "jit")]
+        {
+            use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+            use crate::emacs_core::jit::RuntimeStateTieringExt;
+            let Some(func) = self.obarray.symbol_function(name) else {
+                return false;
+            };
+            let Some(bc) = func.get_bytecode_data() else {
+                return false;
+            };
+            crate::emacs_core::bytecode::ByteCodeFunctionExt::jit_runtime(bc)
+                .compiled_id()
+                .is_some()
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            let _ = name;
+            false
+        }
+    }
+
+    /// Process-wide count of JIT inline heap stores emitted in debug builds.
+    #[cfg(all(
+        feature = "jit",
+        debug_assertions,
+        any(test, feature = "test-support", feature = "redisplay-test-policy")
+    ))]
+    #[doc(hidden)]
+    pub fn jit_inline_heap_stores_emitted_for_test() -> usize {
+        crate::emacs_core::jit::compile::heap_inline::INLINE_HEAP_STORES_EMITTED
+            .load(Ordering::Relaxed)
+    }
+
     /// Number of Tier 2 immutable-prefix memo hits observed on this Context.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
     #[doc(hidden)]
     pub fn display_var_fingerprint_tier2_hits_for_test(&self) -> u64 {
         self.display_var_fingerprint_memo
@@ -1342,7 +1402,7 @@ impl Context {
                 .display_var_fingerprint_memo
                 .get_immutable_prefix(buffer_id, buffer_var_epoch)
         {
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
             self.display_var_fingerprint_memo
                 .tier2_hits
                 .fetch_add(1, Ordering::Relaxed);
@@ -1397,6 +1457,7 @@ impl Context {
                     buffer_var_epoch,
                     entries,
                     cur_char_table_revision,
+                    cur_mapped_cons_epoch,
                     false,
                 );
                 let matches = match (fingerprint, expected) {
@@ -1427,6 +1488,7 @@ impl Context {
             buffer_var_epoch,
             entries,
             cur_char_table_revision,
+            cur_mapped_cons_epoch,
             true,
         );
         if memo_active {
@@ -1443,6 +1505,7 @@ impl Context {
         buffer_var_epoch: u64,
         entries: &[ResolvedBodyFingerprintEntry],
         cur_char_table_revision: CharTableLayoutRevision,
+        cur_mapped_cons_epoch: u64,
         populate_tier2: bool,
     ) -> DisplayVarFingerprint {
         // Full walk (Tier 2 miss or debug cross-check): Phase A hashes every
@@ -1505,7 +1568,10 @@ impl Context {
                 overflow_indices.push(idx as u8);
             }
         }
-        if populate_tier2 && overflow_indices.is_empty() {
+        if populate_tier2
+            && overflow_indices.is_empty()
+            && neovm_value::tagged::gc::display_watched_mapped_cons_epoch() == cur_mapped_cons_epoch
+        {
             self.display_var_fingerprint_memo.insert_immutable_prefix(
                 buffer_id,
                 buffer_var_epoch,

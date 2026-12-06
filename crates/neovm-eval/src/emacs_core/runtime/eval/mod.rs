@@ -5868,6 +5868,10 @@ impl Context {
     }
 
     pub fn eval_str(&mut self, source: &str) -> Result<Value, EvalError> {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.eval_str_inner(source))
+    }
+
+    fn eval_str_inner(&mut self, source: &str) -> Result<Value, EvalError> {
         self.debug_assert_outer_door_heap();
         self.setup_thread_locals();
         let forms = super::value_reader::read_all(source, self.variables()).map_err(|e| {

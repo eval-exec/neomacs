@@ -11740,33 +11740,82 @@ fn mapped_pdump_display_var_jit_inline_setcdr_invalidates_tier2_fingerprint() {
 
     // Compile and warm a JIT `setcdr` helper so subsequent calls execute the
     // JIT inline cons-store barrier against a mapped pdump cons cell.
+    #[cfg(all(feature = "jit", debug_assertions))]
+    let inline_stores_before =
+        neovm_core::emacs_core::eval::Context::jit_inline_heap_stores_emitted_for_test();
     eval.eval_str(
-        "(progn
-           (require 'bytecomp)
-           (fset 'dvf-mapped-jit-setcdr
-                 (byte-compile (lambda (cell val) (setcdr cell val) val)))
-           (let ((probe (cons 'a 'b)))
-             (dotimes (_ 120)
-               (dvf-mapped-jit-setcdr probe 'c))))",
+        "(eval
+          '(progn
+             (require 'bytecomp)
+             (fset 'dvf-mapped-jit-setcdr
+                   (byte-compile
+                    (lambda (cell val)
+                      (let ((i 0))
+                        (while (< i 1)
+                          (setcdr cell val)
+                          (setq i (1+ i))))
+                      val)))
+             (let ((probe (cons 'a 'b)))
+               (dotimes (_ 1100)
+                 (dvf-mapped-jit-setcdr probe 'c))))
+          t)",
     )
     .expect("compile and warm dvf-mapped-jit-setcdr");
 
+    // Precondition 1: `dvf-mapped-jit-setcdr` was actually JIT-compiled and
+    // emitted an inline cons store (not interpreter/bytecode fallback).
+    #[cfg(feature = "jit")]
+    assert!(
+        eval.jit_function_compiled_for_test("dvf-mapped-jit-setcdr"),
+        "precondition: dvf-mapped-jit-setcdr must be JIT-compiled"
+    );
+    #[cfg(all(feature = "jit", debug_assertions))]
+    assert!(
+        neovm_core::emacs_core::eval::Context::jit_inline_heap_stores_emitted_for_test()
+            > inline_stores_before,
+        "precondition: dvf-mapped-jit-setcdr must emit a JIT inline cons store"
+    );
+
+    // Precondition 2: `(car fringe-cursor-alist)` is a mapped pdump cons cell.
     let head_cell = eval
         .eval_str("(car fringe-cursor-alist)")
         .expect("grab mapped fringe-cursor-alist entry");
+    assert!(
+        eval.is_mapped_cons_value_for_test(head_cell),
+        "precondition: (car fringe-cursor-alist) must be a mapped pdump cons cell"
+    );
+
+    // Precondition 3: the mapped cons graph folded into Tier 2's immutable
+    // prefix with `recheck_len == 0` (and subsequent lookup hits Tier 2).
     let fp0 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_recheck_len_for_test(buf),
+        Some(0),
+        "precondition: pure mapped-cons display vars must fold into Tier 2 with recheck_len == 0"
+    );
+    let hits_before = eval.display_var_fingerprint_tier2_hits_for_test();
     assert_eq!(
         eval.buffer_display_var_fingerprint(buf),
         fp0,
         "warm Tier 2 lookup must match initial fingerprint"
     );
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_before + 1,
+        "precondition: second lookup must hit Tier 2"
+    );
 
     // 1. Mutate the mapped pdump cons cell with a symbol value via JIT setcdr.
+    let slow_before_sym = neovm_value::tagged::gc::barrier_slow_calls_for_test();
     eval.apply(
         Value::symbol("dvf-mapped-jit-setcdr"),
         vec![head_cell, Value::symbol("hollow-rectangle")],
     )
     .expect("JIT inline setcdr (symbol) on mapped fringe-cursor-alist");
+    assert!(
+        neovm_value::tagged::gc::barrier_slow_calls_for_test() > slow_before_sym,
+        "precondition: mapped cons JIT inline setcdr (symbol) must hit slow barrier path"
+    );
     let fp1 = eval.buffer_display_var_fingerprint(buf);
     assert_ne!(
         fp1, fp0,
@@ -11775,11 +11824,16 @@ fn mapped_pdump_display_var_jit_inline_setcdr_invalidates_tier2_fingerprint() {
 
     // 2. Mutate the same mapped pdump cons cell with a fixnum value (must STILL
     //    bypass the fixnum card-mark filter via the dump barrier window).
+    let slow_before_fix = neovm_value::tagged::gc::barrier_slow_calls_for_test();
     eval.apply(
         Value::symbol("dvf-mapped-jit-setcdr"),
         vec![head_cell, Value::fixnum(42)],
     )
     .expect("JIT inline setcdr (fixnum) on mapped fringe-cursor-alist");
+    assert!(
+        neovm_value::tagged::gc::barrier_slow_calls_for_test() > slow_before_fix,
+        "precondition: mapped cons JIT inline setcdr (fixnum) must hit slow barrier path"
+    );
     let fp2 = eval.buffer_display_var_fingerprint(buf);
     assert_ne!(
         fp2, fp1,

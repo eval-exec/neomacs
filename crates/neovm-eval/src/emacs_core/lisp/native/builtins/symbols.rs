@@ -554,6 +554,9 @@ pub(crate) fn install_defvaralias_state(
     ctx.obarray.make_special_id(state_change.base_id);
     ctx.mark_user_test_gc_settings_volatile_if_gc_symbol(state_change.alias_id);
     ctx.refresh_gc_runtime_settings_after_change_by_id(state_change.alias_id);
+    if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(state_change.alias_id) {
+        ctx.invalidate_display_var_fingerprint_memo();
+    }
 }
 
 #[doc(hidden)]
@@ -589,6 +592,9 @@ pub fn builtin_internal_delete_indirect_variable(
     eval.obarray_mut()
         .put_property_id(symbol, intern("variable-documentation"), Value::NIL)?;
     eval.makunbound_runtime_binding_by_id(symbol);
+    if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(symbol) {
+        eval.invalidate_display_var_fingerprint_memo();
+    }
     Ok(args[0])
 }
 

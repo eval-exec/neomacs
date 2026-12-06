@@ -1510,3 +1510,140 @@ fn incremental_tier2_stays_warm_across_non_display_writes_and_handles_in_place_m
         "window_display_table_fingerprint pass memo must invalidate on Lisp reentry aset"
     );
 }
+
+#[test]
+fn text_host_eval_sub_and_eval_str_invalidate_pass_memo_across_windows() {
+    use crate::emacs_core::eval::data::window_state::{Frame, Window, WindowCellDimensions};
+    use neovm_edit::emacs_core::display_metrics::{Rect, WindowId};
+    use neovm_text::emacs_core::text_host::TextHost;
+    use neovm_value::display_vocab::{FrameId, SplitDirection};
+
+    let mut eval = new_eval();
+    let buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+
+    // Set up a heap cons in `face-remapping-alist` and a shared window
+    // display-table across two windows on the same buffer.
+    let dt = eval
+        .eval_str(
+            "(progn
+               (set (make-local-variable 'face-remapping-alist)
+                    (list (cons 'default '(:height 1.0))))
+               (let ((dt (make-char-table 'display-table)))
+                 (aset dt ?a (vector ?x ?x))
+                 (setq test-wdt-th dt)
+                 dt))",
+        )
+        .expect("setup face-remapping-alist and display-table");
+
+    // Pre-build the raw mutation forms BEFORE entering the pass memo so
+    // `eval_str` does not run while probing `TextHost::eval_sub`.
+    // Keep `setcar` (heap cons) and inner glyph-vector `aset` SEPARATE so
+    // neither bumps `char_table_layout_revision` and masks a stale pass memo.
+    let text_host_setcar_form = eval
+        .eval_str("'(setcar (car face-remapping-alist) 'bold)")
+        .expect("build TextHost::eval_sub setcar form");
+    let text_host_vec_aset_form = eval
+        .eval_str("'(aset (aref test-wdt-th ?a) 0 ?y)")
+        .expect("build TextHost::eval_sub inner vector aset form");
+
+    let fid = FrameId(202);
+    let root_id = WindowId(2020);
+    let wid1 = WindowId(2021);
+    let wid2 = WindowId(2022);
+    let mut frame = Frame::new(
+        fid,
+        Value::string("TH-REENTRY"),
+        0,
+        640,
+        480,
+        Window::new_leaf(wid1, buf, Rect::new(0.0, 0.0, 320.0, 480.0)),
+        WindowId(2023),
+    );
+    frame.tree.insert(Window::new_leaf(
+        wid2,
+        buf,
+        Rect::new(320.0, 0.0, 320.0, 480.0),
+    ));
+    frame.tree.insert(Window::Internal {
+        id: root_id,
+        direction: SplitDirection::Horizontal,
+        children: vec![wid1, wid2],
+        bounds: Rect::new(0.0, 0.0, 640.0, 480.0),
+        parameters: Vec::new(),
+        parameters_generation: 0,
+        combination_limit: false,
+        new_pixel: None,
+        new_total: None,
+        cell_dimensions: WindowCellDimensions::default(),
+        new_normal: Value::make_float(1.0),
+        normal_lines: Value::make_float(1.0),
+        normal_cols: Value::make_float(1.0),
+        top_line: 0,
+        left_col: 0,
+    });
+    frame.tree.set_root(root_id);
+    frame.selected_window = wid1;
+    for wid in [wid1, wid2] {
+        if let Some(d) = frame.find_window_mut(wid).and_then(|w| w.display_mut()) {
+            d.display_table = dt;
+        }
+    }
+    eval.frames.frames.insert(fid, frame);
+    eval.frames.selected = Some(fid);
+
+    // 1a. `TextHost::eval_sub` mutating a heap cons in `face-remapping-alist`
+    //     MUST invalidate the Tier 1 buffer pass memo for window 2.
+    eval.enter_display_var_fingerprint_memo_raw();
+    let fp_0 = eval.buffer_display_var_fingerprint(buf);
+    assert!(matches!(fp_0, DisplayVarFingerprint::Cached(_)));
+    <Context as TextHost>::eval_sub(&mut eval, text_host_setcar_form)
+        .expect("TextHost::eval_sub setcar");
+    let fp_1 = eval.buffer_display_var_fingerprint(buf);
+    eval.exit_display_var_fingerprint_memo_raw();
+    assert_ne!(
+        fp_1, fp_0,
+        "TextHost::eval_sub mutating face-remapping-alist must invalidate Tier 1 pass memo for window 2"
+    );
+
+    // 1b. `TextHost::eval_sub` mutating an inner glyph vector in the window
+    //     display table MUST invalidate the window_display_table pass memo.
+    eval.enter_display_var_fingerprint_memo_raw();
+    let wdt1_0 = eval.window_display_table_fingerprint(fid, wid1);
+    let wdt2_0 = eval.window_display_table_fingerprint(fid, wid2);
+    assert!(matches!(wdt1_0, DisplayVarFingerprint::Cached(_)));
+    assert_eq!(wdt1_0, wdt2_0);
+    <Context as TextHost>::eval_sub(&mut eval, text_host_vec_aset_form)
+        .expect("TextHost::eval_sub inner glyph vector aset");
+    let wdt2_1 = eval.window_display_table_fingerprint(fid, wid2);
+    eval.exit_display_var_fingerprint_memo_raw();
+    assert_ne!(
+        wdt2_1, wdt2_0,
+        "TextHost::eval_sub mutating inner display-table vector must invalidate window_display_table pass memo for window 2"
+    );
+
+    // 2. `Context::eval_str` must also guard redisplay Lisp re-entry.
+    eval.enter_display_var_fingerprint_memo_raw();
+    let fp_str_0 = eval.buffer_display_var_fingerprint(buf);
+    let wdt2_str_0 = eval.window_display_table_fingerprint(fid, wid2);
+    eval.eval_str(
+        "(progn
+           (setcar (car face-remapping-alist) 'italic)
+           (aset (aref test-wdt-th ?a) 0 ?z))",
+    )
+    .expect("eval_str in-place mutations");
+    let fp_str_1 = eval.buffer_display_var_fingerprint(buf);
+    let wdt2_str_1 = eval.window_display_table_fingerprint(fid, wid2);
+    eval.exit_display_var_fingerprint_memo_raw();
+    assert_ne!(
+        fp_str_1, fp_str_0,
+        "Context::eval_str mutating face-remapping-alist must invalidate Tier 1 pass memo"
+    );
+    assert_ne!(
+        wdt2_str_1, wdt2_str_0,
+        "Context::eval_str mutating inner display-table vector must invalidate window_display_table pass memo"
+    );
+}
