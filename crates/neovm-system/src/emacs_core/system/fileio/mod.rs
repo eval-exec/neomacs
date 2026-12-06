@@ -5259,6 +5259,86 @@ fn handler_reported_inserted_chars(buf: &neovm_edit::buffer::Buffer, handler_res
     }
 }
 
+/// Ownership of VISIT metadata at GNU's common `handled` phase. A native
+/// read uses the already opened descriptor's snapshot; a filename handler
+/// retains ownership of its filename, modtime and lock state.
+#[derive(Clone, Copy)]
+enum InsertFileVisitSource<'a> {
+    Handler,
+    Native {
+        filename: &'a LispString,
+        metadata: &'a fs::Metadata,
+    },
+}
+
+fn complete_insert_file_visit(
+    eval: &mut Context,
+    visit: bool,
+    empty_undo_list_p: bool,
+    source: InsertFileVisitSource<'_>,
+) -> Result<(), Flow> {
+    if !visit {
+        return Ok(());
+    }
+    // GNU fileio.c:5148-5169 operates on the buffer current AFTER decoding
+    // and file after-change, before coding/format callbacks can select another.
+    let current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
+    if empty_undo_list_p {
+        let _ = eval
+            .edit
+            .buffers
+            .configure_buffer_undo_list(current_id, Value::NIL);
+    }
+    let native_filename = match source {
+        InsertFileVisitSource::Handler => None,
+        InsertFileVisitSource::Native { filename, metadata } => {
+            let filename = RetainedLispValue::from(Value::heap_string(filename.clone()));
+            if let Ok(mtime) = metadata.modified()
+                && let Some(timestamp) = representable_file_timestamp(mtime)
+                && let Some(buffer) = eval.edit.buffers.get_mut(current_id)
+            {
+                buffer.set_visited_file_modtime(VisitedFileModtime::Known {
+                    sec: timestamp.seconds(),
+                    nsec: timestamp.nanoseconds() as i32,
+                });
+                buffer.set_modtime_size(metadata.is_file().then_some(metadata.len() as i64));
+            }
+            let _ = eval
+                .edit
+                .buffers
+                .set_buffer_file_name(current_id, *filename.as_ref());
+            Some(filename)
+        }
+    };
+    // SAVE_MODIFF = MODIFF; BUF_AUTOSAVE_MODIFF = MODIFF;
+    // save_length = Z - BEG. Conversion edits after this phase must be able
+    // to make the buffer modified again, even when a later callback signals.
+    let _ = eval
+        .edit
+        .buffers
+        .set_buffer_modified_flag(current_id, false);
+    let _ = eval.edit.buffers.set_buffer_auto_saved(current_id);
+    if let Some(buffer) = eval.edit.buffers.get_mut(current_id) {
+        let size = i64::try_from(buffer.total_char_len().get()).unwrap_or(i64::MAX);
+        buffer.set_buffer_local("buffer-saved-size", Value::fixnum(size));
+    }
+    if let Some(filename) = native_filename {
+        let truename = eval
+            .edit
+            .buffers
+            .current_buffer()
+            .and_then(|buffer| buffer.buffer_local_value("buffer-file-truename"))
+            .unwrap_or(Value::NIL);
+        if !truename.is_nil() {
+            super::filelock::unlock_file(eval, truename)?;
+        }
+        // Handler-aware unlocks may select a different current buffer. Do
+        // not reselect the completion buffer before the following callbacks.
+        super::filelock::unlock_file(eval, *filename.as_ref())?;
+    }
+    Ok(())
+}
+
 /// The rest of `insert-file-contents` once a file name handler has done the
 /// reading.  GNU's handler branch does `goto handled` (src/fileio.c:4163-4171)
 /// rather than returning, so the handler's insertion still gets the VISIT
@@ -5285,27 +5365,12 @@ fn finish_handled_insert_file_contents(
         handler_result,
     );
 
-    if visit {
-        if empty_undo_list_p {
-            let _ = eval
-                .edit
-                .buffers
-                .configure_buffer_undo_list(current_id, Value::NIL);
-        }
-        // SAVE_MODIFF = MODIFF; BUF_AUTOSAVE_MODIFF = MODIFF;
-        // save_length = Z - BEG (:5160-5162).  The modtime, file name and
-        // lock are left to the handler (:5153-5158 and :5163-5168 only run
-        // without one).
-        let _ = eval
-            .edit
-            .buffers
-            .set_buffer_modified_flag(current_id, false);
-        let _ = eval.edit.buffers.set_buffer_auto_saved(current_id);
-        if let Some(buf) = eval.edit.buffers.get_mut(current_id) {
-            let size = i64::try_from(buf.total_char_len().get()).unwrap_or(i64::MAX);
-            buf.set_buffer_local("buffer-saved-size", Value::fixnum(size));
-        }
-    }
+    complete_insert_file_visit(
+        eval,
+        visit,
+        empty_undo_list_p,
+        InsertFileVisitSource::Handler,
+    )?;
 
     let roots = eval.save_specpdl_roots();
     eval.push_specpdl_root(handler_result);
@@ -6650,7 +6715,7 @@ pub(crate) fn builtin_insert_file_contents(
         .map(expect_file_offset)
         .transpose()?;
     let ordinary_insert = !visit && !replace_requested;
-    let (mut file, regular) = {
+    let (mut file, regular, opened_metadata) = {
         // Only a failed open completes the failed VISIT bookkeeping. GNU
         // rejects directories after fstat, before that completion path.
         let file = match fs::File::open(lisp_file_name_to_path_buf(&resolved)) {
@@ -6704,7 +6769,7 @@ pub(crate) fn builtin_insert_file_contents(
                 vec![Value::heap_string(resolved.clone())],
             ));
         }
-        (file, metadata.is_file())
+        (file, metadata.is_file(), metadata)
     };
     if ordinary_insert && !regular && args.get(2).is_some_and(|value| !value.is_nil()) {
         return Err(signal(
@@ -6981,9 +7046,17 @@ pub(crate) fn builtin_insert_file_contents(
             produced_chars,
         } => (coding_system, produced_chars, None),
     };
-    eval.set_variable("last-coding-system-used", Value::from_sym_id(coding));
-
     let pipeline_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        complete_insert_file_visit(
+            eval,
+            visit,
+            empty_undo_list_p,
+            InsertFileVisitSource::Native {
+                filename: &resolved,
+                metadata: &opened_metadata,
+            },
+        )?;
+        eval.set_variable("last-coding-system-used", Value::from_sym_id(coding));
         run_after_insert_file_pipeline(eval, visit, replace_requested, base_inserted_count)
     }));
     let inserted_char_count = match pipeline_result {
@@ -7003,37 +7076,6 @@ pub(crate) fn builtin_insert_file_contents(
             std::panic::resume_unwind(panic);
         }
     };
-
-    if visit {
-        let _ = eval
-            .edit
-            .buffers
-            .set_buffer_file_name(current_id, Value::heap_string(resolved.clone()));
-        let _ = eval
-            .edit
-            .buffers
-            .set_buffer_modified_flag(current_id, false);
-        // Store file modification time (GNU: insert-file-contents stores
-        // current_buffer->modtime = mtime; current_buffer->modtime_size = st_size).
-        if let Ok(meta) = std::fs::metadata(lisp_file_name_to_path_buf(&resolved))
-            && let Ok(mtime) = meta.modified()
-            && let Some(timestamp) = representable_file_timestamp(mtime)
-        {
-            if let Some(buf) = eval.edit.buffers.get_mut(current_id) {
-                buf.set_visited_file_modtime(VisitedFileModtime::Known {
-                    sec: timestamp.seconds(),
-                    nsec: timestamp.nanoseconds() as i32,
-                });
-                buf.set_modtime_size(Some(meta.len() as i64));
-            }
-        }
-        if empty_undo_list_p {
-            let _ = eval
-                .edit
-                .buffers
-                .configure_buffer_undo_list(current_id, Value::NIL);
-        }
-    }
 
     restore_file_replace_point(eval, replace_point)?;
     Ok(Value::list(vec![
