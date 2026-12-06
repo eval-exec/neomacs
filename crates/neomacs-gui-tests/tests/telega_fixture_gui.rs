@@ -474,6 +474,10 @@ impl CleanupProbe {
     }
 
     fn assert_released(self) {
+        assert!(
+            fs::read(&self.authority).is_ok(),
+            "copied Xauthority must remain readable during teardown verification"
+        );
         let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
         while process_group_alive(self.pgid) {
             assert!(
