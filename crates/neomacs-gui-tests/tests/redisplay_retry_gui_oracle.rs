@@ -523,8 +523,6 @@ fn run_case(
     extra_env: &[(&str, &str)],
     case: &RetryOracleCase,
 ) -> String {
-    let _ = fs::remove_dir_all(artifacts);
-    fs::create_dir_all(artifacts).unwrap();
     let form_path = artifacts.join("form.el");
     let result_path = artifacts.join("result.txt");
     fs::write(&form_path, case.form).unwrap();
