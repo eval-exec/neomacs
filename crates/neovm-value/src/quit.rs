@@ -872,31 +872,54 @@ pub fn install_live_quit_poll_state_hook(hook: fn() -> Option<QuitPollState>) {
     let _ = LIVE_QUIT_POLL_STATE_HOOK.set(hook);
 }
 
-/// Outcome of polling a pending non-fatal `OsSignal` inside a pure-Rust leaf
-/// (`regex`, `dfa`, `short_literal`, `suffix_literal`, `ccl`).
+/// Live OS-signal classification inputs read without allocation from the
+/// active Lisp carrier (`Obarray` + `BufferStorage` + `OwnerSlab` + shutdown
+/// latch) when a pure-Rust leaf takes its cold signal-poll path.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct LeafOsSignalContext<'a> {
+    /// Printed name of `debug-on-event` when it holds a symbol, matching GNU
+    /// `handle_user_signal` (`src/keyboard.c:8492-8493`).
+    pub debug_on_event_name: Option<&'a str>,
+    /// Whether `throw-on-input` is currently non-nil.
+    pub throw_on_input_non_nil: bool,
+    /// Whether `Context::shutdown_request` has already been published (so
+    /// `maybe_quit()` would ignore any further `TerminationSignal`).
+    pub shutdown_requested: bool,
+}
+
+/// Outcome of polling a pending non-fatal `OsSignal` or `TerminationSignal`
+/// inside a pure-Rust leaf (`regex`, `dfa`, `short_literal`, `suffix_literal`,
+/// `ccl`).
 ///
 /// Mirrors GNU `probably_quit -> process_pending_signals`: benign user signals
 /// (`SIGUSR1`, or `SIGUSR2` when `debug-on-event` does not name it and
 /// `throw-on-input` is nil) clear `AsyncSource::OsSignal` in place while
 /// leaving the delivery queued in `PENDING[sig]` for `read_char`, so a burst
-/// of benign signals never aborts or livelocks a long match.
+/// of benign signals never aborts or livelocks a long match. Stale or already-
+/// ignored `TerminationSignal` bits (when `TERMINATION_SIGNAL <= 0` or
+/// `shutdown_requested`) are likewise cleared in place so non-retryable leaves
+/// never return a bogus no-match.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum LeafOsSignalPoll {
-    /// Benign user signal (or already drained); `AsyncSource::OsSignal` has
-    /// been cleared in place and the leaf may continue without restarting.
+    /// Benign user signal, stale/ignored termination bit, or already drained;
+    /// the leaf may continue without restarting.
     Continue,
-    /// A fatal termination signal (`SIGTERM`/`SIGHUP`/`SIGINT`) was observed;
+    /// An actionable fatal termination signal (`SIGTERM`/`SIGHUP`/`SIGINT`)
+    /// was observed (`TERMINATION_SIGNAL > 0` and `!shutdown_requested`);
     /// abort the leaf unconditionally so `maybe_quit()` runs `kill-emacs`.
     AbortForQuit,
     /// A handled OS signal needs Lisp-side action (`debug-on-event` debugger
     /// arm or `throw-on-input` wakeup); retryable leaves unwind to
-    /// `maybe_quit()?` while `AsyncSource::OsSignal` remains raised.
+    /// `maybe_quit()?` while `AsyncSource::OsSignal` remains raised, and
+    /// non-retryable leaves latch past it for the remainder of the match.
     AbortForPendingSignal,
 }
 
 /// Process-wide hook installed by `neovm-eval`/`neovm-core` classifying
-/// pending `AsyncSource::OsSignal` in place for pure-Rust leaves.
+/// pending `AsyncSource::TerminationSignal` / `AsyncSource::OsSignal` in place
+/// for pure-Rust leaves.
 static LIVE_OS_SIGNAL_POLL_HOOK: std::sync::OnceLock<fn() -> LeafOsSignalPoll> =
     std::sync::OnceLock::new();
 
@@ -905,6 +928,19 @@ static LIVE_OS_SIGNAL_POLL_HOOK: std::sync::OnceLock<fn() -> LeafOsSignalPoll> =
 #[doc(hidden)]
 pub fn install_live_os_signal_poll_hook(hook: fn() -> LeafOsSignalPoll) {
     let _ = LIVE_OS_SIGNAL_POLL_HOOK.set(hook);
+}
+
+/// Classify a raised [`AsyncSource::TerminationSignal`] bit in place for a
+/// pure-Rust leaf. Standalone lower-crate unit tests that never register the
+/// hook fall back to [`LeafOsSignalPoll::AbortForQuit`].
+#[doc(hidden)]
+#[cold]
+#[inline(never)]
+pub fn poll_termination_for_leaf() -> LeafOsSignalPoll {
+    match LIVE_OS_SIGNAL_POLL_HOOK.get() {
+        Some(hook) => hook(),
+        None => LeafOsSignalPoll::AbortForQuit,
+    }
 }
 
 /// Classify a raised [`AsyncSource::OsSignal`] bit in place for a pure-Rust
@@ -1031,8 +1067,14 @@ pub fn poll_quit_for_leaf() -> LeafQuitPoll {
 #[cold]
 #[inline(never)]
 fn poll_quit_for_leaf_with_bits(bits: u32) -> LeafQuitPoll {
+    let mut os_signal_checked = false;
     if (bits & (AsyncSource::TerminationSignal as u32)) != 0 {
-        return LeafQuitPoll::AbortForQuit;
+        os_signal_checked = true;
+        match poll_termination_for_leaf() {
+            LeafOsSignalPoll::AbortForQuit => return LeafQuitPoll::AbortForQuit,
+            LeafOsSignalPoll::AbortForPendingSignal => return LeafQuitPoll::AbortForPendingSignal,
+            LeafOsSignalPoll::Continue => {}
+        }
     }
     if (bits & QUIT_REQUEST_MASK) != 0 {
         let poll = poll_quit_for_leaf_from_tls();
@@ -1040,7 +1082,7 @@ fn poll_quit_for_leaf_with_bits(bits: u32) -> LeafQuitPoll {
             return poll;
         }
     }
-    if (bits & (AsyncSource::OsSignal as u32)) != 0 {
+    if !os_signal_checked && (bits & (AsyncSource::OsSignal as u32)) != 0 {
         return match poll_os_signal_for_leaf() {
             LeafOsSignalPoll::Continue => LeafQuitPoll::Continue,
             LeafOsSignalPoll::AbortForQuit => LeafQuitPoll::AbortForQuit,

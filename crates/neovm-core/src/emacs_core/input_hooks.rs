@@ -58,13 +58,9 @@ const fn canonical_signal_wake() -> SignalWakeSource {
 }
 
 fn poll_os_signal_for_leaf(
-    debug_on_event_name: Option<&str>,
-    throw_on_input_non_nil: bool,
+    ctx: neovm_value::quit::LeafOsSignalContext<'_>,
 ) -> neovm_value::quit::LeafOsSignalPoll {
-    crate::emacs_core::os_signal::poll_os_signal_for_leaf(
-        debug_on_event_name,
-        throw_on_input_non_nil,
-    )
+    crate::emacs_core::os_signal::poll_os_signal_for_leaf(ctx)
 }
 
 fn has_controlling_tty_emergency_escape() -> bool {

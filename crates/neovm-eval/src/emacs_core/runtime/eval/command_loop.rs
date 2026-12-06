@@ -106,11 +106,26 @@ struct LiveQuitPollView {
     buffers_storage: std::ptr::NonNull<neovm_edit::buffer::buffer::BufferStorage>,
     current_buffer_id: std::sync::Arc<std::sync::atomic::AtomicU64>,
     owner_slab: Option<std::ptr::NonNull<super::owner_bindings::OwnerSlab>>,
-    symbol_mode: neovm_value::tagged::SymbolMode,
-    inhibit_quit_symbol: SymId,
-    quit_flag_symbol: SymId,
-    debug_on_event_symbol: SymId,
-    throw_on_input_symbol: SymId,
+    shutdown_requested: bool,
+}
+
+// Keep `LIVE_QUIT_POLL_VIEW_TLS` strictly within its pre-existing 40-byte
+// budget (zero PT_TLS growth, #20882 Item 2).
+const _: () = assert!(std::mem::size_of::<Option<LiveQuitPollView>>() <= 40);
+
+fn live_quit_flag_symbol_id() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| neovm_value::intern::intern("quit-flag"))
+}
+
+fn live_throw_on_input_symbol_id() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| neovm_value::intern::intern("throw-on-input"))
+}
+
+fn live_symbols_with_pos_enabled_symbol_id() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| neovm_value::intern::intern("symbols-with-pos-enabled"))
 }
 
 thread_local! {
@@ -226,14 +241,14 @@ fn live_quit_poll_state_for_active_carrier() -> Option<neovm_value::quit::QuitPo
             obarray,
             current_buf,
             owner_slab,
-            view.inhibit_quit_symbol,
+            neovm_value::intern::WellKnown::InhibitQuit.id(),
         )
         .is_some_and(|v| !v.is_nil());
         let raw_quit_flag_non_nil = live_symbol_raw_value_from_parts(
             obarray,
             current_buf,
             owner_slab,
-            view.quit_flag_symbol,
+            live_quit_flag_symbol_id(),
         )
         .is_some_and(|v| !v.is_nil());
         Some(neovm_value::quit::QuitPollState {
@@ -243,10 +258,11 @@ fn live_quit_poll_state_for_active_carrier() -> Option<neovm_value::quit::QuitPo
     })
 }
 
-/// Read the active carrier's live `(debug-on-event symbol name, throw-on-input != nil)`
-/// directly from `Obarray` + `BufferStorage` + `OwnerSlab` without allocation,
-/// for in-place OS-signal classification in pure-Rust leaves.
-pub(super) fn live_os_signal_context_for_active_carrier() -> Option<(Option<&'static str>, bool)> {
+/// Read the active carrier's live OS-signal classification inputs directly from
+/// `Obarray` + `BufferStorage` + `OwnerSlab` without allocation, for in-place
+/// `TerminationSignal`/`OsSignal` classification in pure-Rust leaves.
+pub(super) fn live_os_signal_context_for_active_carrier()
+-> Option<neovm_value::quit::LeafOsSignalContext<'static>> {
     LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
         let borrow = slot.borrow();
         let view = borrow.as_ref()?;
@@ -262,21 +278,33 @@ pub(super) fn live_os_signal_context_for_active_carrier() -> Option<(Option<&'st
             .and_then(|id| buffers_storage.buffer_for_quit_poll(id));
         let owner_slab = view.owner_slab.map(|slab| unsafe { slab.as_ref() });
 
-        let debug_on_event_name = live_symbol_raw_value_from_parts(
+        let symbols_with_pos = live_symbol_raw_value_from_parts(
             obarray,
             current_buf,
             owner_slab,
-            view.debug_on_event_symbol,
+            live_symbols_with_pos_enabled_symbol_id(),
         )
-        .and_then(|v| v.as_symbol_name(view.symbol_mode));
+        .is_some_and(|v| !v.is_nil());
+        let symbol_mode = if symbols_with_pos {
+            neovm_value::tagged::SymbolMode::Positioned
+        } else {
+            neovm_value::tagged::SymbolMode::Bare
+        };
+        let debug_on_event_name =
+            live_symbol_raw_value_from_parts(obarray, current_buf, owner_slab, DEBUG_ON_EVENT.id())
+                .and_then(|v| v.as_symbol_name(symbol_mode));
         let throw_on_input_non_nil = live_symbol_raw_value_from_parts(
             obarray,
             current_buf,
             owner_slab,
-            view.throw_on_input_symbol,
+            live_throw_on_input_symbol_id(),
         )
         .is_some_and(|v| !v.is_nil());
-        Some((debug_on_event_name, throw_on_input_non_nil))
+        Some(neovm_value::quit::LeafOsSignalContext {
+            debug_on_event_name,
+            throw_on_input_non_nil,
+            shutdown_requested: view.shutdown_requested,
+        })
     })
 }
 
@@ -650,9 +678,14 @@ impl Context {
         self.run_shut_down_emacs_core(ShutdownFlowPolicy::Propagate, |_| {})?;
         self.unlink_auto_save_list_for_deliberate_exit()?;
         self.log_cconv_memo_report();
-        self.shutdown_request = Some(request);
+        self.set_shutdown_request(Some(request));
         self.command_loop.running = false;
         Err(Flow::shutdown(request))
+    }
+
+    pub(crate) fn set_shutdown_request(&mut self, request: Option<ShutdownRequest>) {
+        self.shutdown_request = request;
+        self.publish_shutdown_requested_to_live_quit_poll_view(request.is_some());
     }
 
     /// GNU filelock.c:663-678, including the cons-tail mutation semantics of
@@ -3753,13 +3786,22 @@ impl Context {
             buffers_storage,
             current_buffer_id,
             owner_slab: self.owner.raw_slab_ptr(),
-            symbol_mode: self.symbol_mode(),
-            inhibit_quit_symbol: self.inhibit_quit_symbol,
-            quit_flag_symbol: self.quit_flag_symbol,
-            debug_on_event_symbol: DEBUG_ON_EVENT.id(),
-            throw_on_input_symbol: self.throw_on_input_symbol,
+            shutdown_requested: self.shutdown_request.is_some(),
         };
         LIVE_QUIT_POLL_VIEW_TLS.with(|slot| *slot.borrow_mut() = Some(view));
+    }
+
+    /// Mirror `shutdown_request.is_some()` into carrier TLS ONLY when THIS
+    /// `Context` is the active carrier (`Arc::ptr_eq` on `current_buffer_id`).
+    fn publish_shutdown_requested_to_live_quit_poll_view(&self, shutdown_requested: bool) {
+        let my_id_cell = self.edit.buffers.current_id_shared();
+        LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+            if let Some(view) = slot.borrow_mut().as_mut()
+                && std::sync::Arc::ptr_eq(&view.current_buffer_id, my_id_cell)
+            {
+                view.shutdown_requested = shutdown_requested;
+            }
+        });
     }
 
     /// Publish a lazily-allocated `OwnerSlab` into carrier TLS ONLY when THIS

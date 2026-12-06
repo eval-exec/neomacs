@@ -3523,19 +3523,40 @@ fn literal_search_and_mapconcat_identity_poll_quit() {
     assert_eq!(ctx.quit_requested.owned_pending(), 0);
 }
 
-/// N1: `search-forward` / `search-backward` with `count > 1` must NOT leave
-/// buffer point moved to an intermediate match `k-1` or clobber `match-data`
-/// when `C-g` quits at step `k` (GNU `src/search.c:1101` sets point only after
-/// all steps succeed).
+/// N1 + #20882 Item 1: `search-forward` / `search-backward` with `count > 1`
+/// must NOT leave buffer point moved to an intermediate match `k-1` when `C-g`
+/// quits at step `k` (GNU `src/search.c:1101` sets point only after all steps
+/// succeed), while matching GNU `match-data` semantics:
+/// - `boyer_moore`-eligible patterns (`src/search.c:1488-1494, 2046`) update
+///   `match-data` on every matched step (leaving `match-data` at match `k-1`);
+/// - `simple_search` patterns (`src/search.c:1730-1737`, e.g. `ÿ`/`Ÿ` crossing
+///   a 64-codepoint group under `case-fold-search = t`) only set `match-data`
+///   when `n == 0`, preserving prior `match-data` on mid-count quit or failure.
 #[test]
 fn literal_search_mid_count_quit_preserves_original_point() {
     use crate::emacs_core::builtins::search::{
-        LiteralSearchKind, builtin_search_literal_in_context,
+        LiteralSearchKind, builtin_search_literal_in_context_with_step_hook,
     };
     use neovm_value::value::Value;
 
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     ctx.setup_thread_locals();
+    // Install a case table with the Unicode `Ÿ` (U+0178) <-> `ÿ` (U+00FF)
+    // cross-64-group pair so `simple_search` eligibility is exercised in bare
+    // `unit_runtime()` (matching GNU's `characters.el` standard case table).
+    ctx.eval_str(
+        r#"(let ((ct (copy-sequence (standard-case-table))))
+             (aset ct #x0178 #x00ff)
+             (aset ct #x00ff #x00ff)
+             (set-char-table-extra-slot ct 0 nil)
+             (set-char-table-extra-slot ct 1 nil)
+             (set-char-table-extra-slot ct 2 nil)
+             (set-case-table ct))"#,
+    )
+    .expect("install cross-group case table");
+
+    // 1. Boyer-Moore eligible ASCII pattern: point preserved, match-data updated
+    //    to match #24 (bytes/chars 24..25 forward, 177..178 backward).
     ctx.eval_str(
         r#"(progn
              (erase-buffer)
@@ -3544,62 +3565,56 @@ fn literal_search_mid_count_quit_preserves_original_point() {
              (string-match "keep" "xxkeepyy"))"#,
     )
     .unwrap();
-    let saved_md = ctx.eval_str("(match-data)").unwrap();
-
-    // Forward: trigger C-g deterministically on step 25 of 100.
     let mode = ctx.symbol_mode();
     let args = [Value::string("a"), Value::NIL, Value::T, Value::fixnum(100)];
     let mut steps = 0usize;
-    let mut on_step = |eval: &mut crate::emacs_core::eval::Context| {
-        steps += 1;
-        if steps == 25 {
-            eval.quit_requested.request();
-        }
-        eval.maybe_quit()
-    };
-    let err = builtin_search_literal_in_context(
+    let err = builtin_search_literal_in_context_with_step_hook(
         &mut ctx,
         LiteralSearchKind::Forward,
         true,
         true,
         &args,
         mode,
-        &mut on_step,
+        |eval| {
+            steps += 1;
+            if steps == 25 {
+                eval.quit_requested.request();
+            }
+            eval.maybe_quit()
+        },
     )
     .expect_err("search-forward mid-count must quit on C-g");
     assert!(format!("{err:?}").contains("quit"), "{err:?}");
     assert_eq!(steps, 25);
-    let pt = ctx.eval_str("(point)").unwrap();
     assert_eq!(
-        pt,
+        ctx.eval_str("(point)").unwrap(),
         Value::fixnum(1),
-        "N1: quit mid-count in search-forward must preserve original point 1, got {pt:?}"
+        "N1: quit mid-count in search-forward must preserve original point 1"
     );
     assert_eq!(
-        ctx.eval_str("(match-data)").unwrap(),
-        saved_md,
-        "N1: quit mid-count in search-forward must preserve prior match-data"
+        ctx.eval_str("(equal (list (match-beginning 0) (match-end 0)) '(24 25))")
+            .unwrap(),
+        Value::T,
+        "N1/BM: boyer_moore mid-count quit must leave match-data on match 24 like GNU"
     );
 
-    // Backward: trigger C-g deterministically on step 25 of 100 from point-max.
     ctx.eval_str("(goto-char (point-max))").unwrap();
     let start_max = ctx.eval_str("(point)").unwrap();
     let mut bsteps = 0usize;
-    let mut on_bstep = |eval: &mut crate::emacs_core::eval::Context| {
-        bsteps += 1;
-        if bsteps == 25 {
-            eval.quit_requested.request();
-        }
-        eval.maybe_quit()
-    };
-    let berr = builtin_search_literal_in_context(
+    let berr = builtin_search_literal_in_context_with_step_hook(
         &mut ctx,
         LiteralSearchKind::Backward,
         true,
         true,
         &args,
         mode,
-        &mut on_bstep,
+        |eval| {
+            bsteps += 1;
+            if bsteps == 25 {
+                eval.quit_requested.request();
+            }
+            eval.maybe_quit()
+        },
     )
     .expect_err("search-backward mid-count must quit on C-g");
     assert!(format!("{berr:?}").contains("quit"), "{berr:?}");
@@ -3610,8 +3625,126 @@ fn literal_search_mid_count_quit_preserves_original_point() {
         "N1: quit mid-count in search-backward must preserve original point-max"
     );
     assert_eq!(
-        ctx.eval_str("(match-data)").unwrap(),
-        saved_md,
-        "N1: quit mid-count in search-backward must preserve prior match-data"
+        ctx.eval_str("(equal (list (match-beginning 0) (match-end 0)) '(177 178))")
+            .unwrap(),
+        Value::T,
+        "N1/BM: boyer_moore backward mid-count quit must leave match-data on match 24 like GNU"
+    );
+
+    // 2. simple_search pattern (`ÿ` with `case-fold-search = t`, crossing 64-char
+    //    group with `Ÿ`): BOTH point AND prior match-data are preserved on
+    //    mid-count quit (forward & backward).
+    ctx.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert (make-string 200 ?ÿ))
+             (goto-char (point-min))
+             (string-match "keep" "xxkeepyy"))"#,
+    )
+    .unwrap();
+    assert_eq!(
+        ctx.eval_str("(equal (match-data t) '(2 6))").unwrap(),
+        Value::T,
+        "prior match-data must be (2 6)"
+    );
+    let simple_args = [Value::string("ÿ"), Value::NIL, Value::T, Value::fixnum(100)];
+    let mut ssteps = 0usize;
+    let serr = builtin_search_literal_in_context_with_step_hook(
+        &mut ctx,
+        LiteralSearchKind::Forward,
+        true,
+        true,
+        &simple_args,
+        mode,
+        |eval| {
+            ssteps += 1;
+            if ssteps == 25 {
+                eval.quit_requested.request();
+            }
+            eval.maybe_quit()
+        },
+    )
+    .expect_err("simple_search forward mid-count must quit on C-g");
+    assert!(format!("{serr:?}").contains("quit"), "{serr:?}");
+    assert_eq!(ctx.eval_str("(point)").unwrap(), Value::fixnum(1));
+    assert_eq!(
+        ctx.eval_str("(equal (match-data t) '(2 6))").unwrap(),
+        Value::T,
+        "N1/simple_search: forward mid-count quit must preserve prior match-data like GNU"
+    );
+
+    ctx.eval_str("(goto-char (point-max))").unwrap();
+    let simple_max = ctx.eval_str("(point)").unwrap();
+    let mut sbsteps = 0usize;
+    let sberr = builtin_search_literal_in_context_with_step_hook(
+        &mut ctx,
+        LiteralSearchKind::Backward,
+        true,
+        true,
+        &simple_args,
+        mode,
+        |eval| {
+            sbsteps += 1;
+            if sbsteps == 25 {
+                eval.quit_requested.request();
+            }
+            eval.maybe_quit()
+        },
+    )
+    .expect_err("simple_search backward mid-count must quit on C-g");
+    assert!(format!("{sberr:?}").contains("quit"), "{sberr:?}");
+    assert_eq!(ctx.eval_str("(point)").unwrap(), simple_max);
+    assert_eq!(
+        ctx.eval_str("(equal (match-data t) '(2 6))").unwrap(),
+        Value::T,
+        "N1/simple_search: backward mid-count quit must preserve prior match-data like GNU"
+    );
+}
+
+/// #20882 Item 6: eval-level unit row exercising the `AbortForPendingSignal`
+/// -> `run_with_tty_escape_retry` -> double `maybe_quit()` -> `quit` path
+/// directly under `unit_runtime()` (where the default double returns Continue).
+#[test]
+fn eval_level_abort_for_pending_os_signal_signals_quit_via_double_maybe_quit() {
+    use neovm_value::quit::{ASYNC_ATTENTION, AsyncSource, LeafOsSignalContext, LeafOsSignalPoll};
+    use neovm_value::value::Value;
+
+    fn poll_abort_on_sigusr1(_ctx: LeafOsSignalContext<'_>) -> LeafOsSignalPoll {
+        LeafOsSignalPoll::AbortForPendingSignal
+    }
+    fn drain_arms_quit_flag(
+        ctx: &mut crate::emacs_core::eval::Context,
+    ) -> Result<(), neovm_value::error::Flow> {
+        ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+        ctx.arm_debugger_for_debug_on_event();
+        Ok(())
+    }
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+    ctx.eval_str("(setq debug-on-event 'sigusr1)").unwrap();
+
+    crate::test_utils::with_unit_os_signal_hooks(
+        poll_abort_on_sigusr1,
+        drain_arms_quit_flag,
+        || {
+            ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
+            let err = crate::emacs_core::builtins::search::builtin_string_match_slice(
+                &mut ctx,
+                &[
+                    Value::string(r"\(\(?:a\|a\)*\)\1x"),
+                    Value::string(&"a".repeat(30)),
+                ],
+            )
+            .expect_err(
+                "AbortForPendingSignal must unwind and signal quit via double maybe_quit()",
+            );
+            let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+            assert!(
+                format!("{err:?}").contains("quit"),
+                "expected quit, got {err:?}"
+            );
+            assert_eq!(ctx.eval_str("debug-on-quit").unwrap(), Value::T);
+        },
     );
 }

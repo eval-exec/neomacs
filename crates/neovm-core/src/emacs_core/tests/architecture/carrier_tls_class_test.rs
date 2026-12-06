@@ -1015,6 +1015,19 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "UNIT_TTY_ESCAPE_HOOK",
         TlsClass::SourceOnly,
     ),
+    // test_utils.rs UNIT_OS_SIGNAL_POLL_HOOK / UNIT_DRAIN_OS_SIGNALS_HOOK:
+    // cfg(test)-only scoped OS-signal hooks under `unit_runtime()`,
+    // RAII-restored and holding no Lisp Values (#20882).
+    (
+        "neovm-eval/src/test_utils.rs",
+        "UNIT_OS_SIGNAL_POLL_HOOK",
+        TlsClass::SourceOnly,
+    ),
+    (
+        "neovm-eval/src/test_utils.rs",
+        "UNIT_DRAIN_OS_SIGNALS_HOOK",
+        TlsClass::SourceOnly,
+    ),
     (
         "neovm-value/src/quit.rs",
         "QUIT_REQUESTED_TLS",

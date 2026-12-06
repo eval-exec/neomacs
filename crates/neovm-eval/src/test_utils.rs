@@ -793,16 +793,61 @@ mod unit_runtime {
         s::input_take_termination_signal()
     }
 
-    fn unit_drain_pending_os_signals(_ctx: &mut Context) -> Result<(), neovm_value::error::Flow> {
+    type UnitOsSignalPollHook =
+        fn(neovm_value::quit::LeafOsSignalContext<'_>) -> neovm_value::quit::LeafOsSignalPoll;
+    type UnitDrainOsSignalsHook = fn(&mut Context) -> Result<(), neovm_value::error::Flow>;
+
+    thread_local! {
+        static UNIT_OS_SIGNAL_POLL_HOOK: std::cell::Cell<Option<UnitOsSignalPollHook>> =
+            const { std::cell::Cell::new(None) };
+        static UNIT_DRAIN_OS_SIGNALS_HOOK: std::cell::Cell<Option<UnitDrainOsSignalsHook>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn with_unit_os_signal_hooks<R>(
+        poll_hook: UnitOsSignalPollHook,
+        drain_hook: UnitDrainOsSignalsHook,
+        body: impl FnOnce() -> R,
+    ) -> R {
+        let prev_poll = UNIT_OS_SIGNAL_POLL_HOOK.with(|slot| slot.replace(Some(poll_hook)));
+        let prev_drain = UNIT_DRAIN_OS_SIGNALS_HOOK.with(|slot| slot.replace(Some(drain_hook)));
+        struct Guard(Option<UnitOsSignalPollHook>, Option<UnitDrainOsSignalsHook>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = UNIT_OS_SIGNAL_POLL_HOOK.try_with(|slot| slot.set(self.0.take()));
+                let _ = UNIT_DRAIN_OS_SIGNALS_HOOK.try_with(|slot| slot.set(self.1.take()));
+            }
+        }
+        let _guard = Guard(prev_poll, prev_drain);
+        body()
+    }
+
+    fn unit_drain_pending_os_signals(ctx: &mut Context) -> Result<(), neovm_value::error::Flow> {
+        if let Some(hook) = UNIT_DRAIN_OS_SIGNALS_HOOK
+            .try_with(|slot| slot.get())
+            .ok()
+            .flatten()
+        {
+            return hook(ctx);
+        }
         crate::emacs_core::eval::ASYNC_ATTENTION
             .take(crate::emacs_core::eval::AsyncSource::OsSignal);
         Ok(())
     }
 
     fn unit_poll_os_signal_for_leaf(
-        _debug_on_event_name: Option<&str>,
-        _throw_on_input_non_nil: bool,
+        ctx: neovm_value::quit::LeafOsSignalContext<'_>,
     ) -> neovm_value::quit::LeafOsSignalPoll {
+        if let Some(hook) = UNIT_OS_SIGNAL_POLL_HOOK
+            .try_with(|slot| slot.get())
+            .ok()
+            .flatten()
+        {
+            return hook(ctx);
+        }
+        crate::emacs_core::eval::ASYNC_ATTENTION
+            .take(crate::emacs_core::eval::AsyncSource::TerminationSignal);
         crate::emacs_core::eval::ASYNC_ATTENTION
             .take(crate::emacs_core::eval::AsyncSource::OsSignal);
         neovm_value::quit::LeafOsSignalPoll::Continue
@@ -3852,7 +3897,7 @@ mod unit_runtime {
 pub(crate) use unit_runtime::unit_runtime;
 #[cfg(test)]
 pub(crate) use unit_runtime::{
-    auto_save_slot_calls_for_test, reset_auto_save_slot_calls_for_test,
+    auto_save_slot_calls_for_test, reset_auto_save_slot_calls_for_test, with_unit_os_signal_hooks,
     with_unit_tty_emergency_escape_hook,
 };
 

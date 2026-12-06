@@ -2248,7 +2248,7 @@ impl Context {
                             .expect("restored owner holds the Baton")
                             .baton = Some(baton);
                     }
-                    self.shutdown_request = Some(request);
+                    self.set_shutdown_request(Some(request));
                     self.command_loop.running = false;
                     return Err(Flow::shutdown(request));
                 }
@@ -2313,7 +2313,7 @@ impl Context {
             if let Some(request) = exit {
                 // The process exits: like GNU's `exit`, no cleanup form of this
                 // thread runs on the way out.
-                self.shutdown_request = Some(request);
+                self.set_shutdown_request(Some(request));
                 self.command_loop.running = false;
                 return Err(Flow::shutdown(request));
             }

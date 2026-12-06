@@ -1397,9 +1397,10 @@ mod unit_runtime {
     }
 
     fn display_unit_poll_os_signal_for_leaf(
-        _debug_on_event_name: Option<&str>,
-        _throw_on_input_non_nil: bool,
+        _ctx: neovm_value::quit::LeafOsSignalContext<'_>,
     ) -> neovm_value::quit::LeafOsSignalPoll {
+        neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+            .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
         neovm_eval::emacs_core::eval::ASYNC_ATTENTION
             .take(neovm_eval::emacs_core::eval::AsyncSource::OsSignal);
         neovm_value::quit::LeafOsSignalPoll::Continue

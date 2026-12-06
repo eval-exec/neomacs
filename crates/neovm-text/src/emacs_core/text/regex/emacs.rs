@@ -1413,6 +1413,12 @@ enum RegexQuitOutcome {
 #[doc(hidden)]
 pub struct RegexQuitControl {
     allow_tty_emergency_escape: bool,
+    /// Per-leaf latch for non-retryable callers (`allow_tty_emergency_escape == false`):
+    /// once `poll_os_signal_for_leaf()` returns `AbortForPendingSignal`, we
+    /// latch `true` so subsequent polls in this single pure-Rust match stay on
+    /// the fast path instead of repeating SeqCst RMWs / RefCell borrows /
+    /// PENDING scans while `OsSignal` remains raised (#20882 Item 3).
+    ignored_pending_os_signal: bool,
     outcome: RegexQuitOutcome,
     /// Last `owned_pending` count that evaluated to `Continue` (or ignored
     /// `AbortForTtyEmergencyEscape` on a non-retryable leaf) inside THIS
@@ -1436,6 +1442,7 @@ impl RegexQuitControl {
     pub const fn retryable_tty_escape_skip_pending(continued_pending: u32) -> Self {
         Self {
             allow_tty_emergency_escape: true,
+            ignored_pending_os_signal: false,
             outcome: RegexQuitOutcome::None,
             continued_pending,
         }
@@ -1488,6 +1495,11 @@ impl RegexQuitControl {
         if bits == 0 {
             return false;
         }
+        if self.ignored_pending_os_signal
+            && (bits & !(neovm_value::quit::AsyncSource::OsSignal as u32)) == 0
+        {
+            return false;
+        }
         self.poll_abort_with_attention(bits)
     }
 
@@ -1495,17 +1507,37 @@ impl RegexQuitControl {
     #[inline(never)]
     fn poll_abort_with_attention(&mut self, bits: u32) -> bool {
         // Fatal termination signals (`SIGTERM`/`SIGHUP`/`SIGINT`) abort every
-        // matcher leaf immediately, even under `inhibit-quit = t` or without
-        // a `QuitRequest` TLS slot, matching GNU `terminate_due_to_signal`.
+        // matcher leaf immediately when actionable (`TERMINATION_SIGNAL > 0`
+        // and shutdown not yet published), even under `inhibit-quit = t` or
+        // without a `QuitRequest` TLS slot, matching GNU `terminate_due_to_signal`.
+        // Stale or already-ignored termination bits clear in place so
+        // non-retryable helpers never return a bogus no-match (#20882 Item 4).
+        let mut os_signal_checked = false;
         if (bits & (neovm_value::quit::AsyncSource::TerminationSignal as u32)) != 0 {
-            self.outcome = RegexQuitOutcome::Aborted;
-            return true;
+            os_signal_checked = true;
+            match neovm_value::quit::poll_termination_for_leaf() {
+                neovm_value::quit::LeafOsSignalPoll::AbortForQuit => {
+                    self.outcome = RegexQuitOutcome::Aborted;
+                    return true;
+                }
+                neovm_value::quit::LeafOsSignalPoll::Continue => {}
+                neovm_value::quit::LeafOsSignalPoll::AbortForPendingSignal => {
+                    if self.allow_tty_emergency_escape {
+                        self.outcome = RegexQuitOutcome::RetryablePendingSignal;
+                        return true;
+                    }
+                    self.ignored_pending_os_signal = true;
+                }
+            }
         }
         if (bits & neovm_value::quit::LEAF_QUIT_REQUEST_MASK) != 0 && self.poll_abort_with_pending()
         {
             return true;
         }
-        if (bits & (neovm_value::quit::AsyncSource::OsSignal as u32)) != 0 {
+        if !os_signal_checked
+            && (bits & (neovm_value::quit::AsyncSource::OsSignal as u32)) != 0
+            && !self.ignored_pending_os_signal
+        {
             match neovm_value::quit::poll_os_signal_for_leaf() {
                 neovm_value::quit::LeafOsSignalPoll::Continue => {}
                 neovm_value::quit::LeafOsSignalPoll::AbortForQuit => {
@@ -1517,6 +1549,7 @@ impl RegexQuitControl {
                         self.outcome = RegexQuitOutcome::RetryablePendingSignal;
                         return true;
                     }
+                    self.ignored_pending_os_signal = true;
                 }
             }
         }

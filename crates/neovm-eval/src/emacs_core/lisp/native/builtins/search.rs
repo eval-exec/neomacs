@@ -481,7 +481,6 @@ pub fn builtin_search_forward_4(
         .map(|v| !v.is_nil())
         .unwrap_or(true);
     let inhibit_changing = read_inhibit_changing_match_data(eval);
-    let mut on_step = |ctx: &mut super::eval::Context| ctx.maybe_quit();
     builtin_search_literal_in_context(
         eval,
         LiteralSearchKind::Forward,
@@ -489,7 +488,6 @@ pub fn builtin_search_forward_4(
         !inhibit_changing,
         &args,
         mode,
-        &mut on_step,
     )
 }
 
@@ -515,14 +513,158 @@ impl LiteralSearchKind {
     }
 }
 
-pub(crate) fn builtin_search_literal_in_context(
+/// GNU `search_buffer_non_re` (`src/search.c:1351-1494`) Boyer-Moore
+/// eligibility predicate.
+///
+/// GNU dispatches `boyer_moore_ok == true` to `boyer_moore`, which calls
+/// `set_search_regs` on EVERY matched step (`src/search.c:2046`), and
+/// `boyer_moore_ok == false` to `simple_search`, which calls `set_search_regs`
+/// only after all `count` steps succeed (`src/search.c:1730-1737`).
+fn literal_search_is_boyer_moore_eligible(
+    eval: &mut super::eval::Context,
+    buffer_id: neovm_edit::buffer::BufferId,
+    pattern: &neovm_value::heap_types::LispString,
+    case_fold: bool,
+    mode: SymbolMode,
+) -> bool {
+    if !case_fold {
+        return true;
+    }
+    let Some(multibyte) = eval
+        .edit
+        .buffers
+        .get(buffer_id)
+        .map(|buf| buf.get_multibyte())
+    else {
+        return true;
+    };
+    let Ok(canon) = crate::emacs_core::eval::case_tables::current_case_canon_table(eval) else {
+        return true;
+    };
+    let eqv = neovm_text::emacs_core::casetab::case_table_extra(canon, 2);
+    if !eqv.is_char_table() {
+        return true;
+    }
+    let translate_eqv = |code: i64| -> i64 {
+        neovm_value::chartab::ct_lookup_with_symbols(&eqv, code, mode)
+            .ok()
+            .and_then(|v| v.as_fixnum())
+            .unwrap_or(code)
+    };
+
+    if multibyte {
+        let mut char_base: i64 = -1;
+        let bytes = pattern.as_bytes();
+        let mut idx = 0usize;
+        while idx < bytes.len() {
+            let c: i64 = if pattern.is_multibyte() {
+                let (cp, len) = neovm_value::emacs_char::string_char(&bytes[idx..]);
+                idx += len.max(1);
+                i64::from(cp.code())
+            } else {
+                let b = bytes[idx];
+                idx += 1;
+                if b < 0x80 {
+                    i64::from(b)
+                } else {
+                    i64::from(neovm_value::emacs_char::byte8_to_char(b))
+                }
+            };
+            let mut inverse = translate_eqv(c);
+            if c != inverse {
+                let mut this_char_base: i64 = -1;
+                for _ in 0..64 {
+                    if (0..0x80).contains(&inverse) {
+                        if this_char_base > 0 {
+                            return false;
+                        }
+                        this_char_base = 0;
+                    } else if neovm_value::emacs_char::char_byte8_p(inverse as u32) {
+                        return false;
+                    } else if this_char_base < 0 {
+                        this_char_base = inverse & !0x3F;
+                        if char_base < 0 {
+                            char_base = this_char_base;
+                        } else if this_char_base != char_base {
+                            return false;
+                        }
+                    } else if (inverse & !0x3F) != this_char_base {
+                        return false;
+                    }
+                    if c == inverse {
+                        break;
+                    }
+                    inverse = translate_eqv(inverse);
+                }
+            }
+        }
+        true
+    } else {
+        for &b in pattern.as_bytes() {
+            let c = i64::from(b);
+            let mut inverse = translate_eqv(c);
+            for _ in 0..64 {
+                if inverse >= 0x80 {
+                    return false;
+                }
+                if c == inverse {
+                    break;
+                }
+                inverse = translate_eqv(inverse);
+            }
+        }
+        true
+    }
+}
+
+fn builtin_search_literal_in_context(
     eval: &mut super::eval::Context,
     kind: LiteralSearchKind,
     case_fold: bool,
     update_match_data: bool,
     args: &[Value],
     mode: SymbolMode,
-    on_step: &mut impl FnMut(&mut super::eval::Context) -> Result<(), Flow>,
+) -> EvalResult {
+    builtin_search_literal_in_context_inner(
+        eval,
+        kind,
+        case_fold,
+        update_match_data,
+        args,
+        mode,
+        |ctx| ctx.maybe_quit(),
+    )
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn builtin_search_literal_in_context_with_step_hook(
+    eval: &mut super::eval::Context,
+    kind: LiteralSearchKind,
+    case_fold: bool,
+    update_match_data: bool,
+    args: &[Value],
+    mode: SymbolMode,
+    on_step: impl FnMut(&mut super::eval::Context) -> Result<(), Flow>,
+) -> EvalResult {
+    builtin_search_literal_in_context_inner(
+        eval,
+        kind,
+        case_fold,
+        update_match_data,
+        args,
+        mode,
+        on_step,
+    )
+}
+
+fn builtin_search_literal_in_context_inner(
+    eval: &mut super::eval::Context,
+    kind: LiteralSearchKind,
+    case_fold: bool,
+    update_match_data: bool,
+    args: &[Value],
+    mode: SymbolMode,
+    mut on_step: impl FnMut(&mut super::eval::Context) -> Result<(), Flow>,
 ) -> EvalResult {
     expect_args_range(kind.name(), args, 1, 4)?;
     let pattern = expect_lisp_string(&args[0])?;
@@ -534,13 +676,20 @@ pub(crate) fn builtin_search_literal_in_context(
         return Ok(Value::fixnum(start_char));
     }
 
+    // Match GNU `search_buffer_non_re` (`src/search.c:1488-1494`):
+    // - `boyer_moore` (`src/search.c:1994, 2046`) calls `set_search_regs` on
+    //   every matched step and polls `maybe_quit()` inside its loop;
+    // - `simple_search` (`src/search.c:1730-1737`) calls `set_search_regs`
+    //   only after all `count` steps succeed (`n == 0`);
+    // - In both cases `search_command` (`src/search.c:1101`) calls `SET_PT`
+    //   only after all `count` steps succeed, so a failed count or mid-count
+    //   quit leaves buffer point at `start_pt`.
+    let publish_per_step =
+        literal_search_is_boyer_moore_eligible(eval, current_id, pattern, case_fold, mode);
+
     let mut regs = super::regex::SearchRegisters::default();
     let mut last_pos = None;
     for _ in 0..opts.steps {
-        // Mirrors GNU `src/search.c:1177, 1247, 1291`: poll quit/pending-signal
-        // state on every step of `count`, preserving original point and match
-        // data if a quit unwinds mid-count (`src/search.c:1101` sets point only
-        // after all `count` steps succeed).
         if let Err(flow) = on_step(eval) {
             let _ = eval
                 .edit
@@ -577,11 +726,15 @@ pub(crate) fn builtin_search_literal_in_context(
         };
         match result {
             Ok(Some(point)) => {
-                eval.edit
-                    .buffers
-                    .goto_buffer_emacs_byte_pos(current_id, point)
-                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-                last_pos = Some(point);
+                let match_data =
+                    (publish_per_step && update_match_data).then_some(&mut eval.match_data);
+                last_pos = Some(commit_buffer_search_success(
+                    &mut eval.edit.buffers,
+                    current_id,
+                    point,
+                    &regs,
+                    match_data,
+                )?);
             }
             Ok(None) => {
                 let _ = eval
@@ -606,7 +759,10 @@ pub(crate) fn builtin_search_literal_in_context(
     let Some(end) = last_pos else {
         return Ok(Value::fixnum(start_char));
     };
-    if update_match_data && let Some(buf) = eval.edit.buffers.get(current_id) {
+    if !publish_per_step
+        && update_match_data
+        && let Some(buf) = eval.edit.buffers.get(current_id)
+    {
         regs.publish_buffer_into(buf, &mut eval.match_data);
     }
     buffer_byte_to_char_result_in_manager(&eval.edit.buffers, current_id, end)
@@ -1416,7 +1572,6 @@ pub fn builtin_search_backward(eval: &mut super::eval::Context, args: Vec<Value>
         .map(|v| !v.is_nil())
         .unwrap_or(true);
     let inhibit_changing = read_inhibit_changing_match_data(eval);
-    let mut on_step = |ctx: &mut super::eval::Context| ctx.maybe_quit();
     builtin_search_literal_in_context(
         eval,
         LiteralSearchKind::Backward,
@@ -1424,7 +1579,6 @@ pub fn builtin_search_backward(eval: &mut super::eval::Context, args: Vec<Value>
         !inhibit_changing,
         &args,
         mode,
-        &mut on_step,
     )
 }
 
@@ -1549,6 +1703,16 @@ fn finish_search_attempt(
     result.map(SearchAttempt::Completed)
 }
 
+#[cfg(any(test, feature = "test-support"))]
+static REGEX_RETRY_ATTEMPTS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn regex_retry_attempts_for_test() -> usize {
+    REGEX_RETRY_ATTEMPTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[inline]
 fn run_with_tty_escape_retry(
     eval: &mut super::eval::Context,
@@ -1573,6 +1737,8 @@ fn run_with_tty_escape_retry(
         match body(eval, &mut quit_ctrl) {
             Ok(SearchAttempt::Aborted) => {
                 debug_assert!(quit_ctrl.aborted());
+                #[cfg(any(test, feature = "test-support"))]
+                REGEX_RETRY_ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if let Some((buf_id, pt)) = saved_point {
                     let _ = eval.edit.buffers.goto_buffer_emacs_byte_pos(buf_id, pt);
                 }
@@ -1597,6 +1763,13 @@ fn run_with_tty_escape_retry(
                 // including a stale `TerminationSignal` bit, parallel-owner race,
                 // or regex inside `kill-emacs-hook` where `maybe_quit()` clears
                 // the bit and returns `Ok(())`).
+                //
+                // Two-step `maybe_quit()`: `finish_maybe_quit_after_request_drain`
+                // mirrors GNU `probably_quit`'s `if (!NILP (Vquit_flag) && ...)
+                // ... else if (pending_signals)`, draining OS signals AFTER the
+                // `Vquit_flag` check. When `drain_pending_os_signals` arms
+                // `quit-flag` (e.g. `debug-on-event` or `throw-on-input`), the
+                // second `maybe_quit()` is the call that signals `quit` or throws.
                 eval.maybe_quit()?;
                 if !eval.maybe_quit_hot_ok() {
                     eval.maybe_quit()?;
@@ -2447,7 +2620,18 @@ pub(crate) fn builtin_looking_at_p(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_args("looking-at-p", &args, 1)?;
+    run_with_tty_escape_retry(eval, false, |eval, quit_ctrl| {
+        builtin_looking_at_p_once(eval, &args, quit_ctrl)
+    })
+}
+
+#[allow(dead_code)]
+fn builtin_looking_at_p_once(
+    eval: &mut super::eval::Context,
+    args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
+) -> SearchAttemptResult {
+    expect_args("looking-at-p", args, 1)?;
     let case_fold = dynamic_or_global_symbol_value(eval, SearchStateVariable::CaseFoldSearch)
         .map(|v| !v.is_nil())
         .unwrap_or(true);
@@ -2472,18 +2656,22 @@ pub(crate) fn builtin_looking_at_p(
         if let Some(frontier) = frontier {
             match_context = match_context.with_frontier(frontier);
         }
-        let result = builtin_looking_at_p_with_state_and_syntax_properties(
+        let result = builtin_looking_at_p_with_state_and_syntax_properties_with_quit(
             case_fold,
             match_context,
             &eval.edit.buffers,
-            &args,
+            args,
+            quit_ctrl,
         );
+        if quit_ctrl.aborted() {
+            return Ok(SearchAttempt::Aborted);
+        }
         if let Some(byte) = crossed.get()
             && lazy.advance(&eval.edit.buffers, byte)
         {
             continue;
         }
-        return result;
+        return finish_search_attempt(result, quit_ctrl);
     }
 }
 
@@ -2493,7 +2681,8 @@ pub(crate) fn builtin_looking_at_p_with_state(
     buffers: &neovm_edit::buffer::BufferManager,
     args: &[Value],
 ) -> EvalResult {
-    builtin_looking_at_p_with_state_and_syntax_properties(
+    let mut quit_ctrl = super::regex::RegexQuitControl::default();
+    builtin_looking_at_p_with_state_and_syntax_properties_with_quit(
         case_fold,
         BufferRegexpMatchContext::new(
             neovm_text::emacs_core::syntax::SyntaxProperties::Ignore,
@@ -2501,14 +2690,16 @@ pub(crate) fn builtin_looking_at_p_with_state(
         ),
         buffers,
         args,
+        &mut quit_ctrl,
     )
 }
 
-fn builtin_looking_at_p_with_state_and_syntax_properties(
+fn builtin_looking_at_p_with_state_and_syntax_properties_with_quit(
     case_fold: bool,
     match_context: BufferRegexpMatchContext<'_>,
     buffers: &neovm_edit::buffer::BufferManager,
     args: &[Value],
+    quit_ctrl: &mut super::regex::RegexQuitControl,
 ) -> EvalResult {
     expect_args("looking-at-p", args, 1)?;
     let pattern = expect_lisp_string(&args[0])?;
@@ -2517,7 +2708,14 @@ fn builtin_looking_at_p_with_state_and_syntax_properties(
         .current_buffer()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
 
-    match super::regex::looking_at_lisp_with_posix(buf, pattern, case_fold, false, match_context) {
+    match super::regex::looking_at_lisp_with_posix_with_quit(
+        buf,
+        pattern,
+        case_fold,
+        false,
+        match_context,
+        quit_ctrl,
+    ) {
         Ok(published_match_data) => Ok(Value::bool_val(published_match_data.is_some())),
         Err(msg) => Err(regex_error_signal(msg)),
     }

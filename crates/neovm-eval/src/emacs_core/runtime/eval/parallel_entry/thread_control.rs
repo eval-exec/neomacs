@@ -1068,7 +1068,7 @@ impl Context {
             let control = self.green_control();
             let exit = self.with_green_runtime(|runtime| runtime.exit_for(key, &control));
             if let Some(request) = exit {
-                self.shutdown_request = Some(request);
+                self.set_shutdown_request(Some(request));
                 self.command_loop.running = false;
                 return Err(Flow::shutdown(request));
             }
