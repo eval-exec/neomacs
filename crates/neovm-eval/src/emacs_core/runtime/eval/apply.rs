@@ -2711,6 +2711,15 @@ impl Context {
     where
         A: Into<LispArgVec>,
     {
+        // GNU `dsafe__call` (`src/xdisp.c:3118-3119`): short-circuit to `nil`
+        // before binding when `inhibit-eval-during-redisplay` is non-nil.
+        if matches!(policy, SafeCallPolicy::DisplaySafe { .. })
+            && self
+                .special_variable_value_by_id(intern("inhibit-eval-during-redisplay"))
+                .is_some_and(|v| v.is_truthy())
+        {
+            return Ok(Value::NIL);
+        }
         let specpdl_count = self.specpdl.len();
         self.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-redisplay"), Value::T)?;
         let redisplay_counter_before = match policy {

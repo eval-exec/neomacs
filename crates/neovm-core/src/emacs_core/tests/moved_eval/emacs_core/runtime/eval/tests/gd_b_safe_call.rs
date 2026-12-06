@@ -184,3 +184,25 @@ fn dsafe_call_aborts_to_top_level_unconditionally_when_redisplay_counter_advance
     assert!(ctx.condition_stack_for_test().is_empty());
     assert!(ctx.specpdl().is_empty());
 }
+
+#[test]
+fn display_when_aborts_to_top_level_when_form_triggers_nested_redisplay_then_signals() {
+    use neovm_display::emacs_core::display_when::DisplayWhenContextExt;
+    let mut eval = crate::test_utils::new_context();
+    eval.assign("redisplay-skip-initial-frame", Value::NIL);
+    let buffer = Value::make_buffer(eval.edit.buffers.current_buffer_id().expect("buffer"));
+    let form = eval
+        .eval_str("'(progn (let ((inhibit-redisplay nil)) (redisplay t)) (error \"boom\"))")
+        .expect("read");
+    let flow = eval
+        .display_when_form_holds(form, buffer, 1, 1)
+        .expect_err("GNU dsafe_eval catches signal to nil then throws top-level on counter change");
+    match flow.kind() {
+        neovm_value::error::FlowRef::Throw(thrown) => {
+            assert_eq!(thrown.tag, Value::symbol("top-level"));
+            assert!(thrown.value.is_nil());
+        }
+        other => panic!("expected top-level throw, got {other:?}"),
+    }
+    assert!(eval.eval_str("(boundp 'object)").expect("eval").is_nil());
+}

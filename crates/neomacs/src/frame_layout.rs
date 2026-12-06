@@ -290,7 +290,8 @@ pub(crate) fn frontend_redisplay_outcome(
     use neovm_core::emacs_core::eval::RedisplayOutcome;
     let Some(runtime) = display_runtime(evaluator) else {
         paint(evaluator);
-        return if evaluator.has_mode_line_display_flow() {
+        return if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending()
+        {
             RedisplayOutcome::Aborted
         } else {
             RedisplayOutcome::Painted
@@ -298,7 +299,7 @@ pub(crate) fn frontend_redisplay_outcome(
     };
     let watch = runtime.begin_busy_watch();
     paint(evaluator);
-    if evaluator.has_mode_line_display_flow() {
+    if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending() {
         return RedisplayOutcome::Aborted;
     }
     if watch.saw_refusal() {

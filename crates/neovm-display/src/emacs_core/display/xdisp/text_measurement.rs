@@ -130,7 +130,7 @@ impl TextMeasurement {
                     height: None,
                 },
             );
-            let Some(prefix_snapshot) = query_geometry(prefix)? else {
+            let Some(prefix_snapshot) = query_geometry(eval, prefix)? else {
                 return self.fallback(eval);
             };
             let origin = prefix_snapshot.point_for_buffer_pos(from);
@@ -191,7 +191,7 @@ impl TextMeasurement {
                         }),
                     },
                 );
-                let Some(tail_snapshot) = query_geometry(tail_query)? else {
+                let Some(tail_snapshot) = query_geometry(eval, tail_query)? else {
                     return self.fallback(eval);
                 };
                 let source = eval.edit.buffers.get(buffer).ok_or_else(|| {
@@ -313,7 +313,7 @@ impl TextMeasurement {
                         height: remaining_height,
                     },
                 );
-                let Some(tail_snapshot) = query_geometry(tail_query)? else {
+                let Some(tail_snapshot) = query_geometry(eval, tail_query)? else {
                     return self.fallback(eval);
                 };
                 let source = eval.edit.buffers.get(buffer).ok_or_else(|| {
@@ -357,7 +357,7 @@ impl TextMeasurement {
                     }),
                 },
             );
-            let Some(snapshot) = query_geometry(query)? else {
+            let Some(snapshot) = query_geometry(eval, query)? else {
                 return self.fallback(eval);
             };
             let origin = snapshot.point_for_buffer_pos(from);
@@ -403,7 +403,7 @@ impl TextMeasurement {
                     height: None,
                 },
             );
-            let Some(snapshot) = query_geometry(prefix)? else {
+            let Some(snapshot) = query_geometry(eval, prefix)? else {
                 return self.fallback(eval);
             };
             snapshot
@@ -428,7 +428,7 @@ impl TextMeasurement {
                 }),
             },
         );
-        let Some(snapshot) = query_geometry(query)? else {
+        let Some(snapshot) = query_geometry(eval, query)? else {
             return self.fallback(eval);
         };
         let origin = snapshot.point_for_buffer_pos(from);
@@ -550,11 +550,18 @@ fn origin_has_replacing_display(
 }
 
 fn query_geometry(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     outcome: WindowLayoutQueryOutcome,
 ) -> Result<Option<WindowDisplaySnapshot>, Flow> {
     match outcome {
         WindowLayoutQueryOutcome::Unavailable | WindowLayoutQueryOutcome::LayoutBusy => Ok(None),
         WindowLayoutQueryOutcome::Failed(error) => {
+            if let Some(flow) = eval
+                .take_mode_line_display_flow()
+                .or_else(|| eval.take_deferred_redisplay_layout_flow())
+            {
+                return Err(flow);
+            }
             Err(signal("error", vec![Value::string(error.message())]))
         }
         WindowLayoutQueryOutcome::Ready(query) => {

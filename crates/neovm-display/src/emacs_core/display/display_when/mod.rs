@@ -252,20 +252,17 @@ impl DisplayWhenContextExt for Context {
     /// Whether the `(when FORM . SPEC)` display spec whose FORM this is
     /// applies at `position` of `object` while displaying `buffer_position`.
     ///
-    /// GNU `dsafe_eval` is `dsafe_calln (true, Qeval, sexpr, Qt)`
-    /// (src/xdisp.c:3170-3173): `inhibit-redisplay` and `inhibit-quit` are
-    /// bound around a lexical `eval` and any error signal yields nil
-    /// (src/xdisp.c:3118-3131).  The port's `safe_funcall` shape: the same
-    /// bindings plus `inhibit-debugger` in place of GNU's catch-all
-    /// condition handler, an error signal muted to `Ok(false)`, every other
-    /// flow (a `throw`, a thread block, an exit) returned to the caller as
-    /// GNU lets it unwind.  Declared, not ported: GNU's
-    /// `inhibit-eval-during-redisplay` short-circuit (no such variable
-    /// here), `dsafe_eval_handler`'s "Error during redisplay" line in
-    /// `*Messages*` (src/xdisp.c:3098-3104; the error is logged instead),
-    /// and `backtrace-on-redisplay-error` (src/xdisp.c:3159-3160). Like GNU
-    /// `dsafe__call` (src/xdisp.c:3127-3136), a nested redisplay advancing
-    /// `redisplay_counter` during evaluation aborts to `top-level`.
+    /// GNU `handle_single_display_spec` (`src/xdisp.c:6156-6164`) binds
+    /// `object`, `position`, and `buffer-position` and evaluates `FORM` via
+    /// `dsafe_eval` (`dsafe_calln (true, Qeval, sexpr, Qt)`,
+    /// `src/xdisp.c:3113-3173`). Routing through [`Context::dsafe_call`] gives
+    /// GNU's exact `inhibit-eval-during-redisplay` short-circuit,
+    /// `inhibit-redisplay` + `inhibit-quit` bindings, `Qt` condition handler
+    /// muting signals to `nil`, and unconditional `redisplay_counter` abort to
+    /// `top-level` (including when `FORM` triggers a nested redisplay and then
+    /// signals an error). Declared, not ported: `dsafe_eval_handler`'s "Error
+    /// during redisplay" line in `*Messages*` (`src/xdisp.c:3098-3104`) and
+    /// `backtrace-on-redisplay-error` (`src/xdisp.c:3159-3160`).
     fn display_when_form_holds(
         &mut self,
         form: Value,
@@ -281,48 +278,23 @@ impl DisplayWhenContextExt for Context {
             return Ok(true);
         }
         let count = self.specpdl().len();
-        let redisplay_counter_before = self.gnu_redisplay_counter();
         let result = (|| {
-            // GNU evaluates a display `when` form under these fixed
-            // bindings (`Qinhibit_redisplay`, `Qinhibit_quit`,
-            // `Qinhibit_debugger`, and the form's OBJECT/POSITION/
-            // BUFFER_POSITION arguments); every evaluated site previously
-            // re-interned all seven spellings.
-            static INHIBIT_REDISPLAY: WellKnown = WellKnown::InhibitRedisplay;
-            static INHIBIT_QUIT: WellKnown = WellKnown::InhibitQuit;
-            static INHIBIT_DEBUGGER: WellKnown = WellKnown::InhibitDebugger;
             static OBJECT: WellKnown = WellKnown::Object;
             static POSITION: WellKnown = WellKnown::Position;
             static BUFFER_POSITION: WellKnown = WellKnown::BufferPosition;
             static EVAL_SYMBOL: WellKnown = WellKnown::Eval;
             for (symbol, value) in [
-                (INHIBIT_REDISPLAY.id(), Value::T),
-                (INHIBIT_QUIT.id(), Value::T),
-                (INHIBIT_DEBUGGER.id(), Value::T),
                 (OBJECT.id(), object),
                 (POSITION.id(), Value::fixnum(position)),
                 (BUFFER_POSITION.id(), Value::fixnum(buffer_position)),
             ] {
                 self.try_specbind_or_unwind_to(count, symbol, value)?;
             }
-            self.funcall_general(Value::symbol(&EVAL_SYMBOL), vec![form, Value::T])
+            self.dsafe_call(true, Value::symbol(&EVAL_SYMBOL), vec![form, Value::T])
         })();
-        let result = if result.is_ok() && self.gnu_redisplay_counter() != redisplay_counter_before {
-            Err(Flow::throw_with_symbols(
-                Value::symbol("top-level"),
-                Value::NIL,
-                self.symbol_mode(),
-            ))
-        } else {
-            result
-        };
-        match self.unbind_to_with_result(count, result).kinded() {
+        match self.unbind_to_with_result(count, result) {
             Ok(value) => Ok(!value.is_nil()),
-            Err(FlowKind::Signal(signal)) => {
-                tracing::debug!(?signal, "display `when' form signaled; treated as nil");
-                Ok(false)
-            }
-            Err(flow) => Err(Flow::from_kind(flow)),
+            Err(flow) => Err(flow),
         }
     }
 }

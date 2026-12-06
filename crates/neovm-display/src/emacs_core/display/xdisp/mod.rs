@@ -10581,14 +10581,17 @@ fn take_position_query_flow(
     scope: crate::window::WindowLayoutQueryScope,
     query_failed: bool,
 ) -> Result<(), Flow> {
-    if query_failed
-        && matches!(
+    if query_failed {
+        if let Some(flow) = eval.take_deferred_redisplay_layout_flow() {
+            return Err(flow);
+        }
+        if matches!(
             scope,
             crate::window::WindowLayoutQueryScope::Position { .. }
-        )
-        && let Some(flow) = eval.take_mode_line_display_flow()
-    {
-        return Err(flow);
+        ) && let Some(flow) = eval.take_mode_line_display_flow()
+        {
+            return Err(flow);
+        }
     }
     Ok(())
 }
@@ -12094,11 +12097,11 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
     pos: i64,
     window_bounds: Option<neovm_eval::emacs_core::eval::long_line::LongLineNarrowingBounds>,
     observer: &mut O,
-) {
+) -> Result<(), Flow> {
     let hook_sym = FONTIFICATION_FUNCTIONS.id();
     let functions = hook_runtime::collect_hook_functions_in_state(ctx, hook_sym, hook_value, true);
     if functions.is_empty() {
-        return;
+        return Ok(());
     }
 
     let roots = ctx.save_specpdl_roots();
@@ -12111,14 +12114,8 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
 
     let binding_count = ctx.specpdl().len();
     if let Err(flow) = ctx.try_specbind_or_unwind_to(binding_count, hook_sym, Value::NIL) {
-        let rendered = neovm_eval::emacs_core::print::format_flow_with_eval(ctx, &flow);
-        tracing::warn!(
-            "error binding redisplay fontification hook at {}: {}",
-            pos,
-            rendered
-        );
         ctx.restore_specpdl_roots(roots);
-        return;
+        return Err(flow);
     }
 
     // GNU runs the fontification functions on a labeled narrowing centred on
@@ -12132,22 +12129,14 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
 
     // GNU `handle_fontified_prop` (`src/xdisp.c:4723,4747,4751`) calls each
     // function with `dsafe_call1`, which binds `inhibit-redisplay`, mutes
-    // ordinary signals so later hooks still run, and aborts to `top-level` if
-    // a nested redisplay advanced `redisplay_counter`. Non-local exits defer
-    // to the enclosing `RedisplayTransaction` when active.
+    // ordinary signals so later hooks still run, and propagates non-local exits
+    // (including `throw` and `top-level` after a nested redisplay) immediately.
+    let mut call_result: EvalResult = Ok(Value::NIL);
     for function in functions {
         observer.callback();
         if let Err(flow) = ctx.dsafe_call(false, function, vec![arg]) {
-            if ctx.gnu_redisplay_transaction_active() {
-                ctx.defer_redisplay_hook_flow(flow);
-                break;
-            }
-            let rendered = neovm_eval::emacs_core::print::format_flow_with_eval(ctx, &flow);
-            tracing::warn!(
-                "error during redisplay fontification at {}: {}",
-                pos,
-                rendered
-            );
+            call_result = Err(flow);
+            break;
         }
     }
 
@@ -12155,15 +12144,9 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
         ctx.exit_long_line_narrowing(narrowing);
     }
 
-    if let Err(flow) = ctx.unbind_to_with_result(binding_count, Ok(Value::NIL)) {
-        let rendered = neovm_eval::emacs_core::print::format_flow_with_eval(ctx, &flow);
-        tracing::warn!(
-            "error restoring redisplay fontification bindings at {}: {}",
-            pos,
-            rendered
-        );
-    }
+    let result = ctx.unbind_to_with_result(binding_count, call_result);
     ctx.restore_specpdl_roots(roots);
+    result.map(|_| ())
 }
 
 /// Whether a redisplay fontification request changed an unfontified position
@@ -12568,7 +12551,7 @@ fn ensure_fontified_for_redisplay_inner<O: FontificationDemandObserver>(
             // Mark before entering Lisp, including callbacks which fail,
             // decline to fontify, or remove the current buffer.
             outcome = outcome.merge(RedisplayFontificationOutcome::CallbacksUnchanged);
-            call_fontification_functions_at(ctx, hook_value, pos, window_bounds, observer);
+            call_fontification_functions_at(ctx, hook_value, pos, window_bounds, observer)?;
             if ctx.edit.buffers.current_buffer_id() != Some(buf_id) {
                 ctx.restore_current_buffer_if_live(buf_id);
             }
@@ -13723,7 +13706,10 @@ fn run_frame_snapshot(
     };
     let result = hook(eval, request);
     eval.frame_snapshot_fn = Some(hook);
-    if let Some(flow) = eval.take_mode_line_display_flow() {
+    if let Some(flow) = eval
+        .take_mode_line_display_flow()
+        .or_else(|| eval.take_deferred_redisplay_layout_flow())
+    {
         return Err(flow);
     }
     result.map_err(|message| signal("error", vec![Value::string(message)]))

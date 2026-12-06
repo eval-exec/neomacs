@@ -507,7 +507,8 @@ fn single_keyboard_quit_aborts_zap_char_read() {
 }
 
 /// GNU Emacs 31.1 runs `window-state-change-functions` via `safe_calln`
-/// (`src/window.c:4018`, `src/eval.c:3229-3242`), NOT `dsafe__call`. When a
+/// (`src/window.c:4018` buffer-local, `src/window.c:4040` global;
+/// `src/eval.c:3229-3242`), NOT `dsafe__call`. When a
 /// `window-state-change-functions` entry calls `read-string` during redisplay,
 /// the minibuffer recursive edit releases `redisplaying_p` (`keyboard.c:739`)
 /// and minibuffer redisplays advance `redisplay_counter`, yet when the hook
@@ -567,6 +568,62 @@ fn read_string_in_window_state_change_functions_continues_like_gnu() {
     );
     assert_pair_exact_display(
         "read_string_in_window_state_change_functions_continues_like_gnu",
+        &gnu,
+        &neo,
+    );
+}
+
+/// F1 (#20762): GNU `handle_fontified_prop` (`src/xdisp.c:4723,4747,4751`)
+/// calls `fontification-functions` via `dsafe_call1`, which lets throws unwind
+/// immediately without visiting later unfontified stops or windows.
+#[test]
+fn fontification_throw_unwinds_immediately_like_gnu() {
+    let init = r#";;; -*- lexical-binding: t; -*-
+(progn
+  (defun f1-fontify-throw-cmd ()
+    (interactive)
+    (let ((buf (get-buffer-create "*f1-fontify*"))
+          (res-buf (get-buffer-create "*f1-result*"))
+          (n 0))
+      (with-current-buffer buf
+        (erase-buffer)
+        (insert (make-string 2000 ?a))
+        (goto-char (point-min))
+        (setq-local fontification-functions
+                    (list (lambda (pos)
+                            (setq n (1+ n))
+                            (put-text-property pos (min (point-max) (+ pos 100)) 'fontified t)
+                            (throw 'f1-tag n)))))
+      (switch-to-buffer buf)
+      (let ((caught (catch 'f1-tag (redisplay t) 'no-throw)))
+        (switch-to-buffer res-buf)
+        (erase-buffer)
+        (insert (format "F1-RESULT:(%S %S)" caught n))
+        (redisplay t))))
+  (global-set-key (kbd "C-c f") #'f1-fontify-throw-cmd))"#;
+    let init_file = write_shared_temp_file("f1-fontify.el", init);
+    let (mut gnu, mut neo) = boot_pair(&format!("-l {}", init_file.path().display()));
+
+    send_both(&mut gnu, &mut neo, "C-c f");
+    let finished = |grid: &[String]| grid.iter().any(|row| row.contains("F1-RESULT:"));
+    gnu.read_until(Duration::from_secs(6), finished);
+    neo.read_until(Duration::from_secs(8), finished);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(200));
+
+    let gnu_grid = gnu.text_grid();
+    let neo_grid = neo.text_grid();
+    assert!(
+        gnu_grid.iter().any(|row| row.contains("F1-RESULT:(1 1)")),
+        "GNU oracle must unwind on the first fontification throw:\n{}",
+        gnu_grid.join("\n")
+    );
+    assert!(
+        neo_grid.iter().any(|row| row.contains("F1-RESULT:(1 1)")),
+        "Neomacs must unwind on the first fontification throw like GNU:\n{}",
+        neo_grid.join("\n")
+    );
+    assert_pair_exact_display(
+        "fontification_throw_unwinds_immediately_like_gnu",
         &gnu,
         &neo,
     );

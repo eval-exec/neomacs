@@ -1809,16 +1809,16 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn clear_echo_area_message_with_hook(
+    pub fn clear_echo_area_message_with_hook_flow(
         &mut self,
         run_echo_area_clear_hook: bool,
-    ) -> EchoMessageClearResult {
+    ) -> Result<EchoMessageClearResult, Flow> {
         self.set_message_buf_print(false);
         if self
             .visible_variable_value_or_nil_by_id(INHIBIT_MESSAGE.id())
             .is_truthy()
         {
-            return EchoMessageClearResult::PreserveEchoArea;
+            return Ok(EchoMessageClearResult::PreserveEchoArea);
         }
 
         let had_current_message = self.current_message.is_some();
@@ -1830,32 +1830,14 @@ impl Context {
             && self.gc_inhibit_depth == 0
             && self.function_value_is_callable(&clear_message_function)
         {
-            let specpdl_count = self.specpdl.len();
-            if let Err(err) = self.try_specbind_or_unwind_to(
-                specpdl_count,
-                neovm_value::intern::WellKnown::InhibitQuit.id(),
-                Value::T,
-            ) {
-                tracing::warn!(
-                    "inhibit-quit watcher signaled while clearing echo message: {:?}",
-                    err
-                );
-                return EchoMessageClearResult::PreserveEchoArea;
-            }
-            let result = self.funcall_general(clear_message_function, vec![]);
-            let result = self.unbind_to_with_result(specpdl_count, result);
-
-            match result {
-                Ok(value) if value.is_symbol_named("dont-clear-message", self.symbol_mode()) => {
-                    clear_result = EchoMessageClearResult::PreserveEchoArea;
-                }
-                Ok(_) => {}
-                Err(err) => {
-                    tracing::warn!(
-                        "clear-message-function signaled while clearing echo message: {:?}",
-                        err
-                    );
-                }
+            // GNU `clear_message` (`src/xdisp.c:13641-13649`): bind
+            // `inhibit-quit` and invoke `dsafe_calln (false, Vclear_message_function)`
+            // so `inhibit-redisplay` and `inhibit-quit` are bound,
+            // `inhibit-eval-during-redisplay` short-circuits, signals are muted
+            // to `nil`, and throws / nested-redisplay `top-level` aborts propagate.
+            let value = self.dsafe_call(true, clear_message_function, vec![])?;
+            if value.is_symbol_named("dont-clear-message", self.symbol_mode()) {
+                clear_result = EchoMessageClearResult::PreserveEchoArea;
             }
         }
 
@@ -1865,7 +1847,7 @@ impl Context {
         // because it ran would discard retained motion rows on every key.
         // Callback mutations publish their own display invalidations.
         if clear_result == EchoMessageClearResult::PreserveEchoArea {
-            return clear_result;
+            return Ok(clear_result);
         }
 
         if had_current_message && run_echo_area_clear_hook {
@@ -1880,7 +1862,24 @@ impl Context {
             let _ = self.mirror_message_to_echo_area_buffer(None);
             self.invalidate_redisplay();
         }
-        clear_result
+        Ok(clear_result)
+    }
+
+    #[doc(hidden)]
+    pub fn clear_echo_area_message_with_hook(
+        &mut self,
+        run_echo_area_clear_hook: bool,
+    ) -> EchoMessageClearResult {
+        match self.clear_echo_area_message_with_hook_flow(run_echo_area_clear_hook) {
+            Ok(result) => result,
+            Err(err) => {
+                tracing::warn!(
+                    "clear-message-function exited nonlocally in non-Flow caller: {:?}",
+                    err
+                );
+                EchoMessageClearResult::PreserveEchoArea
+            }
+        }
     }
 
     #[doc(hidden)]

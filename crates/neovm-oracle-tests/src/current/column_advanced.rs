@@ -608,3 +608,78 @@ fn window_state_change_safe_calln_continues_while_pre_redisplay_dsafe_aborts_on_
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn dsafe_f2_f3_f4_when_signal_abort_inhibit_eval_and_clear_message() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // GNU Emacs 31.1 (`src/xdisp.c:3113-3173, 6162, 13647, 14258`):
+    // - F2: `(when FORM . SPEC)` runs via `dsafe_eval` (`dsafe__call`), so a
+    //   nested redisplay followed by an error signal still aborts to `top-level`
+    //   after `Qt` catches the signal to `nil`.
+    // - F3: `inhibit-eval-during-redisplay` short-circuits `dsafe__call` before
+    //   invoking `pre-redisplay-function` or any other `dsafe` callback.
+    // - F4: `clear-message-function` runs via `dsafe_calln (false, ...)` under
+    //   `inhibit-quit`, binding `inhibit-redisplay`, propagating throws,
+    //   aborting to `top-level` on nested redisplay, and honoring
+    //   `inhibit-eval-during-redisplay`.
+    let form = r#"(progn
+  (defvar f2-done nil)
+  (setq f2-done nil)
+  (list
+   (let* ((redisplay-skip-initial-frame nil)
+          (res (catch 'top-level
+                 (with-temp-buffer
+                   (insert "abc\n")
+                   (put-text-property
+                    1 2 'display
+                    '(when (progn
+                             (unless f2-done
+                               (setq f2-done t)
+                               (let ((inhibit-redisplay nil))
+                                 (redisplay t)))
+                             (error "boom"))
+                       . "Q"))
+                   (switch-to-buffer (current-buffer))
+                   (window-text-pixel-size nil)
+                   'no-abort))))
+     (list :f2 res))
+   (let ((redisplay-skip-initial-frame nil)
+         (n 0))
+     (let ((pre-redisplay-function (lambda (_w) (setq n (1+ n))))
+           (inhibit-eval-during-redisplay t))
+       (redisplay t))
+     (let ((n-inhibited n))
+       (let ((pre-redisplay-function (lambda (_w) (setq n (1+ n))))
+             (inhibit-eval-during-redisplay nil))
+         (redisplay t))
+       (list :f3 n-inhibited n)))
+   (let ((redisplay-skip-initial-frame nil)
+         (noninteractive nil)
+         (inhibit-message nil))
+     (let* ((obs nil)
+            (r-inhibit
+             (let ((clear-message-function
+                    (lambda () (setq obs (list inhibit-redisplay inhibit-quit)) nil)))
+               (message nil)
+               obs))
+            (r-throw
+             (let ((clear-message-function (lambda () (throw 'f4-tag 'escaped))))
+               (catch 'f4-tag (message nil) 'swallowed)))
+            (r-abort
+             (let ((clear-message-function
+                    (lambda ()
+                      (let ((inhibit-redisplay nil)) (redisplay t))
+                      nil)))
+               (catch 'top-level (message nil) 'no-abort)))
+            (r-eval-inh
+             (let* ((called 0)
+                    (inhibit-eval-during-redisplay t)
+                    (clear-message-function (lambda () (setq called (1+ called)) nil)))
+               (message nil)
+               called)))
+       (list :f4 :inhibit r-inhibit :throw r-throw :abort r-abort :eval-inh r-eval-inh)))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((:f2 nil) (:f3 0 1) (:f4 :inhibit (t t) :throw escaped :abort nil :eval-inh 0))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

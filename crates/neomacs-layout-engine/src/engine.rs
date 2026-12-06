@@ -1186,6 +1186,10 @@ enum LeafLayoutAttempt {
         produced_key: Option<RetainedWindowKey>,
     },
     Effect(LayoutEffect),
+    /// A Lisp callback inside the leaf (e.g. `fontification-functions`) exited
+    /// non-locally and deferred its `Flow` via `defer_redisplay_hook_flow`.
+    /// Abort the frame walk immediately without visiting later stops or windows.
+    AbortedByFlow,
     /// The attempt unwound and asks the window loop to re-enter with these
     /// inputs instead of nesting another `layout_window_rust` frame.  The
     /// visibility retry budget must consume *iterations*, never Rust stack:
@@ -4466,6 +4470,15 @@ impl LayoutEngine {
                                 });
                             continue;
                         }
+                        LeafLayoutAttempt::AbortedByFlow => {
+                            frame_window_end_attempts.reject_all(evaluator);
+                            evaluator.retire_interaction_presentation(presentation_id);
+                            self.last_frame_display_state = None;
+                            self.reset_frame_attempt_state();
+                            return FrameLayoutInnerOutcome::Aborted {
+                                settle_no_safe: false,
+                            };
+                        }
                         LeafLayoutAttempt::Effect(effect) => {
                             lisp_ledger.acknowledge_scroll_hook(&effect);
                             if let Err(flow) = effect.execute_inline(evaluator) {
@@ -7686,6 +7699,9 @@ impl LayoutEngine {
                         neovm_core::emacs_core::xdisp::RedisplayFontificationRequest::Prepass,
                         neovm_core::emacs_core::xdisp::ProbeRow::None,
                     );
+                    if evaluator.redisplay_hook_flow_pending() {
+                        return LeafLayoutAttempt::AbortedByFlow;
+                    }
                     let preserve_fast_path_replan =
                         (is_edit || scroll_replay.is_some() || cursor_only_replay.is_some())
                             && matches!(
@@ -7802,6 +7818,9 @@ impl LayoutEngine {
                     display_target,
                 )
             };
+            if evaluator.redisplay_hook_flow_pending() {
+                return LeafLayoutAttempt::AbortedByFlow;
+            }
             let display_when = display_when
                 .with_visit_recording()
                 .with_carried_answers(lisp_ledger.display_when.carried(window_id));
@@ -8615,6 +8634,12 @@ impl LayoutEngine {
                         neovm_core::emacs_core::xdisp::RedisplayFontificationRequest::VisibleWalk,
                         span_probe,
                     );
+                    if evaluator.redisplay_hook_flow_pending() {
+                        if let Some(attempt) = window_end_attempt.take() {
+                            evaluator.reject_redisplay_window_end_attempt(attempt);
+                        }
+                        return LeafLayoutAttempt::AbortedByFlow;
+                    }
                     requires_replay |= outcome.requires_layout_retry();
                     if evaluator.frame_manager().window_topology_generation() != topology_generation
                     {
@@ -9260,8 +9285,8 @@ impl LayoutEngine {
             window_point,
         ) {
             Ok(outcome) => outcome,
-            Err(e) => {
-                tracing::debug!("ensure_fontified_rust: fontification error: {:?}", e);
+            Err(flow) => {
+                evaluator.defer_redisplay_hook_flow(flow);
                 neovm_core::emacs_core::xdisp::RedisplayFontificationOutcome::CallbacksUnchanged
             }
         }

@@ -1987,7 +1987,10 @@ impl Context {
 
     #[doc(hidden)]
     pub fn redisplay_with_force_flow(&mut self, force: bool) -> EvalResult {
-        if let Some(flow) = self.take_mode_line_display_flow() {
+        if let Some(flow) = self
+            .take_mode_line_display_flow()
+            .or_else(|| self.take_deferred_redisplay_layout_flow())
+        {
             return Err(flow);
         }
         // GNU `redisplay_internal` returns at once while any thread's

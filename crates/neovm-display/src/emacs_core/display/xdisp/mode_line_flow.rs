@@ -32,6 +32,14 @@ pub(super) fn eval_form(
     if !enabled() {
         return Ok(eval.eval_value(form).unwrap_or(Value::NIL));
     }
+    // GNU `dsafe__call` (`src/xdisp.c:3118-3119`): short-circuit to `nil`
+    // before binding when `inhibit-eval-during-redisplay` is non-nil.
+    if eval
+        .builtin_var_value_by_name("inhibit-eval-during-redisplay")
+        .is_some_and(|v| v.is_truthy())
+    {
+        return Ok(Value::NIL);
+    }
     // GNU xdisp.c dsafe__call binds these before installing its Qt condition
     // handler, even for Fformat_mode_line. Binding failures stay outside it.
     let count = eval.specpdl().len();

@@ -497,6 +497,13 @@ impl Context {
     /// R4; keeping `redisplay_callback_in_progress` preserves the R4
     /// single-owner equivalence pinned by
     /// `a_nested_redisplay_inside_a_frontend_pass_matches_main_in_a_single_owner_session`.
+    ///
+    /// User-visible gap (tracked in `tmp/v10x/LOCAL-ISSUES.md`): `(debug)` or
+    /// `edebug` entered from Lisp inside `fontification-functions` or mode-line
+    /// `:eval` running under the lent frontend callback cannot redisplay and
+    /// observes `debugger-may-continue` as `nil`, whereas GNU resets
+    /// `redisplaying_p` (`src/eval.c:301-305`, `src/keyboard.c:727-739`)
+    /// specifically so those debuggers can redisplay.
     #[doc(hidden)]
     pub fn release_world_redisplay_marker(&mut self) {
         self.gnu_redisplay_hooks.release_active_owner();

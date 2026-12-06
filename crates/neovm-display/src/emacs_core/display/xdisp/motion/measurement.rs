@@ -236,7 +236,12 @@ pub(super) fn query_scope(
                 "Window layout query reentered an active layout callback",
             ));
         }
-        WindowLayoutQueryOutcome::Failed(error) => return Err(failed(error.message())),
+        WindowLayoutQueryOutcome::Failed(error) => {
+            if let Some(flow) = eval.take_deferred_redisplay_layout_flow() {
+                return Err(flow);
+            }
+            return Err(failed(error.message()));
+        }
     };
     if motion_window(eval, Some(window), buffer) != Some((frame, window)) {
         return Err(failed("Window changed during display motion"));

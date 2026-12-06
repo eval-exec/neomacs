@@ -3234,6 +3234,9 @@ fn query_window_end(
             ));
         }
         crate::window::WindowLayoutQueryOutcome::Failed(failure) => {
+            if let Some(flow) = eval.take_deferred_redisplay_layout_flow() {
+                return Err(flow);
+            }
             return Err(signal(
                 LispCondition::Error,
                 vec![Value::string(failure.message())],
@@ -7717,19 +7720,30 @@ fn capture_line_based_scroll_goal(
     }
     if !eval.noninteractive()
         && let Some(count) = std::num::NonZeroUsize::new(body_height.max(1) as usize)
-        && let crate::window::WindowLayoutQueryOutcome::Ready(query) = eval
-            .query_window_layout_scope(
-                fid,
-                wid,
-                crate::window::WindowLayoutQueryScope::Rows {
-                    start: start_lisp,
-                    count,
-                },
-            )
-        && let Some(snapshot) = query.into_geometry()
-        && let Some(goal) = snapshot_goal(&snapshot)
     {
-        return Ok((goal, Some(snapshot)));
+        match eval.query_window_layout_scope(
+            fid,
+            wid,
+            crate::window::WindowLayoutQueryScope::Rows {
+                start: start_lisp,
+                count,
+            },
+        ) {
+            crate::window::WindowLayoutQueryOutcome::Ready(query) => {
+                if let Some(snapshot) = query.into_geometry()
+                    && let Some(goal) = snapshot_goal(&snapshot)
+                {
+                    return Ok((goal, Some(snapshot)));
+                }
+            }
+            crate::window::WindowLayoutQueryOutcome::Failed(_) => {
+                if let Some(flow) = eval.take_deferred_redisplay_layout_flow() {
+                    return Err(flow);
+                }
+            }
+            crate::window::WindowLayoutQueryOutcome::Unavailable
+            | crate::window::WindowLayoutQueryOutcome::LayoutBusy => {}
+        }
     }
     let result = neovm_edit::emacs_core::indent::compute_motion(
         eval,
