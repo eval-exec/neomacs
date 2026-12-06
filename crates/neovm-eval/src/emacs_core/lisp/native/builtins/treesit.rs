@@ -2622,6 +2622,8 @@ pub fn builtin_treesit_node_check(eval: &mut super::eval::Context, args: Vec<Val
     if property == TreesitNodeProperty::Outdated {
         // GNU compares the node's creation timestamp before checking raw-node
         // freshness. Reparse can already have purged the corresponding TSNode.
+        // Neomacs safety invalidation can also retire raw nodes before reparse;
+        // a current node stays non-outdated while ordinary node access signals.
         let metadata = runtime::node_metadata(args[0])
             .ok_or_else(|| node_type_error("treesit-node-check", args[0]))?;
         let parser_id =

@@ -7850,6 +7850,7 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
             if bytes.is_empty() {
                 // GNU fileio.c:5094-5097 uses Fset_buffer_multibyte for
                 // zero input: keep its undo and indirect-buffer effects.
+                debug_assert_eq!(ctx.buffers().current_buffer_id(), Some(buffer));
                 ctx.set_current_buffer_multibyte(
                     neovm_edit::emacs_core::buffer::BufferMultibyteConversionMode::AsUnibyte,
                 )?;

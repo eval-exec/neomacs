@@ -740,6 +740,10 @@ well_known_table! {
     // `special_variable_value_by_id` without per-call string hashing, and
     // retains the original symbol identity after unintern/reintern. Append only.
     MakePointerInvisible = "make-pointer-invisible",
+
+    // GNU buffer.c:6135 retains this primitive identity as Qset_buffer_multibyte.
+    // The edit host invokes its canonical native body by id. Append only.
+    SetBufferMultibyte = "set-buffer-multibyte",
 }
 
 #[cfg(test)]
@@ -954,7 +958,11 @@ mod image_keyword_tests {
             WellKnown::KeywordFormat.id().0 + 1,
         );
         assert_eq!(
-            WellKnown::MakePointerInvisible.id().0,
+            WellKnown::SetBufferMultibyte.id().0,
+            WellKnown::MakePointerInvisible.id().0 + 1,
+        );
+        assert_eq!(
+            WellKnown::SetBufferMultibyte.id().0,
             FIRST_ID + WellKnown::COUNT as u32 - 1,
         );
     }

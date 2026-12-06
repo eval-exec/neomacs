@@ -863,8 +863,9 @@ impl TreeSitterManager {
     /// `TreeSitterManager` owns raw `TSNode` invalidation: replacing
     /// `parser.tree` frees the previous `TSTree`, so this method bumps
     /// `reparse_epoch` and clears all `self.nodes` entries for `parser_id`
-    /// atomically before returning (matching `finish_buffer_edit`'s
-    /// `BufferEditAction::Invalidate` branch).
+    /// atomically before returning. `finish_buffer_edit`'s
+    /// `BufferEditAction::Invalidate` also clears raw entries for safety,
+    /// but only an actual reparse advances `reparse_epoch`.
     ///
     /// The callback type matches `Parser::parse_with_options` so a slice
     /// borrowed from the caller's buffer stays a concrete `T`, not a
@@ -1302,9 +1303,11 @@ impl TreeSitterManager {
                 }
                 BufferEditAction::Invalidate => {
                     // A text change that never reached this hook left the tree's
-                    // window describing text that is no longer there, so unlike
-                    // GNU -- which sees every change -- the tree cannot be
-                    // reused.
+                    // window describing text that is no longer there. This is
+                    // Neomacs-only safety recovery: GNU records every change.
+                    // Retire raw nodes now, so ordinary node access signals,
+                    // but preserve the parser epoch until an actual reparse.
+                    // Previously current nodes remain non-outdated until then.
                     if let Some(parser) = self.parsers.get_mut(&parser_id) {
                         parser.freshness = ParserFreshness::FullReparseRequired;
                         parser.generation = parser.generation.saturating_add(1);

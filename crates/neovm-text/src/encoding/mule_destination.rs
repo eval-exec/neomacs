@@ -24,6 +24,13 @@ impl Request {
             Self::Insert(id) | Self::Replace(id, _) | Self::FileGap { buffer: id, .. } => id,
         }
     }
+
+    fn destination(self) -> Destination {
+        match self {
+            Self::Insert(_) | Self::Replace(_, _) => Destination::Object,
+            Self::FileGap { .. } => Destination::FileGap,
+        }
+    }
 }
 
 /// Undo policy is chosen only after preparation and live table resolution.
@@ -591,10 +598,7 @@ impl<'a, H: TextHost> Sink<'a, H> {
                     boundary_markers,
                     produced: 0,
                     produced_bytes: 0,
-                    destination: match request {
-                        Request::Insert(_) | Request::Replace(_, _) => Destination::Object,
-                        Request::FileGap { .. } => Destination::FileGap,
-                    },
+                    destination: request.destination(),
                 },
                 source,
             ))

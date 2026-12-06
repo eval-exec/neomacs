@@ -33,7 +33,7 @@ use neovm_edit::emacs_core::display_metrics::{
 use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_value::error::{EvalResult, Flow};
 use neovm_value::heap_types::LispString;
-use neovm_value::intern::SymId;
+use neovm_value::intern::{SymId, WellKnown};
 use neovm_value::value::Value;
 
 impl EditHost for Context {
@@ -47,9 +47,9 @@ impl EditHost for Context {
             BufferMultibyteConversionMode::AsMultibyte => Value::T,
             BufferMultibyteConversionMode::ToMultibyte => Value::symbol("to"),
         };
-        // dispatch_subr resolves the registered native body directly; it
+        // dispatch_subr_id resolves the registered native body directly; it
         // does not consult the Lisp function cell or run function advice.
-        self.dispatch_subr("set-buffer-multibyte", vec![flag])
+        self.dispatch_subr_id(WellKnown::SetBufferMultibyte.id(), vec![flag])
             .unwrap_or_else(|| {
                 Err(neovm_value::error::signal(
                     "error",
