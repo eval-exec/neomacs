@@ -258,6 +258,126 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
           (redisplay t)
           (push (list 'selective-display-snap (window-start) (point)) log)
 
+          ;; 15. Newline replaced by text-property `display` string
+          ;;     (xdisp.c:7852-7878 `replaced:` path): snaps back through '\n'.
+          (switch-to-buffer (get-buffer-create "*cws-disp-nl*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (insert "aaa\n" (make-string 200 ?b))
+          (put-text-property 4 5 'display " ")
+          (goto-char 105)
+          (set-window-start (selected-window) 100)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'disp-nl-row1 (window-start) (point)) log)
+          (goto-char 15)
+          (set-window-start (selected-window) 10)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'disp-nl-row0 (window-start) (point)) log)
+
+          ;; 16. Newline replaced by overlay `display` string (xdisp.c:7859-7862).
+          (switch-to-buffer (get-buffer-create "*cws-ov-disp-nl*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (insert "aaa\n" (make-string 200 ?b))
+          (overlay-put (make-overlay 4 5) 'display " ")
+          (goto-char 15)
+          (set-window-start (selected-window) 10)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'ov-disp-nl (window-start) (point)) log)
+
+          ;; 17. Non-replacing `display` modifier on newline (`(raise 0.5)`):
+          ;;     handle_display_prop returns HANDLED_NORMALLY, so '\n' still stops.
+          (switch-to-buffer (get-buffer-create "*cws-disp-raise-nl*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (insert "aaa\n" (make-string 200 ?b))
+          (put-text-property 4 5 'display '(raise 0.5))
+          (goto-char 15)
+          (set-window-start (selected-window) 10)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'disp-raise-nl (window-start) (point)) log)
+
+          ;; 18. Composition spanning newline into the following line
+          ;;     (xdisp.c:7846-7848): snaps back through the composed '\n'.
+          (switch-to-buffer (get-buffer-create "*cws-comp-nl*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (insert "aaa\n" (make-string 200 ?b))
+          (compose-region 3 6 "X")
+          (goto-char 15)
+          (set-window-start (selected-window) 10)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'comp-across-nl (window-start) (point)) log)
+
+          ;; 19. Composition ending right before line start (3..5 covers "a\n",
+          ;;     not pos 5): GNU find_composition(5, -1) does not match.
+          (switch-to-buffer (get-buffer-create "*cws-comp-end-nl*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (insert "aaa\n" (make-string 200 ?b))
+          (compose-region 3 5 "X")
+          (goto-char 15)
+          (set-window-start (selected-window) 10)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'comp-ends-at-nl (window-start) (point)) log)
+
+          ;; 20. Selective-display boundary: indent == selective-display (indent.c:1105 >=)
+          ;;     plus blank lines inheriting preceding line's indentation (indent.c:1099-1104).
+          (switch-to-buffer (get-buffer-create "*cws-sel-eq*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (setq-local selective-display 2)
+          (insert "hdr\n  " (make-string 200 ?b))
+          (goto-char 15)
+          (set-window-start (selected-window) 10)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'selective-eq-snap (window-start) (point)) log)
+
+          (switch-to-buffer (get-buffer-create "*cws-sel-blank*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (setq-local selective-display 2)
+          (insert "hdr\n  ind\n\n  " (make-string 200 ?b))
+          (goto-char 20)
+          (set-window-start (selected-window) 16)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'selective-blank-snap (window-start) (point)) log)
+
+          ;; 21. Main walker selective-display boundary (indent == selective-display
+          ;;     and blank line following hidden line vs blank line following visible line).
+          ;;     Compare screen (col . row) of line 4 (" one") via posn-at-point:
+          ;;     - "hdr\n  eq\n\n one\n": lines 2+3 hidden -> pos 12 ("o") on row 1.
+          ;;     - "hdr\n\n  eq\n one\n": line 2 visible, line 3 hidden -> pos 12 on row 2.
+          (switch-to-buffer (get-buffer-create "*cws-sel-walker*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (setq-local selective-display 2)
+          (insert "hdr\n  eq\n\n one\n")
+          (goto-char 1)
+          (set-window-start (selected-window) 1)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'selective-walker-eq-blank
+                      (posn-col-row (posn-at-point 12)))
+                log)
+          (erase-buffer)
+          (insert "hdr\n\n  eq\n one\n")
+          (goto-char 1)
+          (set-window-start (selected-window) 1)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'selective-walker-vis-blank
+                      (posn-col-row (posn-at-point 12)))
+                log)
+
           (with-temp-file out
             (let ((print-length nil) (print-level nil))
               (prin1 (nreverse log) (current-buffer))

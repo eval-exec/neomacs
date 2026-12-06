@@ -361,6 +361,24 @@ impl ContinuationStartTrigger {
     }
 }
 
+/// How a resolved continuation window-start snap commits to the live window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ContinuationSnapCommit {
+    /// Call site 1 (`src/xdisp.c:20580`): update `w->start` silently without
+    /// setting `w->force_start` or firing `window-scroll-functions`.
+    SilentSnap,
+    /// Call site 2 (`src/xdisp.c:21016`): update `w->start` and set live
+    /// `w->force_start = true` so `window-scroll-functions` runs even on a
+    /// no-op snap.
+    ForceStart,
+}
+
+impl ContinuationSnapCommit {
+    pub(crate) const fn sets_force_start(self) -> bool {
+        matches!(self, Self::ForceStart)
+    }
+}
+
 /// Result of feeding one measured row pass into [`ContinuationStartMeasurement`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ContinuationStartOutcome {
@@ -371,7 +389,7 @@ pub(crate) enum ContinuationStartOutcome {
     /// Snap `window_start` to `snapped` (0-based layout charpos).
     Resolved {
         snapped: LayoutCharPos0,
-        set_force_start: bool,
+        commit: ContinuationSnapCommit,
     },
     /// Decline snapping (e.g. `ModifiedBeforeStart` when point would not be
     /// fully visible at the snapped start, GNU `src/xdisp.c:21011-21014`, or
@@ -613,7 +631,7 @@ impl ContinuationStartMeasurement {
                     ContinuationStartTrigger::WindowsOrBuffersChanged { .. } => {
                         ContinuationStartOutcome::Resolved {
                             snapped,
-                            set_force_start: false,
+                            commit: ContinuationSnapCommit::SilentSnap,
                         }
                     }
                     ContinuationStartTrigger::ModifiedBeforeStart => {
@@ -641,7 +659,7 @@ impl ContinuationStartMeasurement {
         match decline_fallback {
             Some(snapped) => ContinuationStartOutcome::Resolved {
                 snapped,
-                set_force_start: false,
+                commit: ContinuationSnapCommit::SilentSnap,
             },
             None => ContinuationStartOutcome::Keep,
         }
@@ -696,7 +714,7 @@ impl ContinuationStartMeasurement {
             return if rel_top >= 0 && rel_bottom <= text_area_height {
                 ContinuationStartOutcome::Resolved {
                     snapped,
-                    set_force_start: true,
+                    commit: ContinuationSnapCommit::ForceStart,
                 }
             } else {
                 Self::decline_visibility(decline_fallback)

@@ -7599,28 +7599,46 @@ impl LayoutEngine {
         Some((first.min(end), end))
     }
 
-    /// GNU `back_to_previous_visible_line_start` (`src/xdisp.c:7808-7832`):
+    /// GNU `back_to_previous_visible_line_start` (`src/xdisp.c:7808-7879`):
     /// walk backward from `start_byte` to the start of the visible logical line,
-    /// skipping newlines hidden by `invisible` text properties/overlays or by
-    /// positive `selective-display` indentation. Aborts early if the distance
+    /// skipping newlines hidden by positive `selective-display` indentation,
+    /// `invisible` text properties/overlays, spanning `composition` runs, or
+    /// replacing `display` properties/overlays. Aborts early if the distance
     /// from `start_pos` already reaches `distance_limit`.
     fn previous_visible_line_start(
         buffer: &neovm_core::buffer::Buffer,
         window_id: u64,
+        window_system: bool,
         start_pos: neovm_core::buffer::CharPos0,
         start_byte: neovm_core::buffer::EmacsBytePos,
         begv: neovm_core::buffer::CharPos0,
         begv_byte: neovm_core::buffer::EmacsBytePos,
+        zv: neovm_core::buffer::CharPos0,
+        zv_byte: neovm_core::buffer::EmacsBytePos,
         selective_display: i32,
         tab_width: i32,
         distance_limit: usize,
     ) -> Option<neovm_core::buffer::CharPos0> {
-        use neovm_core::buffer::EmacsBytePos;
+        use crate::neovm_bridge::LayoutBufferView;
+        use neovm_core::buffer::{EmacsBytePos, EmacsByteRange};
+        use neovm_core::emacs_core::value::Value;
+
         let text_props = crate::neovm_bridge::RustTextPropAccess::new_for_window(buffer, window_id);
+        let comp_sym = Value::symbol(&crate::fixed_symbols::COMPOSITION);
+        let display_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
+            buffer,
+            Value::symbol(&crate::fixed_symbols::DISPLAY),
+        );
+        let display_target =
+            crate::display_property::DisplayPropertyTarget::for_window_system(window_system);
         let tab_w = tab_width.max(1) as usize;
         let mut cur_byte = start_byte;
-        loop {
-            let Some(nl_byte) = buffer.prev_newline_emacs_byte(cur_byte, begv_byte) else {
+        while cur_byte > begv_byte {
+            // GNU `back_to_previous_line_start` (`src/xdisp.c:7573-7581`):
+            // step back past the character immediately preceding `cur_byte`,
+            // then search backward for the preceding newline.
+            let search_end = EmacsBytePos::new(cur_byte.get().saturating_sub(1));
+            let Some(nl_byte) = buffer.prev_newline_emacs_byte(search_end, begv_byte) else {
                 return (start_pos.get().saturating_sub(begv.get()) < distance_limit)
                     .then_some(begv);
             };
@@ -7634,7 +7652,6 @@ impl LayoutEngine {
                 // lines inherit the preceding non-empty line's indentation,
                 // and lines with `position_indentation >= selective_display`
                 // are hidden.
-                let zv_byte = buffer.point_max_emacs_byte_pos();
                 let mut check_byte = cand_byte;
                 while check_byte > begv_byte && buffer.emacs_byte_at_pos(check_byte) == Some(b'\n')
                 {
@@ -7654,7 +7671,7 @@ impl LayoutEngine {
                     scan = EmacsBytePos::new(scan.get().saturating_add(1));
                 }
                 if col >= selective_display as usize {
-                    cur_byte = nl_byte;
+                    cur_byte = cand_byte;
                     continue;
                 }
             }
@@ -7662,11 +7679,59 @@ impl LayoutEngine {
             if text_props.invisible_status_at(nl_char.get() as i64)
                 != crate::neovm_bridge::InvisibleStatus::Visible
             {
-                cur_byte = nl_byte;
+                cur_byte = cand_byte;
                 continue;
+            }
+            // GNU `src/xdisp.c:7846-7848`: if a composition spans across the
+            // newline into `cand_char` (`beg < cand_char`), continue searching
+            // from the start of the composition.
+            if cand_char < zv
+                && buffer.layout_text_prop_present_anywhere(comp_sym)
+                && let Some((_, comp_start, _)) =
+                    buffer.layout_single_text_prop_unclipped_char_range(cand_char, comp_sym, None)
+                && comp_start < cand_char
+            {
+                let beg = comp_start.max(begv);
+                cur_byte = buffer.char_pos_to_emacs_byte_pos_clamped(beg);
+                continue;
+            }
+            // GNU `src/xdisp.c:7852-7867`: if the newline at `nl_char` is
+            // replaced by a `display` property/overlay (`handle_display_prop`
+            // returns `HANDLED_RETURN`), continue searching from the start of
+            // that overlay or text-property interval.
+            if let Some(source) =
+                display_lookup.overlay_or_text_source_at(buffer, nl_byte, Some(window_id))
+            {
+                let classified = crate::display_property::classify_display_property_at(
+                    source.value,
+                    &crate::display_when::DisplayWhenConditions::Structural,
+                    crate::display_property::DisplayPropertyObject::Buffer,
+                    display_target,
+                    crate::display_when::DisplayWhenLookup::buffer_at_char_pos(nl_char.get() as i64),
+                );
+                if classified.replacement().is_some() {
+                    let beg_byte = if let Some(overlay) = source.overlay {
+                        buffer
+                            .layout_overlays()
+                            .overlay_start_emacs_byte_pos(overlay)
+                    } else {
+                        display_lookup
+                            .effective_text_extent_at(
+                                buffer,
+                                nl_byte,
+                                EmacsByteRange::new(begv_byte, zv_byte),
+                            )
+                            .map(|range| range.start())
+                    };
+                    if let Some(beg_byte) = beg_byte {
+                        cur_byte = beg_byte.max(begv_byte).min(nl_byte);
+                        continue;
+                    }
+                }
             }
             return Some(cand_char);
         }
+        (start_pos.get().saturating_sub(begv.get()) < distance_limit).then_some(begv)
     }
 
     /// GNU `compute_window_start_on_continuation_line` trigger check
@@ -7694,6 +7759,7 @@ impl LayoutEngine {
         let buffer = evaluator.buffer_manager().get(buf_id)?;
         let begv_byte = buffer.point_min_emacs_byte_pos();
         let begv = buffer.emacs_byte_pos_to_char_pos_clamped(begv_byte);
+        let zv_byte = buffer.point_max_emacs_byte_pos();
         let zv = buffer.point_max_char_pos();
         let start_pos = CharPos0::new(params.window_start.max(0) as usize).clamp(begv, zv);
         if start_pos <= begv {
@@ -7763,20 +7829,25 @@ impl LayoutEngine {
             };
 
         // GNU `src/xdisp.c:19757`: `WINDOW_TOTAL_LINES (w) * WINDOW_TOTAL_COLS (w)`
-        // (total window bounds including mode line, fringes, margins, dividers).
+        // (total window bounds including mode line, fringes, margins, dividers),
+        // truncating pixel_width / char_width and pixel_height / char_height
+        // just like GNU `window_resize_apply` (`src/window.c:4828, 4837`).
         let total_cols =
-            ((params.bounds.width / params.char_width.max(1.0)).round() as usize).max(1);
+            ((params.bounds.width / params.char_width.max(1.0)).max(0.0) as usize).max(1);
         let total_lines =
-            ((params.bounds.height / params.char_height.max(1.0)).round() as usize).max(1);
+            ((params.bounds.height / params.char_height.max(1.0)).max(0.0) as usize).max(1);
         let distance_limit = total_lines.saturating_mul(total_cols);
 
         let line_start = Self::previous_visible_line_start(
             buffer,
             params.window_id as u64,
+            params.window_system,
             start_pos,
             start_byte,
             begv,
             begv_byte,
+            zv,
+            zv_byte,
             params.selective_display,
             params.tab_width,
             distance_limit,
@@ -7998,6 +8069,13 @@ impl LayoutEngine {
         } else {
             lisp_ledger.publication_for_site(position_publication, scroll_hook_site)
         };
+        let effective_publication = if is_continuation_snap {
+            // Continuation probes discard their rows and never present chrome,
+            // publish `window-end`, or mutate live window state (`glyph_matrix_row_scale`).
+            WindowPositionPublication::SynchronousQueryEnd
+        } else {
+            site_publication
+        };
         if !matches!(
             &viewport_resolution,
             ViewportResolutionPhase::Measure(_) | ViewportResolutionPhase::ContinuationSnap(_)
@@ -8018,6 +8096,9 @@ impl LayoutEngine {
         evaluator.setup_thread_locals();
         let accessible_start = params.accessible_start_charpos().get();
         let walk_end = params.walk_end_charpos().get();
+        let prepass_walk_end = params
+            .measurement_stop_after_charpos
+            .map_or(walk_end, |stop| stop.get().saturating_add(1).min(walk_end));
         let window_start = params.window_start_charpos().get().max(accessible_start);
         let max_rows = i64::try_from(params.source_interpretation_rows()).unwrap_or(i64::MAX);
         // GNU reads `w->window_end_valid` once, at the start of
@@ -8038,7 +8119,7 @@ impl LayoutEngine {
         // then owns GNU's visible-stop schedule.
         let mut fontify_end = window_start
             .saturating_add(max_rows.saturating_mul(200))
-            .min(walk_end);
+            .min(prepass_walk_end);
         let Some(freshness_before_fontification) =
             evaluator.window_layout_attempt_freshness(frame_id, window_id, buf_id)
         else {
@@ -8172,7 +8253,7 @@ impl LayoutEngine {
             } else if params.source_extent == WindowSourceExtent::AccessibleEnd {
                 let scan_end = window_start
                     .saturating_add(max_rows.saturating_mul(200))
-                    .min(walk_end);
+                    .min(prepass_walk_end);
                 let condition_end =
                     mini_source_stop::condition_end_boundary(evaluator, params, scan_end);
                 crate::display_when::evaluate_window_display_when_forms_at_end(
@@ -8187,7 +8268,7 @@ impl LayoutEngine {
             } else {
                 let scan_end = window_start
                     .saturating_add(max_rows.saturating_mul(200))
-                    .min(walk_end);
+                    .min(prepass_walk_end);
                 crate::display_when::evaluate_window_display_when_forms(
                     evaluator,
                     buf_id,
@@ -8577,14 +8658,7 @@ impl LayoutEngine {
             reserve_right_border_col,
             resolved_window_start,
         )
-        .with_position_publication(if is_continuation_snap {
-            // Continuation probes discard their rows and never present chrome
-            // or publish `window-end`; using `SynchronousQueryEnd` skips all
-            // mode-line/header-line/tab-line evaluation and layout.
-            WindowPositionPublication::SynchronousQueryEnd
-        } else {
-            site_publication
-        })
+        .with_position_publication(effective_publication)
         .with_remeasure_chrome(remeasure_chrome && !is_continuation_snap)
         .with_forward_viewport_measurement(match &viewport_resolution {
             ViewportResolutionPhase::Measure(measurement) => Some(measurement.clone()),
@@ -8987,7 +9061,7 @@ impl LayoutEngine {
             // window end, entering fontification hooks at that row's stops
             // (the sole call site is `try_window`, src/xdisp.c:21718).  That
             // row starts at the walk's published window end.
-            let probe = if skip_probe {
+            let probe = if skip_probe || is_continuation_snap {
                 neovm_core::emacs_core::xdisp::ProbeRow::None
             } else {
                 fontification_probe_row(evaluator, params, frame_id, window_id, buf_id, window_end)
@@ -9132,10 +9206,12 @@ impl LayoutEngine {
         // The `when` clauses the walk took by the structural rule: evaluate
         // them now with GNU's bindings, and replay the frame once if an
         // answer disagrees with the rule the rows were drawn by.
-        if matches!(
-            &render_outcome,
-            BufferSourceRenderAttemptOutcome::Finished { .. }
-        ) {
+        if !is_continuation_snap
+            && matches!(
+                &render_outcome,
+                BufferSourceRenderAttemptOutcome::Finished { .. }
+            )
+        {
             if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
                 lisp_ledger
                     .display_when
@@ -9211,14 +9287,26 @@ impl LayoutEngine {
                 if let Some(attempt) = window_end_attempt.take() {
                     evaluator.reject_redisplay_window_end_attempt(attempt);
                 }
+                if is_continuation_snap {
+                    // A continuation probe must never mutate live window state
+                    // (`glyph_matrix_row_scale`) or abort the frame: decline
+                    // the probe and let the real `Resolve` walk proceed.
+                    return LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
+                        params: orig_params.clone(),
+                        remaining_visibility_retries,
+                        viewport_resolution: ViewportResolutionPhase::Resolve,
+                        tall_point_row_settled,
+                    }));
+                }
                 // The producer certifies a real GUI viewport row crossing the
                 // semantic desired-matrix bound while text remains visible.
                 // Query, measurement and growing-source grids cannot request it.
                 if !params.window_system
                     || params.source_extent != WindowSourceExtent::Viewport
-                    || position_publication.is_synchronous_query()
+                    || effective_publication.is_synchronous_query()
                     || params.measurement_pixels.is_some()
                     || params.measurement_rows.is_some()
+                    || params.measurement_stop_after_charpos.is_some()
                 {
                     return LeafLayoutAttempt::MatrixCapacityUnavailable;
                 }
@@ -9584,20 +9672,18 @@ impl LayoutEngine {
                                 tall_point_row_settled,
                             }))
                         }
-                        ContinuationStartOutcome::Resolved {
-                            snapped,
-                            set_force_start,
-                        } => {
+                        ContinuationStartOutcome::Resolved { snapped, commit } => {
+                            let set_force_start = commit.sets_force_start();
                             // Commit the snapped start silently to the live
                             // window before `Resolve` runs:
-                            // - Call site 1 (`set_force_start = false`): GNU
-                            //   updates `w->start` silently without running
+                            // - Call site 1 (`SilentSnap`): GNU updates
+                            //   `w->start` silently without running
                             //   `window-scroll-functions` unless `force_start`
                             //   was already set (`xdisp.c:20580, 21039`).
-                            // - Call site 2 (`set_force_start = true`): GNU
-                            //   sets live `w->force_start = true` so the
-                            //   `force_start:` branch runs `window-scroll-functions`
-                            //   even on a no-op snap (`xdisp.c:21016, 20748`).
+                            // - Call site 2 (`ForceStart`): GNU sets live
+                            //   `w->force_start = true` so the `force_start:`
+                            //   branch runs `window-scroll-functions` even on
+                            //   a no-op snap (`xdisp.c:21016, 20748`).
                             evaluator.commit_continuation_window_start(
                                 frame_id,
                                 window_id,

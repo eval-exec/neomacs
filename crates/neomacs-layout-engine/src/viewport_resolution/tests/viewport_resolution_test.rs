@@ -254,7 +254,7 @@ fn continuation_snap_picks_nearest_wrap_start_at_or_before_point() {
         m.observe(&rows, 320, |_| true),
         ContinuationStartOutcome::Resolved {
             snapped: pos0(158),
-            set_force_start: true,
+            commit: ContinuationSnapCommit::ForceStart,
         }
     );
 }
@@ -282,7 +282,7 @@ fn continuation_snap_falls_back_to_pos_before_point_when_nearest_wrap_exceeds_po
         m.observe(&rows, 320, |_| true),
         ContinuationStartOutcome::Resolved {
             snapped: pos0(0),
-            set_force_start: false,
+            commit: ContinuationSnapCommit::SilentSnap,
         }
     );
 }
@@ -303,7 +303,7 @@ fn continuation_snap_truncated_line_snaps_to_line_start() {
         m.observe(&rows, 320, |_| true),
         ContinuationStartOutcome::Resolved {
             snapped: pos0(0),
-            set_force_start: false,
+            commit: ContinuationSnapCommit::SilentSnap,
         }
     );
 }
@@ -334,7 +334,7 @@ fn continuation_snap_continues_across_multiple_viewport_probes() {
         m2.observe(&pass2, 32, |_| true),
         ContinuationStartOutcome::Resolved {
             snapped: pos0(150),
-            set_force_start: false,
+            commit: ContinuationSnapCommit::SilentSnap,
         }
     );
 }
@@ -441,7 +441,7 @@ fn continuation_snap_modified_before_start_probes_for_point_visibility() {
         m2.observe(&pass2, 32, |_| true),
         ContinuationStartOutcome::Resolved {
             snapped: pos0(79),
-            set_force_start: true,
+            commit: ContinuationSnapCommit::ForceStart,
         }
     );
 }
@@ -450,7 +450,7 @@ fn continuation_snap_modified_before_start_probes_for_point_visibility() {
 fn continuation_snap_call_site_1_then_call_site_2_sets_force_start_when_visible() {
     // GNU can run Call site 1 (20580) and then Call site 2 (20993) in the same
     // redisplay: when the snapped start stays mid-line inside the dirty span
-    // and point is visible, Call site 2 upgrades to `set_force_start = true`;
+    // and point is visible, Call site 2 upgrades to `ForceStart`;
     // when point is NOT visible, Call site 1's silent snap still persists.
     let rows = vec![
         sized_row(0, 1, 79, 0, 16),
@@ -474,7 +474,7 @@ fn continuation_snap_call_site_1_then_call_site_2_sets_force_start_when_visible(
         m_vis.observe(&rows, 320, |p| p > pos0(0)),
         ContinuationStartOutcome::Resolved {
             snapped: pos0(79),
-            set_force_start: true,
+            commit: ContinuationSnapCommit::ForceStart,
         }
     );
 
@@ -491,7 +491,7 @@ fn continuation_snap_call_site_1_then_call_site_2_sets_force_start_when_visible(
         m_offscreen.observe(&rows, 16, |p| p > pos0(0)),
         ContinuationStartOutcome::Resolved {
             snapped: pos0(79),
-            set_force_start: false,
+            commit: ContinuationSnapCommit::SilentSnap,
         }
     );
 }
