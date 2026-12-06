@@ -706,7 +706,7 @@ impl CommandLoopHost for Context {
                 ) => {
                     // cancel_echoing (); the reader already reset
                     // this_command_key_count (keyboard.c:1439-1440).
-                    self.clear_key_echo_message();
+                    self.clear_key_echo_message()?;
                     continue;
                 }
                 crate::keyboard::CommandKeySequenceRead::End(_) => (Vec::new(), None),

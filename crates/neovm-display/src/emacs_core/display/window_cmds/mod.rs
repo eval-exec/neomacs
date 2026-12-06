@@ -3220,7 +3220,7 @@ fn query_window_end(
         return Ok(Value::fixnum(stored_end.as_i64()));
     }
 
-    match eval.query_window_layout(fid, wid) {
+    match eval.query_window_layout(fid, wid)? {
         crate::window::WindowLayoutQueryOutcome::Ready(query) => {
             return Ok(Value::fixnum(query.end().as_i64()));
         }
@@ -3234,9 +3234,6 @@ fn query_window_end(
             ));
         }
         crate::window::WindowLayoutQueryOutcome::Failed(failure) => {
-            if let Some(flow) = eval.take_deferred_redisplay_layout_flow() {
-                return Err(flow);
-            }
             return Err(signal(
                 LispCondition::Error,
                 vec![Value::string(failure.message())],
@@ -7728,7 +7725,7 @@ fn capture_line_based_scroll_goal(
                 start: start_lisp,
                 count,
             },
-        ) {
+        )? {
             crate::window::WindowLayoutQueryOutcome::Ready(query) => {
                 if let Some(snapshot) = query.into_geometry()
                     && let Some(goal) = snapshot_goal(&snapshot)
@@ -7736,12 +7733,8 @@ fn capture_line_based_scroll_goal(
                     return Ok((goal, Some(snapshot)));
                 }
             }
-            crate::window::WindowLayoutQueryOutcome::Failed(_) => {
-                if let Some(flow) = eval.take_deferred_redisplay_layout_flow() {
-                    return Err(flow);
-                }
-            }
-            crate::window::WindowLayoutQueryOutcome::Unavailable
+            crate::window::WindowLayoutQueryOutcome::Failed(_)
+            | crate::window::WindowLayoutQueryOutcome::Unavailable
             | crate::window::WindowLayoutQueryOutcome::LayoutBusy => {}
         }
     }

@@ -1271,7 +1271,7 @@ impl Context {
     /// Clear pending GNU redisplay obligations for unit fixtures below
     /// `neovm-core` that settle a synthetic accepted frame without running the
     /// command-loop redisplay transaction.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", feature = "redisplay-test-policy"))]
     #[doc(hidden)]
     pub fn settle_gnu_redisplay_marks_for_test(&mut self) {
         self.gnu_redisplay_hooks.windows = PendingScope::None;
@@ -1895,6 +1895,16 @@ impl Context {
         self.gnu_redisplay_hooks.layout_flow.take()
     }
 
+    /// Drain BOTH deferred display-exit slots (`mode_line_display_flow` and
+    /// `gnu_redisplay_hooks.layout_flow`) unconditionally so neither slot can
+    /// leak a stale exit into a later command, returning the first present flow.
+    #[doc(hidden)]
+    pub fn take_deferred_display_flow(&mut self) -> Option<Flow> {
+        let mode_line = self.take_mode_line_display_flow();
+        let layout = self.take_deferred_redisplay_layout_flow();
+        mode_line.or(layout)
+    }
+
     #[doc(hidden)]
     pub fn gnu_mini_geometry_request(&mut self) -> Option<RedisplayMiniGeometryRequest> {
         let selected = self.frames.selected_frame()?;
@@ -1987,10 +1997,7 @@ impl Context {
 
     #[doc(hidden)]
     pub fn redisplay_with_force_flow(&mut self, force: bool) -> EvalResult {
-        if let Some(flow) = self
-            .take_mode_line_display_flow()
-            .or_else(|| self.take_deferred_redisplay_layout_flow())
-        {
+        if let Some(flow) = self.take_deferred_display_flow() {
             return Err(flow);
         }
         // GNU `redisplay_internal` returns at once while any thread's
@@ -2306,14 +2313,10 @@ impl RedisplayTransaction<'_> {
             if let Some(callback) = self.callback.take() {
                 self.eval.redisplay_fn = Some(callback);
             }
-            // Main's mode-line safe evaluator transfers non-local exits through
-            // its Context-owned slot. Consume it at the same restored transaction
-            // boundary as hook failures, before acknowledging a successful frame.
-            if let Some(flow) = self.eval.take_mode_line_display_flow() {
-                self.eval.no_safe_handled_frame = None;
-                return Err(flow);
-            }
-            if let Some(flow) = self.eval.gnu_redisplay_hooks.layout_flow.take() {
+            // Main's mode-line and layout safe evaluators transfer non-local
+            // exits through Context-owned slots. Drain BOTH slots at the same
+            // restored transaction boundary before acknowledging a frame.
+            if let Some(flow) = self.eval.take_deferred_display_flow() {
                 self.eval.no_safe_handled_frame = None;
                 return Err(flow);
             }

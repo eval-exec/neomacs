@@ -1115,7 +1115,7 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
     // Only on this interactive path. GNU's batch arm returns from
     // `read_minibuf_noninteractive' at src/minibuf.c:649-655, long before the
     // clear.
-    let _ = shared.clear_echo_area_message_with_hook_flow(false)?;
+    let _ = shared.clear_echo_area_message_with_hook(false)?;
 
     let minibuf_keymap = if !keymap_arg.is_nil() {
         keymap_arg

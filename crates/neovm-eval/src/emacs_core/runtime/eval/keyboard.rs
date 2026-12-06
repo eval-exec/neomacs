@@ -4351,7 +4351,7 @@ impl crate::emacs_core::eval::Context {
             self.begin_key_sequence_read(options.continue_echo);
             self.command_loop
                 .set_command_key_sequences(Vec::new(), Vec::new());
-            self.clear_key_echo_message();
+            self.clear_key_echo_message()?;
             return Ok(CommandKeySequenceRead::End(
                 CommandKeySequenceEnd::KeyboardMacroIteration,
             ));
@@ -5439,7 +5439,7 @@ impl crate::emacs_core::eval::Context {
                             );
                             return Ok(ReadCharInputOutcome::Consumed);
                         }
-                        self.clear_current_message_for_keyboard_input();
+                        self.clear_current_message_for_keyboard_input()?;
                         let raw_event = Value::fixnum(i64::from(byte));
                         if self.event_is_quit_char(&raw_event) {
                             self.request_quit_from_keyboard_input();
@@ -5490,7 +5490,7 @@ impl crate::emacs_core::eval::Context {
                     );
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let raw_event = Value::fixnum(i64::from(character.code()));
                 // GNU compares the quit character against the byte the
                 // terminal delivered (kbd_buffer_store_event, before read_char
@@ -5737,7 +5737,7 @@ impl crate::emacs_core::eval::Context {
                     );
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let event = kind.to_emacs_event_value();
                 self.command_loop.store_kbd_macro_event(event);
                 Ok(ReadCharInputOutcome::Event(event))
@@ -5764,7 +5764,7 @@ impl crate::emacs_core::eval::Context {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
                 tracing::debug!("read_char: received KeyPress {:?}", key);
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let raw_event = key.to_emacs_event_value();
                 if self.event_is_quit_char(&raw_event) {
                     self.request_quit_from_keyboard_input();
@@ -5781,7 +5781,7 @@ impl crate::emacs_core::eval::Context {
                 target_frame_id,
             } => {
                 self.forget_last_mouse_glyph();
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 // A drag of a window edge begins here, at the moment the
                 // command loop consumes the press rather than the moment the
                 // render thread saw it. Redisplay runs between two of these
@@ -5828,7 +5828,7 @@ impl crate::emacs_core::eval::Context {
                 target_frame_id,
             } => {
                 self.forget_last_mouse_glyph();
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 self.window_edge_drag.released(button);
                 // GNU keeps one down position per button and clears it on
                 // release, so an up event with no matching down is dropped
@@ -5973,7 +5973,7 @@ impl crate::emacs_core::eval::Context {
                 // returned by GNU Emacs's read_menu_command/read_char path.
                 // Clear only the logical echo-area message here; redisplay may
                 // remain inhibited by the modal native-menu session.
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let mut parts = vec![Value::symbol("menu-selection"), Value::fixnum(index as i64)];
                 if let Some(token) = token {
                     parts.push(Value::fixnum(token.session as i64));
@@ -6000,7 +6000,7 @@ impl crate::emacs_core::eval::Context {
                 if self.frames.get(frame_id).is_none() {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let position = Self::make_mouse_position(x, y, frame_id.0, self);
                 let urls = Value::list(
                     paths
@@ -6148,7 +6148,7 @@ impl crate::emacs_core::eval::Context {
                 if !self.should_emit_mouse_movement(x, y, target_frame_id) {
                     return Ok(ReadCharInputOutcome::SuppressedMotion);
                 }
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let event = self.make_lispy_movement(x, y, target_frame_id);
                 self.command_loop.store_kbd_macro_event(event);
                 Ok(ReadCharInputOutcome::Event(event))
@@ -6221,7 +6221,7 @@ impl crate::emacs_core::eval::Context {
         }
 
         idle_policy.stop_idle(self);
-        self.clear_current_message_for_keyboard_input();
+        self.clear_current_message_for_keyboard_input()?;
         if self.is_inhibit_quit_live() {
             self.set_quit_flag_raw_value(Value::NIL);
         }
@@ -7284,7 +7284,7 @@ impl crate::emacs_core::eval::Context {
             self.set_current_message(Some(message.clone()));
             self.redisplay()?;
         } else {
-            self.clear_current_message();
+            self.clear_current_message()?;
         }
 
         idle_policy.resume_idle(self);

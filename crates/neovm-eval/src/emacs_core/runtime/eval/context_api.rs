@@ -1809,15 +1809,17 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn clear_echo_area_message_with_hook_flow(
+    pub fn clear_echo_area_message_with_hook(
         &mut self,
         run_echo_area_clear_hook: bool,
     ) -> Result<EchoMessageClearResult, Flow> {
-        self.set_message_buf_print(false);
         if self
             .visible_variable_value_or_nil_by_id(INHIBIT_MESSAGE.id())
             .is_truthy()
         {
+            // GNU `clear_message` (`src/xdisp.c:13639-13661`): `message_buf_print`
+            // is still cleared at the end when `inhibit-message` skips clearing.
+            self.set_message_buf_print(false);
             return Ok(EchoMessageClearResult::PreserveEchoArea);
         }
 
@@ -1830,16 +1832,29 @@ impl Context {
             && self.gc_inhibit_depth == 0
             && self.function_value_is_callable(&clear_message_function)
         {
-            // GNU `clear_message` (`src/xdisp.c:13641-13649`): bind
-            // `inhibit-quit` and invoke `dsafe_calln (false, Vclear_message_function)`
-            // so `inhibit-redisplay` and `inhibit-quit` are bound,
-            // `inhibit-eval-during-redisplay` short-circuits, signals are muted
-            // to `nil`, and throws / nested-redisplay `top-level` aborts propagate.
-            let value = self.dsafe_call(true, clear_message_function, vec![])?;
+            // GNU `clear_message` (`src/xdisp.c:13645-13648`): bind
+            // `inhibit-quit` OUTSIDE `dsafe_calln (false, Vclear_message_function)`
+            // so `inhibit-quit` is bound before `inhibit-eval-during-redisplay`
+            // short-circuits, signals are muted to `nil`, and throws /
+            // nested-redisplay `top-level` aborts propagate before
+            // `message_buf_print` is cleared at `src/xdisp.c:13661`.
+            let specpdl_count = self.specpdl.len();
+            self.try_specbind_or_unwind_to(
+                specpdl_count,
+                neovm_value::intern::WellKnown::InhibitQuit.id(),
+                Value::T,
+            )?;
+            let call_result = self.dsafe_call(false, clear_message_function, vec![]);
+            let value = self.unbind_to_with_result(specpdl_count, call_result)?;
             if value.is_symbol_named("dont-clear-message", self.symbol_mode()) {
                 clear_result = EchoMessageClearResult::PreserveEchoArea;
             }
         }
+
+        // GNU `clear_message` (`src/xdisp.c:13661`): clear `message_buf_print`
+        // at the end, after `clear-message-function` returns normally (so not
+        // cleared when the callback exits non-locally).
+        self.set_message_buf_print(false);
 
         // GNU clear_message (xdisp.c:13635-13661) calls the clear function
         // without invalidating body geometry. The default callback is a no-op
@@ -1866,61 +1881,27 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn clear_echo_area_message_with_hook(
-        &mut self,
-        run_echo_area_clear_hook: bool,
-    ) -> EchoMessageClearResult {
-        match self.clear_echo_area_message_with_hook_flow(run_echo_area_clear_hook) {
-            Ok(result) => result,
-            Err(err) => {
-                tracing::warn!(
-                    "clear-message-function exited nonlocally in non-Flow caller: {:?}",
-                    err
-                );
-                EchoMessageClearResult::PreserveEchoArea
-            }
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn clear_echo_area_message(&mut self) -> EchoMessageClearResult {
+    pub fn clear_echo_area_message(&mut self) -> Result<EchoMessageClearResult, Flow> {
         self.clear_echo_area_message_with_hook(true)
-    }
-
-    /// GNU `clear_message (current_p, last_displayed_p)` (src/xdisp.c:13620) as
-    /// every non-keyboard caller issues it: `clear-message-function' is
-    /// consulted, `echo-area-clear-hook' is NOT run.
-    ///
-    /// That hook is the keyboard reader's alone -- GNU runs it only from
-    /// `src/keyboard.c:1399`, `:3235` and `:3288`, never from `clear_message` --
-    /// so a caller such as `read_minibuf' (src/minibuf.c:894) must not fire it.
-    ///
-    /// GNU's two flags select the two slots of `echo_area_buffer[2]'
-    /// (src/xdisp.c:785): the current message and the last displayed one. This
-    /// port keeps no last-displayed slot (ledger 215 residual 1, still open), so
-    /// there is no flag to pass and none is invented: the method is named for
-    /// what it does here rather than carrying a parameter that is always
-    /// ignored.
-    #[doc(hidden)]
-    pub fn clear_echo_area_message_without_clear_hook(&mut self) -> EchoMessageClearResult {
-        self.clear_echo_area_message_with_hook(false)
     }
 
     /// Clear a message produced by key echoing without running
     /// `echo-area-clear-hook`. GNU's `echo_update` uses
     /// `message3_nolog(nil)` -> `clear_message`, which consults
-    /// `clear-message-function` but does not run the keyboard reader's
-    /// separate echo-area-clear hook.
+    /// `clear-message-function` via `dsafe_calln` (propagating throws) but
+    /// does not run the keyboard reader's separate echo-area-clear hook.
     #[doc(hidden)]
-    pub fn clear_key_echo_message(&mut self) {
+    pub fn clear_key_echo_message(&mut self) -> Result<(), Flow> {
         self.cancel_key_echo_state();
-        let _ = self.clear_echo_area_message_with_hook(false);
+        let _ = self.clear_echo_area_message_with_hook(false)?;
+        Ok(())
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    pub(crate) fn clear_current_message(&mut self) {
+    pub(crate) fn clear_current_message(&mut self) -> Result<(), Flow> {
         self.cancel_key_echo_state();
-        if self.clear_echo_area_message() == EchoMessageClearResult::PreserveEchoArea {}
+        let _ = self.clear_echo_area_message()?;
+        Ok(())
     }
 
     /// Clear stale echo-area cells while an input event is being ingested,
@@ -1928,8 +1909,9 @@ impl Context {
     /// the old message before `echo_add_key`, then immediately rebuilds it when
     /// `immediate_echo` is active.
     #[doc(hidden)]
-    pub fn clear_current_message_for_keyboard_input(&mut self) {
-        if self.clear_echo_area_message() == EchoMessageClearResult::PreserveEchoArea {}
+    pub fn clear_current_message_for_keyboard_input(&mut self) -> Result<(), Flow> {
+        let _ = self.clear_echo_area_message()?;
+        Ok(())
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

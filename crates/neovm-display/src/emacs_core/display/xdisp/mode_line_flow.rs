@@ -34,9 +34,11 @@ pub(super) fn eval_form(
     }
     // GNU `dsafe__call` (`src/xdisp.c:3118-3119`): short-circuit to `nil`
     // before binding when `inhibit-eval-during-redisplay` is non-nil.
+    static INHIBIT_EVAL_DURING_REDISPLAY: neovm_value::intern::WellKnown =
+        neovm_value::intern::WellKnown::InhibitEvalDuringRedisplay;
     if eval
-        .builtin_var_value_by_name("inhibit-eval-during-redisplay")
-        .is_some_and(|v| v.is_truthy())
+        .visible_variable_value_or_nil_by_id(INHIBIT_EVAL_DURING_REDISPLAY.id())
+        .is_truthy()
     {
         return Ok(Value::NIL);
     }

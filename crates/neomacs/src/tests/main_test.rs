@@ -1932,14 +1932,15 @@ fn redisplay_from_a_fontifier_inside_a_window_end_query_does_not_panic() {
     let witness = eval
         .eval_str(
             r#"(progn
-                 (setq rr-end (condition-case nil (window-end nil t) (error nil)))
-                 (list rr-once rr-result (integerp rr-end)))"#,
+                 (setq rr-end (catch 'top-level
+                                (condition-case nil (window-end nil t) (error nil))))
+                 (list rr-once rr-result rr-end))"#,
         )
         .expect("the query and its re-entrant redisplay complete without a panic");
     let witness = print_value_with_eval(&eval, &witness);
     assert!(
-        witness.starts_with("(t (ok "),
-        "the fontifier ran and both nested redisplays returned: {witness}"
+        witness.starts_with("(t (ok ") && witness.ends_with(" nil)"),
+        "the fontifier ran, both nested redisplays returned, and GNU dsafe_call1 aborted via top-level: {witness}"
     );
 }
 
@@ -10590,8 +10591,11 @@ fn a_redisplay_from_fontification_inside_a_query_is_busy_and_stays_owed() {
                 (setq fontification-functions
                       (list (lambda (_pos)
                               (if (null r4-n2-done)
-                                  ;; Fontification runs with inhibit-redisplay
-                                  ;; bound (GNU safe_call); Lisp can rebind it.
+                                  ;; Fontification runs under GNU `dsafe_call1`
+                                  ;; (`src/xdisp.c:4723, 4747, 4751`), which binds
+                                  ;; `inhibit-redisplay` and aborts via
+                                  ;; `(throw 'top-level nil)` when Lisp rebinds it
+                                  ;; and triggers a nested `(redisplay t)`.
                                   (progn (setq r4-n2-done t)
                                          (let ((inhibit-redisplay nil))
                                            (redisplay t))))))))",
@@ -10599,7 +10603,13 @@ fn a_redisplay_from_fontification_inside_a_query_is_busy_and_stays_owed() {
     .expect("fixture");
     eval.eval_str("(put-text-property (point-min) (point-max) 'fontified nil)")
         .expect("unfontify");
-    eval.eval_str("(window-end nil t)").expect("query");
+    let query_result = eval
+        .eval_str("(catch 'top-level (window-end nil t) 'no-throw)")
+        .expect("query catches GNU dsafe_call1 top-level abort");
+    assert!(
+        query_result.is_nil(),
+        "nested (redisplay t) inside fontification-functions must abort via (throw 'top-level nil) like GNU 31.1"
+    );
     assert_eq!(
         outcomes.borrow().as_slice(),
         &[neovm_core::emacs_core::eval::RedisplayOutcome::Busy],

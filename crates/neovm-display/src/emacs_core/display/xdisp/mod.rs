@@ -10572,30 +10572,6 @@ impl PositionVisibility {
     }
 }
 
-/// Take a deferred chrome exit before a Position query is mapped to a layout
-/// error. GNU's redisplay handler propagates throws and non-error signals to
-/// the enclosing Lisp `catch`; leaving the exit pending would turn it into
-/// `DidNotConverge` and leak it into the next redisplay.
-fn take_position_query_flow(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    scope: crate::window::WindowLayoutQueryScope,
-    query_failed: bool,
-) -> Result<(), Flow> {
-    if query_failed {
-        if let Some(flow) = eval.take_deferred_redisplay_layout_flow() {
-            return Err(flow);
-        }
-        if matches!(
-            scope,
-            crate::window::WindowLayoutQueryScope::Position { .. }
-        ) && let Some(flow) = eval.take_mode_line_display_flow()
-        {
-            return Err(flow);
-        }
-    }
-    Ok(())
-}
-
 /// Where GNU `pos_visible_p` (xdisp.c) takes the X of a character displayed
 /// from a display vector.  Its walk stops on the vector's LAST glyph, so it
 /// re-walks from window start to the previous position and reports the x
@@ -11254,13 +11230,7 @@ fn live_position_visibility_with_snapshot(
     let scope = pos.map_or(crate::window::WindowLayoutQueryScope::Viewport, |target| {
         crate::window::WindowLayoutQueryScope::Position { target }
     });
-    let outcome = eval.query_window_layout_scope(fid, wid, scope);
-    take_position_query_flow(
-        eval,
-        scope,
-        matches!(&outcome, crate::window::WindowLayoutQueryOutcome::Failed(_)),
-    )?;
-    match outcome {
+    match eval.query_window_layout_scope(fid, wid, scope)? {
         crate::window::WindowLayoutQueryOutcome::Ready(query) => match query.into_geometry() {
             Some(geometry) => {
                 let visibility = measure(&geometry, None)?;
@@ -12856,13 +12826,7 @@ fn compute_live_window_geometry_scope(
     {
         return Ok(None);
     }
-    let outcome = eval.query_window_layout_scope(fid, wid, scope);
-    take_position_query_flow(
-        eval,
-        scope,
-        matches!(&outcome, crate::window::WindowLayoutQueryOutcome::Failed(_)),
-    )?;
-    match outcome {
+    match eval.query_window_layout_scope(fid, wid, scope)? {
         crate::window::WindowLayoutQueryOutcome::Ready(query) => Ok(query.into_geometry()),
         crate::window::WindowLayoutQueryOutcome::Unavailable => Ok(None),
         crate::window::WindowLayoutQueryOutcome::LayoutBusy => Err(signal(
@@ -13706,10 +13670,7 @@ fn run_frame_snapshot(
     };
     let result = hook(eval, request);
     eval.frame_snapshot_fn = Some(hook);
-    if let Some(flow) = eval
-        .take_mode_line_display_flow()
-        .or_else(|| eval.take_deferred_redisplay_layout_flow())
-    {
+    if let Some(flow) = eval.take_deferred_display_flow() {
         return Err(flow);
     }
     result.map_err(|message| signal("error", vec![Value::string(message)]))

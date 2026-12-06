@@ -243,7 +243,7 @@ fn a_query_or_wrong_generation_cannot_stamp_accepted_window_output() {
     .unwrap();
     assert!(matches!(
         eval.query_window_layout(frame, window),
-        WindowLayoutQueryOutcome::Ready(_)
+        Ok(WindowLayoutQueryOutcome::Ready(_))
     ));
     assert_eq!(
         eval.frame_manager()

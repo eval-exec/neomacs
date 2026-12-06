@@ -206,3 +206,177 @@ fn display_when_aborts_to_top_level_when_form_triggers_nested_redisplay_then_sig
     }
     assert!(eval.eval_str("(boundp 'object)").expect("eval").is_nil());
 }
+
+#[test]
+fn clear_echo_message_entry_points_propagate_throw_and_preserve_message_buf_print() {
+    fn clear_current(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+        ctx.clear_current_message()?;
+        Ok(Value::NIL)
+    }
+    fn clear_key_echo(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+        ctx.clear_key_echo_message()?;
+        Ok(Value::NIL)
+    }
+    fn clear_for_kbd(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+        ctx.clear_current_message_for_keyboard_input()?;
+        Ok(Value::NIL)
+    }
+
+    let mut ctx = crate::test_utils::new_context();
+    ctx.register_subr(SubrSpec::new(
+        "gd-b-test-clear-current",
+        NativeFn::ContextVec(clear_current),
+        SubrArity::new(0, Some(0)),
+    ));
+    ctx.register_subr(SubrSpec::new(
+        "gd-b-test-clear-key-echo",
+        NativeFn::ContextVec(clear_key_echo),
+        SubrArity::new(0, Some(0)),
+    ));
+    ctx.register_subr(SubrSpec::new(
+        "gd-b-test-clear-for-kbd",
+        NativeFn::ContextVec(clear_for_kbd),
+        SubrArity::new(0, Some(0)),
+    ));
+    ctx.eval_str("(setq clear-message-function (lambda () (throw 'clear-escape 'escaped)))")
+        .expect("install throwing clear-message-function");
+
+    for entry in [
+        "gd-b-test-clear-current",
+        "gd-b-test-clear-key-echo",
+        "gd-b-test-clear-for-kbd",
+    ] {
+        ctx.set_current_message(Some(neovm_value::heap_types::LispString::from_utf8(
+            "keep-me",
+        )));
+        ctx.set_message_buf_print(true);
+        let caught = ctx
+            .eval_str(&format!("(catch 'clear-escape ({entry}) 'swallowed)"))
+            .expect("catch throw");
+        assert_eq!(
+            caught,
+            Value::symbol("escaped"),
+            "{entry} must propagate non-local throw from clear-message-function"
+        );
+        assert!(
+            ctx.message_buf_print(),
+            "{entry} must not clear message_buf_print when clear-message-function throws (GNU xdisp.c:13661)"
+        );
+        assert_eq!(
+            ctx.current_message_text().as_deref(),
+            Some("keep-me"),
+            "{entry} must leave current message untouched when clear-message-function throws"
+        );
+        assert!(ctx.condition_stack_for_test().is_empty());
+        assert!(ctx.specpdl().is_empty());
+    }
+
+    // On normal completion, GNU `clear_message` (`src/xdisp.c:13661`) clears
+    // `message_buf_print` unconditionally — both under `dont-clear-message`
+    // and under `inhibit-message`.
+    ctx.eval_str("(setq clear-message-function (lambda () 'dont-clear-message))")
+        .expect("install dont-clear-message");
+    ctx.set_message_buf_print(true);
+    ctx.clear_current_message()
+        .expect("dont-clear-message returns normally");
+    assert!(!ctx.message_buf_print());
+
+    ctx.eval_str("(setq inhibit-message t clear-message-function nil)")
+        .expect("set inhibit-message");
+    ctx.set_message_buf_print(true);
+    ctx.clear_current_message()
+        .expect("inhibit-message returns normally");
+    assert!(!ctx.message_buf_print());
+}
+
+#[test]
+fn clear_message_binds_inhibit_quit_outside_inhibit_eval_during_redisplay() {
+    let mut ctx = crate::test_utils::new_context();
+    ctx.eval_str(
+        r#"(defvar gd-b-clear-iq-log nil)
+           (defvar gd-b-clear-called nil)
+           (add-variable-watcher
+            'inhibit-quit
+            (lambda (_sym val op _where)
+              (setq gd-b-clear-iq-log (cons (list op val) gd-b-clear-iq-log))))
+           (setq inhibit-message nil
+                 inhibit-eval-during-redisplay t
+                 clear-message-function (lambda () (setq gd-b-clear-called t)))"#,
+    )
+    .expect("setup inhibit-quit watcher");
+    ctx.set_message_buf_print(true);
+    ctx.clear_current_message().expect("clear message");
+    assert_eq!(
+        format_eval_result(&ctx.eval_str("(list gd-b-clear-called (nreverse gd-b-clear-iq-log))")),
+        "OK (nil ((let t) (set nil) (unlet nil)))",
+        "GNU clear_message (xdisp.c:13646-13651) binds inhibit-quit outside dsafe__call before inhibit-eval-during-redisplay short-circuits; forwarded inhibit-quit unbind emits GNU's (set nil) then (unlet nil)"
+    );
+    assert!(!ctx.message_buf_print());
+    assert!(ctx.specpdl().is_empty());
+    drop(ctx);
+
+    // A signal raised while binding `inhibit-quit` escapes `clear_current_message`
+    // directly (outside `dsafe_call`'s Qt barrier) and leaves `message_buf_print` set.
+    let mut ctx = crate::test_utils::new_context();
+    ctx.eval_str(
+        r#"(add-variable-watcher
+            'inhibit-quit
+            (lambda (_sym _val op _where)
+              (if (eq op 'let)
+                  (signal 'error '("inhibit-quit-bind-boom")))))
+           (setq inhibit-message nil
+                 clear-message-function (lambda () nil))"#,
+    )
+    .expect("setup throwing inhibit-quit watcher");
+    ctx.set_message_buf_print(true);
+    let flow = ctx
+        .clear_current_message()
+        .expect_err("signal from outer inhibit-quit specbind must escape clear_message");
+    assert_eq!(
+        crate::emacs_core::print::format_flow_with_eval(&ctx, &flow),
+        "(error (\"inhibit-quit-bind-boom\"))"
+    );
+    assert!(ctx.message_buf_print());
+    assert!(ctx.specpdl().is_empty());
+}
+
+#[test]
+fn take_deferred_display_flow_drains_both_slots_unconditionally() {
+    let mut ctx = crate::test_utils::new_context();
+    ctx.defer_mode_line_display_flow(Flow::throw(Value::symbol("ml-tag"), Value::fixnum(1)));
+    ctx.defer_redisplay_hook_flow(Flow::throw(Value::symbol("layout-tag"), Value::fixnum(2)));
+
+    let taken = ctx
+        .take_deferred_display_flow()
+        .expect("should return mode-line flow when both slots are populated");
+    match taken.kind() {
+        neovm_value::error::FlowRef::Throw(thrown) => {
+            assert_eq!(thrown.tag, Value::symbol("ml-tag"));
+            assert_eq!(thrown.value, Value::fixnum(1));
+        }
+        other => panic!("expected ml-tag throw, got {other:?}"),
+    }
+    assert!(
+        !ctx.has_mode_line_display_flow(),
+        "mode-line slot must be drained"
+    );
+    assert!(
+        !ctx.redisplay_hook_flow_pending(),
+        "layout slot must also be drained even when mode-line slot was populated"
+    );
+    assert!(ctx.take_deferred_display_flow().is_none());
+
+    // When only the layout slot is populated, it is returned and cleared.
+    ctx.defer_redisplay_hook_flow(Flow::throw(Value::symbol("layout-only"), Value::fixnum(3)));
+    let taken = ctx
+        .take_deferred_display_flow()
+        .expect("should return layout flow");
+    match taken.kind() {
+        neovm_value::error::FlowRef::Throw(thrown) => {
+            assert_eq!(thrown.tag, Value::symbol("layout-only"));
+            assert_eq!(thrown.value, Value::fixnum(3));
+        }
+        other => panic!("expected layout-only throw, got {other:?}"),
+    }
+    assert!(!ctx.redisplay_hook_flow_pending());
+}

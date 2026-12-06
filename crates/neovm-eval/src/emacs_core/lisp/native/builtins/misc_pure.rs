@@ -593,7 +593,7 @@ fn clear_echo_area_and_report_to_stderr(ctx: &mut super::eval::Context) -> EvalR
         &neovm_value::heap_types::LispString::from_unibyte(Vec::new()),
         MessageLogTermination::FlushPendingFragment,
     );
-    let cleared = ctx.clear_echo_area_message_with_hook_flow(true)?;
+    let cleared = ctx.clear_echo_area_message()?;
     if !ctx.noninteractive() {
         if cleared == super::eval::EchoMessageClearResult::ClearEchoArea {
             ctx.do_pending_window_change(false);

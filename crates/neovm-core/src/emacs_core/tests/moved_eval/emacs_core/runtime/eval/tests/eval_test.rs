@@ -6516,7 +6516,7 @@ fn clear_current_message_runs_echo_area_clear_hook_once_when_message_present() {
     ev.set_current_message(Some(neovm_value::heap_types::LispString::from_utf8(
         "hello",
     )));
-    ev.clear_current_message();
+    ev.clear_current_message().expect("clear current message");
     assert_eq!(ev.current_message_text(), None);
 
     assert_eq!(
@@ -6524,7 +6524,7 @@ fn clear_current_message_runs_echo_area_clear_hook_once_when_message_present() {
         Value::fixnum(1)
     );
 
-    ev.clear_current_message();
+    ev.clear_current_message().expect("clear current message");
     assert_eq!(
         ev.eval_str("echo-clear-count").expect("echo-clear-count"),
         Value::fixnum(1)
@@ -6551,7 +6551,8 @@ fn noop_echo_clear_callback_keeps_redisplay_generation() {
         // GNU clear_message (xdisp.c:13635-13661) still calls the callback
         // without an echo message. A no-op callback is not a body mutation.
         for _ in 0..5 {
-            ev.clear_current_message_for_keyboard_input();
+            ev.clear_current_message_for_keyboard_input()
+                .expect("clear current message");
         }
 
         assert_eq!(
@@ -6578,7 +6579,8 @@ fn preserving_echo_clear_callback_keeps_message() {
         "keep this message",
     )));
     let before = ev.redisplay_generation();
-    ev.clear_current_message_for_keyboard_input();
+    ev.clear_current_message_for_keyboard_input()
+        .expect("clear current message");
     assert_eq!(
         ev.current_message_text().as_deref(),
         Some("keep this message")
@@ -6603,7 +6605,8 @@ fn echo_clear_keeps_message_and_callback_mutations_invalidating() {
         "message to clear",
     )));
     let before = ev.redisplay_generation();
-    ev.clear_current_message_for_keyboard_input();
+    ev.clear_current_message_for_keyboard_input()
+        .expect("clear current message");
     assert_eq!(ev.current_message_text(), None);
     assert!(
         ev.redisplay_generation() > before,
@@ -6627,7 +6630,8 @@ fn echo_clear_keeps_message_and_callback_mutations_invalidating() {
     )
     .expect("install a display-variable-mutating callback");
     let before = ev.redisplay_generation();
-    ev.clear_current_message_for_keyboard_input();
+    ev.clear_current_message_for_keyboard_input()
+        .expect("clear current message");
     assert!(
         ev.redisplay_generation() > before,
         "the callback's tab-width mutation must still invalidate geometry"
@@ -6658,7 +6662,8 @@ fn echo_clear_keeps_message_and_callback_mutations_invalidating() {
     let before = ev
         .redisplay_buffer_signature(buffer)
         .expect("buffer redisplay signature");
-    ev.clear_current_message_for_keyboard_input();
+    ev.clear_current_message_for_keyboard_input()
+        .expect("clear current message");
     let after = ev
         .redisplay_buffer_signature(buffer)
         .expect("buffer redisplay signature after callback");

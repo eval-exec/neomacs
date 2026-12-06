@@ -14,6 +14,7 @@ use neovm_eval::emacs_core::eval::data::window_layout_query::{
     LayoutQueryInstallError, WindowLayoutQueryAdapter,
 };
 use neovm_eval::emacs_core::eval::data::window_state::GnuWindowAccuracy;
+use neovm_value::error::Flow;
 use neovm_value::intern::WellKnown;
 use neovm_value::value::Value;
 
@@ -304,14 +305,14 @@ pub trait WindowDisplayContextExt {
         &mut self,
         frame_id: FrameId,
         window_id: WindowId,
-    ) -> crate::window::WindowLayoutQueryOutcome;
+    ) -> Result<crate::window::WindowLayoutQueryOutcome, Flow>;
 
     fn query_window_layout_scope(
         &mut self,
         frame_id: FrameId,
         window_id: WindowId,
         scope: crate::window::WindowLayoutQueryScope,
-    ) -> crate::window::WindowLayoutQueryOutcome;
+    ) -> Result<crate::window::WindowLayoutQueryOutcome, Flow>;
 
     fn publish_redisplay_window_start(
         &mut self,
@@ -641,7 +642,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         frame_id: FrameId,
         window_id: WindowId,
-    ) -> crate::window::WindowLayoutQueryOutcome {
+    ) -> Result<crate::window::WindowLayoutQueryOutcome, Flow> {
         self.query_window_layout_scope(
             frame_id,
             window_id,
@@ -654,7 +655,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         frame_id: FrameId,
         window_id: WindowId,
         scope: crate::window::WindowLayoutQueryScope,
-    ) -> crate::window::WindowLayoutQueryOutcome {
+    ) -> Result<crate::window::WindowLayoutQueryOutcome, Flow> {
         self.sync_pending_resize_events();
         if let Some(buffer_id) = self
             .frame_manager()
@@ -686,7 +687,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             WindowLayoutQueryAdapter::Unavailable => {
                 take.put_previous(WindowLayoutQueryAdapter::Unavailable);
                 self.restore_window_layout_query(take);
-                return crate::window::WindowLayoutQueryOutcome::Unavailable;
+                return Ok(crate::window::WindowLayoutQueryOutcome::Unavailable);
             }
             WindowLayoutQueryAdapter::Running => {
                 // A position query can measure chrome whose :eval asks for
@@ -700,9 +701,9 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                     crate::window::WindowLayoutQueryScope::Position { .. }
                 ) && crate::emacs_core::xdisp::mode_line_display_active(self)
                 {
-                    return crate::window::WindowLayoutQueryOutcome::Unavailable;
+                    return Ok(crate::window::WindowLayoutQueryOutcome::Unavailable);
                 }
-                return crate::window::WindowLayoutQueryOutcome::LayoutBusy;
+                return Ok(crate::window::WindowLayoutQueryOutcome::LayoutBusy);
             }
             WindowLayoutQueryAdapter::Ready(query) => query,
         };
@@ -722,7 +723,14 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         }
         take.put_previous(WindowLayoutQueryAdapter::Ready(query));
         self.restore_window_layout_query(take);
-        record
+        // Drain both deferred display flow slots unconditionally for EVERY
+        // query outcome (`Ready`, `Unavailable`, `LayoutBusy`, `Failed`) so a
+        // throw from fontification, display `(when ...)`, or mode-line `:eval`
+        // can never leak past a synchronous layout query into a later command.
+        if let Some(flow) = self.take_deferred_display_flow() {
+            return Err(flow);
+        }
+        Ok(record)
     }
 
     #[must_use = "a committed window start owes window-scroll-functions a run"]

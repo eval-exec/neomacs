@@ -4807,6 +4807,16 @@ impl LayoutEngine {
                 }
             }
 
+            if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending() {
+                frame_window_end_attempts.reject_all(evaluator);
+                evaluator.retire_interaction_presentation(presentation_id);
+                self.last_frame_display_state = None;
+                self.reset_frame_attempt_state();
+                return FrameLayoutInnerOutcome::Aborted {
+                    settle_no_safe: false,
+                };
+            }
+
             if let Some(target) = query_window {
                 // A synchronous query owns its answer exactly as GNU
                 // `Fwindow_end` owns its stack-local display iterator: this
@@ -6241,6 +6251,13 @@ impl LayoutEngine {
         let cache_walk_pure = self.query_body_cache_state == QueryBodyCacheState::Produced;
         self.query_body_cache_state = QueryBodyCacheState::Disabled;
         self.report_image_failures(evaluator);
+        // Drain any deferred non-local exit (e.g. `fontification-functions` or
+        // `display (when ...)` throw during mini preparation) BEFORE mapping
+        // `None` to `DidNotConverge` so the real throw propagates and cannot
+        // leak into a subsequent unrelated command.
+        if let Some(flow) = evaluator.take_deferred_display_flow() {
+            return Err(flow);
+        }
         let query = query.ok_or_else(|| {
             evaluator.failed_redisplay_mini_preparation(
                 neovm_core::emacs_core::eval::RedisplayMiniPreparationFailure::DidNotConverge,
@@ -8729,6 +8746,13 @@ impl LayoutEngine {
                     display_target,
                     &mut lisp_ledger.display_when,
                 );
+                if evaluator.redisplay_hook_flow_pending() || evaluator.has_mode_line_display_flow()
+                {
+                    if let Some(attempt) = window_end_attempt.take() {
+                        evaluator.reject_redisplay_window_end_attempt(attempt);
+                    }
+                    return LeafLayoutAttempt::AbortedByFlow;
+                }
                 let display_when_baseline = fontification_source_baseline
                     .as_ref()
                     .or(freshness_after_leaf.as_deref());

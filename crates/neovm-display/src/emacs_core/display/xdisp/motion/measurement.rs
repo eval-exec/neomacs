@@ -226,7 +226,7 @@ pub(super) fn query_scope(
     scope: WindowLayoutQueryScope,
 ) -> Result<Option<WindowDisplaySnapshot>, Flow> {
     eval.maybe_quit()?;
-    let snapshot = match eval.query_window_layout_scope(frame, window, scope) {
+    let snapshot = match eval.query_window_layout_scope(frame, window, scope)? {
         WindowLayoutQueryOutcome::Ready(query) => query
             .into_geometry()
             .ok_or_else(|| failed("Display motion query produced no rows"))?,
@@ -237,9 +237,6 @@ pub(super) fn query_scope(
             ));
         }
         WindowLayoutQueryOutcome::Failed(error) => {
-            if let Some(flow) = eval.take_deferred_redisplay_layout_flow() {
-                return Err(flow);
-            }
             return Err(failed(error.message()));
         }
     };

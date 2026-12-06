@@ -364,6 +364,7 @@ well_known_table! {
     InhibitMessage = "inhibit-message",
     InhibitQuit = "inhibit-quit",
     InhibitRedisplay = "inhibit-redisplay",
+    InhibitEvalDuringRedisplay = "inhibit-eval-during-redisplay",
     InputDecodeMap = "input-decode-map",
     InputMethodFunction = "input-method-function",
     InputPendingPFilterEvents = "input-pending-p-filter-events",
