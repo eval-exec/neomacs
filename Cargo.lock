@@ -4038,6 +4038,7 @@ dependencies = [
  "memchr",
  "neomacs-display-protocol",
  "neomacs-font-materializer",
+ "neomacs-test-env",
  "neomacs-test-fonts",
  "neovm-core",
  "neovm-display",

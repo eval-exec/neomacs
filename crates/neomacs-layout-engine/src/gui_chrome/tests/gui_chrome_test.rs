@@ -885,9 +885,16 @@ fn toolbar_source_carries_gnu_raster_provenance() {
 /// rasterize sharply instead of being stretched.
 #[test]
 fn custom_toolbar_icon_directory_marks_every_authored_size_as_a_vector() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "custom_toolbar_icon_directory_marks_every_authored_size_as_a",
+    )
+    .expect("create owned test scratch");
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     eval.setup_thread_locals();
-    let dir = std::env::temp_dir().join(format!("neomacs-toolbar-custom-{}", std::process::id()));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neomacs-toolbar-custom-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create custom icon directory");
     for size in [16, 20, 24] {
         std::fs::write(

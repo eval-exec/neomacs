@@ -63,6 +63,7 @@ winapi = { workspace = true, features = ["dwrite_3"] }
 wio.workspace = true
 
 [dev-dependencies]
+neomacs-test-env.workspace = true
 neomacs-test-fonts.workspace = true
 neovm-core = { workspace = true, features = ["jit", "redisplay-test-policy"] }
 # The Rows-lifetime fixtures pin their GC mode through value's signed per-heap
