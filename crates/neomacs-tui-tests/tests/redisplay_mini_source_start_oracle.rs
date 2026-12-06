@@ -58,6 +58,8 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
 "##;
 
 struct ProbeCapture {
+    // Keep complete evidence through the caller's comparison assertions.
+    _artifacts: neomacs_test_env::TestScratchDir,
     full: String,
     contract: String,
     residual: String,
@@ -96,6 +98,8 @@ fn probe(program: PathBuf, case: &str, gnu: bool) -> ProbeCapture {
         session.text_grid().join("\n")
     );
     let capture = ProbeCapture {
+        _artifacts: neomacs_test_env::TestScratchDir::new("mini-source-start-captures")
+            .expect("create mini source-start capture artifacts"),
         full: std::fs::read_to_string(output).expect("full oracle trace"),
         contract: std::fs::read_to_string(contract).expect("owned mini source-start contract"),
         residual: std::fs::read_to_string(residual).expect("main window-end residual"),
@@ -105,9 +109,7 @@ fn probe(program: PathBuf, case: &str, gnu: bool) -> ProbeCapture {
         "{case}: {}",
         capture.full
     );
-    let artifacts =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/mini-source-start-captures");
-    std::fs::create_dir_all(&artifacts).expect("create TMP mini source-start capture directory");
+    let artifacts = capture._artifacts.path();
     let editor = if gnu { "gnu" } else { "neo" };
     for (kind, contents) in [
         ("full", &capture.full),

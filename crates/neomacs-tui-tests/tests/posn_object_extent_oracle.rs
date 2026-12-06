@@ -231,6 +231,8 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
 "##;
 
 struct ProbeCapture {
+    // Keep complete evidence through the caller's comparison assertions.
+    _artifacts: neomacs_test_env::TestScratchDir,
     full: String,
     contract: String,
     residual: String,
@@ -291,15 +293,13 @@ fn run_probe(program: PathBuf, case: &str, gnu: bool, setting: &str) -> ProbeCap
         session.text_grid().join("\n")
     );
     let capture = ProbeCapture {
+        _artifacts: neomacs_test_env::TestScratchDir::new("posn-object-extent-captures")
+            .expect("create extent capture artifacts"),
         full: std::fs::read_to_string(out).expect("full probe output"),
         contract: std::fs::read_to_string(contract).expect("owned contract output"),
         residual: std::fs::read_to_string(residual).expect("main residual output"),
     };
-    // Full evidence survives temporary fixture cleanup even when the scoped
-    // contract passes. These diagnostic files are never repository inputs.
-    let artifacts =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tmp/posn-object-extent-captures");
-    std::fs::create_dir_all(&artifacts).expect("create TMP extent capture directory");
+    let artifacts = capture._artifacts.path();
     let editor = if gnu { "gnu" } else { "neo" };
     for (kind, contents) in [
         ("full", &capture.full),

@@ -148,21 +148,10 @@ fn scroll_paging_914_40x40_burst_and_8x8x8x8_match_gnu_on_tty() {
 fn scroll_burst_914_redisplay_count_matches_gnu_on_tty() {
     use neomacs_tui_tests::HangCap;
 
-    struct DirGuard(std::path::PathBuf);
-    impl Drop for DirGuard {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let arm_dir = DirGuard(std::env::temp_dir().join(format!(
-        "neomacs-914b-tty-arm-{}-{}",
-        std::process::id(),
-        neomacs_tui_tests::unique_nonce()
-    )));
-    std::fs::create_dir_all(&arm_dir.0).expect("create 914b arm dir");
+    let arm_dir =
+        neomacs_test_env::TestScratchDir::new("neomacs-914b-tty-arm").expect("create 914b arm dir");
     let arm_dir_el = arm_dir
-        .0
+        .path()
         .to_string_lossy()
         .replace('\\', "\\\\")
         .replace('"', "\\\"");
@@ -247,7 +236,7 @@ fn scroll_burst_914_redisplay_count_matches_gnu_on_tty() {
     {
         let cap = HangCap::from_secs(15);
         while !cap.is_expired() {
-            let ready_count = std::fs::read_dir(&arm_dir.0)
+            let ready_count = std::fs::read_dir(&arm_dir)
                 .map(|entries| {
                     entries
                         .filter_map(Result::ok)
@@ -261,7 +250,7 @@ fn scroll_burst_914_redisplay_count_matches_gnu_on_tty() {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(
-            std::fs::read_dir(&arm_dir.0)
+            std::fs::read_dir(&arm_dir)
                 .map(|entries| {
                     entries
                         .filter_map(Result::ok)

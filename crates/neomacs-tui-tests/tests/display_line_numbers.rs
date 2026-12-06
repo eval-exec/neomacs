@@ -319,12 +319,24 @@ fn narrowed_gutter_width_and_painted_prefix_match_gnu_matrix() {
     // Preserve the existing attested GNU resolver and require Neo's matching
     // dumped runtime, rather than silently measuring source bootstrap.
     neomacs_tui_tests::assert_neomacs_dumped_runtime(&neomacs_tui_tests::neomacs_binary());
-    let base = std::env::var_os("NEOMACS_GUTTER_REPRO_ARTIFACT_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| neomacs_test_env::bounded_temp_base().join("neomacs-gutter"));
-    let nonce = neomacs_tui_tests::unique_nonce();
-    let artifacts = base.join(format!("run-{}-{nonce}", std::process::id()));
-    fs::create_dir_all(&artifacts).expect("create gutter reproduction artifacts");
+    enum ArtifactOwner {
+        Test(neomacs_test_env::TestScratchDir),
+        Diagnostic(neomacs_test_env::DiagnosticScratchDir),
+    }
+    let artifacts_owner = match std::env::var_os("NEOMACS_GUTTER_REPRO_ARTIFACT_DIR") {
+        Some(base) => ArtifactOwner::Diagnostic(
+            neomacs_test_env::DiagnosticScratchDir::new_in(base, "gutter-repro")
+                .expect("create requested gutter diagnostic artifacts"),
+        ),
+        None => ArtifactOwner::Test(
+            neomacs_test_env::TestScratchDir::new("gutter-repro")
+                .expect("create gutter test artifacts"),
+        ),
+    };
+    let artifacts = match &artifacts_owner {
+        ArtifactOwner::Test(owner) => owner.path(),
+        ArtifactOwner::Diagnostic(owner) => owner.path(),
+    };
     eprintln!("gutter reproduction artifacts: {}", artifacts.display());
     fs::write(
         artifacts.join("gnu-oracle.txt"),
@@ -507,7 +519,7 @@ fn narrowed_gutter_width_and_painted_prefix_match_gnu_matrix() {
             "gnu",
             enabled,
             &gnu_output,
-            &artifacts,
+            artifacts,
             &mut failures,
         );
         let b = capture(
@@ -516,7 +528,7 @@ fn narrowed_gutter_width_and_painted_prefix_match_gnu_matrix() {
             "neo",
             enabled,
             &neo_output,
-            &artifacts,
+            artifacts,
             &mut failures,
         );
         if a.raw_widths != b.raw_widths {

@@ -9,12 +9,9 @@ use std::{fs, time::Duration};
 
 #[test]
 fn clatter_process_filter_notification_completes_and_remains_visible() {
-    let root = neomacs_infra::workspace_root();
     let gnu = EmacsRuntime::gnu_emacs();
     let packages = PreparedPackageSet::from_locked_melpa(&gnu, CLATTER_PIN, "clatter-notify.el")
         .expect("prepare pinned real Clatter package");
-    let run_id = neomacs_tui_tests::unique_nonce();
-    let artifacts = root.join(format!("tmp/clatter-tui-{}-{run_id}", std::process::id()));
     let neo = std::env::var_os("NEOMACS_TUI_NEOMACS_BIN")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(neomacs_melpa_test_support::neomacs_binary);
@@ -25,7 +22,9 @@ fn clatter_process_filter_notification_completes_and_remains_visible() {
         ("GNU", gnu.executable.clone().into_os_string()),
         ("NEO", neo.into_os_string()),
     ] {
-        let service = PrivateClatterService::start(&artifacts.join(label)).unwrap();
+        let artifacts = neomacs_test_env::TestScratchDir::bounded("clatter-tui")
+            .expect("create bounded Clatter TUI artifacts");
+        let service = PrivateClatterService::start(artifacts.path()).unwrap();
         let script = service.write_client_script(&packages).unwrap();
         let mut launch = TuiLaunch::new(program)
             .args(["-nw", "-Q", "-l"])

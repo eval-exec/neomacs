@@ -6,8 +6,6 @@ use std::{fs, time::Duration};
 #[test]
 fn idle_timer_fires_amid_ordinary_timers_and_subprocess_output() {
     let root = neomacs_infra::workspace_root();
-    let run_id = neomacs_tui_tests::unique_nonce();
-    let artifacts = root.join(format!("tmp/idle-tui-{}-{run_id}", std::process::id()));
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/idle-timer-output.el");
     let neo = std::env::var_os("NEOMACS_TUI_NEOMACS_BIN")
         .map(std::path::PathBuf::from)
@@ -16,7 +14,9 @@ fn idle_timer_fires_amid_ordinary_timers_and_subprocess_output() {
         ("GNU", neomacs_tui_tests::oracle::gnu_oracle_program()),
         ("NEO", neo),
     ] {
-        let control = artifacts.join(name);
+        let artifacts = neomacs_test_env::TestScratchDir::bounded("idle-tui")
+            .expect("create bounded TUI artifacts");
+        let control = artifacts.path().to_path_buf();
         fs::create_dir_all(control.join("home/.emacs.d")).unwrap();
         fs::create_dir_all(control.join("tmp")).unwrap();
         let mut launch = TuiLaunch::new(program.into_os_string())
