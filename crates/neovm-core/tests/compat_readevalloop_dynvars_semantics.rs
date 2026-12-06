@@ -9,12 +9,12 @@
 
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
-fn assert_case(name: &str, form: &str) {
-    let gnu = run_oracle_eval(form)
+fn assert_case(harness: &common::CanonicalHarness, name: &str, form: &str) {
+    let gnu = harness
+        .run_oracle_eval(form)
         .unwrap_or_else(|err| panic!("GNU Emacs evaluation failed for {name}: {err}"));
-    let neovm = run_neovm_eval(form)
+    let neovm = harness
+        .run_neovm_eval(form)
         .unwrap_or_else(|err| panic!("NeoVM evaluation failed for {name}: {err}"));
     assert_eq!(
         neovm, gnu,
@@ -28,7 +28,9 @@ fn assert_case(name: &str, form: &str) {
 /// environment.
 #[test]
 fn compat_readevalloop_load_keeps_dynvars_local() {
+    let harness = common::CanonicalHarness::new("compat_readevalloop_load_keeps_dynvars_local");
     assert_case(
+        &harness,
         "load_keeps_dynvars_local",
         r#"(let* ((dir (file-name-as-directory (make-temp-file "neovm-dynvars-" t)))
        (dep (expand-file-name "neovm-dynvars-dep.el" dir))
@@ -62,7 +64,10 @@ fn compat_readevalloop_load_keeps_dynvars_local() {
 /// `defvar's do not survive into the caller's `macroexp--dynvars'.
 #[test]
 fn compat_readevalloop_eval_buffer_keeps_dynvars_local() {
+    let harness =
+        common::CanonicalHarness::new("compat_readevalloop_eval_buffer_keeps_dynvars_local");
     assert_case(
+        &harness,
         "eval_buffer_keeps_dynvars_local",
         r#"(let ((before macroexp--dynvars))
   (with-temp-buffer
@@ -81,7 +86,11 @@ fn compat_readevalloop_eval_buffer_keeps_dynvars_local() {
 /// defined it, not those of every source file loaded before.
 #[test]
 fn compat_readevalloop_compiled_closure_env_excludes_other_files() {
+    let harness = common::CanonicalHarness::new(
+        "compat_readevalloop_compiled_closure_env_excludes_other_files",
+    );
     assert_case(
+        &harness,
         "compiled_closure_env_excludes_other_files",
         r#"(let* ((_ (require 'bytecomp))
        (dir (file-name-as-directory (make-temp-file "neovm-dynvars-" t)))
@@ -128,7 +137,10 @@ fn compat_readevalloop_compiled_closure_env_excludes_other_files() {
 /// and its top-level `defvar's stay out of the caller's `macroexp--dynvars'.
 #[test]
 fn compat_readevalloop_eval_region_opens_fresh_scope() {
+    let harness =
+        common::CanonicalHarness::new("compat_readevalloop_eval_region_opens_fresh_scope");
     assert_case(
+        &harness,
         "eval_region_opens_fresh_scope",
         r#"(progn
   (defvar neovm-dynvars-region-seen nil)

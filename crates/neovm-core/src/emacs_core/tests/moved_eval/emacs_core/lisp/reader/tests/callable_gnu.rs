@@ -91,16 +91,22 @@ const TRACE: &str = r###"(list
    '(get unget))
  )"###;
 
-fn assert_gnu(name: &str, form: &str, fixture: &str) {
+fn assert_gnu(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+    fixture: &str,
+) {
     crate::test_utils::init_test_tracing();
     let expected = if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let script = root
-            .join("../../tmp")
+        let script = test_spawn
+            .tmpdir()
             .join(format!("callable-{name}-{}.el", std::process::id()));
         std::fs::create_dir_all(script.parent().unwrap()).unwrap();
         std::fs::write(&script, format!(";;; -*- lexical-binding: nil; -*-\n(require 'bytecomp)\n(let ((print-circle t)) (prin1 {form}))")).unwrap();
-        let output = crate::test_utils::gnu_refresh_command()
+        let output = test_spawn
+            .gnu_refresh_command()
             .args(["-Q", "--batch", "-l"])
             .arg(script)
             .output()
@@ -127,12 +133,25 @@ fn assert_gnu(name: &str, form: &str, fixture: &str) {
 
 #[test]
 fn callable_reader_gnu_get_unget() {
-    assert_gnu("streams", CALLABLE, include_str!("callable-streams.expect"));
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("callable_reader_gnu_get_unget");
+    assert_gnu(
+        &test_spawn,
+        "streams",
+        CALLABLE,
+        include_str!("callable-streams.expect"),
+    );
 }
 
 #[test]
 fn reader_error_columns_gnu_display_width() {
-    assert_gnu("columns", COLUMNS, include_str!("callable-columns.expect"));
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("reader_error_columns_gnu_display_width");
+    assert_gnu(
+        &test_spawn,
+        "columns",
+        COLUMNS,
+        include_str!("callable-columns.expect"),
+    );
 }
 
 const LONG_GC: &str = r#"(let ((input (string-to-list (concat "(" (make-string 10000 ?\s) "a \"xyz\" [1 2]) rest"))) (calls 0))
@@ -145,12 +164,26 @@ const LONG_GC: &str = r#"(let ((input (string-to-list (concat "(" (make-string 1
 
 #[test]
 fn callable_reader_long_stream_and_gc() {
-    assert_gnu("long-gc", LONG_GC, include_str!("callable-long-gc.expect"));
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("callable_reader_long_stream_and_gc");
+    assert_gnu(
+        &test_spawn,
+        "long-gc",
+        LONG_GC,
+        include_str!("callable-long-gc.expect"),
+    );
 }
 
 #[test]
 fn callable_reader_gnu_callback_trace() {
-    assert_gnu("trace", TRACE, include_str!("callable-trace.expect"));
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("callable_reader_gnu_callback_trace");
+    assert_gnu(
+        &test_spawn,
+        "trace",
+        TRACE,
+        include_str!("callable-trace.expect"),
+    );
 }
 
 const CHARACTER_DOMAIN: &str = r###"(mapcar (lambda (code)
@@ -162,7 +195,10 @@ const CHARACTER_DOMAIN: &str = r###"(mapcar (lambda (code)
 
 #[test]
 fn callable_reader_gnu_character_domain() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("callable_reader_gnu_character_domain");
     assert_gnu(
+        &test_spawn,
         "domain",
         CHARACTER_DOMAIN,
         include_str!("callable-domain.expect"),
@@ -179,7 +215,11 @@ const LABEL_GC: &str = r###"(let ((input (string-to-list "(#s(hash-table data (a
 
 #[test]
 fn callable_reader_gnu_retains_discarded_label_values_across_gc() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "callable_reader_gnu_retains_discarded_label_values_across_gc",
+    );
     assert_gnu(
+        &test_spawn,
         "label-gc",
         LABEL_GC,
         include_str!("callable-label-gc.expect"),

@@ -1,6 +1,5 @@
 use crate::common;
 
-use common::run_oracle_eval;
 use neovm_core::emacs_core::{Context, format_eval_result};
 
 fn run_neovm_eval_minimal(form: &str) -> Result<String, String> {
@@ -17,6 +16,8 @@ struct CommandKeyCase {
 
 #[test]
 fn compat_command_key_history_semantics_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_command_key_history_semantics_matches_gnu_emacs");
     let cases = [
         CommandKeyCase {
             name: "set_this_command_keys_updates_translated_surface_only",
@@ -43,7 +44,9 @@ fn compat_command_key_history_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let gnu = run_oracle_eval(case.form).expect("GNU Emacs evaluation");
+        let gnu = harness
+            .run_oracle_eval(case.form)
+            .expect("GNU Emacs evaluation");
         let neovm = run_neovm_eval_minimal(case.form).expect("NeoVM evaluation");
         assert_eq!(
             neovm, gnu,

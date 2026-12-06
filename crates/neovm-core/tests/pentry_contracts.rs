@@ -11,6 +11,10 @@ fn pentry_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
 
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::new("contract-pentry")
+        .expect("create contract mutation scratch");
+
     super::trybuild_lock::with_cases(|cases| {
         cases.compile_fail("tests/pentry_ui/*.rs");
         cases.pass("tests/pentry_pass/*.rs");
@@ -22,7 +26,7 @@ fn pentry_compile_contracts() {
         .expect("real production-entry capability source");
         let bounds = fs::read_to_string(manifest.join("tests/pentry_ui/support/thread_bounds.rs"))
             .expect("source-local Send/Sync test bounds");
-        let output = manifest.join("../../tmp/pentry/contract-mutations");
+        let output = mutation_scratch.path();
 
         enum Source {
             Capability,

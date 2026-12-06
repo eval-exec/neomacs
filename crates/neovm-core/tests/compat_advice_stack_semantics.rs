@@ -1,10 +1,8 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
-fn run_case(name: &str, form: &str) {
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+fn run_case(harness: &common::CanonicalHarness, name: &str, form: &str) {
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "advice stack semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",
@@ -14,7 +12,11 @@ fn run_case(name: &str, form: &str) {
 
 #[test]
 fn compat_backtrace_frame_marks_funcall_interactively_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_backtrace_frame_marks_funcall_interactively_matches_gnu_emacs",
+    );
     run_case(
+        &harness,
         "backtrace_frame_marks_funcall_interactively",
         r#"
 (progn
@@ -32,7 +34,10 @@ fn compat_backtrace_frame_marks_funcall_interactively_matches_gnu_emacs() {
 
 #[test]
 fn compat_advised_called_interactively_p_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_advised_called_interactively_p_matches_gnu_emacs");
     run_case(
+        &harness,
         "advised_called_interactively_p",
         r#"
 (progn
@@ -56,7 +61,10 @@ fn compat_advised_called_interactively_p_matches_gnu_emacs() {
 
 #[test]
 fn compat_around_advice_stack_shape_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_around_advice_stack_shape_matches_gnu_emacs");
     run_case(
+        &harness,
         "around_advice_stack_shape",
         r#"
 (progn
@@ -86,7 +94,10 @@ fn compat_around_advice_stack_shape_matches_gnu_emacs() {
 
 #[test]
 fn compat_before_advice_stack_shape_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_before_advice_stack_shape_matches_gnu_emacs");
     run_case(
+        &harness,
         "before_advice_stack_shape",
         r#"
 (progn

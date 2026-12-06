@@ -1018,7 +1018,13 @@ fn known_paths() -> Vec<String> {
 
 #[test]
 fn orphan_guard_names_a_file_no_facade_reaches() {
-    let root = std::env::temp_dir().join(format!("neomacs-orphan-guard-{}", std::process::id()));
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("orphan_guard_names_a_file_no_facade_reaches")
+            .expect("create owned test scratch");
+    let root = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neomacs-orphan-guard-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("core_tests")).unwrap();

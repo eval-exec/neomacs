@@ -42,12 +42,15 @@ fn sit_for_in_batch_never_returns_before_50ms() {
 
 #[test]
 fn sleep_for_fine_elapsed_matches_gnu() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("sleep_for_fine_elapsed_matches_gnu");
     const FORM: &str = "(let ((t0 (float-time))) (sleep-for 0.05) (>= (- (float-time) t0) 0.05))";
     let fixture = crate::test_utils::workspace_root().join(
         "crates/neovm-core/src/emacs_core/tests/moved_system/emacs_core/system/timer/tests/fixtures/sleep_fine_elapsed.txt",
     );
     if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
-        let output = crate::test_utils::gnu_probe_command()
+        let output = test_spawn
+            .gnu_probe_command()
             .args(["--quick", "--batch", "--eval", &format!("(prin1 {FORM})")])
             .output()
             .expect("run GNU reference inside the campaign sandbox");

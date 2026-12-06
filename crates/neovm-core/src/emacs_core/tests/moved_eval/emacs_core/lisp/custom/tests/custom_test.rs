@@ -202,6 +202,8 @@ fn custom_declare_variable_with_funcall_lambda_default_sets_variable() {
 /// failure (which signals void-variable on the same defcustom shape).
 #[test]
 fn defcustom_loaded_from_real_elc_sets_variable() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("defcustom_loaded_from_real_elc_sets_variable");
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
     let src_path = dir.path().join("test_dc.el");
@@ -225,7 +227,8 @@ Multiple lines, just like the bindings.el version."
     )
     .expect("write source");
     // Byte-compile via GNU Emacs.
-    let status = crate::test_utils::gnu_probe_command()
+    let status = test_spawn
+        .gnu_probe_command()
         .args(["--batch", "--eval"])
         .arg(format!("(byte-compile-file \"{}\")", src_path.display()))
         .status()

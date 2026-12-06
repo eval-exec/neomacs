@@ -15,6 +15,10 @@ fn pentry_e2_loan_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
 
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::new("contract-e2-loan")
+        .expect("create contract mutation scratch");
+
     super::trybuild_lock::with_cases(|cases| {
         let target = fixture_target::FixtureTarget::current();
         for fixture in target
@@ -46,7 +50,7 @@ fn pentry_e2_loan_compile_contracts() {
             manifest.join("../neovm-value/src/tagged/gc/mutator_registration/world_loan.rs"),
         )
         .expect("real loan seam");
-        let output = manifest.join("../../tmp/pentry/e2-loan-mutations");
+        let output = mutation_scratch.path();
 
         let bound_mutations = [
             (
@@ -312,6 +316,10 @@ fn pentry_e2_loan_transfer_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
 
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::new("contract-e2-transfer")
+        .expect("create contract mutation scratch");
+
     super::trybuild_lock::with_cases(|cases| {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let fail = [
@@ -369,7 +377,7 @@ fn pentry_e2_loan_transfer_compile_contracts() {
             0,
             "heap transfer must not add a `new` constructor"
         );
-        let output = manifest.join("../../tmp/pentry/e2-transfer-mutations");
+        let output = mutation_scratch.path();
         let bound_mutations = [
             (
                 "transfer_heap_root_not_clone",
@@ -652,6 +660,10 @@ fn pentry_e2_receipt_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
 
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::new("contract-e2-receipt")
+        .expect("create contract mutation scratch");
+
     super::trybuild_lock::with_cases(|cases| {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let fail = [
@@ -731,7 +743,7 @@ fn pentry_e2_receipt_compile_contracts() {
             1,
             "source-shell in-flight detach stays one unsafe constructor"
         );
-        let output = manifest.join("../../tmp/pentry-r2/e2-receipt-mutations");
+        let output = mutation_scratch.path();
         let bound_mutations = [
             (
                 "receipt_detached_registry_not_clone",

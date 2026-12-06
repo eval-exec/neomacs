@@ -2,10 +2,12 @@ use crate::common;
 
 use std::fs;
 
-use common::{elisp_string, run_neovm_eval, run_oracle_eval};
+use common::elisp_string;
 
 #[test]
 fn compat_default_toplevel_value_semantics_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_default_toplevel_value_semantics_matches_gnu_emacs");
     let form = r#"(let ((orig (default-toplevel-value 'debug-on-error)))
   (unwind-protect
       (progn
@@ -21,8 +23,8 @@ fn compat_default_toplevel_value_semantics_matches_gnu_emacs() {
          (default-toplevel-value 'debug-on-error)))
     (set-default-toplevel-value 'debug-on-error orig)))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "default-toplevel-value mismatch:\nGNU: {}\nNeoVM: {}",
@@ -32,6 +34,8 @@ fn compat_default_toplevel_value_semantics_matches_gnu_emacs() {
 
 #[test]
 fn compat_load_default_lexical_binding_hook_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_load_default_lexical_binding_hook_matches_gnu_emacs");
     let fixture_dir = tempfile::tempdir().expect("default lexical binding tempdir");
     let source_path = fixture_dir.path().join("default-lexical-load.el");
     fs::write(
@@ -60,8 +64,10 @@ fn compat_load_default_lexical_binding_hook_matches_gnu_emacs() {
         path = elisp_string(&source_path)
     );
 
-    let gnu = run_oracle_eval(&form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(&form).expect("NeoVM evaluation");
+    let gnu = harness
+        .run_oracle_eval(&form)
+        .expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(&form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "default lexical-binding load mismatch:\nGNU: {}\nNeoVM: {}",
@@ -71,6 +77,9 @@ fn compat_load_default_lexical_binding_hook_matches_gnu_emacs() {
 
 #[test]
 fn compat_eval_buffer_default_lexical_binding_hook_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_eval_buffer_default_lexical_binding_hook_matches_gnu_emacs",
+    );
     let form = r#"(progn
   (setq vm-default-lexical-buffer-from nil
         vm-default-lexical-buffer-probe nil
@@ -91,8 +100,8 @@ fn compat_eval_buffer_default_lexical_binding_hook_matches_gnu_emacs() {
             (funcall vm-default-lexical-buffer-fn)
           (error (car err)))))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "default lexical-binding eval-buffer mismatch:\nGNU: {}\nNeoVM: {}",

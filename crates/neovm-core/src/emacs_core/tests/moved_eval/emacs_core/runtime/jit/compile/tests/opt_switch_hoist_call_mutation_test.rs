@@ -57,13 +57,21 @@ impl Drop for SwitchSettings {
     }
 }
 
-fn gnu_fixture(name: &str, form: &str) -> String {
+fn gnu_fixture(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+) -> String {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let fixture = root.join(format!(
         "../neovm-eval/src/emacs_core/runtime/jit/compile/tests/switch_hoist_{name}.expect"
     ));
     if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
-        let script = root.join(format!("../../tmp/switch-hoist-{name}-oracle.el"));
+        let script = test_spawn.tmpdir().join(
+            std::path::Path::new(&format!("../../tmp/switch-hoist-{name}-oracle.el"))
+                .file_name()
+                .expect("temporary script filename"),
+        );
         std::fs::write(
             &script,
             format!(";;; -*- lexical-binding: t; -*-\n(prin1 {form})\n"),
@@ -71,7 +79,8 @@ fn gnu_fixture(name: &str, form: &str) -> String {
         .unwrap();
         // The campaign sandbox and the editor are one typed command; a
         // misbehaving refresh is bounded by nextest's per-test watchdog.
-        let output = crate::test_utils::gnu_refresh_command()
+        let output = test_spawn
+            .gnu_refresh_command()
             .args(["-Q", "--batch", "-l"])
             .arg(script)
             .output()
@@ -89,8 +98,9 @@ fn gnu_fixture(name: &str, form: &str) -> String {
         .to_owned()
 }
 
-fn gnu_mutation_expect() -> String {
+fn gnu_mutation_expect(test_spawn: &crate::test_utils::CanonicalTestSpawn) -> String {
     gnu_fixture(
+        test_spawn,
         "call",
         &format!("(progn {MUTATION_SETUP} (funcall switch-hoist-function 'a 300))"),
     )
@@ -98,8 +108,10 @@ fn gnu_mutation_expect() -> String {
 
 #[test]
 fn opt_switch_hoist_call_mutation_matches_gnu() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("opt_switch_hoist_call_mutation_matches_gnu");
     let _settings = SwitchSettings::enter();
-    let expected = gnu_mutation_expect();
+    let expected = gnu_mutation_expect(&test_spawn);
     let mut ctx = crate::test_utils::runtime_startup_context();
     ctx.eval_str(&format!("(eval '{MUTATION_SETUP} t)"))
         .unwrap();

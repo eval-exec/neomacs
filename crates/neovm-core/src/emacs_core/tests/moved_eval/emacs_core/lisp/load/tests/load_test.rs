@@ -9384,12 +9384,19 @@ fn plan_load_missing_uses_gnu_file_missing_condition_data() {
 
 #[test]
 fn resolve_autoload_load_path_requires_load_suffix_like_gnu() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "resolve_autoload_load_path_requires_load_suffix_like_gnu",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("neovm-autoload-must-suffix-{unique}"));
+    let root = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-autoload-must-suffix-{unique}"));
     fs::create_dir_all(&root).expect("create temp root");
     fs::write(root.join("probe"), "(setq bare-probe-loaded t)\n").expect("write bare fixture");
 
@@ -9458,12 +9465,19 @@ fn raw_names_rejected() -> bool {
 #[cfg(unix)]
 #[test]
 fn builtin_load_accepts_raw_unibyte_absolute_filename_values() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "builtin_load_accepts_raw_unibyte_absolute_filename_values",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-absolute-raw-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-absolute-raw-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let mut path_bytes = dir.as_os_str().as_bytes().to_vec();
@@ -9507,12 +9521,19 @@ fn builtin_load_accepts_raw_unibyte_absolute_filename_values() {
 #[cfg(unix)]
 #[test]
 fn builtin_load_resolves_raw_unibyte_load_path_entries() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "builtin_load_resolves_raw_unibyte_load_path_entries",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("neovm-load-path-raw-{unique}"));
+    let root = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-path-raw-{unique}"));
     fs::create_dir_all(&root).expect("create temp root");
 
     let mut dir_bytes = root.as_os_str().as_bytes().to_vec();
@@ -9562,12 +9583,19 @@ fn builtin_load_resolves_raw_unibyte_load_path_entries() {
 #[cfg(unix)]
 #[test]
 fn builtin_load_substitutes_environment_variables_before_search() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "builtin_load_substitutes_environment_variables_before_search",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("neovm-load-env-{unique}"));
+    let root = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-env-{unique}"));
     fs::create_dir_all(&root).expect("create temp root");
 
     let mut dir_bytes = root.as_os_str().as_bytes().to_vec();
@@ -9650,12 +9678,17 @@ fn builtin_load_dispatches_file_name_handlers_before_search() {
 
 #[test]
 fn find_file_with_suffix_flags() {
+    let scratch = neomacs_test_env::TestScratchDir::new("find_file_with_suffix_flags")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-flags-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-flags-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let plain = dir.join("choice");
@@ -9909,12 +9942,19 @@ fn builtin_load_nosuffix_does_not_read_live_suffix_variables() {
 
 #[test]
 fn bootstrap_find_file_uses_runtime_loaddefs_when_present() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "bootstrap_find_file_uses_runtime_loaddefs_when_present",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-bootstrap-ldefs-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-bootstrap-ldefs-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let loaddefs = dir.join("loaddefs.el");
@@ -9975,12 +10015,18 @@ fn collect_loaddefs_autoload_args_preserves_raw_unibyte_file_name() {
 
 #[test]
 fn find_file_prefers_earlier_load_path_directory() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("find_file_prefers_earlier_load_path_directory")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let root = std::env::temp_dir().join(format!("neovm-load-path-order-{unique}"));
+    let root = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-path-order-{unique}"));
     let d1 = root.join("d1");
     let d2 = root.join("d2");
     fs::create_dir_all(&d1).expect("create d1");
@@ -10122,12 +10168,18 @@ fn require_preserves_buffer_match_data_on_success_and_error() {
 
 #[test]
 fn find_file_prefers_newer_source_when_enabled() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("find_file_prefers_newer_source_when_enabled")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-prefer-newer-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-prefer-newer-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let elc = dir.join("choice.elc");
@@ -10156,12 +10208,17 @@ fn find_file_prefers_newer_source_when_enabled() {
 
 #[test]
 fn load_file_records_load_history() {
+    let scratch = neomacs_test_env::TestScratchDir::new("load_file_records_load_history")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-history-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-history-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(&file, "(setq vm-load-history-probe t)\n").expect("write fixture");
@@ -10195,12 +10252,19 @@ fn load_file_records_load_history() {
 
 #[test]
 fn load_file_records_gnu_style_defalias_provide_and_require_history_items() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "load_file_records_gnu_style_defalias_provide_and_require_his",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-history-defs-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-history-defs-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let dep = dir.join("dep.el");
@@ -10266,12 +10330,19 @@ fn load_file_records_gnu_style_defalias_provide_and_require_history_items() {
 
 #[test]
 fn builtin_load_uses_hist_file_name_when_purify_flag_is_set() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "builtin_load_uses_hist_file_name_when_purify_flag_is_set",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-purify-history-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-purify-history-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -10335,6 +10406,10 @@ fn builtin_load_uses_hist_file_name_when_purify_flag_is_set() {
 
 #[test]
 fn builtin_load_records_preloaded_files_only_while_purifying() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "builtin_load_records_preloaded_files_only_while_purifying",
+    )
+    .expect("create owned test scratch");
     // GNU src/lread.c:1473 pushes the name as *requested* onto
     // `preloaded-file-list` while `purify-flag` is set, which is why the list
     // reads "emacs-lisp/byte-run" rather than the path the file was found at.
@@ -10343,7 +10418,10 @@ fn builtin_load_records_preloaded_files_only_while_purifying() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-preloaded-list-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-preloaded-list-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     fs::write(dir.join("probe.el"), "(setq vm-preloaded-probe t)\n").expect("write fixture");
 
@@ -10385,6 +10463,10 @@ fn builtin_load_records_preloaded_files_only_while_purifying() {
 
 #[test]
 fn require_records_the_requested_feature_name_not_the_found_path() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "require_records_the_requested_feature_name_not_the_found_pat",
+    )
+    .expect("create owned test scratch");
     // GNU's `Frequire` (`src/fns.c`) hands the loader the bare feature NAME,
     // not a resolved path -- it lets `Fload`'s `openp` do the searching:
     //
@@ -10409,7 +10491,10 @@ fn require_records_the_requested_feature_name_not_the_found_path() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-require-requested-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-require-requested-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     fs::write(
         dir.join("neovm-require-probe.el"),
@@ -10459,12 +10544,19 @@ fn require_records_the_requested_feature_name_not_the_found_path() {
 
 #[test]
 fn builtin_load_prepends_history_entry_and_preserves_existing_tail() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "builtin_load_prepends_history_entry_and_preserves_existing_t",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-history-tail-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-history-tail-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(&file, "(setq vm-load-history-tail-probe t)\n").expect("write fixture");
@@ -10500,12 +10592,19 @@ fn builtin_load_prepends_history_entry_and_preserves_existing_tail() {
 
 #[test]
 fn load_file_exact_gc_roots_load_history_and_after_load_filename() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "load_file_exact_gc_roots_load_history_and_after_load_filenam",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-history-exact-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-history-exact-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(&file, "(setq vm-load-history-probe t)\n").expect("write fixture");
@@ -10828,12 +10927,18 @@ fn runtime_identity_replaces_image_owned_operating_system_release() {
 
 #[test]
 fn nested_load_restores_parent_load_file_name() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("nested_load_restores_parent_load_file_name")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-file-name-nested-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-file-name-nested-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let parent = dir.join("parent.el");
     let child = dir.join("child.el");
@@ -10882,12 +10987,19 @@ fn nested_load_restores_parent_load_file_name() {
 
 #[test]
 fn nested_load_exact_gc_preserves_reader_load_file_name() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "nested_load_exact_gc_preserves_reader_load_file_name",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-file-name-reader-exact-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-file-name-reader-exact-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let parent = dir.join("parent.el");
     let child = dir.join("child.el");
@@ -11006,12 +11118,19 @@ fn after_load_error_formatting_handles_raw_unibyte_signal_names() {
 
 #[test]
 fn load_file_binds_load_true_file_name_and_current_load_list() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "load_file_binds_load_true_file_name_and_current_load_list",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-true-file-name-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-true-file-name-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11064,12 +11183,19 @@ fn load_file_binds_load_true_file_name_and_current_load_list() {
 #[cfg(unix)]
 #[test]
 fn load_file_semantics_accept_raw_unibyte_filename_values() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "load_file_semantics_accept_raw_unibyte_filename_values",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-file-raw-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-file-raw-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let mut path_bytes = dir.as_os_str().as_bytes().to_vec();
@@ -11118,12 +11244,19 @@ fn load_file_semantics_accept_raw_unibyte_filename_values() {
 
 #[test]
 fn load_file_accepts_shebang_and_honors_second_line_lexical_binding_cookie() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "load_file_accepts_shebang_and_honors_second_line_lexical_bin",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-shebang-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-shebang-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11158,12 +11291,19 @@ fn load_file_accepts_shebang_and_honors_second_line_lexical_binding_cookie() {
 
 #[test]
 fn load_file_does_not_enable_lexical_binding_from_non_cookie_second_line_text() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "load_file_does_not_enable_lexical_binding_from_non_cookie_se",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-shebang-noncookie-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-shebang-noncookie-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11294,12 +11434,18 @@ fn nested_source_load_preserves_current_buffer_local_lexical_binding() {
 
 #[test]
 fn load_file_accepts_utf8_bom_prefixed_source() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("load_file_accepts_utf8_bom_prefixed_source")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-bom-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-bom-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11326,12 +11472,19 @@ fn load_file_accepts_utf8_bom_prefixed_source() {
 
 #[test]
 fn load_file_preserves_literal_carriage_return_inside_string() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "load_file_preserves_literal_carriage_return_inside_string",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-cr-string-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-cr-string-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11359,12 +11512,19 @@ fn load_file_preserves_literal_carriage_return_inside_string() {
 
 #[test]
 fn load_file_normalizes_crlf_source_before_reading_forms() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "load_file_normalizes_crlf_source_before_reading_forms",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-crlf-source-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-crlf-source-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11388,12 +11548,18 @@ fn load_file_normalizes_crlf_source_before_reading_forms() {
 
 #[test]
 fn load_file_reads_utf8_emacs_extended_char_literals() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("load_file_reads_utf8_emacs_extended_char_literals")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-utf8-emacs-char-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-utf8-emacs-char-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(
@@ -11493,12 +11659,18 @@ fn lisp_source_reader_accepts_utf8_emacs_extended_char_literals_in_full_ethiopic
 
 #[test]
 fn load_file_single_line_shebang_signals_end_of_file() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("load_file_single_line_shebang_signals_end_of_file")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-shebang-eof-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-shebang-eof-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("probe.el");
     fs::write(&file, "#!/usr/bin/env emacs --script").expect("write shebang-only fixture");
@@ -11589,13 +11761,18 @@ fn load_elc_decodes_characters_but_skips_docstring_bytes() {
 
 #[test]
 fn load_elc_is_supported() {
+    let scratch = neomacs_test_env::TestScratchDir::new("load_elc_is_supported")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     // .elc files are now supported. A valid .elc with a simple setq should work.
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-elc-supported-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-elc-supported-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let compiled = dir.join("probe.elc");
     // Write a minimal .elc with valid Elisp content (no magic header — just a setq).
@@ -11618,12 +11795,18 @@ fn load_elc_is_supported() {
 
 #[test]
 fn load_elc_preserves_unibyte_reader_literals() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("load_elc_preserves_unibyte_reader_literals")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-elc-unibyte-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-elc-unibyte-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let compiled = dir.join("probe.elc");
 
@@ -11656,13 +11839,18 @@ fn load_elc_preserves_unibyte_reader_literals() {
 
 #[test]
 fn load_elc_gz_is_rejected() {
+    let scratch = neomacs_test_env::TestScratchDir::new("load_elc_gz_is_rejected")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     // .elc.gz files are still unsupported.
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-elcgz-rejected-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-elcgz-rejected-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let compiled = dir.join("probe.elc.gz");
     fs::write(&compiled, "gzipped-data").expect("write compiled fixture");
@@ -11679,12 +11867,19 @@ fn load_elc_gz_is_rejected() {
 
 #[test]
 fn load_module_suffix_dispatches_to_dynamic_module_loader() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "load_module_suffix_dispatches_to_dynamic_module_loader",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-module-dispatch-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-module-dispatch-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let module = dir.join(format!("probe{}", std::env::consts::DLL_SUFFIX));
     fs::write(&module, "not-a-dynamic-library").expect("write module fixture");
@@ -11701,12 +11896,19 @@ fn load_module_suffix_dispatches_to_dynamic_module_loader() {
 
 #[test]
 fn find_file_finds_elc_only_artifact_after_elc_loading_enabled() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "find_file_finds_elc_only_artifact_after_elc_loading_enabled",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-elc-only-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-elc-only-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
 
     let compiled = dir.join("module.elc");
@@ -11723,12 +11925,17 @@ fn find_file_finds_elc_only_artifact_after_elc_loading_enabled() {
 
 #[test]
 fn load_elc_gz_is_explicitly_unsupported() {
+    let scratch = neomacs_test_env::TestScratchDir::new("load_elc_gz_is_explicitly_unsupported")
+        .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-load-elc-gz-unsupported-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-load-elc-gz-unsupported-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let compiled = dir.join("probe.elc.gz");
     fs::write(&compiled, "compiled-data").expect("write compiled fixture");
@@ -15302,12 +15509,19 @@ fn key_parse_modifier_bits() {
 
 #[test]
 fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "generated_loaddefs_replays_metadata_forms_on_bootstrap_runti",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-generated-loaddefs-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-generated-loaddefs-{unique}"));
     fs::create_dir_all(&dir).expect("create temp fixture dir");
     let file = dir.join("generated-loaddefs.el");
     let source = r#";;; loaddefs.el --- automatically extracted autoloads (do not edit)   -*- lexical-binding: t -*-

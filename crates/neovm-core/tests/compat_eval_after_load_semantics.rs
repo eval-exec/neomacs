@@ -1,11 +1,11 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
-fn assert_case(name: &str, form: &str) {
-    let gnu = run_oracle_eval(form)
+fn assert_case(harness: &common::CanonicalHarness, name: &str, form: &str) {
+    let gnu = harness
+        .run_oracle_eval(form)
         .unwrap_or_else(|err| panic!("GNU Emacs evaluation failed for {}: {err}", name));
-    let neovm = run_neovm_eval(form)
+    let neovm = harness
+        .run_neovm_eval(form)
         .unwrap_or_else(|err| panic!("NeoVM evaluation failed for {}: {err}", name));
     assert_eq!(
         neovm, gnu,
@@ -16,7 +16,9 @@ fn assert_case(name: &str, form: &str) {
 
 #[test]
 fn compat_eval_after_load_runtime_lambda_immediate() {
+    let harness = common::CanonicalHarness::new("compat_eval_after_load_runtime_lambda_immediate");
     assert_case(
+        &harness,
         "runtime_lambda_immediate",
         r#"(progn
   (defvar neovm--test-direct-eval-log nil)
@@ -36,7 +38,9 @@ fn compat_eval_after_load_runtime_lambda_immediate() {
 
 #[test]
 fn compat_eval_after_load_immediate() {
+    let harness = common::CanonicalHarness::new("compat_eval_after_load_immediate");
     assert_case(
+        &harness,
         "eval_after_load_immediate",
         r#"(progn
   (defvar neovm--test-eal-log nil)
@@ -56,7 +60,9 @@ fn compat_eval_after_load_immediate() {
 
 #[test]
 fn compat_eval_after_load_registry_shape() {
+    let harness = common::CanonicalHarness::new("compat_eval_after_load_registry_shape");
     assert_case(
+        &harness,
         "eval_after_load_registry_shape",
         r#"(progn
   (let ((after-load-alist nil))
@@ -78,7 +84,9 @@ fn compat_eval_after_load_registry_shape() {
 
 #[test]
 fn compat_eval_after_load_deferred() {
+    let harness = common::CanonicalHarness::new("compat_eval_after_load_deferred");
     assert_case(
+        &harness,
         "eval_after_load_deferred",
         r#"(progn
   (defvar neovm--test-deferred-log nil)

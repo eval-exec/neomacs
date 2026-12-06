@@ -13,11 +13,9 @@ use neovm_value::error::Flow;
 use neovm_value::error::FlowKind;
 use neovm_value::value::Value;
 
-/// A scratch directory unique to this process.
-fn scratch_dir() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("neovm-fix8-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    dir
+/// A unique scoped scratch directory; callers retain it through assertions.
+fn scratch_dir() -> neomacs_test_env::TestScratchDir {
+    neomacs_test_env::TestScratchDir::bounded("fileio-fix8").expect("create fileio scratch")
 }
 
 fn signal_strings(flow: Flow) -> (String, Vec<String>) {
@@ -44,8 +42,9 @@ fn signal_strings(flow: Flow) -> (String, Vec<String>) {
 /// the *bare* strerror (no Rust "(os error N)" suffix).
 #[test]
 fn insert_file_contents_missing_file_error_shape_matches_gnu() {
+    let fileio_scratch = scratch_dir();
     crate::test_utils::init_test_tracing();
-    let missing = scratch_dir().join("no_such_fix8");
+    let missing = fileio_scratch.path().join("no_such_fix8");
     let _ = std::fs::remove_file(&missing);
     let missing_str = missing.to_string_lossy().to_string();
 
@@ -70,8 +69,9 @@ fn insert_file_contents_missing_file_error_shape_matches_gnu() {
 /// file", file)`).
 #[test]
 fn copy_file_missing_source_error_shape_matches_gnu() {
+    let fileio_scratch = scratch_dir();
     crate::test_utils::init_test_tracing();
-    let dir = scratch_dir();
+    let dir = fileio_scratch.path();
     let missing = dir.join("no_such_copy_fix8");
     let dest = dir.join("dest_copy_fix8");
     let _ = std::fs::remove_file(&missing);
@@ -104,9 +104,10 @@ fn copy_file_missing_source_error_shape_matches_gnu() {
 /// (GNU `report_file_errno ("Opening output file", ...)`), never "Writing to".
 #[test]
 fn write_region_open_failure_action_matches_gnu() {
+    let fileio_scratch = scratch_dir();
     crate::test_utils::init_test_tracing();
-    let nope = scratch_dir().join("NOPE_fix8/deep/f");
-    let _ = std::fs::remove_dir_all(scratch_dir().join("NOPE_fix8"));
+    let nope = fileio_scratch.path().join("NOPE_fix8/deep/f");
+    let _ = std::fs::remove_dir_all(fileio_scratch.path().join("NOPE_fix8"));
     let nope_str = nope.to_string_lossy().to_string();
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
@@ -132,8 +133,9 @@ fn write_region_open_failure_action_matches_gnu() {
 /// `(file-already-exists "File exists" PATH)`.
 #[test]
 fn make_directory_eexist_omits_action_matches_gnu() {
+    let fileio_scratch = scratch_dir();
     crate::test_utils::init_test_tracing();
-    let ex = scratch_dir().join("ex_fix8");
+    let ex = fileio_scratch.path().join("ex_fix8");
     let _ = std::fs::remove_dir_all(&ex);
     let ex_str = ex.to_string_lossy().to_string();
 
@@ -149,7 +151,7 @@ fn make_directory_eexist_omits_action_matches_gnu() {
         vec!["File exists".to_string(), ex_str],
         "EEXIST data omits the action string and uses the bare strerror"
     );
-    let _ = std::fs::remove_dir_all(scratch_dir().join("ex_fix8"));
+    let _ = std::fs::remove_dir_all(fileio_scratch.path().join("ex_fix8"));
 }
 
 /// Bug 10: `copy-file` with src == dest signals
@@ -161,8 +163,9 @@ fn make_directory_eexist_omits_action_matches_gnu() {
 #[test]
 #[cfg(unix)]
 fn copy_file_same_src_dest_signals_matches_gnu() {
+    let fileio_scratch = scratch_dir();
     crate::test_utils::init_test_tracing();
-    let same = scratch_dir().join("same_fix8");
+    let same = fileio_scratch.path().join("same_fix8");
     std::fs::write(&same, b"hello\n").expect("write same");
     let same_str = same.to_string_lossy().to_string();
 
@@ -191,8 +194,9 @@ fn copy_file_same_src_dest_signals_matches_gnu() {
 /// number of differing chars (here "world" -> 5).
 #[test]
 fn insert_file_contents_replace_reports_net_inserted_matches_gnu() {
+    let fileio_scratch = scratch_dir();
     crate::test_utils::init_test_tracing();
-    let rep = scratch_dir().join("rep_fix8.txt");
+    let rep = fileio_scratch.path().join("rep_fix8.txt");
     std::fs::write(&rep, b"hello world!").expect("write rep");
     let rep_str = rep.to_string_lossy().to_string();
 
@@ -251,8 +255,9 @@ fn insert_file_contents_replace_reports_net_inserted_matches_gnu() {
 
 #[test]
 fn insert_file_contents_replace_advances_after_insertion_markers_like_gnu() {
+    let fileio_scratch = scratch_dir();
     crate::test_utils::init_test_tracing();
-    let path = scratch_dir().join("replace_marker_fix8.txt");
+    let path = fileio_scratch.path().join("replace_marker_fix8.txt");
     std::fs::write(&path, "alpha 发布\nzeta release\nβeta publish\n")
         .expect("write replacement fixture");
     let path_str = path.to_string_lossy().to_string();
@@ -297,8 +302,9 @@ fn insert_file_contents_replace_advances_after_insertion_markers_like_gnu() {
 /// GNU's `val = DECODE_FILE (val)`.
 #[test]
 fn make_temp_name_decodes_file_name_matches_gnu() {
+    let fileio_scratch = scratch_dir();
     crate::test_utils::init_test_tracing();
-    let dir = scratch_dir();
+    let dir = fileio_scratch.path();
     // PREFIX = "<dir>/t-é-" as raw file-name bytes (é = 0xC3 0xA9), unibyte.
     let mut prefix_bytes = dir.to_string_lossy().as_bytes().to_vec();
     prefix_bytes.extend_from_slice(b"/t-\xc3\xa9-");

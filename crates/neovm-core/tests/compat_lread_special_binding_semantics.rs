@@ -1,9 +1,9 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 #[test]
 fn compat_lread_special_binding_semantics_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_lread_special_binding_semantics_matches_gnu_emacs");
     let form = r#"(let ((symbols '(standard-input
                         read-circle
                         load-path
@@ -43,8 +43,8 @@ fn compat_lread_special_binding_semantics_matches_gnu_emacs() {
                t)))))
    symbols))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "lread special binding mismatch:\nGNU: {}\nNeoVM: {}",

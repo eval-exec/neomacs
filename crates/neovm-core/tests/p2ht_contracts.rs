@@ -11,6 +11,10 @@ fn p2ht_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
 
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::bounded("contract-p2ht")
+        .expect("create contract mutation scratch");
+
     super::trybuild_lock::with_cases(|cases| {
         cases.compile_fail("tests/p2ht_ui/*.rs");
         cases.compile_fail("tests/p2ht_brand/finish_while_leased.rs");
@@ -52,8 +56,7 @@ fn p2ht_compile_contracts() {
                 "access: &RunAccess<'_, 'a>",
             ),
         ];
-        let output =
-            std::env::temp_dir().join(format!("p2ht-brand-mutations-{}", std::process::id()));
+        let output = mutation_scratch.path();
         for (name, before, after) in mutations {
             assert_eq!(
                 brand.matches(before).count(),

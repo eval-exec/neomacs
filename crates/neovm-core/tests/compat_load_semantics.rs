@@ -2,7 +2,7 @@ use crate::common;
 
 use std::fs;
 
-use common::{elisp_string, run_neovm_eval, run_oracle_eval};
+use common::elisp_string;
 
 struct LoadCase {
     name: &'static str,
@@ -11,6 +11,7 @@ struct LoadCase {
 
 #[test]
 fn compat_load_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_load_semantics_matches_gnu_emacs");
     let fixture_dir = tempfile::tempdir().expect("load semantics tempdir");
 
     let context_path = fixture_dir.path().join("load-context.el");
@@ -287,8 +288,12 @@ fn compat_load_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let gnu = run_oracle_eval(&case.form).expect("GNU Emacs evaluation");
-        let neovm = run_neovm_eval(&case.form).expect("NeoVM evaluation");
+        let gnu = harness
+            .run_oracle_eval(&case.form)
+            .expect("GNU Emacs evaluation");
+        let neovm = harness
+            .run_neovm_eval(&case.form)
+            .expect("NeoVM evaluation");
         assert_eq!(
             neovm, gnu,
             "load semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",

@@ -1,7 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct FaceCase {
     name: &'static str,
     form: &'static str,
@@ -9,6 +7,7 @@ struct FaceCase {
 
 #[test]
 fn compat_face_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_face_semantics_matches_gnu_emacs");
     let cases = [
         FaceCase {
             name: "face_attributes_as_vector_permissive_merge",
@@ -91,16 +90,19 @@ fn compat_face_semantics_matches_gnu_emacs() {
     // Every GUI build defines x-create-frame (X/GTK, PGTK and NS share the
     // DEFUN: src/xfns.c:4916, src/nsfns.m:1192); w32/haiku/android use their
     // own names.  A tty-only build defines none of them.
-    let oracle_has_window_system = run_oracle_eval(
-        "(prin1 (or (fboundp 'x-create-frame) (fboundp 'w32-create-frame) \
+    let oracle_has_window_system = harness
+        .run_oracle_eval(
+            "(prin1 (or (fboundp 'x-create-frame) (fboundp 'w32-create-frame) \
                     (fboundp 'haiku-create-frame) (fboundp 'android-create-frame)))",
-    )
-    .map(|answer| answer.contains('t'))
-    .unwrap_or(false);
+        )
+        .map(|answer| answer.contains('t'))
+        .unwrap_or(false);
 
     for case in cases {
-        let gnu = run_oracle_eval(case.form).expect("GNU Emacs evaluation");
-        let neovm = run_neovm_eval(case.form).expect("NeoVM evaluation");
+        let gnu = harness
+            .run_oracle_eval(case.form)
+            .expect("GNU Emacs evaluation");
+        let neovm = harness.run_neovm_eval(case.form).expect("NeoVM evaluation");
         if !oracle_has_window_system
             && case.name == "obsolete_face_aliases_resolve_through_public_face_operations"
         {

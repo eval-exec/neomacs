@@ -11,15 +11,18 @@ const PROGRAM: &str = r#"(let (rows)
                     (format "%s" x) (format "%S" x)) rows))))
   (nreverse rows))"#;
 
-fn expectation() -> String {
+fn expectation(test_spawn: &crate::test_utils::CanonicalTestSpawn) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
         "src/emacs_core/tests/moved_eval/emacs_core/lisp/print/tests/float_output_gnu.expect",
     );
     if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
-        let script = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("../../tmp/float-oracle-{}.el", std::process::id()));
+        let script = test_spawn.tmpdir().join(
+            std::path::Path::new(&format!("../../tmp/float-oracle-{}.el", std::process::id()))
+                .file_name()
+                .expect("temporary script filename"),
+        );
         std::fs::write(&script, format!("(prin1 {PROGRAM})\n")).unwrap();
-        let mut command = crate::test_utils::gnu_probe_command();
+        let mut command = test_spawn.gnu_probe_command();
         let output = command
             .args(["-Q", "--batch", "-l"])
             .arg(script)
@@ -40,8 +43,9 @@ fn expectation() -> String {
 
 #[test]
 fn float_output_gnu_oracle() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("float_output_gnu_oracle");
     crate::test_utils::init_test_tracing();
-    let expected = expectation();
+    let expected = expectation(&test_spawn);
     let mut context = crate::test_utils::runtime_startup_context();
     let value = context.eval_str(PROGRAM).expect("oracle evaluation");
     assert_eq!(print_value(&value), expected.trim_end());
@@ -49,8 +53,10 @@ fn float_output_gnu_oracle() {
 
 #[test]
 fn general_float_rounding_preserves_exponent() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("general_float_rounding_preserves_exponent");
     crate::test_utils::init_test_tracing();
-    let expected = expectation();
+    let expected = expectation(&test_spawn);
     let mut context = crate::test_utils::new_context();
     let rows = context.eval_str(&format!("(quote {expected})")).unwrap();
     let rows = neovm_value::value::list_to_vec(&rows).unwrap();

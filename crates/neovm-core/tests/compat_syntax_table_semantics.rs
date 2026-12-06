@@ -1,7 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct SyntaxCase {
     name: &'static str,
     form: &'static str,
@@ -9,6 +7,7 @@ struct SyntaxCase {
 
 #[test]
 fn compat_syntax_table_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_syntax_table_semantics_matches_gnu_emacs");
     let cases = [
         SyntaxCase {
             name: "syntax_after_uses_syntax_table_text_properties",
@@ -141,8 +140,10 @@ fn compat_syntax_table_semantics_matches_gnu_emacs() {
 
     for case in cases {
         eprintln!("syntax-table case: {}", case.name);
-        let gnu = run_oracle_eval(case.form).expect("GNU Emacs evaluation");
-        let neovm = run_neovm_eval(case.form).expect("NeoVM evaluation");
+        let gnu = harness
+            .run_oracle_eval(case.form)
+            .expect("GNU Emacs evaluation");
+        let neovm = harness.run_neovm_eval(case.form).expect("NeoVM evaluation");
         assert_eq!(
             neovm, gnu,
             "syntax-table semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",

@@ -1910,11 +1910,18 @@ fn key_description_accepts_raw_unibyte_string_sequences() {
 
 #[test]
 fn eval_get_file_buffer_matches_visited_paths() {
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("eval_get_file_buffer_matches_visited_paths")
+            .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let id = eval.edit.buffers.create_buffer("gfb");
 
-    let path = std::env::temp_dir().join(format!("neovm-gfb-{}-{}", std::process::id(), "eval"));
+    let path =
+        scratch
+            .path()
+            .to_path_buf()
+            .join(format!("neovm-gfb-{}-{}", std::process::id(), "eval"));
     std::fs::write(&path, b"gfb").expect("write test file");
     let file = path.to_string_lossy().to_string();
     eval.edit
@@ -20989,6 +20996,9 @@ fn secure_hash_and_md5_accept_iv_auto_like_gnu() {
 /// a child process isolates the destructive change to the canonical name map.
 #[test]
 fn secure_hash_and_md5_keep_original_iv_auto_after_reinterning() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "secure_hash_and_md5_keep_original_iv_auto_after_reinterning",
+    );
     // The canonical name map is process-global. Isolate this destructive
     // probe even when a harness runs multiple tests in the same process.
     const CHILD_ENV: &str = "NEOVM_HASH_IV_AUTO_UNINTERN_CHILD";
@@ -20998,9 +21008,8 @@ fn secure_hash_and_md5_keep_original_iv_auto_after_reinterning() {
             "{}::secure_hash_and_md5_keep_original_iv_auto_after_reinterning",
             module.strip_prefix("neovm_core::").unwrap_or(module)
         );
-        let mut child = crate::test_utils::canonical_test_command(
-            std::env::current_exe().expect("test executable path"),
-        );
+        let mut child = test_spawn
+            .canonical_test_command(std::env::current_exe().expect("test executable path"));
         let status = child
             .args(["--exact", &test_path, "--nocapture"])
             .env(CHILD_ENV, "1")

@@ -1,7 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct BufferCase {
     name: &'static str,
     form: &'static str,
@@ -9,6 +7,7 @@ struct BufferCase {
 
 #[test]
 fn compat_buffer_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_buffer_semantics_matches_gnu_emacs");
     let cases = [
         BufferCase {
             name: "modified_and_restore_transitions",
@@ -272,8 +271,10 @@ fn compat_buffer_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let gnu = run_oracle_eval(case.form).expect("GNU Emacs evaluation");
-        let neovm = run_neovm_eval(case.form).expect("NeoVM evaluation");
+        let gnu = harness
+            .run_oracle_eval(case.form)
+            .expect("GNU Emacs evaluation");
+        let neovm = harness.run_neovm_eval(case.form).expect("NeoVM evaluation");
         assert_eq!(
             neovm, gnu,
             "buffer semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",
@@ -284,6 +285,8 @@ fn compat_buffer_semantics_matches_gnu_emacs() {
 
 #[test]
 fn edit_preparation_remeasures_after_before_change_hooks() {
+    let harness =
+        common::CanonicalHarness::new("edit_preparation_remeasures_after_before_change_hooks");
     for command in [
         "(delete-region 3 5)",
         "(goto-char 3) (delete-char 2)",
@@ -301,8 +304,8 @@ fn edit_preparation_remeasures_after_before_change_hooks() {
                      (lambda (&rest _) {hook}) nil t)
                    {command} (list (buffer-string) (point)))"
             );
-            let expected = run_oracle_eval(&form).expect("GNU edit oracle");
-            let actual = run_neovm_eval(&form).expect("NeoVM edit probe");
+            let expected = harness.run_oracle_eval(&form).expect("GNU edit oracle");
+            let actual = harness.run_neovm_eval(&form).expect("NeoVM edit probe");
             assert_eq!(actual, expected, "{form}");
         }
     }
@@ -468,8 +471,8 @@ fn p41_valid_text_probe(text: &str, install: &str, command: &str, raw_bytes_ok: 
 
 /// Evaluate FORM, reporting a Rust panic as a failed case so one run lists
 /// every command that still panics.
-fn p41_eval_catching_panics(form: &str) -> String {
-    match std::panic::catch_unwind(|| run_neovm_eval(form)) {
+fn p41_eval_catching_panics(harness: &common::CanonicalHarness, form: &str) -> String {
+    match std::panic::catch_unwind(|| harness.run_neovm_eval(form)) {
         Ok(Ok(printed)) => printed,
         Ok(Err(error)) => format!("harness error: {error}"),
         Err(_) => "panic".to_string(),
@@ -484,6 +487,9 @@ fn p41_eval_catching_panics(form: &str) -> String {
 /// GNU cannot give: no panic, whole characters, coherent positions.
 #[test]
 fn edit_commands_keep_text_valid_when_change_callbacks_rewrite_the_buffer() {
+    let harness = common::CanonicalHarness::new(
+        "edit_commands_keep_text_valid_when_change_callbacks_rewrite_the_buffer",
+    );
     let mut failures = Vec::new();
     for (name, text, command, raw_bytes_ok) in P41_COMMANDS {
         for (hook_name, hook) in P41_HOOKS {
@@ -500,7 +506,7 @@ fn edit_commands_keep_text_valid_when_change_callbacks_rewrite_the_buffer() {
                 ),
             ] {
                 let form = p41_valid_text_probe(text, &install, command, raw_bytes_ok);
-                let actual = p41_eval_catching_panics(&form);
+                let actual = p41_eval_catching_panics(&harness, &form);
                 if actual != "OK (t t t t)" {
                     failures.push(format!("{name} {seam} {hook_name}: {actual}"));
                 }
@@ -513,7 +519,7 @@ fn edit_commands_keep_text_valid_when_change_callbacks_rewrite_the_buffer() {
                 "(put-text-property 2 6 'modification-hooks (list (lambda (_b _e) {hook})))"
             );
             let form = p41_valid_text_probe("aé€𝄞def", &install, command, false);
-            let actual = p41_eval_catching_panics(&form);
+            let actual = p41_eval_catching_panics(&harness, &form);
             if actual != "OK (t t t t)" {
                 failures.push(format!(
                     "{command} modification-hooks {hook_name}: {actual}"
@@ -528,6 +534,8 @@ fn edit_commands_keep_text_valid_when_change_callbacks_rewrite_the_buffer() {
 /// same text, point and return value.
 #[test]
 fn edit_commands_remeasure_after_change_callbacks_like_gnu() {
+    let harness =
+        common::CanonicalHarness::new("edit_commands_remeasure_after_change_callbacks_like_gnu");
     let mut cases = Vec::new();
     for (name, text, command, _) in P41_COMMANDS {
         for (hook_name, hook) in P41_HOOKS {
@@ -589,14 +597,15 @@ fn edit_commands_remeasure_after_change_callbacks_like_gnu() {
         }
     }
     for form in cases {
-        let expected = run_oracle_eval(&form).expect("GNU edit oracle");
-        let actual = run_neovm_eval(&form).expect("NeoVM edit probe");
+        let expected = harness.run_oracle_eval(&form).expect("GNU edit oracle");
+        let actual = harness.run_neovm_eval(&form).expect("NeoVM edit probe");
         assert_eq!(actual, expected, "{form}");
     }
 }
 
 #[test]
 fn kill_buffer_hooks_restore_caller_excursion() {
+    let harness = common::CanonicalHarness::new("kill_buffer_hooks_restore_caller_excursion");
     for hook in ["kill-buffer-hook", "kill-buffer-query-functions"] {
         for body in [
             "(error \"tse-kill-hook\")",
@@ -619,8 +628,12 @@ fn kill_buffer_hooks_restore_caller_excursion() {
                            (setq kill-buffer-hook nil kill-buffer-query-functions nil))
                          (kill-buffer b)))))"
             );
-            let expected = run_oracle_eval(&form).expect("GNU kill-buffer oracle");
-            let actual = run_neovm_eval(&form).expect("NeoVM kill-buffer probe");
+            let expected = harness
+                .run_oracle_eval(&form)
+                .expect("GNU kill-buffer oracle");
+            let actual = harness
+                .run_neovm_eval(&form)
+                .expect("NeoVM kill-buffer probe");
             assert_eq!(actual, expected, "{form}");
         }
     }
@@ -628,6 +641,9 @@ fn kill_buffer_hooks_restore_caller_excursion() {
 
 #[test]
 fn treesit_parse_string_restores_caller_before_parser_creation() {
+    let harness = common::CanonicalHarness::new(
+        "treesit_parse_string_restores_caller_before_parser_creation",
+    );
     // tsA owns condition-name parity; this probe observes caller state on
     // language-loader failure without pinning the independent error symbol.
     let form = r#"(with-temp-buffer
@@ -637,13 +653,15 @@ fn treesit_parse_string_restores_caller_before_parser_creation() {
                 (treesit-parse-string "x" 'no-such-lang-tse-scope)
                 (error (list 'caught (eq (current-buffer) orig))))
               (eq (current-buffer) orig) (buffer-string) (point))))"#;
-    let expected = run_oracle_eval(form).expect("GNU treesit oracle");
-    let actual = run_neovm_eval(form).expect("NeoVM treesit probe");
+    let expected = harness.run_oracle_eval(form).expect("GNU treesit oracle");
+    let actual = harness.run_neovm_eval(form).expect("NeoVM treesit probe");
     assert_eq!(actual, expected);
 }
 
 #[test]
 fn buffer_property_hook_errors_restore_current_buffer() {
+    let harness =
+        common::CanonicalHarness::new("buffer_property_hook_errors_restore_current_buffer");
     for command in [
         "(put-text-property 1 2 'face 'bold other)",
         "(add-text-properties 1 2 '(face bold) other)",
@@ -664,8 +682,8 @@ fn buffer_property_hook_errors_restore_current_buffer() {
                            (eq orig (current-buffer)))
                      (with-current-buffer other (setq buffer-read-only nil before-change-functions nil)) (kill-buffer other)))"
             );
-            let expected = run_oracle_eval(&form).expect("GNU property oracle");
-            let actual = run_neovm_eval(&form).expect("NeoVM property probe");
+            let expected = harness.run_oracle_eval(&form).expect("GNU property oracle");
+            let actual = harness.run_neovm_eval(&form).expect("NeoVM property probe");
             assert_eq!(actual, expected, "{form}");
         }
     }
@@ -673,6 +691,8 @@ fn buffer_property_hook_errors_restore_current_buffer() {
 
 #[test]
 fn replace_region_contents_remeasures_each_live_diff_run() {
+    let harness =
+        common::CanonicalHarness::new("replace_region_contents_remeasures_each_live_diff_run");
     for hook in [
         "(goto-char 1) (insert \"xx\")",
         "(goto-char 1) (delete-char 1)",
@@ -687,8 +707,12 @@ fn replace_region_contents_remeasures_each_live_diff_run() {
                 (list (replace-region-contents 3 5 "AB" {fallback})
                       (buffer-string) (point) (nreverse log))))"#
             );
-            let expected = run_oracle_eval(&form).expect("GNU replacement oracle");
-            let actual = run_neovm_eval(&form).expect("NeoVM replacement probe");
+            let expected = harness
+                .run_oracle_eval(&form)
+                .expect("GNU replacement oracle");
+            let actual = harness
+                .run_neovm_eval(&form)
+                .expect("NeoVM replacement probe");
             assert_eq!(actual, expected, "{form}");
         }
     }
@@ -696,6 +720,9 @@ fn replace_region_contents_remeasures_each_live_diff_run() {
 
 #[test]
 fn replace_match_preparation_updates_registers_before_after_hooks() {
+    let harness = common::CanonicalHarness::new(
+        "replace_match_preparation_updates_registers_before_after_hooks",
+    );
     for hook in [
         "(goto-char 1) (insert \"xx\")",
         "(goto-char 1) (delete-char 1)",
@@ -718,8 +745,12 @@ fn replace_match_preparation_updates_registers_before_after_hooks() {
         // GNU retains a stale, out-of-bounds point after the erase hook;
         // compare text and register publication separately from that corner.
         assert_eq!(
-            run_neovm_eval(&form).expect("NeoVM prepared replacement"),
-            run_oracle_eval(&form).expect("GNU prepared replacement"),
+            harness
+                .run_neovm_eval(&form)
+                .expect("NeoVM prepared replacement"),
+            harness
+                .run_oracle_eval(&form)
+                .expect("GNU prepared replacement"),
             "{form}"
         );
     }
@@ -727,6 +758,9 @@ fn replace_match_preparation_updates_registers_before_after_hooks() {
 
 #[test]
 fn replace_match_retains_original_official_point_after_hook_relocation() {
+    let harness = common::CanonicalHarness::new(
+        "replace_match_retains_original_official_point_after_hook_relocation",
+    );
     for hook in [
         "(goto-char 1) (insert \"xx\")",
         "(goto-char 1) (delete-char 1)",
@@ -738,8 +772,12 @@ fn replace_match_retains_original_official_point_after_hook_relocation() {
           (replace-match "ab" t t) (list (buffer-string) (point)))"#
         );
         assert_eq!(
-            run_neovm_eval(&form).expect("NeoVM replacement point"),
-            run_oracle_eval(&form).expect("GNU replacement point"),
+            harness
+                .run_neovm_eval(&form)
+                .expect("NeoVM replacement point"),
+            harness
+                .run_oracle_eval(&form)
+                .expect("GNU replacement point"),
             "{form}"
         );
     }
@@ -747,6 +785,8 @@ fn replace_match_retains_original_official_point_after_hook_relocation() {
 
 #[test]
 fn move_to_column_force_remeasures_each_stage_after_hooks() {
+    let harness =
+        common::CanonicalHarness::new("move_to_column_force_remeasures_each_stage_after_hooks");
     for stage in [1, 2] {
         for action in [
             "(erase-buffer)",
@@ -766,16 +806,16 @@ fn move_to_column_force_remeasures_each_stage_after_hooks() {
                   (list ret (buffer-string) (point) (nreverse calls)))))"#
             );
             assert_eq!(
-                run_neovm_eval(&form).expect("NeoVM column stages"),
-                run_oracle_eval(&form).expect("GNU column stages"),
+                harness.run_neovm_eval(&form).expect("NeoVM column stages"),
+                harness.run_oracle_eval(&form).expect("GNU column stages"),
                 "{form}"
             );
         }
     }
 }
 
-fn ts_e_file_scope_case(name: &str, form_template: &str) {
-    let directory = common::workspace_root().join("tmp");
+fn ts_e_file_scope_case(harness: &common::CanonicalHarness, name: &str, form_template: &str) {
+    let directory = harness.tmpdir().to_path_buf();
     std::fs::create_dir_all(&directory).unwrap();
     let output = directory.join(format!("ts-e-{name}-{}.out", std::process::id()));
     let input = directory.join(format!("ts-e-{name}-{}.in", std::process::id()));
@@ -783,8 +823,8 @@ fn ts_e_file_scope_case(name: &str, form_template: &str) {
     let form = form_template
         .replace("@OUTPUT@", &format!("{:?}", output.to_str().unwrap()))
         .replace("@INPUT@", &format!("{:?}", input.to_str().unwrap()));
-    let expected = run_oracle_eval(&form).unwrap();
-    let actual = run_neovm_eval(&form).unwrap();
+    let expected = harness.run_oracle_eval(&form).unwrap();
+    let actual = harness.run_neovm_eval(&form).unwrap();
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_file(input);
     assert_eq!(actual, expected, "{name}");
@@ -792,7 +832,10 @@ fn ts_e_file_scope_case(name: &str, form_template: &str) {
 
 #[test]
 fn write_region_nil_start_widens_and_restores_restriction() {
+    let harness =
+        common::CanonicalHarness::new("write_region_nil_start_widens_and_restores_restriction");
     ts_e_file_scope_case(
+        &harness,
         "nil-start",
         r#"(with-temp-buffer
       (insert "abcdef") (narrow-to-region 2 4)
@@ -804,7 +847,10 @@ fn write_region_nil_start_widens_and_restores_restriction() {
 
 #[test]
 fn write_region_annotate_narrow_success_restores_restriction() {
+    let harness =
+        common::CanonicalHarness::new("write_region_annotate_narrow_success_restores_restriction");
     ts_e_file_scope_case(
+        &harness,
         "narrow-success",
         r#"(with-temp-buffer
       (insert "abcdef") (narrow-to-region 2 4)
@@ -817,7 +863,10 @@ fn write_region_annotate_narrow_success_restores_restriction() {
 
 #[test]
 fn write_region_annotate_narrow_signal_restores_restriction() {
+    let harness =
+        common::CanonicalHarness::new("write_region_annotate_narrow_signal_restores_restriction");
     ts_e_file_scope_case(
+        &harness,
         "narrow-signal",
         r#"(with-temp-buffer
       (insert "abcdef") (narrow-to-region 2 4)
@@ -832,7 +881,10 @@ fn write_region_annotate_narrow_signal_restores_restriction() {
 
 #[test]
 fn write_region_annotate_signal_preserves_selected_buffer() {
+    let harness =
+        common::CanonicalHarness::new("write_region_annotate_signal_preserves_selected_buffer");
     ts_e_file_scope_case(
+        &harness,
         "switch-signal",
         r#"(let ((other (generate-new-buffer " *p410-write-other*")))
       (unwind-protect
@@ -852,7 +904,9 @@ fn write_region_annotate_signal_preserves_selected_buffer() {
 
 #[test]
 fn insert_file_contents_signal_leaves_undo_disabled() {
+    let harness = common::CanonicalHarness::new("insert_file_contents_signal_leaves_undo_disabled");
     ts_e_file_scope_case(
+        &harness,
         "undo-signal",
         r#"(with-temp-buffer
       (buffer-enable-undo) (insert "old")
@@ -864,7 +918,11 @@ fn insert_file_contents_signal_leaves_undo_disabled() {
 
 #[test]
 fn insert_file_contents_signal_preserves_selected_buffer_and_disabled_undo() {
+    let harness = common::CanonicalHarness::new(
+        "insert_file_contents_signal_preserves_selected_buffer_and_disabled_undo",
+    );
     ts_e_file_scope_case(
+        &harness,
         "insert-switch-signal",
         r#"(let ((other (generate-new-buffer " *p410-insert-other*")))
       (unwind-protect
@@ -882,6 +940,9 @@ fn insert_file_contents_signal_preserves_selected_buffer_and_disabled_undo() {
 
 #[test]
 fn edit_preparation_before_hook_selected_buffer_persists_and_is_edited() {
+    let harness = common::CanonicalHarness::new(
+        "edit_preparation_before_hook_selected_buffer_persists_and_is_edited",
+    );
     let form = r#"(let ((source (generate-new-buffer " *owned-prepare-source*"))
                        (target (generate-new-buffer " *owned-prepare-target*")))
       (unwind-protect
@@ -896,15 +957,22 @@ fn edit_preparation_before_hook_selected_buffer_persists_and_is_edited() {
                   (with-current-buffer source (buffer-string))))
         (when (buffer-live-p source) (kill-buffer source))
         (when (buffer-live-p target) (kill-buffer target))))"#;
-    let expected = run_oracle_eval(form).expect("GNU selected-buffer oracle");
+    let expected = harness
+        .run_oracle_eval(form)
+        .expect("GNU selected-buffer oracle");
     assert_eq!(
-        run_neovm_eval(form).expect("NeoVM selected-buffer probe"),
+        harness
+            .run_neovm_eval(form)
+            .expect("NeoVM selected-buffer probe"),
         expected
     );
 }
 
 #[test]
 fn edit_preparation_killed_marker_signals_without_editing_selected_buffer() {
+    let harness = common::CanonicalHarness::new(
+        "edit_preparation_killed_marker_signals_without_editing_selected_buffer",
+    );
     let form = r#"(let ((source (generate-new-buffer " *owned-prepare-source*"))
                        (target (generate-new-buffer " *owned-prepare-target*")))
       (unwind-protect
@@ -920,15 +988,21 @@ fn edit_preparation_killed_marker_signals_without_editing_selected_buffer() {
                   (buffer-name) (buffer-string)))
         (when (buffer-live-p source) (kill-buffer source))
         (when (buffer-live-p target) (kill-buffer target))))"#;
-    let expected = run_oracle_eval(form).expect("GNU killed-marker oracle");
+    let expected = harness
+        .run_oracle_eval(form)
+        .expect("GNU killed-marker oracle");
     assert_eq!(
-        run_neovm_eval(form).expect("NeoVM killed-marker probe"),
+        harness
+            .run_neovm_eval(form)
+            .expect("NeoVM killed-marker probe"),
         expected
     );
 }
 
 #[test]
 fn edit_preparation_deactivate_watcher_signal_aborts_mutation() {
+    let harness =
+        common::CanonicalHarness::new("edit_preparation_deactivate_watcher_signal_aborts_mutation");
     let form = r#"(with-temp-buffer
       (insert "abcdef")
       (let ((watcher (lambda (_symbol value operation _where)
@@ -941,15 +1015,21 @@ fn edit_preparation_deactivate_watcher_signal_aborts_mutation() {
                       (error (cadr err)))
                     (buffer-string)))
           (remove-variable-watcher 'deactivate-mark watcher))))"#;
-    let expected = run_oracle_eval(form).expect("GNU deactivate watcher oracle");
+    let expected = harness
+        .run_oracle_eval(form)
+        .expect("GNU deactivate watcher oracle");
     assert_eq!(
-        run_neovm_eval(form).expect("NeoVM deactivate watcher probe"),
+        harness
+            .run_neovm_eval(form)
+            .expect("NeoVM deactivate watcher probe"),
         expected
     );
 }
 
 #[test]
 fn compat_subst_region_shared_edit_geometry_matches_gnu() {
+    let harness =
+        common::CanonicalHarness::new("compat_subst_region_shared_edit_geometry_matches_gnu");
     let form = r###"(let (rows)
   (dolist (multiby '(nil t))
     (dolist (properties '(nil t))
@@ -970,9 +1050,9 @@ fn compat_subst_region_shared_edit_geometry_matches_gnu() {
       (push (list 'different-byte-length result (string-to-list (buffer-string))) rows)))
   (nreverse rows))"###;
     let expected = r###"OK ((nil nil (97 122) nil nil 3 (122 233 122 233) nil) (nil nil (97 122) t nil 3 (122 233 122 233) nil) (nil nil (233 232) nil nil 3 (97 232 97 232) nil) (nil nil (233 232) t nil 3 (97 232 97 232) nil) (nil t (97 122) nil nil 3 (122 233 122 233) kept) (nil t (97 122) t nil 3 (122 233 122 233) kept) (nil t (233 232) nil nil 3 (97 232 97 232) kept) (nil t (233 232) t nil 3 (97 232 97 232) kept) (t nil (97 122) nil nil 3 (122 233 122 233) nil) (t nil (97 122) t nil 3 (122 233 122 233) nil) (t nil (233 232) nil nil 3 (97 232 97 232) nil) (t nil (233 232) t nil 3 (97 232 97 232) nil) (t t (97 122) nil nil 3 (122 233 122 233) kept) (t t (97 122) t nil 3 (122 233 122 233) kept) (t t (233 232) nil nil 3 (97 232 97 232) kept) (t t (233 232) t nil 3 (97 232 97 232) kept) (different-byte-length error (97 233)))"###;
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
     assert_eq!(gnu, expected, "unexpected GNU shared edit helper contract");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "shared edit helper semantics mismatch:\nGNU: {gnu}\nNeoVM: {neovm}"
@@ -981,6 +1061,8 @@ fn compat_subst_region_shared_edit_geometry_matches_gnu() {
 
 #[test]
 fn compat_word_casing_shared_replace_expansion_matches_gnu() {
+    let harness =
+        common::CanonicalHarness::new("compat_word_casing_shared_replace_expansion_matches_gnu");
     let form = r###"(let (rows)
   (dolist (properties '(nil t))
     (dolist (command '(upcase-word capitalize-word downcase-word))
@@ -994,9 +1076,9 @@ fn compat_word_casing_shared_replace_expansion_matches_gnu() {
                       (get-text-property 1 'tse-prop)) rows)))))
   (nreverse rows))"###;
     let expected = r###"OK ((nil upcase-word nil 3 (83 83 32 83 84 82 65 7838 69) nil) (nil capitalize-word nil 3 (83 115 32 83 84 82 65 7838 69) nil) (nil downcase-word nil 2 (223 32 83 84 82 65 7838 69) nil) (t upcase-word nil 3 (83 83 32 83 84 82 65 7838 69) nil) (t capitalize-word nil 3 (83 115 32 83 84 82 65 7838 69) nil) (t downcase-word nil 2 (223 32 83 84 82 65 7838 69) kept))"###;
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
     assert_eq!(gnu, expected, "unexpected GNU shared edit helper contract");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "shared edit helper semantics mismatch:\nGNU: {gnu}\nNeoVM: {neovm}"
@@ -1005,7 +1087,11 @@ fn compat_word_casing_shared_replace_expansion_matches_gnu() {
 
 #[test]
 fn write_region_literal_start_restores_coding_callback_restriction() {
+    let harness = common::CanonicalHarness::new(
+        "write_region_literal_start_restores_coding_callback_restriction",
+    );
     ts_e_file_scope_case(
+        &harness,
         "literal-coding-success",
         r#"(with-temp-buffer
       (insert "abcdef") (narrow-to-region 2 6)
@@ -1029,7 +1115,11 @@ fn write_region_literal_start_restores_coding_callback_restriction() {
 
 #[test]
 fn write_region_literal_start_restores_signaling_coding_callback_restriction() {
+    let harness = common::CanonicalHarness::new(
+        "write_region_literal_start_restores_signaling_coding_callback_restriction",
+    );
     ts_e_file_scope_case(
+        &harness,
         "literal-coding-signal",
         r#"(with-temp-buffer
       (insert "abcdef") (narrow-to-region 2 6)
@@ -1050,7 +1140,10 @@ fn write_region_literal_start_restores_signaling_coding_callback_restriction() {
 
 #[test]
 fn write_region_handler_precedes_native_restriction_scope() {
+    let harness =
+        common::CanonicalHarness::new("write_region_handler_precedes_native_restriction_scope");
     ts_e_file_scope_case(
+        &harness,
         "handler-before-restriction",
         r#"(with-temp-buffer
       (insert "abcdef") (narrow-to-region 2 4)
@@ -1072,6 +1165,9 @@ fn write_region_handler_precedes_native_restriction_scope() {
 
 #[test]
 fn kill_buffer_post_hook_callbacks_preserve_selected_buffer_and_point() {
+    let harness = common::CanonicalHarness::new(
+        "kill_buffer_post_hook_callbacks_preserve_selected_buffer_and_point",
+    );
     let template = r#"(let ((orig (generate-new-buffer " *tse-kill-boundary-orig*"))
       (victim (generate-new-buffer " *tse-kill-boundary-victim*"))
       (other (generate-new-buffer " *tse-kill-boundary-other*")))
@@ -1093,21 +1189,33 @@ fn kill_buffer_post_hook_callbacks_preserve_selected_buffer_and_point() {
         for hook in ["nil", "(error \"tse-after-kill-hooks\")"] {
             let form = template.replace("@TARGET@", target).replace("@HOOK@", hook);
             assert_eq!(
-                run_neovm_eval(&form).expect("NeoVM post-kill callback"),
-                run_oracle_eval(&form).expect("GNU post-kill callback"),
+                harness
+                    .run_neovm_eval(&form)
+                    .expect("NeoVM post-kill callback"),
+                harness
+                    .run_oracle_eval(&form)
+                    .expect("GNU post-kill callback"),
                 "{form}"
             );
         }
     }
 }
 
-fn tse_excursion_window_oracle_case(form: &str, expected_state: &str) {
-    let expected = run_oracle_eval(form).expect("GNU saved excursion window oracle");
+fn tse_excursion_window_oracle_case(
+    harness: &common::CanonicalHarness,
+    form: &str,
+    expected_state: &str,
+) {
+    let expected = harness
+        .run_oracle_eval(form)
+        .expect("GNU saved excursion window oracle");
     assert_eq!(
         expected, expected_state,
         "GNU must reach the full expected state: {form}"
     );
-    let actual = run_neovm_eval(form).expect("Neo saved excursion window result");
+    let actual = harness
+        .run_neovm_eval(form)
+        .expect("Neo saved excursion window result");
     assert_eq!(actual, expected, "{form}");
 }
 
@@ -1142,28 +1250,32 @@ const TSE_EXCURSION_WINDOW_CASE: &str = r#"(defun tse-excursion-window-case (act
 
 #[test]
 fn saved_excursion_skips_deleted_original_window() {
+    let harness = common::CanonicalHarness::new("saved_excursion_skips_deleted_original_window");
     let form = format!(
         "(progn {} (tse-excursion-window-case {}))",
         TSE_EXCURSION_WINDOW_CASE,
         r#"(lambda (original alternative _caller _other)
  (select-window original) (goto-char 4) (select-window alternative) (delete-window original))"#
     );
-    tse_excursion_window_oracle_case(&form, "OK (nil t 2 t nil nil t)");
+    tse_excursion_window_oracle_case(&harness, &form, "OK (nil t 2 t nil nil t)");
 }
 
 #[test]
 fn saved_excursion_skips_original_window_with_changed_buffer() {
+    let harness =
+        common::CanonicalHarness::new("saved_excursion_skips_original_window_with_changed_buffer");
     let form = format!(
         "(progn {} (tse-excursion-window-case {}))",
         TSE_EXCURSION_WINDOW_CASE,
         r#"(lambda (original alternative _caller other)
  (select-window original) (goto-char 4) (select-window alternative) (set-window-buffer original other))"#
     );
-    tse_excursion_window_oracle_case(&form, "OK (nil t 2 t t 7 t)");
+    tse_excursion_window_oracle_case(&harness, &form, "OK (nil t 2 t t 7 t)");
 }
 
 #[test]
 fn saved_excursion_skips_killed_saved_buffer() {
+    let harness = common::CanonicalHarness::new("saved_excursion_skips_killed_saved_buffer");
     let form = format!(
         "(progn {} (tse-excursion-window-case {}))",
         TSE_EXCURSION_WINDOW_CASE,
@@ -1171,7 +1283,7 @@ fn saved_excursion_skips_killed_saved_buffer() {
  (select-window original) (goto-char 4) (select-window alternative)
  (let ((kill-buffer-query-functions nil)) (kill-buffer caller)))"#
     );
-    tse_excursion_window_oracle_case(&form, "OK (nil nil 7 t t 1 t)");
+    tse_excursion_window_oracle_case(&harness, &form, "OK (nil nil 7 t t 1 t)");
 }
 
 /// GNU `save_excursion_restore` (editfns.c:804-810): when the capture-time
@@ -1179,19 +1291,23 @@ fn saved_excursion_skips_killed_saved_buffer() {
 /// buffer, its point is synced to the restored point.
 #[test]
 fn saved_excursion_restores_original_window_point() {
+    let harness = common::CanonicalHarness::new("saved_excursion_restores_original_window_point");
     let form = format!(
         "(progn {} (tse-excursion-window-case {}))",
         TSE_EXCURSION_WINDOW_CASE,
         r#"(lambda (original alternative _caller _other)
  (select-window original) (goto-char 4) (select-window alternative))"#
     );
-    tse_excursion_window_oracle_case(&form, "OK (nil t 2 t t 2 t)");
+    tse_excursion_window_oracle_case(&harness, &form, "OK (nil t 2 t t 2 t)");
 }
 
 /// The restored window point follows the saved marker's live position after
 /// cleanup forms moved it (GNU restores `PT` after `Fgoto_char (marker)`).
 #[test]
 fn saved_excursion_window_point_follows_marker_moved_in_cleanup() {
+    let harness = common::CanonicalHarness::new(
+        "saved_excursion_window_point_follows_marker_moved_in_cleanup",
+    );
     let form = format!(
         "(progn {} (tse-excursion-window-case {}))",
         TSE_EXCURSION_WINDOW_CASE,
@@ -1200,14 +1316,18 @@ fn saved_excursion_window_point_follows_marker_moved_in_cleanup() {
      (progn (select-window original) (goto-char 6) (select-window alternative))
    (with-current-buffer caller (goto-char 1) (insert "XX"))))"#
     );
-    tse_excursion_window_oracle_case(&form, "OK (nil t 4 t t 4 t)");
+    tse_excursion_window_oracle_case(&harness, &form, "OK (nil t 4 t t 4 t)");
 }
 
 /// A `backtrace-eval` rewind pops the `save-excursion` entry itself, so the
 /// window-point exchange happens before the rewound form re-reads it.
 #[test]
 fn saved_excursion_frame_rewind_exchanges_original_window_point() {
+    let harness = common::CanonicalHarness::new(
+        "saved_excursion_frame_rewind_exchanges_original_window_point",
+    );
     tse_excursion_window_oracle_case(
+        &harness,
         r#"(progn
 (defvar tse-excursion-origin)
 (defvar tse-excursion-alternative)
@@ -1242,6 +1362,9 @@ fn saved_excursion_frame_rewind_exchanges_original_window_point() {
 
 #[test]
 fn compat_casing_hook_mutations_keep_gnu_live_source_and_full_state() {
+    let harness = common::CanonicalHarness::new(
+        "compat_casing_hook_mutations_keep_gnu_live_source_and_full_state",
+    );
     let cases = [
         (
             "upcase-region-none",
@@ -1679,12 +1802,16 @@ fn compat_casing_hook_mutations_keep_gnu_live_source_and_full_state() {
         ),
     ];
     for (name, form, expected) in cases {
-        let gnu = run_oracle_eval(form).expect("GNU casing transaction oracle");
+        let gnu = harness
+            .run_oracle_eval(form)
+            .expect("GNU casing transaction oracle");
         assert_eq!(
             gnu, expected,
             "unexpected GNU casing transaction state for {name}"
         );
-        let actual = run_neovm_eval(form).expect("NeoVM casing transaction result");
+        let actual = harness
+            .run_neovm_eval(form)
+            .expect("NeoVM casing transaction result");
         assert_eq!(actual, gnu, "casing transaction mismatch for {name}");
     }
 }
@@ -1693,6 +1820,8 @@ fn compat_casing_hook_mutations_keep_gnu_live_source_and_full_state() {
 // changed source characters, including expansions; :570 adjusts old length.
 #[test]
 fn compat_expanded_casing_after_change_extents_match_gnu() {
+    let harness =
+        common::CanonicalHarness::new("compat_expanded_casing_after_change_extents_match_gnu");
     let form = r#"(mapcar
  (lambda (spec)
   (with-temp-buffer
@@ -1730,16 +1859,24 @@ fn compat_expanded_casing_after_change_extents_match_gnu() {
   (list 'custom-width 'upcase-region "--aéß--" t 'width)
   (list 'custom-specials 'upcase-region "--iß--ﬃ--" t 'specials)))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU expanded casing extent oracle");
+    let gnu = harness
+        .run_oracle_eval(form)
+        .expect("GNU expanded casing extent oracle");
     assert!(gnu.starts_with("OK "), "GNU casing fixture failed: {gnu}");
-    let actual = run_neovm_eval(form).expect("NeoVM expanded casing extent result");
+    let actual = harness
+        .run_neovm_eval(form)
+        .expect("NeoVM expanded casing extent result");
     assert_eq!(actual, gnu, "expanded casing after-change extent mismatch");
 }
 
 /// Compare live edit preparation at the interval-hook and file-lock Lisp
 /// boundaries. Record both buffers and the callback-selected current buffer;
 /// the GNU oracle supplies the expected result instead of a guessed snapshot.
-fn assert_delete_preparation_matches_gnu(seam: &str, effect: &str) {
+fn assert_delete_preparation_matches_gnu(
+    harness: &common::CanonicalHarness,
+    seam: &str,
+    effect: &str,
+) {
     let form = format!(
         r#"(let ((seam '{seam}) (effect '{effect}))
   (let* ((origin (current-buffer))
@@ -1820,12 +1957,16 @@ fn assert_delete_preparation_matches_gnu(seam: &str, effect: &str) {
       (when (buffer-live-p target) (kill-buffer target))))
 )"#
     );
-    let gnu = run_oracle_eval(&form).expect("GNU delete preparation oracle");
+    let gnu = harness
+        .run_oracle_eval(&form)
+        .expect("GNU delete preparation oracle");
     assert!(
         gnu.starts_with("OK "),
         "GNU delete preparation fixture failed for {seam}/{effect}: {gnu}"
     );
-    let actual = run_neovm_eval(&form).expect("NeoVM delete preparation probe");
+    let actual = harness
+        .run_neovm_eval(&form)
+        .expect("NeoVM delete preparation probe");
     assert_eq!(
         actual, gnu,
         "delete preparation mismatch at {seam}/{effect}:\n{form}"
@@ -1834,15 +1975,24 @@ fn assert_delete_preparation_matches_gnu(seam: &str, effect: &str) {
 
 #[test]
 fn delete_region_remeasures_after_interval_hook_switches_current_buffer() {
-    assert_delete_preparation_matches_gnu("interval", "switch");
+    let harness = common::CanonicalHarness::new(
+        "delete_region_remeasures_after_interval_hook_switches_current_buffer",
+    );
+    assert_delete_preparation_matches_gnu(&harness, "interval", "switch");
 }
 
 #[test]
 fn delete_region_remeasures_after_lock_handler_switches_current_buffer() {
-    assert_delete_preparation_matches_gnu("lock", "switch");
+    let harness = common::CanonicalHarness::new(
+        "delete_region_remeasures_after_lock_handler_switches_current_buffer",
+    );
+    assert_delete_preparation_matches_gnu(&harness, "lock", "switch");
 }
 
 #[test]
 fn delete_region_remeasures_after_lock_handler_rewrites_multibyte_text() {
-    assert_delete_preparation_matches_gnu("lock", "rewrite");
+    let harness = common::CanonicalHarness::new(
+        "delete_region_remeasures_after_lock_handler_rewrites_multibyte_text",
+    );
+    assert_delete_preparation_matches_gnu(&harness, "lock", "rewrite");
 }

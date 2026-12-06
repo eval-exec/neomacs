@@ -1,7 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct BufferSwitchCase {
     name: &'static str,
     form: &'static str,
@@ -9,6 +7,7 @@ struct BufferSwitchCase {
 
 #[test]
 fn compat_buffer_switch_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_buffer_switch_semantics_matches_gnu_emacs");
     let cases = [
         BufferSwitchCase {
             name: "noncurrent_indirect_point_and_narrowing_track_base_insert",
@@ -154,8 +153,10 @@ fn compat_buffer_switch_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let gnu = run_oracle_eval(case.form).expect("GNU Emacs evaluation");
-        let neovm = run_neovm_eval(case.form).expect("NeoVM evaluation");
+        let gnu = harness
+            .run_oracle_eval(case.form)
+            .expect("GNU Emacs evaluation");
+        let neovm = harness.run_neovm_eval(case.form).expect("NeoVM evaluation");
         assert_eq!(
             neovm, gnu,
             "buffer switch semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",

@@ -57,7 +57,7 @@ fn program() -> String {
     )
 }
 
-fn expectation() -> String {
+fn expectation(test_spawn: &crate::test_utils::CanonicalTestSpawn) -> String {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let fixture = root.join(
         "src/emacs_core/tests/moved_eval/emacs_core/lisp/print/tests/princ_octal_spans_gnu.expect",
@@ -65,7 +65,7 @@ fn expectation() -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         return std::fs::read_to_string(fixture).expect("refresh GNU fixture with UPDATE_EXPECT=1");
     }
-    let script = root.join("../../tmp").join(format!(
+    let script = test_spawn.tmpdir().join(format!(
         "princ-octal-spans-oracle-{}.el",
         std::process::id()
     ));
@@ -76,7 +76,7 @@ fn expectation() -> String {
     .expect("GNU probe file");
     // The campaign encloses the whole nextest driver in its PID sandbox;
     // callers outside that driver may supply an explicit child wrapper.
-    let mut command = crate::test_utils::gnu_probe_command();
+    let mut command = test_spawn.gnu_probe_command();
     let output = command
         .args(["-Q", "--batch", "-l"])
         .arg(script)
@@ -94,8 +94,11 @@ fn expectation() -> String {
 
 #[test]
 fn princ_octal_spans_preserve_gnu_all_byte_domains_and_boundaries() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "princ_octal_spans_preserve_gnu_all_byte_domains_and_boundaries",
+    );
     crate::test_utils::init_test_tracing();
-    let expected = expectation();
+    let expected = expectation(&test_spawn);
     let mut context = crate::test_utils::runtime_startup_context();
     context.set_lexical_binding(false);
     let actual = context.eval_str(&program()).expect("public printer oracle");

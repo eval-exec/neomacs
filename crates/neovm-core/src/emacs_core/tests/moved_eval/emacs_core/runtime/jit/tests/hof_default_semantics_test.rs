@@ -71,12 +71,18 @@ const PRELUDE: &str = r#"(progn
           (setq frames (if (eq (nth 1 (car frames)) 'neovm--hs-entry) nil (cdr frames))))
         (nreverse kept)))))"#;
 
-fn gnu_expect(name: &str, setup: &str, observe: &str, fixture: &str) -> String {
+fn gnu_expect(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    setup: &str,
+    observe: &str,
+    fixture: &str,
+) -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         return fixture.trim_end().to_owned();
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../neovm-eval");
-    let tmp = root.join("../../tmp");
+    let tmp = test_spawn.tmpdir();
     std::fs::create_dir_all(&tmp).expect("oracle temporary directory");
     let script = tmp.join(format!("hof-semantics-{name}-{}.el", std::process::id()));
     std::fs::write(
@@ -87,7 +93,8 @@ fn gnu_expect(name: &str, setup: &str, observe: &str, fixture: &str) -> String {
         ),
     )
     .expect("write GNU oracle input");
-    let result = crate::test_utils::gnu_probe_command()
+    let result = test_spawn
+        .gnu_probe_command()
         .args(["--batch", "-Q", "-l"])
         .arg(&script)
         .output()
@@ -128,8 +135,16 @@ fn assert_inlined(ctx: &mut Context, caller: &str, hof: &str) {
 
 /// Run SETUP, check CALLER inlined HOF, then OBSERVE; compare with GNU and
 /// check the specpdl and depth are balanced around OBSERVE.
-fn assert_gnu(name: &str, setup: &str, caller: &str, hof: &str, observe: &str, fixture: &str) {
-    let expected = gnu_expect(name, setup, observe, fixture);
+fn assert_gnu(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    setup: &str,
+    caller: &str,
+    hof: &str,
+    observe: &str,
+    fixture: &str,
+) {
+    let expected = gnu_expect(test_spawn, name, setup, observe, fixture);
     let _production = Production::enter();
     let mut ctx = crate::test_utils::runtime_startup_context();
     ctx.eval_str(&format!("(eval '{PRELUDE} t)"))
@@ -148,7 +163,11 @@ fn assert_gnu(name: &str, setup: &str, caller: &str, hof: &str, observe: &str, f
 
 #[test]
 fn mid_callback_error_unwinds_to_a_condition_case_two_frames_out() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "mid_callback_error_unwinds_to_a_condition_case_two_frames_out",
+    );
     assert_gnu(
+        &test_spawn,
         "condition-case",
         r#"(progn
   (defvar neovm--hs-special 'outer)
@@ -173,9 +192,13 @@ fn mid_callback_error_unwinds_to_a_condition_case_two_frames_out() {
 
 #[test]
 fn a_throw_from_the_debugger_crosses_the_inlined_mapping() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "a_throw_from_the_debugger_crosses_the_inlined_mapping",
+    );
     // `1+` of a symbol signals from `Fadd1` with no frame of its own in GNU
     // (unlike `car`, whose bytecode records one).
     assert_gnu(
+        &test_spawn,
         "debug-on-error-throw",
         r#"(progn
   (defun neovm--hs-incs (l) (mapc (lambda (x) (1+ x)) l))
@@ -205,7 +228,11 @@ fn a_throw_from_the_debugger_crosses_the_inlined_mapping() {
 /// report `debug-on-exit`, whose debugger value replaces the return value.
 #[test]
 fn debug_on_next_call_enters_the_debugger_at_the_mapping_and_its_callback() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "debug_on_next_call_enters_the_debugger_at_the_mapping_and_its_callback",
+    );
     assert_gnu(
+        &test_spawn,
         "debug-on-next-call",
         r#"(progn
   (defvar neovm--hs-rearm nil)
@@ -237,7 +264,11 @@ fn debug_on_next_call_enters_the_debugger_at_the_mapping_and_its_callback() {
 
 #[test]
 fn a_callback_that_lengthens_the_list_stops_at_the_original_length() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "a_callback_that_lengthens_the_list_stops_at_the_original_length",
+    );
     assert_gnu(
+        &test_spawn,
         "lengthen",
         r#"(progn
   (defun neovm--hs-grow (l tail)

@@ -5,7 +5,12 @@
 //! existing thread-local printer counters are owned by the running test thread.
 use std::path::PathBuf;
 
-fn oracle(name: &str, form: &str, fixture: &str) {
+fn oracle(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+    fixture: &str,
+) {
     crate::test_utils::init_test_tracing();
     let expected = if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -18,7 +23,7 @@ fn oracle(name: &str, form: &str, fixture: &str) {
             format!(";;; -*- lexical-binding: nil; -*-\n(prin1 {form})\n"),
         )
         .expect("GNU probe");
-        let mut command = crate::test_utils::gnu_probe_command();
+        let mut command = test_spawn.gnu_probe_command();
         let output = command
             .args(["-Q", "--batch", "-l"])
             .arg(&probe)
@@ -48,7 +53,11 @@ fn oracle(name: &str, form: &str, fixture: &str) {
 
 #[test]
 fn prin1_to_string_continuous_numbering_keeps_global_label_index() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "prin1_to_string_continuous_numbering_keeps_global_label_index",
+    );
     oracle(
+        &test_spawn,
         "global_index",
         r###"(progn
               (let ((print-circle t)
@@ -71,7 +80,11 @@ fn prin1_to_string_continuous_numbering_keeps_global_label_index() {
 
 #[test]
 fn prin1_to_string_continuous_gensym_gets_print_number_label() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "prin1_to_string_continuous_gensym_gets_print_number_label",
+    );
     oracle(
+        &test_spawn,
         "gensym",
         r###"(progn
               (let ((print-circle t)

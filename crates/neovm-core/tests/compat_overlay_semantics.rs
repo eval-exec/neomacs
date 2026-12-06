@@ -1,6 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
 use neovm_core::emacs_core::value_reader;
 
 const EMPTY_OVERLAY_QUERIES_AND_CROSS_BUFFER_MOVE_FORM: &str = r#"(let ((a (get-buffer-create " *compat-overlay-a*"))
@@ -44,6 +43,7 @@ struct OverlayCase {
 
 #[test]
 fn compat_overlay_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_overlay_semantics_matches_gnu_emacs");
     let cases = [
         OverlayCase {
             name: "priority_and_boundary_queries",
@@ -109,8 +109,10 @@ fn compat_overlay_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let gnu = run_oracle_eval(case.form).expect("GNU Emacs evaluation");
-        let neovm = run_neovm_eval(case.form).expect("NeoVM evaluation");
+        let gnu = harness
+            .run_oracle_eval(case.form)
+            .expect("GNU Emacs evaluation");
+        let neovm = harness.run_neovm_eval(case.form).expect("NeoVM evaluation");
         assert_eq!(
             neovm, gnu,
             "overlay semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",

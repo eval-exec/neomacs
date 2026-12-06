@@ -108,7 +108,13 @@ enum ChildIsolation {
     Launch(PathBuf),
 }
 
-fn lifetime_case(case: &str, result_code: i32, init_status: i32, pending_exit: &str) {
+fn lifetime_case(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    case: &str,
+    result_code: i32,
+    init_status: i32,
+    pending_exit: &str,
+) {
     let function = format!("{case}-hello");
     if std::env::var(CHILD_CASE).as_deref() == Ok(case) {
         let path = PathBuf::from(std::env::var_os(CHILD_LIBRARY).expect("child library"));
@@ -231,7 +237,7 @@ fn lifetime_case(case: &str, result_code: i32, init_status: i32, pending_exit: &
             "(progn (condition-case e (module-load {:?}) (error (prin1 (car e)))) (princ \":\") (princ ({function})))",
             library.to_str().unwrap(),
         );
-        let mut oracle = crate::test_utils::gnu_refresh_command();
+        let mut oracle = test_spawn.gnu_refresh_command();
         oracle.args(["-Q", "--batch", "--eval"]).arg(form);
         let output = oracle.output().expect("start sandboxed GNU oracle");
         assert!(
@@ -286,12 +292,17 @@ fn lifetime_case(case: &str, result_code: i32, init_status: i32, pending_exit: &
 
 #[test]
 fn failinit_keeps_published_function_callable() {
-    lifetime_case("failinit", 42, 1, "");
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("failinit_keeps_published_function_callable");
+    lifetime_case(&test_spawn, "failinit", 42, 1, "");
 }
 
 #[test]
 fn signalinit_keeps_published_function_callable() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("signalinit_keeps_published_function_callable");
     lifetime_case(
+        &test_spawn,
         "signalinit",
         43,
         0,
@@ -302,7 +313,11 @@ fn signalinit_keeps_published_function_callable() {
 /// GNU processes a nonzero return code before a pending module signal.
 #[test]
 fn combinedinit_keeps_published_function_callable() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "combinedinit_keeps_published_function_callable",
+    );
     lifetime_case(
+        &test_spawn,
         "combinedinit",
         44,
         1,

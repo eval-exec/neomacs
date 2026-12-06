@@ -12634,6 +12634,10 @@ fn provide_preserves_features_variable_entries() {
 
 #[test]
 fn require_recursive_cycle_with_early_provide_loads_until_feature_is_provided() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "require_recursive_cycle_with_early_provide_loads_until_featu",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -12642,7 +12646,10 @@ fn require_recursive_cycle_with_early_provide_loads_until_feature_is_provided() 
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-require-recursive-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-require-recursive-{unique}"));
     fs::create_dir_all(&dir).expect("create fixture dir");
     fs::write(
         dir.join("vm-rec-a.el"),
@@ -12678,6 +12685,10 @@ fn require_recursive_cycle_with_early_provide_loads_until_feature_is_provided() 
 
 #[test]
 fn require_recursive_cycle_without_provide_hits_gnu_nesting_guard() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "require_recursive_cycle_without_provide_hits_gnu_nesting_gua",
+    )
+    .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -12686,7 +12697,10 @@ fn require_recursive_cycle_without_provide_hits_gnu_nesting_guard() {
         .duration_since(UNIX_EPOCH)
         .expect("clock before epoch")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("neovm-require-recursive-error-{unique}"));
+    let dir = scratch
+        .path()
+        .to_path_buf()
+        .join(format!("neovm-require-recursive-error-{unique}"));
     fs::create_dir_all(&dir).expect("create fixture dir");
     fs::write(
         dir.join("vm-rec-a.el"),

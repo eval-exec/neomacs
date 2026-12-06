@@ -3518,6 +3518,10 @@ fn negative_disallowed_include_macro_is_rejected() {
 
 #[test]
 fn negative_walk_production_files_errors_on_unreadable_directory() {
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "negative_walk_production_files_errors_on_unreadable_director",
+    )
+    .expect("create owned test scratch");
     let unique = format!(
         "neomacs-walk-err-test-{}-{}",
         std::process::id(),
@@ -3526,7 +3530,7 @@ fn negative_walk_production_files_errors_on_unreadable_directory() {
             .expect("system time")
             .as_nanos()
     );
-    let base = std::env::temp_dir().join(unique);
+    let base = scratch.path().to_path_buf().join(unique);
     let missing = base.join("does_not_exist");
     let mut out = Vec::new();
     let missing_err = walk_production_files("synthetic", &base, &missing, &mut out);

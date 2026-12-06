@@ -1,6 +1,5 @@
 use crate::common;
 
-use common::run_oracle_eval;
 use neovm_core::emacs_core::{Context, format_eval_result_with_eval};
 
 fn run_neovm_eval_minimal(form: &str) -> Result<String, String> {
@@ -11,6 +10,8 @@ fn run_neovm_eval_minimal(form: &str) -> Result<String, String> {
 
 #[test]
 fn compat_overlay_insert_before_markers_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_overlay_insert_before_markers_matches_gnu_emacs");
     let form = r#"(let ((buf (get-buffer-create " *compat-overlay-before-markers*")))
   (unwind-protect
       (progn
@@ -39,8 +40,9 @@ fn compat_overlay_insert_before_markers_matches_gnu_emacs() {
            (length (overlays-at 3 t)))))
     (kill-buffer buf)))"#;
 
-    let gnu =
-        run_oracle_eval(form).unwrap_or_else(|err| panic!("GNU Emacs evaluation failed: {err}"));
+    let gnu = harness
+        .run_oracle_eval(form)
+        .unwrap_or_else(|err| panic!("GNU Emacs evaluation failed: {err}"));
     let neovm =
         run_neovm_eval_minimal(form).unwrap_or_else(|err| panic!("NeoVM evaluation failed: {err}"));
     assert_eq!(
@@ -52,6 +54,9 @@ fn compat_overlay_insert_before_markers_matches_gnu_emacs() {
 
 #[test]
 fn compat_overlay_print_and_deleted_identity_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_overlay_print_and_deleted_identity_matches_gnu_emacs",
+    );
     let form = r#"(let ((buf (get-buffer-create " *compat-overlay-deleted*")))
   (unwind-protect
       (progn
@@ -75,8 +80,9 @@ fn compat_overlay_print_and_deleted_identity_matches_gnu_emacs() {
              (overlay-properties ov)))))
     (kill-buffer buf)))"#;
 
-    let gnu =
-        run_oracle_eval(form).unwrap_or_else(|err| panic!("GNU Emacs evaluation failed: {err}"));
+    let gnu = harness
+        .run_oracle_eval(form)
+        .unwrap_or_else(|err| panic!("GNU Emacs evaluation failed: {err}"));
     let neovm =
         run_neovm_eval_minimal(form).unwrap_or_else(|err| panic!("NeoVM evaluation failed: {err}"));
     assert_eq!(
@@ -88,6 +94,9 @@ fn compat_overlay_print_and_deleted_identity_matches_gnu_emacs() {
 
 #[test]
 fn compat_empty_front_advance_overlay_insert_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_empty_front_advance_overlay_insert_matches_gnu_emacs",
+    );
     let form = r#"(let ((buf (get-buffer-create " *compat-overlay-empty-front*")))
   (unwind-protect
       (progn
@@ -104,8 +113,9 @@ fn compat_empty_front_advance_overlay_insert_matches_gnu_emacs() {
            (length (overlays-at 3 t)))))
     (kill-buffer buf)))"#;
 
-    let gnu =
-        run_oracle_eval(form).unwrap_or_else(|err| panic!("GNU Emacs evaluation failed: {err}"));
+    let gnu = harness
+        .run_oracle_eval(form)
+        .unwrap_or_else(|err| panic!("GNU Emacs evaluation failed: {err}"));
     let neovm =
         run_neovm_eval_minimal(form).unwrap_or_else(|err| panic!("NeoVM evaluation failed: {err}"));
     assert_eq!(

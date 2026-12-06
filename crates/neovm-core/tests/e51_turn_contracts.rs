@@ -15,6 +15,10 @@ fn e51_turn_compile_contracts() {
     use std::fs;
     use std::path::PathBuf;
 
+    // trybuild runs queued cases after its closure returns.
+    let mutation_scratch = neomacs_test_env::TestScratchDir::new("contract-e51-turn")
+        .expect("create contract mutation scratch");
+
     super::trybuild_lock::with_cases(|cases| {
         cases.compile_fail("tests/e51_turn_ui/*.rs");
 
@@ -29,7 +33,7 @@ fn e51_turn_compile_contracts() {
                 .expect("source-local Send test bound");
         let host = fs::read_to_string(manifest.join("tests/e51_turn_ui/support/plain_host.rs"))
             .expect("stand-in host");
-        let output = manifest.join("../../tmp/e51/contract-mutations");
+        let output = mutation_scratch.path();
 
         enum Source {
             Turn,

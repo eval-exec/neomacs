@@ -1,7 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct QuotingCase {
     name: &'static str,
     form: &'static str,
@@ -30,6 +28,7 @@ struct QuotingCase {
 ///     (`src/xdisp.c:18425-18432`)
 #[test]
 fn compat_text_quoting_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_text_quoting_semantics_matches_gnu_emacs");
     let cases = [
         QuotingCase {
             name: "nil_default_follows_the_utf8_locale",
@@ -125,8 +124,10 @@ fn compat_text_quoting_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let gnu = run_oracle_eval(case.form).expect("GNU Emacs evaluation");
-        let neovm = run_neovm_eval(case.form).expect("NeoVM evaluation");
+        let gnu = harness
+            .run_oracle_eval(case.form)
+            .expect("GNU Emacs evaluation");
+        let neovm = harness.run_neovm_eval(case.form).expect("NeoVM evaluation");
         assert_eq!(
             neovm, gnu,
             "text quoting semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",

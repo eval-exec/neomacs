@@ -1,9 +1,10 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 #[test]
 fn batch_keyboard_macro_drives_character_readers_like_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "batch_keyboard_macro_drives_character_readers_like_gnu_emacs",
+    );
     let form = r#"(progn
   (defun neovm-test-read-char ()
     (interactive)
@@ -30,8 +31,8 @@ fn batch_keyboard_macro_drives_character_readers_like_gnu_emacs() {
         neovm-test-read-event-result
         neovm-test-read-char-exclusive-result))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
 
     assert_eq!(
         neovm, gnu,
@@ -41,6 +42,9 @@ fn batch_keyboard_macro_drives_character_readers_like_gnu_emacs() {
 
 #[test]
 fn minibuffer_recursive_command_starts_with_fresh_command_keys_like_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "minibuffer_recursive_command_starts_with_fresh_command_keys_like_gnu_emacs",
+    );
     let form = r#"(progn
   (defvar neovm-minibuffer-command-keys-log nil)
   (defun neovm-minibuffer-command-keys-record ()
@@ -61,8 +65,8 @@ fn minibuffer_recursive_command_starts_with_fresh_command_keys_like_gnu_emacs() 
   (execute-kbd-macro (kbd "C-c r g"))
   (nreverse neovm-minibuffer-command-keys-log))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
 
     assert_eq!(
         neovm, gnu,
@@ -72,6 +76,9 @@ fn minibuffer_recursive_command_starts_with_fresh_command_keys_like_gnu_emacs() 
 
 #[test]
 fn pre_command_hook_sees_the_previous_macro_command_like_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "pre_command_hook_sees_the_previous_macro_command_like_gnu_emacs",
+    );
     let form = r#"(progn
   (defvar neovm-command-lifecycle-log nil)
   (defun neovm-command-lifecycle-a () (interactive))
@@ -88,8 +95,8 @@ fn pre_command_hook_sees_the_previous_macro_command_like_gnu_emacs() {
   (execute-kbd-macro (kbd "C-c a C-c b"))
   (nreverse neovm-command-lifecycle-log))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
 
     assert_eq!(
         neovm, gnu,
@@ -99,6 +106,9 @@ fn pre_command_hook_sees_the_previous_macro_command_like_gnu_emacs() {
 
 #[test]
 fn batch_keyboard_macro_prefixes_do_not_create_echo_area_buffers_like_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "batch_keyboard_macro_prefixes_do_not_create_echo_area_buffers_like_gnu_emacs",
+    );
     let form = r#"(progn
   (defun neovm-batch-prefix-command () (interactive))
   (let ((global-map (copy-keymap global-map)))
@@ -108,8 +118,8 @@ fn batch_keyboard_macro_prefixes_do_not_create_echo_area_buffers_like_gnu_emacs(
         (get-buffer " *Echo Area 1*")
         (current-message)))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
 
     assert_eq!(
         neovm, gnu,

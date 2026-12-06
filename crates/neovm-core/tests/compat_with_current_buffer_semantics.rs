@@ -1,9 +1,9 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 #[test]
 fn compat_with_current_buffer_macro_shape_matches_gnu_emacs() {
+    let harness =
+        common::CanonicalHarness::new("compat_with_current_buffer_macro_shape_matches_gnu_emacs");
     let form = r#"(let ((fn (symbol-function 'with-current-buffer)))
   (list
    (fboundp 'with-current-buffer)
@@ -15,8 +15,8 @@ fn compat_with_current_buffer_macro_shape_matches_gnu_emacs() {
        (list 1 2)
        'done))))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "with-current-buffer macro shape mismatch:\nGNU: {}\nNeoVM: {}",
@@ -26,6 +26,9 @@ fn compat_with_current_buffer_macro_shape_matches_gnu_emacs() {
 
 #[test]
 fn compat_with_current_buffer_runtime_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new(
+        "compat_with_current_buffer_runtime_semantics_matches_gnu_emacs",
+    );
     let form = r#"(let* ((a (get-buffer-create "wcb-a"))
          (b (get-buffer-create "wcb-b")))
   (save-current-buffer
@@ -46,8 +49,8 @@ fn compat_with_current_buffer_runtime_semantics_matches_gnu_emacs() {
    (buffer-name (current-buffer))
    (buffer-string)))"#;
 
-    let gnu = run_oracle_eval(form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(form).expect("NeoVM evaluation");
+    let gnu = harness.run_oracle_eval(form).expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "with-current-buffer runtime semantics mismatch:\nGNU: {}\nNeoVM: {}",

@@ -76,7 +76,11 @@ fn all_neovm_core_trybuild_drivers_use_os_kernel_lock() {
 
 #[test]
 fn os_file_lock_holds_past_trybuild_stale_threshold_without_busting() {
-    let lock_path = std::env::temp_dir().join(format!(
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "os_file_lock_holds_past_trybuild_stale_threshold_without_bus",
+    )
+    .expect("create owned test scratch");
+    let lock_path = scratch.path().to_path_buf().join(format!(
         "neovm-trybuild-os-lock-test-{}-{:?}.lock",
         std::process::id(),
         std::thread::current().id()

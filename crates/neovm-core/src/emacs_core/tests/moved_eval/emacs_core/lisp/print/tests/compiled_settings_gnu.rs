@@ -3,7 +3,12 @@
 //! evaluator state belongs to the calling test thread; no env writes occur.
 use std::path::PathBuf;
 
-fn oracle(name: &str, form: &str, fixture: &str) {
+fn oracle(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+    fixture: &str,
+) {
     crate::test_utils::init_test_tracing();
     let expected = if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -16,7 +21,7 @@ fn oracle(name: &str, form: &str, fixture: &str) {
             format!(";; -*- lexical-binding: nil; -*-\n(prin1 {form})\n"),
         )
         .expect("GNU probe");
-        let mut command = crate::test_utils::gnu_probe_command();
+        let mut command = test_spawn.gnu_probe_command();
         let output = command
             .args(["-Q", "--batch", "-l"])
             .arg(probe)
@@ -47,7 +52,11 @@ fn oracle(name: &str, form: &str, fixture: &str) {
 
 #[test]
 fn printer_compiled_settings_gnu_compiled_settings() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "printer_compiled_settings_gnu_compiled_settings",
+    );
     oracle(
+        &test_spawn,
         "compiled_settings",
         r###"(let* ((print-length 99) (print-quoted nil) (event nil) (collected nil)
         (printer (byte-compile '(lambda (_object escaping)
@@ -70,7 +79,11 @@ fn printer_compiled_settings_gnu_compiled_settings() {
 
 #[test]
 fn printer_compiled_settings_gnu_compiled_streams() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "printer_compiled_settings_gnu_compiled_streams",
+    );
     oracle(
+        &test_spawn,
         "compiled_streams",
         r###"(let* ((seen nil) (print-quoted t) (print-length 99)
         (sink (byte-compile '(lambda (character) (push character seen)
@@ -100,7 +113,11 @@ fn printer_compiled_settings_gnu_compiled_streams() {
 
 #[test]
 fn printer_compiled_settings_gnu_local_number_tables() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "printer_compiled_settings_gnu_local_number_tables",
+    );
     oracle(
+        &test_spawn,
         "local_number_tables",
         r###"(let ((print-circle t) (print-continuous-numbering t) (print-number-table nil))
   (with-temp-buffer
@@ -126,7 +143,10 @@ fn printer_compiled_settings_gnu_local_number_tables() {
 
 #[test]
 fn printer_compiled_settings_gnu_live_cdr_table() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("printer_compiled_settings_gnu_live_cdr_table");
     oracle(
+        &test_spawn,
         "live_cdr_table",
         r###"(list
  (let ((print-circle nil) (print-unreadable-function (lambda (_o _e) (setq print-circle t) "Q")))
@@ -139,7 +159,11 @@ fn printer_compiled_settings_gnu_live_cdr_table() {
 
 #[test]
 fn printer_compiled_settings_gnu_callback_bind_cleanup() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "printer_compiled_settings_gnu_callback_bind_cleanup",
+    );
     oracle(
+        &test_spawn,
         "callback_bind_cleanup",
         r###"(let* ((function (lambda (_object _escaping) "unused"))
         (print-unreadable-function function)

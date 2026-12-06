@@ -5,21 +5,27 @@
 
 use std::path::PathBuf;
 
-fn gnu_expect(name: &str, form: &str, fixture: &str) -> String {
+fn gnu_expect(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+    fixture: &str,
+) -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         return fixture.trim_end().to_owned();
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    std::fs::create_dir_all(root.join("../../tmp")).expect("GNU oracle temporary directory");
-    let script = root
-        .join("../../tmp")
+    std::fs::create_dir_all(test_spawn.tmpdir()).expect("GNU oracle temporary directory");
+    let script = test_spawn
+        .tmpdir()
         .join(format!("escapes-{name}-{}.el", std::process::id()));
     std::fs::write(
         &script,
         format!("(unless (equal emacs-version \"31.1\") (error \"Expected GNU Emacs 31.1\"))\n(let ((print-length nil) (print-level nil)) (prin1 {form}))\n"),
     )
     .unwrap();
-    let result = crate::test_utils::gnu_refresh_command()
+    let result = test_spawn
+        .gnu_refresh_command()
         .args(["-Q", "--batch", "-l"])
         .arg(script)
         .output()
@@ -40,16 +46,24 @@ fn gnu_expect(name: &str, form: &str, fixture: &str) -> String {
     output.trim_end().to_owned()
 }
 
-pub(super) fn check(name: &str, form: &str, fixture: &str) {
+pub(super) fn check(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+    fixture: &str,
+) {
     crate::test_utils::init_test_tracing();
-    let expected = gnu_expect(name, form, fixture);
+    let expected = gnu_expect(test_spawn, name, form, fixture);
     let actual = crate::test_utils::runtime_startup_eval_one(form);
     assert_eq!(actual, format!("OK {expected}"));
 }
 
 #[test]
 fn rea03_string_escapes_share_character_decoder() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("rea03_string_escapes_share_character_decoder");
     check(
+        &test_spawn,
         "string",
         r#"(mapcar (lambda (source) (condition-case e
         (let ((s (car (read-from-string source))))
@@ -69,7 +83,10 @@ fn rea03_string_escapes_share_character_decoder() {
 
 #[test]
 fn rea04_character_backslash_newline_is_error() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("rea04_character_backslash_newline_is_error");
     check(
+        &test_spawn,
         "newline",
         r#"(mapcar (lambda (source) (condition-case e (read-from-string source) (error e)))
         (list (concat "?\\" (string 10)) (concat "?\\" (string 10) "x")))"#,
@@ -79,7 +96,10 @@ fn rea04_character_backslash_newline_is_error() {
 
 #[test]
 fn rea05_named_characters_use_gnu_names() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("rea05_named_characters_use_gnu_names");
     check(
+        &test_spawn,
         "names",
         r#"(mapcar (lambda (name)
        (list (condition-case e (read-from-string (concat "?\\N{" name "}")) (error e))
@@ -97,7 +117,10 @@ fn rea05_named_characters_use_gnu_names() {
 
 #[test]
 fn rea06_unterminated_names_signal_end_of_file() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("rea06_unterminated_names_signal_end_of_file");
     check(
+        &test_spawn,
         "eof",
         r#"(mapcar (lambda (source) (condition-case e (read-from-string source) (error e)))
        '("?\\N{LATIN SMALL LETTER A" "\"\\N{" "\"\\N{LATIN SMALL LETTER A"))"#,
@@ -107,7 +130,11 @@ fn rea06_unterminated_names_signal_end_of_file() {
 
 #[test]
 fn self_contained_escapes_match_gnu_for_every_ascii_character() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "self_contained_escapes_match_gnu_for_every_ascii_character",
+    );
     check(
+        &test_spawn,
         "ascii-self-contained",
         r#"(list
   (let (out)

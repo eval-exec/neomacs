@@ -180,18 +180,24 @@ fn gnu_program(cases: &[Case], mutation_kind: Mutation) -> String {
     program
 }
 
-fn gnu_expect(name: &str, program: &str, fixture: &str) -> String {
+fn gnu_expect(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    program: &str,
+    fixture: &str,
+) -> String {
     if std::env::var("UPDATE_EXPECT").as_deref() != Ok("1") {
         return fixture.trim_end().to_owned();
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let tmp = root.join("../../tmp");
+    let tmp = test_spawn.tmpdir();
     std::fs::create_dir_all(&tmp).expect("oracle temporary directory");
     let script = tmp.join(format!("gnu-opcodes-{name}-{}.el", std::process::id()));
     std::fs::write(&script, format!(
         ";;; -*- lexical-binding: t; -*-\n(require 'bytecomp)\n(let ((print-length nil) (print-level nil)) (prin1 {program}))\n"
     )).expect("GNU oracle input");
-    let output = crate::test_utils::gnu_probe_command()
+    let output = test_spawn
+        .gnu_probe_command()
         .args(["--batch", "-Q", "-l"])
         .arg(&script)
         .output()
@@ -349,7 +355,10 @@ fn run_cases_with_constant_pool(
     print_value(&Value::list(rows))
 }
 
-fn constant_pool_builtin_matches_gnu(mode: Mode) {
+fn constant_pool_builtin_matches_gnu(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    mode: Mode,
+) {
     let upcase = &OPCODES[10..11];
     for (name, kind, fixture) in [
         (
@@ -363,7 +372,7 @@ fn constant_pool_builtin_matches_gnu(mode: Mode) {
             include_str!("primitive_opcode_cells/constant-builtin-defalias.expect"),
         ),
     ] {
-        let expected = gnu_expect(name, &gnu_program(upcase, kind), fixture);
+        let expected = gnu_expect(test_spawn, name, &gnu_program(upcase, kind), fixture);
         assert_eq!(
             run_cases_with_constant_pool(upcase, kind, mode, true),
             expected,
@@ -374,23 +383,36 @@ fn constant_pool_builtin_matches_gnu(mode: Mode) {
 
 #[test]
 fn gnu_primitive_constant_pool_builtin_vm() {
-    constant_pool_builtin_matches_gnu(Mode::Vm);
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_primitive_constant_pool_builtin_vm");
+    constant_pool_builtin_matches_gnu(&test_spawn, Mode::Vm);
 }
 
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_primitive_constant_pool_builtin_jit() {
-    constant_pool_builtin_matches_gnu(Mode::Jit);
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_primitive_constant_pool_builtin_jit");
+    constant_pool_builtin_matches_gnu(&test_spawn, Mode::Jit);
 }
 
-fn assert_cases(name: &str, cases: &[Case], kind: Mutation, mode: Mode, fixture: &str) {
-    let expected = gnu_expect(name, &gnu_program(cases, kind), fixture);
+fn assert_cases(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    cases: &[Case],
+    kind: Mutation,
+    mode: Mode,
+    fixture: &str,
+) {
+    let expected = gnu_expect(test_spawn, name, &gnu_program(cases, kind), fixture);
     assert_eq!(run_cases(cases, kind, mode), expected, "{kind:?} {mode:?}");
 }
 
 #[test]
 fn gnu_primitive_opcode_advice_vm() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("gnu_primitive_opcode_advice_vm");
     assert_cases(
+        &test_spawn,
         "advice",
         OPCODES,
         Mutation::Advice,
@@ -401,7 +423,9 @@ fn gnu_primitive_opcode_advice_vm() {
 
 #[test]
 fn gnu_primitive_opcode_defalias_vm() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("gnu_primitive_opcode_defalias_vm");
     assert_cases(
+        &test_spawn,
         "defalias",
         OPCODES,
         Mutation::Defalias,
@@ -413,7 +437,9 @@ fn gnu_primitive_opcode_defalias_vm() {
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_primitive_opcode_advice_jit() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("gnu_primitive_opcode_advice_jit");
     assert_cases(
+        &test_spawn,
         "advice",
         OPCODES,
         Mutation::Advice,
@@ -425,7 +451,10 @@ fn gnu_primitive_opcode_advice_jit() {
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_primitive_opcode_defalias_jit() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_primitive_opcode_defalias_jit");
     assert_cases(
+        &test_spawn,
         "defalias",
         OPCODES,
         Mutation::Defalias,
@@ -436,7 +465,10 @@ fn gnu_primitive_opcode_defalias_jit() {
 
 #[test]
 fn gnu_primitive_bcall_keeps_advice_vm() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_primitive_bcall_keeps_advice_vm");
     assert_cases(
+        &test_spawn,
         "bcall-advice",
         std::slice::from_ref(&BCALL),
         Mutation::Advice,
@@ -447,7 +479,10 @@ fn gnu_primitive_bcall_keeps_advice_vm() {
 
 #[test]
 fn gnu_primitive_bcall_keeps_defalias_vm() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_primitive_bcall_keeps_defalias_vm");
     assert_cases(
+        &test_spawn,
         "bcall-defalias",
         std::slice::from_ref(&BCALL),
         Mutation::Defalias,
@@ -459,7 +494,10 @@ fn gnu_primitive_bcall_keeps_defalias_vm() {
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_primitive_bcall_keeps_advice_jit() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_primitive_bcall_keeps_advice_jit");
     assert_cases(
+        &test_spawn,
         "bcall-advice",
         std::slice::from_ref(&BCALL),
         Mutation::Advice,
@@ -471,7 +509,10 @@ fn gnu_primitive_bcall_keeps_advice_jit() {
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_primitive_bcall_keeps_defalias_jit() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("gnu_primitive_bcall_keeps_defalias_jit");
     assert_cases(
+        &test_spawn,
         "bcall-defalias",
         std::slice::from_ref(&BCALL),
         Mutation::Defalias,
@@ -581,7 +622,10 @@ const SINK_OBSERVE: &str =
     "(progn (make-string 64 ?z) (list gnuop--sink-result gnuop--sink-calls))";
 
 #[cfg(feature = "jit")]
-fn sink_cannot_call_advised_aset(all_passes: bool) {
+fn sink_cannot_call_advised_aset(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    all_passes: bool,
+) {
     use crate::emacs_core::jit::compile::NativeRun;
     use neovm_eval::test_support::authority::{
         TestOptAdmit, TestOptMode, TestRegallocPolicy, compile_feedback_upgrade_for_test,
@@ -615,6 +659,7 @@ fn sink_cannot_call_advised_aset(all_passes: bool) {
     force_opt_early_name_for_test(Some("off"));
     force_profit_gate_for_test(false);
     let expected = gnu_expect(
+        test_spawn,
         "sink",
         &format!(
             "(progn {SINK_SETUP} {SINK_ADVICE} {SINK_ARGS}
@@ -681,13 +726,19 @@ fn sink_cannot_call_advised_aset(all_passes: bool) {
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_primitive_opcode_sink_ignores_collecting_aset_advice() {
-    sink_cannot_call_advised_aset(false);
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_primitive_opcode_sink_ignores_collecting_aset_advice",
+    );
+    sink_cannot_call_advised_aset(&test_spawn, false);
 }
 
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_primitive_opcode_all_passes_ignore_collecting_aset_advice() {
-    sink_cannot_call_advised_aset(true);
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_primitive_opcode_all_passes_ignore_collecting_aset_advice",
+    );
+    sink_cannot_call_advised_aset(&test_spawn, true);
 }
 
 const INSERT_SETUP: &str = r#"(progn
@@ -709,8 +760,12 @@ const INSERT_SETUP: &str = r#"(progn
   (setq gnuop--insert-args (list "abc" (make-string 64 ?a))))"#;
 const INSERT_OBSERVE: &str = "(progn (make-string 64 ?z) (list gnuop--insert-result (buffer-string) (nreverse gnuop--hook-log)))";
 
-fn primitive_insert_keeps_its_collecting_hooks(mode: Mode) {
+fn primitive_insert_keeps_its_collecting_hooks(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    mode: Mode,
+) {
     let expected = gnu_expect(
+        test_spawn,
         "insert-hooks",
         &format!(
             "(progn {INSERT_SETUP}
@@ -756,11 +811,17 @@ fn primitive_insert_keeps_its_collecting_hooks(mode: Mode) {
 
 #[test]
 fn gnu_primitive_insert_still_runs_collecting_hooks_vm() {
-    primitive_insert_keeps_its_collecting_hooks(Mode::Vm);
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_primitive_insert_still_runs_collecting_hooks_vm",
+    );
+    primitive_insert_keeps_its_collecting_hooks(&test_spawn, Mode::Vm);
 }
 
 #[cfg(feature = "jit")]
 #[test]
 fn gnu_primitive_insert_still_runs_collecting_hooks_jit() {
-    primitive_insert_keeps_its_collecting_hooks(Mode::Jit);
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "gnu_primitive_insert_still_runs_collecting_hooks_jit",
+    );
+    primitive_insert_keeps_its_collecting_hooks(&test_spawn, Mode::Jit);
 }

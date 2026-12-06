@@ -1,15 +1,15 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct BufferLocalsCase {
     name: &'static str,
     form: &'static str,
 }
 
-fn run_case(case: BufferLocalsCase) {
-    let gnu = run_oracle_eval(case.form).expect("GNU Emacs evaluation");
-    let neovm = run_neovm_eval(case.form).expect("NeoVM evaluation");
+fn run_case(harness: &common::CanonicalHarness, case: BufferLocalsCase) {
+    let gnu = harness
+        .run_oracle_eval(case.form)
+        .expect("GNU Emacs evaluation");
+    let neovm = harness.run_neovm_eval(case.form).expect("NeoVM evaluation");
     assert_eq!(
         neovm, gnu,
         "buffer locals semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",
@@ -19,9 +19,14 @@ fn run_case(case: BufferLocalsCase) {
 
 #[test]
 fn compat_buffer_local_value_and_void_binding_matches_gnu_emacs() {
-    run_case(BufferLocalsCase {
-        name: "buffer_local_value_and_void_binding",
-        form: r#"(let ((buf (get-buffer-create " *compat-buffer-local-value*")))
+    let harness = common::CanonicalHarness::new(
+        "compat_buffer_local_value_and_void_binding_matches_gnu_emacs",
+    );
+    run_case(
+        &harness,
+        BufferLocalsCase {
+            name: "buffer_local_value_and_void_binding",
+            form: r#"(let ((buf (get-buffer-create " *compat-buffer-local-value*")))
   (unwind-protect
       (progn
         (set-buffer buf)
@@ -36,14 +41,19 @@ fn compat_buffer_local_value_and_void_binding_matches_gnu_emacs() {
          (buffer-local-value 'compat-bound-local buf)
          (buffer-local-value 'compat-default-local buf)))
     (kill-buffer buf)))"#,
-    });
+        },
+    );
 }
 
 #[test]
 fn compat_buffer_local_variables_shape_matches_gnu_emacs() {
-    run_case(BufferLocalsCase {
-        name: "buffer_local_variables_shape",
-        form: r#"(let ((buf (get-buffer-create " *compat-buffer-local-vars*")))
+    let harness =
+        common::CanonicalHarness::new("compat_buffer_local_variables_shape_matches_gnu_emacs");
+    run_case(
+        &harness,
+        BufferLocalsCase {
+            name: "buffer_local_variables_shape",
+            form: r#"(let ((buf (get-buffer-create " *compat-buffer-local-vars*")))
   (unwind-protect
       (progn
         (set-buffer buf)
@@ -58,14 +68,20 @@ fn compat_buffer_local_variables_shape_matches_gnu_emacs() {
            (assq 'buffer-read-only locals)
            (assq 'buffer-undo-list locals))))
     (kill-buffer buf)))"#,
-    });
+        },
+    );
 }
 
 #[test]
 fn compat_kill_all_local_variables_resets_current_buffer_matches_gnu_emacs() {
-    run_case(BufferLocalsCase {
-        name: "kill_all_local_variables_resets_current_buffer",
-        form: r#"(let ((buf (get-buffer-create " *compat-kill-all-locals*")))
+    let harness = common::CanonicalHarness::new(
+        "compat_kill_all_local_variables_resets_current_buffer_matches_gnu_emacs",
+    );
+    run_case(
+        &harness,
+        BufferLocalsCase {
+            name: "kill_all_local_variables_resets_current_buffer",
+            form: r#"(let ((buf (get-buffer-create " *compat-kill-all-locals*")))
   (unwind-protect
       (progn
         (set-buffer buf)
@@ -89,28 +105,40 @@ fn compat_kill_all_local_variables_resets_current_buffer_matches_gnu_emacs() {
          (local-variable-p 'buffer-read-only buf)
          (local-variable-p 'truncate-lines buf)))
     (kill-buffer buf)))"#,
-    });
+        },
+    );
 }
 
 #[test]
 fn compat_dynamic_lambda_parameter_preserves_forwarded_buffer_slot_matches_gnu_emacs() {
-    run_case(BufferLocalsCase {
-        name: "dynamic_lambda_parameter_preserves_forwarded_buffer_slot",
-        form: r#"(with-temp-buffer
+    let harness = common::CanonicalHarness::new(
+        "compat_dynamic_lambda_parameter_preserves_forwarded_buffer_slot_matches_gnu_emacs",
+    );
+    run_case(
+        &harness,
+        BufferLocalsCase {
+            name: "dynamic_lambda_parameter_preserves_forwarded_buffer_slot",
+            form: r#"(with-temp-buffer
   (setq mode-name "Outer")
   (let ((during (funcall '(lambda (mode-name) mode-name) "Inner")))
     (list during
           (condition-case err mode-name (error (car err)))
           (boundp 'mode-name)
           (local-variable-p 'mode-name))))"#,
-    });
+        },
+    );
 }
 
 #[test]
 fn compat_dynamic_bytecode_parameter_preserves_forwarded_buffer_slot_matches_gnu_emacs() {
-    run_case(BufferLocalsCase {
-        name: "dynamic_bytecode_parameter_preserves_forwarded_buffer_slot",
-        form: r#"(with-temp-buffer
+    let harness = common::CanonicalHarness::new(
+        "compat_dynamic_bytecode_parameter_preserves_forwarded_buffer_slot_matches_gnu_emacs",
+    );
+    run_case(
+        &harness,
+        BufferLocalsCase {
+            name: "dynamic_bytecode_parameter_preserves_forwarded_buffer_slot",
+            form: r#"(with-temp-buffer
   (setq mode-name "Outer")
   (let* ((fn (byte-compile '(lambda (mode-name) mode-name)))
          (during (funcall fn "Inner")))
@@ -118,14 +146,20 @@ fn compat_dynamic_bytecode_parameter_preserves_forwarded_buffer_slot_matches_gnu
           (condition-case err mode-name (error (car err)))
           (boundp 'mode-name)
           (local-variable-p 'mode-name))))"#,
-    });
+        },
+    );
 }
 
 #[test]
 fn compat_kill_all_local_variables_preserves_partial_permanent_local_hooks_matches_gnu_emacs() {
-    run_case(BufferLocalsCase {
-        name: "kill_all_local_variables_preserves_partial_permanent_local_hooks",
-        form: r#"(let ((buf (get-buffer-create " *compat-kill-local-hook*")))
+    let harness = common::CanonicalHarness::new(
+        "compat_kill_all_local_variables_preserves_partial_permanent_local_hooks_matches_gnu_emacs",
+    );
+    run_case(
+        &harness,
+        BufferLocalsCase {
+            name: "kill_all_local_variables_preserves_partial_permanent_local_hooks",
+            form: r#"(let ((buf (get-buffer-create " *compat-kill-local-hook*")))
   (unwind-protect
       (with-current-buffer buf
         (fset 'compat--keep-local-hook (lambda (&rest _) nil))
@@ -139,14 +173,18 @@ fn compat_kill_all_local_variables_preserves_partial_permanent_local_hooks_match
          (local-variable-p 'compat--mixed-hook buf)
          (get 'compat--mixed-hook 'permanent-local)))
     (kill-buffer buf)))"#,
-    });
+        },
+    );
 }
 
 #[test]
 fn compat_buffer_slot_locality_matches_gnu_emacs() {
-    run_case(BufferLocalsCase {
-        name: "buffer_slot_locality",
-        form: r#"(let ((parent (get-buffer-create " *compat-buffer-slot-parent*"))
+    let harness = common::CanonicalHarness::new("compat_buffer_slot_locality_matches_gnu_emacs");
+    run_case(
+        &harness,
+        BufferLocalsCase {
+            name: "buffer_slot_locality",
+            form: r#"(let ((parent (get-buffer-create " *compat-buffer-slot-parent*"))
       (child nil))
   (unwind-protect
       (progn
@@ -168,14 +206,20 @@ fn compat_buffer_slot_locality_matches_gnu_emacs() {
     (when child
       (kill-buffer child))
     (kill-buffer parent)))"#,
-    });
+        },
+    );
 }
 
 #[test]
 fn compat_make_indirect_buffer_clone_metadata_matches_gnu_emacs() {
-    run_case(BufferLocalsCase {
-        name: "make_indirect_buffer_clone_metadata",
-        form: r#"(let ((base (get-buffer-create " *compat-indirect-base*")))
+    let harness = common::CanonicalHarness::new(
+        "compat_make_indirect_buffer_clone_metadata_matches_gnu_emacs",
+    );
+    run_case(
+        &harness,
+        BufferLocalsCase {
+            name: "make_indirect_buffer_clone_metadata",
+            form: r#"(let ((base (get-buffer-create " *compat-indirect-base*")))
   (unwind-protect
       (progn
         (set-buffer base)
@@ -192,14 +236,20 @@ fn compat_make_indirect_buffer_clone_metadata_matches_gnu_emacs() {
                  (with-current-buffer indirect (buffer-string))))
             (kill-buffer indirect))))
     (kill-buffer base)))"#,
-    });
+        },
+    );
 }
 
 #[test]
 fn compat_save_current_buffer_restores_current_buffer_locals_matches_gnu_emacs() {
-    run_case(BufferLocalsCase {
-        name: "save_current_buffer_restores_current_buffer_locals",
-        form: r#"(let ((a (get-buffer-create " *compat-current-a*"))
+    let harness = common::CanonicalHarness::new(
+        "compat_save_current_buffer_restores_current_buffer_locals_matches_gnu_emacs",
+    );
+    run_case(
+        &harness,
+        BufferLocalsCase {
+            name: "save_current_buffer_restores_current_buffer_locals",
+            form: r#"(let ((a (get-buffer-create " *compat-current-a*"))
       (b (get-buffer-create " *compat-current-b*")))
   (unwind-protect
       (progn
@@ -226,5 +276,6 @@ fn compat_save_current_buffer_restores_current_buffer_locals_matches_gnu_emacs()
          (buffer-string)))
     (kill-buffer b)
     (kill-buffer a)))"#,
-    });
+        },
+    );
 }

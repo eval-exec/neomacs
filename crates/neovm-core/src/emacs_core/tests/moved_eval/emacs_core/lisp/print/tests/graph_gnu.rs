@@ -5,11 +5,20 @@
 use crate::emacs_core::print::print_value;
 use std::path::PathBuf;
 
-fn compare(name: &str, form: &str, saved: &str) {
+fn compare(
+    test_spawn: &crate::test_utils::CanonicalTestSpawn,
+    name: &str,
+    form: &str,
+    saved: &str,
+) {
     crate::test_utils::init_test_tracing();
     let expected = if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let script = root.join(format!("../../tmp/graph-{name}-{}.el", std::process::id()));
+        let script = test_spawn.tmpdir().join(
+            std::path::Path::new(&format!("../../tmp/graph-{name}-{}.el", std::process::id()))
+                .file_name()
+                .expect("temporary script filename"),
+        );
         std::fs::write(
             &script,
             format!(
@@ -17,7 +26,7 @@ fn compare(name: &str, form: &str, saved: &str) {
             ),
         )
         .unwrap();
-        let mut command = crate::test_utils::gnu_probe_command();
+        let mut command = test_spawn.gnu_probe_command();
         let output = command
             .args(["-Q", "--batch", "-l"])
             .arg(script)
@@ -46,7 +55,9 @@ fn compare(name: &str, form: &str, saved: &str) {
 
 #[test]
 fn char_table_graph_and_limits() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("char_table_graph_and_limits");
     compare(
+        &test_spawn,
         "chartable",
         r##"(let ((ct (make-char-table 'foo)) (x (list 1)))
       (aset ct ?a x) (aset ct ?b x)
@@ -59,7 +70,9 @@ fn char_table_graph_and_limits() {
 
 #[test]
 fn char_table_self_containment() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("char_table_self_containment");
     compare(
+        &test_spawn,
         "self",
         r##"(let ((ct (make-char-table 'foo))) (aset ct ?a ct)
       (list (length (prin1-to-string ct))
@@ -70,7 +83,9 @@ fn char_table_self_containment() {
 
 #[test]
 fn object_level_accounting() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("object_level_accounting");
     compare(
+        &test_spawn,
         "level",
         r##"(list
       (let ((print-level 1)) (prin1-to-string (propertize "abc" 'face 'bold)))
@@ -84,7 +99,9 @@ fn object_level_accounting() {
 
 #[test]
 fn closure_slot_limits() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("closure_slot_limits");
     compare(
+        &test_spawn,
         "closure",
         r##"(list
       (let ((print-length 1)) (prin1-to-string (car (read-from-string "#[(x y) ((list x) y) (t)]"))))
@@ -95,7 +112,9 @@ fn closure_slot_limits() {
 
 #[test]
 fn circular_tail_uses_cons_identity() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("circular_tail_uses_cons_identity");
     compare(
+        &test_spawn,
         "tail",
         r##"(list
       (let ((x (list 'a 'a 'a 'a))) (setcdr (nthcdr 3 x) (cdr x)) (prin1-to-string x))
@@ -106,7 +125,9 @@ fn circular_tail_uses_cons_identity() {
 
 #[test]
 fn depth_limit_matches_gnu() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("depth_limit_matches_gnu");
     compare(
+        &test_spawn,
         "depth",
         r##"(let (results)
       (dolist (kind '(list vector record backquote))
@@ -125,7 +146,9 @@ fn depth_limit_matches_gnu() {
 
 #[test]
 fn number_table_survives_print() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new("number_table_survives_print");
     compare(
+        &test_spawn,
         "numbers",
         r##"(list
           (let ((print-circle t) (print-continuous-numbering nil) (print-number-table nil) (x (list 1)))
@@ -175,7 +198,10 @@ fn standalone_circular_tail_uses_gnu_brent_identity() {
 
 #[test]
 fn closure_sharing_preserves_slot_identity() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("closure_sharing_preserves_slot_identity");
     compare(
+        &test_spawn,
         "closure_sharing",
         r###"(let ((print-circle t)) (prin1-to-string (car (read-from-string "(#1=(x) #[#1# ((list x)) (t)])"))))"###,
         include_str!("graph_closure_sharing.expect"),
@@ -184,7 +210,10 @@ fn closure_sharing_preserves_slot_identity() {
 
 #[test]
 fn hash_callbacks_read_live_physical_slots() {
+    let test_spawn =
+        crate::test_utils::CanonicalTestSpawn::new("hash_callbacks_read_live_physical_slots");
     compare(
+        &test_spawn,
         "hash_mutation",
         r###"(list
   (let* ((h (make-hash-table :test 'eq))
@@ -213,7 +242,11 @@ fn hash_callbacks_read_live_physical_slots() {
 // Append this fragment to tests/graph_gnu.rs; fixture comes only from GNU.
 #[test]
 fn closure_reentry_does_not_share_traversal_stack() {
+    let test_spawn = crate::test_utils::CanonicalTestSpawn::new(
+        "closure_reentry_does_not_share_traversal_stack",
+    );
     compare(
+        &test_spawn,
         "closure_reentry",
         r##"(mapcar
   (lambda (circle)

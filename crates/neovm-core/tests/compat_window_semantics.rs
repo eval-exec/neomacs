@@ -1,7 +1,5 @@
 use crate::common;
 
-use common::{run_neovm_eval, run_oracle_eval};
-
 struct WindowCase {
     name: &'static str,
     form: &'static str,
@@ -9,6 +7,7 @@ struct WindowCase {
 
 #[test]
 fn compat_window_semantics_matches_gnu_emacs() {
+    let harness = common::CanonicalHarness::new("compat_window_semantics_matches_gnu_emacs");
     let cases = [
         WindowCase {
             name: "window_tree_navigation_and_normal_size",
@@ -425,8 +424,10 @@ fn compat_window_semantics_matches_gnu_emacs() {
     ];
 
     for case in cases {
-        let gnu = run_oracle_eval(case.form).expect("GNU Emacs evaluation");
-        let neovm = run_neovm_eval(case.form).expect("NeoVM evaluation");
+        let gnu = harness
+            .run_oracle_eval(case.form)
+            .expect("GNU Emacs evaluation");
+        let neovm = harness.run_neovm_eval(case.form).expect("NeoVM evaluation");
         assert_eq!(
             neovm, gnu,
             "window semantics mismatch for {}:\nGNU: {}\nNeoVM: {}",
