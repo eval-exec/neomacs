@@ -3622,7 +3622,7 @@ fn a2b_panicking_owner_unwind_retires_live_book_and_finishes_cleanly() {
     use super::keeper_driver::{ChannelPort, Driver, DriverEnd, KeeperMsg};
     use super::owned_source::{era_fixture, keeper_serve};
     use super::owner_book::OwnerAlloc;
-    use super::serial_park::{KeeperPort, LendGuard, PortRefusal};
+    use super::serial_park::{KeeperPort, LendGuard, PortRefusal, RootlessTurnWitness};
     use super::serial_ticket::SerialDestination;
     use neovm_value::tagged::gc::RegistrationError;
     use neovm_value::value::Value;
@@ -3671,10 +3671,10 @@ fn a2b_panicking_owner_unwind_retires_live_book_and_finishes_cleanly() {
                     assert!(book.alloc_cons(Value::fixnum(1), Value::fixnum(2)).is_none());
                     let _closed = book.close(port.mutator_view()).expect("close empty book");
                     let (grant, lend) = loop {
-                        match port.request_turn() {
+                        match port.request_turn_rootless(&RootlessTurnWitness::for_test()) {
                             Ok(pair) => break pair,
                             Err(PortRefusal::Retry) => std::thread::yield_now(),
-                            Err(err) => panic!("request_turn failed: {err:?}"),
+                            Err(err) => panic!("request_turn_rootless failed: {err:?}"),
                         }
                     };
                     let mut seat = SerialDestination::new(grant.ticket.identity());
