@@ -756,8 +756,10 @@ pub struct CommandSpec {
 
 impl CommandSpec {
     pub fn env_value(&self, key: &str) -> Option<&str> {
+        // Match Command::envs: later per-case overrides replace defaults.
         self.env
             .iter()
+            .rev()
             .find_map(|(candidate, value)| (candidate == key).then_some(value.as_str()))
     }
 }

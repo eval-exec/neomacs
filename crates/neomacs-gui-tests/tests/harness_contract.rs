@@ -9,6 +9,21 @@ use neomacs_gui_tests::{
 };
 
 #[test]
+fn command_environment_lookup_prefers_case_over_default() {
+    let command = neomacs_gui_tests::CommandSpec {
+        program: PathBuf::from("unused-editor"),
+        args: Vec::new(),
+        env: vec![
+            ("TMPDIR".to_string(), "/default-tmp".to_string()),
+            ("LC_ALL".to_string(), "C".to_string()),
+            ("TMPDIR".to_string(), "/case-tmp".to_string()),
+        ],
+    };
+    assert_eq!(command.env_value("TMPDIR"), Some("/case-tmp"));
+    assert_eq!(command.env_value("LC_ALL"), Some("C"));
+}
+
+#[test]
 fn a_full_capability_set_names_every_capability() {
     let set = CapabilitySet::from_capabilities(&Capability::all());
     // Literal slugs, not `Capability::slug`: the names are the manifest/CI
