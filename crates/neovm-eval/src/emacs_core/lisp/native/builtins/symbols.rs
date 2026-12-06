@@ -5566,6 +5566,9 @@ pub fn builtin_internal_subr_documentation(args: Vec<Value>) -> EvalResult {
     // `function-documentation' caller checks for `t' and signals
     // `invalid-function'.
     let func = args[0];
+    if let Some(mf) = func.as_module_function() {
+        return Ok(mf.documentation());
+    }
     let Some(subr) = super::super::subr_docs::SnarfedSubr::of(func) else {
         return Ok(Value::T);
     };
