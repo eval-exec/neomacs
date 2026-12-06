@@ -261,7 +261,10 @@ fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
     // at `(parent_native_left + 20, parent_native_top + 30)`.
     let neo_parent = &neo[2];
     let neo_child = &neo[3];
-    assert_eq!(neo_child.title_h, 0, "child frame must have 0 title-bar height:\n{neo_out}");
+    assert_eq!(
+        neo_child.title_h, 0,
+        "child frame must have 0 title-bar height:\n{neo_out}"
+    );
     assert_eq!(
         (neo_child.outer[0], neo_child.outer[1]),
         (neo_parent.native[0] + 20, neo_parent.native[1] + 30),
