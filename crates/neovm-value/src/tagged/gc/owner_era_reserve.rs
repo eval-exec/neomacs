@@ -320,6 +320,20 @@ impl ClosedConsReserve {
         self.owner.map(ReserveOwner::registration)
     }
 
+    /// Heap identity of the most recent grant on this closed reserve, if any.
+    #[inline]
+    pub(in crate::tagged::gc) const fn heap_identity(&self) -> Option<HeapIdentity> {
+        self.heap
+    }
+
+    /// Whether this closed reserve still holds at least one leased cons block.
+    #[inline]
+    pub(in crate::tagged::gc) fn holds_reserve(&self) -> bool {
+        self.cons
+            .as_ref()
+            .is_some_and(|lease| !lock_blocks(lease).is_empty())
+    }
+
     /// Resume exclusive cursor ownership after receiving the book by value.
     pub fn into_active(self) -> OwnerEraReserve {
         let mut carried = self;

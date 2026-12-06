@@ -1,0 +1,19 @@
+error[E0599]: the associated function or constant `transfer` exists for struct `ThreadTransfer<OwnerReservesDrained>`, but its trait bounds were not satisfied
+ --> tests/p1rv_ui/owner_reserves_drained_cannot_cross_threads.rs:8:45
+  |
+8 |     ThreadTransfer::<OwnerReservesDrained>::transfer(drained);
+  |                                             ^^^^^^^^ associated function or constant cannot be called on `ThreadTransfer<OwnerReservesDrained>` due to unsatisfied trait bounds
+  |
+ ::: $WORKSPACE/crates/neovm-value/src/tagged/gc/mutator_registration.rs
+  |
+  | pub struct OwnerReservesDrained {
+  | ------------------------------- doesn't satisfy `OwnerReservesDrained: Send`
+  |
+ ::: tests/p1rv_ui/../thread_safety_ui/support/thread_bounds.rs
+  |
+  | pub struct ThreadTransfer<T>(PhantomData<T>);
+  | ---------------------------- associated function or constant `transfer` not found for this struct
+  |
+  = note: the following trait bounds were not satisfied:
+          `*const (): Send`
+          which is required by `OwnerReservesDrained: Send`

@@ -17,7 +17,7 @@ use std::num::NonZeroU64;
 use crate::emacs_core::jit::parallel::{NmjitCodeRegistry, NmjitRegistryError};
 use neovm_value::tagged::gc::{
     AllStopped, CollectionError, CollectionReport, HeapIdentity, MutatorKey, MutatorPermit,
-    ParallelHeapEra, RegistrationError, RendezvousError, StopAttempt,
+    OwnerReservesDrained, ParallelHeapEra, RegistrationError, RendezvousError, StopAttempt,
 };
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -110,6 +110,15 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
             grace_stats: Arc::new(EraGraceStats::default()),
             last_grace_reclaim_epoch: std::cell::Cell::new(None),
         }
+    }
+
+    /// Reclaim retired owner cons reserves and mint the [`OwnerReservesDrained`]
+    /// proof required by `with_production_era` -> `era.finish_drained`.
+    pub(crate) fn drain_owner_reserves_for_finish(
+        &self,
+    ) -> Result<OwnerReservesDrained, RegistrationError> {
+        self.era
+            .drain_owner_cons_reserves_for_finish(std::iter::empty())
     }
 
     pub(crate) fn nmjit_registry(&self) -> &Arc<NmjitCodeRegistry> {
@@ -535,7 +544,9 @@ pub(crate) fn keeper_serve<R: HeapTransferCompletion>(
     let (transfer, result) = transfer
         .with_production_era(|era| {
             let keeper = KeeperEra::new(era);
-            body(&keeper)
+            let result = body(&keeper);
+            let drained = keeper.drain_owner_reserves_for_finish()?;
+            Ok((result, drained))
         })
         .map_err(KeeperStartFailure::Scoped)?;
     let end = ReturnedEraEnd::from_transfer(transfer).map_err(KeeperStartFailure::Return)?;

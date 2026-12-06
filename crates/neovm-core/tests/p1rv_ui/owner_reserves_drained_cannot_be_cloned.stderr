@@ -1,0 +1,5 @@
+error[E0599]: no method named `clone` found for struct `OwnerReservesDrained` in the current scope
+ --> tests/p1rv_ui/owner_reserves_drained_cannot_be_cloned.rs:4:26
+  |
+4 |     let second = drained.clone();
+  |                          ^^^^^ method not found in `OwnerReservesDrained`

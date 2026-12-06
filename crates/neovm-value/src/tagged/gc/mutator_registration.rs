@@ -237,6 +237,27 @@ impl From<YoungRegistryError> for RegistrationError {
 // Heap/owner pairs and local registration ordinals can recur in a later era.
 // A checked generation never does, including for the frozen legacy entry.
 static NEXT_REGISTRATION_GENERATION: AtomicU64 = AtomicU64::new(1);
+// Process-unique monotonic era identifier for binding `OwnerReservesDrained`
+// proofs to one exact `ParallelHeapEra` instance.
+static NEXT_ERA_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Sealed, single-use proof that all retired owner cons reserves for one live
+/// parallel era have been reclaimed and the heap holds zero live owner cons
+/// leases as of `grant_epoch`.
+///
+/// Minted solely by [`ParallelHeapEra::drain_owner_cons_reserves_for_finish`]
+/// on the keeper thread and consumed by [`ParallelHeapEra::finish_drained`].
+/// `!Copy + !Clone + !Send + !Sync` and unforgeable outside this module.
+#[must_use = "pass OwnerReservesDrained to ParallelHeapEra::finish_drained"]
+#[derive(Debug)]
+pub struct OwnerReservesDrained {
+    era_id: NonZeroU64,
+    heap: HeapIdentity,
+    grant_epoch: u64,
+    _not_send_sync: PhantomData<*const ()>,
+}
+
+static_assertions::assert_not_impl_any!(OwnerReservesDrained: Copy, Clone, Send, Sync);
 
 fn issue_generation(counter: &AtomicU64) -> Result<NonZeroU64, RegistrationError> {
     let issued = counter
@@ -561,6 +582,7 @@ struct OwnerConsRetireQueue {
 }
 
 struct Registry {
+    era_id: NonZeroU64,
     heap: HeapIdentity,
     world: HeapIdentity,
     gate: GateLine,
@@ -575,6 +597,9 @@ struct Registry {
     root_epoch: super::FacadeEpochRetention,
     cons_catalog: super::cons_storage::ConsCatalog,
     symbols: symbol_authority::SymbolSidecar,
+    /// Monotonic counter incremented on every owner-cons reserve grant so a
+    /// pre-grant `OwnerReservesDrained` proof cannot finish a post-grant era.
+    owner_cons_grant_epoch: AtomicU64,
     /// Registration-tagged leases and retired registrations handed to the
     /// keeper. The owner thread has no heap loan, so blocks are returned by
     /// `EraCore::reclaim_retired_owner_cons` or the next full stop walk.
@@ -622,6 +647,7 @@ impl Registry {
             return Err(super::ReserveError::NotOwnersBook);
         }
         entry.active_cons_book_id.store(book_id, Ordering::Release);
+        self.owner_cons_grant_epoch.fetch_add(1, Ordering::Release);
         Ok(())
     }
 
@@ -1060,6 +1086,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                 weak_sweep: None,
                 keeper: Some(keeper),
                 registry: Some(Arc::new(Registry {
+                    era_id: issue_generation(&NEXT_ERA_ID).expect("era identity counter exhausted"),
                     heap,
                     world: heap,
                     gate: GateLine {
@@ -1085,6 +1112,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                     root_epoch,
                     cons_catalog: super::cons_storage::ConsCatalog::new(heap),
                     symbols,
+                    owner_cons_grant_epoch: AtomicU64::new(0),
                     owner_cons_retire: std::sync::Mutex::new(OwnerConsRetireQueue::default()),
                 })),
                 _thread: PhantomData,
@@ -1305,6 +1333,138 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             .expect("retired owner cons queue")
             .retired
             .len()
+    }
+
+    /// Reclaim all retired owner cons leases — both registrations queued by
+    /// `retire_rooted` and closed reserves submitted through `retired` (such as
+    /// books dropped by panicking owners unwinding through `OwnerAlloc::drop`
+    /// or un-taken mailbox grants) — and verify that the heap holds zero live
+    /// owner cons reserves, minting the single-use [`OwnerReservesDrained`]
+    /// proof consumed by [`Self::finish_drained`].
+    ///
+    /// Fails closed with `OwnerReserveHeld` if any unretired owner still holds
+    /// a lease or the cons allocator is poisoned, forgetting any still-nonempty
+    /// books in `retired` so debug `Drop` does not double-panic.
+    #[cold]
+    pub(crate) fn drain_owner_cons_reserves_for_finish(
+        &self,
+        retired: impl IntoIterator<Item = super::ClosedConsReserve>,
+    ) -> Result<OwnerReservesDrained, RegistrationError> {
+        let retired: Vec<super::ClosedConsReserve> = retired.into_iter().collect();
+        let forget_nonempty = |books: Vec<super::ClosedConsReserve>| {
+            for book in books {
+                if book.holds_reserve() {
+                    std::mem::forget(book);
+                }
+            }
+        };
+        if std::thread::current().id() != self.registry().keeper_thread {
+            forget_nonempty(retired);
+            return Err(RegistrationError::WrongThread);
+        }
+        if let Err(err) = self.reclaim_retired_owner_cons() {
+            forget_nonempty(retired);
+            return Err(err);
+        }
+        let expected_heap = self.registry().heap;
+        for book in &retired {
+            if book
+                .heap_identity()
+                .is_some_and(|heap| heap != expected_heap)
+            {
+                forget_nonempty(retired);
+                return Err(RegistrationError::WrongHeap);
+            }
+        }
+        let mut collector_ref = match self.collector.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => {
+                forget_nonempty(retired);
+                return Err(RegistrationError::Busy);
+            }
+        };
+        let Some(active) = collector_ref.as_mut() else {
+            drop(collector_ref);
+            forget_nonempty(retired);
+            return Err(RegistrationError::Busy);
+        };
+        let heap = active.registration_heap_mut();
+        let mut reclaimed_regs = Vec::new();
+        for book in &retired {
+            if !book.holds_reserve() {
+                continue;
+            }
+            let Some(reg) = book.registration() else {
+                drop(collector_ref);
+                forget_nonempty(retired);
+                return Err(RegistrationError::OwnerReserveHeld);
+            };
+            if !heap.reclaim_owner_cons_registration(reg) {
+                drop(collector_ref);
+                forget_nonempty(retired);
+                return Err(RegistrationError::OwnerReserveHeld);
+            }
+            reclaimed_regs.push(reg);
+        }
+        let still_held = heap.has_owner_cons_reserves();
+        drop(collector_ref);
+        if !reclaimed_regs.is_empty() {
+            {
+                let mut queue = match self.registry().owner_cons_retire.lock() {
+                    Ok(queue) => queue,
+                    Err(_) => {
+                        forget_nonempty(retired);
+                        return Err(RegistrationError::Poisoned);
+                    }
+                };
+                for reg in &reclaimed_regs {
+                    queue.leased.remove(reg);
+                }
+            }
+            for reg in reclaimed_regs {
+                if let Err(err) = self.registry().clear_owner_cons_book_any(reg) {
+                    forget_nonempty(retired);
+                    return Err(err);
+                }
+            }
+        }
+        if still_held {
+            forget_nonempty(retired);
+            return Err(RegistrationError::OwnerReserveHeld);
+        }
+        drop(retired);
+        Ok(OwnerReservesDrained {
+            era_id: self.registry().era_id,
+            heap: expected_heap,
+            grant_epoch: self
+                .registry()
+                .owner_cons_grant_epoch
+                .load(Ordering::Acquire),
+            _not_send_sync: PhantomData,
+        })
+    }
+
+    /// Finish the era after proving via [`OwnerReservesDrained`] that all
+    /// retired owner cons reserves for this exact era and grant epoch have been
+    /// reclaimed.
+    pub(crate) fn finish_drained(
+        self,
+        drained: OwnerReservesDrained,
+    ) -> Result<(QuiescentCollector<'heap>, K), CoreFinishFailure<'heap, K>> {
+        let registry = self.registry();
+        if drained.era_id != registry.era_id || drained.heap != registry.heap {
+            return Err(CoreFinishFailure {
+                reason: RegistrationError::WrongHeap,
+                core: self,
+            });
+        }
+        if drained.grant_epoch != registry.owner_cons_grant_epoch.load(Ordering::Acquire) {
+            return Err(CoreFinishFailure {
+                reason: RegistrationError::OwnerReserveHeld,
+                core: self,
+            });
+        }
+        self.finish()
     }
 
     /// Explicit teardown performs no collection or implicit owner resumption.

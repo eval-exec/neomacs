@@ -651,6 +651,36 @@ macro_rules! era_operations {
                 self.core.rendezvous()
             }
 
+            /// Reclaim retired owner cons reserves and verify that no live
+            /// owner cons leases remain, minting the single-use
+            /// [`super::OwnerReservesDrained`] proof required by
+            /// [`Self::finish_drained`].
+            #[cold]
+            #[doc(hidden)]
+            pub fn drain_owner_cons_reserves_for_finish(
+                &self,
+                retired: impl IntoIterator<Item = super::super::ClosedConsReserve>,
+            ) -> Result<super::OwnerReservesDrained, RegistrationError> {
+                self.core.drain_owner_cons_reserves_for_finish(retired)
+            }
+
+            /// Finish this era using a single-use [`super::OwnerReservesDrained`]
+            /// proof minted by [`Self::drain_owner_cons_reserves_for_finish`].
+            #[doc(hidden)]
+            pub fn finish_drained(
+                self,
+                drained: super::OwnerReservesDrained,
+            ) -> Result<(QuiescentCollector<'heap>, K), $failure<'heap, K>> {
+                let Self { core, witness } = self;
+                core.finish_drained(drained).map_err(|failure| $failure {
+                    reason: failure.reason,
+                    era: Self {
+                        core: failure.core,
+                        witness,
+                    },
+                })
+            }
+
             #[doc(hidden)]
             pub fn finish(self) -> Result<(QuiescentCollector<'heap>, K), $failure<'heap, K>> {
                 let Self { core, witness } = self;

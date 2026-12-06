@@ -3033,3 +3033,131 @@ pub(super) fn owner_cons_reserve_batch_grant_folds_accrued_serial_facts_and_youn
         drop(keeper);
     });
 }
+
+/// Typed teardown (`OwnerReservesDrained` + `finish_drained`):
+/// 1. Refuses `drain_owner_cons_reserves_for_finish` with `OwnerReserveHeld`
+///    while any unretired owner holds a lease.
+/// 2. Reclaims closed reserves submitted directly via `retired` (covering a
+///    panicking owner unwinding through `OwnerAlloc::drop` without reaching
+///    `retire_rooted`) and mints `OwnerReservesDrained` once zero leases remain.
+/// 3. Rejects a stale proof if a subsequent grant increments
+///    `owner_cons_grant_epoch` (`OwnerReserveHeld`), and rejects a proof minted
+///    from a different era (`WrongHeap`).
+/// 4. Succeeds with a fresh proof on `finish_drained` without any trailing GC.
+pub(super) fn owner_cons_reserve_drain_for_finish_reclaims_closed_and_rejects_live_or_stale_proof<
+    K,
+>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+) where
+    K: EraKeeper + std::fmt::Debug,
+{
+    let mut foreign_proof = None;
+    roots_era(&mut |era, _fixture| {
+        let proof = era
+            .drain_owner_cons_reserves_for_finish(std::iter::empty())
+            .expect("empty era mints OwnerReservesDrained");
+        foreign_proof = Some(proof);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+    let mut foreign_proof = Some(foreign_proof.expect("minted proof from first era"));
+
+    roots_era(&mut |era, _fixture| {
+        let mut owner_a = activate(era.register(1921, 0).unwrap(), era.heap_identity(), 1921);
+        let mut owner_b = activate(era.register(1922, 0).unwrap(), era.heap_identity(), 1922);
+        let key_a = owner_a.key();
+        let key_b = owner_b.key();
+
+        // Grant both owners at a non-collecting stop.
+        owner_a.enter_native(&[]).unwrap();
+        owner_b.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        let outcomes = era
+            .grant_owner_cons_reserves_stopped(
+                &stopped,
+                &[
+                    (key_a, MeasuredInterval::zero()),
+                    (key_b, MeasuredInterval::zero()),
+                ],
+            )
+            .expect("batch grant A and B");
+        let mut iter = outcomes.into_iter();
+        let closed_a = iter.next().unwrap().1.expect("grant A");
+        let closed_b = iter.next().unwrap().1.expect("grant B");
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+        owner_a.leave_native().unwrap();
+        owner_b.leave_native().unwrap();
+
+        // 1. Empty drain refuses while A and B hold live leases.
+        assert_eq!(
+            era.drain_owner_cons_reserves_for_finish(std::iter::empty())
+                .unwrap_err(),
+            RegistrationError::OwnerReserveHeld
+        );
+
+        // 2. Submitting A's closed reserve (even BEFORE `retire(owner_a)`,
+        //    matching `OwnerAlloc::drop` on panic unwind) reclaims A's lease
+        //    and still refuses while B holds a lease.
+        assert_eq!(
+            era.drain_owner_cons_reserves_for_finish(std::iter::once(closed_a))
+                .unwrap_err(),
+            RegistrationError::OwnerReserveHeld
+        );
+
+        // 3. Submitting B's closed reserve reclaims B's lease and mints a
+        //    valid `OwnerReservesDrained` proof (no GC required).
+        let stale_proof = era
+            .drain_owner_cons_reserves_for_finish(std::iter::once(closed_b))
+            .expect("all retired reserves reclaimed -> proof minted");
+
+        // 4. A subsequent grant invalidates `stale_proof` via `grant_epoch`.
+        owner_a.enter_native(&[]).unwrap();
+        owner_b.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        let outcomes = era
+            .grant_owner_cons_reserves_stopped(&stopped, &[(key_a, MeasuredInterval::zero())])
+            .expect("second grant for A");
+        let closed_a2 = outcomes.into_iter().next().unwrap().1.expect("grant A2");
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+        owner_a.leave_native().unwrap();
+        owner_b.leave_native().unwrap();
+
+        retire(owner_a);
+        retire(owner_b);
+
+        // Reclaim `closed_a2` via `reclaim_retired_owner_cons` so the heap
+        // holds zero reserves, proving `grant_epoch` itself blocks `stale_proof`.
+        era.reclaim_retired_owner_cons().unwrap();
+        drop(closed_a2);
+
+        let era = match era.finish_drained(stale_proof) {
+            Ok(_) => panic!("stale OwnerReservesDrained proof must be refused"),
+            Err(failure) => {
+                assert_eq!(failure.reason(), RegistrationError::OwnerReserveHeld);
+                failure.into_era()
+            }
+        };
+
+        // 5. Foreign-era proof is rejected with `WrongHeap`.
+        let era = match era.finish_drained(foreign_proof.take().expect("foreign proof")) {
+            Ok(_) => panic!("foreign-era OwnerReservesDrained proof must be refused"),
+            Err(failure) => {
+                assert_eq!(failure.reason(), RegistrationError::WrongHeap);
+                failure.into_era()
+            }
+        };
+
+        // 6. Fresh proof finishes the era cleanly.
+        let fresh_proof = era
+            .drain_owner_cons_reserves_for_finish(std::iter::empty())
+            .expect("fresh OwnerReservesDrained proof");
+        let (collector, keeper) = era
+            .finish_drained(fresh_proof)
+            .expect("finish_drained succeeds with fresh proof");
+        drop(collector);
+        drop(keeper);
+    });
+}
