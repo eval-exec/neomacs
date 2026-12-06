@@ -17,6 +17,7 @@ mod emacs_mule_translation;
 mod emacs_mule_translation_r2;
 mod emacs_mule_translation_r3;
 mod eol_decode_matrix;
+mod file_read_preparation;
 mod file_utf8_carry_semantics;
 mod find_coding_systems;
 mod metadata;
