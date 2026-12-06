@@ -502,3 +502,178 @@ fn multi_window_display_var_fingerprint_isolates_unrelated_window_and_fails_clos
         "w2 on unrelated buffer b2 must stay still when b1 becomes Uncacheable"
     );
 }
+
+/// GH #840 R1: a transient synchronous layout query (`vertical-motion` /
+/// `next-line` `WindowLayoutQueryScope::Rows`) snapshots only a narrow band
+/// around point. It must NOT evict the displayed viewport's validated
+/// `RetainedCompositionAdvances`, which would otherwise force the following
+/// redisplay to re-resolve every dropped composition span from scratch.
+#[test]
+fn narrow_synchronous_query_preserves_retained_viewport_composition_advances() {
+    struct CompositionQueryFontHost;
+    impl neovm_core::emacs_core::display_host::DisplayHost for CompositionQueryFontHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_core::emacs_core::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_core::emacs_core::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn resolve_font_for_char(
+            &mut self,
+            _request: neovm_core::emacs_core::display_host::FontResolveRequest,
+        ) -> Result<Option<neovm_core::emacs_core::eval::ResolvedFontMatch>, String> {
+            use neomacs_display_protocol::font::{
+                FontBackendKind, FontMemoryAsset, FontOutlineAsset, FontReplay, FontSlantKind,
+                ResolvedFont, ResolvedFontId, ResolvedFontIdentity,
+            };
+            Ok(Some(neovm_core::emacs_core::eval::ResolvedFontMatch {
+                font: neovm_core::emacs_core::eval::ResolvedOpenedFont {
+                    resolved: ResolvedFont {
+                        id: ResolvedFontId(0),
+                        identity: ResolvedFontIdentity::from_memory(
+                            FontBackendKind::Fontconfig,
+                            "test:composition-query".to_owned(),
+                            0,
+                            None,
+                        ),
+                        replay: FontReplay::Swash {
+                            asset: FontOutlineAsset::Memory(
+                                FontMemoryAsset::new(
+                                    "test:composition-query".to_owned(),
+                                    std::sync::Arc::new(vec![0, 1, 0, 0]),
+                                    0,
+                                )
+                                .expect("non-empty test font"),
+                            ),
+                        },
+                        family: "Monospace".to_owned(),
+                        full_name: None,
+                        postscript_name: None,
+                        weight: 400,
+                        slant: FontSlantKind::Normal,
+                        width: 5,
+                        pixel_size: 14.0,
+                        ascent_px: 12.0,
+                        descent_px: 4.0,
+                        space_advance_px: 8.0,
+                        glyph_advance: Default::default(),
+                        spacing: None,
+                    },
+                    foundry: None,
+                    slant: neovm_core::face::FontSlant::Normal,
+                    metrics: neovm_core::emacs_core::eval::FontPxProbeResult {
+                        pixel_size: 14,
+                        height: 16,
+                        ascent: 12,
+                        descent: 4,
+                        max_width: 8,
+                        space_width: 8,
+                        average_width: 8,
+                    },
+                    capability: None,
+                },
+                glyph_code: Some(1),
+            }))
+        }
+    }
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.set_display_host(Box::new(CompositionQueryFontHost));
+    crate::test_composition::install_rules(&mut eval);
+    // Minimal graphical `auto-compose-chars` + `save-match-data` for the
+    // unbootstrapped unit context so `gstring_pixel_advance` records a
+    // concrete width per composition span.
+    eval.eval_str(
+        "(progn
+           (fset 'save-match-data
+                 (cons 'macro (lambda (&rest body) (cons 'progn body))))
+           (fset 'auto-compose-chars
+                 (lambda (_func from to font-object string &rest _rest)
+                   (let ((gs (composition-get-gstring from to font-object string)))
+                     (aset gs 2 (vector 0 1 101 101 10 0 10 8 2 nil))
+                     gs))))",
+    )
+    .expect("install auto-compose-chars");
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let mut text = String::new();
+    let mut line_15_char_pos = 0usize;
+    for i in 0..45usize {
+        if i == 15 {
+            line_15_char_pos = text.chars().count();
+        }
+        text.push_str(&format!(
+            "Line {i:02}: cafe\u{0301} na\u{0308}ive re\u{0301}sume\u{0301} entry padding text here\n"
+        ));
+    }
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert(&text);
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("composition-query-preserve", 800, 720, buf_id);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    realize_test_gui_frame(&mut eval, frame_id);
+    let window = DisplayWindowId::new(window_id.0 as i64);
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let initial_retained = engine
+        .retained_composition_advances
+        .get(&window)
+        .expect("initial full layout must retain composition advances")
+        .advances
+        .len();
+    assert!(
+        initial_retained >= 40,
+        "expected >= 40 retained composition spans across viewport, got {initial_retained}"
+    );
+
+    // Simulate `next-line` -> `vertical-motion`: a narrow 2-row synchronous
+    // query starting at line 15 (past char 0..line_15_char_pos).
+    engine
+        .query_window_layout(
+            &mut eval,
+            frame_id,
+            window_id,
+            neovm_core::window::WindowLayoutQueryScope::Rows {
+                start: neovm_core::buffer::LispCharPos1::new((line_15_char_pos + 1) as i64),
+                count: std::num::NonZeroUsize::new(2).expect("non-zero"),
+            },
+        )
+        .expect("narrow Rows query must succeed");
+
+    let after_query_retained = engine
+        .retained_composition_advances
+        .get(&window)
+        .expect("retained composition advances after narrow query")
+        .advances
+        .len();
+    assert!(
+        after_query_retained >= initial_retained,
+        "narrow Rows query evicted viewport composition advances: {initial_retained} -> {after_query_retained}"
+    );
+
+    // The following full redisplay must hit 100% of retained spans (0 misses).
+    let misses_before_redisplay = engine.composition_resolve_misses;
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let redisplay_misses = engine.composition_resolve_misses - misses_before_redisplay;
+    assert_eq!(
+        redisplay_misses, 0,
+        "full redisplay after narrow Rows query must not re-resolve evicted composition spans"
+    );
+}

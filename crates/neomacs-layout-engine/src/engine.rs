@@ -911,6 +911,9 @@ pub struct LayoutEngine {
     /// parked and loaded with `retained_window_matrices`.
     retained_composition_advances:
         rustc_hash::FxHashMap<DisplayWindowId, RetainedCompositionAdvances>,
+    /// Count of automatic-composition spans that missed `seeded` and ran
+    /// `find_composition_internal`.
+    composition_resolve_misses: usize,
     prepared_viewports: PreparedViewports,
     scroll_coverage: scroll_coverage::ScrollCoverage,
     /// Every OTHER frame's retained state, parked while this one is laid out.
@@ -1653,6 +1656,31 @@ fn retained_composition_advances_for_spans(
     retained
 }
 
+const MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES: usize = 4096;
+
+/// Merge newly resolved automatic-composition widths from a transient
+/// synchronous query (`vertical-motion`, `window-end`, `posn-at-point`, etc.)
+/// into the displayed viewport's already-validated `seeded` map without
+/// evicting cached viewport spans that fell outside the query's narrow
+/// snapshot.
+fn merge_query_composition_advances(
+    spans: impl Iterator<Item = (usize, usize)>,
+    resolved: &rustc_hash::FxHashMap<usize, f32>,
+    seeded: &rustc_hash::FxHashMap<(usize, usize), f32>,
+) -> rustc_hash::FxHashMap<(usize, usize), f32> {
+    let mut retained = seeded.clone();
+    for (start, end) in spans {
+        if let Some(&width) = resolved.get(&start) {
+            if retained.len() < MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES
+                || retained.contains_key(&(start, end))
+            {
+                retained.insert((start, end), width);
+            }
+        }
+    }
+    retained
+}
+
 /// Drop parked advances for windows the accepted frame no longer has.
 ///
 /// The per-window caches are inserted while a layout attempt runs, so an
@@ -2082,6 +2110,7 @@ impl LayoutEngine {
             face_tty_realization: None,
             retained_window_matrices: rustc_hash::FxHashMap::default(),
             retained_composition_advances: rustc_hash::FxHashMap::default(),
+            composition_resolve_misses: 0,
             prepared_viewports: PreparedViewports::default(),
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
             retained_by_frame: rustc_hash::FxHashMap::default(),
@@ -2134,6 +2163,7 @@ impl LayoutEngine {
             face_tty_realization: None,
             retained_window_matrices: rustc_hash::FxHashMap::default(),
             retained_composition_advances: rustc_hash::FxHashMap::default(),
+            composition_resolve_misses: 0,
             prepared_viewports: PreparedViewports::default(),
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
             retained_by_frame: rustc_hash::FxHashMap::default(),
@@ -8575,12 +8605,13 @@ impl LayoutEngine {
                 .map(|cache| cache.advances.clone())
                 .unwrap_or_default();
             let composition_resolve_started = std::time::Instant::now();
-            layout_buffer.resolve_automatic_composition_advances(
-                evaluator,
-                buf_id,
-                resolve_start..resolve_end,
-                &seeded_composition_advances,
-            );
+            self.composition_resolve_misses += layout_buffer
+                .resolve_automatic_composition_advances(
+                    evaluator,
+                    buf_id,
+                    resolve_start..resolve_end,
+                    &seeded_composition_advances,
+                );
             tracing::debug!(
                 target: "neomacs_layout_engine::composition_resolver",
                 micros = composition_resolve_started.elapsed().as_micros() as u64,
@@ -8590,27 +8621,43 @@ impl LayoutEngine {
                 "composition resolve timing"
             );
             let resolved_advances = layout_buffer.resolved_automatic_composition_advances();
-            let retained_advances = retained_composition_advances_for_spans(
-                layout_buffer.automatic_composition_span_ranges(),
-                &resolved_advances,
-                &seeded_composition_advances,
-            );
-            self.retained_composition_advances.insert(
-                composition_window,
-                RetainedCompositionAdvances {
-                    buffer_id: buf_id,
-                    buffer_modiff: composition_buffer_modiff,
-                    overlay_modified_tick: composition_overlay_modified_tick,
-                    face_change_count: composition_face_change_count,
-                    display_vars: composition_display_vars,
-                    window_display_table: composition_window_display_table,
-                    body_redisplay: composition_body_redisplay,
-                    fontset_generation: composition_fontset_generation,
-                    window_parameters_generation: composition_window_parameters_generation,
-                    char_width_bits: composition_char_width_bits,
-                    advances: retained_advances,
-                },
-            );
+            let preserve_foreign_buffer_cache = position_publication
+                == WindowPositionPublication::SynchronousQueryTextExtent
+                && self
+                    .retained_composition_advances
+                    .get(&composition_window)
+                    .is_some_and(|existing| existing.buffer_id != buf_id);
+            if !preserve_foreign_buffer_cache {
+                let retained_advances = if position_publication.is_transient_query() {
+                    merge_query_composition_advances(
+                        layout_buffer.automatic_composition_span_ranges(),
+                        &resolved_advances,
+                        &seeded_composition_advances,
+                    )
+                } else {
+                    retained_composition_advances_for_spans(
+                        layout_buffer.automatic_composition_span_ranges(),
+                        &resolved_advances,
+                        &seeded_composition_advances,
+                    )
+                };
+                self.retained_composition_advances.insert(
+                    composition_window,
+                    RetainedCompositionAdvances {
+                        buffer_id: buf_id,
+                        buffer_modiff: composition_buffer_modiff,
+                        overlay_modified_tick: composition_overlay_modified_tick,
+                        face_change_count: composition_face_change_count,
+                        display_vars: composition_display_vars,
+                        window_display_table: composition_window_display_table,
+                        body_redisplay: composition_body_redisplay,
+                        fontset_generation: composition_fontset_generation,
+                        window_parameters_generation: composition_window_parameters_generation,
+                        char_width_bits: composition_char_width_bits,
+                        advances: retained_advances,
+                    },
+                );
+            }
             resolved_composition_range = Some(resolve_start..resolve_end);
         }
         // Automatic-composition rule resolution above may enter Lisp and mutate

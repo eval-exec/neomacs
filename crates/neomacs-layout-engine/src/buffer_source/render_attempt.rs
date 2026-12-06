@@ -206,6 +206,23 @@ pub(crate) enum WindowPositionPublication {
 }
 
 impl WindowPositionPublication {
+    /// Whether this walk is a transient synchronous layout query whose narrowed
+    /// buffer snapshot must not evict viewport-wide retained caches (such as
+    /// `RetainedCompositionAdvances`).
+    pub(crate) const fn is_transient_query(self) -> bool {
+        match self {
+            Self::SynchronousQueryEnd
+            | Self::SynchronousQueryTextExtent
+            | Self::SynchronousQueryPosition => true,
+            Self::Redisplay
+            | Self::Snapshot
+            | Self::RedisplayResumedScrollHook
+            | Self::RedisplayMiniEobFallback
+            | Self::RedisplayMinibufferMeasurement
+            | Self::InactiveEchoArea => false,
+        }
+    }
+
     /// A logical `window-end` query walks from the live start marker exactly.
     ///
     /// Redisplay may resolve a different source start to keep point visible;
