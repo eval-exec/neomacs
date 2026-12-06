@@ -3085,6 +3085,58 @@ fn gstring_cache_key_ignores_font_realization_identity() {
 }
 
 #[test]
+fn gstring_cache_key_distinguishes_encoded_field_shapes() {
+    // GH #840 R2: compact binary font-field fingerprinting must remain strictly
+    // injective across Lisp types, string bytes, and container boundaries
+    // without allocating per-field Debug strings.
+    crate::test_utils::init_test_tracing();
+    let _eval = Context::new(crate::test_utils::unit_runtime());
+    let font_with_extra = |val: Value| {
+        let mut fields = font_object_property_fields(&RuntimeFace::new("default"), Some(16));
+        fields.push(Value::symbol(":extra"));
+        fields.push(val);
+        let font = finish_opened_font(
+            fields,
+            None,
+            None,
+            OpenedFontMetrics::fallback(16),
+            Value::NIL,
+            neomacs_display_protocol::font::ResolvedFontIdentity::from_memory(
+                neomacs_display_protocol::font::FontBackendKind::Fontconfig,
+                "test:fingerprint".to_string(),
+                0,
+                None,
+            ),
+        );
+        let header = Value::vector(vec![font, Value::fixnum(0x66)]);
+        neovm_value::display_vocab::gstring_cache_key_from_header(&header)
+            .expect("fingerprintable font object")
+    };
+
+    let samples = [
+        font_with_extra(Value::NIL),
+        font_with_extra(Value::T),
+        font_with_extra(Value::fixnum(1)),
+        font_with_extra(Value::make_float(1.0)),
+        font_with_extra(Value::symbol("a")),
+        font_with_extra(Value::string("a")),
+        font_with_extra(Value::string("[97]")),
+        font_with_extra(Value::string("a,b")),
+        font_with_extra(Value::vector(vec![Value::string("a"), Value::string("b")])),
+        font_with_extra(Value::vector(vec![Value::string("a,b")])),
+        font_with_extra(Value::cons(Value::string("a"), Value::string("b"))),
+    ];
+    for i in 0..samples.len() {
+        for j in (i + 1)..samples.len() {
+            assert_ne!(
+                samples[i], samples[j],
+                "distinct font field shapes at indices {i} and {j} must not collide"
+            );
+        }
+    }
+}
+
+#[test]
 fn clear_composition_cache_empties_the_shaped_gstring_table() {
     // GNU `Fclear_composition_cache` replaces the whole gstring table and
     // returns `(clear-face-cache t)` (src/composite.c:697-707), so the next

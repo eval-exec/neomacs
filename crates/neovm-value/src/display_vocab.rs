@@ -314,7 +314,7 @@ pub struct GlyphTextMetrics {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GstringFontIdentity {
     pub stable_key: String,
-    pub fields: Vec<(String, String)>,
+    pub fields_fingerprint: Vec<u8>,
     pub metrics: [i64; 7],
 }
 
@@ -345,13 +345,11 @@ pub fn gstring_cache_key_from_header_slots(
     if fields.is_empty() {
         return None;
     }
-    let mut normalized = Vec::with_capacity(fields.len() / 2);
+    let mut fields_fingerprint = Vec::with_capacity(fields.len().saturating_mul(16).max(128));
     let mut index = 1;
     while index + 1 < fields.len() {
-        normalized.push((
-            font_value_fingerprint(fields[index], 0)?,
-            font_value_fingerprint(fields[index + 1], 0)?,
-        ));
+        encode_font_value_fingerprint(&mut fields_fingerprint, fields[index], 0)?;
+        encode_font_value_fingerprint(&mut fields_fingerprint, fields[index + 1], 0)?;
         index += 2;
     }
     let metrics = &data.metrics;
@@ -362,7 +360,7 @@ pub fn gstring_cache_key_from_header_slots(
     Some(GstringShapeCacheKey {
         font: GstringFontIdentity {
             stable_key: data.identity.stable_key.clone(),
-            fields: normalized,
+            fields_fingerprint,
             metrics: [
                 metrics.pixel_size,
                 metrics.height,
@@ -377,48 +375,75 @@ pub fn gstring_cache_key_from_header_slots(
     })
 }
 
-/// A stable textual fingerprint of one font-object slot.  Handles the simple
-/// Lisp shapes a font object's property list carries, including nested lists
-/// and vectors; returns None for shapes it cannot fingerprint faithfully so
-/// the cache is skipped rather than mis-keyed.
-fn font_value_fingerprint(value: Value, depth: u8) -> Option<String> {
+/// Append an injective, allocation-free binary fingerprint of one font-object
+/// slot.  Handles the simple Lisp shapes a font object's property list
+/// carries, including nested lists and vectors; returns `None` for shapes it
+/// cannot fingerprint faithfully so the cache is skipped rather than mis-keyed.
+fn encode_font_value_fingerprint(out: &mut Vec<u8>, value: Value, depth: u8) -> Option<()> {
+    const TAG_NIL: u8 = 0;
+    const TAG_T: u8 = 1;
+    const TAG_FIXNUM: u8 = 2;
+    const TAG_FLOAT: u8 = 3;
+    const TAG_SYMBOL: u8 = 4;
+    const TAG_STRING: u8 = 5;
+    const TAG_CONS: u8 = 6;
+    const TAG_VECTOR: u8 = 7;
+    const TAG_RECORD: u8 = 8;
+
     if depth > 6 {
         return None;
     }
-    Some(match value.kind() {
-        ValueKind::Nil => "nil".to_string(),
-        ValueKind::T => "t".to_string(),
-        ValueKind::Fixnum(number) => format!("i{number}"),
-        ValueKind::Float => format!("f{:016x}", value.as_number_f64()?.to_bits()),
-        ValueKind::Symbol(_) => format!("y{}", value.as_bare_symbol_name()?),
+    match value.kind() {
+        ValueKind::Nil => out.push(TAG_NIL),
+        ValueKind::T => out.push(TAG_T),
+        ValueKind::Fixnum(number) => {
+            out.push(TAG_FIXNUM);
+            out.extend_from_slice(&number.to_le_bytes());
+        }
+        ValueKind::Float => {
+            out.push(TAG_FLOAT);
+            out.extend_from_slice(&value.as_number_f64()?.to_bits().to_le_bytes());
+        }
+        ValueKind::Symbol(_) => {
+            let name = value.as_bare_symbol_name()?.as_bytes();
+            let len = u32::try_from(name.len()).ok()?;
+            out.push(TAG_SYMBOL);
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(name);
+        }
         ValueKind::String => {
-            format!("s{:?}", value.as_lisp_string()?.as_bytes())
+            let bytes = value.as_lisp_string()?.as_bytes();
+            let len = u32::try_from(bytes.len()).ok()?;
+            out.push(TAG_STRING);
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(bytes);
         }
         ValueKind::Cons => {
-            let car = font_value_fingerprint(value.cons_car(), depth + 1)?;
-            let cdr = font_value_fingerprint(value.cons_cdr(), depth + 1)?;
-            format!("({car}.{cdr})")
+            out.push(TAG_CONS);
+            encode_font_value_fingerprint(out, value.cons_car(), depth + 1)?;
+            encode_font_value_fingerprint(out, value.cons_cdr(), depth + 1)?;
         }
         ValueKind::Veclike(VecLikeType::Vector) => {
-            let mut out = String::from("[");
-            for item in value.as_vector_data()? {
-                out.push_str(&font_value_fingerprint(item, depth + 1)?);
-                out.push(',');
+            let items = value.as_vector_data()?;
+            let len = u32::try_from(items.len()).ok()?;
+            out.push(TAG_VECTOR);
+            out.extend_from_slice(&len.to_le_bytes());
+            for item in items {
+                encode_font_value_fingerprint(out, item, depth + 1)?;
             }
-            out.push(']');
-            out
         }
         ValueKind::Veclike(VecLikeType::Record) => {
-            let mut out = String::from("{");
-            for item in value.as_record_data()? {
-                out.push_str(&font_value_fingerprint(item, depth + 1)?);
-                out.push(',');
+            let items = value.as_record_data()?;
+            let len = u32::try_from(items.len()).ok()?;
+            out.push(TAG_RECORD);
+            out.extend_from_slice(&len.to_le_bytes());
+            for item in items {
+                encode_font_value_fingerprint(out, item, depth + 1)?;
             }
-            out.push('}');
-            out
         }
         _ => return None,
-    })
+    }
+    Some(())
 }
 
 // ---------------------------------------------------------------------------
