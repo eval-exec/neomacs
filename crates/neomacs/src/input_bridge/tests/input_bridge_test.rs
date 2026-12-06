@@ -766,4 +766,24 @@ fn window_moved_and_fullscreen_changed_preserve_payload_and_frame_id() {
             emacs_frame_id: 42,
         })
     ));
+
+    let insets = convert_display_event(&DisplayEvent::WindowFrameInsetsChanged {
+        left: 0,
+        top: 32,
+        right: 0,
+        bottom: 0,
+        emacs_frame_id: 42,
+    });
+    assert!(matches!(
+        insets,
+        Some(KbInputEvent::WindowFrameInsetsChanged {
+            insets: neovm_core::window::NativeFrameInsets {
+                left: 0,
+                top: 32,
+                right: 0,
+                bottom: 0,
+            },
+            emacs_frame_id: 42,
+        })
+    ));
 }

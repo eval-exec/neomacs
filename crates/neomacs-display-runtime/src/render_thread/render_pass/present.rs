@@ -89,6 +89,7 @@ impl RenderApp {
                     scale_factor,
                 });
         }
+        window_state.observe_and_publish_frame_insets(&self.comms, emacs_frame_id);
         #[cfg(feature = "video")]
         renderer.begin_video_surface_render();
         window_state

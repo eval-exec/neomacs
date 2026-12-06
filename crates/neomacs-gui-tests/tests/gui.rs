@@ -110,6 +110,8 @@ mod dead_frame_primitives_gui_oracle;
 mod gui_synchronous_bar_resize_oracle;
 #[path = "gui_window_resize_remainder_oracle.rs"]
 mod gui_window_resize_remainder_oracle;
+#[path = "macos_frame_geometry_oracle.rs"]
+mod macos_frame_geometry_oracle;
 #[path = "macos_move_frame_functions_oracle.rs"]
 mod macos_move_frame_functions_oracle;
 #[path = "monitor_workarea_x11_gui_oracle.rs"]

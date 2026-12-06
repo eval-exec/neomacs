@@ -3743,6 +3743,10 @@ pub struct Frame {
     /// parent for child frames.
     pub left_pos: i64,
     pub top_pos: i64,
+    /// Native OS window-manager decoration insets in logical Emacs pixels
+    /// between the outer native window (`left_pos`, `top_pos`) and the
+    /// frame's content rectangle (`width`, `height`).
+    pub native_frame_insets: neovm_value::display_vocab::NativeFrameInsets,
     /// The frame's output method: the internal kind the backend installed,
     /// never the mutable Lisp-visible `window-system` frame parameter.
     ///
@@ -7971,6 +7975,7 @@ impl Frame {
             height,
             left_pos: 0,
             top_pos: 0,
+            native_frame_insets: neovm_value::display_vocab::NativeFrameInsets::ZERO,
             window_system: None,
             display_identity: FrameDisplayIdentity::default(),
             // GNU terminal frames expose the terminal's default colors as

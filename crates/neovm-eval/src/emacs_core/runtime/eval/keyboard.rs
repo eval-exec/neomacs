@@ -1576,6 +1576,12 @@ pub enum InputEvent {
         fullscreen: neovm_value::display_vocab::FrameFullscreen,
         emacs_frame_id: u64,
     },
+    /// Native OS window-manager decoration insets changed (e.g. macOS 32 px
+    /// overlay title bar on decorated frames vs 0 on undecorated/fullscreen).
+    WindowFrameInsetsChanged {
+        insets: neovm_value::display_vocab::NativeFrameInsets,
+        emacs_frame_id: u64,
+    },
     /// Window focus change.
     Focus { focused: bool, emacs_frame_id: u64 },
     /// Monitor configuration changed.
@@ -1675,6 +1681,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
             | Self::WindowFullscreenChanged { .. }
+            | Self::WindowFrameInsetsChanged { .. }
             | Self::Focus { .. }
             | Self::MonitorsChanged { .. }
             | Self::SystemFontsChanged { .. }
@@ -1752,6 +1759,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { emacs_frame_id, .. }
             | Self::WindowMoved { emacs_frame_id, .. }
             | Self::WindowFullscreenChanged { emacs_frame_id, .. }
+            | Self::WindowFrameInsetsChanged { emacs_frame_id, .. }
             | Self::Focus { emacs_frame_id, .. }
             | Self::WindowClose { emacs_frame_id, .. } => {
                 if *emacs_frame_id != 0 {
@@ -1906,6 +1914,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
             | Self::WindowFullscreenChanged { .. }
+            | Self::WindowFrameInsetsChanged { .. }
             | Self::Focus { .. }
             | Self::MonitorsChanged { .. }
             | Self::SystemFontsChanged { .. }
@@ -2039,6 +2048,22 @@ fn apply_window_moved_input_event_in_keyboard_runtime(
     changed.then_some(fid)
 }
 
+fn apply_window_frame_insets_input_event_in_keyboard_runtime(
+    frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
+    insets: neovm_value::display_vocab::NativeFrameInsets,
+    emacs_frame_id: u64,
+) {
+    let fid = if emacs_frame_id == 0 {
+        frames.selected_frame().map(|frame| frame.id)
+    } else {
+        Some(neovm_value::display_vocab::FrameId(emacs_frame_id))
+    };
+    let Some(frame) = fid.and_then(|fid| frames.get_mut(fid)) else {
+        return;
+    };
+    frame.native_frame_insets = insets;
+}
+
 fn apply_window_fullscreen_input_event_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     fullscreen: neovm_value::display_vocab::FrameFullscreen,
@@ -2163,6 +2188,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
             event,
             InputEvent::ResizeRequestCompleted { .. }
                 | InputEvent::WindowFullscreenChanged { .. }
+                | InputEvent::WindowFrameInsetsChanged { .. }
                 | InputEvent::Resize { .. }
         )
     };
@@ -2184,6 +2210,16 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                 apply_window_fullscreen_input_event_in_keyboard_runtime(
                     frames,
                     fullscreen,
+                    emacs_frame_id,
+                );
+            }
+            InputEvent::WindowFrameInsetsChanged {
+                insets,
+                emacs_frame_id,
+            } => {
+                apply_window_frame_insets_input_event_in_keyboard_runtime(
+                    frames,
+                    insets,
                     emacs_frame_id,
                 );
             }
@@ -3942,6 +3978,16 @@ impl crate::emacs_core::eval::Context {
                     );
                     idle_policy.resume_idle(self);
                 }
+                InputEvent::WindowFrameInsetsChanged {
+                    insets,
+                    emacs_frame_id,
+                } => {
+                    apply_window_frame_insets_input_event_in_keyboard_runtime(
+                        &mut self.frames,
+                        insets,
+                        emacs_frame_id,
+                    );
+                }
                 InputEvent::Resize {
                     width,
                     height,
@@ -5568,6 +5614,17 @@ impl crate::emacs_core::eval::Context {
                     emacs_frame_id,
                 );
                 idle_policy.resume_idle(self);
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::WindowFrameInsetsChanged {
+                insets,
+                emacs_frame_id,
+            } => {
+                apply_window_frame_insets_input_event_in_keyboard_runtime(
+                    &mut self.frames,
+                    insets,
+                    emacs_frame_id,
+                );
                 Ok(ReadCharInputOutcome::Consumed)
             }
             InputEvent::DisplayReset => {

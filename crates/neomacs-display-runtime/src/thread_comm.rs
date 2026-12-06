@@ -183,6 +183,16 @@ pub enum InputEvent {
         mode: WindowFullscreenMode,
         emacs_frame_id: u64,
     },
+    /// Native OS window decoration insets changed (in logical Emacs pixels:
+    /// e.g. macOS 32 px overlay title bar on decorated frames vs 0 on
+    /// undecorated or fullscreen frames).
+    WindowFrameInsetsChanged {
+        left: u32,
+        top: u32,
+        right: u32,
+        bottom: u32,
+        emacs_frame_id: u64,
+    },
     WindowClose {
         /// Emacs frame_id of the window being closed
         emacs_frame_id: u64,
@@ -1318,6 +1328,7 @@ impl RenderComms {
                 | InputEvent::WindowResizeRequestCompleted { .. }
                 | InputEvent::WindowMoved { .. }
                 | InputEvent::WindowFullscreenChanged { .. }
+                | InputEvent::WindowFrameInsetsChanged { .. }
                 | InputEvent::WindowClose { .. }
                 | InputEvent::ApplicationQuit { .. }
                 | InputEvent::WindowFocus { .. }
@@ -1343,6 +1354,7 @@ impl RenderComms {
             InputEvent::WindowResizeRequestCompleted { .. } => "window-resize-request-completed",
             InputEvent::WindowMoved { .. } => "window-moved",
             InputEvent::WindowFullscreenChanged { .. } => "window-fullscreen-changed",
+            InputEvent::WindowFrameInsetsChanged { .. } => "window-frame-insets-changed",
             InputEvent::WindowClose { .. } => "window-close",
             InputEvent::WindowFocus { .. } => "window-focus",
             InputEvent::MonitorsChanged { .. } => "monitors-changed",

@@ -578,6 +578,16 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             },
             emacs_frame_id: *emacs_frame_id,
         }),
+        DisplayEvent::WindowFrameInsetsChanged {
+            left,
+            top,
+            right,
+            bottom,
+            emacs_frame_id,
+        } => Some(KbInputEvent::WindowFrameInsetsChanged {
+            insets: neovm_core::window::NativeFrameInsets::new(*left, *top, *right, *bottom),
+            emacs_frame_id: *emacs_frame_id,
+        }),
         DisplayEvent::WindowClose { emacs_frame_id } => Some(KbInputEvent::WindowClose {
             emacs_frame_id: *emacs_frame_id,
         }),

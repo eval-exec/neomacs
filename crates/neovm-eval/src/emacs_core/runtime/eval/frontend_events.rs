@@ -348,6 +348,7 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         InputEvent::Resize { .. }
         | InputEvent::ResizeRequestCompleted { .. }
         | InputEvent::WindowFullscreenChanged { .. }
+        | InputEvent::WindowFrameInsetsChanged { .. }
         | InputEvent::DisplayReset
         | InputEvent::WebView(..)
         | InputEvent::SurfaceCreateFailed { .. }

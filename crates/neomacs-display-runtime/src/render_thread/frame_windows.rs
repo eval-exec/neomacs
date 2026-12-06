@@ -530,6 +530,8 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub(super) last_reported_outer_position: Option<(i32, i32)>,
     /// Last native fullscreen/maximized state observed from the OS window.
     pub(super) last_reported_fullscreen: Option<WindowFullscreenMode>,
+    /// Last native decoration insets (logical Emacs pixels) reported to the evaluator.
+    pub(super) last_reported_frame_insets: Option<(u32, u32, u32, u32)>,
     /// Resize publication and async configure tracking for this native window.
     pub(super) resize_tracker: NativeResizeTracker,
     /// Programmatic vs external move-frame notification gate.
@@ -720,6 +722,46 @@ impl GuiFrameNativeWindowState {
                 emacs_frame_id,
             });
         }
+    }
+
+    pub(super) fn logical_frame_insets(&self) -> (u32, u32, u32, u32) {
+        let scale = if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
+            self.scale_factor
+        } else {
+            1.0
+        };
+        let to_logical = |px: u32| -> u32 { ((px as f64) / scale).round().max(0.0) as u32 };
+        let insets = self.content_insets;
+        (
+            to_logical(insets.left),
+            to_logical(insets.top),
+            to_logical(insets.right),
+            to_logical(insets.bottom),
+        )
+    }
+
+    pub(super) fn observe_and_publish_frame_insets(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        let observed = self.logical_frame_insets();
+        if self.last_reported_frame_insets.is_none() && observed == (0, 0, 0, 0) {
+            self.last_reported_frame_insets = Some(observed);
+            return;
+        }
+        if self.last_reported_frame_insets == Some(observed) {
+            return;
+        }
+        self.last_reported_frame_insets = Some(observed);
+        let (left, top, right, bottom) = observed;
+        comms.send_input(crate::thread_comm::InputEvent::WindowFrameInsetsChanged {
+            left,
+            top,
+            right,
+            bottom,
+            emacs_frame_id,
+        });
     }
 
     pub(super) fn content_insets(&self) -> neomacs_display_protocol::ContentInsets {
@@ -2585,18 +2627,30 @@ impl GuiFrameWindowState {
         }
     }
 
+    pub(super) fn observe_and_publish_frame_insets(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            native.observe_and_publish_frame_insets(comms, emacs_frame_id);
+        }
+    }
+
     pub(super) fn publish_initial_position_and_fullscreen(
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
     ) {
         if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
-            // Re-publish position on adoption even if an earlier pre-adoption
-            // observation ran while emacs_frame_id was still 0.
+            // Re-publish position and insets on adoption even if an earlier
+            // pre-adoption observation ran while emacs_frame_id was still 0.
             native.last_reported_outer_position = None;
+            native.last_reported_frame_insets = None;
             native.seed_published_content_size(emacs_frame_id);
             native.observe_and_publish_initial_outer_position(comms, emacs_frame_id);
             native.seed_or_publish_initial_fullscreen(comms, emacs_frame_id);
+            native.observe_and_publish_frame_insets(comms, emacs_frame_id);
         }
     }
 
@@ -3480,6 +3534,7 @@ impl GuiFrameWindowManager {
                                     chrome: chrome.clone(),
                                     last_reported_outer_position: None,
                                     last_reported_fullscreen: None,
+                                    last_reported_frame_insets: None,
                                     resize_tracker: NativeResizeTracker::default(),
                                     move_gate: ProgrammaticMoveGate::host_default(),
                                 },
@@ -3515,6 +3570,7 @@ impl GuiFrameWindowManager {
                         native
                             .observe_and_publish_initial_outer_position(comms, req.emacs_frame_id);
                         native.seed_or_publish_initial_fullscreen(comms, req.emacs_frame_id);
+                        native.observe_and_publish_frame_insets(comms, req.emacs_frame_id);
                     }
                 }
                 Err(e) => {

@@ -419,16 +419,25 @@ fn gui_move_and_fullscreen_events_follow_primary_frame_owner() {
         mode: neomacs_display_runtime::thread_comm::WindowFullscreenMode::None,
         emacs_frame_id: 0,
     };
+    let insets = DisplayEvent::WindowFrameInsetsChanged {
+        left: 0,
+        top: 32,
+        right: 0,
+        bottom: 0,
+        emacs_frame_id: 0,
+    };
 
     // Before primary adoption, frame-id 0 events are withheld.
     delivered(fixture.publisher.publish_display(&moved));
     delivered(fixture.publisher.publish_display(&fullscreen));
+    delivered(fixture.publisher.publish_display(&insets));
     assert!(fixture.take().is_empty());
 
     // After primary adoption, frame-id 0 events route to the adopted frame id.
     *owner.lock().unwrap() = Some(FrameId(42));
     delivered(fixture.publisher.publish_display(&moved));
     delivered(fixture.publisher.publish_display(&fullscreen));
+    delivered(fixture.publisher.publish_display(&insets));
     assert!(matches!(
         fixture.take().as_slice(),
         [
@@ -440,6 +449,15 @@ fn gui_move_and_fullscreen_events_follow_primary_frame_owner() {
             },
             KbInputEvent::WindowFullscreenChanged {
                 fullscreen: neovm_core::window::FrameFullscreen::Windowed,
+                emacs_frame_id: 42,
+            },
+            KbInputEvent::WindowFrameInsetsChanged {
+                insets: neovm_core::window::NativeFrameInsets {
+                    left: 0,
+                    top: 32,
+                    right: 0,
+                    bottom: 0,
+                },
                 emacs_frame_id: 42,
             },
         ]

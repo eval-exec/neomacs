@@ -148,6 +148,7 @@ impl RenderApp {
                 emacs_fid,
                 super::frame_windows::FullscreenObservationContext::AfterNativeResize,
             );
+            ws.observe_and_publish_frame_insets(&self.comms, emacs_fid);
         }
     }
 }

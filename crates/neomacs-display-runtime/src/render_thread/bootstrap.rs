@@ -325,6 +325,7 @@ impl RenderApp {
                 },
                 last_reported_outer_position: None,
                 last_reported_fullscreen: None,
+                last_reported_frame_insets: None,
                 resize_tracker: super::frame_windows::NativeResizeTracker::default(),
                 move_gate: super::frame_windows::ProgrammaticMoveGate::host_default(),
             });
@@ -378,6 +379,7 @@ impl RenderApp {
             }
             native.observe_and_publish_initial_outer_position(&self.comms, emacs_frame_id);
             native.seed_or_publish_initial_fullscreen(&self.comms, emacs_frame_id);
+            native.observe_and_publish_frame_insets(&self.comms, emacs_frame_id);
         }
         // From here the renderer has both its GPU and its active primary
         // native window, and `process_commands()` runs immediately next on

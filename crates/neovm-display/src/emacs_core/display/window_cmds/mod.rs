@@ -2315,43 +2315,79 @@ pub(crate) fn gui_frame_edges_value(
                 vec![Value::string("Frame origin unavailable for frame edges")],
             )
         })?;
-    let left = left.round() as i64;
-    let top = top.round() as i64;
-    let right = left.saturating_add(i64::from(frame.width));
-    let bottom = top.saturating_add(i64::from(frame.height));
+    // `frame_origin_in_root` stays surface-content-relative for rendering
+    // (`render_frame_tree`), where the compositor applies `content_insets`.
+    // Display-relative `frame-edges` for a child frame must also shift by any
+    // ancestor's native decoration insets (e.g. macOS 32 px overlay title bar)
+    // so the child sits relative to the parent's `native-edges` (GNU
+    // `src/xfns.c:6814-6835`).
+    let mut ancestor_left_inset = 0_i64;
+    let mut ancestor_top_inset = 0_i64;
+    let mut ancestor = eval.frame_manager().frame_parent_id(fid);
+    let mut seen = HashSet::new();
+    seen.insert(fid);
+    while let Some(parent_id) = ancestor {
+        if !seen.insert(parent_id) {
+            break;
+        }
+        if let Some(parent) = eval.frame_manager().get(parent_id) {
+            ancestor_left_inset =
+                ancestor_left_inset.saturating_add(i64::from(parent.native_frame_insets.left));
+            ancestor_top_inset =
+                ancestor_top_inset.saturating_add(i64::from(parent.native_frame_insets.top));
+        }
+        ancestor = eval.frame_manager().frame_parent_id(parent_id);
+    }
+
+    let insets = frame.native_frame_insets;
+    let outer_left = (left.round() as i64).saturating_add(ancestor_left_inset);
+    let outer_top = (top.round() as i64).saturating_add(ancestor_top_inset);
+    let outer_right = outer_left
+        .saturating_add(i64::from(insets.left))
+        .saturating_add(i64::from(frame.width))
+        .saturating_add(i64::from(insets.right));
+    let outer_bottom = outer_top
+        .saturating_add(i64::from(insets.top))
+        .saturating_add(i64::from(frame.height))
+        .saturating_add(i64::from(insets.bottom));
     // `FRAME_TOOLBAR_HEIGHT` is 0 until the bar is packed (xfns.c:6884-6886).
     // That reserved height is `external_bar_height`, not the stored pixels.
     let external_bar_height = i64::from(frame.external_bar_height());
     let border = frame.internal_border_width().max(0);
-    let native_top = top.saturating_add(external_bar_height);
+    let native_left = outer_left.saturating_add(i64::from(insets.left));
+    let native_top = outer_top
+        .saturating_add(i64::from(insets.top))
+        .saturating_add(external_bar_height);
+    let native_right = outer_right.saturating_sub(i64::from(insets.right));
+    let native_bottom = outer_bottom.saturating_sub(i64::from(insets.bottom));
 
     if requested.is_some_and(|value| value.is_symbol_named("outer-edges", symbol_mode)) {
         return Ok(Value::list(vec![
-            Value::fixnum(left),
-            Value::fixnum(top),
-            Value::fixnum(right),
-            Value::fixnum(bottom),
+            Value::fixnum(outer_left),
+            Value::fixnum(outer_top),
+            Value::fixnum(outer_right),
+            Value::fixnum(outer_bottom),
         ]));
     }
     if requested.is_some_and(|value| value.is_symbol_named("inner-edges", symbol_mode)) {
         return Ok(Value::list(vec![
-            Value::fixnum(left.saturating_add(border)),
+            Value::fixnum(native_left.saturating_add(border)),
             Value::fixnum(
                 native_top
                     .saturating_add(border)
                     .saturating_add(i64::from(frame.tab_bar_height)),
             ),
-            Value::fixnum(right.saturating_sub(border)),
-            Value::fixnum(bottom.saturating_sub(border)),
+            Value::fixnum(native_right.saturating_sub(border)),
+            Value::fixnum(native_bottom.saturating_sub(border)),
         ]));
     }
 
     // `native-edges`, nil, and any other TYPE all mean native edges.
     Ok(Value::list(vec![
-        Value::fixnum(left),
+        Value::fixnum(native_left),
         Value::fixnum(native_top),
-        Value::fixnum(right),
-        Value::fixnum(bottom),
+        Value::fixnum(native_right),
+        Value::fixnum(native_bottom),
     ]))
 }
 

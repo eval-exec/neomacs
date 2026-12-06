@@ -1941,6 +1941,66 @@ pub fn font_style_table(entries: &[(i64, &'static [&'static str])]) -> Value {
     )
 }
 
+/// Native OS window-manager decoration insets (in logical Emacs pixels)
+/// between a top-level frame's outer window rectangle (`left_pos`, `top_pos`)
+/// and its content rectangle (`width`, `height`).
+///
+/// Mirrors GNU's `left_off` / `top_off` / `right_off` / `bottom_off` in
+/// `Fx_frame_geometry` (`src/xfns.c:6788-6847`) and `FRAME_NS_TITLEBAR_HEIGHT`
+/// in `Fns_frame_geometry` (`src/nsfns.m:3560-3614`). On decorated macOS
+/// frames with an overlay title bar, `top` is the native NSWindow title-bar
+/// height (e.g. 32 px) and `left == right == bottom == 0`; undecorated,
+/// fullscreen, child, and TTY frames use all zeros.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct NativeFrameInsets {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+impl NativeFrameInsets {
+    pub const ZERO: Self = Self {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+
+    pub const fn new(left: u32, top: u32, right: u32, bottom: u32) -> Self {
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    pub const fn is_zero(self) -> bool {
+        self.left == 0 && self.top == 0 && self.right == 0 && self.bottom == 0
+    }
+
+    pub const fn horizontal(self) -> u32 {
+        self.left.saturating_add(self.right)
+    }
+
+    pub const fn vertical(self) -> u32 {
+        self.top.saturating_add(self.bottom)
+    }
+
+    /// Title-bar height (`top_off - bottom_off`), matching GNU
+    /// `src/xfns.c:6940-6942` and `src/nsfns.m:3602-3603`.
+    pub const fn title_bar_height(self) -> u32 {
+        self.top.saturating_sub(self.bottom)
+    }
+
+    /// External border `(horizontal, vertical)` width, matching GNU
+    /// `src/xfns.c:6935-6937` and `src/nsfns.m:3598-3601`.
+    pub const fn external_border_size(self) -> (u32, u32) {
+        (self.right, self.bottom)
+    }
+}
+
 /// GNU's `truncate-partial-width-windows` decision for a window that is not
 /// the full frame width.
 ///

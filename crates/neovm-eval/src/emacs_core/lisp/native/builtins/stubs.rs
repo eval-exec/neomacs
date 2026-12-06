@@ -111,6 +111,7 @@ struct NeomacsGuiFrameGeometry {
     height: i64,
     left: i64,
     top: i64,
+    native_insets: neovm_value::display_vocab::NativeFrameInsets,
     /// Menu, tool and compact band excluding the tab bar: the external bars.
     external_bar_height: i64,
     menu_bar_height: i64,
@@ -167,6 +168,7 @@ fn neomacs_gui_frame_geometry(
         height: i64::from(frame.height),
         left: frame.left_pos,
         top: frame.top_pos,
+        native_insets: frame.native_frame_insets,
         external_bar_height,
         menu_bar_height: i64::from(frame.menu_bar_height),
         tool_bar_height: i64::from(frame.reserved_tool_bar_height()),
@@ -224,13 +226,23 @@ pub fn neomacs_frame_geometry_value(
     };
     let pair = |car: i64, cdr: i64| Value::cons(Value::fixnum(car), Value::fixnum(cdr));
     let entry = |name: &'static str, value: Value| Value::cons(Value::symbol(name), value);
+    let outer_width = geometry
+        .width
+        .saturating_add(i64::from(geometry.native_insets.horizontal()));
+    let outer_height = geometry
+        .height
+        .saturating_add(i64::from(geometry.native_insets.vertical()));
+    let (ext_border_w, ext_border_h) = geometry.native_insets.external_border_size();
+    let title_bar_h = geometry.native_insets.title_bar_height();
     Ok(Value::list(vec![
         entry("outer-position", pair(geometry.left, geometry.top)),
-        entry("outer-size", pair(geometry.width, geometry.height)),
-        // Neomacs reports no window-manager decorations or title bar.
-        entry("external-border-size", pair(0, 0)),
+        entry("outer-size", pair(outer_width, outer_height)),
+        entry(
+            "external-border-size",
+            pair(i64::from(ext_border_w), i64::from(ext_border_h)),
+        ),
         entry("outer-border-width", Value::fixnum(0)),
-        entry("title-bar-size", pair(0, 0)),
+        entry("title-bar-size", pair(0, i64::from(title_bar_h))),
         // Both bars are outside the native frame in the Gtk+/NS reference.
         entry("menu-bar-external", Value::T),
         entry("menu-bar-size", pair(menu_width, geometry.menu_bar_height)),
