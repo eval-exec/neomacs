@@ -181,7 +181,9 @@ impl SuffixLiteral {
                 // memchr calls for each q in q^N would cost more than the
                 // original first-character fastmap scan. The next possible
                 // non-ASCII prefix starts at the first high-bit byte.
+                let before_skip = next;
                 next = next_non_ascii(text, next, stop);
+                polled += next - before_skip;
                 continue;
             }
             let Some(candidate) = re_prev_char_start(text, suffix_at, true) else {

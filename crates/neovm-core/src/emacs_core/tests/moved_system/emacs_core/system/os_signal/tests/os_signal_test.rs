@@ -324,6 +324,157 @@ fn sigusr1_during_regex_honors_debug_on_event_and_retries_benign_delivery() {
     }
 }
 
+/// B1: An aborted regex search must NEVER return a bogus `nil` when
+/// `maybe_quit()` returns `Ok(())`:
+/// 1. Stale `TerminationSignal` bit with `TERMINATION_SIGNAL == -1` (e.g.
+///    first regex inside `kill-emacs-hook` or after Main won the latch race).
+/// 2. `shutdown_request.is_some()` when `TerminationSignal` is raised (latch
+///    is taken and dropped because shutdown is already recorded).
+#[test]
+#[cfg(unix)]
+fn stale_termination_bit_and_kill_emacs_hook_regex_never_return_false_nil() {
+    use neovm_eval::emacs_core::eval::{ASYNC_ATTENTION, AsyncSource};
+    use neovm_value::value::Value;
+    use std::sync::atomic::Ordering;
+
+    // Case 1: stale TerminationSignal bit while latch is already -1.
+    // Call the search builtins directly so outer `eval_str` `maybe_quit()`
+    // does not clear the bit before entering the matcher.
+    {
+        let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+        eval.eval_str(
+            r#"(progn (erase-buffer) (insert "haystack needle") (goto-char (point-min)))"#,
+        )
+        .unwrap();
+        neovm_system::emacs_core::os_signal::test_support::termination_signal()
+            .store(-1, Ordering::Release);
+        ASYNC_ATTENTION.raise(AsyncSource::TerminationSignal);
+
+        let sm = neovm_eval::emacs_core::builtins::search::builtin_string_match_slice(
+            &mut eval,
+            &[Value::string("needle"), Value::string("haystack needle")],
+        )
+        .expect("stale TerminationSignal bit must not fail string-match");
+        assert_eq!(
+            sm,
+            Value::fixnum(9),
+            "B1: stale TerminationSignal bit must return true match 9, not nil"
+        );
+
+        // Re-raise stale bit and verify re-search-forward (without NOERROR)
+        // never returns nil either.
+        ASYNC_ATTENTION.raise(AsyncSource::TerminationSignal);
+        let rs = neovm_eval::emacs_core::builtins::search::builtin_re_search_forward_4(
+            &mut eval,
+            Value::string("needle"),
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+        )
+        .expect("stale TerminationSignal bit must not fail re-search-forward");
+        assert_eq!(
+            rs,
+            Value::fixnum(16),
+            "B1: stale TerminationSignal bit must return true buffer match 16, not nil"
+        );
+    }
+
+    // Case 2: `shutdown_request.is_some()` when a new TerminationSignal arrives
+    // (latch is taken and dropped by `maybe_quit()` returning `Ok(())`).
+    {
+        let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+        eval.eval_str(
+            r#"(progn (erase-buffer) (insert "haystack needle") (goto-char (point-min)))"#,
+        )
+        .unwrap();
+        neovm_system::emacs_core::os_signal::test_support::termination_signal()
+            .store(0, Ordering::Release);
+        let _ = os_signal::take_pending();
+        // Enter shutdown so `eval.shutdown_request()` becomes `Some(...)`.
+        neovm_system::emacs_core::os_signal::test_support::deliver_user_signal(libc::SIGTERM);
+        assert!(eval.maybe_quit().err().is_some_and(|f| f.is_shutdown()));
+        assert!(eval.shutdown_request().is_some());
+
+        // Now deliver a fresh termination signal while `shutdown_request` is
+        // already `Some(...)`: `maybe_quit()` takes the latch and returns Ok(()),
+        // so the direct regex search MUST retry and return the real match.
+        neovm_system::emacs_core::os_signal::test_support::termination_signal()
+            .store(0, Ordering::Release);
+        neovm_system::emacs_core::os_signal::test_support::deliver_user_signal(libc::SIGTERM);
+        let rs = neovm_eval::emacs_core::builtins::search::builtin_re_search_forward_4(
+            &mut eval,
+            Value::string("needle"),
+            Value::NIL,
+            Value::NIL,
+            Value::NIL,
+        )
+        .expect("shutdown_request present must not fail re-search-forward");
+        assert_eq!(
+            rs,
+            Value::fixnum(16),
+            "B1: shutdown_request present must return true buffer match 16, not nil"
+        );
+    }
+
+    neovm_system::emacs_core::os_signal::test_support::termination_signal()
+        .store(0, Ordering::Release);
+    let _ = os_signal::take_pending();
+}
+
+/// M2: Benign SIGUSR1 arriving faster than one regex search (every 1 ms during
+/// a ~40 ms search) must drain in place without restarting the search from
+/// scratch or livelocking.
+#[test]
+#[cfg(all(unix, not(target_os = "android")))]
+fn rapid_benign_sigusr1_during_regex_completes_without_livelock() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    neovm_system::emacs_core::os_signal::test_support::termination_signal()
+        .store(0, Ordering::Release);
+    let _ = os_signal::take_pending();
+    eval.eval_str("(setq debug-on-event nil throw-on-input nil)")
+        .unwrap();
+
+    // Pick a pattern+input that takes a few tens of milliseconds to finish
+    // when NOT restarted, and matches at the end (`nil` or index 0).
+    let done = Arc::new(AtomicBool::new(false));
+    let sent = Arc::new(AtomicUsize::new(0));
+    let done_bg = Arc::clone(&done);
+    let sent_bg = Arc::clone(&sent);
+    let bg = std::thread::spawn(move || {
+        // Send benign SIGUSR1 every 1 ms for up to 150 deliveries while the
+        // regex runs. If each signal restarted the ~30ms search from scratch,
+        // the search would stall for the entire 150ms+ burst instead of
+        // finishing in ~1 search duration.
+        while !done_bg.load(Ordering::Acquire) && sent_bg.load(Ordering::Relaxed) < 150 {
+            neovm_system::emacs_core::os_signal::test_support::deliver_user_signal(libc::SIGUSR1);
+            sent_bg.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    });
+
+    let t0 = Instant::now();
+    // 18 'a's + failing tail backtracks ~20-50ms in debug/opt+debuginfo test build.
+    let res = eval
+        .eval_str(r#"(string-match "\\(\\(?:a\\|a\\)*\\)\\1x" (make-string 18 ?a))"#)
+        .expect("benign SIGUSR1 burst must not fail string-match");
+    let elapsed = t0.elapsed();
+    done.store(true, Ordering::Release);
+    bg.join().expect("background SIGUSR1 burst thread");
+
+    assert_eq!(res, neovm_value::value::Value::NIL);
+    let deliveries = sent.load(Ordering::Relaxed);
+    assert!(
+        deliveries < 140,
+        "rapid 1ms benign SIGUSR1 burst must not livelock/restart the regex search \
+         (deliveries={deliveries}, elapsed={elapsed:?})"
+    );
+    let _ = os_signal::take_pending();
+}
+
 /// The red this entry started from: with no handler installed, this test's
 /// process is TERMINATED by the signal and nextest reports it killed rather
 /// than failed.  It survives only because [`os_signal::install`] ran.

@@ -1505,11 +1505,20 @@ impl RegexQuitControl {
         {
             return true;
         }
-        if (bits & (neovm_value::quit::AsyncSource::OsSignal as u32)) != 0
-            && self.allow_tty_emergency_escape
-        {
-            self.outcome = RegexQuitOutcome::RetryablePendingSignal;
-            return true;
+        if (bits & (neovm_value::quit::AsyncSource::OsSignal as u32)) != 0 {
+            match neovm_value::quit::poll_os_signal_for_leaf() {
+                neovm_value::quit::LeafOsSignalPoll::Continue => {}
+                neovm_value::quit::LeafOsSignalPoll::AbortForQuit => {
+                    self.outcome = RegexQuitOutcome::Aborted;
+                    return true;
+                }
+                neovm_value::quit::LeafOsSignalPoll::AbortForPendingSignal => {
+                    if self.allow_tty_emergency_escape {
+                        self.outcome = RegexQuitOutcome::RetryablePendingSignal;
+                        return true;
+                    }
+                }
+            }
         }
         false
     }

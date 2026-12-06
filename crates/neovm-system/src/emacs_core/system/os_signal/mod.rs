@@ -706,12 +706,12 @@ impl AsyncSignalScope {
     /// not reach `maybe_quit` at all.  That wire is what took ledger 193's
     /// drain to the wrong safe point.
     fn record(&self, signal: HandledSignal) {
-        PENDING[signal as usize].fetch_add(1, Ordering::Relaxed);
+        PENDING[signal as usize].fetch_add(1, Ordering::SeqCst);
     }
 
     fn record_termination(&self, sig: libc::c_int) {
         if TERMINATION_SIGNAL
-            .compare_exchange(0, sig, Ordering::Release, Ordering::Relaxed)
+            .compare_exchange(0, sig, Ordering::SeqCst, Ordering::Acquire)
             .is_ok()
         {
             neovm_eval::emacs_core::eval::ASYNC_ATTENTION
@@ -1384,26 +1384,91 @@ pub fn pending() -> bool {
 pub fn take_termination_signal() -> Option<i32> {
     #[cfg(unix)]
     {
-        // Latch shutdown for the process lifetime: further signals arriving
-        // inside kill-emacs-hook cannot recursively run the hook again.
-        let sig = TERMINATION_SIGNAL.load(Ordering::Acquire);
-        if sig > 0 {
-            let taken = TERMINATION_SIGNAL
-                .compare_exchange(sig, -1, Ordering::AcqRel, Ordering::Relaxed)
-                .ok();
-            if taken.is_some() {
-                neovm_eval::emacs_core::eval::ASYNC_ATTENTION
-                    .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
-            }
-            taken
-        } else {
-            neovm_eval::emacs_core::eval::ASYNC_ATTENTION
-                .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
-            None
-        }
+        take_termination_signal_with_mid_hook(|| {})
     }
     #[cfg(not(unix))]
     None
+}
+
+#[cfg(unix)]
+fn take_termination_signal_with_mid_hook(mid: impl FnOnce()) -> Option<i32> {
+    // Clear the attention bit FIRST (SeqCst) before loading `TERMINATION_SIGNAL`
+    // (SeqCst). Because `record_termination` publishes `TERMINATION_SIGNAL`
+    // (SeqCst) before raising `TerminationSignal` (SeqCst), any signal landing
+    // around this window either is observed by the load below or raises
+    // `TerminationSignal` after our clear; we never clear the bit after
+    // observing `sig <= 0`.
+    if neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+        .is_raised(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal)
+    {
+        neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+            .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
+    }
+    mid();
+    // Latch shutdown for the process lifetime: further signals arriving
+    // inside kill-emacs-hook cannot recursively run the hook again.
+    let sig = TERMINATION_SIGNAL.load(Ordering::SeqCst);
+    if sig > 0 {
+        let taken = TERMINATION_SIGNAL
+            .compare_exchange(sig, -1, Ordering::AcqRel, Ordering::Acquire)
+            .ok();
+        if taken.is_some() {
+            // Safe to clear after latching `-1`: `-1` is terminal so no future
+            // `record_termination` can transition `0 -> sig`.
+            neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+                .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
+        }
+        taken
+    } else {
+        None
+    }
+}
+
+/// Classify a raised `AsyncSource::OsSignal` bit in place for a pure-Rust leaf
+/// (`regex`, `dfa`, `short_literal`, `suffix_literal`, `ccl`).
+///
+/// Mirrors GNU `probably_quit -> process_pending_signals`: clears
+/// `AsyncSource::OsSignal` FIRST (SeqCst), then inspects `TERMINATION_SIGNAL`
+/// and `PENDING[sig]` (SeqCst). If any pending signal requires Lisp-side action
+/// (`debug-on-event` debugger entry or `throw-on-input` wakeup), re-raises
+/// `AsyncSource::OsSignal` and returns `AbortForPendingSignal`. Benign user
+/// signals (`SIGUSR1`, or `SIGUSR2` when not named by `debug-on-event` and
+/// `throw-on-input` is nil) leave their delivery queued in `PENDING[sig]` for
+/// `read_char` and return `Continue` so the leaf never restarts or livelocks.
+#[doc(hidden)]
+pub fn poll_os_signal_for_leaf(
+    debug_on_event_name: Option<&str>,
+    throw_on_input_non_nil: bool,
+) -> neovm_value::quit::LeafOsSignalPoll {
+    neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+        .take(neovm_eval::emacs_core::eval::AsyncSource::OsSignal);
+    #[cfg(unix)]
+    if TERMINATION_SIGNAL.load(Ordering::SeqCst) > 0 {
+        return neovm_value::quit::LeafOsSignalPoll::AbortForQuit;
+    }
+    let mut any_queued = false;
+    for &signal in supported_signals() {
+        let pending_here = PENDING[signal as usize].load(Ordering::SeqCst);
+        if pending_here == 0 {
+            continue;
+        }
+        match UserSignalAction::for_signal(signal, debug_on_event_name) {
+            UserSignalAction::EnterDebugger => {
+                neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+                    .raise(neovm_eval::emacs_core::eval::AsyncSource::OsSignal);
+                return neovm_value::quit::LeafOsSignalPoll::AbortForPendingSignal;
+            }
+            UserSignalAction::QueueEvent { .. } => {
+                any_queued = true;
+            }
+        }
+    }
+    if any_queued && throw_on_input_non_nil {
+        neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+            .raise(neovm_eval::emacs_core::eval::AsyncSource::OsSignal);
+        return neovm_value::quit::LeafOsSignalPoll::AbortForPendingSignal;
+    }
+    neovm_value::quit::LeafOsSignalPoll::Continue
 }
 
 /// Wake bytes coalesce; pending atomics remain the delivery authority.
@@ -1596,5 +1661,37 @@ pub mod test_support {
     /// Address of the real C signal handler, for the sigaction assertion.
     pub fn deliver_user_signal_addr() -> usize {
         super::deliver_user_signal as *const () as usize
+    }
+}
+
+#[cfg(all(test, unix))]
+mod termination_order_tests {
+    use super::*;
+
+    /// M1 deterministic interleaving: if `deliver_user_signal(SIGTERM)` lands
+    /// mid-call inside `take_termination_signal`, EITHER `take_termination_signal`
+    /// must return `Some(SIGTERM)` OR `AsyncSource::TerminationSignal` must stay
+    /// raised so the next leaf poll sees it — it must NEVER return `None` with
+    /// the bit cleared while `TERMINATION_SIGNAL == SIGTERM`.
+    #[test]
+    fn take_termination_signal_interleaving_never_loses_termination_bit() {
+        TERMINATION_SIGNAL.store(0, Ordering::Release);
+        let _ = take_pending();
+
+        let taken = take_termination_signal_with_mid_hook(|| {
+            deliver_user_signal(libc::SIGTERM);
+        });
+        let bit_still_raised = neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+            .is_raised(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
+        let latch_after = TERMINATION_SIGNAL.load(Ordering::Acquire);
+
+        TERMINATION_SIGNAL.store(0, Ordering::Release);
+        let _ = take_pending();
+
+        assert!(
+            taken == Some(libc::SIGTERM) || (latch_after == libc::SIGTERM && bit_still_raised),
+            "M1: concurrent SIGTERM lost! taken={taken:?}, latch_after={latch_after}, \
+             bit_still_raised={bit_still_raised}"
+        );
     }
 }

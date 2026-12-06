@@ -872,6 +872,54 @@ pub fn install_live_quit_poll_state_hook(hook: fn() -> Option<QuitPollState>) {
     let _ = LIVE_QUIT_POLL_STATE_HOOK.set(hook);
 }
 
+/// Outcome of polling a pending non-fatal `OsSignal` inside a pure-Rust leaf
+/// (`regex`, `dfa`, `short_literal`, `suffix_literal`, `ccl`).
+///
+/// Mirrors GNU `probably_quit -> process_pending_signals`: benign user signals
+/// (`SIGUSR1`, or `SIGUSR2` when `debug-on-event` does not name it and
+/// `throw-on-input` is nil) clear `AsyncSource::OsSignal` in place while
+/// leaving the delivery queued in `PENDING[sig]` for `read_char`, so a burst
+/// of benign signals never aborts or livelocks a long match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum LeafOsSignalPoll {
+    /// Benign user signal (or already drained); `AsyncSource::OsSignal` has
+    /// been cleared in place and the leaf may continue without restarting.
+    Continue,
+    /// A fatal termination signal (`SIGTERM`/`SIGHUP`/`SIGINT`) was observed;
+    /// abort the leaf unconditionally so `maybe_quit()` runs `kill-emacs`.
+    AbortForQuit,
+    /// A handled OS signal needs Lisp-side action (`debug-on-event` debugger
+    /// arm or `throw-on-input` wakeup); retryable leaves unwind to
+    /// `maybe_quit()?` while `AsyncSource::OsSignal` remains raised.
+    AbortForPendingSignal,
+}
+
+/// Process-wide hook installed by `neovm-eval`/`neovm-core` classifying
+/// pending `AsyncSource::OsSignal` in place for pure-Rust leaves.
+static LIVE_OS_SIGNAL_POLL_HOOK: std::sync::OnceLock<fn() -> LeafOsSignalPoll> =
+    std::sync::OnceLock::new();
+
+/// Install the process-wide in-place OS-signal classifier used by
+/// [`poll_quit_for_leaf`] and [`RegexQuitControl`]'s cold slow path.
+#[doc(hidden)]
+pub fn install_live_os_signal_poll_hook(hook: fn() -> LeafOsSignalPoll) {
+    let _ = LIVE_OS_SIGNAL_POLL_HOOK.set(hook);
+}
+
+/// Classify a raised [`AsyncSource::OsSignal`] bit in place for a pure-Rust
+/// leaf. Standalone lower-crate unit tests that never register the hook fall
+/// back to [`LeafOsSignalPoll::AbortForPendingSignal`].
+#[doc(hidden)]
+#[cold]
+#[inline(never)]
+pub fn poll_os_signal_for_leaf() -> LeafOsSignalPoll {
+    match LIVE_OS_SIGNAL_POLL_HOOK.get() {
+        Some(hook) => hook(),
+        None => LeafOsSignalPoll::AbortForPendingSignal,
+    }
+}
+
 /// Process-wide wait-free hook installed by `neovm-eval`/`neovm-core` reporting
 /// whether an active controlling TTY currently handles 2nd-`C-g` emergency
 /// escape (`has_controlling_tty_emergency_escape`, #18052 r8 R4).
@@ -993,7 +1041,11 @@ fn poll_quit_for_leaf_with_bits(bits: u32) -> LeafQuitPoll {
         }
     }
     if (bits & (AsyncSource::OsSignal as u32)) != 0 {
-        return LeafQuitPoll::AbortForPendingSignal;
+        return match poll_os_signal_for_leaf() {
+            LeafOsSignalPoll::Continue => LeafQuitPoll::Continue,
+            LeafOsSignalPoll::AbortForQuit => LeafQuitPoll::AbortForQuit,
+            LeafOsSignalPoll::AbortForPendingSignal => LeafQuitPoll::AbortForPendingSignal,
+        };
     }
     LeafQuitPoll::Continue
 }

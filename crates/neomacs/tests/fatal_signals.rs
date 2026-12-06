@@ -39,12 +39,9 @@ fn neomacs_binary() -> PathBuf {
     path
 }
 
-/// The attested GNU reference: `GNU_EMACS_BINARY`, or the pinned oracle
-/// resolved by the shared test helper.
+/// The attested GNU 31.1 oracle resolved by the shared test helper
+/// (`neomacs_test_oracle::gnu::gnu_oracle()`).
 fn gnu_binary() -> PathBuf {
-    if let Some(binary) = std::env::var_os("GNU_EMACS_BINARY") {
-        return PathBuf::from(binary);
-    }
     crate::common::oracle_emacs_path()
 }
 
@@ -242,18 +239,28 @@ fn external_segv_and_bus_kill_both_editors_the_same_way() {
 
 /// Run `binary -Q --batch --eval FORM` on a pty, wait for `probe-ready`, sleep
 /// briefly so the regex matcher is actively backtracking, then send `sig`.
+/// Registers a `kill-emacs-hook` that runs a `string-match` and records its
+/// result into a temp file so the caller can verify both that `kill-emacs-hook`
+/// ran on `SIGTERM` (GNU `src/emacs.c:3015-3021`) and that regex matching
+/// inside `kill-emacs-hook` returns the true match rather than `nil` (B1).
 /// Always SIGKILLs the child if it ignores `sig` past the deadline so a failing
 /// test never leaves an orphan behind.
 fn run_regex_batch_with_signal(
     binary: &Path,
     sig: libc::c_int,
     inhibit_quit: bool,
-) -> (Option<ExitStatus>, Duration, String) {
+) -> (Option<ExitStatus>, Duration, String, Option<String>) {
+    let dir = tempfile::tempdir().expect("create batch hook dir");
+    let hook_path = dir.path().join("hook.txt");
+    let hook_setup = format!(
+        r#"(add-hook 'kill-emacs-hook (lambda () (let ((m (string-match "needle" "abcneedledef"))) (with-temp-file {path:?} (insert (format "HOOK-RAN:%S\n" m))))))"#,
+        path = hook_path.display().to_string(),
+    );
     let body = r#"(string-match "\\(\\(?:a\\|a\\)*\\)\\1x" (make-string 60 ?a))"#;
     let form = if inhibit_quit {
-        format!(r#"(progn (message "probe-ready") (let ((inhibit-quit t)) {body}))"#)
+        format!(r#"(progn {hook_setup} (message "probe-ready") (let ((inhibit-quit t)) {body}))"#)
     } else {
-        format!(r#"(progn (message "probe-ready") {body})"#)
+        format!(r#"(progn {hook_setup} (message "probe-ready") {body})"#)
     };
 
     let (master, slave) = open_pty();
@@ -308,10 +315,14 @@ fn run_regex_batch_with_signal(
         }
         if let Some(status) = child.try_wait().expect("poll batch editor") {
             unsafe { libc::close(master) };
+            let hook_out = std::fs::read_to_string(&hook_path)
+                .ok()
+                .map(|s| s.trim().to_string());
             return (
                 Some(status),
                 Duration::ZERO,
                 String::from_utf8_lossy(&output).into_owned(),
+                hook_out,
             );
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -355,22 +366,27 @@ fn run_regex_batch_with_signal(
     }
     // SAFETY: master fd is owned by this function.
     unsafe { libc::close(master) };
+    let hook_out = std::fs::read_to_string(&hook_path)
+        .ok()
+        .map(|s| s.trim().to_string());
     (
         status,
         elapsed,
         String::from_utf8_lossy(&output).into_owned(),
+        hook_out,
     )
 }
 
 /// Batch SIGTERM during an exponential regexp match must terminate promptly
-/// with GNU's exact exit status (`SIGTERM` = 15), both normally and under
+/// with GNU's exact exit status (`SIGTERM` = 15) and run `kill-emacs-hook`
+/// (including an inner `string-match`), both normally and under
 /// `(let ((inhibit-quit t)) ...)`.
 #[test]
 fn batch_sigterm_interrupts_pathological_regex_like_gnu() {
     let neomacs = neomacs_binary();
     let gnu = gnu_binary();
     for inhibit_quit in [false, true] {
-        let (gnu_status, gnu_elapsed, gnu_out) =
+        let (gnu_status, gnu_elapsed, gnu_out, gnu_hook) =
             run_regex_batch_with_signal(&gnu, libc::SIGTERM, inhibit_quit);
         let gnu_status = gnu_status.unwrap_or_else(|| {
             panic!("gnu ignored SIGTERM (inhibit_quit={inhibit_quit}); output:\n{gnu_out}")
@@ -380,8 +396,13 @@ fn batch_sigterm_interrupts_pathological_regex_like_gnu() {
             Some(libc::SIGTERM),
             "gnu unexpected exit status on SIGTERM (inhibit_quit={inhibit_quit}): {gnu_status:?}\n{gnu_out}",
         );
+        assert_eq!(
+            gnu_hook.as_deref(),
+            Some("HOOK-RAN:3"),
+            "gnu must run kill-emacs-hook on SIGTERM (inhibit_quit={inhibit_quit}); output:\n{gnu_out}",
+        );
 
-        let (neo_status, neo_elapsed, neo_out) =
+        let (neo_status, neo_elapsed, neo_out, neo_hook) =
             run_regex_batch_with_signal(&neomacs, libc::SIGTERM, inhibit_quit);
         let neo_status = neo_status.unwrap_or_else(|| {
             panic!(
@@ -396,10 +417,20 @@ fn batch_sigterm_interrupts_pathological_regex_like_gnu() {
              (inhibit_quit={inhibit_quit}, gnu={gnu_status:?} in {gnu_elapsed:?}, \
              neo={neo_status:?} in {neo_elapsed:?})\n{neo_out}",
         );
+        assert_eq!(
+            neo_hook, gnu_hook,
+            "neomacs kill-emacs-hook must run on SIGTERM and return the true match like GNU oracle \
+             (inhibit_quit={inhibit_quit})\n{neo_out}",
+        );
     }
 }
 
-fn run_regex_tui_with_cg(binary: &Path, form_expr: &str) -> (Option<ExitStatus>, Duration, String) {
+fn run_regex_tui_with_cg_timing(
+    binary: &Path,
+    form_expr: &str,
+    delay_before_cg: Duration,
+    wait_timeout: Duration,
+) -> (Option<ExitStatus>, Duration, String) {
     let dir = tempfile::tempdir().expect("create tui probe dir");
     let out_path = dir.path().join("result.txt");
     let elisp = format!(
@@ -408,7 +439,7 @@ fn run_regex_tui_with_cg(binary: &Path, form_expr: &str) -> (Option<ExitStatus>,
     (interactive)
     (with-temp-file {path:?} (insert "START\n"))
     (let ((res (condition-case err
-                   (progn {form_expr} 'FINISHED)
+                   (progn {form_expr})
                  (quit 'QUITTED)
                  (error (list 'ERR err)))))
       (with-temp-file {path:?}
@@ -487,14 +518,14 @@ fn run_regex_tui_with_cg(binary: &Path, form_expr: &str) -> (Option<ExitStatus>,
     }
     assert!(started, "interactive regex command never reached START");
 
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(delay_before_cg);
     let sent_at = Instant::now();
     let cg = [0x07u8];
     // SAFETY: valid owned master fd and stack buffer.
     let written = unsafe { libc::write(master, cg.as_ptr().cast(), cg.len()) };
     assert_eq!(written as usize, cg.len(), "failed to write C-g");
 
-    let wait_deadline = sent_at + Duration::from_secs(3);
+    let wait_deadline = sent_at + wait_timeout;
     let mut status = None;
     while Instant::now() < wait_deadline {
         let _ = unsafe { libc::read(master, buffer.as_mut_ptr().cast(), buffer.len()) };
@@ -513,6 +544,16 @@ fn run_regex_tui_with_cg(binary: &Path, form_expr: &str) -> (Option<ExitStatus>,
     unsafe { libc::close(master) };
     let contents = std::fs::read_to_string(&out_path).unwrap_or_default();
     (status, elapsed, contents.trim().to_string())
+}
+
+fn run_regex_tui_with_cg(binary: &Path, form_expr: &str) -> (Option<ExitStatus>, Duration, String) {
+    let wrapped = format!("(progn {form_expr} 'FINISHED)");
+    run_regex_tui_with_cg_timing(
+        binary,
+        &wrapped,
+        Duration::from_millis(200),
+        Duration::from_secs(3),
+    )
 }
 
 /// Interactive TUI `C-g` during an exponential `string-match` or
@@ -556,4 +597,51 @@ fn tui_cg_interrupts_pathological_regex_like_gnu() {
             "neomacs {name} must signal quit on C-g like GNU oracle",
         );
     }
+}
+
+/// Interactive TUI single `C-g` under `(let ((inhibit-quit t)) ...)` during a
+/// bounded backtracking `string-match` must NOT abort the match: both GNU 31.1
+/// and Neomacs must finish the match (`22`) and record `quit-flag = t`.
+#[test]
+fn tui_cg_under_inhibit_quit_continues_regex_like_gnu() {
+    let neomacs = neomacs_binary();
+    let gnu = gnu_binary();
+    let form = r#"(let ((inhibit-quit t))
+  (let* ((m (string-match "\\(\\(?:a\\|a\\)*\\)\\1x\\|z" (concat (make-string 22 ?a) "z")))
+         (qf quit-flag))
+    (setq quit-flag nil)
+    (list 'COMPLETED m qf)))"#;
+
+    let (gnu_status, gnu_elapsed, gnu_out) = run_regex_tui_with_cg_timing(
+        &gnu,
+        form,
+        Duration::from_millis(100),
+        Duration::from_secs(5),
+    );
+    let gnu_status =
+        gnu_status.unwrap_or_else(|| panic!("gnu timed out under inhibit-quit (out={gnu_out:?})"));
+    assert_eq!(gnu_status.code(), Some(0), "gnu exit: {gnu_status:?}");
+    assert_eq!(
+        gnu_out, "RESULT:(COMPLETED 22 t)",
+        "gnu must complete regex under inhibit-quit with quit-flag set",
+    );
+
+    let (neo_status, neo_elapsed, neo_out) = run_regex_tui_with_cg_timing(
+        &neomacs,
+        form,
+        Duration::from_millis(100),
+        Duration::from_secs(5),
+    );
+    let neo_status = neo_status.unwrap_or_else(|| {
+        panic!("neomacs timed out under inhibit-quit after {neo_elapsed:?} (out={neo_out:?})")
+    });
+    assert_eq!(
+        neo_status.code(),
+        Some(0),
+        "neomacs exit: {neo_status:?} (gnu={gnu_elapsed:?}, neo={neo_elapsed:?})",
+    );
+    assert_eq!(
+        neo_out, gnu_out,
+        "neomacs single C-g under inhibit-quit must complete regex like GNU oracle",
+    );
 }

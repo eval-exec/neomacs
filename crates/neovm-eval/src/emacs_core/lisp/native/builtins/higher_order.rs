@@ -620,13 +620,6 @@ pub fn builtin_mapconcat(eval: &mut super::eval::Context, args: Vec<Value>) -> E
 
     let mut concat_args = Vec::with_capacity(len * 2 - 1);
     for index in 0..len {
-        // Mirrors GNU `rarely_quit` (every 65,536 iterations) on huge lists.
-        if (index & 0xFFFF) == 0 && index > 0 {
-            if let Err(flow) = eval.maybe_quit() {
-                eval.restore_vm_roots(roots);
-                return Err(flow);
-            }
-        }
         if index > 0 {
             concat_args.push(separator);
         }
@@ -696,6 +689,10 @@ fn mapconcat_identity_list_scan<const OBSERVED: bool>(
     let mut tail = sequence;
     let mut count: usize = 0;
     while tail.is_cons() {
+        // GNU's `Fmapconcat` identity-list fast path (`src/fns.c:3504-3518`)
+        // does not call `rarely_quit`; this 65,536-element poll is a Neomacs
+        // responsiveness safeguard so huge `string-join` calls remain
+        // interruptible by `C-g` and `SIGTERM`.
         count = count.wrapping_add(1);
         if (count & 0xFFFF) == 0 {
             eval.maybe_quit()?;

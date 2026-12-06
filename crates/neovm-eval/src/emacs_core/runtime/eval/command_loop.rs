@@ -106,8 +106,11 @@ struct LiveQuitPollView {
     buffers_storage: std::ptr::NonNull<neovm_edit::buffer::buffer::BufferStorage>,
     current_buffer_id: std::sync::Arc<std::sync::atomic::AtomicU64>,
     owner_slab: Option<std::ptr::NonNull<super::owner_bindings::OwnerSlab>>,
+    symbol_mode: neovm_value::tagged::SymbolMode,
     inhibit_quit_symbol: SymId,
     quit_flag_symbol: SymId,
+    debug_on_event_symbol: SymId,
+    throw_on_input_symbol: SymId,
 }
 
 thread_local! {
@@ -237,6 +240,43 @@ fn live_quit_poll_state_for_active_carrier() -> Option<neovm_value::quit::QuitPo
             inhibit_quit,
             raw_quit_flag_non_nil,
         })
+    })
+}
+
+/// Read the active carrier's live `(debug-on-event symbol name, throw-on-input != nil)`
+/// directly from `Obarray` + `BufferStorage` + `OwnerSlab` without allocation,
+/// for in-place OS-signal classification in pure-Rust leaves.
+pub(super) fn live_os_signal_context_for_active_carrier() -> Option<(Option<&'static str>, bool)> {
+    LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+        let borrow = slot.borrow();
+        let view = borrow.as_ref()?;
+        // SAFETY: same lifetime & read-only invariant as
+        // `live_quit_poll_state_for_active_carrier`.
+        let obarray = unsafe { view.obarray.as_ref() };
+        let buffers_storage = unsafe { view.buffers_storage.as_ref() };
+        let current_raw = view
+            .current_buffer_id
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let current_buf = (current_raw != 0)
+            .then(|| neovm_edit::buffer::BufferId(current_raw))
+            .and_then(|id| buffers_storage.buffer_for_quit_poll(id));
+        let owner_slab = view.owner_slab.map(|slab| unsafe { slab.as_ref() });
+
+        let debug_on_event_name = live_symbol_raw_value_from_parts(
+            obarray,
+            current_buf,
+            owner_slab,
+            view.debug_on_event_symbol,
+        )
+        .and_then(|v| v.as_symbol_name(view.symbol_mode));
+        let throw_on_input_non_nil = live_symbol_raw_value_from_parts(
+            obarray,
+            current_buf,
+            owner_slab,
+            view.throw_on_input_symbol,
+        )
+        .is_some_and(|v| !v.is_nil());
+        Some((debug_on_event_name, throw_on_input_non_nil))
     })
 }
 
@@ -3713,8 +3753,11 @@ impl Context {
             buffers_storage,
             current_buffer_id,
             owner_slab: self.owner.raw_slab_ptr(),
+            symbol_mode: self.symbol_mode(),
             inhibit_quit_symbol: self.inhibit_quit_symbol,
             quit_flag_symbol: self.quit_flag_symbol,
+            debug_on_event_symbol: DEBUG_ON_EVENT.id(),
+            throw_on_input_symbol: self.throw_on_input_symbol,
         };
         LIVE_QUIT_POLL_VIEW_TLS.with(|slot| *slot.borrow_mut() = Some(view));
     }

@@ -32,6 +32,8 @@ pub(crate) type OsSignalPending = fn() -> bool;
 pub(crate) type TakeTerminationSignal = fn() -> Option<i32>;
 /// Drain pending OS signals through the evaluator.
 pub(crate) type DrainPendingOsSignals = fn(&mut Context) -> Result<(), Flow>;
+/// Classify a raised `AsyncSource::OsSignal` in place for a pure-Rust leaf.
+pub(crate) type PollOsSignalForLeaf = fn(Option<&str>, bool) -> neovm_value::quit::LeafOsSignalPoll;
 /// The process-lifetime signal self-pipe read end for evaluator wait pollers.
 pub(crate) type SignalWakePipeReadFd = fn() -> Option<i32>;
 /// Drain one wake byte from the signal self-pipe.
@@ -75,6 +77,7 @@ pub struct InputHooks {
     os_signal_pending: OsSignalPending,
     take_termination_signal: TakeTerminationSignal,
     drain_pending_os_signals: DrainPendingOsSignals,
+    poll_os_signal_for_leaf: PollOsSignalForLeaf,
     signal_wake: SignalWakeSource,
     has_controlling_tty_emergency_escape: HasControllingTtyEmergencyEscape,
     try_controlling_tty_emergency_escape: TryControllingTtyEmergencyEscape,
@@ -90,6 +93,7 @@ impl InputHooks {
         os_signal_pending: OsSignalPending,
         take_termination_signal: TakeTerminationSignal,
         drain_pending_os_signals: DrainPendingOsSignals,
+        poll_os_signal_for_leaf: PollOsSignalForLeaf,
         signal_wake: SignalWakeSource,
         has_controlling_tty_emergency_escape: HasControllingTtyEmergencyEscape,
         try_controlling_tty_emergency_escape: TryControllingTtyEmergencyEscape,
@@ -101,6 +105,7 @@ impl InputHooks {
             os_signal_pending,
             take_termination_signal,
             drain_pending_os_signals,
+            poll_os_signal_for_leaf,
             signal_wake,
             has_controlling_tty_emergency_escape,
             try_controlling_tty_emergency_escape,
@@ -119,6 +124,15 @@ static INPUT_HOOKS_IDENTITY: OnceLock<&'static InputHooks> = OnceLock::new();
 /// (`HookInstallError::DifferentTable`), never a silent overwrite. Called only
 /// by the one eval `install_eval_hooks` entry (E3a); core no longer calls this
 /// per-table installer (peer follow-up F2).
+fn live_os_signal_poll_for_active_carrier() -> neovm_value::quit::LeafOsSignalPoll {
+    let Some((debug_on_event_name, throw_on_input_non_nil)) =
+        super::command_loop::live_os_signal_context_for_active_carrier()
+    else {
+        return neovm_value::quit::LeafOsSignalPoll::AbortForPendingSignal;
+    };
+    (input_hooks().poll_os_signal_for_leaf)(debug_on_event_name, throw_on_input_non_nil)
+}
+
 #[must_use = "handle a conflicting input-wait publication"]
 #[cold]
 #[inline(never)]
@@ -129,6 +143,7 @@ pub(crate) fn install_input_hooks(
     neovm_value::quit::install_controlling_tty_escape_hook(
         hooks.has_controlling_tty_emergency_escape,
     );
+    neovm_value::quit::install_live_os_signal_poll_hook(live_os_signal_poll_for_active_carrier);
     Ok(status)
 }
 

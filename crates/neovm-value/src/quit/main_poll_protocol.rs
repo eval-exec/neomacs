@@ -99,18 +99,20 @@ impl AsyncAttentionWord {
         std::ptr::from_ref(&self.word) as usize
     }
 
-    /// Raise a low-half bit (`ProfilerTick = 1<<0` or `OsSignal = 1<<1`).
-    /// Async-signal-safe (`fetch_or`).
+    /// Raise a low-half bit (`ProfilerTick = 1<<0`, `OsSignal = 1<<1`, or
+    /// `TerminationSignal = 1<<2`). Async-signal-safe (`fetch_or`, `SeqCst`
+    /// so producer write -> raise pairs cleanly with consumer take -> load).
     #[inline(always)]
     pub fn raise_bit(&self, bit: u32) {
-        self.word.fetch_or(u64::from(bit), Ordering::Release);
+        self.word.fetch_or(u64::from(bit), Ordering::SeqCst);
     }
 
-    /// Lower a low-half bit (`ProfilerTick` or `OsSignal`); returns whether set.
+    /// Lower a low-half bit (`ProfilerTick`, `OsSignal`, or
+    /// `TerminationSignal`); returns whether set.
     #[inline]
     pub fn take_bit(&self, bit: u32) -> bool {
         let mask = u64::from(bit);
-        (self.word.fetch_and(!mask, Ordering::AcqRel) & mask) != 0
+        (self.word.fetch_and(!mask, Ordering::SeqCst) & mask) != 0
     }
 
     #[inline(always)]

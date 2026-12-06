@@ -1382,12 +1382,27 @@ mod unit_runtime {
     /// The exact empty fold of production's `process_pending_signals` for a
     /// runtime with no signal source: clear the pending flag first, then no
     /// delivery can exist.
+    fn display_unit_take_termination_signal() -> Option<i32> {
+        neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+            .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
+        s::input_take_termination_signal()
+    }
+
     fn display_unit_drain_pending_os_signals(
         _ctx: &mut Context,
     ) -> Result<(), neovm_value::error::Flow> {
         neovm_eval::emacs_core::eval::ASYNC_ATTENTION
             .take(neovm_eval::emacs_core::eval::AsyncSource::OsSignal);
         Ok(())
+    }
+
+    fn display_unit_poll_os_signal_for_leaf(
+        _debug_on_event_name: Option<&str>,
+        _throw_on_input_non_nil: bool,
+    ) -> neovm_value::quit::LeafOsSignalPoll {
+        neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+            .take(neovm_eval::emacs_core::eval::AsyncSource::OsSignal);
+        neovm_value::quit::LeafOsSignalPoll::Continue
     }
 
     static PROCESS: ProcessHooks = ProcessHooks::new(
@@ -1407,8 +1422,9 @@ mod unit_runtime {
     static INPUT: InputHooks = InputHooks::new(
         s::input_interrupt_for_input_event_if_requested,
         display_unit_os_signal_pending,
-        s::input_take_termination_signal,
+        display_unit_take_termination_signal,
         display_unit_drain_pending_os_signals,
+        display_unit_poll_os_signal_for_leaf,
         SignalWakeSource::SelfPipe {
             read_fd: s::input_signal_wake_pipe_read_fd,
             drain: s::input_drain_signal_wake_pipe,

@@ -3522,3 +3522,96 @@ fn literal_search_and_mapconcat_identity_poll_quit() {
     );
     assert_eq!(ctx.quit_requested.owned_pending(), 0);
 }
+
+/// N1: `search-forward` / `search-backward` with `count > 1` must NOT leave
+/// buffer point moved to an intermediate match `k-1` or clobber `match-data`
+/// when `C-g` quits at step `k` (GNU `src/search.c:1101` sets point only after
+/// all steps succeed).
+#[test]
+fn literal_search_mid_count_quit_preserves_original_point() {
+    use crate::emacs_core::builtins::search::{
+        LiteralSearchKind, builtin_search_literal_in_context,
+    };
+    use neovm_value::value::Value;
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+    ctx.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert (make-string 200 ?a))
+             (goto-char (point-min))
+             (string-match "keep" "xxkeepyy"))"#,
+    )
+    .unwrap();
+    let saved_md = ctx.eval_str("(match-data)").unwrap();
+
+    // Forward: trigger C-g deterministically on step 25 of 100.
+    let mode = ctx.symbol_mode();
+    let args = [Value::string("a"), Value::NIL, Value::T, Value::fixnum(100)];
+    let mut steps = 0usize;
+    let mut on_step = |eval: &mut crate::emacs_core::eval::Context| {
+        steps += 1;
+        if steps == 25 {
+            eval.quit_requested.request();
+        }
+        eval.maybe_quit()
+    };
+    let err = builtin_search_literal_in_context(
+        &mut ctx,
+        LiteralSearchKind::Forward,
+        true,
+        true,
+        &args,
+        mode,
+        &mut on_step,
+    )
+    .expect_err("search-forward mid-count must quit on C-g");
+    assert!(format!("{err:?}").contains("quit"), "{err:?}");
+    assert_eq!(steps, 25);
+    let pt = ctx.eval_str("(point)").unwrap();
+    assert_eq!(
+        pt,
+        Value::fixnum(1),
+        "N1: quit mid-count in search-forward must preserve original point 1, got {pt:?}"
+    );
+    assert_eq!(
+        ctx.eval_str("(match-data)").unwrap(),
+        saved_md,
+        "N1: quit mid-count in search-forward must preserve prior match-data"
+    );
+
+    // Backward: trigger C-g deterministically on step 25 of 100 from point-max.
+    ctx.eval_str("(goto-char (point-max))").unwrap();
+    let start_max = ctx.eval_str("(point)").unwrap();
+    let mut bsteps = 0usize;
+    let mut on_bstep = |eval: &mut crate::emacs_core::eval::Context| {
+        bsteps += 1;
+        if bsteps == 25 {
+            eval.quit_requested.request();
+        }
+        eval.maybe_quit()
+    };
+    let berr = builtin_search_literal_in_context(
+        &mut ctx,
+        LiteralSearchKind::Backward,
+        true,
+        true,
+        &args,
+        mode,
+        &mut on_bstep,
+    )
+    .expect_err("search-backward mid-count must quit on C-g");
+    assert!(format!("{berr:?}").contains("quit"), "{berr:?}");
+    assert_eq!(bsteps, 25);
+    assert_eq!(
+        ctx.eval_str("(point)").unwrap(),
+        start_max,
+        "N1: quit mid-count in search-backward must preserve original point-max"
+    );
+    assert_eq!(
+        ctx.eval_str("(match-data)").unwrap(),
+        saved_md,
+        "N1: quit mid-count in search-backward must preserve prior match-data"
+    );
+}
