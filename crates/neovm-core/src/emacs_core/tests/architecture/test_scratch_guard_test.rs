@@ -3284,7 +3284,6 @@ fn scratch_guard_rejects_custom_drop_trait_impostors() {
     );
 }
 
-
 #[test]
 fn scratch_guard_accepts_runtime_validated_relative_children() {
     let hits = fixture(
@@ -3298,5 +3297,8 @@ fn scratch_guard_accepts_runtime_validated_relative_children() {
             fs::write(dir.path().join("after.txt"), b"x").unwrap();
         }"#,
     );
-    assert!(hits.is_empty(), "runtime validation proves containment, while the caller keeps its directory owner: {hits:?}");
+    assert!(
+        hits.is_empty(),
+        "runtime validation proves containment, while the caller keeps its directory owner: {hits:?}"
+    );
 }
