@@ -73,11 +73,12 @@ fn module_copy_string_contents_and_siblings_parity() {
 
     static BUILD_SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = BUILD_SEQ.fetch_add(1, Ordering::Relaxed);
+    let scratch = tempfile::tempdir().expect("create owned module parity fixture");
     let module_dir = neomacs_infra::crate_root!()
         .parent()
         .expect("crates dir")
         .join("neovm-core/tests/test-module");
-    let target_dir = std::env::temp_dir().join(format!(
+    let target_dir = scratch.path().join(format!(
         "neovm-oracle-test-module-target-{}-{seq}",
         std::process::id()
     ));
@@ -107,7 +108,7 @@ fn module_copy_string_contents_and_siblings_parity() {
         .expect("cdylib filename")
         .to_string_lossy()
         .into_owned();
-    let module_path = std::env::temp_dir().join(format!(
+    let module_path = scratch.path().join(format!(
         "neovm-oracle-test-module-{}-{seq}-{name}",
         std::process::id()
     ));

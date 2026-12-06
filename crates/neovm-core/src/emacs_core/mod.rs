@@ -593,3 +593,7 @@ mod architecture_rootless_turn_witness_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/test_scratch_guard_test.rs"]
 mod architecture_test_scratch_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/test_scratch_repository_test.rs"]
+mod architecture_test_scratch_repository_test;
