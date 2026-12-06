@@ -35,7 +35,7 @@ use neovm_value::heap_types::LispString;
 use neovm_eval::emacs_core::eval::AutoSaveNativeWritePolicy;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::ShutdownPhase;
-use neovm_value::error::{EvalResult, Flow, signal};
+use neovm_value::error::{EvalResult, Flow, RetainedLispValue, signal};
 use neovm_value::intern::WellKnown;
 use neovm_value::intern::{intern, resolve_sym};
 use neovm_value::value::{Value, ValueKind, VecLikeType, eq_value, list_to_vec};
@@ -4919,6 +4919,53 @@ fn signal_and_insert_file_replace_text(
     Ok(())
 }
 
+/// Replacement point is a live marker through the conversion pipeline.
+/// GNU records restore_point_unwind before replacing (fileio.c:4214-4220),
+/// then restores it only when the complete file operation unwinds.
+struct FileReplaceResult {
+    inserted_chars: i64,
+    point: RetainedLispValue,
+}
+
+fn defer_file_replace_point(
+    eval: &mut Context,
+    current_id: BufferId,
+    inserted_chars: i64,
+    pipeline_origin: EmacsBytePos,
+) -> Result<FileReplaceResult, Flow> {
+    let point = neovm_edit::emacs_core::marker::make_registered_point_marker(
+        &mut eval.edit.buffers,
+        current_id,
+    )
+    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    let point = RetainedLispValue::from(point);
+    eval.edit
+        .buffers
+        .goto_buffer_emacs_byte_pos(current_id, pipeline_origin)
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    Ok(FileReplaceResult {
+        inserted_chars,
+        point,
+    })
+}
+
+fn restore_file_replace_point(
+    eval: &mut Context,
+    point: Option<RetainedLispValue>,
+) -> Result<(), Flow> {
+    let Some(point) = point else { return Ok(()) };
+    // Call the primitive directly, as GNU restore_point_unwind calls
+    // Fgoto_char rather than the Lisp symbol's possibly replaced function.
+    let restored = neovm_edit::emacs_core::buffer::builtin_goto_char_1(eval, *point.as_ref());
+    let detached = neovm_edit::emacs_core::marker::builtin_set_marker_in_view(
+        &mut neovm_edit::buffer::BufferManagerMut::new(&mut eval.edit.buffers),
+        &[*point.as_ref(), Value::NIL],
+    );
+    restored?;
+    detached?;
+    Ok(())
+}
+
 /// Returns the *net* number of characters inserted after eliding the
 /// unchanged head/tail affixes, matching GNU's final `inserted = PT - temp`
 /// in the REPLACE branch of `Finsert_file_contents` (fileio.c).  When the new
@@ -4929,7 +4976,7 @@ fn replace_accessible_portion_for_insert_file_contents(
     text: &LispString,
     signal_hooks: bool,
     hide_visited_file_name_during_replace: bool,
-) -> Result<i64, Flow> {
+) -> Result<FileReplaceResult, Flow> {
     let (
         accessible_range,
         accessible_start_char,
@@ -4978,7 +5025,12 @@ fn replace_accessible_portion_for_insert_file_contents(
         )?;
         // Byte-identical content: GNU elides both affixes entirely, so the
         // net inserted count reported by `(FILE INSERTED)` is 0.
-        return Ok(0);
+        return defer_file_replace_point(
+            eval,
+            current_id,
+            0,
+            accessible_range.start().add_len(EmacsByteLen::new(prefix)),
+        );
     }
 
     let delete_range = EmacsByteRange::new(
@@ -5012,7 +5064,7 @@ fn replace_accessible_portion_for_insert_file_contents(
     if hide_visited_file_name_during_replace {
         eval.try_specbind_or_unwind_to(specpdl_count, intern("buffer-file-name"), Value::NIL)?;
     }
-    let replace_result = (|| -> Result<i64, Flow> {
+    let replace_result = (|| -> Result<FileReplaceResult, Flow> {
         signal_and_delete_file_replace_region(eval, current_id, delete_range, signal_hooks)?;
         signal_and_insert_file_replace_text(
             eval,
@@ -5029,16 +5081,21 @@ fn replace_accessible_portion_for_insert_file_contents(
             same_at_end_char,
             inserted_chars,
         )?;
-        Ok(inserted_chars as i64)
+        defer_file_replace_point(
+            eval,
+            current_id,
+            inserted_chars as i64,
+            delete_range.start(),
+        )
     })();
     finish_inserted_count_scope(eval, specpdl_count, replace_result)
 }
 
-fn finish_inserted_count_scope(
+fn finish_inserted_count_scope<T>(
     eval: &mut Context,
     specpdl_count: usize,
-    result: Result<i64, Flow>,
-) -> Result<i64, Flow> {
+    result: Result<T, Flow>,
+) -> Result<T, Flow> {
     match result {
         Ok(inserted) => eval
             .unbind_to_with_result(specpdl_count, Ok(Value::NIL))
@@ -5051,9 +5108,8 @@ fn finish_inserted_count_scope(
 }
 
 /// Inserts CONTENTS into the current buffer.  For a REPLACE request this
-/// returns `Some(net)` — the affix-elided net inserted char count GNU reports
-/// in `(FILE INSERTED)` — and `None` for a plain insert, where the caller keeps
-/// the full decoded char count.
+/// returns the affix-elided net inserted count and deferred point marker.
+/// A plain insert returns None and the caller keeps its full decoded count.
 fn insert_file_contents_into_current_buffer_in_state(
     eval: &mut Context,
     current_id: neovm_edit::buffer::BufferId,
@@ -5061,7 +5117,7 @@ fn insert_file_contents_into_current_buffer_in_state(
     replace_requested: bool,
     signal_hooks: bool,
     hide_visited_file_name_during_replace: bool,
-) -> Result<Option<i64>, Flow> {
+) -> Result<Option<FileReplaceResult>, Flow> {
     if replace_requested {
         replace_accessible_portion_for_insert_file_contents(
             eval,
@@ -6535,7 +6591,7 @@ pub(crate) fn builtin_insert_file_contents(
         decision.coding_system(),
         target,
     )?;
-    let (coding, base_inserted_count) = match contents {
+    let (coding, base_inserted_count, replace_point) = match contents {
         DecodedFileContents::Text {
             text,
             coding_system,
@@ -6549,22 +6605,44 @@ pub(crate) fn builtin_insert_file_contents(
                 signal_change_hooks,
                 hide_visited_file_name_during_replace,
             )?;
-            (coding_system, net_inserted.unwrap_or(decoded_char_count))
+            match net_inserted {
+                Some(replaced) => (coding_system, replaced.inserted_chars, Some(replaced.point)),
+                None => (coding_system, decoded_char_count, None),
+            }
         }
         DecodedFileContents::AlreadyInserted {
             coding_system,
             produced_chars,
-        } => (coding_system, produced_chars),
+        } => (coding_system, produced_chars, None),
     };
     eval.set_variable("last-coding-system-used", Value::from_sym_id(coding));
 
-    let inserted_char_count = run_after_insert_file_pipeline(
-        eval,
-        current_id,
-        visit,
-        replace_requested,
-        base_inserted_count,
-    )?;
+    let pipeline_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_after_insert_file_pipeline(
+            eval,
+            current_id,
+            visit,
+            replace_requested,
+            base_inserted_count,
+        )
+    }));
+    let inserted_char_count = match pipeline_result {
+        Ok(Ok(inserted)) => inserted,
+        Ok(Err(flow)) => {
+            restore_file_replace_point(eval, replace_point)?;
+            return Err(flow);
+        }
+        Err(panic) => {
+            // Keep an internal Rust panic visible even if restoration signals.
+            if let Err(restore_error) = restore_file_replace_point(eval, replace_point) {
+                tracing::error!(
+                    ?restore_error,
+                    "point restoration failed during file replacement panic"
+                );
+            }
+            std::panic::resume_unwind(panic);
+        }
+    };
 
     if visit {
         let _ = eval
@@ -6597,12 +6675,11 @@ pub(crate) fn builtin_insert_file_contents(
         }
     }
 
-    let value = Value::list(vec![
+    restore_file_replace_point(eval, replace_point)?;
+    Ok(Value::list(vec![
         Value::heap_string(resolved),
         Value::fixnum(inserted_char_count),
-    ]);
-
-    Ok(value)
+    ]))
 }
 
 /// GNU's `coding-system-require-warning` for one write.
