@@ -3476,9 +3476,24 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             let pre_mutation = self.fb.ins().bor(id_zero, is_fallback);
             let resume_callee_blk = self.fb.create_block();
             self.fb.set_cold_block(resume_callee_blk);
+            let note_fallback_blk = self.fb.create_block();
+            self.fb.set_cold_block(note_fallback_blk);
             self.fb
                 .ins()
-                .brif(pre_mutation, general_blk, &[], resume_callee_blk, &[]);
+                .brif(pre_mutation, note_fallback_blk, &[], resume_callee_blk, &[]);
+
+            // Non-resumable callee exit (`Fallback`): tell `on_call` which
+            // site's bound leaf fell back (`slot_idx + 1`), so it charges
+            // exactly that leaf (#45 step 1), then take the general call.
+            self.fb.switch_to_block(note_fallback_blk);
+            let fallback_slot = self.fb.ins().iconst(types::I64, (slot_idx + 1) as i64);
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                fallback_slot,
+                rt,
+                OwnerRuntimeV2::OFF_DIRECT_FALLBACK_SLOT,
+            );
+            self.fb.ins().jump(general_blk, &[]);
 
             // Mid-body callee deopt (`deopt_id != 0 && reason != Fallback`):
             // spill caller roots + UserStackMap and resume callee from exact PC!

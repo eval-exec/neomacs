@@ -138,10 +138,26 @@ impl NmjitLoopSlot {
     /// Returns `false` without mutating the slot if the template is already
     /// marked permanently ineligible or if `ptr < 2` / `epoch == 0`.
     pub fn publish_with_lock(&self, lock: &Mutex<()>, ptr: u64, epoch: u32) -> bool {
+        self.publish_with_lock_if(lock, ptr, epoch, || true)
+    }
+
+    /// [`Self::publish_with_lock`], publishing only when `still_valid` holds
+    /// under `lock`: a check that must not race the writers that invalidate
+    /// this slot under the same lock (a `patched_prefix` widening, `R7`).
+    pub fn publish_with_lock_if(
+        &self,
+        lock: &Mutex<()>,
+        ptr: u64,
+        epoch: u32,
+        still_valid: impl FnOnce() -> bool,
+    ) -> bool {
         if ptr < 2 || epoch == 0 {
             return false;
         }
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !still_valid() {
+            return false;
+        }
         let cur = self.meta.load(Ordering::Acquire);
         if cur == Self::META_INELIGIBLE {
             return false;

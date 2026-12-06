@@ -4263,3 +4263,1196 @@ fn a_park_signal_is_raised_only_by_a_parking_poll_and_dropped_on_unwind() {
     assert!(unwound.is_err());
     assert_eq!(quiet(&waiter), (false, 0));
 }
+
+/// #45 step 1 (A): a compiled Main caller loop calls a tiny straight-line
+/// leaf without leaving native code. `p4-tl-main` is the `s3b_sum_caller`
+/// loop (`(lambda (a b) ... (setq s (+ s (p4-add1 b))) ...)`); `p4-add1` is
+/// `(lambda (x) (1+ x))`, two ops, below the `>= 32`-op straight-line compile
+/// threshold, so today it is never compiled, never bound as a `DirectCall`
+/// target, and every call leaves native code through `on_call`
+/// (`nmjit_call_transitions`) to be interpreted. With an owner alive the
+/// legacy JIT is withdrawn, so this is Main's only native tier (the
+/// `yw-main-loop` CLI harness: 95450 transitions for 200000 calls).
+#[cfg(feature = "jit")]
+#[test]
+fn main_native_caller_calls_a_tiny_leaf_without_leaving_native_code() {
+    let mut ctx = with_prelude();
+    s3b_sum_caller(&mut ctx, "p4-tl-main", "p4-add1");
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (defvar p4-tl-th nil)
+                    (setq p4-tl-th (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 4000000000) \"tl\"))
+                    (neomacs-thread-parallel-p p4-tl-th))"
+        ),
+        "t"
+    );
+    // Warm: the caller reaches its hot threshold and runs natively.
+    assert_eq!(eval_printed(&mut ctx, "(p4-tl-main 5000 1)"), "10000");
+    let stats = |ctx: &mut Context| ctx.parallel_turn_stats_snapshot().expect("an open era");
+    let before = stats(&mut ctx);
+    assert_eq!(eval_printed(&mut ctx, "(p4-tl-main 200000 1)"), "400000");
+    let after = stats(&mut ctx);
+    let dispatches = after.nmjit_dispatches - before.nmjit_dispatches;
+    let transitions = after.nmjit_call_transitions - before.nmjit_call_transitions;
+    assert!(dispatches >= 1, "the caller ran natively: {after:?}");
+    assert!(
+        transitions <= 16,
+        "calls to the tiny leaf left native code {transitions} times for 200000 calls"
+    );
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (thread-signal p4-tl-th 'error '(\"stop\")) (condition-case e (thread-join p4-tl-th) (error e)))"
+        ),
+        "(error \"stop\")"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) helper: an owner alive (so the era stays open and Main's
+/// legacy JIT is withdrawn) for the rows below; signal it to end the row.
+#[cfg(feature = "jit")]
+fn tl_start_owner(ctx: &mut Context) {
+    assert_eq!(
+        eval_printed(
+            ctx,
+            "(progn (defvar p4-tl-th nil)
+                    (setq p4-tl-th (neomacs-make-parallel-thread (p4-thunk 'p4-loop-rem 4000000000) \"tl\"))
+                    (neomacs-thread-parallel-p p4-tl-th))"
+        ),
+        "t"
+    );
+}
+
+#[cfg(feature = "jit")]
+fn tl_stop_owner(ctx: &mut Context) {
+    assert_eq!(
+        eval_printed(
+            ctx,
+            "(progn (thread-signal p4-tl-th 'error '(\"stop\")) (condition-case e (thread-join p4-tl-th) (error e)))"
+        ),
+        "(error \"stop\")"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+}
+
+/// The bytecode of a `symbol-function`'s byte-code object, for registry probes.
+#[cfg(feature = "jit")]
+fn tl_direct_slot(
+    registry: &crate::emacs_core::jit::parallel::NmjitCodeRegistry,
+    bc: &crate::emacs_core::bytecode::ByteCodeFunction,
+) -> neovm_value::value::jit_runtime::NmjitLoopSlotProbe {
+    bc.runtime()
+        .as_deref()
+        .expect("a runtime")
+        .probe_nmjit_direct_call_slot(registry.dispatch_epoch())
+}
+
+#[cfg(feature = "jit")]
+fn tl_bytecode(ctx: &mut Context, sym: &str) -> neovm_value::value::Value {
+    ctx.eval_str(&format!("(symbol-function '{sym})"))
+        .expect("a function")
+}
+
+/// #45 step 1 (A): a tiny leaf compiled as a `DirectCall` target stays
+/// interpreted for interpreted callers. The `>= 32`-op threshold keeps
+/// native entry off bodies too small to pay for it, and that verdict
+/// (`Ineligible` in the template's `nmjit_loop_slot`) is untouched: the
+/// interpreter's entry probe still finds nothing, only the `DirectCall`-target
+/// slot holds the leaf, and calling the leaf from Lisp (interpreted caller)
+/// enters no native code.
+#[cfg(feature = "jit")]
+#[test]
+fn a_direct_call_target_stays_interpreted_for_interpreted_callers() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    let mut ctx = with_prelude();
+    s3b_sum_caller(&mut ctx, "p4-tl-main", "p4-add1");
+    tl_start_owner(&mut ctx);
+    // Long enough for Main's back-edge OSR to take the caller native; its
+    // entry compiles and binds the leaf.
+    assert_eq!(eval_printed(&mut ctx, "(p4-tl-main 200000 1)"), "400000");
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let leaf = tl_bytecode(&mut ctx, "p4-add1");
+    let leaf_bc = leaf.get_bytecode_data().expect("byte-code");
+    assert!(
+        registry
+            .probe_direct_call_target_lockfree(leaf_bc)
+            .is_some(),
+        "the native caller compiled the leaf as a DirectCall target"
+    );
+    assert!(
+        registry.probe_compiled_dispatch_lockfree(leaf_bc).is_none(),
+        "the interpreter-entry slot still refuses the tiny leaf"
+    );
+    // A byte-compiled caller the bytecode interpreter runs (straight-line,
+    // 4 ops: never compiled itself), so its `Bcall` probe meets the leaf:
+    // `(lambda (x) (p4-add1 x))`.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-ic-call (p4-bc 257 '(192 1 33 135) [p4-add1] 3)) (p4-ic-call 1))"
+        ),
+        "2"
+    );
+    let stats = |ctx: &mut Context| ctx.parallel_turn_stats_snapshot().expect("an open era");
+    let before = stats(&mut ctx);
+    // Interpreted callers: the tree-walker's loop, and the bytecode caller.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(let ((i 0) (s 0)) (while (< i 3000) (setq s (+ s (p4-add1 i) (p4-ic-call i)) i (1+ i))) s)"
+        ),
+        "9003000"
+    );
+    let after = stats(&mut ctx);
+    assert_eq!(
+        after.nmjit_dispatches - before.nmjit_dispatches,
+        0,
+        "no interpreted call entered the DirectCall-only leaf natively"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A): a redefinition while the caller runs natively. The caller
+/// (`p4-dc-main`) calls the tiny leaf `p4-dc-leaf` (bound as a `DirectCall`)
+/// and then a Lisp hook; at `i = 1000` the hook rebinds `p4-dc-leaf` to
+/// `(lambda (x) (+ x 100))`. GNU's `Bcall` reads the function cell at every
+/// call, so calls 0..1000 return 2 and calls 1001..1999 return 101. The
+/// invariant this rests on: an `fset` runs Lisp, Lisp runs on Main only
+/// inside a transition out of native code, and every transition re-resolves
+/// the `DirectCall` entries (`refresh_after_transition` ->
+/// `populate_direct_calls`) before native code continues.
+#[cfg(feature = "jit")]
+#[test]
+fn redefining_a_direct_call_leaf_mid_loop_takes_effect_at_the_next_call() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    let mut ctx = with_prelude();
+    // (lambda (a b) (let ((s 0) (i 0))
+    //   (while (< i a) (setq s (+ s (p4-dc-leaf b))) (p4-dc-hook i) (setq i (1+ i))) s))
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (fset 'p4-dc-leaf (p4-bc 257 '(84 135) [] 2))
+               (fset 'p4-dc-leaf2 (p4-bc 257 '(137 192 92 135) [100] 3))
+               (defvar p4-dc-armed nil)
+               (fset 'p4-dc-hook (lambda (i) (if (and p4-dc-armed (= i 1000))
+                                             (fset 'p4-dc-leaf (symbol-function 'p4-dc-leaf2)))
+                                   nil))
+               (fset 'p4-dc-main (p4-bc 514 '(192 137 137 4 87 131 23 0 193 3 33 2 92 178 2 194 1 33 136 84 130 2 0 1 135)
+                                        [0 p4-dc-leaf p4-dc-hook] 7))
+               (p4-dc-leaf 1) (p4-dc-leaf2 1)
+               t)"
+        ),
+        "t"
+    );
+    tl_start_owner(&mut ctx);
+    // Warm: the caller goes native (back-edge OSR) and binds the leaf as a
+    // DirectCall target.
+    assert_eq!(eval_printed(&mut ctx, "(p4-dc-main 200000 1)"), "400000");
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let leaf = tl_bytecode(&mut ctx, "p4-dc-leaf");
+    assert!(
+        registry
+            .probe_direct_call_target_lockfree(leaf.get_bytecode_data().expect("byte-code"))
+            .is_some(),
+        "the leaf is a DirectCall target before the redefinition"
+    );
+    let stats = |ctx: &mut Context| ctx.parallel_turn_stats_snapshot().expect("an open era");
+    let before = stats(&mut ctx);
+    assert_eq!(
+        eval_printed(&mut ctx, "(progn (setq p4-dc-armed t) (p4-dc-main 2000 1))"),
+        // 1001 calls before the rebinding return 2, 999 after it return 101.
+        (1001 * 2 + 999 * 101).to_string()
+    );
+    let after = stats(&mut ctx);
+    assert!(
+        after.nmjit_dispatches > before.nmjit_dispatches,
+        "the caller ran natively: {after:?}"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A): two hot native callers of the same tiny leaf share one
+/// `DirectCall`-target compile.
+#[cfg(feature = "jit")]
+#[test]
+fn two_native_callers_bind_one_direct_call_target_compile() {
+    let mut ctx = with_prelude();
+    s3b_sum_caller(&mut ctx, "p4-tl-main", "p4-add1");
+    s3b_sum_caller(&mut ctx, "p4-tl-main2", "p4-add1");
+    tl_start_owner(&mut ctx);
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let compiles_before = registry.direct_call_target_installs_for_test();
+    assert_eq!(eval_printed(&mut ctx, "(p4-tl-main 200000 1)"), "400000");
+    assert_eq!(eval_printed(&mut ctx, "(p4-tl-main2 200000 1)"), "400000");
+    let stats = |ctx: &mut Context| ctx.parallel_turn_stats_snapshot().expect("an open era");
+    let before = stats(&mut ctx);
+    assert_eq!(eval_printed(&mut ctx, "(p4-tl-main2 100000 1)"), "200000");
+    let after = stats(&mut ctx);
+    assert_eq!(
+        registry.direct_call_target_installs_for_test() - compiles_before,
+        1,
+        "one DirectCall-target compile served both callers"
+    );
+    assert!(
+        after.nmjit_call_transitions - before.nmjit_call_transitions <= 16,
+        "the second caller bound the shared leaf: {after:?}"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A): a tiny callee that cannot be a `DirectCall` target (it
+/// calls out) is recorded once and not retried at every native entry.
+#[cfg(feature = "jit")]
+#[test]
+fn a_callee_that_is_not_a_direct_call_target_is_tried_once() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    let mut ctx = with_prelude();
+    // (lambda (x) (p4-prim x)) with p4-prim = identity: a tiny body with a call.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-prim #'identity) (fset 'p4-nl-leaf (p4-bc 257 '(192 1 33 135) [p4-prim] 3)) (p4-nl-leaf 1))"
+        ),
+        "1"
+    );
+    s3b_sum_caller(&mut ctx, "p4-nl-main", "p4-nl-leaf");
+    tl_start_owner(&mut ctx);
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let compiles_before = registry.direct_call_target_compile_attempts_for_test();
+    for _ in 0..3 {
+        assert_eq!(eval_printed(&mut ctx, "(p4-nl-main 200000 1)"), "200000");
+    }
+    assert_eq!(
+        registry.direct_call_target_compile_attempts_for_test() - compiles_before,
+        0,
+        "the prefilter refused the calling body without a compile attempt"
+    );
+    let leaf = tl_bytecode(&mut ctx, "p4-nl-leaf");
+    let leaf_bc = leaf.get_bytecode_data().expect("byte-code");
+    assert!(
+        registry
+            .probe_direct_call_target_lockfree(leaf_bc)
+            .is_none()
+    );
+    assert_eq!(
+        tl_direct_slot(&registry, leaf_bc),
+        neovm_value::value::jit_runtime::NmjitLoopSlotProbe::Ineligible,
+        "the refusal is recorded in the template's DirectCall slot"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A): the live `DirectCall`-target cap evicts the oldest leaf
+/// (FIFO) instead of refusing new ones, and an evicted leaf's caller keeps
+/// computing the right value (it recompiles the leaf at its next native
+/// entry). Cap lowered to 1: two callers with distinct tiny leaves, run in
+/// turn, evict each other.
+#[cfg(feature = "jit")]
+#[test]
+fn the_direct_call_target_cap_evicts_the_oldest_leaf() {
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-cap-a (p4-bc 257 '(84 135) [] 2))
+                    (fset 'p4-cap-b (p4-bc 257 '(137 192 92 135) [100] 3))
+                    (list (p4-cap-a 1) (p4-cap-b 1)))"
+        ),
+        "(2 101)"
+    );
+    s3b_sum_caller(&mut ctx, "p4-cap-main-a", "p4-cap-a");
+    s3b_sum_caller(&mut ctx, "p4-cap-main-b", "p4-cap-b");
+    tl_start_owner(&mut ctx);
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    registry.set_direct_call_target_live_cap_for_test(1);
+    let (_, evictions_before) = registry.direct_call_target_counts();
+    for _ in 0..2 {
+        assert_eq!(eval_printed(&mut ctx, "(p4-cap-main-a 200000 1)"), "400000");
+        assert_eq!(
+            eval_printed(&mut ctx, "(p4-cap-main-b 200000 1)"),
+            "20200000"
+        );
+    }
+    let (compiles, evictions) = registry.direct_call_target_counts();
+    assert!(
+        evictions - evictions_before >= 1,
+        "one live slot: the second leaf evicted the first ({compiles} compiles)"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) review (gcfix #20855 item 1): a `make-closure` instance
+/// that captures more variables widens the shared template's
+/// `patched_prefix`. The prototype `p4-pc-proto` is
+/// `(lambda (x) (if V1 (+ x V0) 0))` with placeholders `[0 t 0]`. Instance A
+/// captures one variable (`[10 t 0]`, prefix 1) and is bound as a
+/// `DirectCall` leaf from `p4-pc-main`; under prefix 1 `V1` is a literal, so
+/// the compile folds the branch on it (`opt` `bools`). Instance B captures
+/// two (`[10 nil 0]`) and widens the prefix to 2. B is bound to another
+/// symbol, so no `fset` retires the shared leaf: a native caller of B must
+/// bind a leaf that reads `V1` from B (0 per call), not A's leaf with the
+/// branch folded on `t` (11 per call).
+#[cfg(feature = "jit")]
+#[test]
+fn a_widened_closure_prefix_recompiles_the_direct_call_leaf() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (defvar p4-pc-proto (p4-bc 257 '(193 131 8 0 137 192 92 135 194 135) [0 t 0] 3))
+                    (fset 'p4-pc-a (make-closure p4-pc-proto 10))
+                    (p4-pc-a 1))"
+        ),
+        "11"
+    );
+    s3b_sum_caller(&mut ctx, "p4-pc-main", "p4-pc-a");
+    s3b_sum_caller(&mut ctx, "p4-pc-main2", "p4-pc-b");
+    tl_start_owner(&mut ctx);
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-pc-main 200000 1)"),
+        (200_000 * 11).to_string()
+    );
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let a = tl_bytecode(&mut ctx, "p4-pc-a");
+    assert!(
+        registry
+            .probe_direct_call_target_lockfree(a.get_bytecode_data().expect("byte-code"))
+            .is_some(),
+        "A is a DirectCall target compiled under prefix 1"
+    );
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-pc-b (make-closure p4-pc-proto 10 nil)) (p4-pc-b 1))"
+        ),
+        "0"
+    );
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-pc-main2 200000 1)"),
+        "0",
+        "B's captured nil, not the t A's leaf folded"
+    );
+    // A's caller still computes A's values.
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-pc-main 200000 1)"),
+        (200_000 * 11).to_string()
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) review (gcfix #20855 item 2): a `DirectCall`-only leaf
+/// that keeps deopting through a native caller retires at
+/// `NMJIT_MAX_DEOPTS`, and its template is recorded as no `DirectCall`
+/// target, so the caller's next deopt-resume transition re-resolves the
+/// entry to `CallGeneral` instead of deopting on every call. `p4-do-leaf` is
+/// `(1+ x)`, compiled on fixnum feedback; the caller (`p4-do-main`,
+/// `(while (< i a) (p4-do-leaf b) (setq i (1+ i)))`, the result discarded so
+/// the caller itself never meets a float) then passes `1.5`.
+#[cfg(feature = "jit")]
+#[test]
+fn a_chronically_deopting_direct_call_leaf_retires() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-do-leaf (p4-bc 257 '(84 135) [] 2))
+                    (fset 'p4-do-main (p4-bc 514 '(192 137 137 4 87 131 16 0 193 3 33 136 84 130 2 0 1 135)
+                                             [0 p4-do-leaf] 6))
+                    (p4-do-leaf 1))"
+        ),
+        "2"
+    );
+    tl_start_owner(&mut ctx);
+    assert_eq!(eval_printed(&mut ctx, "(p4-do-main 200000 1)"), "0");
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let leaf = tl_bytecode(&mut ctx, "p4-do-leaf");
+    let leaf_bc = leaf.get_bytecode_data().expect("byte-code");
+    let bound = registry
+        .probe_direct_call_target_lockfree(leaf_bc)
+        .expect("the leaf is a DirectCall target");
+    assert_eq!(eval_printed(&mut ctx, "(p4-do-main 2000 1.5)"), "0");
+    assert!(
+        !registry.is_leaf_active(bound.id()),
+        "the chronically deopting leaf retired"
+    );
+    assert_eq!(
+        tl_direct_slot(&registry, leaf_bc),
+        neovm_value::value::jit_runtime::NmjitLoopSlotProbe::Ineligible,
+        "its template is no DirectCall target any more"
+    );
+    // A later native entry neither binds nor recompiles it.
+    let attempts = registry.direct_call_target_compile_attempts_for_test();
+    assert_eq!(eval_printed(&mut ctx, "(p4-do-main 2000 1.5)"), "0");
+    assert_eq!(
+        registry.direct_call_target_compile_attempts_for_test(),
+        attempts
+    );
+    assert!(
+        registry
+            .probe_direct_call_target_lockfree(leaf_bc)
+            .is_none()
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) review (gcfix #20855 item 3): a lazily decoded `.elc`
+/// leaf that no interpreter ever ran is decoded and bound by a native
+/// caller, not recorded as no `DirectCall` target. The caller (`p4-lz-main`,
+/// `(while (< i a) (if (>= i 400000) (setq s (+ s (p4-lz-leaf b)))) (setq i (1+ i)))`)
+/// goes native by back-edge OSR long before `i` reaches 400000, so its
+/// native entry meets the never-called leaf undecoded.
+#[cfg(feature = "jit")]
+#[test]
+fn an_undecoded_lazy_leaf_is_decoded_and_bound_by_a_native_caller() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-lz-leaf (p4-bc 257 '(137 192 92 135) [100] 3))
+                    (fset 'p4-lz-main (p4-bc 514 '(192 137 137 4 87 131 25 0 137 194 89 131 21 0 193 3 33 2 92 178 2 84 130 2 0 1 135)
+                                             [0 p4-lz-leaf 400000] 7))
+                    t)"
+        ),
+        "t"
+    );
+    tl_start_owner(&mut ctx);
+    let leaf = tl_bytecode(&mut ctx, "p4-lz-leaf");
+    let leaf_bc = leaf.get_bytecode_data().expect("byte-code");
+    assert!(
+        crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(leaf_bc).is_none(),
+        "the leaf is still undecoded"
+    );
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-lz-main 500000 1)"),
+        (100_000 * 101).to_string()
+    );
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    assert!(
+        registry
+            .probe_direct_call_target_lockfree(leaf_bc)
+            .is_some(),
+        "the native caller decoded and bound the lazy leaf"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) review: a body the prefilter admits but the compile
+/// cannot make a `DirectCall` leaf (a dynamic `let`, `varbind`/`unbind`) is
+/// tried once: one compile attempt across three native entries, and the
+/// template's slot records the refusal.
+#[cfg(feature = "jit")]
+#[test]
+fn a_direct_call_compile_failure_is_recorded_once() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    let mut ctx = with_prelude();
+    // (lambda (x) (let ((p4-fl-dyn x)) p4-fl-dyn))
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (defvar p4-fl-dyn nil)
+                    (fset 'p4-fl-leaf (p4-bc 257 '(137 24 8 41 135) [p4-fl-dyn] 3))
+                    (p4-fl-leaf 7))"
+        ),
+        "7"
+    );
+    s3b_sum_caller(&mut ctx, "p4-fl-main", "p4-fl-leaf");
+    tl_start_owner(&mut ctx);
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let attempts_before = registry.direct_call_target_compile_attempts_for_test();
+    for _ in 0..3 {
+        assert_eq!(eval_printed(&mut ctx, "(p4-fl-main 200000 1)"), "200000");
+    }
+    assert_eq!(
+        registry.direct_call_target_compile_attempts_for_test() - attempts_before,
+        1,
+        "one compile attempt, then the recorded refusal"
+    );
+    let leaf = tl_bytecode(&mut ctx, "p4-fl-leaf");
+    let leaf_bc = leaf.get_bytecode_data().expect("byte-code");
+    assert!(
+        registry
+            .probe_direct_call_target_lockfree(leaf_bc)
+            .is_none()
+    );
+    assert_eq!(
+        tl_direct_slot(&registry, leaf_bc),
+        neovm_value::value::jit_runtime::NmjitLoopSlotProbe::Ineligible
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) review: a redefinition at Main's poll. A parallel owner
+/// spins owner-locally, then rebinds the leaf under a serial ticket, which
+/// Main serves at a native poll (`on_poll`). Timing-based, with a wide
+/// margin: the spin is about 1 ms and Main's native run tens of ms. I tried
+/// a handshake (the owner waits for `:nmjit-osr-transfers` to move), but it
+/// costs the owner a ticket per check, and a busy Main serves owner tickets
+/// rarely (a GNU-like loop with no switch point), so the fset then landed
+/// after the run. The assertion is two-sided, so a run that misses the
+/// window fails instead of passing vacuously. The rest of the run must call the new definition:
+/// `p4-op-leaf` returns `(1+ x)` (2) before and `(+ x 100)` (101) after, so
+/// the sum lies strictly between all-old and all-new. Without the refresh
+/// after `on_poll` every call keeps the old binding (`2 * N`).
+#[cfg(feature = "jit")]
+#[test]
+fn a_redefinition_served_at_a_native_poll_takes_effect_in_the_same_run() {
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-op-leaf (p4-bc 257 '(84 135) [] 2))
+                    (fset 'p4-op-leaf2 (p4-bc 257 '(137 192 92 135) [100] 3))
+                    (list (p4-op-leaf 1) (p4-op-leaf2 1)))"
+        ),
+        "(2 101)"
+    );
+    s3b_sum_caller(&mut ctx, "p4-op-main", "p4-op-leaf");
+    tl_start_owner(&mut ctx);
+    // No warm-up run: the measured call starts interpreted (calls before
+    // OSR return 2 too) and reaches native code by back-edge OSR.
+    const N: i64 = 20_000_000;
+    let s0 = ctx.parallel_turn_stats_snapshot().unwrap();
+    let out = eval_printed(
+        &mut ctx,
+        &format!(
+            "(let ((th (neomacs-make-parallel-thread
+                        (lambda () (p4-loop-rem 300000)
+                                   (fset 'p4-op-leaf (symbol-function 'p4-op-leaf2))
+                                   t)
+                        \"op-fset\")))
+               (prog1 (p4-op-main {N} 1) (thread-join th)))"
+        ),
+    );
+    let sum: i64 = out.parse().expect("a fixnum sum");
+    let s1 = ctx.parallel_turn_stats_snapshot().unwrap();
+    assert!(
+        sum > 2 * N && sum < 101 * N,
+        "the redefinition took effect mid-run: sum {sum} (all old {}, all new {})",
+        2 * N,
+        101 * N
+    );
+    assert_eq!((sum - 2 * N) % 99, 0, "every call returned 2 or 101: {sum}");
+    // The switch happened inside the native run, at a native poll: the
+    // native entry bound the old leaf as a `DirectCall`; the poll's refresh
+    // (`BindOnly`) found the new definition not yet compiled and unbound the
+    // site, so every call after the switch went through `CallGeneral`.
+    // Had the redefinition landed before the native entry, that entry would
+    // have compiled and bound the new leaf (`CompileAtEntry`) and these
+    // calls would be native.
+    let new_calls = (sum - 2 * N) / 99;
+    assert!(
+        s1.nmjit_poll_hits > s0.nmjit_poll_hits,
+        "Main served the owner's ticket at a native poll"
+    );
+    assert_eq!(
+        i64::try_from(s1.nmjit_call_transitions - s0.nmjit_call_transitions).expect("count"),
+        new_calls,
+        "every call after the switch went through CallGeneral after the poll's refresh"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) review: a `DirectCall` leaf evicted (cap 1) and reclaimed
+/// while a suspended native caller still has it bound. `p4-cr-main` calls
+/// `p4-cr-leaf` and a hook; at `i = 1000` the hook runs the other caller
+/// (`p4-cap-main-b`), whose leaf evicts `p4-cr-leaf`, and collects, which
+/// reclaims the evicted code (nothing on any stopped stack is inside it).
+/// Back in `p4-cr-main`, the transition re-resolves the entry, so the
+/// remaining calls never enter freed code and every call returns 2.
+#[cfg(feature = "jit")]
+#[test]
+fn an_evicted_direct_call_leaf_reclaimed_under_a_suspended_caller() {
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (fset 'p4-cr-leaf (p4-bc 257 '(84 135) [] 2))
+               (fset 'p4-cap-b (p4-bc 257 '(137 192 92 135) [100] 3))
+               (defvar p4-cr-armed nil)
+               (fset 'p4-cr-hook (lambda (i) (if (and p4-cr-armed (= i 1000))
+                                             (progn (p4-cap-main-b 200000 1) (garbage-collect)))
+                                   nil))
+               (fset 'p4-cr-main (p4-bc 514 '(192 137 137 4 87 131 23 0 193 3 33 2 92 178 2 194 1 33 136 84 130 2 0 1 135)
+                                        [0 p4-cr-leaf p4-cr-hook] 7))
+               (list (p4-cr-leaf 1) (p4-cap-b 1)))"
+        ),
+        "(2 101)"
+    );
+    s3b_sum_caller(&mut ctx, "p4-cap-main-b", "p4-cap-b");
+    tl_start_owner(&mut ctx);
+    assert_eq!(eval_printed(&mut ctx, "(p4-cr-main 200000 1)"), "400000");
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    registry.set_direct_call_target_live_cap_for_test(1);
+    let (_, evictions_before) = registry.direct_call_target_counts();
+    let grace_before = ctx.live_era_grace_stats().expect("grace stats");
+    assert_eq!(
+        eval_printed(&mut ctx, "(progn (setq p4-cr-armed t) (p4-cr-main 2000 1))"),
+        "4000"
+    );
+    let grace_after = ctx.live_era_grace_stats().expect("grace stats");
+    let (_, evictions_after) = registry.direct_call_target_counts();
+    assert!(
+        evictions_after > evictions_before,
+        "the hook evicted p4-cr-leaf"
+    );
+    assert!(
+        grace_after.nmjit_leaves_reclaimed > grace_before.nmjit_leaves_reclaimed,
+        "the collection reclaimed retired code: {grace_before:?} -> {grace_after:?}"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) review (lead item 4): in the production background mode
+/// Main never runs Cranelift for a `DirectCall` leaf. The first native entry
+/// queues the compile and calls the leaf through `CallGeneral`; once the
+/// worker installs it, a later entry binds it.
+#[cfg(feature = "jit")]
+#[test]
+fn background_mode_queues_the_direct_call_compile_off_main() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    use crate::emacs_core::jit::parallel::NmjitBgMode;
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-bg-leaf (p4-bc 257 '(84 135) [] 2)) (p4-bg-leaf 1))"
+        ),
+        "2"
+    );
+    s3b_sum_caller(&mut ctx, "p4-bg-main", "p4-bg-leaf");
+    tl_start_owner(&mut ctx);
+    // The caller's own OSR leaf compiles in Sync mode first: queued to the
+    // worker too, it could miss the first run, which then never enters
+    // native code and never queues the leaf. Then rebind the callee to a
+    // fresh template for the background compile.
+    assert_eq!(eval_printed(&mut ctx, "(p4-bg-main 200000 1)"), "400000");
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-bg-leaf (p4-bc 257 '(84 135) [] 2)) t)"
+        ),
+        "t"
+    );
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    registry.set_bg_mode_for_test(NmjitBgMode::Background);
+    let main_compiles_before = registry.direct_call_target_main_compiles_for_test();
+    let attempts_before = registry.direct_call_target_compile_attempts_for_test();
+    assert_eq!(eval_printed(&mut ctx, "(p4-bg-main 200000 1)"), "400000");
+    registry.drain_bg_queue();
+    assert_eq!(
+        registry.direct_call_target_main_compiles_for_test(),
+        main_compiles_before,
+        "no DirectCall compile ran on Main"
+    );
+    let leaf = tl_bytecode(&mut ctx, "p4-bg-leaf");
+    assert!(
+        registry
+            .probe_direct_call_target_lockfree(leaf.get_bytecode_data().expect("byte-code"))
+            .is_some(),
+        "the worker installed the leaf"
+    );
+    let stats = |ctx: &mut Context| ctx.parallel_turn_stats_snapshot().expect("an open era");
+    let before = stats(&mut ctx);
+    assert_eq!(eval_printed(&mut ctx, "(p4-bg-main 200000 1)"), "400000");
+    let after = stats(&mut ctx);
+    assert!(
+        after.nmjit_call_transitions - before.nmjit_call_transitions <= 16,
+        "a later entry bound the installed leaf: {after:?}"
+    );
+    assert_eq!(
+        registry.direct_call_target_compile_attempts_for_test() - attempts_before,
+        1,
+        "one queued compile"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) re-review item 2: a `DirectCall` leaf that always exits
+/// with a non-resumable `Fallback` retires at `NMJIT_MAX_DEOPTS`. The leaf
+/// is a hand-built frameless `(eq a b)` (`Arg`, `Arg`, pure `Eq` with no
+/// frame), the shape the opt passes produce for a frameless guard: a
+/// `SymbolWithPos` operand makes it return `Fallback` (`deopt_id == 0`),
+/// which the caller's code turns into `CallGeneral`, never into
+/// `on_resume_callee_deopt`. Installed for `p4-fb-leaf`'s template; the
+/// caller (`p4-fb-main`, `(while (< i a) (p4-fb-leaf b 'foo) (setq i (1+ i)))`)
+/// passes a symbol with position.
+#[cfg(feature = "jit")]
+#[test]
+fn a_direct_call_leaf_that_always_falls_back_retires() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    use crate::emacs_core::jit::opt::ir::{
+        Block, BlockData, Func, Inst, InstData, Opcode, ParamShape, Rep, Term, Value as IrValue,
+        ValueData, ValueDef,
+    };
+    use crate::emacs_core::jit::opt::mem::{AliasClass, Effects};
+    use crate::emacs_core::jit::opt::types::TypeSet;
+    use crate::emacs_core::jit::parallel::ssa_compiler::{SsaCompileOptions, compile_opt_ssa};
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (defvar p4-fb-swp (position-symbol 'foo 5))
+                    (fset 'p4-fb-leaf (p4-bc 514 '(1 1 61 135) [] 4))
+                    (fset 'p4-fb-main (p4-bc 514 '(192 137 137 4 87 131 17 0 193 3 194 34 136 84 130 2 0 1 135)
+                                             [0 p4-fb-leaf foo] 7))
+                    (list (p4-fb-leaf 'foo 'foo) (p4-fb-leaf p4-fb-swp 'foo)))"
+        ),
+        "(t nil)"
+    );
+    let mut func = Func::new(
+        Box::new([]),
+        ParamShape {
+            required: 2,
+            optional: 0,
+            has_rest: false,
+        },
+        0,
+    );
+    func.blocks.push(BlockData::new(0));
+    func.entry = Block(0);
+    let mut add = |op: Opcode, args: Vec<IrValue>, ty: TypeSet, rep: Rep, pc: u32| -> IrValue {
+        let id = Inst(func.insts.len() as u32);
+        let v = IrValue(func.values.len() as u32);
+        func.values.push(ValueData {
+            ty,
+            rep,
+            def: ValueDef::Inst(id),
+        });
+        func.insts.push(InstData {
+            op,
+            args,
+            result: Some(v),
+            eff: Effects::PURE,
+            mem: AliasClass::None,
+            frame: None,
+            pc,
+        });
+        func.blocks[0].insts.push(id);
+        v
+    };
+    let a = add(Opcode::Arg(0), vec![], TypeSet::TOP, Rep::Tagged, 0);
+    let b = add(Opcode::Arg(1), vec![], TypeSet::TOP, Rep::Tagged, 1);
+    let cmp = add(Opcode::Eq, vec![a, b], TypeSet::BOOLEAN, Rep::Bool, 2);
+    let ret = add(
+        Opcode::BoolToLisp,
+        vec![cmp],
+        TypeSet::BOOLEAN,
+        Rep::Tagged,
+        3,
+    );
+    func.blocks[0].term = Term::Return(ret);
+    let compiled = compile_opt_ssa(&func, SsaCompileOptions::for_source_constants(0))
+        .expect("compile the frameless Eq leaf");
+    assert!(compiled.is_direct_call_leaf());
+    tl_start_owner(&mut ctx);
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let leaf = tl_bytecode(&mut ctx, "p4-fb-leaf");
+    let leaf_bc = leaf.get_bytecode_data().expect("byte-code");
+    let bound = registry
+        .install_direct_call_target_for_test(leaf_bc, compiled)
+        .expect("the test leaf is installed");
+    // Plain symbols: the leaf answers natively.
+    assert_eq!(eval_printed(&mut ctx, "(p4-fb-main 200000 'foo)"), "0");
+    assert!(registry.is_leaf_active(bound.id()));
+    // A symbol with position: every native call falls back.
+    assert_eq!(eval_printed(&mut ctx, "(p4-fb-main 200000 p4-fb-swp)"), "0");
+    assert!(
+        !registry.is_leaf_active(bound.id()),
+        "the leaf that always falls back retired"
+    );
+    assert_eq!(
+        tl_direct_slot(&registry, leaf_bc),
+        neovm_value::value::jit_runtime::NmjitLoopSlotProbe::Ineligible
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) re-review item 1: a `patched_prefix` widening that lands
+/// after `install_direct_call_target`'s own prefix check and before its
+/// publication. The widening's invalidation finds nothing to clear (the
+/// slot is not published yet), so only the re-check under the publish lock
+/// keeps the narrow leaf out of the slot. The window is forced with the
+/// test hook between the check and the publication.
+#[cfg(feature = "jit")]
+#[test]
+fn a_prefix_widened_before_publication_is_not_published() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (defvar p4-pw-proto (p4-bc 257 '(193 131 8 0 137 192 92 135 194 135) [0 t 0] 3))
+                    (fset 'p4-pw-a (make-closure p4-pw-proto 10))
+                    (p4-pw-a 1))"
+        ),
+        "11"
+    );
+    s3b_sum_caller(&mut ctx, "p4-pw-main", "p4-pw-a");
+    tl_start_owner(&mut ctx);
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let a = tl_bytecode(&mut ctx, "p4-pw-a");
+    let a_bc = a.get_bytecode_data().expect("byte-code");
+    let rt = a_bc.runtime().clone().expect("a runtime");
+    registry.set_test_before_direct_publish_hook(Box::new(move || {
+        let _ = rt.note_patched_prefix(2);
+    }));
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-pw-main 200000 1)"),
+        (200_000 * 11).to_string()
+    );
+    assert!(
+        registry.probe_direct_call_target_lockfree(a_bc).is_none(),
+        "the leaf compiled under prefix 1 was not published after the widening to 2"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) re-review items 1 and 3: in background mode a prefix that
+/// widens between the snapshot and the worker's install discards the leaf.
+/// The worker's compile hook widens the template's prefix before it
+/// compiles.
+#[cfg(feature = "jit")]
+#[test]
+fn background_mode_discards_a_leaf_whose_prefix_widened_after_capture() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    use crate::emacs_core::jit::parallel::NmjitBgMode;
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (defvar p4-bw-proto (p4-bc 257 '(193 131 8 0 137 192 92 135 194 135) [0 t 0] 3))
+                    (fset 'p4-bw-a (p4-bc 257 '(84 135) [] 2))
+                    (p4-bw-a 1))"
+        ),
+        "2"
+    );
+    s3b_sum_caller(&mut ctx, "p4-bw-main", "p4-bw-a");
+    tl_start_owner(&mut ctx);
+    // Compile the caller's OSR leaf in Sync mode first, so the only
+    // background job below is the DirectCall compile (the compile hook is
+    // one-shot).
+    assert_eq!(eval_printed(&mut ctx, "(p4-bw-main 200000 1)"), "400000");
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-bw-a (make-closure p4-bw-proto 10)) (p4-bw-a 1))"
+        ),
+        "11"
+    );
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    registry.set_bg_mode_for_test(NmjitBgMode::Background);
+    let a = tl_bytecode(&mut ctx, "p4-bw-a");
+    let a_bc = a.get_bytecode_data().expect("byte-code");
+    let rt = a_bc.runtime().clone().expect("a runtime");
+    registry.set_test_compile_hook(Some(Box::new(move |_| {
+        let _ = rt.note_patched_prefix(2);
+    })));
+    let installs = registry.direct_call_target_installs_for_test();
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-bw-main 200000 1)"),
+        (200_000 * 11).to_string()
+    );
+    registry.drain_bg_queue();
+    assert_eq!(
+        registry.direct_call_target_installs_for_test(),
+        installs,
+        "the worker discarded the leaf compiled under the narrower prefix"
+    );
+    assert!(registry.probe_direct_call_target_lockfree(a_bc).is_none());
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) re-review item 3: a background compile that cannot make a
+/// `DirectCall` leaf records the template, absorbingly, on the worker; no
+/// later native entry queues it again.
+#[cfg(feature = "jit")]
+#[test]
+fn background_mode_records_a_compile_failure_once() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    use crate::emacs_core::jit::parallel::NmjitBgMode;
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (defvar p4-bf-dyn nil)
+                    (fset 'p4-bf-leaf (p4-bc 257 '(137 135) [] 2))
+                    (p4-bf-leaf 7))"
+        ),
+        "7"
+    );
+    s3b_sum_caller(&mut ctx, "p4-bf-main", "p4-bf-leaf");
+    tl_start_owner(&mut ctx);
+    // The caller's OSR leaf compiles in Sync mode first (against a
+    // stand-in), so the first background run is native and queues the leaf.
+    assert_eq!(eval_printed(&mut ctx, "(p4-bf-main 200000 1)"), "200000");
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-bf-leaf (p4-bc 257 '(137 24 8 41 135) [p4-bf-dyn] 3)) (p4-bf-leaf 7))"
+        ),
+        "7"
+    );
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    registry.set_bg_mode_for_test(NmjitBgMode::Background);
+    let attempts = registry.direct_call_target_compile_attempts_for_test();
+    assert_eq!(eval_printed(&mut ctx, "(p4-bf-main 200000 1)"), "200000");
+    registry.drain_bg_queue();
+    for _ in 0..2 {
+        assert_eq!(eval_printed(&mut ctx, "(p4-bf-main 200000 1)"), "200000");
+    }
+    registry.drain_bg_queue();
+    assert_eq!(
+        registry.direct_call_target_compile_attempts_for_test() - attempts,
+        1,
+        "one queued compile, then the worker's recorded refusal"
+    );
+    let leaf = tl_bytecode(&mut ctx, "p4-bf-leaf");
+    assert_eq!(
+        tl_direct_slot(&registry, leaf.get_bytecode_data().expect("byte-code")),
+        neovm_value::value::jit_runtime::NmjitLoopSlotProbe::Ineligible
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) re-review item 3: a background compile still queued when
+/// the era starts closing is dropped, not installed. The worker's compile
+/// hook shuts the worker down before the compile.
+#[cfg(feature = "jit")]
+#[test]
+fn background_mode_drops_a_direct_call_compile_when_closing() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    use crate::emacs_core::jit::parallel::NmjitBgMode;
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-bcl-leaf (p4-bc 257 '(84 135) [] 2)) (p4-bcl-leaf 1))"
+        ),
+        "2"
+    );
+    s3b_sum_caller(&mut ctx, "p4-bc-main", "p4-bcl-leaf");
+    tl_start_owner(&mut ctx);
+    // The caller's OSR leaf compiles in Sync mode first (one-shot hook).
+    assert_eq!(eval_printed(&mut ctx, "(p4-bc-main 200000 1)"), "400000");
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-bcl-leaf (p4-bc 257 '(137 192 92 135) [1] 3)) t)"
+        ),
+        "t"
+    );
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    registry.set_bg_mode_for_test(NmjitBgMode::Background);
+    let closer = std::sync::Arc::clone(&registry);
+    registry.set_test_compile_hook(Some(Box::new(move |_| closer.shutdown_bg_worker())));
+    let installs = registry.direct_call_target_installs_for_test();
+    assert_eq!(eval_printed(&mut ctx, "(p4-bc-main 200000 1)"), "400000");
+    registry.drain_bg_queue();
+    assert_eq!(
+        registry.direct_call_target_installs_for_test(),
+        installs,
+        "the closing worker dropped the job"
+    );
+    let leaf = tl_bytecode(&mut ctx, "p4-bcl-leaf");
+    assert!(
+        registry
+            .probe_direct_call_target_lockfree(leaf.get_bytecode_data().expect("byte-code"))
+            .is_none()
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) re-review item 3: the background worker evicts a leaf
+/// (cap 1) that a native Main caller has bound. `p4-we-main` calls
+/// `p4-we-leaf` and a hook; at `i = 1000` the hook runs another native
+/// caller whose leaf the worker compiles and installs, evicting
+/// `p4-we-leaf`, and collects. Back in `p4-we-main`, the next transition
+/// re-resolves the entry, so every call returns 2 and no freed code runs.
+#[cfg(feature = "jit")]
+#[test]
+fn background_mode_eviction_under_a_bound_native_caller() {
+    use crate::emacs_core::jit::parallel::NmjitBgMode;
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (fset 'p4-we-leaf (p4-bc 257 '(84 135) [] 2))
+               (fset 'p4-we-b (p4-bc 257 '(137 192 92 135) [100] 3))
+               (defvar p4-we-armed nil)
+               (fset 'p4-we-hook (lambda (i) (if (and p4-we-armed (= i 1000))
+                                             (progn (p4-we-main-b 200000 1) (garbage-collect)))
+                                   nil))
+               (fset 'p4-we-main (p4-bc 514 '(192 137 137 4 87 131 23 0 193 3 33 2 92 178 2 194 1 33 136 84 130 2 0 1 135)
+                                        [0 p4-we-leaf p4-we-hook] 7))
+               (list (p4-we-leaf 1) (p4-we-b 1)))"
+        ),
+        "(2 101)"
+    );
+    s3b_sum_caller(&mut ctx, "p4-we-main-b", "p4-we-b");
+    tl_start_owner(&mut ctx);
+    // Sync mode first: both callers' OSR leaves and `p4-we-leaf` compile on
+    // Main (a queued OSR compile could leave a caller interpreted). The
+    // second caller warms against a stand-in, then `p4-we-b` is rebound to a
+    // fresh template, so the worker's install inside the hook is the one
+    // that evicts.
+    assert_eq!(eval_printed(&mut ctx, "(p4-we-main 200000 1)"), "400000");
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-we-b-real (symbol-function 'p4-we-b))
+                    (fset 'p4-we-b (p4-bc 257 '(84 135) [] 2))
+                    (prog1 (p4-we-main-b 200000 1)
+                      (fset 'p4-we-b (symbol-function 'p4-we-b-real))))"
+        ),
+        "400000"
+    );
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    registry.set_bg_mode_for_test(NmjitBgMode::Background);
+    registry.set_direct_call_target_live_cap_for_test(1);
+    let (_, evictions_before) = registry.direct_call_target_counts();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (setq p4-we-armed t) (prog1 (p4-we-main 2000 1) (setq p4-we-armed nil)))"
+        ),
+        "4000"
+    );
+    registry.drain_bg_queue();
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-we-main-b 200000 1)"),
+        "20200000"
+    );
+    let (_, evictions_after) = registry.direct_call_target_counts();
+    assert!(
+        evictions_after > evictions_before,
+        "the worker's install evicted the bound leaf"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) re-review item 6: one try per template survives a
+/// publication that is retired without clearing the slot (`retire(id)`
+/// leaves it `Stale`). A compile failure then must record the refusal from
+/// that state too, so later entries stop retrying.
+#[cfg(feature = "jit")]
+#[test]
+fn a_failure_after_a_retired_publication_is_recorded_once() {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    use crate::emacs_core::jit::parallel::registry::FAIL_NEXT_DIRECT_CALL_COMPILE_FOR_TEST;
+    let mut ctx = with_prelude();
+    s3b_sum_caller(&mut ctx, "p4-ot-main", "p4-add1");
+    tl_start_owner(&mut ctx);
+    assert_eq!(eval_printed(&mut ctx, "(p4-ot-main 200000 1)"), "400000");
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let leaf = tl_bytecode(&mut ctx, "p4-add1");
+    let leaf_bc = leaf.get_bytecode_data().expect("byte-code");
+    let bound = registry
+        .probe_direct_call_target_lockfree(leaf_bc)
+        .expect("the leaf is published");
+    registry.retire(bound.id()).expect("retire the leaf");
+    assert_eq!(
+        tl_direct_slot(&registry, leaf_bc),
+        neovm_value::value::jit_runtime::NmjitLoopSlotProbe::Stale
+    );
+    FAIL_NEXT_DIRECT_CALL_COMPILE_FOR_TEST.store(true, std::sync::atomic::Ordering::Release);
+    let attempts = registry.direct_call_target_compile_attempts_for_test();
+    for _ in 0..3 {
+        assert_eq!(eval_printed(&mut ctx, "(p4-ot-main 200000 1)"), "400000");
+    }
+    assert_eq!(
+        registry.direct_call_target_compile_attempts_for_test() - attempts,
+        1,
+        "one failed attempt, then the recorded refusal"
+    );
+    assert_eq!(
+        tl_direct_slot(&registry, leaf_bc),
+        neovm_value::value::jit_runtime::NmjitLoopSlotProbe::Ineligible
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+/// #45 step 1 (A) re-review item A: an ordinary general call to a function
+/// that a site in the same native activation binds as a `DirectCall` leaf is
+/// not a fallback of that leaf. The caller (`p4-fc-main`,
+/// `(while (< i a) (p4-fc-leaf i) (funcall f i) (setq i (1+ i)))`) binds
+/// `p4-fc-leaf` at its constant site and calls the same function through a
+/// variable `f`. After far more than `NMJIT_MAX_DEOPTS` such general calls
+/// the leaf must stay active and its template a `DirectCall` target.
+/// Inferring a fallback from the callee's identity (symbol or function bits,
+/// arity) retired it after 16.
+#[cfg(feature = "jit")]
+fn funcall_to_a_bound_leaf_keeps_it(shape: &str, f: &str) {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt as _;
+    let mut ctx = with_prelude();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-fc-leaf (p4-bc 257 '(84 135) [] 2))
+                    (fset 'p4-fc-main (p4-bc 514 '(192 137 3 87 131 19 0 193 1 33 136 1 1 33 136 84 130 1 0 135)
+                                             [0 p4-fc-leaf] 6))
+                    (p4-fc-leaf 1))"
+        ),
+        "2"
+    );
+    tl_start_owner(&mut ctx);
+    assert_eq!(
+        eval_printed(&mut ctx, &format!("(p4-fc-main 200000 {f})")),
+        "200000"
+    );
+    let registry = ctx.live_era_nmjit_registry().expect("an open era");
+    let leaf = tl_bytecode(&mut ctx, "p4-fc-leaf");
+    let leaf_bc = leaf.get_bytecode_data().expect("byte-code");
+    let bound = registry
+        .probe_direct_call_target_lockfree(leaf_bc)
+        .unwrap_or_else(|| {
+            panic!("the leaf is still a DirectCall target after funcall via {shape}")
+        });
+    assert!(
+        registry.is_leaf_active(bound.id()),
+        "funcall via {shape} did not retire the bound leaf"
+    );
+    tl_stop_owner(&mut ctx);
+    ctx.green_teardown();
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn a_funcall_through_the_symbol_does_not_retire_a_bound_leaf() {
+    funcall_to_a_bound_leaf_keeps_it("the symbol", "'p4-fc-leaf");
+}
+
+#[cfg(feature = "jit")]
+#[test]
+fn a_funcall_through_the_function_object_does_not_retire_a_bound_leaf() {
+    funcall_to_a_bound_leaf_keeps_it("the function object", "(symbol-function 'p4-fc-leaf)");
+}

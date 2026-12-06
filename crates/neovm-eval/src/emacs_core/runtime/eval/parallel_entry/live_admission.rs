@@ -1962,7 +1962,7 @@ impl Context {
 
     /// Era-scoped `nmjit` executable code registry for the currently open
     /// parallel era (`B18`), or `None` outside an open era.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(any(test, feature = "jit")), allow(dead_code))]
     pub(crate) fn live_era_nmjit_registry(&self) -> Option<Arc<NmjitCodeRegistry>> {
         self.with_green_runtime(|rt| {
             rt.live_era

@@ -35,7 +35,7 @@ use neovm_value::tagged::gc::{EraGraceReceipt, HeapIdentity, RendezvousError};
 use neovm_value::tagged::value::TaggedValue;
 use neovm_value::value::Value;
 #[cfg(feature = "jit")]
-use neovm_value::value::jit_runtime::{NmjitLoopSlotProbe, set_nmjit_loop_slot_word};
+use neovm_value::value::jit_runtime::NmjitLoopSlotProbe;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::num::NonZeroU64;
 #[cfg(feature = "jit")]
@@ -126,6 +126,10 @@ enum NmjitBgPayload {
         key: OsrCacheKey,
         snap: SsaBuildSnapshot,
     },
+    /// A `DirectCall`-only leaf for a native Main caller (#45 step 1).
+    DirectCall {
+        snap: SsaBuildSnapshot,
+    },
 }
 
 #[cfg(feature = "jit")]
@@ -161,6 +165,14 @@ struct NmjitBgWorker {
 /// (`JIT-MODERN-r1` Item 3(c) memory-bound policy). When full, the oldest
 /// compiled loop is retired for stop-bound grace reclamation.
 pub(crate) const MAX_COMPILED_LOOPS: usize = 2048;
+
+/// The most `DirectCall`-only leaves one registry keeps live (#45 step 1).
+/// Installing one more evicts the oldest (FIFO, like every other compiled
+/// leaf), so a workload that keeps meeting new tiny callees keeps adapting
+/// while their executable memory stays bounded. A live cap rather than a
+/// lifetime budget: a budget would silently stop compiling in a long session.
+#[cfg(feature = "jit")]
+pub(crate) const DIRECT_CALL_TARGET_LIVE_CAP: usize = 512;
 
 /// Maximum non-interrupt deopts before a compiled `nmjit` loop is retired and
 /// negatively cached so late-deopting functions stop paying native+rerun (`R6`).
@@ -405,6 +417,59 @@ enum LoopOrderEntry {
     Source(LoopSourceKey),
     #[cfg(feature = "jit")]
     Osr(OsrCacheKey),
+    /// A `DirectCall`-only leaf keyed by its template (#45 step 1; see
+    /// `RegistryState::direct_call_by_source`).
+    #[cfg(feature = "jit")]
+    DirectCallTarget(DirectCallSource),
+}
+
+/// A compiled template's `source_id` (`RuntimeState::compiled_id`) as the key
+/// of its `DirectCall`-only leaf (#45 step 1).
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct DirectCallSource(u64);
+
+/// An installed `DirectCall`-only leaf (#45 step 1).
+#[cfg(feature = "jit")]
+struct DirectCallTargetEntry {
+    leaf: NmjitLeafId,
+    /// The pinned dispatch handle published in the template's slot.
+    handle_ptr: u64,
+    /// The `patched_prefix` width the leaf was compiled under: constants at
+    /// or past it are baked, so a wider prefix makes the leaf stale (`R7`).
+    compiled_prefix: usize,
+    /// The template's runtime, so evicting the leaf clears only that slot
+    /// instead of re-minting the era-wide dispatch epoch.
+    runtime: std::sync::Weak<neovm_value::value::jit_runtime::RuntimeState>,
+}
+
+/// Test-only: the next `Sync` `DirectCall` compile on Main fails, as a body
+/// the compile cannot make a call- and poll-free leaf would.
+#[cfg(all(test, feature = "jit"))]
+pub(crate) static FAIL_NEXT_DIRECT_CALL_COMPILE_FOR_TEST: AtomicBool = AtomicBool::new(false);
+
+/// Who installs a `DirectCall`-only leaf (#45 step 1): a background install
+/// is dropped once the era is closing.
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InstallOrigin {
+    /// Main, compiling in `Sync` mode.
+    Main,
+    /// The era's background compiler worker.
+    BackgroundWorker,
+}
+
+/// How [`NmjitCodeRegistry::resolve_direct_call_target`] may obtain a
+/// `DirectCall`-only leaf for a native Main caller (#45 step 1).
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DirectCallResolve {
+    /// Inside a transition (`refresh_after_transition`): bind an installed
+    /// leaf (republishing a `Stale` one), never compile.
+    BindOnly,
+    /// At a native entry: also compile, or queue the compile of, a template
+    /// that is not classified yet.
+    CompileAtEntry,
 }
 
 struct RegistryState {
@@ -433,6 +498,18 @@ struct RegistryState {
     /// one OSR point never poisons regular function-entry compilation.
     #[cfg(feature = "jit")]
     osr_ineligible: HashSet<OsrCacheKey>,
+    /// Active `DirectCall`-only leaves (#45 step 1) keyed by template
+    /// template ([`DirectCallTargetEntry`]). Published only
+    /// into `RuntimeState::nmjit_direct_call_slot`, which only Main's
+    /// `populate_direct_calls` reads, so no interpreter-entry path ever
+    /// enters one. Stored in `active`/`retired` and `loop_order` like every
+    /// other leaf, so eviction, `pin_native_anchor` and `reclaim_with_grace`
+    /// treat them uniformly.
+    #[cfg(feature = "jit")]
+    direct_call_by_source: HashMap<DirectCallSource, DirectCallTargetEntry>,
+    /// [`DIRECT_CALL_TARGET_LIVE_CAP`] (lowered by rows that exercise eviction).
+    #[cfg(feature = "jit")]
+    direct_call_target_live_cap: usize,
     max_compiled_loops: usize,
     /// Pinned fast-dispatch handles kept allocated across retire/evict until
     /// `reclaim_with_grace(&mut EraGraceReceipt)` (`AllStopped`) proves zero
@@ -549,6 +626,24 @@ struct NmjitRegistryCore {
     bg_closing: AtomicBool,
     #[cfg(feature = "jit")]
     bg_pending: AtomicUsize,
+    /// Deduplicates background `DirectCall`-target compiles of one template
+    /// (#45 step 1).
+    #[cfg(feature = "jit")]
+    compiling_direct_call_sources: Mutex<HashSet<DirectCallSource>>,
+    /// `DirectCall`-only leaves installed (#45 step 1).
+    #[cfg(feature = "jit")]
+    direct_call_target_installs: AtomicUsize,
+    /// `DirectCall`-target compiles Main started (captured and compiled, or
+    /// queued) (#45 step 1).
+    #[cfg(feature = "jit")]
+    direct_call_target_compile_attempts: AtomicUsize,
+    /// `DirectCall`-target compiles that ran on Main (`Sync` mode).
+    #[cfg(all(test, feature = "jit"))]
+    direct_call_target_main_compiles: AtomicUsize,
+    /// `DirectCall`-only leaves evicted to stay within
+    /// [`DIRECT_CALL_TARGET_LIVE_CAP`].
+    #[cfg(feature = "jit")]
+    direct_call_target_evictions: AtomicUsize,
     #[cfg(feature = "jit")]
     bg_completed: AtomicUsize,
     #[cfg(feature = "jit")]
@@ -562,6 +657,12 @@ struct NmjitRegistryCore {
     /// concurrency tests.
     #[cfg(all(test, feature = "jit"))]
     test_compile_hook: Mutex<Option<Box<dyn FnMut(u64) + Send>>>,
+    /// Test-only hook run inside `install_direct_call_target` after its
+    /// prefix check and before the publication, under the state lock: lets a
+    /// row widen `patched_prefix` in exactly the window the publish-lock
+    /// re-check closes.
+    #[cfg(all(test, feature = "jit"))]
+    test_before_direct_publish_hook: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
 
 impl NmjitRegistryCore {
@@ -585,6 +686,13 @@ impl NmjitRegistryCore {
             let Some((entry, old_id)) = state.loop_order.pop_front() else {
                 break;
             };
+            // A `DirectCall`-only leaf: its own template's slot is cleared
+            // instead of re-minting the era-wide epoch
+            // (`evict_direct_call_entry_locked`).
+            if let LoopOrderEntry::DirectCallTarget(source) = entry {
+                self.evict_direct_call_entry_locked(state, source, old_id);
+                continue;
+            }
             if let Some(old_leaf) = state.active.remove(&old_id) {
                 match entry {
                     LoopOrderEntry::Source(old_source_key) => {
@@ -598,6 +706,7 @@ impl NmjitRegistryCore {
                             !(k == old_key && *existing_id == old_id)
                         });
                     }
+                    LoopOrderEntry::DirectCallTarget(_) => {}
                 }
                 let old_handle_idx = state.active_handle_idx.remove(&old_id);
                 state.retired.push(RetiredEntry {
@@ -621,12 +730,279 @@ impl NmjitRegistryCore {
         fresh_epoch
     }
 
+    /// Allocate a leaf id and a pinned dispatch handle for `compiled` and
+    /// insert it into `state.active` (shared by function-entry and
+    /// `DirectCall`-target installs). The caller records the source mapping,
+    /// the eviction order and the slot publication.
+    #[cfg(feature = "jit")]
+    fn insert_active_loop_locked(
+        state: &mut RegistryState,
+        compiled: CompiledLoopCode,
+        cons_read_order: ConsReadOrder,
+    ) -> Result<(NmjitLoopDispatch, u64), NmjitRegistryError> {
+        let id = NonZeroU64::new(state.next_id).ok_or(NmjitRegistryError::Exhausted)?;
+        state.next_id = state
+            .next_id
+            .checked_add(1)
+            .ok_or(NmjitRegistryError::Exhausted)?;
+        let leaf_id = NmjitLeafId(id);
+        // SAFETY: `compiled` is being inserted into `state.active` below and
+        // stays alive until stop-bound grace reclamation proves zero live frames.
+        let (direct_call_specs_addr, direct_call_specs_len) = compiled.direct_call_specs_raw();
+        let dispatch = NmjitLoopDispatch {
+            entry: unsafe { compiled.raw_entry() },
+            nargs: compiled.nargs(),
+            optional_nargs: compiled.optional_nargs(),
+            min_constants_len: compiled.min_constants_len(),
+            is_cons_listlen: compiled.is_cons_listlen(),
+            supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
+            inlines_sqrt: compiled.inlines_sqrt(),
+            is_direct_call_leaf: compiled.is_direct_call_leaf(),
+            direct_call_specs_addr,
+            direct_call_specs_len,
+            cons_read_order,
+            has_cons_reads: compiled.has_cons_reads(),
+            id: leaf_id,
+        };
+        let boxed = Box::new(dispatch);
+        let handle_ptr = std::ptr::from_ref(boxed.as_ref()) as u64;
+        let handle_idx = if let Some(idx) = state.free_dispatch_handles.pop() {
+            state.dispatch_handles[idx] = Some(boxed);
+            idx
+        } else {
+            let idx = state.dispatch_handles.len();
+            state.dispatch_handles.push(Some(boxed));
+            idx
+        };
+        state.active_handle_idx.insert(leaf_id, handle_idx);
+        state.active.insert(leaf_id, RegisteredLeaf::Loop(compiled));
+        Ok((dispatch, handle_ptr))
+    }
+
+    /// Republish an already-installed `DirectCall`-only leaf for `source`
+    /// into `rt`'s slot (after an unrelated epoch bump left it `Stale`). A
+    /// leaf compiled under a narrower `patched_prefix` than `rt`'s current
+    /// one is not republished: it bakes constants that are now per-instance,
+    /// so the caller recompiles (and the install retires the narrow leaf).
+    #[cfg(feature = "jit")]
+    fn republish_direct_call_target(
+        &self,
+        source: DirectCallSource,
+        rt: &neovm_value::value::jit_runtime::RuntimeState,
+    ) -> Option<NmjitLoopDispatch> {
+        let state = self.state.lock().ok()?;
+        let entry = state.direct_call_by_source.get(&source)?;
+        if !state.active.contains_key(&entry.leaf) || entry.compiled_prefix < rt.patched_prefix() {
+            return None;
+        }
+        // SAFETY: `self.state` is locked, so `reclaim_with_grace` cannot free
+        // the pinned handle behind `handle_ptr`.
+        let dispatch = unsafe { *(entry.handle_ptr as *const NmjitLoopDispatch) };
+        // A refused publication (a prefix widened under the publish lock, or
+        // an `Ineligible` slot) binds nothing.
+        Self::publish_direct_call_slot(
+            rt,
+            entry.handle_ptr,
+            self.dispatch_epoch.load(Ordering::Acquire),
+            entry.compiled_prefix,
+        )
+        .then_some(dispatch)
+    }
+
+    /// Install a compiled `DirectCall`-only leaf for `source` (#45 step 1),
+    /// compiled under `patched_prefix` width `compiled_prefix`, and publish it
+    /// into `rt`'s `nmjit_direct_call_slot`. Called on Main (`Sync` mode) or
+    /// on the background compiler worker. An already-active entry for the
+    /// same template at least as wide is republished and returned instead; a
+    /// narrower one is retired first and the new leaf replaces it in the
+    /// template's slot (no era-wide epoch bump: the slot is the narrow leaf's
+    /// only publication, and a native caller that still binds it re-resolves
+    /// at its next transition, `R7`). A leaf compiled under a prefix that has
+    /// widened since is discarded, here and again under the publish lock.
+    #[cfg(feature = "jit")]
+    fn install_direct_call_target(
+        &self,
+        source: DirectCallSource,
+        rt: &neovm_value::value::jit_runtime::Runtime,
+        compiled: CompiledLoopCode,
+        compiled_prefix: usize,
+        origin: InstallOrigin,
+    ) -> Result<Option<NmjitLoopDispatch>, NmjitRegistryError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| NmjitRegistryError::Poisoned)?;
+        if origin == InstallOrigin::BackgroundWorker && self.bg_closing.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let mut epoch = self.dispatch_epoch.load(Ordering::Acquire);
+        if matches!(
+            rt.probe_nmjit_direct_call_slot(epoch),
+            NmjitLoopSlotProbe::Ineligible
+        ) || rt.patched_prefix() > compiled_prefix
+        {
+            return Ok(None);
+        }
+        if let Some(entry) = state.direct_call_by_source.get(&source)
+            && state.active.contains_key(&entry.leaf)
+        {
+            if entry.compiled_prefix >= compiled_prefix {
+                let handle_ptr = entry.handle_ptr;
+                // SAFETY: `self.state` is locked, so `reclaim_with_grace`
+                // cannot free the pinned handle behind `handle_ptr`.
+                let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
+                let existing_prefix = entry.compiled_prefix;
+                return Ok(
+                    Self::publish_direct_call_slot(rt, handle_ptr, epoch, existing_prefix)
+                        .then_some(dispatch),
+                );
+            }
+            let narrow = entry.leaf;
+            let narrow_handle = entry.handle_ptr;
+            state.direct_call_by_source.remove(&source);
+            rt.clear_nmjit_direct_call_slot_for_retire(narrow_handle);
+            if let Some(old_leaf) = state.active.remove(&narrow) {
+                state.loop_order.retain(|&(_, id)| id != narrow);
+                let old_handle_idx = state.active_handle_idx.remove(&narrow);
+                state.retired.push(RetiredEntry {
+                    id: narrow,
+                    leaf: old_leaf,
+                    handle_idx: old_handle_idx,
+                });
+                self.retired_count
+                    .store(state.retired.len(), Ordering::Release);
+            }
+        }
+        if let Some(fresh_epoch) = self.evict_oldest_loops_locked(&mut state) {
+            epoch = fresh_epoch;
+        }
+        self.evict_oldest_direct_call_targets_locked(&mut state);
+        let (dispatch, handle_ptr) =
+            Self::insert_active_loop_locked(&mut state, compiled, ConsReadOrder::MainPlain)?;
+        state.direct_call_by_source.insert(
+            source,
+            DirectCallTargetEntry {
+                leaf: dispatch.id,
+                handle_ptr,
+                compiled_prefix,
+                runtime: Arc::downgrade(rt.shared()),
+            },
+        );
+        state
+            .loop_order
+            .push_back((LoopOrderEntry::DirectCallTarget(source), dispatch.id));
+        self.direct_call_target_installs
+            .fetch_add(1, Ordering::Relaxed);
+        #[cfg(test)]
+        if let Some(mut hook) = self
+            .test_before_direct_publish_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            hook();
+        }
+        // The leaf stays installed even if the checked publication refuses
+        // it (a prefix widened since the check above): the next resolve
+        // finds it narrower than the template and recompiles.
+        Ok(
+            Self::publish_direct_call_slot(rt, handle_ptr, epoch, compiled_prefix)
+                .then_some(dispatch),
+        )
+    }
+
+    /// Retire the `DirectCall`-only leaf `entry` for `source`, evicted for
+    /// capacity (not invalidated): only its template's slot is cleared, with
+    /// no era-wide epoch bump, so no other compiled leaf goes `Stale`. A
+    /// native caller that still binds the leaf keeps running it, unchanged
+    /// code, until its next transition re-resolves the entry; a stop (the only
+    /// place `reclaim_with_grace` frees code) needs Main at a safepoint, which
+    /// is such a transition, and a `DirectCall` leaf is call- and poll-free,
+    /// so no stopped stack is ever inside one.
+    #[cfg(feature = "jit")]
+    fn evict_direct_call_entry_locked(
+        &self,
+        state: &mut RegistryState,
+        source: DirectCallSource,
+        leaf_id: NmjitLeafId,
+    ) {
+        if state
+            .direct_call_by_source
+            .get(&source)
+            .is_some_and(|entry| entry.leaf == leaf_id)
+            && let Some(entry) = state.direct_call_by_source.remove(&source)
+            && let Some(rt) = entry.runtime.upgrade()
+        {
+            rt.clear_nmjit_direct_call_slot_for_retire(entry.handle_ptr);
+        }
+        let Some(old_leaf) = state.active.remove(&leaf_id) else {
+            return;
+        };
+        let handle_idx = state.active_handle_idx.remove(&leaf_id);
+        state.retired.push(RetiredEntry {
+            id: leaf_id,
+            leaf: old_leaf,
+            handle_idx,
+        });
+        self.direct_call_target_evictions
+            .fetch_add(1, Ordering::Relaxed);
+        self.retired_count
+            .store(state.retired.len(), Ordering::Release);
+    }
+
+    /// Evict the oldest `DirectCall`-only leaves until one more fits under
+    /// [`DIRECT_CALL_TARGET_LIVE_CAP`] (see
+    /// [`Self::evict_direct_call_entry_locked`]; a caller that still needs an
+    /// evicted leaf recompiles it on its next native entry).
+    #[cfg(feature = "jit")]
+    fn evict_oldest_direct_call_targets_locked(&self, state: &mut RegistryState) {
+        while state.direct_call_by_source.len() >= state.direct_call_target_live_cap {
+            let Some(pos) = state
+                .loop_order
+                .iter()
+                .position(|(entry, _)| matches!(entry, LoopOrderEntry::DirectCallTarget(_)))
+            else {
+                break;
+            };
+            let Some((LoopOrderEntry::DirectCallTarget(source), old_id)) =
+                state.loop_order.remove(pos)
+            else {
+                break;
+            };
+            self.evict_direct_call_entry_locked(state, source, old_id);
+        }
+    }
+
+    #[cfg(feature = "jit")]
+    #[must_use]
+    fn publish_direct_call_slot(
+        rt: &neovm_value::value::jit_runtime::RuntimeState,
+        handle_ptr: u64,
+        epoch: u32,
+        compiled_prefix: usize,
+    ) -> bool {
+        if epoch == 0 {
+            return false;
+        }
+        // SAFETY: `handle_ptr >= 2` points to a pinned `Box<NmjitLoopDispatch>`
+        // owned by `self.state.dispatch_handles` under the live `epoch`.
+        unsafe {
+            neovm_value::value::jit_runtime::set_nmjit_direct_call_slot_word(
+                rt,
+                handle_ptr,
+                epoch,
+                compiled_prefix,
+            )
+        }
+    }
+
     #[cfg(feature = "jit")]
     fn publish_loop_slot_if_compatible(
         rt: &neovm_value::value::jit_runtime::RuntimeState,
         handle_ptr: u64,
         epoch: u32,
         cons_read_order: ConsReadOrder,
+        compiled_prefix: usize,
     ) {
         if epoch == 0 {
             return;
@@ -644,9 +1020,18 @@ impl NmjitRegistryCore {
             }
         }
         // SAFETY: `handle_ptr >= 2` points to a pinned `Box<NmjitLoopDispatch>`
-        // owned by `self.state.dispatch_handles`; `set_nmjit_loop_slot_word`
-        // serializes cross-registry publications internally.
-        let _ = unsafe { set_nmjit_loop_slot_word(rt, handle_ptr, epoch) };
+        // owned by `self.state.dispatch_handles`; the publication serializes
+        // cross-registry writers internally and refuses a leaf narrower than
+        // the template's current `patched_prefix` under the publish lock
+        // (`R7`).
+        let _ = unsafe {
+            neovm_value::value::jit_runtime::set_nmjit_loop_slot_word_for_prefix(
+                rt,
+                handle_ptr,
+                epoch,
+                compiled_prefix,
+            )
+        };
     }
 
     /// Install a compiled loop leaf under `self.state` lock, enforcing S2/S3/S4
@@ -695,7 +1080,13 @@ impl NmjitRegistryCore {
         {
             if existing_prefix >= compiled_prefix {
                 if let Some(rt) = rt_arc {
-                    Self::publish_loop_slot_if_compatible(rt, handle_ptr, epoch, cons_read_order);
+                    Self::publish_loop_slot_if_compatible(
+                        rt,
+                        handle_ptr,
+                        epoch,
+                        cons_read_order,
+                        existing_prefix,
+                    );
                 }
                 // SAFETY: `self.state` write lock is held (`state`), preventing
                 // `reclaim_with_grace` from freeing any entry in
@@ -730,42 +1121,9 @@ impl NmjitRegistryCore {
             epoch = fresh_epoch;
         }
 
-        let id = NonZeroU64::new(state.next_id).ok_or(NmjitRegistryError::Exhausted)?;
-        state.next_id = state
-            .next_id
-            .checked_add(1)
-            .ok_or(NmjitRegistryError::Exhausted)?;
-        let leaf_id = NmjitLeafId(id);
-        // SAFETY: `compiled` is being inserted into `state.active` below and
-        // stays alive until stop-bound grace reclamation proves zero live frames.
-        let (direct_call_specs_addr, direct_call_specs_len) = compiled.direct_call_specs_raw();
-        let dispatch = NmjitLoopDispatch {
-            entry: unsafe { compiled.raw_entry() },
-            nargs: compiled.nargs(),
-            optional_nargs: compiled.optional_nargs(),
-            min_constants_len: compiled.min_constants_len(),
-            is_cons_listlen: compiled.is_cons_listlen(),
-            supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
-            inlines_sqrt: compiled.inlines_sqrt(),
-            is_direct_call_leaf: compiled.is_direct_call_leaf(),
-            direct_call_specs_addr,
-            direct_call_specs_len,
-            cons_read_order,
-            has_cons_reads: compiled.has_cons_reads(),
-            id: leaf_id,
-        };
-        let boxed = Box::new(dispatch);
-        let handle_ptr = std::ptr::from_ref(boxed.as_ref()) as u64;
-        let handle_idx = if let Some(idx) = state.free_dispatch_handles.pop() {
-            state.dispatch_handles[idx] = Some(boxed);
-            idx
-        } else {
-            let idx = state.dispatch_handles.len();
-            state.dispatch_handles.push(Some(boxed));
-            idx
-        };
-        state.active_handle_idx.insert(leaf_id, handle_idx);
-        state.active.insert(leaf_id, RegisteredLeaf::Loop(compiled));
+        let (dispatch, handle_ptr) =
+            Self::insert_active_loop_locked(&mut state, compiled, cons_read_order)?;
+        let leaf_id = dispatch.id;
         state
             .by_source_id
             .insert(source_key, (leaf_id, handle_ptr, compiled_prefix));
@@ -773,7 +1131,13 @@ impl NmjitRegistryCore {
             .loop_order
             .push_back((LoopOrderEntry::Source(source_key), leaf_id));
         if let Some(rt) = rt_arc {
-            Self::publish_loop_slot_if_compatible(rt, handle_ptr, epoch, cons_read_order);
+            Self::publish_loop_slot_if_compatible(
+                rt,
+                handle_ptr,
+                epoch,
+                cons_read_order,
+                compiled_prefix,
+            );
         }
         Ok(Some(dispatch))
     }
@@ -875,6 +1239,47 @@ impl NmjitRegistryCore {
         Ok(Some(dispatch))
     }
 
+    /// Background half of `compile_direct_call_target_on_main` (#45 step 1):
+    /// compile the snapshot, and install it if it is a call- and poll-free
+    /// leaf (the install re-checks the template's `patched_prefix`);
+    /// otherwise record the template, absorbingly, as not a `DirectCall`
+    /// target.
+    #[cfg(feature = "jit")]
+    fn finish_bg_direct_call(
+        core: &NmjitRegistryCore,
+        source: DirectCallSource,
+        rt_arc: Option<neovm_value::value::jit_runtime::Runtime>,
+        snap: SsaBuildSnapshot,
+    ) {
+        let Some(rt) = rt_arc else {
+            return;
+        };
+        let compiled_prefix = snap.dynamic_prefix;
+        let compiled = snap
+            .compile_with_order(ConsReadOrder::MainPlain)
+            .ok()
+            .filter(CompiledLoopCode::is_direct_call_leaf);
+        let Some(compiled) = compiled else {
+            rt.force_mark_nmjit_direct_call_ineligible();
+            return;
+        };
+        if core.bg_closing.load(Ordering::Acquire) {
+            return;
+        }
+        if core
+            .install_direct_call_target(
+                source,
+                &rt,
+                compiled,
+                compiled_prefix,
+                InstallOrigin::BackgroundWorker,
+            )
+            .is_ok_and(|installed| installed.is_some())
+        {
+            core.bg_completed.fetch_add(1, Ordering::Release);
+        }
+    }
+
     #[cfg(feature = "jit")]
     fn run_bg_worker_loop(
         core: Arc<NmjitRegistryCore>,
@@ -884,10 +1289,17 @@ impl NmjitRegistryCore {
             core: &'a NmjitRegistryCore,
             source_key: LoopSourceKey,
             osr_key: Option<OsrCacheKey>,
+            direct_call: Option<DirectCallSource>,
         }
         impl Drop for BgJobFinishGuard<'_> {
             fn drop(&mut self) {
-                if let Some(key) = self.osr_key {
+                if let Some(source) = self.direct_call {
+                    self.core
+                        .compiling_direct_call_sources
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&source);
+                } else if let Some(key) = self.osr_key {
                     self.core
                         .compiling_osr_keys
                         .lock()
@@ -915,8 +1327,12 @@ impl NmjitRegistryCore {
         while let Ok(job) = rx.recv() {
             let osr_key = match &job.payload {
                 NmjitBgPayload::Osr { key, .. } => Some(*key),
-                NmjitBgPayload::LoopPlan { .. } | NmjitBgPayload::Ssa(_) => None,
+                NmjitBgPayload::LoopPlan { .. }
+                | NmjitBgPayload::Ssa(_)
+                | NmjitBgPayload::DirectCall { .. } => None,
             };
+            let direct_call = matches!(job.payload, NmjitBgPayload::DirectCall { .. })
+                .then_some(DirectCallSource(job.source_id));
             let cons_read_order = job.cons_read_order;
             let _guard = BgJobFinishGuard {
                 core: &core,
@@ -925,6 +1341,7 @@ impl NmjitRegistryCore {
                     cons_read_order,
                 },
                 osr_key,
+                direct_call,
             };
             if core.bg_closing.load(Ordering::Acquire) {
                 continue;
@@ -935,6 +1352,16 @@ impl NmjitRegistryCore {
                 continue;
             }
             let result = match job.payload {
+                // A `DirectCall`-only leaf installs through its own path.
+                NmjitBgPayload::DirectCall { snap } => {
+                    Self::finish_bg_direct_call(
+                        &core,
+                        DirectCallSource(job.source_id),
+                        job.rt_arc,
+                        snap,
+                    );
+                    continue;
+                }
                 NmjitBgPayload::LoopPlan {
                     plan,
                     patched_prefix,
@@ -1065,6 +1492,10 @@ impl NmjitCodeRegistry {
                     osr_by_key: HashMap::new(),
                     #[cfg(feature = "jit")]
                     osr_ineligible: HashSet::new(),
+                    #[cfg(feature = "jit")]
+                    direct_call_by_source: HashMap::new(),
+                    #[cfg(feature = "jit")]
+                    direct_call_target_live_cap: DIRECT_CALL_TARGET_LIVE_CAP,
                     max_compiled_loops: MAX_COMPILED_LOOPS,
                     #[cfg(feature = "jit")]
                     dispatch_handles: Vec::new(),
@@ -1088,6 +1519,16 @@ impl NmjitCodeRegistry {
                 #[cfg(feature = "jit")]
                 bg_pending: AtomicUsize::new(0),
                 #[cfg(feature = "jit")]
+                compiling_direct_call_sources: Mutex::new(HashSet::new()),
+                #[cfg(feature = "jit")]
+                direct_call_target_installs: AtomicUsize::new(0),
+                #[cfg(feature = "jit")]
+                direct_call_target_compile_attempts: AtomicUsize::new(0),
+                #[cfg(all(test, feature = "jit"))]
+                direct_call_target_main_compiles: AtomicUsize::new(0),
+                #[cfg(feature = "jit")]
+                direct_call_target_evictions: AtomicUsize::new(0),
+                #[cfg(feature = "jit")]
                 bg_completed: AtomicUsize::new(0),
                 #[cfg(feature = "jit")]
                 bg_dropped: AtomicUsize::new(0),
@@ -1097,6 +1538,8 @@ impl NmjitCodeRegistry {
                 bg_idle_cv: Condvar::new(),
                 #[cfg(all(test, feature = "jit"))]
                 test_compile_hook: Mutex::new(None),
+                #[cfg(all(test, feature = "jit"))]
+                test_before_direct_publish_hook: Mutex::new(None),
             }),
             #[cfg(feature = "jit")]
             bg_worker: Mutex::new(None),
@@ -1870,12 +2313,12 @@ impl NmjitCodeRegistry {
                 .filter(|&(existing_id, _, compiled_prefix)| {
                     state.active.contains_key(&existing_id) && compiled_prefix >= cur_patched_prefix
                 })
-                .map(|(_, handle_ptr, _)| {
+                .map(|(_, handle_ptr, compiled_prefix)| {
                     // SAFETY: `self.core.state` lock is held (`state`),
                     // preventing `reclaim_with_grace` from freeing any entry
                     // in `state.dispatch_handles`.
                     let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
-                    (handle_ptr, dispatch)
+                    (handle_ptr, dispatch, compiled_prefix)
                 })
                 .or_else(|| {
                     let &(existing_id, handle_ptr, compiled_prefix) =
@@ -1889,9 +2332,9 @@ impl NmjitCodeRegistry {
                     // preventing `reclaim_with_grace` from freeing any entry
                     // in `state.dispatch_handles`.
                     let dispatch = unsafe { *(handle_ptr as *const NmjitLoopDispatch) };
-                    (!dispatch.has_cons_reads).then_some((handle_ptr, dispatch))
+                    (!dispatch.has_cons_reads).then_some((handle_ptr, dispatch, compiled_prefix))
                 });
-            if let Some((handle_ptr, dispatch)) = matched {
+            if let Some((handle_ptr, dispatch, compiled_prefix)) = matched {
                 let epoch = self.core.dispatch_epoch.load(Ordering::Acquire);
                 if let Some(rt) = rt_arc.as_deref() {
                     NmjitRegistryCore::publish_loop_slot_if_compatible(
@@ -1899,6 +2342,7 @@ impl NmjitCodeRegistry {
                         handle_ptr,
                         epoch,
                         dispatch.cons_read_order,
+                        compiled_prefix,
                     );
                 }
                 return Ok(Some(dispatch));
@@ -2098,6 +2542,26 @@ impl NmjitCodeRegistry {
                 retired_any = true;
             }
         }
+        if let Some(entry) = state
+            .direct_call_by_source
+            .remove(&DirectCallSource(source_id))
+            && let Some(leaf) = state.active.remove(&entry.leaf)
+        {
+            let leaf_id = entry.leaf;
+            state.loop_order.retain(|&(_, id)| id != leaf_id);
+            if let Some(rt) = bc.runtime().as_deref() {
+                rt.clear_nmjit_direct_call_slot_for_retire(entry.handle_ptr);
+            }
+            // The cleared slot was the leaf's only publication: no era-wide
+            // epoch bump (a bound caller re-resolves at its next transition).
+            let handle_idx = state.active_handle_idx.remove(&leaf_id);
+            state.retired.push(RetiredEntry {
+                id: leaf_id,
+                leaf,
+                handle_idx,
+            });
+            retired_any = true;
+        }
         let osr_keys: Vec<OsrCacheKey> = state
             .osr_by_key
             .keys()
@@ -2125,6 +2589,30 @@ impl NmjitCodeRegistry {
                 .store(state.retired.len(), Ordering::Release);
         }
         retired_any
+    }
+
+    /// A bound `DirectCall` site's leaf `leaf_id` exited with a non-resumable
+    /// `Fallback` (#45 step 1). Counted toward [`NMJIT_MAX_DEOPTS`] only when
+    /// the leaf is `bc`'s `DirectCall`-only entry, which then retires as for
+    /// a resumable deopt; a loop leaf keeps the interpreter-entry rule, which
+    /// does not count `Fallback`, so its loop slot and SSA memo are never
+    /// condemned from here.
+    #[cfg(feature = "jit")]
+    pub(crate) fn record_direct_call_fallback(
+        &self,
+        leaf_id: NmjitLeafId,
+        bc: &ByteCodeFunction,
+    ) -> bool {
+        let Some(source_id) = bc.runtime().as_ref().and_then(|rt| rt.compiled_id()) else {
+            return false;
+        };
+        let is_direct_call_only = self.read_state_blocking().is_ok_and(|state| {
+            state
+                .direct_call_by_source
+                .get(&DirectCallSource(source_id))
+                .is_some_and(|entry| entry.leaf == leaf_id)
+        });
+        is_direct_call_only && self.record_deopt_and_maybe_retire(leaf_id, bc)
     }
 
     /// Record a real runtime deopt on `leaf_id`; once the leaf reaches
@@ -2183,6 +2671,40 @@ impl NmjitCodeRegistry {
                     .store(state.retired.len(), Ordering::Release);
                 return true;
             }
+            // A `DirectCall`-only leaf (#45 step 1) is published in its
+            // template's `nmjit_direct_call_slot`, not through `by_source_id`:
+            // close that slot FIRST (absorbing, no era-wide epoch bump, `S4`)
+            // and retire only that entry. The interpreter's `nmjit_loop_slot`
+            // verdict and the template's SSA memo are not this leaf's.
+            if let Some(rt) = bc.runtime().as_deref()
+                && let Some(source_id) = rt.compiled_id()
+            {
+                let Ok(mut state) = self.write_state_blocking() else {
+                    return false;
+                };
+                let source = DirectCallSource(source_id);
+                if state
+                    .direct_call_by_source
+                    .get(&source)
+                    .is_some_and(|entry| entry.leaf == leaf_id)
+                {
+                    rt.force_mark_nmjit_direct_call_ineligible();
+                    state.direct_call_by_source.remove(&source);
+                    if let Some(leaf) = state.active.remove(&leaf_id) {
+                        state.loop_order.retain(|&(_, id)| id != leaf_id);
+                        let handle_idx = state.active_handle_idx.remove(&leaf_id);
+                        state.retired.push(RetiredEntry {
+                            id: leaf_id,
+                            leaf,
+                            handle_idx,
+                        });
+                        self.core
+                            .retired_count
+                            .store(state.retired.len(), Ordering::Release);
+                    }
+                    return true;
+                }
+            }
             // 1. Force-mark `bc`'s per-template slot and `LazyGnuCode` memo
             //    absorbing `INELIGIBLE` FIRST so no concurrent reader can enter
             //    or recompile it (`S4`).
@@ -2229,6 +2751,35 @@ impl NmjitCodeRegistry {
             return true;
         }
         false
+    }
+
+    /// Test-only: run `hook` once inside the next `DirectCall` install, after
+    /// its prefix check and before its publication.
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn set_test_before_direct_publish_hook(&self, hook: Box<dyn FnMut() + Send>) {
+        *self
+            .core
+            .test_before_direct_publish_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    }
+
+    /// Test-only: install `compiled` as `bc`'s `DirectCall`-only leaf, as a
+    /// `Sync` compile on Main would (rows that need a leaf shape the bytecode
+    /// compiler does not produce, such as a frameless guard).
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn install_direct_call_target_for_test(
+        &self,
+        bc: &ByteCodeFunction,
+        compiled: CompiledLoopCode,
+    ) -> Option<NmjitLoopDispatch> {
+        use crate::emacs_core::bytecode::ByteCodeFunctionExt as _;
+        let rt = bc.runtime().as_ref()?;
+        let source = DirectCallSource(bc.jit_runtime().compiled_id_or_assign());
+        self.core
+            .install_direct_call_target(source, rt, compiled, 0, InstallOrigin::Main)
+            .ok()
+            .flatten()
     }
 
     /// Test-only: install a callback invoked inside the compile closure (outside
@@ -2293,6 +2844,15 @@ impl NmjitCodeRegistry {
         self.read_state_blocking()
             .map(|state| state.osr_ineligible.len())
             .unwrap_or(0)
+    }
+
+    /// Test-only: lower [`DIRECT_CALL_TARGET_LIVE_CAP`] so `DirectCall`-leaf
+    /// eviction can be tested without installing 513 leaves.
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn set_direct_call_target_live_cap_for_test(&self, cap: usize) {
+        if let Ok(mut state) = self.core.state.lock() {
+            state.direct_call_target_live_cap = cap.max(1);
+        }
     }
 
     /// Test-only: lower the FIFO compiled-loop capacity bound so eviction and
@@ -2408,6 +2968,252 @@ impl NmjitCodeRegistry {
             }
             _ => None,
         }
+    }
+
+    /// Lock-free probe of `bc`'s `DirectCall`-target slot (#45 step 1): a
+    /// compiled leaf only a native caller binds (see
+    /// `RuntimeState::nmjit_direct_call_slot`).
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    pub(crate) fn probe_direct_call_target_lockfree(
+        &self,
+        bc: &ByteCodeFunction,
+    ) -> Option<NmjitLoopDispatch> {
+        let epoch = self.core.dispatch_epoch.load(Ordering::Acquire);
+        if epoch == 0 {
+            return None;
+        }
+        let rt = bc.runtime().as_deref()?;
+        match rt.probe_nmjit_direct_call_slot(epoch) {
+            // SAFETY: seqlock verified `epoch` before & after reading `ptr`;
+            // caller holds a live execution authority blocking `AllStopped`.
+            NmjitLoopSlotProbe::Compiled(ptr) => {
+                Some(unsafe { *(ptr as *const NmjitLoopDispatch) })
+            }
+            NmjitLoopSlotProbe::Ineligible
+            | NmjitLoopSlotProbe::Unclassified
+            | NmjitLoopSlotProbe::Stale => None,
+        }
+    }
+
+    /// The `DirectCall`-only leaf a native Main caller binds for `bc` (#45
+    /// step 1), per `mode`:
+    /// - a published leaf is returned lock-free;
+    /// - a `Stale` publication (an unrelated epoch bump) is republished under
+    ///   the state lock, in both modes, so a transition does not drop a still
+    ///   installed leaf to `CallGeneral` for the rest of a native run;
+    /// - an unclassified template is compiled only at a native entry
+    ///   ([`DirectCallResolve::CompileAtEntry`], see
+    ///   [`Self::compile_direct_call_target_on_main`]);
+    /// - an `Ineligible` template is never retried.
+    ///
+    /// No function-epoch guard: the leaf is keyed by its template, which an
+    /// `fset` does not change (a redefinition binds a different template).
+    #[cfg(feature = "jit")]
+    pub(crate) fn resolve_direct_call_target(
+        &self,
+        bc: &ByteCodeFunction,
+        mode: DirectCallResolve,
+    ) -> Option<NmjitLoopDispatch> {
+        let epoch = self.core.dispatch_epoch.load(Ordering::Acquire);
+        if epoch == 0 {
+            return None;
+        }
+        let rt_arc = bc.runtime();
+        let rt = rt_arc.as_ref()?;
+        match rt.probe_nmjit_direct_call_slot(epoch) {
+            // SAFETY: seqlock verified `epoch` before & after reading `ptr`;
+            // Main holds `BatonWorldTurn`, which blocks `AllStopped`.
+            NmjitLoopSlotProbe::Compiled(ptr) => {
+                Some(unsafe { *(ptr as *const NmjitLoopDispatch) })
+            }
+            NmjitLoopSlotProbe::Ineligible => None,
+            NmjitLoopSlotProbe::Stale => rt
+                .compiled_id()
+                .and_then(|id| {
+                    self.core
+                        .republish_direct_call_target(DirectCallSource(id), rt)
+                })
+                .or_else(|| match mode {
+                    DirectCallResolve::BindOnly => None,
+                    DirectCallResolve::CompileAtEntry => {
+                        self.compile_direct_call_target_on_main(bc, rt)
+                    }
+                }),
+            NmjitLoopSlotProbe::Unclassified => match mode {
+                DirectCallResolve::BindOnly => None,
+                DirectCallResolve::CompileAtEntry => {
+                    self.compile_direct_call_target_on_main(bc, rt)
+                }
+            },
+        }
+    }
+
+    /// Compile `bc` as a `DirectCall` target for Main (#45 step 1): a body too
+    /// small for interpreter entry (no back edge, under 32 ops), called from
+    /// an already-compiled native caller, where a native-to-native call costs
+    /// nothing and a `CallGeneral` transition plus an interpreted body costs
+    /// the most.
+    ///
+    /// Reached only from [`Self::resolve_direct_call_target`] at a Main native
+    /// entry, where Main holds `BatonWorldTurn`. In the production
+    /// [`NmjitBgMode::Background`] mode Main only captures the pointer-free SSA
+    /// snapshot and queues it (one job per template in flight); the
+    /// background worker compiles and installs it, and the caller binds the
+    /// leaf at a later entry or transition, so no Cranelift compile runs
+    /// while Main holds the World and owners wait for a turn. `Sync` mode
+    /// (tests, `NEOVM_NMJIT_BG=sync`) compiles here.
+    ///
+    /// The compiled leaf must be call-free and poll-free
+    /// (`is_direct_call_leaf`), or the template is recorded, absorbingly, as
+    /// not a `DirectCall` target and never retried; a redefinition is a new
+    /// template and gets a fresh try. The leaf goes only into
+    /// `nmjit_direct_call_slot`, so the interpreter's `Ineligible` verdict in
+    /// `nmjit_loop_slot` (and `SymbolByteCodeCallCache`'s prepared fast path)
+    /// stays exactly as it was.
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    fn compile_direct_call_target_on_main(
+        &self,
+        bc: &ByteCodeFunction,
+        rt_arc: &neovm_value::value::jit_runtime::Runtime,
+    ) -> Option<NmjitLoopDispatch> {
+        use crate::emacs_core::bytecode::ByteCodeFunctionExt as _;
+        let rt: &neovm_value::value::jit_runtime::RuntimeState = rt_arc;
+        // A lazily decoded `.elc` leaf a native caller reaches before the
+        // interpreter ever ran it: decode it now (Main, `BatonWorldTurn`), as
+        // `lookup_or_compile_osr_on_main` does, instead of recording it as no
+        // `DirectCall` target for good.
+        if crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc).is_none() {
+            let _ = bc.executable_ops();
+        }
+        if !bytecode_direct_call_target_candidate(bc) {
+            rt.force_mark_nmjit_direct_call_ineligible();
+            return None;
+        }
+        let source = DirectCallSource(bc.jit_runtime().compiled_id_or_assign());
+        if let Some(dispatch) = self.core.republish_direct_call_target(source, rt) {
+            return Some(dispatch);
+        }
+        let background = self.effective_bg_mode() == NmjitBgMode::Background
+            && !self.core.bg_closing.load(Ordering::Acquire);
+        if background
+            && !self
+                .core
+                .compiling_direct_call_sources
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(source)
+        {
+            // A compile for this template is already queued or running.
+            return None;
+        }
+        self.core
+            .direct_call_target_compile_attempts
+            .fetch_add(1, Ordering::Relaxed);
+        let ops_len = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+            .map_or(0, |ops| ops.len());
+        let feedback: Vec<crate::emacs_core::jit::NumericFeedback> = (0..ops_len)
+            .map(|pc| bc.jit_runtime().numeric_feedback(pc))
+            .collect();
+        let Ok(snapshot) = SsaBuildSnapshot::capture(bc, &feedback) else {
+            if background {
+                self.core
+                    .compiling_direct_call_sources
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&source);
+            }
+            rt.force_mark_nmjit_direct_call_ineligible();
+            return None;
+        };
+        if background {
+            let job = NmjitBgJob {
+                source_id: source.0,
+                cons_read_order: ConsReadOrder::MainPlain,
+                rt_arc: Some(rt_arc.clone()),
+                enqueued_function_epoch: None,
+                payload: NmjitBgPayload::DirectCall { snap: snapshot },
+            };
+            if !self.submit_bg_job(job) {
+                // Queue full or worker gone: release the in-flight mark so a
+                // later entry tries again.
+                self.core
+                    .compiling_direct_call_sources
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&source);
+            }
+            return None;
+        }
+        #[cfg(test)]
+        {
+            self.core.invoke_test_compile_hook(source.0);
+            self.core
+                .direct_call_target_main_compiles
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        let compiled_prefix = snapshot.dynamic_prefix;
+        #[cfg(test)]
+        let forced_failure = FAIL_NEXT_DIRECT_CALL_COMPILE_FOR_TEST.swap(false, Ordering::AcqRel);
+        #[cfg(not(test))]
+        let forced_failure = false;
+        let Some(compiled) = snapshot
+            .compile_with_order(ConsReadOrder::MainPlain)
+            .ok()
+            .filter(|code| !forced_failure && code.is_direct_call_leaf())
+        else {
+            rt.force_mark_nmjit_direct_call_ineligible();
+            return None;
+        };
+        self.core
+            .install_direct_call_target(
+                source,
+                rt_arc,
+                compiled,
+                compiled_prefix,
+                InstallOrigin::Main,
+            )
+            .ok()
+            .flatten()
+    }
+
+    /// `DirectCall`-only leaves this registry installed and evicted (#45 step
+    /// 1), for `neomacs-parallel-stats`.
+    #[cfg(feature = "jit")]
+    pub(crate) fn direct_call_target_counts(&self) -> (usize, usize) {
+        (
+            self.core
+                .direct_call_target_installs
+                .load(Ordering::Relaxed),
+            self.core
+                .direct_call_target_evictions
+                .load(Ordering::Relaxed),
+        )
+    }
+
+    /// `DirectCall`-target compile attempts on Main (a snapshot captured and
+    /// compiled here, or queued for the background worker).
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn direct_call_target_compile_attempts_for_test(&self) -> usize {
+        self.core
+            .direct_call_target_compile_attempts
+            .load(Ordering::Relaxed)
+    }
+
+    /// `DirectCall`-target compiles that ran on Main (`Sync` mode).
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn direct_call_target_main_compiles_for_test(&self) -> usize {
+        self.core
+            .direct_call_target_main_compiles
+            .load(Ordering::Relaxed)
+    }
+
+    /// `DirectCall`-only leaves installed (#45 step 1).
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn direct_call_target_installs_for_test(&self) -> usize {
+        self.direct_call_target_counts().0
     }
 
     #[cfg(feature = "jit")]
@@ -2857,6 +3663,10 @@ impl NmjitCodeRegistry {
         state
             .osr_by_key
             .retain(|_, (existing_id, _, _)| *existing_id != id);
+        #[cfg(feature = "jit")]
+        state
+            .direct_call_by_source
+            .retain(|_, entry| entry.leaf != id);
         // Re-mint `dispatch_epoch` before releasing `state` so per-function
         // `RuntimeState::nmjit_loop_slot` readers immediately treat retired
         // entries as stale (`S2` / `F3`).
@@ -3101,6 +3911,21 @@ impl Drop for PinnedNativeAnchorGuard<'_> {
             guard.1.swap_remove(pos);
         }
     }
+}
+
+/// Cheap prefilter for a `DirectCall` target (#45 step 1): decoded, no back
+/// edge, no `Op::Call`, under the 32-op straight-line threshold (a larger
+/// straight-line body already compiles through the ordinary entry path).
+/// The SSA capture and compile remain the authority on the supported op set.
+#[cfg(feature = "jit")]
+fn bytecode_direct_call_target_candidate(bc: &ByteCodeFunction) -> bool {
+    use crate::emacs_core::bytecode::Op;
+    let Some(ops) = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc) else {
+        return false;
+    };
+    ops.len() < 32
+        && !bytecode_has_backward_branch(bc)
+        && !ops.iter().any(|op| matches!(op, Op::Call(_)))
 }
 
 /// True if `bc` has decoded executable ops containing at least one backward jump

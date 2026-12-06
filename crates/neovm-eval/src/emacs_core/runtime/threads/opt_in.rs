@@ -172,6 +172,15 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
             .map(|n| count(*n))
             .collect(),
     );
+    // Main's `DirectCall`-only leaves installed and evicted (#45 step 1);
+    // `:nmjit-direct-call-compiles` counts installs, not attempts.
+    #[cfg(feature = "jit")]
+    let (direct_call_compiles, direct_call_evictions) = eval
+        .live_era_nmjit_registry()
+        .map_or((0, 0), |registry| registry.direct_call_target_counts());
+    #[cfg(not(feature = "jit"))]
+    let (direct_call_compiles, direct_call_evictions) = (0usize, 0usize);
+    let usize_count = |n: usize| Value::fixnum(i64::try_from(n).unwrap_or(i64::MAX));
     Ok(Value::list(vec![
         Value::keyword_by_name(":tickets-granted"),
         count(stats.tickets_granted),
@@ -193,6 +202,10 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         count(stats.nmjit_poll_hits),
         Value::keyword_by_name(":nmjit-call-transitions"),
         count(stats.nmjit_call_transitions),
+        Value::keyword_by_name(":nmjit-direct-call-compiles"),
+        usize_count(direct_call_compiles),
+        Value::keyword_by_name(":nmjit-direct-call-evictions"),
+        usize_count(direct_call_evictions),
         Value::keyword_by_name(":escapes"),
         count(stats.escapes),
         Value::keyword_by_name(":turn-free-share"),

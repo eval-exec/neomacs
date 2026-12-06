@@ -554,6 +554,13 @@ pub(crate) struct OwnerRuntimeV2 {
     /// native `DirectCall`s never silently falls back to pc 0 after a
     /// non-resumable or frameless deopt.
     pub(crate) direct_call_executed: u64,
+    /// Offset 120: `slot_idx + 1` of the `DirectCall` site whose bound leaf
+    /// just exited with a non-resumable `Fallback`, written by native code on
+    /// the fallback edge right before the site's general `CallGeneral`, and
+    /// read and cleared by `on_call` (#45 step 1). `0` = the general call is
+    /// not a fallback. Lets `on_call` charge exactly that site's leaf instead
+    /// of inferring it from the callee's identity.
+    pub(crate) direct_fallback_slot: u64,
 }
 
 impl OwnerRuntimeV2 {
@@ -571,6 +578,7 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_DIRECT_CALLS_PTR: i32 = offset_of!(Self, direct_calls_ptr) as i32;
     pub(crate) const OFF_DIRECT_CALLS_LEN: i32 = offset_of!(Self, direct_calls_len) as i32;
     pub(crate) const OFF_DIRECT_CALL_EXECUTED: i32 = offset_of!(Self, direct_call_executed) as i32;
+    pub(crate) const OFF_DIRECT_FALLBACK_SLOT: i32 = offset_of!(Self, direct_fallback_slot) as i32;
 
     /// Construct a pinned runtime header for one `nmjit` activation.
     ///
@@ -603,6 +611,7 @@ impl OwnerRuntimeV2 {
             direct_calls_ptr: std::ptr::null(),
             direct_calls_len: 0,
             direct_call_executed: 0,
+            direct_fallback_slot: 0,
         }
     }
 
@@ -659,6 +668,8 @@ const _: () = {
     assert!(OwnerRuntimeV2::OFF_WORLD_HEAP == 88);
     assert!(OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR == 96);
     assert!(OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN == 104);
+    assert!(OwnerRuntimeV2::OFF_DIRECT_CALL_EXECUTED == 112);
+    assert!(OwnerRuntimeV2::OFF_DIRECT_FALLBACK_SLOT == 120);
     assert!(NmjitDirectCallEntry::SIZE == 32);
     assert!(NmjitDirectCallEntry::OFF_ENTRY == 0);
     assert!(NmjitDirectCallEntry::OFF_FUNC_BITS == 8);

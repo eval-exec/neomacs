@@ -116,13 +116,14 @@ pub(crate) mod ssa_compiler;
 pub(crate) mod trampoline;
 use hof::HofInput;
 pub(crate) use hof::ParallelCompiledHofCode;
+#[cfg(feature = "jit")]
+pub(crate) use registry::{
+    DirectCallResolve, NmjitBcallProbe, NmjitBgMode, NmjitBgStats, NmjitLoopDispatch,
+    NmjitOsrProbe, OsrCacheKey,
+};
 pub(crate) use registry::{
     MAX_COMPILED_LOOPS, NmjitCodeRegistry, NmjitGraceReclaim, NmjitLeafId, NmjitRegistryError,
     NmjitRegistryStats, PinnedNativeAnchorGuard,
-};
-#[cfg(feature = "jit")]
-pub(crate) use registry::{
-    NmjitBcallProbe, NmjitBgMode, NmjitBgStats, NmjitLoopDispatch, NmjitOsrProbe, OsrCacheKey,
 };
 pub(crate) use runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,

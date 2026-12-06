@@ -3012,9 +3012,13 @@ impl Context {
             return None;
         }
         let registry = &self.cached_nmjit_era.as_deref()?.registry;
+        // The worker compares the canonical clock, so record the canonical
+        // clock here too: Main's admission-header copy lags a redefinition
+        // an owner makes under its ticket, and a lagging enqueue epoch would
+        // discard every background compile until the header refreshes.
         let fn_epoch_guard = Some((
             self.obarray.function_epoch_word_ptr() as usize,
-            self.obarray.function_epoch(),
+            self.obarray.canonical_function_epoch(),
         ));
         registry
             .lookup_or_compile_loop_fast_on_main(bc_data, fn_epoch_guard)
@@ -3049,10 +3053,11 @@ impl Context {
     ) -> NmjitMainRunResult {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
-            DeoptReason, DirectCallSpec, MAX_DIRECT_CALL_SLOTS, NativeFrameAnchor, NmjitCallStatus,
-            NmjitCodeRegistry, NmjitDeoptOut, NmjitDirectCallEntry, NmjitExecutionWitness,
-            NmjitLeafId, NmjitPollContext, NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2,
-            WorldBases, itu_invalidation_seq, resolve_deopt_frames_with_float_box,
+            DeoptReason, DirectCallResolve, DirectCallSpec, MAX_DIRECT_CALL_SLOTS,
+            NativeFrameAnchor, NmjitCallStatus, NmjitCodeRegistry, NmjitDeoptOut,
+            NmjitDirectCallEntry, NmjitExecutionWitness, NmjitLeafId, NmjitPollContext,
+            NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, WorldBases, itu_invalidation_seq,
+            resolve_deopt_frames_with_float_box,
         };
         /// RAII root guard pushing Main's active [`NativeFrameAnchor`] into
         /// `NmjitMainEraCache::active_native_anchors` for the duration of
@@ -3212,11 +3217,17 @@ impl Context {
         let mut direct_entries =
             std::mem::MaybeUninit::<[NmjitDirectCallEntry; MAX_DIRECT_CALL_SLOTS]>::uninit();
 
+        // `resolve` (#45 step 1): at a native entry a bound callee that is not
+        // compiled yet may be compiled (or queued) once as a `DirectCall`-only
+        // leaf (`CompileAtEntry`); inside a transition's
+        // `refresh_after_transition` only installed leaves are bound
+        // (`BindOnly`).
         let populate_direct_calls =
             |ctx: &mut Context,
              reg: &NmjitCodeRegistry,
              specs: &[DirectCallSpec],
-             entries: &mut [std::mem::MaybeUninit<NmjitDirectCallEntry>]| {
+             entries: &mut [std::mem::MaybeUninit<NmjitDirectCallEntry>],
+             resolve: DirectCallResolve| {
                 if specs.is_empty() {
                     return;
                 }
@@ -3238,7 +3249,10 @@ impl Context {
                         ctx.obarray.function_cell_snapshot(spec.sym_id)
                         && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
                         && let Some(callee_bc) = callee_val.get_bytecode_data()
-                        && let Some(cd) = reg.probe_compiled_dispatch_lockfree(callee_bc)
+                        && let Some(cd) = reg
+                            .probe_compiled_dispatch_lockfree(callee_bc)
+                            .filter(|cd| cd.is_direct_call_leaf())
+                            .or_else(|| reg.resolve_direct_call_target(callee_bc, resolve))
                         && cd.is_direct_call_leaf()
                         && (!cd.inlines_sqrt() || ctx.sqrt_primitive_active())
                         && (spec.nargs as usize) >= cd.nargs()
@@ -3272,7 +3286,13 @@ impl Context {
             let uninit_slice = unsafe {
                 std::slice::from_raw_parts_mut(direct_entries_uninit_ptr, direct_specs.len())
             };
-            populate_direct_calls(self, &registry, direct_specs, uninit_slice);
+            populate_direct_calls(
+                self,
+                &registry,
+                direct_specs,
+                uninit_slice,
+                DirectCallResolve::CompileAtEntry,
+            );
             // SAFETY: `direct_entries[..direct_specs.len()]` was just initialized
             // and stays pinned on this stack frame for the entire native call.
             let init_slice =
@@ -3305,7 +3325,13 @@ impl Context {
                             direct_specs.len(),
                         )
                     };
-                    populate_direct_calls(ctx, reg, direct_specs, entries);
+                    populate_direct_calls(
+                        ctx,
+                        reg,
+                        direct_specs,
+                        entries,
+                        DirectCallResolve::BindOnly,
+                    );
                 }
                 // SAFETY: Main exclusively holds `BatonWorldTurn`.
                 unsafe { rt_ref.set_world_heap(std::ptr::from_mut(&mut *ctx.tagged_heap)) };
@@ -3430,6 +3456,13 @@ impl Context {
                            call_args_slice: &[Value],
                            out_result: &mut Value|
          -> NmjitCallStatus {
+            // #45 step 1 (A): native code stores `slot_idx + 1` on a bound
+            // `DirectCall` leaf's `Fallback` edge right before this general
+            // call; take it first, so no later path in this activation sees
+            // it. Each activation has its own `OwnerRuntimeV2`, and a nested
+            // call inside `ctx.apply` runs on a fresh one, so the slot read
+            // here can only be this call's.
+            let fallback_slot = std::mem::replace(&mut rt_ref.direct_fallback_slot, 0);
             transition_state.borrow_mut().2 = true;
             turn_stats_ref
                 .nmjit_call_transitions
@@ -3467,6 +3500,28 @@ impl Context {
             // SAFETY: synchronous Main callback; exclusive `&mut Context`.
             let ctx = unsafe { &mut *ctx_ptr };
             rt_ref.clear_world_heap();
+            // Charge the site's bound leaf for its `Fallback`: only a
+            // `DirectCall`-only leaf (#45 step 1) retires this way; a loop
+            // leaf bound as a `DirectCall` keeps the interpreter-entry rule,
+            // which does not count `Fallback`.
+            if let Some(slot_idx) = usize::try_from(fallback_slot)
+                .ok()
+                .and_then(|slot| slot.checked_sub(1))
+                && slot_idx < direct_specs.len()
+            {
+                // SAFETY: native code is suspended inside this synchronous
+                // callback; `direct_entries[..direct_specs.len()]` is
+                // initialized and `slot_idx` is in range.
+                let entry = unsafe { *direct_entries_ptr.add(slot_idx) };
+                if let Some(nz) = std::num::NonZeroU64::new(entry.leaf_id)
+                    && let Some(callee_bc) =
+                        ctx.bc_buf[direct_roots_base + slot_idx].get_bytecode_data()
+                {
+                    let _ = registry_ref
+                        .record_direct_call_fallback(NmjitLeafId::from_non_zero(nz), callee_bc);
+                }
+            }
+
             // `S2`: Root `callee` and `call_args_slice` in `ctx.bc_buf` BEFORE
             // `maybe_quit()` / depth / `ctx.apply` (which can trigger GC before
             // `push_backtrace_frame` runs).
@@ -3907,9 +3962,10 @@ impl Context {
             return NmjitOsrMainRun::NoTransfer;
         };
         let snapshot_len = self.bc_buf.len().saturating_sub(frame_base);
+        // Canonical clock, as for the loop guard (`probe_nmjit_on_main`).
         let enqueued_function_epoch = Some((
             self.obarray.function_epoch_word_ptr() as usize,
-            self.obarray.function_epoch(),
+            self.obarray.canonical_function_epoch(),
         ));
         let dispatch = match registry.lookup_or_compile_osr_on_main(
             bc_data,
