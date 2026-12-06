@@ -3,7 +3,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use neomacs_test_env::{CanonicalEnvironment, CanonicalProfile, PinnedCommand, bounded_temp_dir};
+use neomacs_test_env::{
+    CanonicalEnvironment, CanonicalProfile, PinnedCommand, TestScratchDir, bounded_temp_dir,
+};
 
 use neovm_core::emacs_core::format_eval_result_with_eval;
 use neovm_core::emacs_core::load::apply_runtime_startup_state;
@@ -20,14 +22,14 @@ thread_local! {
 /// The two `TempDir`s are kept alive for the whole process so the paths the
 /// spawned GNU and the in-process Neomacs both see remain valid (and equal).
 /// `bounded_temp_dir` keeps them short enough for any unix socket a form binds.
-struct CanonicalHarness {
+struct LegacyCanonicalHarness {
     _home: tempfile::TempDir,
     _tmp: tempfile::TempDir,
     environment: CanonicalEnvironment,
 }
 
-fn canonical_harness() -> &'static CanonicalHarness {
-    static HARNESS: OnceLock<CanonicalHarness> = OnceLock::new();
+fn canonical_harness() -> &'static LegacyCanonicalHarness {
+    static HARNESS: OnceLock<LegacyCanonicalHarness> = OnceLock::new();
     HARNESS.get_or_init(|| {
         let home = bounded_temp_dir("nv-compat-home-").expect("create canonical compat HOME");
         let tmp = bounded_temp_dir("nv-compat-tmp-").expect("create canonical compat TMPDIR");
@@ -38,12 +40,46 @@ fn canonical_harness() -> &'static CanonicalHarness {
             workspace_root(),
         )
         .expect("canonical compat environment");
-        CanonicalHarness {
+        LegacyCanonicalHarness {
             _home: home,
             _tmp: tmp,
             environment,
         }
     })
+}
+
+/// One test's shared canonical HOME/TMPDIR and environment pins.
+/// Keep this owner alive through both engines, wrappers and final assertions.
+pub struct CanonicalHarness {
+    _home: TestScratchDir,
+    _tmp: TestScratchDir,
+    environment: CanonicalEnvironment,
+}
+
+impl CanonicalHarness {
+    /// Borrow this test's temporary tree through all engine calls and assertions.
+    pub fn tmpdir(&self) -> &Path {
+        self.environment.tmpdir()
+    }
+
+    pub fn new(label: &str) -> Self {
+        let home = TestScratchDir::bounded(&format!("nv-home-{label}"))
+            .expect("create canonical compat HOME");
+        let tmp = TestScratchDir::bounded(&format!("nv-tmp-{label}"))
+            .expect("create canonical compat TMPDIR");
+        let environment = CanonicalEnvironment::new(
+            CanonicalProfile::Oracle,
+            home.path(),
+            tmp.path(),
+            workspace_root(),
+        )
+        .expect("canonical compat environment");
+        Self {
+            _home: home,
+            _tmp: tmp,
+            environment,
+        }
+    }
 }
 
 /// The attested GNU oracle every comparison in this test crate runs against.
@@ -181,6 +217,71 @@ pub fn run_oracle_eval(form: &str) -> Result<String, String> {
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
+impl CanonicalHarness {
+    pub fn run_oracle_eval(&self, form: &str) -> Result<String, String> {
+        let oracle_bin = oracle_emacs_path();
+
+        let form_path = write_temp_elisp_file("neovm-oracle-form-", ".el", form)?;
+        let program = r#"(condition-case err
+    (let ((source-buf (generate-new-buffer " *neovm-oracle-form*"))
+          (last nil))
+      (unwind-protect
+          (progn
+            (with-current-buffer source-buf
+              (insert-file-contents (getenv "NEOVM_ORACLE_FORM_FILE"))
+              (goto-char (point-min)))
+            (condition-case nil
+                (while t
+                  (setq last (eval (read source-buf) t)))
+              (end-of-file last))
+            (princ (concat "OK " (prin1-to-string last))))
+        (when (buffer-live-p source-buf)
+          (kill-buffer source-buf)))))
+  (error
+   (princ (concat "ERR " (prin1-to-string err)))))"#;
+
+        let mem_limit_mb = std::env::var("NEOVM_ORACLE_MEM_LIMIT_MB")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(500);
+        let mem_limit_bytes = mem_limit_mb * 1024 * 1024;
+
+        // The canonical environment (`CanonicalProfile::Oracle`) pins the locale,
+        // TZ, login/full name, HOME, TMPDIR and umask the expectations were
+        // recorded under; the in-process Neomacs side receives the same answers
+        // through `lisp_environment_form` below.
+        let mut cmd = self.environment.command(oracle_bin);
+        cmd.env("NEOVM_ORACLE_FORM_FILE", form_path.as_os_str())
+        .env("EMACSNATIVELOADPATH", "/dev/null")
+        .args([
+            "--batch",
+            "-Q",
+            "--eval",
+            "(setq native-comp-jit-compilation nil inhibit-automatic-native-compilation t native-comp-enable-subr-trampolines nil)",
+            "--eval",
+            program,
+        ]);
+
+        apply_memory_limit(&mut cmd, mem_limit_bytes);
+
+        let output = cmd
+            .output()
+            .map_err(|e| format!("failed to run GNU Emacs oracle: {e}"))?;
+
+        if !output.status.success() {
+            return Err(format!(
+                "GNU Emacs oracle failed: status={}\nstdout:\n{}\nstderr:\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr),
+            ));
+        }
+
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

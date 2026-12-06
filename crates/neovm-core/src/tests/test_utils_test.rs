@@ -23,7 +23,8 @@ use crate::heap_types::LispString;
 use std::path::PathBuf;
 
 pub use neovm_eval::test_utils::{
-    canonical_oracle_command, canonical_test_command, gnu_probe_command, gnu_refresh_command,
+    CanonicalTestSpawn, canonical_oracle_command, canonical_test_command, gnu_probe_command,
+    gnu_refresh_command,
 };
 pub use neovm_value::test_utils::{cargo_workspace_root, nextest_workspace_root, workspace_root};
 
