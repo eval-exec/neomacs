@@ -216,3 +216,159 @@ fn settled_decisions_need_no_retry_at_any_budget() {
         }
     }
 }
+
+fn sized_row(index: i64, start: i64, end: i64, y: i64, height: i64) -> DisplayRowSnapshot {
+    DisplayRowSnapshot {
+        row: index,
+        y,
+        height,
+        start_buffer_pos: Some(LispCharPos1::new(start)),
+        end_buffer_pos: Some(LispCharPos1::new(end)),
+        ..DisplayRowSnapshot::default()
+    }
+}
+
+#[test]
+fn continuation_snap_picks_nearest_wrap_start_at_or_before_point() {
+    // 202-char logical line wrapped into rows starting at Lisp 1, 80, 159 (0-based: 0, 79, 158).
+    // DisplayRowSnapshot::end_buffer_pos is inclusive 1-based.
+    // target_start = 121 (Lisp 122), point = 171 (Lisp 172): 158 is closer than 79 (37 < 42).
+    let rows = vec![
+        sized_row(0, 1, 79, 0, 16),
+        sized_row(1, 80, 158, 16, 16),
+        sized_row(2, 159, 202, 32, 16),
+        sized_row(3, 203, 203, 48, 16),
+    ];
+    let m = ContinuationStartMeasurement::new(
+        121,
+        171,
+        202,
+        0,
+        ContinuationStartTrigger::ModifiedBeforeStart,
+    );
+    assert_eq!(
+        m.observe(&rows, 320),
+        ContinuationStartOutcome::Resolved {
+            snapped: 158,
+            set_force_start: true,
+        }
+    );
+}
+
+#[test]
+fn continuation_snap_falls_back_to_pos_before_point_when_nearest_wrap_exceeds_point() {
+    // Case f1: 75 'a' + composed '@' + " ta" wraps at Lisp 89 (0-based 88),
+    // target_start = 78 (Lisp 79), point = 86 (Lisp 87).
+    // Nearest row start is 88 (> 86), so GNU falls back to pos_before_pt = 0 (Lisp 1).
+    let rows = vec![
+        sized_row(0, 1, 88, 0, 16),
+        sized_row(1, 89, 91, 16, 16),
+        sized_row(2, 92, 92, 32, 16),
+    ];
+    let m = ContinuationStartMeasurement::new(
+        78,
+        86,
+        91,
+        0,
+        ContinuationStartTrigger::WindowsOrBuffersChanged,
+    );
+    assert_eq!(
+        m.observe(&rows, 320),
+        ContinuationStartOutcome::Resolved {
+            snapped: 0,
+            set_force_start: false,
+        }
+    );
+}
+
+#[test]
+fn continuation_snap_truncated_line_snaps_to_line_start() {
+    let rows = vec![sized_row(0, 1, 201, 0, 16), sized_row(1, 202, 202, 16, 16)];
+    let m = ContinuationStartMeasurement::new(
+        79,
+        169,
+        201,
+        0,
+        ContinuationStartTrigger::WindowsOrBuffersChanged,
+    );
+    assert_eq!(
+        m.observe(&rows, 320),
+        ContinuationStartOutcome::Resolved {
+            snapped: 0,
+            set_force_start: false,
+        }
+    );
+}
+
+#[test]
+fn continuation_snap_continues_across_multiple_viewport_probes() {
+    // Giant line spanning 2 viewport heights before reaching target_start = 150.
+    let m = ContinuationStartMeasurement::new(
+        150,
+        180,
+        250,
+        0,
+        ContinuationStartTrigger::WindowsOrBuffersChanged,
+    );
+    let pass1 = vec![sized_row(0, 1, 50, 0, 16), sized_row(1, 51, 100, 16, 16)];
+    let ContinuationStartOutcome::NeedMore(m2) = m.observe(&pass1, 32) else {
+        panic!("expected NeedMore when target_start lies past first probe viewport");
+    };
+    assert_eq!(m2.probe_start(), 100);
+    let pass2 = vec![
+        sized_row(0, 101, 150, 0, 16),
+        sized_row(1, 151, 200, 16, 16),
+    ];
+    assert_eq!(
+        m2.observe(&pass2, 32),
+        ContinuationStartOutcome::Resolved {
+            snapped: 150,
+            set_force_start: false,
+        }
+    );
+}
+
+#[test]
+fn continuation_snap_modified_before_start_declines_when_point_not_fully_visible() {
+    // Viewport height is 16px (1 row), snapped = 79 (y=16), point = 171 is on row y=32 (rel_bottom=32 > 16).
+    let rows = vec![
+        sized_row(0, 1, 79, 0, 16),
+        sized_row(1, 80, 158, 16, 16),
+        sized_row(2, 159, 202, 32, 16),
+    ];
+    let m = ContinuationStartMeasurement::new(
+        100,
+        171,
+        202,
+        0,
+        ContinuationStartTrigger::ModifiedBeforeStart,
+    );
+    assert_eq!(m.observe(&rows, 16), ContinuationStartOutcome::Keep);
+}
+
+#[test]
+fn continuation_snap_modified_before_start_probes_for_point_visibility() {
+    // Viewport height is 32px (2 rows). First probe from line_start=0 sees
+    // rows 0..79 (y=0..16) and 79..158 (y=16..32), picking snapped=79, while
+    // point=171 lies on the next row (158..202) which IS within 32px of snapped=79.
+    let pass1 = vec![sized_row(0, 1, 79, 0, 16), sized_row(1, 80, 158, 16, 16)];
+    let m = ContinuationStartMeasurement::new(
+        100,
+        171,
+        202,
+        0,
+        ContinuationStartTrigger::ModifiedBeforeStart,
+    );
+    let ContinuationStartOutcome::NeedMore(m2) = m.observe(&pass1, 32) else {
+        panic!("expected NeedMore to measure point visibility starting from snapped");
+    };
+    assert_eq!(m2.probe_start(), 158);
+    let pass2 = vec![sized_row(0, 159, 202, 0, 16)];
+    assert_eq!(
+        m2.observe(&pass2, 32),
+        ContinuationStartOutcome::Resolved {
+            snapped: 79,
+            set_force_start: true,
+        }
+    );
+}

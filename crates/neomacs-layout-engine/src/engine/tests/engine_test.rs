@@ -38922,6 +38922,11 @@ fn redisplay_runs_window_scroll_functions_when_it_commits_a_start() {
     let (mut eval, frame_id, _buf, selected) = incr_editing_frame(&text, 800, 600);
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.layout_frame_rust(&mut eval, frame_id);
+    // `layout_frame_rust` bypasses the command-loop redisplay transaction, so
+    // clear initial `windows_or_buffers_changed` marks here; otherwise GNU's
+    // `compute_window_start_on_continuation_line` (src/xdisp.c:20575-20580)
+    // snaps mid-line `400` to line start `393` before `force_start`.
+    eval.settle_gnu_redisplay_marks_for_test();
 
     eval.eval_str(
         "(progn (setq neomacs-wsf-log nil)

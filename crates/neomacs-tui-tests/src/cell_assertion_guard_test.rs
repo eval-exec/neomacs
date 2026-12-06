@@ -163,13 +163,16 @@ struct CellAssertionPin {
 /// After adding `gnu_redisplay_mutation_oracle.rs::write_region_visiting_and_siblings_mode_line_updates_match_gnu` and
 /// `gnu_redisplay_mutation_oracle.rs::identical_overlay_rebuild_and_default_header_line_match_gnu` (`LispOracleOrProperty`):
 /// `min_total = 1195, min_text_and_cells = 1004, text_and_face = 2, text_only = 189, blocked_chrome_divergence = 0`.
+/// After adding `continuation_window_start_oracle.rs::compute_window_start_on_continuation_line_matches_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1196, min_text_and_cells = 1004, text_and_face = 2, text_only = 190, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1195,
+        min_total: 1196,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 189,
+        text_only: 190,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -266,6 +269,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "shift_jis_save_matches_gnu_after_keyboard_edit_and_save",
         kind: NonCellAssertionKind::BufferTextOrWorkflow,
         reason: "Shift-JIS edited file round-trip byte parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/continuation_window_start_oracle.rs",
+        test: "compute_window_start_on_continuation_line_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 continuation-line window-start snap trace oracle",
     },
     NonCellAllowance {
         file: "tests/dual_width_fixed_pitch.rs",

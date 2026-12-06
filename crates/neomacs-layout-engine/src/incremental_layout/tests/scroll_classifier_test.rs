@@ -111,6 +111,7 @@ fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
         chrome_uses_column: false,
         chrome_modified_flag: false,
         chrome_fingerprints: None,
+        start_at_line_beg: true,
     }
 }
 

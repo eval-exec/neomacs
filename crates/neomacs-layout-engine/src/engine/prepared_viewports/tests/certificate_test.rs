@@ -195,6 +195,7 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
         chrome_uses_column: false,
         chrome_modified_flag: false,
         chrome_fingerprints: None,
+        start_at_line_beg: true,
     };
     // The joined matrix is judged as the current window, including its point.
     retained.key.point = current.point;

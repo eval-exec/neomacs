@@ -124,7 +124,10 @@ use crate::incremental_layout::{
 };
 use crate::layout_effect::{LayoutEffect, WindowScrollHookSite};
 use crate::redisplay_fontification::VisibleFontificationCoverage;
-use crate::viewport_resolution::{ForwardViewportMeasurement, ViewportDecision};
+use crate::viewport_resolution::{
+    ContinuationStartMeasurement, ContinuationStartOutcome, ContinuationStartTrigger,
+    ForwardViewportMeasurement, ViewportDecision,
+};
 use crate::window_layout::{
     WindowChromeMetrics, WindowDividerLayout, WindowLayoutBox, WindowLayoutOutcome,
 };
@@ -1246,6 +1249,7 @@ struct WindowLayoutRetry {
 enum ViewportResolutionPhase {
     Resolve,
     Measure(ForwardViewportMeasurement),
+    ContinuationSnap(ContinuationStartMeasurement),
     Commit(ResolvedWindowStart),
 }
 
@@ -4205,7 +4209,7 @@ impl LayoutEngine {
                 } else if retained_keys[window_index].1 != live_key {
                     plan.disable_reuse();
                 }
-                let consumed_force_start = live_inputs.window.force_start;
+                let mut consumed_force_start = live_inputs.window.force_start;
                 let params = &live_inputs.window;
                 tracing::debug!(
                     "layout window: id={} buf={} bounds=({:.0},{:.0},{:.0},{:.0}) mini={} selected={} mode_line_h={:.0}",
@@ -4251,7 +4255,23 @@ impl LayoutEngine {
                 } else {
                     MAX_WINDOW_VISIBILITY_RETRIES
                 };
-                let mut viewport_retry_phase = ViewportResolutionPhase::Resolve;
+                let mut viewport_retry_phase = if let Some(measurement) = self
+                    .maybe_begin_continuation_window_start_snap(
+                        evaluator,
+                        &live_inputs.window,
+                        &layout_box,
+                        purpose,
+                        attempt_mode,
+                    ) {
+                    // GNU `src/xdisp.c:20585`: `current_matrix_up_to_date_p = false`
+                    // when snapping a continuation-line window start.
+                    cursor_only_replay = None;
+                    scroll_replay = None;
+                    is_edit = false;
+                    ViewportResolutionPhase::ContinuationSnap(measurement)
+                } else {
+                    ViewportResolutionPhase::Resolve
+                };
                 let mut overlay_view_full = false;
                 let mut overlay_view_stale_retries: u8 = 0;
                 let mut overlay_view_force_captured = false;
@@ -4395,11 +4415,17 @@ impl LayoutEngine {
                             }
                             if retry.params.window_start != live_inputs.window.window_start {
                                 tall_point_row_temp_scroll_step = false;
-                                if !retry.tall_point_row_settled {
+                                if !retry.tall_point_row_settled
+                                    && !matches!(
+                                        viewport_retry_phase,
+                                        ViewportResolutionPhase::ContinuationSnap(_)
+                                    )
+                                {
                                     tall_point_row_initial_extra = 1;
                                 }
                             }
                             tall_point_row_settled |= retry.tall_point_row_settled;
+                            consumed_force_start |= retry.params.force_start;
                             live_inputs.window = retry.params;
                             visibility_retry_budget = retry.remaining_visibility_retries;
                             viewport_retry_phase = retry.viewport_resolution;
@@ -5726,6 +5752,8 @@ impl LayoutEngine {
                     } else {
                         None
                     };
+                    let displayed_window_start = displayed_key.window_start;
+                    let displayed_buffer_id = displayed_key.buffer_id;
                     retained.insert(
                         window_id,
                         RetainedWindowMatrix {
@@ -5784,6 +5812,35 @@ impl LayoutEngine {
                                 self.retained_window_matrices
                                     .get(&window_id)
                                     .and_then(|prev| prev.chrome_fingerprints.clone())
+                            },
+                            start_at_line_beg: if gnu_skipped {
+                                self.retained_window_matrices
+                                    .get(&window_id)
+                                    .is_none_or(|prev| prev.start_at_line_beg)
+                            } else {
+                                evaluator
+                                    .buffer_manager()
+                                    .get(neovm_core::buffer::BufferId(displayed_buffer_id))
+                                    .is_none_or(|buffer| {
+                                        let begv = buffer.point_min_char_pos();
+                                        let zv = buffer.point_max_char_pos();
+                                        let start_pos = neovm_core::buffer::CharPos0::new(
+                                            displayed_window_start.max(0) as usize,
+                                        )
+                                        .clamp(begv, zv);
+                                        if start_pos <= begv {
+                                            return true;
+                                        }
+                                        let start_byte =
+                                            buffer.char_pos_to_emacs_byte_pos_clamped(start_pos);
+                                        let begv_byte = buffer.point_min_emacs_byte_pos();
+                                        start_byte <= begv_byte
+                                            || buffer.emacs_byte_at_pos(
+                                                neovm_core::buffer::EmacsBytePos::new(
+                                                    start_byte.get().saturating_sub(1),
+                                                ),
+                                            ) == Some(b'\n')
+                                    })
                             },
                         },
                     );
@@ -7543,6 +7600,117 @@ impl LayoutEngine {
         Some((first.min(end), end))
     }
 
+    /// GNU `compute_window_start_on_continuation_line` trigger check
+    /// (`src/xdisp.c:19718-19811`, `:20575-20580`, `:20993-21022`).
+    ///
+    /// Returns `Some(ContinuationStartMeasurement)` only when `window_start`
+    /// sits mid-logical-line (not at `BEGV` and not immediately after `\n`)
+    /// AND either GNU call site triggers, with `line_start <= PT` and
+    /// `start_pos - line_start < total_lines * total_cols`.
+    fn maybe_begin_continuation_window_start_snap(
+        &self,
+        evaluator: &neovm_core::emacs_core::Context,
+        params: &WindowParams,
+        layout_box: &WindowLayoutBox,
+        purpose: LayoutPurpose,
+        attempt_mode: FrameAttemptMode,
+    ) -> Option<ContinuationStartMeasurement> {
+        use neovm_core::buffer::{CharPos0, EmacsBytePos};
+
+        if purpose != LayoutPurpose::Redisplay
+            || attempt_mode != FrameAttemptMode::Converging
+            || params.is_minibuffer()
+        {
+            return None;
+        }
+
+        let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
+        let buffer = evaluator.buffer_manager().get(buf_id)?;
+        let begv_byte = buffer.point_min_emacs_byte_pos();
+        let begv = buffer.emacs_byte_pos_to_char_pos_clamped(begv_byte);
+        let zv = buffer.point_max_char_pos();
+        let start_pos = CharPos0::new(params.window_start.max(0) as usize).clamp(begv, zv);
+        if start_pos <= begv {
+            return None;
+        }
+        let start_byte = buffer.char_pos_to_emacs_byte_pos_clamped(start_pos);
+        if start_byte <= begv_byte {
+            return None;
+        }
+        let prev_byte = EmacsBytePos::new(start_byte.get().saturating_sub(1));
+        if buffer.emacs_byte_at_pos(prev_byte) == Some(b'\n') {
+            return None;
+        }
+
+        let point_char = CharPos0::new(params.point.max(0) as usize).clamp(begv, zv);
+        let trigger =
+            if evaluator.gnu_current_matrix_change_pending() || self.frame_other_windows_changed {
+                // GNU `src/xdisp.c:20575-20580`: `windows_or_buffers_changed != 0`.
+                ContinuationStartTrigger::WindowsOrBuffersChanged
+            } else {
+                // GNU `src/xdisp.c:20993-21022`: `!w->start_at_line_beg && NILP(track_mouse)
+                // && start > BEGV && start > BEG + beg_unchanged && start <= Z - end_unchanged`.
+                if params.force_start || point_char < start_pos {
+                    return None;
+                }
+                let wid = DisplayWindowId::new(params.window_id);
+                let prev_start_at_line_beg = self
+                    .retained_window_matrices
+                    .get(&wid)
+                    .is_none_or(|prev| prev.start_at_line_beg);
+                if prev_start_at_line_beg {
+                    return None;
+                }
+                if evaluator
+                    .builtin_var_value_by_name("track-mouse")
+                    .is_some_and(|v| !v.is_nil())
+                {
+                    return None;
+                }
+                let (dirty_start, dirty_end) = self
+                    .pre_fontify_dirty_spans
+                    .get(&params.buffer_id)
+                    .copied()
+                    .flatten()?;
+                let beg_unchanged = self
+                    .pre_fontify_gnu_beg_unchanged
+                    .get(&params.buffer_id)
+                    .copied()
+                    .unwrap_or(dirty_start);
+                let start_i64 = start_pos.get() as i64;
+                if start_i64 <= beg_unchanged || start_i64 > dirty_end {
+                    return None;
+                }
+                ContinuationStartTrigger::ModifiedBeforeStart
+            };
+
+        let line_start_byte = buffer
+            .prev_newline_emacs_byte(start_byte, begv_byte)
+            .map(|nl| EmacsBytePos::new(nl.get().saturating_add(1)))
+            .unwrap_or(begv_byte);
+        let line_start = buffer.emacs_byte_pos_to_char_pos_clamped(line_start_byte);
+        if line_start > point_char {
+            return None;
+        }
+        let total_cols = ((layout_box.regions().text_body.width / params.char_width.max(1.0))
+            .floor() as usize)
+            .max(1);
+        let total_lines =
+            ((layout_box.body().height / params.char_height.max(1.0)).ceil() as usize).max(1);
+        let distance_limit = total_lines.saturating_mul(total_cols);
+        if start_pos.get().saturating_sub(line_start.get()) >= distance_limit {
+            return None;
+        }
+
+        Some(ContinuationStartMeasurement::new(
+            start_pos.get() as i64,
+            point_char.get() as i64,
+            zv.get() as i64,
+            line_start.get() as i64,
+            trigger,
+        ))
+    }
+
     fn layout_window_rust<FS: crate::neovm_bridge::FaceServices>(
         &mut self,
         evaluator: &mut neovm_core::emacs_core::Context,
@@ -7661,6 +7829,11 @@ impl LayoutEngine {
             remaining_visibility_retries,
             viewport_resolution,
         );
+        let orig_params = params;
+        let is_continuation_snap = matches!(
+            &viewport_resolution,
+            ViewportResolutionPhase::ContinuationSnap(_)
+        );
         let window_id = neovm_core::window::WindowId(params.window_id as u64);
         let live_window_start = ResolvedWindowStart::from_layout_charpos(params.window_start);
         let resolved_window_start = match &viewport_resolution {
@@ -7683,6 +7856,9 @@ impl LayoutEngine {
             ViewportResolutionPhase::Measure(measurement) => {
                 ResolvedWindowStart::from_layout_charpos(measurement.probe_window_start().get())
             }
+            ViewportResolutionPhase::ContinuationSnap(measurement) => {
+                ResolvedWindowStart::from_layout_charpos(measurement.probe_start())
+            }
             ViewportResolutionPhase::Commit(window_start) => *window_start,
         };
         let resolved_params;
@@ -7694,21 +7870,27 @@ impl LayoutEngine {
                     ..
                 }
             );
-        let params =
-            if resolved_window_start.get() == params.window_start && !force_full_presentation {
-                params
-            } else {
-                resolved_params = {
-                    let mut resolved = params.clone();
-                    resolved.window_start = resolved_window_start.get();
-                    if force_full_presentation {
-                        resolved.snapshot_content_kind =
-                            neovm_core::window::SnapshotContentKind::FullPresentation;
-                    }
-                    resolved
-                };
-                &resolved_params
+        let params = if resolved_window_start.get() == params.window_start
+            && !force_full_presentation
+            && !is_continuation_snap
+        {
+            params
+        } else {
+            resolved_params = {
+                let mut resolved = params.clone();
+                resolved.window_start = resolved_window_start.get();
+                if is_continuation_snap {
+                    // Measurement probe only: never clamp point or bypass rows.
+                    resolved.force_start = false;
+                }
+                if force_full_presentation {
+                    resolved.snapshot_content_kind =
+                        neovm_core::window::SnapshotContentKind::FullPresentation;
+                }
+                resolved
             };
+            &resolved_params
+        };
         let scroll_hook_site = WindowScrollHookSite::new(window_id, resolved_window_start);
         let site_publication = if attempt_mode == FrameAttemptMode::ExhaustionSnapshot
             && matches!(position_publication, WindowPositionPublication::Redisplay)
@@ -7727,14 +7909,15 @@ impl LayoutEngine {
         } else {
             lisp_ledger.publication_for_site(position_publication, scroll_hook_site)
         };
-        if !matches!(&viewport_resolution, ViewportResolutionPhase::Measure(_))
-            && let Some(effect) = site_publication.publish_window_start(
-                evaluator,
-                frame_id,
-                window_id,
-                resolved_window_start,
-            )
-        {
+        if !matches!(
+            &viewport_resolution,
+            ViewportResolutionPhase::Measure(_) | ViewportResolutionPhase::ContinuationSnap(_)
+        ) && let Some(effect) = site_publication.publish_window_start(
+            evaluator,
+            frame_id,
+            window_id,
+            resolved_window_start,
+        ) {
             return LeafLayoutAttempt::Effect(effect);
         }
         let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
@@ -7883,7 +8066,11 @@ impl LayoutEngine {
             let display_when_reuse = run_prewalk_display_when
                 && cursor_only_replay.is_some()
                 && !position_publication.is_synchronous_query()
-                && !matches!(&viewport_resolution, ViewportResolutionPhase::Measure(_))
+                && !matches!(
+                    &viewport_resolution,
+                    ViewportResolutionPhase::Measure(_)
+                        | ViewportResolutionPhase::ContinuationSnap(_)
+                )
                 && self.can_reuse_display_when_without_eval(
                     frame_id, window_id, buf_id, params, evaluator,
                 );
@@ -8302,16 +8489,22 @@ impl LayoutEngine {
             resolved_window_start,
         )
         .with_position_publication(site_publication)
-        .with_remeasure_chrome(remeasure_chrome)
+        .with_remeasure_chrome(remeasure_chrome && !is_continuation_snap)
         .with_forward_viewport_measurement(match &viewport_resolution {
             ViewportResolutionPhase::Measure(measurement) => Some(measurement.clone()),
-            ViewportResolutionPhase::Resolve | ViewportResolutionPhase::Commit(_) => None,
+            ViewportResolutionPhase::Resolve
+            | ViewportResolutionPhase::ContinuationSnap(_)
+            | ViewportResolutionPhase::Commit(_) => None,
         })
         .with_tall_point_row_scroll_mode(
             crate::display_text_window_row_lifecycle::TallPointRowScrollMode {
                 temp_scroll_step: tall_point_row_temp_scroll_step && !is_edit,
                 already_scrolled: tall_point_row_settled
-                    || matches!(viewport_resolution, ViewportResolutionPhase::Measure(_)),
+                    || matches!(
+                        viewport_resolution,
+                        ViewportResolutionPhase::Measure(_)
+                            | ViewportResolutionPhase::ContinuationSnap(_)
+                    ),
                 initial_extra_scroll_margin_lines: tall_point_row_initial_extra,
             },
         )
@@ -8411,7 +8604,11 @@ impl LayoutEngine {
                 chrome_eval_mode,
             ),
             &mut self.text_buf,
-            remaining_visibility_retries,
+            if is_continuation_snap {
+                0
+            } else {
+                remaining_visibility_retries
+            },
             cursor_only_replay,
             scroll_replay,
             &mut self.pass_records,
@@ -9253,6 +9450,52 @@ impl LayoutEngine {
                 reused_matrix_rows,
                 line_number_field_width,
             } => {
+                if let ViewportResolutionPhase::ContinuationSnap(measurement) = viewport_resolution
+                {
+                    if let Some(attempt) = window_end_attempt.take() {
+                        evaluator.reject_redisplay_window_end_attempt(attempt);
+                    }
+                    let measured_rows = window_snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.display_snapshot().rows.as_slice())
+                        .unwrap_or(&[]);
+                    let text_area_height = layout_box.body().height.round() as i64;
+                    return match measurement.observe(measured_rows, text_area_height) {
+                        ContinuationStartOutcome::NeedMore(next) => {
+                            LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
+                                params: orig_params.clone(),
+                                remaining_visibility_retries,
+                                viewport_resolution: ViewportResolutionPhase::ContinuationSnap(
+                                    next,
+                                ),
+                                tall_point_row_settled,
+                            }))
+                        }
+                        ContinuationStartOutcome::Resolved {
+                            snapped,
+                            set_force_start,
+                        } => {
+                            let mut retry_params = orig_params.clone();
+                            retry_params.window_start = snapped;
+                            retry_params.previous_visible_end = None;
+                            retry_params.force_start |= set_force_start;
+                            LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
+                                params: retry_params,
+                                remaining_visibility_retries,
+                                viewport_resolution: ViewportResolutionPhase::Resolve,
+                                tall_point_row_settled,
+                            }))
+                        }
+                        ContinuationStartOutcome::Keep => {
+                            LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
+                                params: orig_params.clone(),
+                                remaining_visibility_retries,
+                                viewport_resolution: ViewportResolutionPhase::Resolve,
+                                tall_point_row_settled,
+                            }))
+                        }
+                    };
+                }
                 let body = freshness_before_chrome;
                 if let Some(snapshot) = window_snapshot.as_mut() {
                     let snapshot = snapshot.display_snapshot_mut();

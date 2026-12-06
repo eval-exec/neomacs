@@ -681,6 +681,9 @@ pub struct RetainedWindowMatrix {
     /// rendered from; `None` with the knob off or when no row could be
     /// fingerprinted.
     pub(crate) chrome_fingerprints: Option<std::sync::Arc<[chrome_memo::ChromeRowFingerprint]>>,
+    /// GNU `w->start_at_line_beg` (`src/xdisp.c:20993, 21421`): whether the
+    /// committed `window_start` began at `BEGV` or immediately after `\n`.
+    pub(crate) start_at_line_beg: bool,
 }
 
 /// Why a window could not take the cursor-only fast path.
