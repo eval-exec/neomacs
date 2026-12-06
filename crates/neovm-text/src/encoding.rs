@@ -6328,7 +6328,15 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     // and `produce_charset` for pure-ASCII files under ASCII-compatible codings,
     // handling EOL in place with no `(charset ...)` text properties, ONLY when
     // `get_translation_table(attrs, 0, NULL)` is nil (`:7934`).
+    // The entry also labels text-only REPLACE conversion. Only an actual
+    // requested gap destination uses GNU decode_coding_gap's ASCII shortcut.
     let file_gap_ascii_opt = entry == CodingEntry::FileGap
+        && matches!(
+            run.mule_destination,
+            Some(MuleDestination::Requested(
+                mule_destination::Request::FileGap { .. }
+            ))
+        )
         && bytes.is_ascii()
         && crate::emacs_core::coding::ResolvedTranslationTables::registered_table_is_nil(
             ctx, coding, false,
