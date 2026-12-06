@@ -6079,20 +6079,31 @@ fn insert_prepared_file_contents(
     text: &LispString,
     produced_chars: i64,
 ) -> Result<(), Flow> {
-    let source = eval.edit.buffers.get(buffer)
+    let source = eval
+        .edit
+        .buffers
+        .get(buffer)
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     let at = source.point_anchor();
     let char_at = source.point_char_pos();
-    eval.edit.buffers.insert_lisp_string_into_buffer(buffer, text)
+    eval.edit
+        .buffers
+        .insert_lisp_string_into_buffer(buffer, text)
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     // File gap insertion leaves point at its live origin before notifying Lisp.
-    eval.edit.buffers.set_buffer_point_anchor(buffer, at)
+    eval.edit
+        .buffers
+        .set_buffer_point_anchor(buffer, at)
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     if produced_chars > 0 {
         // Produced characters can differ from unibyte storage length after a
         // before-change callback changes the destination mode (GNU produce_chars).
-        neovm_edit::emacs_core::editfns::signal_after_change_chars(eval, char_at,
-            neovm_edit::buffer::CharLen::ZERO, neovm_edit::buffer::CharLen::new(produced_chars as usize))?;
+        neovm_edit::emacs_core::editfns::signal_after_change_chars(
+            eval,
+            char_at,
+            neovm_edit::buffer::CharLen::ZERO,
+            neovm_edit::buffer::CharLen::new(produced_chars as usize),
+        )?;
     }
     Ok(())
 }
@@ -6861,7 +6872,11 @@ pub(crate) fn builtin_insert_file_contents(
             coding_system,
             produced_chars,
         } => {
-            let decoded_char_count = if ordinary_insert { produced_chars } else { text.schars() as i64 };
+            let decoded_char_count = if ordinary_insert {
+                produced_chars
+            } else {
+                text.schars() as i64
+            };
             let net_inserted = if ordinary_insert {
                 insert_prepared_file_contents(eval, current_id, &text, produced_chars)?;
                 None
