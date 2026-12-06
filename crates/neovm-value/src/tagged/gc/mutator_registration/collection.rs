@@ -514,9 +514,23 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
     /// Grant closed cons reserves for a batch of registered owners during a
     /// single [`AllStopped`] stop.
     ///
-    /// Restores the legacy GC image once, attempts a registration-bound grant
-    /// for each `(owner, interval)` in input order, closes serial allocation
-    /// regions, and refreezes the legacy image before returning.
+    /// Restores the legacy GC image once (folding any live serial-turn /
+    /// `WorldTurn` GC facts and resident young-log blocks accrued directly on
+    /// `heap` while entry 0 was frozen, via
+    /// [`PublishedGcImage::restore_legacy_for_collection`]), attempts a
+    /// registration-bound grant for each `(owner, interval)` in input order,
+    /// closes serial allocation regions, and refreezes the legacy image before
+    /// returning.
+    ///
+    /// Why folding instead of `restore_legacy`: `restore_legacy` refuses with
+    /// `ImageError::DestinationOccupied` (`RegistrationError::Publication`)
+    /// whenever `heap` carries non-empty live serial facts or resident young
+    /// blocks, because overwriting them would drop accrued GC accounting /
+    /// barrier state and orphan the resident shell's `pending_mutators` slot.
+    /// Using `restore_legacy_for_collection` preserves that invariant on both
+    /// post-GC stops (empty-destination fast path -> `restore_legacy`) and
+    /// non-collecting stops (exact same preflight + young-shell merge +
+    /// `Facts::take`/`merge_into_heap` fold as `collect_stopped_kind`).
     ///
     /// Refusals for individual owners (e.g. `ForeignOwner`, `NotOwnersBook`,
     /// `CollectorBusy`, `Capacity`) are returned per-entry as
@@ -540,15 +554,15 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         if requests.is_empty() {
             return Ok(Vec::new());
         }
-        let legacy_entry = {
+        let all_entries: Vec<_> = {
             let gate = self.registry().lock_for_keeper()?;
-            Arc::clone(
-                gate.entries
-                    .iter()
-                    .find(|entry| entry.key.owner == 0)
-                    .ok_or(RendezvousError::Publication)?,
-            )
+            gate.entries.iter().map(Arc::clone).collect()
         };
+        let legacy_entry = all_entries
+            .iter()
+            .find(|entry| entry.key.owner == 0)
+            .cloned()
+            .ok_or(RendezvousError::Publication)?;
         let legacy = entry_state(&legacy_entry)?
             .image
             .take_for(legacy_entry.key.heap, legacy_entry.young)
@@ -562,9 +576,76 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             .as_mut()
             .ok_or(RendezvousError::Publication)?
             .registration_heap_mut();
-        // SAFETY: world-stopped keeper holds `AllStopped` and exclusive
-        // `&mut TaggedHeap` on the collector thread; `legacy` belongs to this era.
-        if let Err(failure) = unsafe { legacy.restore_legacy(heap) } {
+        let young_shell_empty = heap
+            .current_mutator_satb()
+            .young
+            .resident()
+            .is_ok_and(|shell| shell.blocks().is_empty() && shell.pending_index().is_none());
+        let restore_result = if young_shell_empty {
+            // Fast path: resident young shell is empty, so
+            // `merge_legacy_young_shell` will not run or move any peer entry
+            // in `pending_mutators`. `restore_legacy_for_collection` still
+            // folds any accrued scalar/barrier serial facts (or takes the
+            // empty-destination `restore_legacy` path).
+            //
+            // SAFETY: world-stopped keeper holds `AllStopped` and exclusive
+            // `&mut TaggedHeap` on the collector thread; `legacy` belongs to this era.
+            unsafe { legacy.restore_legacy_for_collection(heap, |_moved_id| None) }
+        } else {
+            // Lock non-legacy peer entries in `gate.entries` order (matching
+            // `ImageSession::take`) solely for narrow `young_mut_for` repair
+            // when `merge_legacy_young_shell` swap-removes a peer in
+            // `pending_mutators`. All peer locks are dropped before
+            // `book.grant_at_stop_for_registration`, which re-acquires
+            // `registry.gate` during owner-book binding.
+            let mut peer_guards = Vec::with_capacity(all_entries.len().saturating_sub(1));
+            let mut lock_error = None;
+            for entry in &all_entries {
+                if entry.key.owner == 0 {
+                    continue;
+                }
+                match entry_state(entry) {
+                    Ok(guard) => peer_guards.push((entry, guard)),
+                    Err(err) => {
+                        lock_error = Some(err);
+                        break;
+                    }
+                }
+            }
+            if let Some(err) = lock_error {
+                drop(peer_guards);
+                if let Ok(mut s) = entry_state(&legacy_entry) {
+                    // SAFETY: returning the untouched legacy image just taken from `legacy_entry`.
+                    if let Err(reinstall) = unsafe {
+                        s.image
+                            .install(legacy_entry.key.heap, legacy_entry.young, legacy)
+                    } {
+                        std::mem::forget(reinstall.image);
+                    }
+                }
+                return Err(err.into());
+            }
+            let peer_slice = &mut peer_guards[..];
+            // SAFETY: world-stopped keeper holds `AllStopped` and exclusive
+            // `&mut TaggedHeap` on the collector thread; `legacy` belongs to this era.
+            let result = unsafe {
+                legacy.restore_legacy_for_collection(heap, move |moved_id| {
+                    peer_slice
+                        .iter_mut()
+                        .find(|(entry, _)| entry.young == moved_id)
+                        .and_then(|(entry, state)| {
+                            state
+                                .image
+                                .young_mut_for(entry.key.heap, entry.young)
+                                .ok()
+                                .flatten()
+                        })
+                })
+            };
+            drop(peer_guards);
+            result
+        };
+        if let Err(failure) = restore_result {
             if let Ok(mut s) = entry_state(&legacy_entry) {
                 // SAFETY: returning the untouched legacy image just taken from `legacy_entry`.
                 if let Err(reinstall) = unsafe {

@@ -2827,3 +2827,209 @@ pub(super) fn owner_cons_reserve_detached_pacing_triggers_should_collect_and_fol
         drop(keeper);
     });
 }
+
+/// Non-collecting `grant_owner_cons_reserves_stopped` must fold accrued
+/// serial/World-turn facts (`bytes_since_gc`, `allocated_count`, resident
+/// young-block shell, and peer `pending_mutators` swap-remove repair) via
+/// `restore_legacy_for_collection` rather than failing with
+/// `DestinationOccupied` (`RegistrationError::Publication`) or dropping
+/// accrued pacing/young-block state.
+pub(super) fn owner_cons_reserve_batch_grant_folds_accrued_serial_facts_and_young_shell<K, W>(
+    roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
+    world_roots: W,
+) where
+    K: EraKeeper + std::fmt::Debug,
+    W: Copy
+        + for<'k, 's, 'e, 'o> Fn(
+            &'k K,
+            &'s mut AllStopped<'e>,
+            &'o mut Vec<Value>,
+        ) -> Result<
+            Vec<*mut *mut crate::tagged::header::MarkerObj>,
+            RendezvousError,
+        >,
+{
+    roots_era(&mut |era, _fixture| {
+        let mut owner_a = activate(era.register(1911, 4).unwrap(), era.heap_identity(), 1911);
+        let mut owner_b = activate(era.register(1912, 4).unwrap(), era.heap_identity(), 1912);
+        let key_a = owner_a.key();
+        let key_b = owner_b.key();
+
+        // Step 1: Give frozen `legacy` (entry 0) a pending young block by
+        // granting `owner_b` a reserve at a clean stop (note_carve records into
+        // `legacy.young`).
+        owner_a.enter_native(&[]).unwrap();
+        owner_b.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        let outcomes = era
+            .grant_owner_cons_reserves_stopped(&stopped, &[(key_b, MeasuredInterval::zero())])
+            .expect("initial clean-stop grant for owner_b");
+        let closed_b = outcomes.into_iter().next().unwrap().1.expect("grant B");
+        let bytes_after_initial = stopped
+            .summaries()
+            .unwrap()
+            .census()
+            .unwrap()
+            .bytes_since_gc;
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+
+        owner_a.leave_native().unwrap();
+        owner_b.leave_native().unwrap();
+
+        // Step 2: Re-stop without collecting, accrue real serial/World facts
+        // directly onto `heap` while entry 0 stays frozen:
+        // - allocate a cons on `heap` (populates `heap`'s resident young shell,
+        //   bumps `bytes_since_gc` and `allocated_count`), then close regions;
+        // - charge additional distinguishable `bytes_since_gc`;
+        // - also install a fresh pending young block on frozen peer `owner_b`
+        //   so `pending_mutators` holds `[legacy, shell, owner_b]` and folding
+        //   the shell swap-removes `owner_b` (requiring `resolve_peer`).
+        owner_a.enter_native(&[]).unwrap();
+        owner_b.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+
+        let extra_bytes: usize = 4096;
+        let (serial_cons_val, serial_cons_bytes, shell_pending_before) = {
+            let mut collector = era.core.collector.borrow_mut();
+            let heap = collector.as_mut().unwrap().registration_heap_mut();
+            let before_bytes = heap.bytes_since_gc();
+            let cell = heap.alloc_cons(Value::fixnum(42), Value::fixnum(99));
+            heap.close_alloc_regions();
+            let after_bytes = heap.bytes_since_gc();
+            assert!(
+                after_bytes > before_bytes,
+                "serial alloc_cons must accrue bytes_since_gc directly on heap"
+            );
+            let shell_has_pending = heap
+                .current_mutator_satb()
+                .young
+                .resident()
+                .is_ok_and(|shell| !shell.blocks().is_empty() && shell.pending_index().is_some());
+            assert!(
+                shell_has_pending,
+                "serial alloc_cons must populate heap's resident young shell"
+            );
+            // Also register a young block on frozen peer `owner_b` AFTER the
+            // resident shell so `owner_b` sits at the tail of `pending_mutators`
+            // and gets swap-moved when the shell is merged into `legacy`.
+            let peer_entry = {
+                let gate = era.core.registry().lock_for_keeper().unwrap();
+                std::sync::Arc::clone(
+                    gate.entries
+                        .iter()
+                        .find(|entry| entry.key == key_b)
+                        .expect("owner_b entry"),
+                )
+            };
+            let mut peer_state = peer_entry.state.lock().unwrap();
+            let peer_young = peer_state
+                .image
+                .young_mut_for(peer_entry.key.heap, peer_entry.young)
+                .unwrap()
+                .expect("owner_b published image");
+            let mut peer_block = crate::tagged::gc::ConsBlock::new();
+            let _ = peer_block.reserve_tail(1);
+            let peer_base = crate::tagged::gc::cons_allocator::ConsBlockBase::of(&peer_block);
+            heap.cons_allocator.register(&peer_block);
+            heap.cons_blocks.push(peer_block);
+            heap.cons_allocator
+                .note_carve(peer_base, peer_young)
+                .expect("record peer young block at pending_mutators tail");
+            assert!(peer_young.pending_index().is_some());
+            (cell, after_bytes - before_bytes, shell_has_pending)
+        };
+        assert!(shell_pending_before);
+        era.charge_serial_bytes_for_test(&stopped, extra_bytes)
+            .unwrap();
+
+        // Step 3: Non-collecting grant for `owner_a` MUST fold the accrued
+        // serial facts + resident young shell + repair `owner_b`'s swapped
+        // `pending_index`, instead of refusing with `Publication`.
+        let outcomes = era
+            .grant_owner_cons_reserves_stopped(&stopped, &[(key_a, MeasuredInterval::zero())])
+            .expect("non-collecting batch grant must fold accrued serial facts");
+        let closed_a = outcomes.into_iter().next().unwrap().1.expect("grant A");
+
+        // Verify exact pacing preservation: frozen legacy image must carry
+        // `bytes_after_initial + serial_cons_bytes + extra_bytes` with zero
+        // lost bytes and zero double-counting, and `heap` must be clean.
+        let bytes_after_grant = stopped
+            .summaries()
+            .unwrap()
+            .census()
+            .unwrap()
+            .bytes_since_gc;
+        assert_eq!(
+            bytes_after_grant,
+            bytes_after_initial + serial_cons_bytes + extra_bytes,
+            "grant fold must preserve accrued serial bytes_since_gc without loss or double-count"
+        );
+        {
+            let mut collector = era.core.collector.borrow_mut();
+            let heap = collector.as_mut().unwrap().registration_heap_mut();
+            assert_eq!(
+                heap.bytes_since_gc(),
+                0,
+                "folded serial bytes must live in frozen legacy image, not remain duplicated on heap"
+            );
+            let shell_empty = heap
+                .current_mutator_satb()
+                .young
+                .resident()
+                .is_ok_and(|shell| shell.blocks().is_empty() && shell.pending_index().is_none());
+            assert!(
+                shell_empty,
+                "resident young shell must be empty after fold and refreeze"
+            );
+        }
+
+        stopped.trace(|_, _| Ok(())).unwrap();
+        complete(stopped);
+
+        owner_a.leave_native().unwrap();
+        owner_b.leave_native().unwrap();
+
+        // Step 4: Carve detached cons from `closed_a`, root both the detached
+        // cons and the earlier accrued serial cons across a full stopped GC,
+        // and verify both survive and young-registry invariants hold.
+        let mut book_a = closed_a.into_active();
+        let mut region_a = OwnerAllocRegion::new();
+        book_a.carve_cons_detached(&mut region_a).unwrap();
+        let detached_cons = region_a
+            .alloc_cons(Value::fixnum(11), Value::fixnum(22))
+            .expect("detached cons from granted book A");
+        let closed_book = book_a.close_for_stop_detached(&mut region_a).unwrap();
+        closed_book.verify(&owner_a, &book_a, &region_a).unwrap();
+
+        let serial_root =
+            unsafe { SharedRoot::in_heap_identity(era.heap_identity(), serial_cons_val) };
+        let detached_root =
+            unsafe { SharedRoot::in_heap_identity(era.heap_identity(), detached_cons) };
+        owner_a.enter_native(&[serial_root, detached_root]).unwrap();
+        owner_b.enter_native(&[]).unwrap();
+        let mut stopped = era.stop().unwrap();
+        era.collect_stopped(&mut stopped, world_roots)
+            .expect("subsequent full collection must succeed with repaired young logs");
+        era.with_stopped_heap_for_test(&stopped, |_heap| {
+            assert!(serial_cons_val.is_cons());
+            assert!(detached_cons.is_cons());
+            assert_eq!(serial_cons_val.cons_car(), Value::fixnum(42));
+            assert_eq!(serial_cons_val.cons_cdr(), Value::fixnum(99));
+            assert_eq!(detached_cons.cons_car(), Value::fixnum(11));
+            assert_eq!(detached_cons.cons_cdr(), Value::fixnum(22));
+        })
+        .unwrap();
+        complete(stopped);
+
+        owner_a.leave_native().unwrap();
+        owner_b.leave_native().unwrap();
+        drop(book_a);
+        drop(closed_b);
+        retire(owner_a);
+        retire(owner_b);
+        let (collector, keeper) = era.finish().unwrap();
+        drop(collector);
+        drop(keeper);
+    });
+}

@@ -242,6 +242,7 @@ pub enum ConsAllocationCase {
     OwnerConsReserveBatchGrantPerOwnerOutcomesAndRetireReclaim,
     OwnerConsReserveYoungLogRefusalRewindsTailAndRecordsNoLease,
     OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce,
+    OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell,
 }
 
 impl ConsAllocationCase {
@@ -307,6 +308,7 @@ impl ConsAllocationCase {
         Self::OwnerConsReserveBatchGrantPerOwnerOutcomesAndRetireReclaim,
         Self::OwnerConsReserveYoungLogRefusalRewindsTailAndRecordsNoLease,
         Self::OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce,
+        Self::OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell,
     ];
 }
 
@@ -591,6 +593,12 @@ pub(crate) fn run_cons_allocation_test<K, W>(
         }
         ConsAllocationCase::OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce => {
             owner_reserve_cases::owner_cons_reserve_detached_pacing_triggers_should_collect_and_folds_once(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell => {
+            owner_reserve_cases::owner_cons_reserve_batch_grant_folds_accrued_serial_facts_and_young_shell(
                 roots_era,
                 world_roots,
             );
