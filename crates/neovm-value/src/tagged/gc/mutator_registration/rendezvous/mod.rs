@@ -562,9 +562,11 @@ pub(super) fn request_with_gate(
     // order BEFORE `rendezvous.request(&members)` mutates epoch/phase.
     // Skipping `cancelled_start` first and collecting all locks before the
     // publication check preserves the exact refusal precedence (`Busy` before
-    // `Publication`) while closing the post-activation contention window: a
-    // concurrent thread taking an entry mutex can never cause `Busy` after
-    // `gate.rendezvous` has already entered `Phase::Stopping(ep)`.
+    // `Publication`) while closing the non-keeper post-activation contention
+    // window: a concurrent non-keeper thread taking an entry mutex cannot
+    // cause `Busy` after `gate.rendezvous` has already entered
+    // `Phase::Stopping(ep)` (`stop_by`'s subsequent wait-loop `try_lock`s
+    // remain for readiness/self-wait checks).
     let mut locked = Vec::new();
     let mut members = Vec::new();
     for entry in entries.iter().skip(1) {

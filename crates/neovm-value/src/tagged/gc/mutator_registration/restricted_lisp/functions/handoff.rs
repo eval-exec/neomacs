@@ -227,10 +227,18 @@ fn scenario<K, W>(
                     }
                 }
                 let before: Vec<_> = before.into_iter().map(Option::unwrap).collect();
+                let stop_deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
                 let mut stopped = loop {
                     match era.stop() {
                         Ok(stopped) => break stopped,
-                        Err(crate::tagged::gc::RendezvousError::Busy) => thread::yield_now(),
+                        Err(crate::tagged::gc::RendezvousError::Busy)
+                            if std::time::Instant::now() < stop_deadline =>
+                        {
+                            thread::yield_now()
+                        }
+                        Err(crate::tagged::gc::RendezvousError::Busy) => {
+                            panic!("function handoff stop timed out on Busy at phase {phase}")
+                        }
                         Err(error) => panic!("function handoff stop: {error:?}"),
                     }
                 };

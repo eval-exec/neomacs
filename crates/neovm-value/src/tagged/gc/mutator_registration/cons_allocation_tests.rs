@@ -46,38 +46,61 @@ fn retire(owner: Mutator<'_>) {
 // Their admission retry contracts are audited independently of these histories.
 mod contended {
     use super::*;
+    use std::time::Instant;
 
+    const RETRY_DEADLINE: Duration = Duration::from_secs(60);
+
+    #[track_caller]
     pub(super) fn retry<T>(mut f: impl FnMut() -> Result<T, RendezvousError>) -> T {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match f() {
                 Ok(value) => return value,
-                Err(RendezvousError::Busy) => thread::yield_now(),
-                Err(error) => panic!("cons protocol: {error:?}"),
+                Err(RendezvousError::Busy) if Instant::now() < deadline => thread::yield_now(),
+                Err(RendezvousError::Busy) => panic!(
+                    "cons protocol retry timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(error) => panic!("cons protocol at {caller}: {error:?}"),
             }
         }
     }
+    #[track_caller]
     pub(super) fn retry_registration<T>(mut f: impl FnMut() -> Result<T, RegistrationError>) -> T {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match f() {
                 Ok(value) => return value,
-                Err(RegistrationError::Busy) => thread::yield_now(),
-                Err(error) => panic!("cons registration: {error:?}"),
+                Err(RegistrationError::Busy) if Instant::now() < deadline => thread::yield_now(),
+                Err(RegistrationError::Busy) => panic!(
+                    "cons registration retry timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(error) => panic!("cons registration at {caller}: {error:?}"),
             }
         }
     }
+    #[track_caller]
     pub(super) fn activate<'era>(
         mut permit: MutatorPermit<'era>,
         heap: HeapIdentity,
         id: u64,
     ) -> Mutator<'era> {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match permit.activate(heap, id) {
                 Ok(owner) => return owner,
-                Err(failure) if failure.reason == RegistrationError::Busy => {
+                Err(failure)
+                    if failure.reason == RegistrationError::Busy && Instant::now() < deadline =>
+                {
                     permit = failure.into_permit();
                     thread::yield_now();
                 }
-                Err(failure) => panic!("activate cons owner: {:?}", failure.reason),
+                Err(failure) if failure.reason == RegistrationError::Busy => panic!(
+                    "activate cons owner timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("activate cons owner at {caller}: {:?}", failure.reason),
             }
         }
     }
@@ -87,39 +110,63 @@ mod contended {
     ) -> R {
         super::run_body(owner.run_access_after_resume_drain().unwrap(), body)
     }
+    #[track_caller]
     pub(super) fn apply(mut image: ResumeGcImage<'_, '_>) {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match image.apply() {
                 Ok(()) => return,
-                Err(failure) if failure.reason == RendezvousError::Busy => {
+                Err(failure)
+                    if failure.reason == RendezvousError::Busy && Instant::now() < deadline =>
+                {
                     image = failure.into_image();
                     thread::yield_now();
                 }
-                Err(failure) => panic!("restore cons owner: {:?}", failure.reason),
+                Err(failure) if failure.reason == RendezvousError::Busy => panic!(
+                    "restore cons owner timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("restore cons owner at {caller}: {:?}", failure.reason),
             }
         }
     }
+    #[track_caller]
     pub(super) fn complete(mut stopped: AllStopped<'_>) {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match stopped.complete() {
                 Ok(()) => return,
-                Err(failure) if failure.reason == RendezvousError::Busy => {
+                Err(failure)
+                    if failure.reason == RendezvousError::Busy && Instant::now() < deadline =>
+                {
                     stopped = failure.into_stopped();
                     thread::yield_now();
                 }
-                Err(failure) => panic!("complete cons stop: {:?}", failure.reason),
+                Err(failure) if failure.reason == RendezvousError::Busy => panic!(
+                    "complete cons stop timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("complete cons stop at {caller}: {:?}", failure.reason),
             }
         }
     }
+    #[track_caller]
     pub(super) fn retire(mut owner: Mutator<'_>) {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match owner.retire_rooted(&[]) {
                 Ok(()) => return,
-                Err(failure) if failure.reason == RendezvousError::Busy => {
+                Err(failure)
+                    if failure.reason == RendezvousError::Busy && Instant::now() < deadline =>
+                {
                     owner = failure.into_owner();
                     thread::yield_now();
                 }
-                Err(failure) => panic!("retire cons owner: {:?}", failure.reason),
+                Err(failure) if failure.reason == RendezvousError::Busy => panic!(
+                    "retire cons owner timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("retire cons owner at {caller}: {:?}", failure.reason),
             }
         }
     }

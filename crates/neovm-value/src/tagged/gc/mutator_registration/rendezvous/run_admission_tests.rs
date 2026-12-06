@@ -44,6 +44,10 @@ fn peer_drain<K: EraKeeper + std::fmt::Debug + 'static>(
         let permit = era.register(4102, 1).unwrap();
         let registry = era.registry();
         std::thread::scope(|scope| {
+            let _poison =
+                crate::tagged::gc::mutator_registration::rendezvous::fixture_helpers::PoisonOnUnwind(
+                    registry,
+                );
             // These senders drop before the scoped join on every unwind path.
             let (commands, command_rx) = mpsc::channel();
             let (events, event_rx) = mpsc::channel();

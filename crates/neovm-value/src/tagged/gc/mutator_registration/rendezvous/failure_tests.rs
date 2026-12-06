@@ -914,8 +914,9 @@ pub(crate) fn poll_word_behavior_deltas_and_verify_stopped_fail_closed_body<
         let heap = era.heap_identity();
         let permit = era.register(738, 1).unwrap();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let (poisoned_tx, poisoned_rx) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
+            let (poisoned_tx, poisoned_rx) = std::sync::mpsc::channel();
             let handle = scope.spawn(move || {
                 let mut owner = permit.activate(heap, 738).unwrap();
                 ready_tx.send(()).unwrap();

@@ -601,6 +601,7 @@ fn a7_wake_during_active_stop_cannot_run_until_resume() {
         let (activated_tx, activated_rx) = channel();
         let heap = era.heap_identity();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             scope.spawn(move || peer_loop(peer_permit, heap, 6711, one, &peer_rx, &activated_tx));
             scope.spawn(move || {
                 blocked_owner_thread(
@@ -749,6 +750,7 @@ fn a7_native_return_races_request() {
         let (activated_tx, activated_rx) = channel();
         let heap = era.heap_identity();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             scope.spawn(move || peer_loop(peer_permit, heap, 6731, one, &peer_rx, &activated_tx));
             scope.spawn(move || {
                 serving_racer_thread(
@@ -857,6 +859,7 @@ fn a7_lost_wakeup_stress_rotating_schedules() {
         let (activated_tx, activated_rx) = channel();
         let heap = era.heap_identity();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             scope.spawn(move || peer_loop(peer_permit, heap, 6741, one, &peer_rx, &activated_tx));
             scope.spawn(move || {
                 serving_racer_thread(
