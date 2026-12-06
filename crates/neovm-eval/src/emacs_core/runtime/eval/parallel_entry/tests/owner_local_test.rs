@@ -3931,15 +3931,21 @@ fn a2b_real_grant_path_refusal_escalates_and_collection_clears_ticket_only() {
     era_fixture::finish_fixture(returned, Value::NIL);
 }
 
-/// ALLOCATION A2b concurrent TSan stimulus: eight owners cons 4000 cells each
-/// on the production `OwnerReserveHub` (no `test_grants::Arm`) while Main
-/// collects continuously, proving Main collections actually ran and granted
-/// (`collecting_grants > 0`) while owners were alive, followed by clean typed
-/// teardown without a trailing collection.
+/// ALLOCATION A2b concurrent TSan stimulus: eight owners cons 6000 cells each
+/// (> 1 cons block per owner) on the production `OwnerReserveHub` (no
+/// `test_grants::Arm`) while Main collects continuously, proving Main
+/// collections actually ran and granted (`collecting_grants > 0`) while owners
+/// were alive, followed by clean typed teardown without a trailing collection.
+///
+/// `DeferNonCollectingRefillsUntilCollectionForTest` lets each owner receive
+/// its initial detached grant immediately, then holds subsequent non-collecting
+/// grants until the first real collecting stop grants to a live owner (and
+/// automatically disarms afterward so remaining refills exercise both paths).
 #[test]
 fn a2b_eight_owners_cons_production_hub_concurrent_with_main_gc() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let _admit = AdmitConsListForTest::arm();
+    let _defer = super::owner_reserve_hub::DeferNonCollectingRefillsUntilCollectionForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     let gcs_before: usize = eval_printed(&mut ctx, "gcs-done")
@@ -3947,9 +3953,9 @@ fn a2b_eight_owners_cons_production_hub_concurrent_with_main_gc() {
         .expect("gcs-done integer");
     let out = eval_printed(
         &mut ctx,
-        "(let ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 4000) \"a2b-many\"))
-                           '(1 2 3 4 5 6 7 8)))
-               (expect (p4-a1-cons 4000)))
+        "(let* ((expect (p4-a1-cons 6000))
+                (ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 6000) \"a2b-many\"))
+                             '(1 2 3 4 5 6 7 8))))
            (while (memq t (mapcar #'thread-live-p ths))
              (garbage-collect)
              (sleep-for 0.001))

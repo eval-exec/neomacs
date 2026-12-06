@@ -92,6 +92,12 @@ struct OwnerMailbox {
     consecutive_refusals: u32,
     /// Escalated after `MAX_CONSECUTIVE_REFUSALS`: ignore further demands.
     ticket_only: bool,
+    /// Test-only: true once this owner has received at least one grant in this
+    /// era (not reset across collections), so `DeferNonCollectingRefillsUntilCollectionForTest`
+    /// lets every owner get its initial detached grant immediately and holds
+    /// only subsequent non-collecting grants until a collecting stop grants.
+    #[cfg(test)]
+    had_grant_for_test: bool,
 }
 
 #[derive(Default)]
@@ -138,6 +144,34 @@ impl Drop for ForceReserveRefusalForTest {
     }
 }
 
+#[cfg(test)]
+static DEFER_NON_COLLECTING_REFILLS_UNTIL_COLLECTION_FOR_TEST: AtomicBool = AtomicBool::new(false);
+
+/// Test-only RAII guard deferring subsequent non-collecting grants for owners
+/// that have already received their initial grant (`!after_collection &&
+/// mailbox.had_grant_for_test`) until at least one real collecting stop
+/// (`after_collection == true`) has granted to a live owner, then automatically
+/// disarming so subsequent refills exercise the normal concurrent
+/// non-collecting and collecting path. Initial grants remain ungated so owners
+/// immediately run detached without a serial-ticket storm.
+#[cfg(test)]
+pub(crate) struct DeferNonCollectingRefillsUntilCollectionForTest(());
+
+#[cfg(test)]
+impl DeferNonCollectingRefillsUntilCollectionForTest {
+    pub(crate) fn arm() -> Self {
+        DEFER_NON_COLLECTING_REFILLS_UNTIL_COLLECTION_FOR_TEST.store(true, Ordering::SeqCst);
+        Self(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for DeferNonCollectingRefillsUntilCollectionForTest {
+    fn drop(&mut self) {
+        DEFER_NON_COLLECTING_REFILLS_UNTIL_COLLECTION_FOR_TEST.store(false, Ordering::SeqCst);
+    }
+}
+
 impl OwnerReserveHub {
     pub(crate) fn new() -> Self {
         Self {
@@ -176,6 +210,8 @@ impl OwnerReserveHub {
                     has_live_lease: false,
                     consecutive_refusals: 0,
                     ticket_only: false,
+                    #[cfg(test)]
+                    had_grant_for_test: false,
                 },
             );
             if let Some(unclaimed) = previous.and_then(|mailbox| mailbox.granted) {
@@ -237,6 +273,11 @@ impl OwnerReserveHub {
                     }
                 }
             }
+            #[cfg(test)]
+            let defer_non_collecting_refills = !after_collection
+                && DEFER_NON_COLLECTING_REFILLS_UNTIL_COLLECTION_FOR_TEST.load(Ordering::Acquire);
+            #[cfg(not(test))]
+            let defer_non_collecting_refills = false;
             let mut requests = Vec::new();
             for mailbox in state.mailboxes.values() {
                 if mailbox.ticket_only || mailbox.granted.is_some() {
@@ -244,6 +285,12 @@ impl OwnerReserveHub {
                 }
                 if let Some(conses_since_grant) = mailbox.pending_demand {
                     let needs_refill_reclaim = !after_collection && mailbox.has_live_lease;
+                    #[cfg(test)]
+                    if defer_non_collecting_refills && mailbox.had_grant_for_test {
+                        continue;
+                    }
+                    #[cfg(not(test))]
+                    let _ = defer_non_collecting_refills;
                     requests.push((mailbox.key, conses_since_grant, needs_refill_reclaim));
                 }
             }
@@ -396,6 +443,10 @@ impl OwnerReserveHub {
                                         retired.push(prev);
                                     }
                                     mailbox.has_live_lease = true;
+                                    #[cfg(test)]
+                                    {
+                                        mailbox.had_grant_for_test = true;
+                                    }
                                     mailbox.pending_demand = None;
                                     mailbox.consecutive_refusals = 0;
                                     self.stats.grants_issued.fetch_add(1, Ordering::Relaxed);
@@ -403,6 +454,9 @@ impl OwnerReserveHub {
                                         self.stats
                                             .collecting_grants
                                             .fetch_add(1, Ordering::Relaxed);
+                                        #[cfg(test)]
+                                        DEFER_NON_COLLECTING_REFILLS_UNTIL_COLLECTION_FOR_TEST
+                                            .store(false, Ordering::Release);
                                     } else {
                                         self.stats
                                             .non_collecting_grants
