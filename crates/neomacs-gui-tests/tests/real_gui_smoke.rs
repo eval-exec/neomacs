@@ -1037,7 +1037,29 @@ fn real_gui_primary_selection_follows_deactivate_mark_after_prior_ownership() {
     assert_eq!(state["error"], serde_json::Value::Null, "{state:#}");
     assert_eq!(state["window_system"], "neo");
     assert_eq!(state["select_active_regions"], true);
-    let process_local_primary = matches!(backend, GuiBackend::Macos | GuiBackend::Windows);
+    // macOS, Windows, and Wayland compositors without
+    // `zwp_primary_selection_device_manager_v1` (such as headless Weston 16.0.0
+    // used by `DisplayHarness::for_backend(GuiBackend::LinuxWayland)`) keep
+    // PRIMARY in process-local state.
+    //
+    // Observed on GNU Emacs 31.1 (`a360712c9d`, `--with-pgtk`) running the same
+    // probe under the same headless Weston 16.0.0 (`GDK_BACKEND=wayland`):
+    //   GNU-PGTK window_system=pgtk select_active_regions=t owned_before=t
+    //     after_deactivate="new" owner_p=t exists_p=t empty_owner_p=t
+    //     empty_exists_p=t error=nil
+    // (GNU `src/pgtkselect.c:170-202, 236-245, 1741-1782` retains `PRIMARY` in
+    // `Vselection_alist` while `gdk_selection_owner_set_for_display` succeeds
+    // in-process when Weston advertises no primary-selection global. Note that
+    // Neomacs's `PrivateSelection::store(None)` also clears disown synchronously
+    // like GNU NS/w32, whereas GNU `pgtk` waits for an async `GDK_SELECTION_CLEAR`
+    // that Weston never emits.)
+    //
+    // X11 uses native `XA_PRIMARY` with unobservable ownership (`unknown`) and
+    // conservatively preserves a possibly foreign selection (`after_deactivate="old"`).
+    let process_local_primary = matches!(
+        backend,
+        GuiBackend::Macos | GuiBackend::Windows | GuiBackend::LinuxWayland
+    );
     let expected_owner = if process_local_primary {
         "this-process"
     } else {

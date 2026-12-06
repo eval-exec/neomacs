@@ -107,6 +107,46 @@ impl Dispatch<ext_data_control_offer_v1::ExtDataControlOfferV1, OfferMimes> for 
     }
 }
 
+/// Wayland primary-selection manager interface bound by `smithay-clipboard`
+/// (`smithay-client-toolkit::primary_selection::PrimarySelectionManagerState`).
+pub(super) const PRIMARY_SELECTION_MANAGER_INTERFACE: &str =
+    "zwp_primary_selection_device_manager_v1";
+
+/// Pure registry-global predicate for primary-selection support.
+pub(super) fn globals_advertise_primary_selection<'a>(
+    interfaces: impl IntoIterator<Item = &'a str>,
+) -> bool {
+    interfaces
+        .into_iter()
+        .any(|interface| interface == PRIMARY_SELECTION_MANAGER_INTERFACE)
+}
+
+/// Report whether the Wayland compositor advertises the primary-selection
+/// manager (`zwp_primary_selection_device_manager_v1`) that `smithay-clipboard`
+/// binds for native PRIMARY operations.
+///
+/// Compositors without it (such as Weston) cannot store or serve PRIMARY over
+/// Wayland; in that case `WaylandClipboard` keeps PRIMARY in process-local
+/// `PrivateSelection` state (matching GTK3 / GNU `pgtkselect.c` on the same
+/// compositor).
+///
+/// # Safety
+///
+/// `display` must be a live `wl_display` for the duration of this call.
+pub(super) unsafe fn compositor_supports_primary_selection(
+    display: NonNull<c_void>,
+) -> Result<bool, String> {
+    // SAFETY: guaranteed by the caller. A foreign backend never disconnects
+    // the display it borrows.
+    let backend = unsafe { Backend::from_foreign_display(display.as_ptr().cast()) };
+    let connection = Connection::from_backend(backend);
+    let (globals, _queue) = registry_queue_init::<ReaderState>(&connection)
+        .map_err(|err| format!("primary-selection registry probe: {err}"))?;
+    Ok(globals.contents().with_list(|list| {
+        globals_advertise_primary_selection(list.iter().map(|global| global.interface.as_str()))
+    }))
+}
+
 /// A private event queue on the shared display, bound to data-control.
 pub(super) struct DataControlReader {
     connection: Connection,
