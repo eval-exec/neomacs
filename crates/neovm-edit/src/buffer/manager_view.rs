@@ -39,7 +39,7 @@ use super::edit_runtime::EditRuntime;
 use super::edit_transaction::TranspositionAnchorPolicy;
 use super::overlay::OverlayModificationHook;
 use super::position::{
-    CharPos0, CharRange, EmacsBytePos, EmacsByteRange, LispCharPos1, TextPositionAnchor,
+    CharLen, CharPos0, CharRange, EmacsBytePos, EmacsByteRange, LispCharPos1, TextPositionAnchor,
 };
 use super::text::backend::ImplementedBufferTextBackendKind;
 use super::text_props::CasingPropertyMode;
