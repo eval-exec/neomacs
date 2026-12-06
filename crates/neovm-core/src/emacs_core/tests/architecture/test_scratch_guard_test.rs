@@ -3283,3 +3283,20 @@ fn scratch_guard_rejects_custom_drop_trait_impostors() {
         "custom traits named Drop do not run Rust destructors or prove scratch cleanup: {hits:?}"
     );
 }
+
+
+#[test]
+fn scratch_guard_accepts_runtime_validated_relative_children() {
+    let hits = fixture(
+        r#"fn put(dir: &Path, name: &str) {
+            let child = neomacs_test_env::RelativeTestPath::new(name).expect("relative test child");
+            fs::write(dir.join(child), b"x").unwrap();
+        }
+        fn test() {
+            let dir = tempfile::tempdir().unwrap();
+            put(dir.path(), "safe.txt");
+            fs::write(dir.path().join("after.txt"), b"x").unwrap();
+        }"#,
+    );
+    assert!(hits.is_empty(), "runtime validation proves containment, while the caller keeps its directory owner: {hits:?}");
+}
