@@ -260,7 +260,9 @@ fn census_changes_nothing_it_measures() {
 /// line per cycle, in the format `tmp/census/parse_census.py` reads.
 #[test]
 fn census_records_go_to_the_census_file() {
-    let dir = crate::test_utils::workspace_root().join("tmp");
+    let scratch = neomacs_test_env::TestScratchDir::new("census_records_go_to_the_census_file")
+        .expect("create owned test scratch");
+    let dir = scratch.path().to_path_buf();
     std::fs::create_dir_all(&dir).expect("tmp dir");
     let path = dir.join(format!("census-file-test-{}.log", std::process::id()));
     let _ = std::fs::remove_file(&path);
