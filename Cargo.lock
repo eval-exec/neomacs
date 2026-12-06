@@ -4447,6 +4447,7 @@ dependencies = [
  "libc",
  "malachite",
  "memchr",
+ "neomacs-test-env",
  "neovm-value",
  "num_enum",
  "parking_lot",
