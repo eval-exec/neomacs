@@ -361,9 +361,8 @@ fn observe_preserve_x(
 #[test]
 fn scroll_preserve_x_914_wrapped_cjk_tabs_match_gnu_on_x11() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = neomacs_gui_tests::fresh_artifact_dir(
-        root.join("target/neomacs-gui-tests/scroll-preserve-x-914"),
-    );
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-scroll-preserve-x-914")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
