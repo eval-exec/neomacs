@@ -38983,6 +38983,133 @@ fn redisplay_runs_window_scroll_functions_when_it_commits_a_start() {
         "GNU's force_start branch runs window-scroll-functions with the \
          forced start (src/xdisp.c:20728)"
     );
+
+    // Paired Call site 1 check (#21068 item 8): with `force-window-update`
+    // (`windows_or_buffers_changed != 0`), GNU snaps mid-line `400` to line
+    // start `393` before `force_start` and passes `393` to
+    // `window-scroll-functions` (attested GNU 31.1: `((wsf 400) (after-clean 400) (wsf 393) (after-fwu 393))`).
+    eval.eval_str("(setq neomacs-wsf-log nil)")
+        .expect("reset log");
+    eval.eval_str("(goto-char 400)").expect("move point");
+    eval.eval_form(Value::list(vec![
+        Value::symbol("set-window-start"),
+        Value::make_window(selected.0),
+        Value::fixnum(400),
+    ]))
+    .expect("set mid-line window start");
+    eval.eval_str("(force-window-update)")
+        .expect("force-window-update");
+    let FrameLayoutAttempt::Prepared(presentation) =
+        engine.redisplay_frame_attempt(&mut eval, frame_id)
+    else {
+        panic!("redisplay aborted after snapped scroll hook");
+    };
+    let presentation_id =
+        neovm_core::window::geometry::PresentationId::new(presentation.presentation_id.get());
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .activate_display_presentation(presentation_id)
+        .expect("activate presentation");
+    let snapped = eval
+        .eval_str("(format \"%S\" neomacs-wsf-log)")
+        .expect("read snapped log")
+        .as_str_owned()
+        .expect("log string");
+    assert_eq!(
+        snapped, "((#<window 1 on *scratch*> 393))",
+        "with windows_or_buffers_changed != 0, GNU snaps 400 -> 393 before force_start (src/xdisp.c:20580)"
+    );
+}
+
+#[test]
+fn continuation_snap_minibuffer_and_missing_retained_matrix_match_gnu() {
+    // Item 7 (#21068):
+    // 1. Call site 1 runs for a non-empty minibuffer window (`src/xdisp.c:20575`).
+    // 2. A window with no retained matrix (or a retained matrix from a previous
+    //    buffer) has `start_at_line_beg = false`, matching GNU `set_window_buffer`.
+    let text = format!("{}\n", "a".repeat(200));
+    let (mut eval, frame_id, buf_id, selected) = incr_editing_frame(&text, 640, 200);
+    let mini_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.minibuffer_window)
+        .expect("minibuffer window");
+    let mini_buf = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.minibuffer_leaf.as_ref())
+        .and_then(|w| w.buffer_id())
+        .expect("minibuffer buffer");
+    {
+        let buf = eval
+            .buffer_manager_mut()
+            .get_mut(mini_buf)
+            .expect("mini buf");
+        buf.insert(&"m".repeat(50));
+        buf.goto_emacs_byte_pos(neovm_core::buffer::EmacsBytePos::new(40));
+    }
+    eval.commit_continuation_window_start(
+        frame_id,
+        mini_id,
+        neovm_core::buffer::LispCharPos1::new(25),
+        false,
+    );
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let mini_params = WindowParams {
+        window_id: mini_id.0 as i64,
+        buffer_id: mini_buf.0,
+        bounds: neomacs_display_protocol::types::Rect::new(0.0, 184.0, 640.0, 16.0),
+        window_start: 24,
+        point: 40,
+        buffer_size: 50,
+        char_width: 8.0,
+        char_height: 16.0,
+        kind: crate::types::WindowKind::Minibuffer,
+        ..test_window_params()
+    };
+    assert!(
+        engine
+            .maybe_begin_continuation_window_start_snap(
+                &eval,
+                &mini_params,
+                LayoutPurpose::Redisplay,
+                FrameAttemptMode::Converging,
+            )
+            .is_some(),
+        "Call site 1 must trigger for a non-empty minibuffer with mid-line start"
+    );
+
+    // Clear initial `windows_or_buffers_changed` marks so only Call site 2 can trigger,
+    // with NO retained matrix yet (`retained_window_matrices` is empty) and a straddling
+    // dirty span on `buf_id`.
+    eval.settle_gnu_redisplay_marks_for_test();
+    engine
+        .pre_fontify_dirty_spans
+        .insert(buf_id.0, Some((0, 150)));
+    engine.pre_fontify_gnu_beg_unchanged.insert(buf_id.0, 0);
+    let fresh_win_params = WindowParams {
+        window_id: selected.0 as i64,
+        buffer_id: buf_id.0,
+        bounds: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 640.0, 184.0),
+        window_start: 100,
+        point: 170,
+        buffer_size: 201,
+        char_width: 8.0,
+        char_height: 16.0,
+        ..test_window_params()
+    };
+    assert!(
+        engine
+            .maybe_begin_continuation_window_start_snap(
+                &eval,
+                &fresh_win_params,
+                LayoutPurpose::Redisplay,
+                FrameAttemptMode::Converging,
+            )
+            .is_some(),
+        "a missing retained matrix must default start_at_line_beg to false (GNU set_window_buffer)"
+    );
 }
 
 #[test]

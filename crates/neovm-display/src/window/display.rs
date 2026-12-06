@@ -321,6 +321,19 @@ pub trait WindowDisplayContextExt {
         window_start_lisp: LispCharPos1,
     ) -> crate::window::WindowStartCommit;
 
+    /// Apply the result of GNU `compute_window_start_on_continuation_line`
+    /// (`src/xdisp.c:19805`, `:20580`, `:21016`): update `w->start` silently
+    /// without running `window-scroll-functions`, and set live `w->force_start`
+    /// when `set_force_start` is true (Call site 2) while preserving any
+    /// existing `w->force_start` when `set_force_start` is false (Call site 1).
+    fn commit_continuation_window_start(
+        &mut self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        window_start_lisp: LispCharPos1,
+        set_force_start: bool,
+    );
+
     fn publish_redisplay_window_end(
         &mut self,
         frame_id: FrameId,
@@ -782,6 +795,36 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             update_window(mini);
         }
         commit
+    }
+
+    fn commit_continuation_window_start(
+        &mut self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        window_start_lisp: LispCharPos1,
+        set_force_start: bool,
+    ) {
+        let (frames, mut buffers) = self.frame_manager_and_buffer_view_mut();
+        let Some(frame) = frames.get_mut(frame_id) else {
+            return;
+        };
+        let mut update_window = |window: &mut Window| {
+            crate::window::window_markers::set_window_start_with_marker(
+                &mut buffers,
+                window,
+                window_start_lisp,
+            );
+            if set_force_start && let Window::Leaf { force_start, .. } = window {
+                *force_start = true;
+            }
+        };
+        if let Some(window) = frame.tree_mut().find_mut(window_id) {
+            update_window(window);
+        } else if let Some(ref mut mini) = frame.minibuffer_leaf
+            && mini.id() == window_id
+        {
+            update_window(mini);
+        }
     }
 
     /// Publish the final end record after the post-hook row walk completes.

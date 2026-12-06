@@ -228,6 +228,10 @@ fn sized_row(index: i64, start: i64, end: i64, y: i64, height: i64) -> DisplayRo
     }
 }
 
+fn pos0(value: i64) -> LayoutCharPos0 {
+    LayoutCharPos0::new(value)
+}
+
 #[test]
 fn continuation_snap_picks_nearest_wrap_start_at_or_before_point() {
     // 202-char logical line wrapped into rows starting at Lisp 1, 80, 159 (0-based: 0, 79, 158).
@@ -240,16 +244,16 @@ fn continuation_snap_picks_nearest_wrap_start_at_or_before_point() {
         sized_row(3, 203, 203, 48, 16),
     ];
     let m = ContinuationStartMeasurement::new(
-        121,
-        171,
-        202,
-        0,
+        pos0(121),
+        pos0(171),
+        pos0(202),
+        pos0(0),
         ContinuationStartTrigger::ModifiedBeforeStart,
     );
     assert_eq!(
-        m.observe(&rows, 320),
+        m.observe(&rows, 320, |_| true),
         ContinuationStartOutcome::Resolved {
-            snapped: 158,
+            snapped: pos0(158),
             set_force_start: true,
         }
     );
@@ -266,16 +270,18 @@ fn continuation_snap_falls_back_to_pos_before_point_when_nearest_wrap_exceeds_po
         sized_row(2, 92, 92, 32, 16),
     ];
     let m = ContinuationStartMeasurement::new(
-        78,
-        86,
-        91,
-        0,
-        ContinuationStartTrigger::WindowsOrBuffersChanged,
+        pos0(78),
+        pos0(86),
+        pos0(91),
+        pos0(0),
+        ContinuationStartTrigger::WindowsOrBuffersChanged {
+            then_modified_before_start: None,
+        },
     );
     assert_eq!(
-        m.observe(&rows, 320),
+        m.observe(&rows, 320, |_| true),
         ContinuationStartOutcome::Resolved {
-            snapped: 0,
+            snapped: pos0(0),
             set_force_start: false,
         }
     );
@@ -285,16 +291,18 @@ fn continuation_snap_falls_back_to_pos_before_point_when_nearest_wrap_exceeds_po
 fn continuation_snap_truncated_line_snaps_to_line_start() {
     let rows = vec![sized_row(0, 1, 201, 0, 16), sized_row(1, 202, 202, 16, 16)];
     let m = ContinuationStartMeasurement::new(
-        79,
-        169,
-        201,
-        0,
-        ContinuationStartTrigger::WindowsOrBuffersChanged,
+        pos0(79),
+        pos0(169),
+        pos0(201),
+        pos0(0),
+        ContinuationStartTrigger::WindowsOrBuffersChanged {
+            then_modified_before_start: None,
+        },
     );
     assert_eq!(
-        m.observe(&rows, 320),
+        m.observe(&rows, 320, |_| true),
         ContinuationStartOutcome::Resolved {
-            snapped: 0,
+            snapped: pos0(0),
             set_force_start: false,
         }
     );
@@ -304,27 +312,65 @@ fn continuation_snap_truncated_line_snaps_to_line_start() {
 fn continuation_snap_continues_across_multiple_viewport_probes() {
     // Giant line spanning 2 viewport heights before reaching target_start = 150.
     let m = ContinuationStartMeasurement::new(
-        150,
-        180,
-        250,
-        0,
-        ContinuationStartTrigger::WindowsOrBuffersChanged,
+        pos0(150),
+        pos0(180),
+        pos0(250),
+        pos0(0),
+        ContinuationStartTrigger::WindowsOrBuffersChanged {
+            then_modified_before_start: None,
+        },
     );
+    assert_eq!(m.probe_stop_charpos(), pos0(150));
     let pass1 = vec![sized_row(0, 1, 50, 0, 16), sized_row(1, 51, 100, 16, 16)];
-    let ContinuationStartOutcome::NeedMore(m2) = m.observe(&pass1, 32) else {
+    let ContinuationStartOutcome::NeedMore(m2) = m.observe(&pass1, 32, |_| true) else {
         panic!("expected NeedMore when target_start lies past first probe viewport");
     };
-    assert_eq!(m2.probe_start(), 100);
+    assert_eq!(m2.probe_start(), pos0(100));
     let pass2 = vec![
         sized_row(0, 101, 150, 0, 16),
         sized_row(1, 151, 200, 16, 16),
     ];
     assert_eq!(
-        m2.observe(&pass2, 32),
+        m2.observe(&pass2, 32, |_| true),
         ContinuationStartOutcome::Resolved {
-            snapped: 150,
+            snapped: pos0(150),
             set_force_start: false,
         }
+    );
+}
+
+#[test]
+fn continuation_snap_exhausted_probes_returns_keep_instead_of_partial_best() {
+    // Exhaust MAX_PROBES chunks before reaching target_start = 10_000: must
+    // return Keep rather than snapping to a partial best_pos far before target.
+    let mut m = ContinuationStartMeasurement::new(
+        pos0(10_000),
+        pos0(10_050),
+        pos0(20_000),
+        pos0(0),
+        ContinuationStartTrigger::WindowsOrBuffersChanged {
+            then_modified_before_start: None,
+        },
+    );
+    for step in 0..ContinuationStartMeasurement::MAX_PROBES {
+        let base = (step as i64) * 100;
+        let pass = vec![
+            sized_row(0, base + 1, base + 50, 0, 16),
+            sized_row(1, base + 51, base + 100, 16, 16),
+        ];
+        let ContinuationStartOutcome::NeedMore(next) = m.observe(&pass, 32, |_| true) else {
+            panic!("expected NeedMore at probe step {step}");
+        };
+        m = next;
+    }
+    let base = (ContinuationStartMeasurement::MAX_PROBES as i64) * 100;
+    let final_pass = vec![
+        sized_row(0, base + 1, base + 50, 0, 16),
+        sized_row(1, base + 51, base + 100, 16, 16),
+    ];
+    assert_eq!(
+        m.observe(&final_pass, 32, |_| true),
+        ContinuationStartOutcome::Keep
     );
 }
 
@@ -337,13 +383,39 @@ fn continuation_snap_modified_before_start_declines_when_point_not_fully_visible
         sized_row(2, 159, 202, 32, 16),
     ];
     let m = ContinuationStartMeasurement::new(
-        100,
-        171,
-        202,
-        0,
+        pos0(100),
+        pos0(171),
+        pos0(202),
+        pos0(0),
         ContinuationStartTrigger::ModifiedBeforeStart,
     );
-    assert_eq!(m.observe(&rows, 16), ContinuationStartOutcome::Keep);
+    assert_eq!(
+        m.observe(&rows, 16, |_| true),
+        ContinuationStartOutcome::Keep
+    );
+}
+
+#[test]
+fn continuation_snap_modified_before_start_declines_tall_top_row_without_vscroll() {
+    // GNU `src/xdisp.c:21011-21014`: with no vscroll, a top row taller than
+    // the window has rtop == 0 and rbot > 0, so `(rtop != 0) == (rbot != 0)`
+    // is false and Call site 2 declines.
+    let rows = vec![
+        sized_row(0, 1, 79, 0, 16),
+        sized_row(1, 80, 158, 16, 64),
+        sized_row(2, 159, 202, 80, 16),
+    ];
+    let m = ContinuationStartMeasurement::new(
+        pos0(79),
+        pos0(100),
+        pos0(202),
+        pos0(0),
+        ContinuationStartTrigger::ModifiedBeforeStart,
+    );
+    assert_eq!(
+        m.observe(&rows, 40, |_| true),
+        ContinuationStartOutcome::Keep
+    );
 }
 
 #[test]
@@ -353,22 +425,73 @@ fn continuation_snap_modified_before_start_probes_for_point_visibility() {
     // point=171 lies on the next row (158..202) which IS within 32px of snapped=79.
     let pass1 = vec![sized_row(0, 1, 79, 0, 16), sized_row(1, 80, 158, 16, 16)];
     let m = ContinuationStartMeasurement::new(
-        100,
-        171,
-        202,
-        0,
+        pos0(100),
+        pos0(171),
+        pos0(202),
+        pos0(0),
         ContinuationStartTrigger::ModifiedBeforeStart,
     );
-    let ContinuationStartOutcome::NeedMore(m2) = m.observe(&pass1, 32) else {
+    let ContinuationStartOutcome::NeedMore(m2) = m.observe(&pass1, 32, |_| true) else {
         panic!("expected NeedMore to measure point visibility starting from snapped");
     };
-    assert_eq!(m2.probe_start(), 158);
+    assert_eq!(m2.probe_start(), pos0(158));
+    assert_eq!(m2.probe_stop_charpos(), pos0(171));
     let pass2 = vec![sized_row(0, 159, 202, 0, 16)];
     assert_eq!(
-        m2.observe(&pass2, 32),
+        m2.observe(&pass2, 32, |_| true),
         ContinuationStartOutcome::Resolved {
-            snapped: 79,
+            snapped: pos0(79),
             set_force_start: true,
+        }
+    );
+}
+
+#[test]
+fn continuation_snap_call_site_1_then_call_site_2_sets_force_start_when_visible() {
+    // GNU can run Call site 1 (20580) and then Call site 2 (20993) in the same
+    // redisplay: when the snapped start stays mid-line inside the dirty span
+    // and point is visible, Call site 2 upgrades to `set_force_start = true`;
+    // when point is NOT visible, Call site 1's silent snap still persists.
+    let rows = vec![
+        sized_row(0, 1, 79, 0, 16),
+        sized_row(1, 80, 158, 16, 16),
+        sized_row(2, 159, 202, 32, 16),
+    ];
+    let gate = ModifiedBeforeStartGate {
+        beg_unchanged: pos0(0),
+        dirty_end: pos0(150),
+    };
+    let m_vis = ContinuationStartMeasurement::new(
+        pos0(79),
+        pos0(171),
+        pos0(202),
+        pos0(0),
+        ContinuationStartTrigger::WindowsOrBuffersChanged {
+            then_modified_before_start: Some(gate),
+        },
+    );
+    assert_eq!(
+        m_vis.observe(&rows, 320, |p| p > pos0(0)),
+        ContinuationStartOutcome::Resolved {
+            snapped: pos0(79),
+            set_force_start: true,
+        }
+    );
+
+    let m_offscreen = ContinuationStartMeasurement::new(
+        pos0(79),
+        pos0(171),
+        pos0(202),
+        pos0(0),
+        ContinuationStartTrigger::WindowsOrBuffersChanged {
+            then_modified_before_start: Some(gate),
+        },
+    );
+    assert_eq!(
+        m_offscreen.observe(&rows, 16, |p| p > pos0(0)),
+        ContinuationStartOutcome::Resolved {
+            snapped: pos0(79),
+            set_force_start: false,
         }
     );
 }

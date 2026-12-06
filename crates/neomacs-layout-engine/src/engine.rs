@@ -126,7 +126,7 @@ use crate::layout_effect::{LayoutEffect, WindowScrollHookSite};
 use crate::redisplay_fontification::VisibleFontificationCoverage;
 use crate::viewport_resolution::{
     ContinuationStartMeasurement, ContinuationStartOutcome, ContinuationStartTrigger,
-    ForwardViewportMeasurement, ViewportDecision,
+    ForwardViewportMeasurement, ModifiedBeforeStartGate, ViewportDecision,
 };
 use crate::window_layout::{
     WindowChromeMetrics, WindowDividerLayout, WindowLayoutBox, WindowLayoutOutcome,
@@ -4259,7 +4259,6 @@ impl LayoutEngine {
                     .maybe_begin_continuation_window_start_snap(
                         evaluator,
                         &live_inputs.window,
-                        &layout_box,
                         purpose,
                         attempt_mode,
                     ) {
@@ -7600,27 +7599,82 @@ impl LayoutEngine {
         Some((first.min(end), end))
     }
 
+    /// GNU `back_to_previous_visible_line_start` (`src/xdisp.c:7808-7832`):
+    /// walk backward from `start_byte` to the start of the visible logical line,
+    /// skipping newlines hidden by `invisible` text properties/overlays or by
+    /// positive `selective-display` indentation. Aborts early if the distance
+    /// from `start_pos` already reaches `distance_limit`.
+    fn previous_visible_line_start(
+        buffer: &neovm_core::buffer::Buffer,
+        window_id: u64,
+        start_pos: neovm_core::buffer::CharPos0,
+        start_byte: neovm_core::buffer::EmacsBytePos,
+        begv: neovm_core::buffer::CharPos0,
+        begv_byte: neovm_core::buffer::EmacsBytePos,
+        selective_display: i32,
+        tab_width: i32,
+        distance_limit: usize,
+    ) -> Option<neovm_core::buffer::CharPos0> {
+        use neovm_core::buffer::EmacsBytePos;
+        let text_props = crate::neovm_bridge::RustTextPropAccess::new_for_window(buffer, window_id);
+        let tab_w = tab_width.max(1) as usize;
+        let mut cur_byte = start_byte;
+        loop {
+            let Some(nl_byte) = buffer.prev_newline_emacs_byte(cur_byte, begv_byte) else {
+                return (start_pos.get().saturating_sub(begv.get()) < distance_limit)
+                    .then_some(begv);
+            };
+            let cand_byte = EmacsBytePos::new(nl_byte.get().saturating_add(1));
+            let cand_char = buffer.emacs_byte_pos_to_char_pos_clamped(cand_byte);
+            if start_pos.get().saturating_sub(cand_char.get()) >= distance_limit {
+                return None;
+            }
+            if selective_display > 0 && selective_display < i32::MAX {
+                let mut col = 0usize;
+                let mut scan = cand_byte;
+                let zv_byte = buffer.point_max_emacs_byte_pos();
+                while scan < zv_byte {
+                    match buffer.emacs_byte_at_pos(scan) {
+                        Some(b' ') => col += 1,
+                        Some(b'\t') => col += tab_w - (col % tab_w),
+                        _ => break,
+                    }
+                    scan = EmacsBytePos::new(scan.get().saturating_add(1));
+                }
+                if col > selective_display as usize {
+                    cur_byte = nl_byte;
+                    continue;
+                }
+            }
+            let nl_char = buffer.emacs_byte_pos_to_char_pos_clamped(nl_byte);
+            if text_props.invisible_status_at(nl_char.get() as i64)
+                != crate::neovm_bridge::InvisibleStatus::Visible
+            {
+                cur_byte = nl_byte;
+                continue;
+            }
+            return Some(cand_char);
+        }
+    }
+
     /// GNU `compute_window_start_on_continuation_line` trigger check
     /// (`src/xdisp.c:19718-19811`, `:20575-20580`, `:20993-21022`).
     ///
     /// Returns `Some(ContinuationStartMeasurement)` only when `window_start`
     /// sits mid-logical-line (not at `BEGV` and not immediately after `\n`)
     /// AND either GNU call site triggers, with `line_start <= PT` and
-    /// `start_pos - line_start < total_lines * total_cols`.
+    /// `start_pos - line_start < WINDOW_TOTAL_LINES(w) * WINDOW_TOTAL_COLS(w)`.
     fn maybe_begin_continuation_window_start_snap(
         &self,
         evaluator: &neovm_core::emacs_core::Context,
         params: &WindowParams,
-        layout_box: &WindowLayoutBox,
         purpose: LayoutPurpose,
         attempt_mode: FrameAttemptMode,
     ) -> Option<ContinuationStartMeasurement> {
+        use crate::types::LayoutCharPos0;
         use neovm_core::buffer::{CharPos0, EmacsBytePos};
 
-        if purpose != LayoutPurpose::Redisplay
-            || attempt_mode != FrameAttemptMode::Converging
-            || params.is_minibuffer()
-        {
+        if purpose != LayoutPurpose::Redisplay || attempt_mode != FrameAttemptMode::Converging {
             return None;
         }
 
@@ -7643,70 +7697,87 @@ impl LayoutEngine {
         }
 
         let point_char = CharPos0::new(params.point.max(0) as usize).clamp(begv, zv);
+        let wid = DisplayWindowId::new(params.window_id);
+        // GNU `set_window_buffer` resets `w->start_at_line_beg = false`; a
+        // missing retained matrix or one from a different buffer starts false.
+        let prev_start_at_line_beg = self
+            .retained_window_matrices
+            .get(&wid)
+            .filter(|prev| prev.key.buffer_id == params.buffer_id)
+            .is_some_and(|prev| prev.start_at_line_beg);
+        let modified_gate = if !params.force_start
+            && !prev_start_at_line_beg
+            && !evaluator
+                .builtin_var_value_by_name("track-mouse")
+                .is_some_and(|v| !v.is_nil())
+        {
+            self.pre_fontify_dirty_spans
+                .get(&params.buffer_id)
+                .copied()
+                .flatten()
+                .map(|(dirty_start, dirty_end)| {
+                    let beg_unchanged = self
+                        .pre_fontify_gnu_beg_unchanged
+                        .get(&params.buffer_id)
+                        .copied()
+                        .unwrap_or(dirty_start);
+                    ModifiedBeforeStartGate {
+                        beg_unchanged: LayoutCharPos0::new(beg_unchanged),
+                        dirty_end: LayoutCharPos0::new(dirty_end),
+                    }
+                })
+        } else {
+            None
+        };
+
+        let start_layout = LayoutCharPos0::new(start_pos.get() as i64);
         let trigger =
             if evaluator.gnu_current_matrix_change_pending() || self.frame_other_windows_changed {
                 // GNU `src/xdisp.c:20575-20580`: `windows_or_buffers_changed != 0`.
-                ContinuationStartTrigger::WindowsOrBuffersChanged
+                // If `!w->force_start` and Call site 2's preconditions hold, GNU
+                // also evaluates `src/xdisp.c:20993-21022` on the snapped start in
+                // the same redisplay.
+                ContinuationStartTrigger::WindowsOrBuffersChanged {
+                    then_modified_before_start: modified_gate,
+                }
             } else {
                 // GNU `src/xdisp.c:20993-21022`: `!w->start_at_line_beg && NILP(track_mouse)
                 // && start > BEGV && start > BEG + beg_unchanged && start <= Z - end_unchanged`.
-                if params.force_start || point_char < start_pos {
-                    return None;
-                }
-                let wid = DisplayWindowId::new(params.window_id);
-                let prev_start_at_line_beg = self
-                    .retained_window_matrices
-                    .get(&wid)
-                    .is_none_or(|prev| prev.start_at_line_beg);
-                if prev_start_at_line_beg {
-                    return None;
-                }
-                if evaluator
-                    .builtin_var_value_by_name("track-mouse")
-                    .is_some_and(|v| !v.is_nil())
-                {
-                    return None;
-                }
-                let (dirty_start, dirty_end) = self
-                    .pre_fontify_dirty_spans
-                    .get(&params.buffer_id)
-                    .copied()
-                    .flatten()?;
-                let beg_unchanged = self
-                    .pre_fontify_gnu_beg_unchanged
-                    .get(&params.buffer_id)
-                    .copied()
-                    .unwrap_or(dirty_start);
-                let start_i64 = start_pos.get() as i64;
-                if start_i64 <= beg_unchanged || start_i64 > dirty_end {
+                let gate = modified_gate?;
+                if point_char < start_pos || !gate.contains(start_layout) {
                     return None;
                 }
                 ContinuationStartTrigger::ModifiedBeforeStart
             };
 
-        let line_start_byte = buffer
-            .prev_newline_emacs_byte(start_byte, begv_byte)
-            .map(|nl| EmacsBytePos::new(nl.get().saturating_add(1)))
-            .unwrap_or(begv_byte);
-        let line_start = buffer.emacs_byte_pos_to_char_pos_clamped(line_start_byte);
-        if line_start > point_char {
-            return None;
-        }
-        let total_cols = ((layout_box.regions().text_body.width / params.char_width.max(1.0))
-            .floor() as usize)
-            .max(1);
+        // GNU `src/xdisp.c:19757`: `WINDOW_TOTAL_LINES (w) * WINDOW_TOTAL_COLS (w)`
+        // (total window bounds including mode line, fringes, margins, dividers).
+        let total_cols =
+            ((params.bounds.width / params.char_width.max(1.0)).round() as usize).max(1);
         let total_lines =
-            ((layout_box.body().height / params.char_height.max(1.0)).ceil() as usize).max(1);
+            ((params.bounds.height / params.char_height.max(1.0)).round() as usize).max(1);
         let distance_limit = total_lines.saturating_mul(total_cols);
-        if start_pos.get().saturating_sub(line_start.get()) >= distance_limit {
+
+        let line_start = Self::previous_visible_line_start(
+            buffer,
+            params.window_id as u64,
+            start_pos,
+            start_byte,
+            begv,
+            begv_byte,
+            params.selective_display,
+            params.tab_width,
+            distance_limit,
+        )?;
+        if line_start > point_char {
             return None;
         }
 
         Some(ContinuationStartMeasurement::new(
-            start_pos.get() as i64,
-            point_char.get() as i64,
-            zv.get() as i64,
-            line_start.get() as i64,
+            start_layout,
+            LayoutCharPos0::new(point_char.get() as i64),
+            LayoutCharPos0::new(zv.get() as i64),
+            LayoutCharPos0::new(line_start.get() as i64),
             trigger,
         ))
     }
@@ -7857,7 +7928,7 @@ impl LayoutEngine {
                 ResolvedWindowStart::from_layout_charpos(measurement.probe_window_start().get())
             }
             ViewportResolutionPhase::ContinuationSnap(measurement) => {
-                ResolvedWindowStart::from_layout_charpos(measurement.probe_start())
+                ResolvedWindowStart::from_layout_charpos(measurement.probe_start().get())
             }
             ViewportResolutionPhase::Commit(window_start) => *window_start,
         };
@@ -7879,9 +7950,15 @@ impl LayoutEngine {
             resolved_params = {
                 let mut resolved = params.clone();
                 resolved.window_start = resolved_window_start.get();
-                if is_continuation_snap {
-                    // Measurement probe only: never clamp point or bypass rows.
+                if let ViewportResolutionPhase::ContinuationSnap(ref measurement) =
+                    viewport_resolution
+                {
+                    // Measurement probe only: never clamp point, stop as soon as
+                    // the canonical walk crosses `probe_stop_charpos`, and skip
+                    // chrome evaluation via `SynchronousQueryEnd` below.
                     resolved.force_start = false;
+                    resolved.measurement_stop_after_charpos =
+                        Some(measurement.probe_stop_charpos());
                 }
                 if force_full_presentation {
                     resolved.snapshot_content_kind =
@@ -8488,7 +8565,14 @@ impl LayoutEngine {
             reserve_right_border_col,
             resolved_window_start,
         )
-        .with_position_publication(site_publication)
+        .with_position_publication(if is_continuation_snap {
+            // Continuation probes discard their rows and never present chrome
+            // or publish `window-end`; using `SynchronousQueryEnd` skips all
+            // mode-line/header-line/tab-line evaluation and layout.
+            WindowPositionPublication::SynchronousQueryEnd
+        } else {
+            site_publication
+        })
         .with_remeasure_chrome(remeasure_chrome && !is_continuation_snap)
         .with_forward_viewport_measurement(match &viewport_resolution {
             ViewportResolutionPhase::Measure(measurement) => Some(measurement.clone()),
@@ -9460,7 +9544,24 @@ impl LayoutEngine {
                         .map(|snapshot| snapshot.display_snapshot().rows.as_slice())
                         .unwrap_or(&[]);
                     let text_area_height = layout_box.body().height.round() as i64;
-                    return match measurement.observe(measured_rows, text_area_height) {
+                    let is_mid_line = |pos: crate::types::LayoutCharPos0| -> bool {
+                        evaluator.buffer_manager().get(buf_id).is_some_and(|buf| {
+                            let begv_byte = buf.point_min_emacs_byte_pos();
+                            let begv = buf.emacs_byte_pos_to_char_pos_clamped(begv_byte);
+                            let zv = buf.point_max_char_pos();
+                            let p = neovm_core::buffer::CharPos0::new(pos.get().max(0) as usize)
+                                .clamp(begv, zv);
+                            if p <= begv {
+                                return false;
+                            }
+                            let b = buf.char_pos_to_emacs_byte_pos_clamped(p);
+                            b > begv_byte
+                                && buf.emacs_byte_at_pos(neovm_core::buffer::EmacsBytePos::new(
+                                    b.get().saturating_sub(1),
+                                )) != Some(b'\n')
+                        })
+                    };
+                    return match measurement.observe(measured_rows, text_area_height, is_mid_line) {
                         ContinuationStartOutcome::NeedMore(next) => {
                             LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
                                 params: orig_params.clone(),
@@ -9475,8 +9576,24 @@ impl LayoutEngine {
                             snapped,
                             set_force_start,
                         } => {
+                            // Commit the snapped start silently to the live
+                            // window before `Resolve` runs:
+                            // - Call site 1 (`set_force_start = false`): GNU
+                            //   updates `w->start` silently without running
+                            //   `window-scroll-functions` unless `force_start`
+                            //   was already set (`xdisp.c:20580, 21039`).
+                            // - Call site 2 (`set_force_start = true`): GNU
+                            //   sets live `w->force_start = true` so the
+                            //   `force_start:` branch runs `window-scroll-functions`
+                            //   even on a no-op snap (`xdisp.c:21016, 20748`).
+                            evaluator.commit_continuation_window_start(
+                                frame_id,
+                                window_id,
+                                crate::coords::layout_i64_char_pos_to_lisp_char_pos(snapped.get()),
+                                set_force_start,
+                            );
                             let mut retry_params = orig_params.clone();
-                            retry_params.window_start = snapped;
+                            retry_params.window_start = snapped.get();
                             retry_params.previous_visible_end = None;
                             retry_params.force_start |= set_force_start;
                             LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {

@@ -155,6 +155,109 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
             (redisplay t)
             (push (list 'trigger2-track-mouse (window-start) (point)) log))
 
+          ;; 11. window-scroll-functions timing across Call site 1, Call site 2,
+          ;;     and no-op snap (xdisp.c:20575-20580, 20737-20748, 20993-21056)
+          (let* ((wsf-log nil)
+                 (window-scroll-functions
+                  (list (lambda (w s)
+                          (when (eq w (selected-window))
+                            (push s wsf-log))))))
+            ;; 11a. Call site 1 WITHOUT force_start (split-window-right):
+            ;;      GNU snaps silently and skips window-scroll-functions.
+            (switch-to-buffer (get-buffer-create "*cws-wsf-t1*"))
+            (erase-buffer)
+            (setq-local truncate-lines nil)
+            (setq-local truncate-partial-width-windows nil)
+            (insert (make-string 200 ?a) "\n")
+            (goto-char 170)
+            (set-window-start (selected-window) 80)
+            (redisplay t)
+            (setq wsf-log nil)
+            (split-window-right)
+            (redisplay t)
+            (push (list 'wsf-t1-no-force (window-start) (nreverse wsf-log)) log)
+            (delete-other-windows)
+            (redisplay t)
+
+            ;; 11b. Call site 1 WITH force_start (set-window-start + force-window-update):
+            ;;      GNU snaps before force_start and runs window-scroll-functions.
+            (setq wsf-log nil)
+            (set-window-start (selected-window) 120)
+            (force-window-update)
+            (redisplay t)
+            (push (list 'wsf-t1-with-force (window-start) (nreverse wsf-log)) log)
+
+            ;; 11c. Call site 2 no-op snap (window-start already at row-1 start 80,
+            ;;      straddling put-text-property): GNU sets w->force_start = true
+            ;;      and runs window-scroll-functions with 80.
+            (set-window-start (selected-window) 80)
+            (redisplay t)
+            (setq wsf-log nil)
+            (put-text-property 1 150 'face 'bold)
+            (redisplay t)
+            (push (list 'wsf-t2-noop-snap (window-start) (nreverse wsf-log)) log)
+
+            ;; 11d. Call site 1 + Call site 2 in the SAME redisplay
+            ;;      (settled mid-line start 80, !force_start, straddling edit + fwu):
+            ;;      GNU runs Call site 1 and then Call site 2, firing the hook.
+            (set-window-start (selected-window) 80)
+            (redisplay t)
+            (setq wsf-log nil)
+            (put-text-property 1 150 'face 'italic)
+            (force-window-update)
+            (redisplay t)
+            (push (list 'wsf-t1-then-t2 (window-start) (nreverse wsf-log)) log))
+
+          ;; 12. Invisible newline (folded outline heading, xdisp.c:7808-7832):
+          ;;     reseat_at_previous_visible_line_start must cross the hidden '\n'.
+          (switch-to-buffer (get-buffer-create "*cws-invis-nl*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (setq-local buffer-invisibility-spec '((cws-fold . t)))
+          (insert "* Heading " (make-string 69 ?h) "\n"
+                  "body " (make-string 75 ?b) "\n")
+          ;; Hide the newline at pos 80 (along with tail of heading) so heading+body
+          ;; share one visible logical line starting at pos 1.
+          (put-text-property 70 81 'invisible 'cws-fold)
+          (goto-char 120)
+          (set-window-start (selected-window) 95)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'invis-nl-snap (window-start) (point)) log)
+
+          ;; 13. WINDOW_TOTAL_LINES * WINDOW_TOTAL_COLS cut-off (xdisp.c:19757):
+          ;;     On 80x24 TTY, main window has 23 total lines * 80 cols = 1840
+          ;;     (body height is 22 -> 1760). 1800 must snap; 1850 must not.
+          (switch-to-buffer (get-buffer-create "*cws-cutoff*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (insert (make-string 2000 ?a) "\n")
+          (goto-char 1820)
+          (set-window-start (selected-window) 1801)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'cutoff-1800 (window-start) (point)) log)
+          (goto-char 1870)
+          (set-window-start (selected-window) 1851)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'cutoff-1850 (window-start) (point)) log)
+
+          ;; 14. Selective-display hidden indented line (xdisp.c:7819-7822):
+          ;;     reseat_at_previous_visible_line_start skips lines indented
+          ;;     beyond selective-display.
+          (switch-to-buffer (get-buffer-create "*cws-selective*"))
+          (erase-buffer)
+          (setq-local truncate-lines nil)
+          (setq-local selective-display 2)
+          (insert "top " (make-string 70 ?t) "\n"
+                  "    hidden " (make-string 40 ?h) "\n")
+          (goto-char 115)
+          (set-window-start (selected-window) 90)
+          (force-window-update)
+          (redisplay t)
+          (push (list 'selective-display-snap (window-start) (point)) log)
+
           (with-temp-file out
             (let ((print-length nil) (print-level nil))
               (prin1 (nreverse log) (current-buffer))
