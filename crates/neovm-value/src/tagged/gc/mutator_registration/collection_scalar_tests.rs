@@ -60,6 +60,7 @@ fn stopped_scalar_fold_preserves_history_and_rebases_real_live_credits_once() {
         heap.heap_identity(),
         YoungRegistrationId::issue_parallel(heap.heap_identity()).unwrap(),
         0,
+        heap._satb_layout_reserve.parallel_remembered_tracker(),
     )
     .unwrap();
     // Split existing physical credits, rather than inventing live objects.

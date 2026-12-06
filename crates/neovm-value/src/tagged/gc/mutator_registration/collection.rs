@@ -712,6 +712,8 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             Ok(state) => state,
             Err(_) => {
                 self.registry().poison();
+                // Poison-only: era is permanently unusable, so retaining any
+                // debug/test-support `TrackedRememberedSet` counts is benign.
                 std::mem::forget(refrozen);
                 for (_, outcome) in outcomes {
                     if let Ok(closed) = outcome {
@@ -731,6 +733,8 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                 .install(legacy_entry.key.heap, legacy_entry.young, refrozen)
         } {
             self.registry().poison();
+            // Poison-only: era is permanently unusable, so retaining any
+            // debug/test-support `TrackedRememberedSet` counts is benign.
             std::mem::forget(failure.image);
             drop(state);
             for (_, outcome) in outcomes {
@@ -1094,6 +1098,7 @@ fn reinstall_legacy_or_poison(
         Ok(guard) => guard,
         Err(_) => {
             registry.poison();
+            // Poison-only: retaining `TrackedRememberedSet` counts is benign.
             std::mem::forget(image);
             return;
         }
@@ -1106,6 +1111,7 @@ fn reinstall_legacy_or_poison(
             .install(legacy_entry.key.heap, legacy_entry.young, image)
     } {
         registry.poison();
+        // Poison-only: retaining `TrackedRememberedSet` counts is benign.
         std::mem::forget(reinstall.image);
     }
 }
@@ -1435,6 +1441,9 @@ impl Drop for ImageSession<'_> {
     fn drop(&mut self) {
         if !self.restored {
             self.registry.poison();
+            // Poison-only: era is permanently unusable, so retaining any
+            // debug/test-support `TrackedRememberedSet` counts inside these
+            // forgotten images and work batches is benign.
             for (_, image) in &mut self.images {
                 if let Some(image) = image.take() {
                     std::mem::forget(image);
@@ -1645,7 +1654,13 @@ mod post_swap_tests {
         let entry_a = synthetic_entry(id_a, peer_young_a, 1);
 
         // 1. Cross-heap image placed under `entry_a` (wrong heap & wrong log ID).
-        let mut foreign_owner = OwnerGcState::new(id_b, foreign_young_b, 0).unwrap();
+        let mut foreign_owner = OwnerGcState::new(
+            id_b,
+            foreign_young_b,
+            0,
+            heap_b._satb_layout_reserve.parallel_remembered_tracker(),
+        )
+        .unwrap();
         // SAFETY: fresh empty owner in unit test.
         let foreign_image = unsafe { foreign_owner.publish() }.unwrap();
         let mut peers = vec![(Arc::clone(&entry_a), Some(foreign_image))];
@@ -1660,7 +1675,13 @@ mod post_swap_tests {
         assert_eq!(err, RendezvousError::Loan);
 
         // 2. Same-heap image from a different registration placed under `entry_a`.
-        let mut other_owner = OwnerGcState::new(id_a, other_young_a, 0).unwrap();
+        let mut other_owner = OwnerGcState::new(
+            id_a,
+            other_young_a,
+            0,
+            heap_a._satb_layout_reserve.parallel_remembered_tracker(),
+        )
+        .unwrap();
         // SAFETY: fresh empty owner in unit test.
         let other_image = unsafe { other_owner.publish() }.unwrap();
         let mut peers = vec![(Arc::clone(&entry_a), Some(other_image))];
@@ -1675,7 +1696,13 @@ mod post_swap_tests {
         assert_eq!(err, RendezvousError::Loan);
 
         // 3. Matching registration ID succeeds on the same heap.
-        let mut matching_owner = OwnerGcState::new(id_a, peer_young_a, 0).unwrap();
+        let mut matching_owner = OwnerGcState::new(
+            id_a,
+            peer_young_a,
+            0,
+            heap_a._satb_layout_reserve.parallel_remembered_tracker(),
+        )
+        .unwrap();
         // SAFETY: fresh empty owner in unit test.
         let matching_image = unsafe { matching_owner.publish() }.unwrap();
         let mut peers = vec![(entry_a, Some(matching_image))];

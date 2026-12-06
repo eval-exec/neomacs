@@ -934,10 +934,14 @@ pub(in crate::tagged::gc) struct ParallelRememberedTracker {
 
 #[cfg(any(test, feature = "test-support", debug_assertions))]
 impl ParallelRememberedTracker {
-    pub(super) fn new() -> Self {
+    pub(in crate::tagged::gc) fn new() -> Self {
         Self {
             counts: std::sync::Arc::new(std::sync::Mutex::new(FxHashMap::default())),
         }
+    }
+
+    pub(in crate::tagged::gc) fn same_tracker(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.counts, &other.counts)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, FxHashMap<usize, usize>> {
@@ -961,15 +965,27 @@ impl ParallelRememberedTracker {
         }
     }
 
+    pub(in crate::tagged::gc) fn remove_word(&self, bits: usize) {
+        self.remove_words(std::iter::once(bits));
+    }
+
     pub(in crate::tagged::gc) fn remove_words(&self, words: impl Iterator<Item = usize>) {
         let mut counts = self.lock();
         for bits in words {
-            if let std::collections::hash_map::Entry::Occupied(mut entry) = counts.entry(bits) {
-                let remaining = entry.get().saturating_sub(1);
-                if remaining == 0 {
-                    entry.remove();
-                } else {
-                    *entry.get_mut() = remaining;
+            match counts.entry(bits) {
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    let remaining = *entry.get() - 1;
+                    if remaining == 0 {
+                        entry.remove();
+                    } else {
+                        *entry.get_mut() = remaining;
+                    }
+                }
+                std::collections::hash_map::Entry::Vacant(_) => {
+                    debug_assert!(
+                        false,
+                        "parallel remembered tracker missing expected entry {bits:#x}"
+                    );
                 }
             }
         }
@@ -987,40 +1003,50 @@ impl ParallelRememberedTracker {
 
 /// RAII owner of a container's contribution to [`ParallelRememberedTracker`].
 ///
-/// Moving tracked words between containers (`take_all`, `merge_from`) transfers
-/// ownership without touching the mutex. Dropping or clearing decrements every
-/// remaining word from the heap's tracker.
+/// Always bound to its heap's tracker at construction (unbound state is
+/// unrepresentable). Moving tracked words between containers (`take_all`,
+/// `merge_from`) transfers ownership without touching the mutex. Dropping or
+/// clearing decrements every remaining word from the heap's tracker.
 #[cfg(any(test, feature = "test-support", debug_assertions))]
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(in crate::tagged::gc) struct TrackedRememberedSet {
-    tracker: Option<ParallelRememberedTracker>,
+    tracker: ParallelRememberedTracker,
     words: Vec<usize>,
 }
 
 #[cfg(any(test, feature = "test-support", debug_assertions))]
 impl TrackedRememberedSet {
+    pub(in crate::tagged::gc) fn new(tracker: ParallelRememberedTracker) -> Self {
+        Self {
+            tracker,
+            words: Vec::new(),
+        }
+    }
+
     pub(in crate::tagged::gc) fn with_words(
         tracker: ParallelRememberedTracker,
         words: impl IntoIterator<Item = usize>,
     ) -> Self {
         let words: Vec<usize> = words.into_iter().collect();
         tracker.add_words(&words);
-        Self {
-            tracker: Some(tracker),
-            words,
-        }
-    }
-
-    pub(in crate::tagged::gc) fn bind_tracker(&mut self, tracker: ParallelRememberedTracker) {
-        debug_assert!(self.words.is_empty());
-        self.tracker = Some(tracker);
+        Self { tracker, words }
     }
 
     pub(in crate::tagged::gc) fn record(&mut self, bits: usize) {
-        if let Some(tracker) = &self.tracker {
-            tracker.add_word(bits);
-            self.words.push(bits);
-        }
+        self.tracker.add_word(bits);
+        self.words.push(bits);
+    }
+
+    /// Undo the immediately preceding [`Self::record`] when a speculative
+    /// pre-CAS registration loses `claim_remembered()`.
+    pub(in crate::tagged::gc) fn undo_last(&mut self, bits: usize) {
+        let popped = self.words.pop();
+        debug_assert_eq!(
+            popped,
+            Some(bits),
+            "undo_last must match the immediately preceding record"
+        );
+        self.tracker.remove_word(bits);
     }
 
     pub(in crate::tagged::gc) fn take_all(&mut self) -> Self {
@@ -1031,9 +1057,10 @@ impl TrackedRememberedSet {
     }
 
     pub(in crate::tagged::gc) fn merge_from(&mut self, mut other: Self) {
-        if self.tracker.is_none() {
-            self.tracker = other.tracker.take();
-        }
+        debug_assert!(
+            self.tracker.same_tracker(&other.tracker),
+            "cannot merge TrackedRememberedSet across distinct heap trackers"
+        );
         self.words.append(&mut other.words);
     }
 
@@ -1041,11 +1068,7 @@ impl TrackedRememberedSet {
         if self.words.is_empty() {
             return;
         }
-        if let Some(tracker) = &self.tracker {
-            tracker.remove_words(self.words.drain(..));
-        } else {
-            self.words.clear();
-        }
+        self.tracker.remove_words(self.words.drain(..));
     }
 }
 

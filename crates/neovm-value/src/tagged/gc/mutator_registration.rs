@@ -1776,6 +1776,8 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                 Ok(Some(img)) => img,
                 Ok(None) => {
                     // SAFETY: returning untouched legacy image taken above.
+                    // Poison-only: era is poisoned immediately below, so any
+                    // forgotten `TrackedRememberedSet` counts are benign.
                     if let Err(reinstall) = unsafe {
                         legacy
                             .image
@@ -1788,6 +1790,8 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                 }
                 Err(error) => {
                     // SAFETY: returning untouched legacy image taken above.
+                    // Poison-only: era is poisoned immediately below, so any
+                    // forgotten `TrackedRememberedSet` counts are benign.
                     if let Err(reinstall) = unsafe {
                         legacy
                             .image

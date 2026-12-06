@@ -30,24 +30,6 @@ use crate::tagged::value::{TAG_MASK, TaggedValue};
 use crate::value::HashTableStorage;
 use crate::value::LispHashTable;
 
-/// The owner-state pointer a [`TableMut`] mint keeps for growth charging.
-///
-/// Null when the owner carries no local GC state (it has not yet run): a
-/// growth charge during such an edit bills no one, matching how the
-/// registry sums only states that exist.
-#[cfg(not(any(test, feature = "test-support", debug_assertions)))]
-fn owner_gc_ptr(owner: &mut Mutator<'_>) -> *mut MutatorGcState {
-    owner
-        .local
-        .as_deref_mut()
-        .map_or(std::ptr::null_mut(), |state| {
-            // SAFETY: the caller passes the owner from the lease's `'a`
-            // `RunAccess` borrow. That `'a` borrow is the validity proof:
-            // it keeps this box alive and immovable for the whole lease.
-            unsafe { addr_of_mut!(state.hot) }
-        })
-}
-
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use super::authority_word::WRITER;
 #[cfg(test)]
@@ -435,13 +417,16 @@ impl TableMut<'_> {
         let ptr = table_object(table)?;
         // The `'a` borrow of `access` is the validity proof for `owner_gc`:
         // the owner's box cannot move while this lease lives.
-        #[cfg(not(any(test, feature = "test-support", debug_assertions)))]
-        let owner_gc = owner_gc_ptr(access.owner);
+        let mut owner_gc = std::ptr::null_mut();
         #[cfg(any(test, feature = "test-support", debug_assertions))]
-        let (owner_gc, tracked_remset) = match access.owner.local.as_deref_mut() {
-            Some(state) => (addr_of_mut!(state.hot), Some(&mut state.tracked_remset)),
-            None => (std::ptr::null_mut(), None),
-        };
+        let mut tracked_remset = None;
+        if let Some(state) = access.owner.local.as_deref_mut() {
+            owner_gc = addr_of_mut!(state.hot);
+            #[cfg(any(test, feature = "test-support", debug_assertions))]
+            {
+                tracked_remset = Some(&mut state.tracked_remset);
+            }
+        }
         // SAFETY: the mint validated the object; hydration happens inside
         // the serial edit body itself, under WRITER.
         unsafe {
@@ -507,11 +492,19 @@ impl TableMut<'_> {
                     if header.generation.permanent() {
                         (*owner_gc).r_mapped_seen.insert(self.value.bits());
                     }
+                    // Register in the debug/test-support tracker BEFORE the
+                    // `claim_remembered()` CAS so no observer can ever see
+                    // `Logged` ahead of tracker membership; undo if CAS loses.
+                    #[cfg(any(test, feature = "test-support", debug_assertions))]
+                    if let Some(tracked) = self.tracked_remset.as_deref_mut() {
+                        tracked.record(self.value.bits());
+                    }
                     if header.claim_remembered() {
                         (*owner_gc).remset.push(self.value);
+                    } else {
                         #[cfg(any(test, feature = "test-support", debug_assertions))]
                         if let Some(tracked) = self.tracked_remset.as_deref_mut() {
-                            tracked.record(self.value.bits());
+                            tracked.undo_last(self.value.bits());
                         }
                     }
                 }

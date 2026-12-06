@@ -105,14 +105,14 @@ impl<'era> MutatorPermit<'era> {
                 self.registry.validate(&state, self.entry.key)?;
             }
             // All confined buffers are created HERE, never on the sender.
-            #[cfg_attr(
-                not(any(test, feature = "test-support", debug_assertions)),
-                allow(unused_mut)
-            )]
-            let mut local = OwnerGcState::new(heap, self.entry.young, self.root_capacity)
-                .map_err(RegistrationError::from)?;
-            #[cfg(any(test, feature = "test-support", debug_assertions))]
-            local.bind_parallel_remembered(self.registry.parallel_remembered.clone());
+            let local = OwnerGcState::new(
+                heap,
+                self.entry.young,
+                self.root_capacity,
+                #[cfg(any(test, feature = "test-support", debug_assertions))]
+                self.registry.parallel_remembered.clone(),
+            )
+            .map_err(RegistrationError::from)?;
             let local = Box::new(local);
             let gate = self.registry.lock()?;
             let entry = self.registry.validate(&gate, self.entry.key)?;

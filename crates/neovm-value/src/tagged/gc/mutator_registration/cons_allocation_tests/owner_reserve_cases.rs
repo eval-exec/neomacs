@@ -3421,6 +3421,12 @@ pub(super) fn owner_cons_reserve_grant_preserves_remembered_membership_across_se
                     let key = table_key.to_hash_key(&HashTableTest::Eq);
                     ht.data.insert(key, table_key, v);
                 });
+                // Second edit on the already-Logged table exercises the pre-CAS
+                // record -> CAS-false -> undo_last path (no leaked count).
+                lease.edit(|ht| {
+                    let key = Value::fixnum(778).to_hash_key(&HashTableTest::Eq);
+                    ht.data.insert(key, Value::fixnum(778), Value::fixnum(1));
+                });
             });
             v
         };
@@ -3458,12 +3464,27 @@ pub(super) fn owner_cons_reserve_grant_preserves_remembered_membership_across_se
                 heap._satb_layout_reserve.parallel_remembered_is_empty(),
                 "parallel remembered tracker must be empty after stopped collection"
             );
-            assert!(heap.value_is_old_for_test(young_child_a2));
-            assert!(heap.value_is_old_for_test(young_table_val));
-            assert_eq!(young_child_a2.cons_car(), Value::fixnum(201));
-            assert_eq!(young_child_a2.cons_cdr(), Value::fixnum(202));
-            assert_eq!(young_table_val.cons_car(), Value::fixnum(301));
-            assert_eq!(young_table_val.cons_cdr(), Value::fixnum(302));
+            // Check block registration + live/old trailer bitmaps BEFORE
+            // dereferencing either cons cell (so a regression that swept a
+            // child fails cleanly instead of reading freed memory).
+            for (label, cell, expected_car, expected_cdr) in [
+                ("entry-0 frozen remset child", young_child_a2, 201, 202),
+                ("peer TableMut remset child", young_table_val, 301, 302),
+            ] {
+                let (trailer, idx) = heap
+                    .old_cons_trailer(cell)
+                    .unwrap_or_else(|| panic!("{label} block was swept"));
+                assert!(
+                    trailer.is_live_generational(idx),
+                    "{label} was swept instead of surviving minor GC"
+                );
+                assert!(
+                    trailer.is_old(idx),
+                    "{label} was not promoted to the old generation"
+                );
+                assert_eq!(cell.cons_car(), Value::fixnum(expected_car));
+                assert_eq!(cell.cons_cdr(), Value::fixnum(expected_cdr));
+            }
             heap.assert_remembered_membership_for_test(vec_owner);
             heap.assert_remembered_membership_for_test(table_owner);
         }

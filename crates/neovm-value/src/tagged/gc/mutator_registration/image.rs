@@ -406,6 +406,8 @@ impl OwnerGcState {
         heap: HeapIdentity,
         id: YoungRegistrationId,
         root_capacity: usize,
+        #[cfg(any(test, feature = "test-support", debug_assertions))]
+        tracker: ParallelRememberedTracker,
     ) -> Result<Self, ImageError> {
         if id.heap_identity() != heap {
             return Err(YoungRegistryError::WrongHeap.into());
@@ -428,13 +430,8 @@ impl OwnerGcState {
             numeric: super::numeric_allocation::NumericOwnerBook::new(),
             user_test_holds: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             #[cfg(any(test, feature = "test-support", debug_assertions))]
-            tracked_remset: TrackedRememberedSet::default(),
+            tracked_remset: TrackedRememberedSet::new(tracker),
         })
-    }
-
-    #[cfg(any(test, feature = "test-support", debug_assertions))]
-    pub(super) fn bind_parallel_remembered(&mut self, tracker: ParallelRememberedTracker) {
-        self.tracked_remset.bind_tracker(tracker);
     }
 
     pub(in crate::tagged::gc) fn validate_publication(&self) -> Result<(), ImageError> {

@@ -62,7 +62,13 @@ fn push_satb_for_test(
 }
 
 fn owner(heap: HeapIdentity) -> OwnerGcState {
-    OwnerGcState::new(heap, YoungRegistrationId::issue_parallel(heap).unwrap(), 4).unwrap()
+    OwnerGcState::new(
+        heap,
+        YoungRegistrationId::issue_parallel(heap).unwrap(),
+        4,
+        super::super::mutator_gc::ParallelRememberedTracker::new(),
+    )
+    .unwrap()
 }
 
 fn seed_scalar_facts(owner: &mut OwnerGcState) {
