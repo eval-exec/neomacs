@@ -5064,7 +5064,7 @@ fn replace_accessible_portion_for_insert_file_contents(
     if hide_visited_file_name_during_replace {
         eval.try_specbind_or_unwind_to(specpdl_count, intern("buffer-file-name"), Value::NIL)?;
     }
-    let replace_result = (|| -> Result<FileReplaceResult, Flow> {
+    let replace_result = (|| -> Result<i64, Flow> {
         signal_and_delete_file_replace_region(eval, current_id, delete_range, signal_hooks)?;
         signal_and_insert_file_replace_text(
             eval,
@@ -5081,21 +5081,19 @@ fn replace_accessible_portion_for_insert_file_contents(
             same_at_end_char,
             inserted_chars,
         )?;
-        defer_file_replace_point(
-            eval,
-            current_id,
-            inserted_chars as i64,
-            delete_range.start(),
-        )
+        Ok(inserted_chars as i64)
     })();
-    finish_inserted_count_scope(eval, specpdl_count, replace_result)
+    let inserted_chars = finish_inserted_count_scope(eval, specpdl_count, replace_result)?;
+    // Finish the temporary filename binding before handing point ownership
+    // to the outer callback pipeline.
+    defer_file_replace_point(eval, current_id, inserted_chars, delete_range.start())
 }
 
-fn finish_inserted_count_scope<T>(
+fn finish_inserted_count_scope(
     eval: &mut Context,
     specpdl_count: usize,
-    result: Result<T, Flow>,
-) -> Result<T, Flow> {
+    result: Result<i64, Flow>,
+) -> Result<i64, Flow> {
     match result {
         Ok(inserted) => eval
             .unbind_to_with_result(specpdl_count, Ok(Value::NIL))
