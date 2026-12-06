@@ -167,7 +167,10 @@ fn expect_buffers(
 ) -> Result<(), String> {
     let state = wait_for_state(artifacts, stage, primary.len() + secondary.len(), finished)?;
     fs::write(
-        artifacts.join(format!("{stage}.json")),
+        artifacts.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{stage}.json"))
+                .expect("relative test fixture path"),
+        ),
         serde_json::to_string_pretty(&state).unwrap(),
     )
     .map_err(|error| error.to_string())?;

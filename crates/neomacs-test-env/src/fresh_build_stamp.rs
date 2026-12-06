@@ -798,10 +798,19 @@ mod tests {
         )
         .expect("loadup");
         for name in ["loaddefs", "subr", "simple"] {
-            fs::write(lisp_root.join(format!("{name}.el")), format!(";; {name}\n"))
-                .expect("source");
             fs::write(
-                lisp_root.join(format!("{name}.elc")),
+                lisp_root.join(
+                    crate::RelativeTestPath::new(format!("{name}.el"))
+                        .expect("relative test fixture path"),
+                ),
+                format!(";; {name}\n"),
+            )
+            .expect("source");
+            fs::write(
+                lisp_root.join(
+                    crate::RelativeTestPath::new(format!("{name}.elc"))
+                        .expect("relative test fixture path"),
+                ),
                 format!(";ELC {name}\n"),
             )
             .expect("bytecode");
@@ -1007,10 +1016,17 @@ mod tests {
             "leim/leim-list.el",
             "site-load.el",
         ] {
-            if let Some(parent) = root.join(name).parent() {
+            if let Some(parent) = root
+                .join(crate::RelativeTestPath::new(name).expect("relative test fixture path"))
+                .parent()
+            {
                 fs::create_dir_all(parent).expect("parent");
             }
-            fs::write(root.join(name), "").expect("source");
+            fs::write(
+                root.join(crate::RelativeTestPath::new(name).expect("relative test fixture path")),
+                "",
+            )
+            .expect("source");
         }
         let sources = parse_preloaded_sources_from_str(
             "(load \"subr\")\n  (load \"emacs-lisp/cl-lib\")\n(load \"ldefs-boot.el\")\n\

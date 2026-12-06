@@ -204,7 +204,10 @@ fn cursor_replay_reused_rows(stats: &str) -> bool {
 #[test]
 fn fresh_run_dir_never_keeps_a_previous_runs_files() {
     let backend_dir = neomacs_test_env::TestScratchDir::new("gui-stale-output-fixture").unwrap();
-    let stale_dir = backend_dir.join(format!("run-{}", std::process::id()));
+    let stale_dir = backend_dir.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("run-{}", std::process::id()))
+            .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&stale_dir).unwrap();
     // The files a previous run with the same pid would have left behind.
     fs::write(stale_dir.join("layout-stats.log"), "stale telemetry").unwrap();

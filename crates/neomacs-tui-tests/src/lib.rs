@@ -221,7 +221,10 @@ impl TuiTempDirectory {
             .prefix(prefix)
             .tempdir()
             .expect("create TUI fixture parent directory");
-        let path = owner.path().join(directory_name);
+        let path = owner.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(directory_name)
+                .expect("relative test fixture path"),
+        );
         std::fs::create_dir(&path).expect("create nested TUI fixture directory");
         Self {
             _owner: owner,

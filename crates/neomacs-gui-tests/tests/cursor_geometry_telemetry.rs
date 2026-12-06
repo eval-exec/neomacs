@@ -87,8 +87,14 @@ fn cursor_geometry_log_places_the_drawn_cursor_on_the_row_under_point() {
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let run_dir = artifacts
-        .join(backend.slug())
-        .join(format!("run-{}", std::process::id()));
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(backend.slug())
+                .expect("relative test fixture path"),
+        )
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("run-{}", std::process::id()))
+                .expect("relative test fixture path"),
+        );
     match fs::remove_dir_all(&run_dir) {
         Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}

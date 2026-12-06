@@ -419,7 +419,13 @@ fn imageless_gui_startup_runs_early_init_once_on_the_live_gui_terminal() {
 
     let artifact_root = neomacs_test_env::TestScratchDir::new("gui-real-gui-smoke")
         .expect("create owned GUI scratch");
-    let staged_dir = artifact_root.join(format!("issue-316-imageless-bin-{}", std::process::id()));
+    let staged_dir = artifact_root.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "issue-316-imageless-bin-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     if staged_dir.exists() {
         std::fs::remove_dir_all(&staged_dir).expect("clear owned imageless binary staging dir");
     }
@@ -611,8 +617,17 @@ fn real_gui_image_size_oracle_matches_gnu_emacs() {
     // Per-run result directory: a loaded failure must not be overwritten by a
     // later quiet rerun before its diff is inspected (B74A-1 evidence loss).
     let dir = artifact_root
-        .join(backend.slug())
-        .join(format!("image-size-oracle-{}", std::process::id()));
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(backend.slug())
+                .expect("relative test fixture path"),
+        )
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "image-size-oracle-{}",
+                std::process::id()
+            ))
+            .expect("relative test fixture path"),
+        );
     std::fs::create_dir_all(&dir).unwrap();
     let gnu_result_path = dir.join("image-size-oracle.gnu-result.el");
     let neomacs_result_path = dir.join("image-size-oracle.neomacs-result.el");
@@ -716,8 +731,17 @@ fn real_gui_font_info_cache_staleness_oracle_matches_gnu_emacs() {
     let artifact_root = neomacs_test_env::TestScratchDir::new("gui-real-gui-smoke")
         .expect("create owned GUI scratch");
     let dir = artifact_root
-        .join(backend.slug())
-        .join(format!("font-info-cache-oracle-{}", std::process::id()));
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(backend.slug())
+                .expect("relative test fixture path"),
+        )
+        .join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "font-info-cache-oracle-{}",
+                std::process::id()
+            ))
+            .expect("relative test fixture path"),
+        );
     std::fs::create_dir_all(&dir).unwrap();
 
     let base_fc = std::env::var("FONTCONFIG_FILE")

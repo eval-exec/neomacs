@@ -211,7 +211,10 @@ fn run_editor(
     spec.env
         .retain(|(key, _)| !READBACK_ENV.contains(&key.as_str()));
     fs::write(
-        dir.join(format!("{editor}-capture-command.json")),
+        dir.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{editor}-capture-command.json"))
+                .expect("relative test fixture path"),
+        ),
         serde_json::to_vec_pretty(&json!({"program":spec.program,"args":spec.args,"env":spec.env}))
             .unwrap(),
     )
@@ -316,7 +319,14 @@ fn run_editor(
         fs::read_to_string(&files.stderr).unwrap()
     );
     let log = strip_ansi(&log);
-    fs::write(dir.join(format!("{editor}-combined.log")), &log).unwrap();
+    fs::write(
+        dir.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{editor}-combined.log"))
+                .expect("relative test fixture path"),
+        ),
+        &log,
+    )
+    .unwrap();
     // Single-glyph failures carry charcode; composed failures carry text.
     // Both must stay failures in this test, even when the renderer memoizes
     // the first failure and suppresses subsequent identical diagnostics.

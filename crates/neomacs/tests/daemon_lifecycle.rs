@@ -168,7 +168,10 @@ impl Fixture {
             .tempdir()
             .unwrap();
         for dir in ["home", "runtime", "config", "data", "cache", "tmp"] {
-            fs::create_dir(root.path().join(dir)).unwrap();
+            fs::create_dir(root.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(dir).expect("relative test fixture path"),
+            ))
+            .unwrap();
             fs::set_permissions(root.path().join(dir), fs::Permissions::from_mode(0o700)).unwrap();
         }
         let background = BackgroundOwner::new(root.path().to_owned());

@@ -147,7 +147,9 @@ fn check_case(backend: GuiBackend, editor: Editor, case: StartupCase) {
         u64::from_ne_bytes(nonce)
     );
     let temporary = neomacs_test_env::TestScratchDir::new("gui-init-directory").unwrap();
-    let init = temporary.join(&identity);
+    let init = temporary.join(
+        ::neomacs_test_env::RelativeTestPath::new(&identity).expect("relative test fixture path"),
+    );
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-startup-state").unwrap();
     fs::create_dir_all(&init).unwrap();
     fs::create_dir_all(&artifacts).unwrap();
@@ -159,10 +161,16 @@ fn check_case(backend: GuiBackend, editor: Editor, case: StartupCase) {
     let ready = artifacts.join("early-init-ready.json");
     let invalid_frame_ready = artifacts.join("invalid-frame-ready.json");
     let flood_progress = artifacts.join("initial-command-progress.json");
-    let release = temporary.join(format!("{identity}.release"));
+    let release = temporary.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{identity}.release"))
+            .expect("relative test fixture path"),
+    );
     let invisible_ready = artifacts.join("invisible-initial-ready.json");
     let visible_ready = artifacts.join("visible-initial-ready.json");
-    let visible_ack = temporary.join(format!("{identity}.visible-ack"));
+    let visible_ack = temporary.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!("{identity}.visible-ack"))
+            .expect("relative test fixture path"),
+    );
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

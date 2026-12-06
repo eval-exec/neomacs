@@ -501,7 +501,12 @@ fn tool(env: &[(String, String)], program: &str, args: &[&str]) -> Output {
 }
 
 fn log(artifacts: &Path, name: &str) -> Stdio {
-    Stdio::from(fs::File::create(artifacts.join(name)).unwrap())
+    Stdio::from(
+        fs::File::create(artifacts.join(
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"),
+        ))
+        .unwrap(),
+    )
 }
 
 fn poll<T>(description: &str, mut observe: impl FnMut() -> Option<T>) -> T {

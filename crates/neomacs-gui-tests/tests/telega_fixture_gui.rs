@@ -757,7 +757,13 @@ impl Fixture {
             "telega-db",
             "empty-elpa",
         ] {
-            fs::create_dir_all(root.join(directory)).expect("create fixture subdirectory");
+            fs::create_dir_all(
+                root.join(
+                    ::neomacs_test_env::RelativeTestPath::new(directory)
+                        .expect("relative test fixture path"),
+                ),
+            )
+            .expect("create fixture subdirectory");
         }
         let runtime = OwnedRuntimeDirectory::create(&root).expect("create owned runtime directory");
 

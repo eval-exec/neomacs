@@ -44,8 +44,22 @@ fn default_family_fallback_realization_and_height_remap_match_attested_gnu() {
         .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     for (name, binary) in [("gnu", &gnu), ("neo", &neo)] {
         let version = Command::new(binary).arg("--version").output().unwrap();
-        fs::write(dir.join(format!("{name}-version.stdout")), &version.stdout).unwrap();
-        fs::write(dir.join(format!("{name}-version.stderr")), &version.stderr).unwrap();
+        fs::write(
+            dir.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}-version.stdout"))
+                    .expect("relative test fixture path"),
+            ),
+            &version.stdout,
+        )
+        .unwrap();
+        fs::write(
+            dir.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}-version.stderr"))
+                    .expect("relative test fixture path"),
+            ),
+            &version.stderr,
+        )
+        .unwrap();
         assert!(version.status.success(), "{version:?}");
     }
     let configs = [

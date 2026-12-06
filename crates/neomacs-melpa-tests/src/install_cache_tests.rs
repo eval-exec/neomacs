@@ -154,12 +154,18 @@ fn concurrent_scenarios_build_a_native_module_once() {
     let repository = fixture_root.join("repository");
     fs::create_dir_all(&repository).expect("create native-cache fixture repository");
     fs::write(
-        repository.join(format!("{package}.el")),
+        repository.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{package}.el"))
+                .expect("relative test fixture path"),
+        ),
         fixture_source(&package, &build_log, &start_log),
     )
     .expect("write fixture package source");
     fs::write(
-        repository.join(format!("{package}.c")),
+        repository.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{package}.c"))
+                .expect("relative test fixture path"),
+        ),
         "int neomacs_native_cache_fixture(void) { return 0; }\n",
     )
     .expect("write fixture native source");

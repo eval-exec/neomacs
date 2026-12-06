@@ -5257,11 +5257,14 @@ fn vm_buffer_identity_builtins_use_shared_runtime_state() {
     )
     .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let path = scratch.path().to_path_buf().join(format!(
-        "neovm-vm-gfb-{}-{}",
-        std::process::id(),
-        "shared"
-    ));
+    let path = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neovm-vm-gfb-{}-{}",
+            std::process::id(),
+            "shared"
+        ))
+        .expect("relative test fixture path"),
+    );
     std::fs::write(&path, b"vm-gfb").expect("write test file");
     let file = path.to_string_lossy().to_string();
     let default_dir = format!("{}/", path.parent().unwrap().to_string_lossy());

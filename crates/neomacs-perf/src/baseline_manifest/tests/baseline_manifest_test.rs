@@ -1215,7 +1215,10 @@ fn baseline_manifest_rejects_empty_optional_provenance_fields() {
         ("pgo_profile", "\t\n"),
         ("codegen_settings", "  "),
     ] {
-        let path = dir.path().join(format!("empty-{field}.json"));
+        let path = dir.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("empty-{field}.json"))
+                .expect("relative test fixture path"),
+        );
         let json = serde_json::json!({
             "schema_version": 1,
             "version": "v0.0.21-release",

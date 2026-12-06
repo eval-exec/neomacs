@@ -112,7 +112,10 @@ fn early_init_image_cache_queries_complete_through_gui_startup_against_gnu() {
             "XDG_DATA_HOME",
             "XDG_STATE_HOME",
         ] {
-            let directory = owned.join(key.to_ascii_lowercase());
+            let directory = owned.join(
+                ::neomacs_test_env::RelativeTestPath::new(key.to_ascii_lowercase())
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).unwrap();
             plan = plan.with_env(key, directory.to_string_lossy());
         }

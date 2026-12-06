@@ -891,14 +891,17 @@ fn custom_toolbar_icon_directory_marks_every_authored_size_as_a_vector() {
     .expect("create owned test scratch");
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     eval.setup_thread_locals();
-    let dir = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neomacs-toolbar-custom-{}", std::process::id()));
+    let dir = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neomacs-toolbar-custom-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     std::fs::create_dir_all(&dir).expect("create custom icon directory");
     for size in [16, 20, 24] {
         std::fs::write(
-            dir.join(format!("open{size}.svg")),
+            dir.join(::neomacs_test_env::RelativeTestPath::new(format!("open{size}.svg")).expect("relative test fixture path")),
             format!(
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{size}\" height=\"{size}\" viewBox=\"0 0 {size} {size}\"><rect x=\"1\" y=\"1\" width=\"2\" height=\"2\"/></svg>"
             ),

@@ -99,7 +99,10 @@ fn wave_compile_does_not_deadlock_on_undrained_pty() {
 
     let mut sources = Vec::new();
     for i in 0..8 {
-        let source = lisp_root.join(format!("mod{i}.el"));
+        let source = lisp_root.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("mod{i}.el"))
+                .expect("relative test fixture path"),
+        );
         fs::write(&source, format!("(provide 'mod{i})\n")).expect("write .el");
         sources.push(source);
     }
@@ -183,7 +186,10 @@ fn generated_leim_and_preloaded_waves_do_not_deadlock_on_undrained_pty() {
 
     let mut preloaded = Vec::new();
     for i in 0..6 {
-        let source = lisp_root.join(format!("pre{i}.el"));
+        let source = lisp_root.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("pre{i}.el"))
+                .expect("relative test fixture path"),
+        );
         fs::write(&source, format!("(provide 'pre{i})\n")).expect("write pre .el");
         preloaded.push(source);
     }

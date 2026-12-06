@@ -318,9 +318,12 @@ fn gnu_fixture(
     ));
     if std::env::var("UPDATE_EXPECT").as_deref() == Ok("1") {
         let script = test_spawn.tmpdir().join(
-            std::path::Path::new(&format!("../../tmp/switch-hoist-{name}-oracle.el"))
-                .file_name()
-                .expect("temporary script filename"),
+            ::neomacs_test_env::RelativeTestPath::new(
+                std::path::Path::new(&format!("../../tmp/switch-hoist-{name}-oracle.el"))
+                    .file_name()
+                    .expect("temporary script filename"),
+            )
+            .expect("relative test fixture path"),
         );
         std::fs::write(
             &script,

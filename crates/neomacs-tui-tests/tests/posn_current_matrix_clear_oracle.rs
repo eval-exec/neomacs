@@ -87,10 +87,13 @@ fn capture(program: PathBuf, gnu: bool, case: &str) -> (String, neomacs_test_env
     let artifacts = neomacs_test_env::TestScratchDir::new("posn-current-matrix-clear-captures")
         .expect("create matrix-clear capture artifacts");
     std::fs::write(
-        artifacts.join(format!(
-            "{case}-{}-full.el",
-            if gnu { "gnu" } else { "neo" }
-        )),
+        artifacts.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!(
+                "{case}-{}-full.el",
+                if gnu { "gnu" } else { "neo" }
+            ))
+            .expect("relative test fixture path"),
+        ),
         &contents,
     )
     .expect("retain strict GNU evidence before comparison");

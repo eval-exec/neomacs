@@ -584,7 +584,9 @@ mod linux {
         env: &[(String, String)],
         config: &Path,
     ) -> Editor {
-        let dir = directory(artifacts.join(name));
+        let dir = directory(artifacts.join(
+            ::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"),
+        ));
         fs::write(dir.join("phase"), "startup").unwrap();
         let mut command = Command::new(binary);
         command

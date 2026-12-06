@@ -118,11 +118,14 @@ fn check_pending_gpu(action: GpuStartupAction) {
 
     let root = neomacs_infra::workspace_root();
     let artifact_root = neomacs_test_env::TestScratchDir::new("gui-startup-state").unwrap();
-    let artifacts = artifact_root.join(format!(
-        "startup-pending-gpu-{}-{}",
-        action.as_ref(),
-        std::process::id()
-    ));
+    let artifacts = artifact_root.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "startup-pending-gpu-{}-{}",
+            action.as_ref(),
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     fs::create_dir_all(&artifacts).unwrap();
     // The Vulkan loader classifies paths without .json as directories. Its
     // manifest reader blocks in fopen before checking the file's size.
@@ -521,7 +524,13 @@ fn run_with_pending_font(action: PendingFontAction) -> neomacs_gui_tests::GuiRun
         PendingFontAction::LoseDisplay => "startup-display-loss-pending-font",
         PendingFontAction::Complete => "startup-complete-pending-font",
     };
-    let fifo = artifacts.join(format!("{scenario}-{}.fifo", std::process::id()));
+    let fifo = artifacts.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "{scenario}-{}.fifo",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     assert!(
         Command::new("mkfifo")
             .arg(&fifo)

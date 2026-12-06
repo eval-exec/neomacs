@@ -333,7 +333,10 @@ fn inject_sequence(
         show(&case3)
     );
     std::fs::write(
-        artifacts.join(format!("{label}-observations.txt")),
+        artifacts.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{label}-observations.txt"))
+                .expect("relative test fixture path"),
+        ),
         &summary,
     )
     .unwrap();

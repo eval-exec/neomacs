@@ -1,26 +1,23 @@
 use super::*;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-struct Fixture(PathBuf);
+struct Fixture {
+    path: PathBuf,
+    _scratch: neomacs_test_env::TestScratchDir,
+}
 impl Fixture {
     fn new(bytes: &[u8]) -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "neomacs-otf-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let scratch = neomacs_test_env::TestScratchDir::new("otf-cache-font")
+            .expect("create owned font fixture directory");
+        let path = scratch.join("font");
         std::fs::write(&path, bytes).unwrap();
-        Self(path)
+        Self {
+            path,
+            _scratch: scratch,
+        }
     }
     fn path(&self) -> &str {
-        self.0.to_str().unwrap()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        self.path.to_str().unwrap()
     }
 }
 
@@ -135,19 +132,19 @@ fn replacement_in_place_changes_and_failures_do_not_pin_stale_metadata() {
     let mut cache = OtfCapabilityCache::default();
     let mut reads = 0;
     let first = counted(&mut cache, font.path(), 0, &mut reads).unwrap();
-    let original_time = std::fs::metadata(&font.0).unwrap().modified().unwrap();
+    let original_time = std::fs::metadata(&font.path).unwrap().modified().unwrap();
     let replacement = Fixture::new(&sfnt(0, b"calt"));
-    std::fs::File::open(&replacement.0)
+    std::fs::File::open(&replacement.path)
         .unwrap()
         .set_times(std::fs::FileTimes::new().set_modified(original_time))
         .unwrap();
-    std::fs::rename(&replacement.0, &font.0).unwrap();
+    std::fs::rename(&replacement.path, &font.path).unwrap();
     let second = counted(&mut cache, font.path(), 0, &mut reads).unwrap();
     assert_ne!(first, second);
     assert_eq!(second.gsub[0].lang_syses[0].features, ["calt"]);
     // Same inode, same length, and restored mtime: ctime still invalidates.
-    std::fs::write(&font.0, sfnt(0, b"liga")).unwrap();
-    std::fs::File::open(&font.0)
+    std::fs::write(&font.path, sfnt(0, b"liga")).unwrap();
+    std::fs::File::open(&font.path)
         .unwrap()
         .set_times(std::fs::FileTimes::new().set_modified(original_time))
         .unwrap();
@@ -155,19 +152,19 @@ fn replacement_in_place_changes_and_failures_do_not_pin_stale_metadata() {
         counted(&mut cache, font.path(), 0, &mut reads),
         Some(first.clone())
     );
-    std::fs::write(&font.0, b"invalid font").unwrap();
+    std::fs::write(&font.path, b"invalid font").unwrap();
     assert_eq!(counted(&mut cache, font.path(), 0, &mut reads), None);
     let before = reads;
     assert_eq!(counted(&mut cache, font.path(), 0, &mut reads), None);
     assert_eq!(reads, before, "unchanged readable parse failure is cached");
-    std::fs::write(&font.0, sfnt(0, b"liga")).unwrap();
+    std::fs::write(&font.path, sfnt(0, b"liga")).unwrap();
     assert_eq!(
         counted(&mut cache, font.path(), 0, &mut reads),
         Some(first.clone())
     );
-    std::fs::remove_file(&font.0).unwrap();
+    std::fs::remove_file(&font.path).unwrap();
     assert_eq!(counted(&mut cache, font.path(), 0, &mut reads), None);
-    std::fs::write(&font.0, sfnt(0, b"liga")).unwrap();
+    std::fs::write(&font.path, sfnt(0, b"liga")).unwrap();
     assert_eq!(counted(&mut cache, font.path(), 0, &mut reads), Some(first));
 }
 

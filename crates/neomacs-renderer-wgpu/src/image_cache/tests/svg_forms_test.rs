@@ -34,7 +34,8 @@ fn with_file(bytes: &[u8], name: &str, test: impl FnOnce(&str)) {
         neomacs_test_env::TestScratchDir::new("svg-forms").expect("create SVG fixture scratch");
     let directory = scratch.path().to_path_buf();
     std::fs::create_dir_all(&directory).unwrap();
-    let path = directory.join(name);
+    let path = directory
+        .join(::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"));
     std::fs::write(&path, bytes).unwrap();
     test(path.to_str().unwrap());
     std::fs::remove_file(&path).unwrap();

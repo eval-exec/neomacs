@@ -143,7 +143,14 @@ fn run_ink_matrix(family: FamilyCase, cases: &[(&str, DisplayResources)]) {
         .output()
         .unwrap();
     for (name, bytes) in [("stdout", &check.stdout), ("stderr", &check.stderr)] {
-        fs::write(artifacts.join(format!("oracle-check.{name}")), bytes).unwrap();
+        fs::write(
+            artifacts.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("oracle-check.{name}"))
+                    .expect("relative test fixture path"),
+            ),
+            bytes,
+        )
+        .unwrap();
     }
     fs::write(artifacts.join("oracle-stamp.txt"), oracle.stamp()).unwrap();
     assert!(check.status.success(), "oracle check failed: {check:?}");
@@ -355,7 +362,10 @@ fn run_editor(
         )
     });
     fs::write(
-        dir.join(format!("{editor}-capture-command.json")),
+        dir.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{editor}-capture-command.json"))
+                .expect("relative test fixture path"),
+        ),
         serde_json::to_vec_pretty(&json!({
             "program":command.program, "args":command.args, "env":command.env
         }))

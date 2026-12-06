@@ -153,7 +153,10 @@ impl Fixture {
             .prefix("aot-retier-")
             .tempdir_in(scratch)
             .expect("workspace-local fixture directory");
-        let path = dir.path().join(aot::PRELOAD_SO_NAME);
+        let path = dir.path().join(
+            ::neomacs_test_env::RelativeTestPath::new(aot::PRELOAD_SO_NAME)
+                .expect("relative test fixture path"),
+        );
         if class == aot::PreloadClass::AtTierUp {
             link_call_glue_in_unit_host(&object, &path);
         } else {

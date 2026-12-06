@@ -218,12 +218,18 @@ fn fontconfig_frame_columns_follow_native_average_width_against_attested_gnu() {
     for (editor, binary) in [("gnu", &gnu), ("neo", &neo)] {
         let version = Command::new(binary).arg("--version").output().unwrap();
         fs::write(
-            dir.join(format!("{editor}-version.stdout")),
+            dir.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{editor}-version.stdout"))
+                    .expect("relative test fixture path"),
+            ),
             &version.stdout,
         )
         .unwrap();
         fs::write(
-            dir.join(format!("{editor}-version.stderr")),
+            dir.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{editor}-version.stderr"))
+                    .expect("relative test fixture path"),
+            ),
             &version.stderr,
         )
         .unwrap();

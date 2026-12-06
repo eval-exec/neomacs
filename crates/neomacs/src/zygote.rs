@@ -1250,10 +1250,13 @@ mod unix_impl {
                 "idle_shutdown_drains_queued_connection_instead_of_exiting",
             )
             .expect("create owned test scratch");
-            let dir = scratch
-                .path()
-                .to_path_buf()
-                .join(format!("nvz-idle-test-{}", std::process::id()));
+            let dir = scratch.path().to_path_buf().join(
+                ::neomacs_test_env::RelativeTestPath::new(format!(
+                    "nvz-idle-test-{}",
+                    std::process::id()
+                ))
+                .expect("relative test fixture path"),
+            );
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let sock = dir.join("z.sock");
@@ -1317,10 +1320,13 @@ mod unix_impl {
                 "idle_shutdown_keeps_accepting_when_unlink_fails_until_retry_",
             )
             .expect("create owned test scratch");
-            let dir = scratch
-                .path()
-                .to_path_buf()
-                .join(format!("nvz-unlk-test-{}", std::process::id()));
+            let dir = scratch.path().to_path_buf().join(
+                ::neomacs_test_env::RelativeTestPath::new(format!(
+                    "nvz-unlk-test-{}",
+                    std::process::id()
+                ))
+                .expect("relative test fixture path"),
+            );
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let sock = dir.join("z.sock");

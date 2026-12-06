@@ -285,7 +285,14 @@ fn aot_unit_index_skips_a_stale_build_fingerprint() {
     let stale_name = format!("{hash:032x}_{ABI_TAG:08x}_{}.so", "00".repeat(32));
     let wrong_tag_name = format!("{hash:032x}_{:08x}_{running}.so", ABI_TAG ^ 1);
     for name in [&current_name, &legacy_name, &stale_name, &wrong_tag_name] {
-        std::fs::write(dir.path().join(name), b"not a real object").expect("write");
+        std::fs::write(
+            dir.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            ),
+            b"not a real object",
+        )
+        .expect("write");
     }
     let indexed = super::index_aot_dir(dir.path());
     assert_eq!(indexed.len(), 1, "only this build's unit is indexed");
@@ -326,7 +333,14 @@ fn aot_unit_index_refuses_a_placeholder_fingerprint_with_foreign_vec_offsets() {
     );
     assert_ne!(live, foreign);
     for name in [&live, &fingerprint_only, &foreign] {
-        std::fs::write(dir.path().join(name), b"not a real object").expect("write");
+        std::fs::write(
+            dir.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            ),
+            b"not a real object",
+        )
+        .expect("write");
     }
     let indexed = super::index_aot_dir(dir.path());
     assert_eq!(indexed.len(), 1, "only the live slice pair is indexed");

@@ -338,7 +338,10 @@ impl<'a> Fixture<'a> {
     ) -> Self {
         let root = neomacs_infra::workspace_root();
         for name in ["home", "tmp", "runtime", "config", "data", "cache"] {
-            let path = isolation.join(name);
+            let path = isolation.join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir(&path).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         }

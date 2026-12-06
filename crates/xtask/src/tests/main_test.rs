@@ -987,7 +987,13 @@ fn windows_gstreamer_packager_accepts_official_pango_runtime_shape() {
         "pangowin32-1.0-0.dll",
     ];
     for dll in runtime_dlls {
-        fs::write(gst_bin.join(dll), b"fixture").unwrap();
+        fs::write(
+            gst_bin.join(
+                ::neomacs_test_env::RelativeTestPath::new(dll).expect("relative test fixture path"),
+            ),
+            b"fixture",
+        )
+        .unwrap();
     }
 
     let output = Command::new("bash")
@@ -1998,8 +2004,22 @@ fn incremental_missing_source_forces_full_regeneration_without_touching_bytecode
     let lisp = repo.join("lisp");
     fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
     for stem in ["loaddefs", "emacs-lisp/cl-loaddefs"] {
-        fs::write(lisp.join(format!("{stem}.el")), ";; generated\n").unwrap();
-        fs::write(lisp.join(format!("{stem}.elc")), ";ELC\n").unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.el"))
+                    .expect("relative test fixture path"),
+            ),
+            ";; generated\n",
+        )
+        .unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.elc"))
+                    .expect("relative test fixture path"),
+            ),
+            ";ELC\n",
+        )
+        .unwrap();
     }
     fs::write(lisp.join("theme-loaddefs.el"), ";; themes\n").unwrap();
     fs::write(
@@ -2455,7 +2475,12 @@ fn compile_main_sources_needing_rebuild_follows_newer_prerequisite_elc() {
     let progmodes = lisp_root.join("progmodes");
     fs::create_dir_all(&progmodes).unwrap();
 
-    let source = |name: &str| progmodes.join(format!("{name}.el"));
+    let source = |name: &str| {
+        progmodes.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("{name}.el"))
+                .expect("relative test fixture path"),
+        )
+    };
     let dep = source("dep");
     let target = source("target");
     let downstream = source("downstream");
@@ -2571,7 +2596,10 @@ fn custom_and_finder_dirs_follow_gnu_subdir_filters() {
         "term",
         "term/xterm",
     ] {
-        fs::create_dir_all(lisp_root.join(dir)).unwrap();
+        fs::create_dir_all(lisp_root.join(
+            ::neomacs_test_env::RelativeTestPath::new(dir).expect("relative test fixture path"),
+        ))
+        .unwrap();
     }
 
     let custom = lisp_dirs_for_custom_dependencies(&lisp_root)
@@ -2611,7 +2639,10 @@ fn loaddefs_dirs_follow_gnu_subdirs_almost_filter() {
         "term",
         "term/xterm",
     ] {
-        fs::create_dir_all(lisp_root.join(dir)).unwrap();
+        fs::create_dir_all(lisp_root.join(
+            ::neomacs_test_env::RelativeTestPath::new(dir).expect("relative test fixture path"),
+        ))
+        .unwrap();
     }
 
     let dirs = loaddefs_dirs(&lisp_root)
@@ -2645,7 +2676,10 @@ fn subdirs_update_dirs_follow_gnu_subdirs_subdirs_filter() {
         "term",
         "term/xterm",
     ] {
-        fs::create_dir_all(lisp_root.join(dir)).unwrap();
+        fs::create_dir_all(lisp_root.join(
+            ::neomacs_test_env::RelativeTestPath::new(dir).expect("relative test fixture path"),
+        ))
+        .unwrap();
     }
 
     let dirs = lisp_dirs_for_subdirs_update(&lisp_root)
@@ -2689,7 +2723,10 @@ fn update_subdirs_file_matches_gnu_script_order_and_filters() {
         "vc",
         "work~",
     ] {
-        fs::create_dir_all(lisp_root.join(dir)).unwrap();
+        fs::create_dir_all(lisp_root.join(
+            ::neomacs_test_env::RelativeTestPath::new(dir).expect("relative test fixture path"),
+        ))
+        .unwrap();
     }
 
     let change = update_subdirs_file(&lisp_root).unwrap();
@@ -3271,7 +3308,10 @@ fn resolve_program_on_path_returns_absolute_path_from_path() {
     let tempdir = test_temp_dir();
     let bin = tempdir.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    let cargo = bin.join(executable_name("cargo"));
+    let cargo = bin.join(
+        ::neomacs_test_env::RelativeTestPath::new(executable_name("cargo"))
+            .expect("relative test fixture path"),
+    );
     fs::write(&cargo, "").unwrap();
 
     assert_eq!(
@@ -4115,8 +4155,22 @@ fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
         "dired-loaddefs",
     ];
     for stem in pairs {
-        fs::write(lisp.join(format!("{stem}.el")), ";; generated\n").unwrap();
-        fs::write(lisp.join(format!("{stem}.elc")), ";ELC\n").unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.el"))
+                    .expect("relative test fixture path"),
+            ),
+            ";; generated\n",
+        )
+        .unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.elc"))
+                    .expect("relative test fixture path"),
+            ),
+            ";ELC\n",
+        )
+        .unwrap();
     }
     fs::write(
         lisp.join("theme-loaddefs.el"),
@@ -4181,8 +4235,22 @@ fn a_recompiling_run_clears_primary_but_keeps_secondary_loaddefs_bytecode() {
     fs::create_dir_all(lisp.join("emacs-lisp")).unwrap();
     fs::create_dir_all(lisp.join("org")).unwrap();
     for stem in ["loaddefs", "emacs-lisp/cl-loaddefs", "org/org-loaddefs"] {
-        fs::write(lisp.join(format!("{stem}.el")), ";; generated\n").unwrap();
-        fs::write(lisp.join(format!("{stem}.elc")), ";ELC\n").unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.el"))
+                    .expect("relative test fixture path"),
+            ),
+            ";; generated\n",
+        )
+        .unwrap();
+        fs::write(
+            lisp.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{stem}.elc"))
+                    .expect("relative test fixture path"),
+            ),
+            ";ELC\n",
+        )
+        .unwrap();
     }
     fs::write(lisp.join("theme-loaddefs.el"), ";; no-byte-compile: t\n").unwrap();
 

@@ -204,7 +204,14 @@ fn script_args_fixture() -> tempfile::TempDir {
     )
     .expect("write trusted argument-printing script");
     for name in ["a", "b", "-Q"] {
-        std::fs::write(fixture.path().join(name), b"").expect("write owned plain file");
+        std::fs::write(
+            fixture.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative test fixture path"),
+            ),
+            b"",
+        )
+        .expect("write owned plain file");
     }
     fixture
 }

@@ -4104,6 +4104,7 @@ name = "neomacs-parity-reference"
 version = "0.0.22"
 dependencies = [
  "neomacs-infra",
+ "neomacs-test-env",
  "sha2",
  "tempfile",
 ]
@@ -4118,6 +4119,7 @@ dependencies = [
  "linux-perf-data",
  "neomacs-infra",
  "neomacs-melpa-test-support",
+ "neomacs-test-env",
  "neomacs-test-oracle",
  "rustix 1.1.6",
  "serde",
@@ -4579,6 +4581,7 @@ dependencies = [
  "libc",
  "libloading 0.9.0",
  "malachite",
+ "neomacs-test-env",
  "neovm-edit",
  "neovm-eval",
  "neovm-text",

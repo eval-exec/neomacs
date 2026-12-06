@@ -230,12 +230,18 @@ fn set_policy(
             .output()
             .expect("private keyfile GSettings writer");
         fs::write(
-            artifacts.join(format!("{name}-{key}.stdout")),
+            artifacts.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}-{key}.stdout"))
+                    .expect("relative test fixture path"),
+            ),
             &result.stdout,
         )
         .unwrap();
         fs::write(
-            artifacts.join(format!("{name}-{key}.stderr")),
+            artifacts.join(
+                ::neomacs_test_env::RelativeTestPath::new(format!("{name}-{key}.stderr"))
+                    .expect("relative test fixture path"),
+            ),
             &result.stderr,
         )
         .unwrap();
@@ -400,12 +406,18 @@ fn settle(
                 ink,
             };
             fs::write(
-                dir.join(format!("{phase}-state.json")),
+                dir.join(
+                    ::neomacs_test_env::RelativeTestPath::new(format!("{phase}-state.json"))
+                        .expect("relative test fixture path"),
+                ),
                 serde_json::to_vec_pretty(&state).unwrap(),
             )
             .unwrap();
             fs::write(
-                dir.join(format!("{phase}-observation.json")),
+                dir.join(
+                    ::neomacs_test_env::RelativeTestPath::new(format!("{phase}-observation.json"))
+                        .expect("relative test fixture path"),
+                ),
                 serde_json::to_vec_pretty(&json!({
                     "metrics": observation.metrics, "ink_765ths": observation.ink,
                     "capture_source": "grim private compositor output", "native_rect": native

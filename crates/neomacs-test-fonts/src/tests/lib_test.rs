@@ -97,10 +97,13 @@ fn offline_policy_parses_env_values_and_fails_closed_without_network() {
         );
     }
 
-    let empty = scratch
-        .path()
-        .to_path_buf()
-        .join(format!("neomacs-test-fonts-offline-{}", std::process::id()));
+    let empty = scratch.path().to_path_buf().join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "neomacs-test-fonts-offline-{}",
+            std::process::id()
+        ))
+        .expect("relative test fixture path"),
+    );
     let _ = fs::remove_dir_all(&empty);
 
     // Missing FreeSerif in CacheOnly mode must fail closed with MissingCached,
@@ -123,7 +126,10 @@ fn offline_policy_parses_env_values_and_fails_closed_without_network() {
     // Corrupted bytes in CacheOnly mode must also fail closed, never overwrite
     // via network fetch.
     fs::create_dir_all(&empty).unwrap();
-    let bad_path = empty.join(FREE_SERIF_NAME);
+    let bad_path = empty.join(
+        ::neomacs_test_env::RelativeTestPath::new(FREE_SERIF_NAME)
+            .expect("relative test fixture path"),
+    );
     fs::write(&bad_path, b"not-free-serif").unwrap();
     let bad_err = prepare_free_serif_in(&empty, FontFixtureFetchPolicy::CacheOnly)
         .expect_err("corrupted cache entry must fail closed");

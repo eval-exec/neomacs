@@ -163,8 +163,14 @@ fn observe_presentations(
                         pixels
                             .save(control.join(format!("{stage}.png")))
                             .map_err(|error| error.to_string())?;
-                        fs::write(control.join(format!("{stage}.ack")), "painted")
-                            .map_err(|error| error.to_string())?;
+                        fs::write(
+                            control.join(
+                                ::neomacs_test_env::RelativeTestPath::new(format!("{stage}.ack"))
+                                    .expect("relative test fixture path"),
+                            ),
+                            "painted",
+                        )
+                        .map_err(|error| error.to_string())?;
                         break;
                     }
                 }

@@ -103,7 +103,10 @@ impl InstalledFixture {
         fs::copy(&versioned, bin.join("emacs")).expect("install symlink stand-in");
         let libexec = dir.path().join("libexec/emacs/31.1.1/x86_64-pc-linux-gnu");
         fs::create_dir_all(&libexec).expect("libexec dir");
-        let pdmp = libexec.join(format!("emacs-{}.pdmp", hex(&fingerprint)));
+        let pdmp = libexec.join(
+            ::neomacs_test_env::RelativeTestPath::new(format!("emacs-{}.pdmp", hex(&fingerprint)))
+                .expect("relative test fixture path"),
+        );
         fs::write(&pdmp, dump_bytes(fingerprint)).expect("write dump");
         Self {
             _dir: dir,
@@ -669,7 +672,8 @@ fn both_readers_treat_the_opt_out_as_exact() {
 
 /// A stand-in for `neomacs --version` reporting `revision`.
 fn port_stub(dir: &Path, name: &str, revision: &str) -> PathBuf {
-    let path = dir.join(name);
+    let path = dir
+        .join(::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"));
     fs::write(
         &path,
         format!("#!/bin/sh\nprintf '%s\\n' 'Neomacs 0.0.15\nGit commit: {revision}'\n"),

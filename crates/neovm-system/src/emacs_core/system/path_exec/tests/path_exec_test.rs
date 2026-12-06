@@ -31,7 +31,10 @@ fn installed_prefix_resolves_to_the_versioned_archlib() {
     let dir = tempdir().expect("tempdir");
     let prefix = dir.path().join("usr");
     let bin = prefix.join("bin");
-    let archlib = prefix.join(archlib_relative_path());
+    let archlib = prefix.join(
+        ::neomacs_test_env::RelativeTestPath::new(archlib_relative_path())
+            .expect("relative test fixture path"),
+    );
     std::fs::create_dir_all(&bin).expect("stage bin");
     std::fs::create_dir_all(&archlib).expect("stage archlib");
 
@@ -66,8 +69,13 @@ fn bundle_libexec_outranks_the_installed_archlib() {
     let dir = tempdir().expect("tempdir");
     let prefix = dir.path().join("usr");
     let bin = prefix.join("bin");
-    let beside = bin.join(LIBEXEC);
-    let archlib = prefix.join(archlib_relative_path());
+    let beside = bin.join(
+        ::neomacs_test_env::RelativeTestPath::new(LIBEXEC).expect("relative test fixture path"),
+    );
+    let archlib = prefix.join(
+        ::neomacs_test_env::RelativeTestPath::new(archlib_relative_path())
+            .expect("relative test fixture path"),
+    );
     std::fs::create_dir_all(&beside).expect("stage beside");
     std::fs::create_dir_all(&archlib).expect("stage archlib");
 
@@ -84,7 +92,13 @@ fn a_libexec_file_is_not_an_archlib() {
     let dir = tempdir().expect("tempdir");
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).expect("stage bin");
-    std::fs::write(bin.join(LIBEXEC), b"not a directory").expect("stage decoy");
+    std::fs::write(
+        bin.join(
+            ::neomacs_test_env::RelativeTestPath::new(LIBEXEC).expect("relative test fixture path"),
+        ),
+        b"not a directory",
+    )
+    .expect("stage decoy");
 
     let resolved = path_exec_for_executable(&bin.join("neomacs"));
 

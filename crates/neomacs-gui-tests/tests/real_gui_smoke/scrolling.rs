@@ -170,8 +170,14 @@ fn observe_presentations(
                         // The editor cannot advance until the GPU has painted
                         // this stage. In particular, an old initial screenshot
                         // cannot satisfy the final banner assertion after away.
-                        fs::write(control.join(format!("{stage}.ack")), "painted")
-                            .map_err(|error| error.to_string())?;
+                        fs::write(
+                            control.join(
+                                ::neomacs_test_env::RelativeTestPath::new(format!("{stage}.ack"))
+                                    .expect("relative test fixture path"),
+                            ),
+                            "painted",
+                        )
+                        .map_err(|error| error.to_string())?;
                         break;
                     }
                 }

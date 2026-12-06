@@ -143,7 +143,10 @@ fn folded_cloud_variation_selector_redisplay_survives_against_gnu() {
             "XDG_DATA_HOME",
             "XDG_STATE_HOME",
         ] {
-            let directory = owned.join(key.to_ascii_lowercase());
+            let directory = owned.join(
+                ::neomacs_test_env::RelativeTestPath::new(key.to_ascii_lowercase())
+                    .expect("relative test fixture path"),
+            );
             fs::create_dir_all(&directory).unwrap();
             plan = plan.with_env(key, directory.to_string_lossy());
         }
