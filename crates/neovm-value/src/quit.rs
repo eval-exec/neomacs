@@ -33,8 +33,8 @@ mod sync {
 mod main_poll_protocol;
 
 use main_poll_protocol::{
-    AsyncAttentionWord, QUIT_REQUEST_MASK, QuitPendingProtocol, count_of, drain_epoch_of, epoch_of,
-    owned_pending_of, pack_pending_with_drain,
+    AsyncAttentionWord, LEAF_QUIT_ATTENTION_MASK, QUIT_REQUEST_MASK, QuitPendingProtocol, count_of,
+    drain_epoch_of, epoch_of, owned_pending_of, pack_pending_with_drain,
 };
 
 /// A process-wide asynchronous poll source: GNU's `pending_signals`
@@ -49,7 +49,20 @@ pub enum AsyncSource {
     /// A handled OS signal is pending (`os_signal::drain_pending_os_signals`
     /// consumes it).
     OsSignal = 1 << 1,
+    /// A fatal termination signal (`SIGTERM`, `SIGHUP`, `SIGINT`) is pending
+    /// (`os_signal::take_termination_signal` consumes it). Never inhibited by
+    /// `inhibit-quit`, matching GNU `terminate_due_to_signal` (`src/emacs.c:453`).
+    TerminationSignal = 1 << 2,
 }
+
+const _: () = {
+    assert!(
+        LEAF_QUIT_ATTENTION_MASK
+            == QUIT_REQUEST_MASK
+                | (AsyncSource::OsSignal as u32)
+                | (AsyncSource::TerminationSignal as u32)
+    );
+};
 
 /// The word behind [`ASYNC_ATTENTION`], on a cache line of its own: other
 /// threads and signal handlers write it, the evaluator reads it at every
@@ -895,18 +908,30 @@ thread_local! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[doc(hidden)]
 pub enum LeafQuitPoll {
-    /// Continue execution (`owned_pending == 0`, or `inhibit-quit` is non-nil
-    /// below both the controlling-TTY 2nd-`C-g` escape and non-TTY 3rd-`C-g`
-    /// force-quit threshold).
+    /// Continue execution (`owned_pending == 0` and no OS/termination signal
+    /// pending, or `inhibit-quit` is non-nil below both the controlling-TTY
+    /// 2nd-`C-g` escape and non-TTY 3rd-`C-g` force-quit threshold).
     Continue,
-    /// Abort the leaf so the caller's `maybe_quit()` drains and signals `quit`.
+    /// Abort the leaf so the caller's `maybe_quit()` drains and signals `quit`
+    /// or runs `kill-emacs` for a fatal termination signal (`SIGTERM`/`SIGHUP`/`SIGINT`).
     AbortForQuit,
     /// Controlling-TTY 2nd-`C-g` emergency escape (`keyboard.c:12650ff`):
     /// non-retryable leaves (`quit_pending()`) treat this as `false` (continue),
     /// while retryable matcher leaves (`RegexQuitControl::retryable_tty_escape`)
     /// unwind to `maybe_quit()?` and restart if the user continues.
     AbortForTtyEmergencyEscape,
+    /// A non-fatal handled OS signal (`SIGUSR1`/`SIGUSR2`) is pending:
+    /// non-retryable leaves (`quit_pending()`) treat this as `false` (continue),
+    /// while retryable matcher leaves unwind to `maybe_quit()?` so
+    /// `debug-on-event` / `throw-on-input` fire promptly and benign signals
+    /// drain and restart the search cleanly.
+    AbortForPendingSignal,
 }
+
+/// Low-half mask covering raised `QuitRequest` counter bits (`8..32`),
+/// re-exported for pure-Rust leaves that inspect [`leaf_quit_attention_bits`].
+#[doc(hidden)]
+pub const LEAF_QUIT_REQUEST_MASK: u32 = QUIT_REQUEST_MASK;
 
 /// Single-load global fast path: true only when at least one `QuitRequest`
 /// in this process currently holds a `QUIT_REQUEST_UNIT` in
@@ -914,32 +939,63 @@ pub enum LeafQuitPoll {
 ///
 /// Mirrors GNU's `QUIT` macro (`src/lisp.h:3897-3901`): one relaxed global
 /// load, zero TLS lookup and zero `RefCell` borrow when no `C-g` is pending.
-/// Immune to `ProfilerTick` (bit 0), `OsSignal` (bit 1), and open-era
-/// `RingWaiter` units (bits `32..64`).
+/// Immune to `ProfilerTick` (bit 0), `OsSignal` (bit 1), `TerminationSignal`
+/// (bit 2), and open-era `RingWaiter` units (bits `32..64`).
 #[doc(hidden)]
 #[inline(always)]
 pub fn any_quit_request_raised() -> bool {
     (ASYNC_ATTENTION.load() & QUIT_REQUEST_MASK) != 0
 }
 
+/// Single-load global fast path for pure-Rust leaf safe points (`regex`,
+/// `dfa`, `ccl`): returns the non-zero subset of [`LEAF_QUIT_ATTENTION_MASK`]
+/// (`QuitRequest` units, `OsSignal`, `TerminationSignal`) in ONE relaxed load
+/// of [`ASYNC_ATTENTION`], immune to `ProfilerTick` and `RingWaiter`.
+#[doc(hidden)]
+#[inline(always)]
+pub fn leaf_quit_attention_bits() -> u32 {
+    ASYNC_ATTENTION.load() & LEAF_QUIT_ATTENTION_MASK
+}
+
 /// Poll GNU `maybe_quit()`'s live decision for a pure-Rust leaf without needing
 /// `&mut Context` (#18052 r9 Items 1+3, #20153).
 ///
-/// Fast path: ONE relaxed load of [`ASYNC_ATTENTION`] bits `8..32`
-/// (`any_quit_request_raised() == false` -> `Continue` with zero TLS/RefCell
+/// Fast path: ONE relaxed load of [`ASYNC_ATTENTION`] masked by
+/// [`LEAF_QUIT_ATTENTION_MASK`] (`0` -> `Continue` with zero TLS/RefCell
 /// overhead).
-/// Cold slow path (only when at least one `QuitRequest` is raised in this
-/// process): checks this thread's `owned_pending()`; if non-zero, queries the
-/// live `(inhibit-quit, raw quit-flag)` hook at decision time and delegates to
-/// [`decide_pending_quit`] (or returns `AbortForQuit` in standalone no-Context
-/// unit tests).
+/// Cold slow path:
+/// - `TerminationSignal` -> immediate `AbortForQuit` (zero TLS borrow; never
+///   inhibited by `inhibit-quit`, matching GNU `terminate_due_to_signal`).
+/// - `QuitRequest` -> checks this thread's `owned_pending()` and the live
+///   `(inhibit-quit, raw quit-flag)` hook.
+/// - `OsSignal` -> `AbortForPendingSignal` (zero TLS borrow; retryable leaves
+///   unwind to `maybe_quit()?` and restart if the signal does not quit).
 #[doc(hidden)]
 #[inline(always)]
 pub fn poll_quit_for_leaf() -> LeafQuitPoll {
-    if !any_quit_request_raised() {
+    let bits = leaf_quit_attention_bits();
+    if bits == 0 {
         return LeafQuitPoll::Continue;
     }
-    poll_quit_for_leaf_from_tls()
+    poll_quit_for_leaf_with_bits(bits)
+}
+
+#[cold]
+#[inline(never)]
+fn poll_quit_for_leaf_with_bits(bits: u32) -> LeafQuitPoll {
+    if (bits & (AsyncSource::TerminationSignal as u32)) != 0 {
+        return LeafQuitPoll::AbortForQuit;
+    }
+    if (bits & QUIT_REQUEST_MASK) != 0 {
+        let poll = poll_quit_for_leaf_from_tls();
+        if !matches!(poll, LeafQuitPoll::Continue) {
+            return poll;
+        }
+    }
+    if (bits & (AsyncSource::OsSignal as u32)) != 0 {
+        return LeafQuitPoll::AbortForPendingSignal;
+    }
+    LeafQuitPoll::Continue
 }
 
 #[cold]
@@ -1253,18 +1309,18 @@ mod epoch_tests {
                 ASYNC_ATTENTION.clear_ring_waiter();
                 let _ = ASYNC_ATTENTION.take(AsyncSource::ProfilerTick);
                 let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+                let _ = ASYNC_ATTENTION.take(AsyncSource::TerminationSignal);
             }
         }
 
         ASYNC_ATTENTION.raise_ring_waiter();
         ASYNC_ATTENTION.raise(AsyncSource::ProfilerTick);
-        ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
         let _guard = AttentionCleanupGuard;
 
         assert!(ASYNC_ATTENTION.load_main_poll() >= main_poll_protocol::MAIN_RING_WAITER_UNIT);
         assert_eq!(
             ASYNC_ATTENTION.load() & !QUIT_REQUEST_MASK,
-            (AsyncSource::ProfilerTick as u32) | (AsyncSource::OsSignal as u32)
+            AsyncSource::ProfilerTick as u32
         );
         assert!(!any_quit_request_raised());
 
@@ -1276,6 +1332,25 @@ mod epoch_tests {
             assert_eq!(poll_quit_for_leaf(), LeafQuitPoll::Continue);
             assert_eq!(owned_pending_for_leaf(), 0);
             assert!(!quit_flag_projected_for_current_owner());
+
+            // Non-fatal OsSignal (SIGUSR1/SIGUSR2) must stay off cold TLS and
+            // surface `AbortForPendingSignal` for retryable leaves while
+            // keeping non-retryable `quit_pending()` false.
+            ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
+            assert!(!any_quit_request_raised());
+            assert_eq!(poll_quit_for_leaf(), LeafQuitPoll::AbortForPendingSignal);
+            assert!(!quit_pending());
+
+            // Fatal TerminationSignal (SIGTERM/SIGHUP/SIGINT) must stay off
+            // cold TLS and abort every leaf unconditionally.
+            ASYNC_ATTENTION.raise(AsyncSource::TerminationSignal);
+            assert!(!any_quit_request_raised());
+            assert_eq!(poll_quit_for_leaf(), LeafQuitPoll::AbortForQuit);
+            assert!(quit_pending());
+
+            let _ = ASYNC_ATTENTION.take(AsyncSource::TerminationSignal);
+            let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+            assert_eq!(poll_quit_for_leaf(), LeafQuitPoll::Continue);
         });
 
         // Raising an actual QuitRequest flips the masked fast path to true.

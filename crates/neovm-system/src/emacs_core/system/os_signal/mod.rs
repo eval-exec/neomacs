@@ -710,7 +710,13 @@ impl AsyncSignalScope {
     }
 
     fn record_termination(&self, sig: libc::c_int) {
-        let _ = TERMINATION_SIGNAL.compare_exchange(0, sig, Ordering::Release, Ordering::Relaxed);
+        if TERMINATION_SIGNAL
+            .compare_exchange(0, sig, Ordering::Release, Ordering::Relaxed)
+            .is_ok()
+        {
+            neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+                .raise(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
+        }
     }
 
     /// GNU's `pending_signals = true` (src/keyboard.c:8512, :8431), the flag
@@ -1382,10 +1388,17 @@ pub fn take_termination_signal() -> Option<i32> {
         // inside kill-emacs-hook cannot recursively run the hook again.
         let sig = TERMINATION_SIGNAL.load(Ordering::Acquire);
         if sig > 0 {
-            TERMINATION_SIGNAL
+            let taken = TERMINATION_SIGNAL
                 .compare_exchange(sig, -1, Ordering::AcqRel, Ordering::Relaxed)
-                .ok()
+                .ok();
+            if taken.is_some() {
+                neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+                    .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
+            }
+            taken
         } else {
+            neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+                .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
             None
         }
     }
@@ -1431,6 +1444,8 @@ pub(crate) fn pending_count(signal: HandledSignal) -> u32 {
 pub(crate) fn take_pending() -> [u32; HandledSignal::COUNT] {
     neovm_eval::emacs_core::eval::ASYNC_ATTENTION
         .take(neovm_eval::emacs_core::eval::AsyncSource::OsSignal);
+    neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+        .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
     let mut taken = [0u32; HandledSignal::COUNT];
     for &signal in supported_signals() {
         taken[signal as usize] = PENDING[signal as usize].swap(0, Ordering::AcqRel);

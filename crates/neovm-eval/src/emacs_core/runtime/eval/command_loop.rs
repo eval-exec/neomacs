@@ -3287,7 +3287,8 @@ impl Context {
     #[doc(hidden)]
     pub fn service_pending_non_quit_signals(&mut self) -> Result<(), Flow> {
         const NON_QUIT_MASK: u32 = (neovm_value::quit::AsyncSource::ProfilerTick as u32)
-            | (neovm_value::quit::AsyncSource::OsSignal as u32);
+            | (neovm_value::quit::AsyncSource::OsSignal as u32)
+            | (neovm_value::quit::AsyncSource::TerminationSignal as u32);
         if neovm_value::quit::ASYNC_ATTENTION.load() & NON_QUIT_MASK == 0 {
             return Ok(());
         }

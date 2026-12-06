@@ -3457,3 +3457,68 @@ fn regex_inner_loop_sees_pending_cg_through_global_fast_path() {
     );
     assert_eq!(ctx.quit_requested.owned_pending(), 0);
 }
+
+/// Literal `search-forward` / `search-backward` (`count` loop) and
+/// `mapconcat #'identity` (huge list) must honor pending quit/termination state
+/// inside their native loops (tested by invoking the builtins directly so outer
+/// `eval_str` quit checks cannot mask a missing loop poll).
+#[test]
+fn literal_search_and_mapconcat_identity_poll_quit() {
+    use neovm_value::value::Value;
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+    ctx.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert (make-string 200 ?a))
+             (goto-char (point-min)))"#,
+    )
+    .unwrap();
+
+    // Direct builtin call proves the search-forward `count` loop polls quit.
+    ctx.quit_requested.request();
+    let err = crate::emacs_core::builtins::search::builtin_search_forward_4(
+        &mut ctx,
+        Value::string("a"),
+        Value::NIL,
+        Value::T,
+        Value::fixnum(100),
+    )
+    .expect_err("search-forward native loop must honor pending C-g");
+    assert!(
+        format!("{err:?}").contains("quit"),
+        "search-forward native loop must signal quit, got {err:?}"
+    );
+    assert_eq!(ctx.quit_requested.owned_pending(), 0);
+
+    // Direct builtin call proves the search-backward `count` loop polls quit.
+    ctx.eval_str("(goto-char (point-max))").unwrap();
+    ctx.quit_requested.request();
+    let err = crate::emacs_core::builtins::search::builtin_search_backward(
+        &mut ctx,
+        vec![Value::string("a"), Value::NIL, Value::T, Value::fixnum(100)],
+    )
+    .expect_err("search-backward native loop must honor pending C-g");
+    assert!(
+        format!("{err:?}").contains("quit"),
+        "search-backward native loop must signal quit, got {err:?}"
+    );
+    assert_eq!(ctx.quit_requested.owned_pending(), 0);
+
+    // Direct builtin call proves mapconcat #'identity polls quit on huge lists.
+    let huge = ctx
+        .eval_str(r#"(make-list 70000 "x")"#)
+        .expect("build 70000-element list");
+    ctx.quit_requested.request();
+    let err = crate::emacs_core::builtins::higher_order::builtin_mapconcat(
+        &mut ctx,
+        vec![Value::symbol("identity"), huge, Value::string("")],
+    )
+    .expect_err("mapconcat #'identity native loop must honor pending C-g");
+    assert!(
+        format!("{err:?}").contains("quit"),
+        "mapconcat #'identity native loop must signal quit, got {err:?}"
+    );
+    assert_eq!(ctx.quit_requested.owned_pending(), 0);
+}

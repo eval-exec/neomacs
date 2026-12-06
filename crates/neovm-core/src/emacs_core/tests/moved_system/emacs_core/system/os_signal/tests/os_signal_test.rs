@@ -206,6 +206,124 @@ fn sigint_is_captured_like_the_other_fatal_signals() {
     let _ = os_signal::take_pending();
 }
 
+/// SIGTERM arriving mid-match must abort the regex backtracker immediately
+/// (even under `(let ((inhibit-quit t)) ...)`), unwind to `maybe_quit()`, and
+/// trigger orderly `kill-emacs` with exit code `SIGTERM` (15).
+#[test]
+#[cfg(unix)]
+fn sigterm_aborts_pathological_regex_and_runs_kill_emacs_even_with_inhibit_quit() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    for (label, form) in [
+        (
+            "string-match",
+            r#"(let ((inhibit-quit t)) (string-match "\\(\\(?:a\\|a\\)*\\)\\1x" (make-string 60 ?a)))"#,
+        ),
+        (
+            "re-search-forward",
+            r#"(progn (erase-buffer) (insert (make-string 60 ?a)) (goto-char (point-min)) (let ((inhibit-quit t)) (re-search-forward "\\(\\(?:a\\|a\\)*\\)\\1x" nil t)))"#,
+        ),
+    ] {
+        let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+        neovm_system::emacs_core::os_signal::test_support::termination_signal()
+            .store(0, Ordering::Release);
+        let _ = os_signal::take_pending();
+
+        let done = Arc::new(AtomicBool::new(false));
+        let done_bg = Arc::clone(&done);
+        let bg = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if !done_bg.load(Ordering::Acquire) {
+                neovm_system::emacs_core::os_signal::test_support::deliver_user_signal(
+                    libc::SIGTERM,
+                );
+            }
+        });
+
+        let res = eval.eval_str(form);
+        done.store(true, Ordering::Release);
+        bg.join().expect("background SIGTERM thread");
+
+        assert!(
+            matches!(res, Err(neovm_value::error::EvalError::Shutdown(ref req)) if req.exit_code == libc::SIGTERM),
+            "{label}: SIGTERM must abort pathological regex into Shutdown(SIGTERM), got {res:?}"
+        );
+        assert_eq!(
+            eval.shutdown_request().map(|r| r.exit_code),
+            Some(libc::SIGTERM),
+            "{label}: shutdown exit code must equal SIGTERM"
+        );
+    }
+
+    neovm_system::emacs_core::os_signal::test_support::termination_signal()
+        .store(0, Ordering::Release);
+    let _ = os_signal::take_pending();
+}
+
+/// Non-fatal user signals (`SIGUSR1`) arriving mid-match must:
+/// 1. Break out of a pathological regex into `quit`/debugger when
+///    `debug-on-event` names `'sigusr1`, and
+/// 2. Drain and retry cleanly (never returning a false `nil`!) when
+///    `debug-on-event` is `nil`.
+#[test]
+#[cfg(all(unix, not(target_os = "android")))]
+fn sigusr1_during_regex_honors_debug_on_event_and_retries_benign_delivery() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // 1. debug-on-event = 'sigusr1 aborts pathological string-match with quit.
+    {
+        let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+        neovm_system::emacs_core::os_signal::test_support::termination_signal()
+            .store(0, Ordering::Release);
+        let _ = os_signal::take_pending();
+        eval.eval_str(
+            "(progn (setq debug-on-event 'sigusr1 debugger (lambda (&rest _) (throw 'entered-debugger 'ok))) (fset 'debug-early (lambda (&rest _) (throw 'entered-debugger 'ok))))",
+        )
+        .unwrap();
+
+        let done = Arc::new(AtomicBool::new(false));
+        let done_bg = Arc::clone(&done);
+        let bg = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            if !done_bg.load(Ordering::Acquire) {
+                neovm_system::emacs_core::os_signal::test_support::deliver_user_signal(
+                    libc::SIGUSR1,
+                );
+            }
+        });
+
+        let res = eval.eval_str(
+            r#"(catch 'entered-debugger (string-match "\\(\\(?:a\\|a\\)*\\)\\1x" (make-string 60 ?a)))"#,
+        );
+        done.store(true, Ordering::Release);
+        bg.join().expect("background SIGUSR1 thread");
+
+        assert_eq!(
+            res.expect("SIGUSR1 with debug-on-event='sigusr1 must abort regex into debugger"),
+            neovm_value::value::Value::symbol("ok"),
+        );
+        let _ = os_signal::take_pending();
+    }
+
+    // 2. Benign SIGUSR1 (debug-on-event = nil) must drain and retry, returning
+    //    the true match rather than a false nil.
+    {
+        let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+        neovm_system::emacs_core::os_signal::test_support::termination_signal()
+            .store(0, Ordering::Release);
+        let _ = os_signal::take_pending();
+        eval.eval_str("(setq debug-on-event nil)").unwrap();
+        neovm_system::emacs_core::os_signal::test_support::deliver_user_signal(libc::SIGUSR1);
+        let res = eval
+            .eval_str(r#"(string-match "needle" "haystack needle haystack")"#)
+            .expect("benign SIGUSR1 must not fail string-match");
+        assert_eq!(res, neovm_value::value::Value::fixnum(9));
+        let _ = os_signal::take_pending();
+    }
+}
+
 /// The red this entry started from: with no handler installed, this test's
 /// process is TERMINATED by the signal and nextest reports it killed rather
 /// than failed.  It survives only because [`os_signal::install`] ran.

@@ -9,8 +9,10 @@
 //! - Bits `0..32` (low 32 bits, identical to the legacy `u32` `ASYNC_ATTENTION`
 //!   word read by `Context::attention_clear` and legacy JIT `uload32`):
 //!   - Bit `0` (`1 << 0`): `ProfilerTick`
-//!   - Bit `1` (`1 << 1`): `OsSignal` (handled OS signals AND fatal termination
-//!     signals such as `SIGTERM` -> `kill-emacs`)
+//!   - Bit `1` (`1 << 1`): `OsSignal` (handled OS signals such as `SIGUSR1`/`SIGUSR2`
+//!     and fatal termination signals)
+//!   - Bit `2` (`1 << 2`): `TerminationSignal` (fatal termination signals
+//!     `SIGTERM`/`SIGHUP`/`SIGINT` -> `kill-emacs`, never inhibited by `inhibit-quit`)
 //!   - Bits `8..32` (`QUIT_REQUEST_UNIT = 1 << 8`): count of raised
 //!     `QuitRequest` cells in this process
 //! - Bits `32..64` (high 32 bits, Main open-era parallel coordination):
@@ -38,13 +40,21 @@ pub const MAIN_RING_WAITER_UNIT: u64 = 1 << 32;
 pub const LOW32_MASK: u64 = 0xFFFF_FFFF;
 
 /// Low-half mask covering raised `QuitRequest` counter bits (`8..32`),
-/// excluding `ProfilerTick` (bit 0), `OsSignal` (bit 1), and high-half
-/// open-era `RingWaiter` units (bits `32..64`, stripped by `load_low32`).
+/// excluding `ProfilerTick` (bit 0), `OsSignal` (bit 1), `TerminationSignal`
+/// (bit 2), and high-half open-era `RingWaiter` units (bits `32..64`, stripped
+/// by `load_low32`).
 pub const QUIT_REQUEST_MASK: u32 = 0xFFFF_FF00;
+
+/// Low-half mask polled by pure-Rust leaf safe points (`regex`, `dfa`, `ccl`):
+/// raised `QuitRequest` units (`8..32`), `OsSignal` (bit 1), and
+/// `TerminationSignal` (bit 2). Still immune to `ProfilerTick` (bit 0) and
+/// open-era `RingWaiter` units (bits `32..64`).
+pub const LEAF_QUIT_ATTENTION_MASK: u32 = QUIT_REQUEST_MASK | (1 << 1) | (1 << 2);
 
 const _: () = {
     assert!(QUIT_REQUEST_MASK == !0xFFu32);
     assert!((QUIT_REQUEST_MASK as u64) == (LOW32_MASK & !(QUIT_REQUEST_UNIT - 1)));
+    assert!((LEAF_QUIT_ATTENTION_MASK & (1 << 0)) == 0);
 };
 
 /// Cacheline-isolated 64-bit asynchronous attention word.

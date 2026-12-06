@@ -1394,11 +1394,26 @@ const FAIL_STACK_ENTRY_LIMIT: usize = EMACS_RE_MAX_FAILURES * TYPICAL_FAILURE_SI
 /// search builtins in `search.rs` pass `RegexQuitControl::retryable_tty_escape()`
 /// strictly around the pure-Rust matcher call (never across `syntax-propertize`
 /// Lisp or Green yields).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum RegexQuitOutcome {
+    #[default]
+    None,
+    /// Unconditional abort (`C-g` quit or fatal `SIGTERM`/`SIGHUP`/`SIGINT`).
+    Aborted,
+    /// Controlling-TTY 2nd-`C-g` emergency escape (retryable search builtins
+    /// unwind to `maybe_quit()?` and restart if the user continues).
+    RetryableTtyEscape,
+    /// Non-fatal handled OS signal (`SIGUSR1`/`SIGUSR2`): retryable search
+    /// builtins unwind to `maybe_quit()?` so `debug-on-event`/`throw-on-input`
+    /// fire promptly and benign signals drain and restart cleanly.
+    RetryablePendingSignal,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 #[doc(hidden)]
 pub struct RegexQuitControl {
     allow_tty_emergency_escape: bool,
-    tty_emergency_escaped: bool,
+    outcome: RegexQuitOutcome,
     /// Last `owned_pending` count that evaluated to `Continue` (or ignored
     /// `AbortForTtyEmergencyEscape` on a non-retryable leaf) inside THIS
     /// single pure-Rust matcher call. Because zero Lisp runs inside the
@@ -1421,26 +1436,82 @@ impl RegexQuitControl {
     pub const fn retryable_tty_escape_skip_pending(continued_pending: u32) -> Self {
         Self {
             allow_tty_emergency_escape: true,
-            tty_emergency_escaped: false,
+            outcome: RegexQuitOutcome::None,
             continued_pending,
         }
     }
 
     #[inline]
+    pub const fn aborted(&self) -> bool {
+        !matches!(self.outcome, RegexQuitOutcome::None)
+    }
+
+    #[inline]
     pub const fn tty_emergency_escaped(&self) -> bool {
-        self.tty_emergency_escaped
+        matches!(self.outcome, RegexQuitOutcome::RetryableTtyEscape)
+    }
+
+    #[inline]
+    pub const fn pending_signal_escaped(&self) -> bool {
+        matches!(self.outcome, RegexQuitOutcome::RetryablePendingSignal)
+    }
+
+    #[inline]
+    pub const fn needs_retry_after_maybe_quit(&self) -> bool {
+        matches!(
+            self.outcome,
+            RegexQuitOutcome::RetryableTtyEscape | RegexQuitOutcome::RetryablePendingSignal
+        )
     }
 
     #[inline(always)]
     pub(crate) fn poll_abort(&mut self) -> bool {
-        // Single-load global fast path (#20153): one relaxed load of
-        // `ASYNC_ATTENTION` bits `8..32` (`QUIT_REQUEST_UNIT`). Zero TLS
-        // lookup or `RefCell` borrow in `re_match_loop` when no `C-g` is
+        #[cfg(test)]
+        {
+            let count = QUIT_POLL_COUNT.with(|c| {
+                let next = c.get() + 1;
+                c.set(next);
+                next
+            });
+            TEST_QUIT_POLL_HOOK.with(|hook| {
+                if let Some(f) = hook.get() {
+                    f(count);
+                }
+            });
+        }
+        // Single-load global fast path (#20153 + SIGTERM/OsSignal fix): ONE
+        // relaxed load of `ASYNC_ATTENTION` masked to `QuitRequest` units,
+        // `OsSignal`, and `TerminationSignal`. Zero TLS lookup or `RefCell`
+        // borrow in `re_match_loop` when neither `C-g` nor an OS signal is
         // pending anywhere in the process.
-        if !neovm_value::quit::any_quit_request_raised() {
+        let bits = neovm_value::quit::leaf_quit_attention_bits();
+        if bits == 0 {
             return false;
         }
-        self.poll_abort_with_pending()
+        self.poll_abort_with_attention(bits)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn poll_abort_with_attention(&mut self, bits: u32) -> bool {
+        // Fatal termination signals (`SIGTERM`/`SIGHUP`/`SIGINT`) abort every
+        // matcher leaf immediately, even under `inhibit-quit = t` or without
+        // a `QuitRequest` TLS slot, matching GNU `terminate_due_to_signal`.
+        if (bits & (neovm_value::quit::AsyncSource::TerminationSignal as u32)) != 0 {
+            self.outcome = RegexQuitOutcome::Aborted;
+            return true;
+        }
+        if (bits & neovm_value::quit::LEAF_QUIT_REQUEST_MASK) != 0 && self.poll_abort_with_pending()
+        {
+            return true;
+        }
+        if (bits & (neovm_value::quit::AsyncSource::OsSignal as u32)) != 0
+            && self.allow_tty_emergency_escape
+        {
+            self.outcome = RegexQuitOutcome::RetryablePendingSignal;
+            return true;
+        }
+        false
     }
 
     #[cold]
@@ -1461,13 +1532,24 @@ impl RegexQuitControl {
                 self.continued_pending = pending;
                 false
             }
-            neovm_value::quit::LeafQuitPoll::AbortForQuit => true,
+            neovm_value::quit::LeafQuitPoll::AbortForQuit => {
+                self.outcome = RegexQuitOutcome::Aborted;
+                true
+            }
             neovm_value::quit::LeafQuitPoll::AbortForTtyEmergencyEscape => {
                 if self.allow_tty_emergency_escape {
-                    self.tty_emergency_escaped = true;
+                    self.outcome = RegexQuitOutcome::RetryableTtyEscape;
                     true
                 } else {
                     self.continued_pending = pending;
+                    false
+                }
+            }
+            neovm_value::quit::LeafQuitPoll::AbortForPendingSignal => {
+                if self.allow_tty_emergency_escape {
+                    self.outcome = RegexQuitOutcome::RetryablePendingSignal;
+                    true
+                } else {
                     false
                 }
             }
@@ -1581,6 +1663,21 @@ thread_local! {
     /// prefixes should select the remaining contiguous chunks once.
     #[cfg(test)]
     static SEGMENT_BYTE_QUERY_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Total `RegexQuitControl::poll_abort` calls on this thread.
+    #[cfg(test)]
+    static QUIT_POLL_COUNT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Optional deterministic test hook invoked on every `poll_abort` with the
+    /// 1-based cumulative poll count.
+    #[cfg(test)]
+    static TEST_QUIT_POLL_HOOK: std::cell::Cell<Option<fn(u64)>> = const { std::cell::Cell::new(None) };
+}
+#[cfg(test)]
+pub(crate) fn quit_poll_count() -> u64 {
+    QUIT_POLL_COUNT.with(|c| c.get())
+}
+#[cfg(test)]
+pub(crate) fn set_test_quit_poll_hook(hook: Option<fn(u64)>) {
+    TEST_QUIT_POLL_HOOK.with(|slot| slot.set(hook));
 }
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -10832,8 +10929,14 @@ pub(crate) fn re_search_with_quit(
     // select it once for all candidates that enter either matcher.
     let match_syntax = MatchSyntax::for_pattern(pattern, syntax);
     let syntax = &match_syntax;
+    let mut candidate_polls: u32 = 0;
     macro_rules! try_candidate {
         ($pos:expr, $stop:expr) => {{
+            candidate_polls = candidate_polls.wrapping_add(1);
+            if (candidate_polls & 255) == 0 && scratch.quit_ctrl.poll_abort() {
+                *quit_ctrl = scratch.quit_ctrl;
+                return None;
+            }
             let found = match dfa_lease.as_mut() {
                 None => {
                     #[cfg(any(test, feature = "test-support"))]
@@ -10865,7 +10968,7 @@ pub(crate) fn re_search_with_quit(
             match found {
                 Some(end) => Some((end, std::mem::take(&mut regs))),
                 None => {
-                    if scratch.quit_ctrl.tty_emergency_escaped() {
+                    if scratch.quit_ctrl.aborted() {
                         *quit_ctrl = scratch.quit_ctrl;
                         return None;
                     }
@@ -11366,7 +11469,7 @@ pub(crate) fn re_search_with_quit(
     // attempts never marked it.
     if dfa_cold_heat.is_isolated()
         && result.is_none()
-        && !quit_ctrl.tty_emergency_escaped()
+        && !quit_ctrl.aborted()
         && !neovm_value::quit::quit_pending()
     {
         drop(dfa::DfaLease::after_cold_failure(
@@ -11601,6 +11704,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
     // select it once for all candidates that enter either matcher.
     let match_syntax = MatchSyntax::for_pattern(pattern, syntax);
     let syntax = &match_syntax;
+    let mut candidate_polls: u32 = 0;
     macro_rules! try_candidate {
         ($pos:expr, $stop:expr) => {
             try_candidate!($pos, $stop, lease => lease.try_inline_first_step_skip_prepared(
@@ -11619,6 +11723,11 @@ fn re_search_haystack<H: Haystack + ?Sized>(
             ))
         };
         ($pos:expr, $stop:expr, $lease:ident => $skip:expr) => {{
+            candidate_polls = candidate_polls.wrapping_add(1);
+            if (candidate_polls & 255) == 0 && scratch.quit_ctrl.poll_abort() {
+                *quit_ctrl = scratch.quit_ctrl;
+                return None;
+            }
             let found = match dfa_lease.as_mut() {
                 None => {
                     #[cfg(any(test, feature = "test-support"))]
@@ -11649,7 +11758,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
             match found {
                 Some(end) => Some((end, std::mem::take(&mut regs))),
                 None => {
-                    if scratch.quit_ctrl.tty_emergency_escaped() {
+                    if scratch.quit_ctrl.aborted() {
                         *quit_ctrl = scratch.quit_ctrl;
                         return None;
                     }
@@ -12184,7 +12293,7 @@ fn re_search_haystack<H: Haystack + ?Sized>(
     // attempts never marked it.
     if dfa_cold_heat.is_isolated()
         && result.is_none()
-        && !quit_ctrl.tty_emergency_escaped()
+        && !quit_ctrl.aborted()
         && !neovm_value::quit::quit_pending()
     {
         drop(dfa::DfaLease::after_cold_failure(

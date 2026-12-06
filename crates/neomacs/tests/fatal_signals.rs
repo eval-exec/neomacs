@@ -239,3 +239,321 @@ fn external_segv_and_bus_kill_both_editors_the_same_way() {
         );
     }
 }
+
+/// Run `binary -Q --batch --eval FORM` on a pty, wait for `probe-ready`, sleep
+/// briefly so the regex matcher is actively backtracking, then send `sig`.
+/// Always SIGKILLs the child if it ignores `sig` past the deadline so a failing
+/// test never leaves an orphan behind.
+fn run_regex_batch_with_signal(
+    binary: &Path,
+    sig: libc::c_int,
+    inhibit_quit: bool,
+) -> (Option<ExitStatus>, Duration, String) {
+    let body = r#"(string-match "\\(\\(?:a\\|a\\)*\\)\\1x" (make-string 60 ?a))"#;
+    let form = if inhibit_quit {
+        format!(r#"(progn (message "probe-ready") (let ((inhibit-quit t)) {body}))"#)
+    } else {
+        format!(r#"(progn (message "probe-ready") {body})"#)
+    };
+
+    let (master, slave) = open_pty();
+    let mut command = Command::new(binary);
+    command
+        .env("RUST_LOG", "off")
+        .args(["-Q", "--batch", "--eval", form.as_str()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: only async-signal-safe syscalls in the child before exec; the
+    // slave fd is owned by this process until the parent closes it.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::ioctl(slave, libc::TIOCSCTTY, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            for fd in [0, 1, 2] {
+                if libc::dup2(slave, fd) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            if slave > 2 {
+                libc::close(slave);
+            }
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().expect("spawn batch editor under a pty");
+    // SAFETY: parent closes its copy of the slave fd.
+    unsafe { libc::close(slave) };
+
+    let mut output = Vec::new();
+    let mut buffer = [0u8; 4096];
+    let ready_deadline = Instant::now() + Duration::from_secs(10);
+    let mut ready = false;
+    while Instant::now() < ready_deadline {
+        // SAFETY: nonblocking read of owned master fd.
+        let read = unsafe { libc::read(master, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if read > 0 {
+            output.extend_from_slice(&buffer[..read as usize]);
+            if output
+                .windows(b"probe-ready".len())
+                .any(|w| w == b"probe-ready")
+            {
+                ready = true;
+                break;
+            }
+        }
+        if let Some(status) = child.try_wait().expect("poll batch editor") {
+            unsafe { libc::close(master) };
+            return (
+                Some(status),
+                Duration::ZERO,
+                String::from_utf8_lossy(&output).into_owned(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        ready,
+        "child never printed probe-ready; output so far:\n{}",
+        String::from_utf8_lossy(&output),
+    );
+
+    // Give the matcher time to enter deep backtracking.
+    std::thread::sleep(Duration::from_millis(200));
+    let sent_at = Instant::now();
+    // SAFETY: valid pid and signal number.
+    let rc = unsafe { libc::kill(child.id() as libc::pid_t, sig) };
+    assert_eq!(
+        rc,
+        0,
+        "kill({sig}) failed: {}",
+        std::io::Error::last_os_error()
+    );
+
+    let wait_deadline = sent_at + Duration::from_secs(3);
+    let mut status = None;
+    while Instant::now() < wait_deadline {
+        // SAFETY: nonblocking read of owned master fd.
+        let read = unsafe { libc::read(master, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if read > 0 {
+            output.extend_from_slice(&buffer[..read as usize]);
+        }
+        if let Some(st) = child.try_wait().expect("wait for batch editor") {
+            status = Some(st);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let elapsed = sent_at.elapsed();
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    // SAFETY: master fd is owned by this function.
+    unsafe { libc::close(master) };
+    (
+        status,
+        elapsed,
+        String::from_utf8_lossy(&output).into_owned(),
+    )
+}
+
+/// Batch SIGTERM during an exponential regexp match must terminate promptly
+/// with GNU's exact exit status (`SIGTERM` = 15), both normally and under
+/// `(let ((inhibit-quit t)) ...)`.
+#[test]
+fn batch_sigterm_interrupts_pathological_regex_like_gnu() {
+    let neomacs = neomacs_binary();
+    let gnu = gnu_binary();
+    for inhibit_quit in [false, true] {
+        let (gnu_status, gnu_elapsed, gnu_out) =
+            run_regex_batch_with_signal(&gnu, libc::SIGTERM, inhibit_quit);
+        let gnu_status = gnu_status.unwrap_or_else(|| {
+            panic!("gnu ignored SIGTERM (inhibit_quit={inhibit_quit}); output:\n{gnu_out}")
+        });
+        assert_eq!(
+            gnu_status.code(),
+            Some(libc::SIGTERM),
+            "gnu unexpected exit status on SIGTERM (inhibit_quit={inhibit_quit}): {gnu_status:?}\n{gnu_out}",
+        );
+
+        let (neo_status, neo_elapsed, neo_out) =
+            run_regex_batch_with_signal(&neomacs, libc::SIGTERM, inhibit_quit);
+        let neo_status = neo_status.unwrap_or_else(|| {
+            panic!(
+                "neomacs ignored SIGTERM during long regexp match \
+                 (inhibit_quit={inhibit_quit}, elapsed={neo_elapsed:?}); output:\n{neo_out}"
+            )
+        });
+        assert_eq!(
+            neo_status.code(),
+            gnu_status.code(),
+            "neomacs exit code must match GNU oracle on SIGTERM \
+             (inhibit_quit={inhibit_quit}, gnu={gnu_status:?} in {gnu_elapsed:?}, \
+             neo={neo_status:?} in {neo_elapsed:?})\n{neo_out}",
+        );
+    }
+}
+
+fn run_regex_tui_with_cg(binary: &Path, form_expr: &str) -> (Option<ExitStatus>, Duration, String) {
+    let dir = tempfile::tempdir().expect("create tui probe dir");
+    let out_path = dir.path().join("result.txt");
+    let elisp = format!(
+        r#"(progn
+  (defun neomacs-test-long-regex ()
+    (interactive)
+    (with-temp-file {path:?} (insert "START\n"))
+    (let ((res (condition-case err
+                   (progn {form_expr} 'FINISHED)
+                 (quit 'QUITTED)
+                 (error (list 'ERR err)))))
+      (with-temp-file {path:?}
+        (insert (format "RESULT:%S\n" res)))
+      (kill-emacs 0)))
+  (global-set-key (kbd "C-c t") #'neomacs-test-long-regex))"#,
+        path = out_path.display().to_string(),
+    );
+
+    let (master, slave) = open_pty();
+    let mut command = Command::new(binary);
+    command
+        .env("TERM", "xterm-256color")
+        .env("RUST_LOG", "off")
+        .args(["-nw", "-Q", "--eval", elisp.as_str()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: only async-signal-safe syscalls before exec.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::ioctl(slave, libc::TIOCSCTTY, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            for fd in [0, 1, 2] {
+                if libc::dup2(slave, fd) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            if slave > 2 {
+                libc::close(slave);
+            }
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().expect("spawn tui editor under pty");
+    // SAFETY: parent closes its copy of slave fd.
+    unsafe { libc::close(slave) };
+
+    let mut buffer = [0u8; 4096];
+    let boot_deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_screen = false;
+    let mut quiet_since = None;
+    while Instant::now() < boot_deadline {
+        // SAFETY: nonblocking read of owned master fd.
+        let read = unsafe { libc::read(master, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if read > 0 {
+            saw_screen = true;
+            quiet_since = Some(Instant::now());
+        } else if saw_screen
+            && quiet_since.is_some_and(|t| t.elapsed() >= Duration::from_millis(150))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Trigger the interactive command: C-c t
+    let trigger = [0x03u8, b't'];
+    // SAFETY: valid owned master fd and stack buffer.
+    let written = unsafe { libc::write(master, trigger.as_ptr().cast(), trigger.len()) };
+    assert_eq!(written as usize, trigger.len(), "failed to write C-c t");
+
+    let start_deadline = Instant::now() + Duration::from_secs(5);
+    let mut started = false;
+    while Instant::now() < start_deadline {
+        let _ = unsafe { libc::read(master, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if out_path.is_file() {
+            started = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(started, "interactive regex command never reached START");
+
+    std::thread::sleep(Duration::from_millis(200));
+    let sent_at = Instant::now();
+    let cg = [0x07u8];
+    // SAFETY: valid owned master fd and stack buffer.
+    let written = unsafe { libc::write(master, cg.as_ptr().cast(), cg.len()) };
+    assert_eq!(written as usize, cg.len(), "failed to write C-g");
+
+    let wait_deadline = sent_at + Duration::from_secs(3);
+    let mut status = None;
+    while Instant::now() < wait_deadline {
+        let _ = unsafe { libc::read(master, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if let Some(st) = child.try_wait().expect("wait for tui editor") {
+            status = Some(st);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let elapsed = sent_at.elapsed();
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    // SAFETY: owned master fd.
+    unsafe { libc::close(master) };
+    let contents = std::fs::read_to_string(&out_path).unwrap_or_default();
+    (status, elapsed, contents.trim().to_string())
+}
+
+/// Interactive TUI `C-g` during an exponential `string-match` or
+/// `re-search-forward` must signal `quit` promptly, matching GNU 31.1.
+#[test]
+fn tui_cg_interrupts_pathological_regex_like_gnu() {
+    let neomacs = neomacs_binary();
+    let gnu = gnu_binary();
+    let cases = [
+        (
+            "string-match",
+            r#"(string-match "\\(\\(?:a\\|a\\)*\\)\\1x" (make-string 60 ?a))"#,
+        ),
+        (
+            "re-search-forward",
+            r#"(with-temp-buffer (insert (make-string 60 ?a)) (goto-char (point-min)) (re-search-forward "\\(\\(?:a\\|a\\)*\\)\\1x" nil t))"#,
+        ),
+    ];
+    for (name, form) in cases {
+        let (gnu_status, gnu_elapsed, gnu_out) = run_regex_tui_with_cg(&gnu, form);
+        let gnu_status =
+            gnu_status.unwrap_or_else(|| panic!("gnu ignored C-g in {name} (out={gnu_out:?})"));
+        assert_eq!(
+            gnu_status.code(),
+            Some(0),
+            "gnu {name} exit: {gnu_status:?}"
+        );
+        assert_eq!(gnu_out, "RESULT:QUITTED", "gnu {name} did not quit");
+
+        let (neo_status, neo_elapsed, neo_out) = run_regex_tui_with_cg(&neomacs, form);
+        let neo_status = neo_status.unwrap_or_else(|| {
+            panic!("neomacs ignored C-g in {name} after {neo_elapsed:?} (out={neo_out:?})")
+        });
+        assert_eq!(
+            neo_status.code(),
+            Some(0),
+            "neomacs {name} exit: {neo_status:?} (gnu={gnu_elapsed:?}, neo={neo_elapsed:?})",
+        );
+        assert_eq!(
+            neo_out, gnu_out,
+            "neomacs {name} must signal quit on C-g like GNU oracle",
+        );
+    }
+}
