@@ -4,7 +4,10 @@
 //! It never contains Lisp values or joins the persistent composition state.
 
 use super::*;
-use crate::emacs_core::coding::{ResolvedTranslationTables, TranslationMatch};
+use crate::emacs_core::coding::{
+    DecodeTranslationMatch as TranslationMatch, DecodeTranslationStall, ResolvedTranslationTables,
+    decode_translation_stalled,
+};
 use neovm_value::error::{LispCondition, signal};
 
 /// The active-buffer route inserts each produced prefix before its annotations.
@@ -53,7 +56,7 @@ impl<'table, 'destination> Producer<'table, 'destination> {
 
     /// Return the first unconsumed INTEGER UNIT. Matching sees original words,
     /// including negative packet headers; text traversal alone skips packets.
-    fn produce(&self, units: &[i32], last: bool, work: &mut Work) -> usize {
+    fn produce(&self, units: &[i32], last: bool, work: &mut Work) -> Result<usize, Flow> {
         let mut at = 0;
         while at < units.len() {
             if units[at] < 0 {
@@ -64,6 +67,7 @@ impl<'table, 'destination> Producer<'table, 'destination> {
             }
             let (fallback, translation) =
                 self.table.translate_decode_units(&units[at..], self.mode);
+            translation.ensure_progress()?;
             match translation {
                 TranslationMatch::Single(code, consumed) => {
                     debug_assert!(consumed > 0);
@@ -77,14 +81,19 @@ impl<'table, 'destination> Producer<'table, 'destination> {
                     }
                     at += consumed;
                 }
-                TranslationMatch::Incomplete if !last => break,
-                TranslationMatch::Incomplete | TranslationMatch::NoMatch => {
+                TranslationMatch::Deferred { .. } if !last => break,
+                TranslationMatch::Fallback { from_units }
+                | TranslationMatch::Deferred { from_units } => {
+                    Self::append(work, fallback);
+                    at += from_units;
+                }
+                TranslationMatch::NoMatch => {
                     Self::append(work, fallback);
                     at += 1;
                 }
             }
         }
-        at
+        Ok(at)
     }
 
     fn notify_produced(&mut self, work: &Work, from_byte: usize) -> Result<(), Flow> {
@@ -215,6 +224,7 @@ impl Production for Producer<'_, '_> {
         let from_byte = work.out.bytes.len();
         let consumed = self.produce(&units, false, work);
         self.notify_produced(work, from_byte)?;
+        let consumed = consumed?;
         if work.annotated {
             self.annotate(&units, base, work)?;
         }
@@ -224,6 +234,12 @@ impl Production for Producer<'_, '_> {
         work.logical_offset = work.out.chars;
         work.annotated = false;
         Ok(self.pending_on_error.take())
+    }
+
+    fn blocked_refill(&mut self) -> Result<(), Flow> {
+        Err(decode_translation_stalled(
+            DecodeTranslationStall::WorkspaceCarryover,
+        ))
     }
 
     fn take_pending_on_error(&mut self) -> Option<Pending> {
@@ -236,7 +252,9 @@ impl Production for Producer<'_, '_> {
         let units = std::mem::take(&mut self.carry);
         let from_byte = work.out.bytes.len();
         let consumed = self.produce(&units, true, work);
+        self.notify_produced(work, from_byte)?;
+        let consumed = consumed?;
         debug_assert_eq!(consumed, units.len());
-        self.notify_produced(work, from_byte)
+        Ok(())
     }
 }

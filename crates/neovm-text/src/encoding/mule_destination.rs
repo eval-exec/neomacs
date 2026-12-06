@@ -12,15 +12,25 @@ use neovm_value::heap_types::LispString;
 use neovm_value::tagged::SymbolMode;
 
 #[derive(Clone, Copy)]
+pub(super) enum GapPreparation {
+    Prepare,
+    NotRequired,
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Request {
     Insert(BufferId),
     Replace(BufferId, EmacsByteRange),
+    FileGap {
+        buffer: BufferId,
+        preparation: GapPreparation,
+    },
 }
 
 impl Request {
     fn buffer(self) -> BufferId {
         match self {
-            Self::Insert(id) | Self::Replace(id, _) => id,
+            Self::Insert(id) | Self::Replace(id, _) | Self::FileGap { buffer: id, .. } => id,
         }
     }
 }
@@ -36,9 +46,31 @@ pub(super) struct Written {
     undo: Option<RetainedLispValue>,
     boundary_markers: Vec<RetainedLispValue>,
     completed: bool,
+    produced: i64,
+    produced_bytes: i64,
+    file_gap: bool,
 }
 
 impl Written {
+    pub(super) fn is_file_gap(&self) -> bool {
+        self.file_gap
+    }
+
+    pub(super) fn logical_produced(&self) -> i64 {
+        self.produced
+    }
+
+    /// GNU restores point using produced_char in multibyte buffers and
+    /// produced bytes in unibyte buffers, without counting after-change edits.
+    pub(super) fn storage_units<H: TextHost>(&self, ctx: &H) -> Result<i64, Flow> {
+        let buffer = ctx.buffers().get(self.buffer).ok_or_else(deleted)?;
+        Ok(if buffer.get_multibyte() {
+            self.produced
+        } else {
+            self.produced_bytes
+        })
+    }
+
     pub(super) fn original_point_geometry(&self) -> (i64, i64, i64) {
         (
             self.saved_point.char_pos().get() as i64 + 1,
@@ -195,19 +227,41 @@ impl Written {
         self.synchronize(ctx, text)?;
         self.restore_origin(ctx)?;
         let saved = self.undo.take().expect("production owns saved undo list");
-        let mut undo = *saved.as_ref();
-        // GNU uses produced_char here, even when a unibyte destination
-        // stores more bytes. Storage endpoints remain independent.
-        neovm_edit::buffer::undo_list_record_insert(&mut undo, self.before.char_start(), produced);
         ctx.buffers_view_mut()
-            .set_buffer_undo_list(self.buffer, undo)
+            .set_buffer_undo_list(self.buffer, *saved.as_ref())
+            .ok_or_else(deleted)?;
+        // GNU's record_insert runs record_point against the restored list,
+        // after coding's earlier first-change entry (coding.c:7364-7373).
+        ctx.buffers_view_mut()
+            .record_coding_insert_undo(self.buffer, self.before.char_start(), produced)
             .ok_or_else(deleted)?;
         self.completed = true;
+        self.produced = produced.get() as i64;
+        self.produced_bytes = (self.end.get() - self.before.byte_start().get()) as i64;
+        Ok(())
+    }
+
+    pub(super) fn notify_after_change<H: TextHost>(&self, ctx: &mut H) -> Result<(), Flow> {
+        // Object notification precedes post-read and is nonnegative. The
+        // file caller notifies only for a positive post-read produced count.
+        let produced =
+            CharLen::new(usize::try_from(self.produced).map_err(|_| invalid_endpoint())?);
         let previous = ctx.buffers().current_buffer_id();
         ctx.buffers_view_mut().set_current(self.buffer);
+        // fileio.c:5133 notifies from PT after the live post-read hook;
+        // decode_coding_object instead uses its original destination origin.
+        let start = if self.file_gap {
+            ctx.buffers()
+                .get(self.buffer)
+                .ok_or_else(deleted)?
+                .point_anchor()
+                .char_pos()
+        } else {
+            self.before.char_start()
+        };
         let result = neovm_edit::emacs_core::editfns::signal_after_change_chars(
             ctx,
-            self.before.char_start(),
+            start,
             self.before.char_len(),
             produced,
         );
@@ -217,41 +271,83 @@ impl Written {
         result
     }
 
-    /// Post-read mutations are undo-inhibited separately; original boundary
-    /// markers are repaired only now (coding.c:8221-8268).
-    pub(super) fn finish<H: TextHost>(
-        mut self,
+    /// Run the post-read hook in the authoritative destination, after the
+    /// object path's after-change callback (the file-gap caller orders its
+    /// notification later). Only this phase contributes Z/Z_BYTE deltas.
+    pub(super) fn post_read_conversion<H: TextHost>(
+        &mut self,
         ctx: &mut H,
-        text: &LispString,
-        restore_point: bool,
-    ) -> Result<(), Flow> {
-        assert!(
-            self.completed,
-            "production must finish before post-read conversion"
-        );
-        let undo = RetainedLispValue::from(
-            ctx.buffers()
-                .get(self.buffer)
-                .ok_or_else(deleted)?
-                .get_undo_list(),
-        );
+        hook: SymId,
+        produced: i64,
+    ) -> Result<i64, Flow> {
+        debug_assert!(self.completed, "production precedes post-read conversion");
+        let previous = ctx.buffers().current_buffer_id();
+        let buffer = ctx.buffers().get(self.buffer).ok_or_else(deleted)?;
+        let old_chars = buffer.total_char_len().get() as i64;
+        let old_bytes = buffer.total_emacs_byte_len().get() as i64;
+        let undo = RetainedLispValue::from(buffer.get_undo_list());
+        ctx.buffers_view_mut().set_current(self.buffer);
         ctx.buffers_view_mut()
             .set_buffer_undo_list(self.buffer, Value::T)
             .ok_or_else(deleted)?;
-        let result = self.synchronize(ctx, text);
+        let result = (|| {
+            self.restore_origin(ctx)?;
+            let form = Value::list(vec![
+                Value::symbol("funcall"),
+                quote_value(Value::from_sym_id(hook)),
+                Value::fixnum(produced),
+            ]);
+            let value = ctx.eval_sub(form)?;
+            if !matches!(value.as_fixnum(), Some(n) if n >= 0) {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("wholenump"), value],
+                ));
+            }
+            let buffer = ctx.buffers().get(self.buffer).ok_or_else(deleted)?;
+            let char_delta = buffer.total_char_len().get() as i64 - old_chars;
+            let byte_delta = buffer.total_emacs_byte_len().get() as i64 - old_bytes;
+            // coding.c:8194 and 8260-8265 retain separate signed counters;
+            // arbitrary after-change edits never enter either delta.
+            self.produced_bytes = self
+                .produced_bytes
+                .checked_add(byte_delta)
+                .ok_or_else(invalid_endpoint)?;
+            produced
+                .checked_add(char_delta)
+                .ok_or_else(invalid_endpoint)
+        })();
+        // GNU protects post-read undo restoration even when the hook signals;
+        // failed decoder production deliberately has no such restoration.
         let restored = ctx
             .buffers_view_mut()
             .set_buffer_undo_list(self.buffer, *undo.as_ref())
             .ok_or_else(deleted);
-        result?;
+        if let Some(previous) = previous {
+            ctx.buffers_view_mut().set_current(previous);
+        }
+        let produced = result?;
         restored?;
-        let buffer = ctx.buffers().get(self.buffer).ok_or_else(deleted)?;
+        self.produced = produced;
+        Ok(produced)
+    }
+
+    /// Repair successful-conversion geometry without replaying text captured
+    /// before arbitrary after-change or post-read callbacks.
+    pub(super) fn finish<H: TextHost>(self, ctx: &mut H, restore_point: bool) -> Result<(), Flow> {
+        debug_assert!(self.completed, "production must finish before completion");
         let start = TextPositionAnchor::new(self.before.char_start(), self.before.byte_start());
+        // GNU repairs marker coordinates from coding's counters, not by
+        // measuring callback-mutated text (coding.c:8260-8265).
         let end = TextPositionAnchor::new(
-            buffer
-                .emacs_byte_pos_to_lisp_char_pos(self.end)
-                .to_char_pos(),
-            self.end,
+            neovm_edit::buffer::CharPos0::new(shifted_position(
+                self.before.char_start().get(),
+                self.storage_units(ctx)?,
+            )?),
+            EmacsBytePos::new(shifted_position(
+                self.before.byte_start().get(),
+                self.produced_bytes,
+            )?),
         );
         let root = ctx.buffers().shared_text_root_id(self.buffer);
         for value in &self.boundary_markers {
@@ -285,6 +381,7 @@ pub(super) struct Sink<'a, H: TextHost> {
     ctx: &'a mut H,
     previous: Option<BufferId>,
     written: Option<Written>,
+    source: Option<RetainedLispValue>,
 }
 
 impl<'a, H: TextHost> Sink<'a, H> {
@@ -295,7 +392,7 @@ impl<'a, H: TextHost> Sink<'a, H> {
             let buffer = ctx.buffers().get(request.buffer()).ok_or_else(deleted)?;
             let mut saved_point = buffer.point_anchor();
             let bytes = match request {
-                Request::Insert(_) => EmacsByteRange::new(
+                Request::Insert(_) | Request::FileGap { .. } => EmacsByteRange::new(
                     buffer.point_emacs_byte_pos(),
                     buffer.point_emacs_byte_pos(),
                 ),
@@ -331,13 +428,20 @@ impl<'a, H: TextHost> Sink<'a, H> {
                     .goto_buffer_emacs_byte_pos(request.buffer(), range.byte_start())
                     .ok_or_else(deleted)?;
             }
-            let prepared = neovm_edit::emacs_core::editfns::PendingTextEdit::new(
-                range,
-                neovm_edit::emacs_core::editfns::RemeasureRule::ReplaceRange,
-            )
-            .prepare(ctx)?
-            .ok_or_else(deleted)?;
-            let (id, before) = if matches!(request, Request::Insert(_)) {
+            let prepared_range = match request {
+                Request::FileGap {
+                    preparation: GapPreparation::NotRequired,
+                    ..
+                } => range,
+                _ => neovm_edit::emacs_core::editfns::PendingTextEdit::new(
+                    range,
+                    neovm_edit::emacs_core::editfns::RemeasureRule::ReplaceRange,
+                )
+                .prepare(ctx)?
+                .ok_or_else(deleted)?
+                .range(),
+            };
+            let (id, before) = if matches!(request, Request::Insert(_) | Request::FileGap { .. }) {
                 // GNU captures the destination's point after before-change
                 // callbacks, and does not follow a callback's buffer switch.
                 let id = request.buffer();
@@ -356,8 +460,23 @@ impl<'a, H: TextHost> Sink<'a, H> {
             } else {
                 (
                     ctx.buffers().current_buffer_id().ok_or_else(deleted)?,
-                    prepared.range(),
+                    prepared_range,
                 )
+            };
+            // Before-change callbacks may edit the source. Retain the
+            // actual prepared span before deleting it, not its earlier copy.
+            let source = if matches!(request, Request::Replace(_, _)) {
+                let text = ctx
+                    .buffers()
+                    .get(id)
+                    .ok_or_else(deleted)?
+                    .buffer_substring_lisp_string_range(EmacsByteRange::new(
+                        before.byte_start(),
+                        before.byte_end(),
+                    ));
+                Some(RetainedLispValue::from(Value::heap_string(text)))
+            } else {
+                None
             };
             ctx.buffers_view_mut()
                 .delete_buffer_measured_region(id, before)
@@ -366,28 +485,35 @@ impl<'a, H: TextHost> Sink<'a, H> {
                 .goto_buffer_emacs_byte_pos(id, before.byte_start())
                 .ok_or_else(deleted)?;
             ctx.buffers_view_mut()
-                .prepare_coding_insert_undo(id, before.char_start())
+                .prepare_coding_insert_undo(id)
                 .ok_or_else(deleted)?;
             let undo =
                 RetainedLispValue::from(ctx.buffers().get(id).ok_or_else(deleted)?.get_undo_list());
             ctx.buffers_view_mut()
                 .set_buffer_undo_list(id, Value::T)
                 .ok_or_else(deleted)?;
-            Ok(Written {
-                buffer: id,
-                before,
-                end: before.byte_start(),
-                saved_point,
-                undo: Some(undo),
-                boundary_markers,
-                completed: false,
-            })
+            Ok((
+                Written {
+                    buffer: id,
+                    before,
+                    end: before.byte_start(),
+                    saved_point,
+                    undo: Some(undo),
+                    boundary_markers,
+                    completed: false,
+                    produced: 0,
+                    produced_bytes: 0,
+                    file_gap: matches!(request, Request::FileGap { .. }),
+                },
+                source,
+            ))
         })();
         match setup {
-            Ok(written) => Ok(Self {
+            Ok((written, source)) => Ok(Self {
                 ctx,
                 previous,
                 written: Some(written),
+                source,
             }),
             Err(flow) => {
                 if let Some(previous) = previous {
@@ -396,6 +522,15 @@ impl<'a, H: TextHost> Sink<'a, H> {
                 Err(flow)
             }
         }
+    }
+
+    pub(super) fn source(&self) -> Option<&LispString> {
+        self.source.as_ref().map(|source| {
+            source
+                .as_ref()
+                .as_lisp_string()
+                .expect("retained prepared source")
+        })
     }
 
     pub(super) fn origin(&self) -> i64 {
@@ -491,4 +626,18 @@ fn inhibit_hooks<H: TextHost>(
 
 fn deleted() -> Flow {
     signal("error", vec![Value::string("Selecting deleted buffer")])
+}
+
+// Signed post-read deltas may shrink produced counts. Reject an absolute
+// endpoint that cannot be represented instead of silently clamping it.
+fn shifted_position(start: usize, delta: i64) -> Result<usize, Flow> {
+    let delta = isize::try_from(delta).map_err(|_| invalid_endpoint())?;
+    start.checked_add_signed(delta).ok_or_else(invalid_endpoint)
+}
+
+fn invalid_endpoint() -> Flow {
+    signal(
+        "error",
+        vec![Value::string("Invalid decoded buffer endpoint")],
+    )
 }

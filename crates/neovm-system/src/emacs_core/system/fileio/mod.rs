@@ -758,10 +758,19 @@ pub mod test_support {
             coding_system_for_read
                 .filter(|name| !name.is_empty())
                 .map(intern),
+            neovm_text::encoding::FileDecodeTarget::Text,
         )
-        .map(|decoded| DecodedFileContentsForTest {
-            text: decoded.text,
-            coding: resolve_sym(decoded.coding).to_owned(),
+        .map(|decoded| match decoded {
+            neovm_text::encoding::DecodedFileBytes::Text {
+                text,
+                coding_system,
+            } => DecodedFileContentsForTest {
+                text,
+                coding: resolve_sym(coding_system).to_owned(),
+            },
+            neovm_text::encoding::DecodedFileBytes::AlreadyInserted { .. } => {
+                unreachable!("text-only test facade does not select a gap destination")
+            }
         })
     }
 }
@@ -5817,30 +5826,7 @@ fn prepare_write_region(
     })
 }
 
-struct DecodedFileContents {
-    text: LispString,
-    coding: neovm_value::intern::SymId,
-}
-
-impl DecodedFileContents {
-    fn from_lisp_string(text: LispString, coding: neovm_value::intern::SymId) -> Self {
-        Self { text, coding }
-    }
-
-    fn text(&self) -> &LispString {
-        &self.text
-    }
-
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    fn text_properties(&self) -> Option<&TextPropertyTable> {
-        let table = self.text().intervals().as_table()?;
-        if table.is_empty() { None } else { Some(table) }
-    }
-
-    fn char_count(&self) -> i64 {
-        self.text().schars() as i64
-    }
-}
+type DecodedFileContents = neovm_text::encoding::DecodedFileBytes;
 
 fn has_utf8_signature(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xEF, 0xBB, 0xBF])
@@ -5851,6 +5837,7 @@ fn decode_insert_file_contents(
     bytes: &[u8],
     multibyte: bool,
     coding_system_for_read: Option<neovm_value::intern::SymId>,
+    target: neovm_text::encoding::FileDecodeTarget,
 ) -> Result<DecodedFileContents, Flow> {
     // No end-of-line detection here.  GNU does it once, in `decode_eol`
     // (src/coding.c:6783-6806), inside the decoder every consumer shares -- and
@@ -5888,9 +5875,7 @@ fn decode_insert_file_contents(
         }
         coding.raw_text_equivalent(eval.coding_systems())
     };
-    let decoded = neovm_text::encoding::decode_file_bytes_in_context(eval, bytes, coding)?;
-    let (text, coding_system) = decoded.into_parts();
-    Ok(DecodedFileContents::from_lisp_string(text, coding_system))
+    neovm_text::encoding::decode_file_bytes_in_context(eval, bytes, coding, target)
 }
 
 /// Which source decided the coding system `insert-file-contents` decodes with.
@@ -6517,36 +6502,48 @@ pub(crate) fn builtin_insert_file_contents(
             }
         }
     };
-    let contents =
-        decode_insert_file_contents(eval, &coding_source, multibyte, decision.coding_system())?;
-    let decoded_char_count = contents.char_count();
-
     let signal_change_hooks = !visit || replace_requested;
     let hide_visited_file_name_during_replace = visit
         && replace_requested
         && eval.edit.buffers.get(current_id).is_some_and(|buffer| {
             buffer.full_emacs_byte_range() == buffer.accessible_emacs_byte_range()
         });
-    // GNU's REPLACE branch reports only the *net* inserted chars (the unchanged
-    // head/tail affixes are elided); a plain insert reports the full decoded
-    // char count.  Re-reading byte-identical content under REPLACE therefore
-    // yields `(FILE 0)`, not `(FILE FULL-COUNT)`.
-    let net_inserted = insert_file_contents_into_current_buffer_in_state(
+    let target = if replace_requested {
+        neovm_text::encoding::FileDecodeTarget::Text
+    } else if visit {
+        neovm_text::encoding::FileDecodeTarget::Visit(current_id)
+    } else {
+        neovm_text::encoding::FileDecodeTarget::Insert(current_id)
+    };
+    let contents = decode_insert_file_contents(
         eval,
-        current_id,
-        contents.text(),
-        replace_requested,
-        signal_change_hooks,
-        hide_visited_file_name_during_replace,
+        &coding_source,
+        multibyte,
+        decision.coding_system(),
+        target,
     )?;
-    let base_inserted_count = net_inserted.unwrap_or(decoded_char_count);
-
-    // GNU `insert-file-contents' sets `last-coding-system-used' before
-    // `after-insert-file-set-coding' derives `buffer-file-coding-system'.
-    eval.set_variable(
-        "last-coding-system-used",
-        Value::from_sym_id(contents.coding),
-    );
+    let (coding, base_inserted_count) = match contents {
+        DecodedFileContents::Text {
+            text,
+            coding_system,
+        } => {
+            let decoded_char_count = text.schars() as i64;
+            let net_inserted = insert_file_contents_into_current_buffer_in_state(
+                eval,
+                current_id,
+                &text,
+                replace_requested,
+                signal_change_hooks,
+                hide_visited_file_name_during_replace,
+            )?;
+            (coding_system, net_inserted.unwrap_or(decoded_char_count))
+        }
+        DecodedFileContents::AlreadyInserted {
+            coding_system,
+            produced_chars,
+        } => (coding_system, produced_chars),
+    };
+    eval.set_variable("last-coding-system-used", Value::from_sym_id(coding));
 
     let inserted_char_count = run_after_insert_file_pipeline(
         eval,

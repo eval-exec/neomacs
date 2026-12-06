@@ -6051,7 +6051,7 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
 
     if !decode_translation.is_empty() {
         combined_bytes =
-            decode_translation.translate_for_decode(&combined_bytes, ctx.symbol_mode());
+            decode_translation.translate_for_decode(&combined_bytes, ctx.symbol_mode())?;
         let new_chars = neovm_value::emacs_char::chars_in_multibyte(&combined_bytes);
         for prop_run in &mut runs {
             prop_run.start = prop_run.start.min(new_chars);
@@ -6078,7 +6078,10 @@ fn decode_multibyte_literal_source_core<H: TextHost>(
 enum DecodeInput<'a> {
     Raw(&'a [u8]),
     FileGap(crate::emacs_core::coding::read_detection::DetectedFileInput<'a>),
-    EmacsMule(emacs_mule::Source<'a>),
+    EmacsMule {
+        source: emacs_mule::Source<'a>,
+        object: Value,
+    },
 }
 
 impl<'a> DecodeInput<'a> {
@@ -6086,7 +6089,7 @@ impl<'a> DecodeInput<'a> {
         match self {
             Self::Raw(bytes) => bytes,
             Self::FileGap(input) => input.bytes(),
-            Self::EmacsMule(source) => source.physical_bytes(),
+            Self::EmacsMule { source, .. } => source.physical_bytes(),
         }
     }
 }
@@ -6267,17 +6270,16 @@ fn decode_non_hook_bytes_core<H: TextHost>(
         || codecs.custom_raw_text
         || matches!(codecs.fallback, NativeFallback::RawText)
         || codecs.coding_type == intern("raw-text");
-    let decode_translation = if skips_decode_translation {
+    let prepare_mule_destination =
+        codecs.emacs_mule && matches!(run.mule_destination, Some(MuleDestination::Requested(_)));
+    let decode_translation = if skips_decode_translation || prepare_mule_destination {
         crate::emacs_core::coding::ResolvedTranslationTables::empty()
     } else {
         crate::emacs_core::coding::ResolvedTranslationTables::resolve_registered(ctx, coding, false)
     };
     // Preparing an actual buffer destination runs before-change callbacks.
     // Only that translated route needs an owned physical source across GC.
-    let owned_source = if codecs.emacs_mule
-        && !decode_translation.is_empty()
-        && matches!(run.mule_destination, Some(MuleDestination::Requested(_)))
-    {
+    let owned_source = if prepare_mule_destination {
         Some(input.bytes().to_vec())
     } else {
         None
@@ -6286,15 +6288,21 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     // Preserve internal byte8/literal interpretation before detector evidence
     // is spent. Owning physical bytes does not change the source mode.
     let mule_source = match &input {
-        DecodeInput::EmacsMule(emacs_mule::Source::InternalMultibyte(_)) => {
-            Some(emacs_mule::Source::InternalMultibyte(bytes))
-        }
-        DecodeInput::EmacsMule(emacs_mule::Source::ExternalBytes(_)) => {
-            Some(emacs_mule::Source::ExternalBytes(bytes))
-        }
+        DecodeInput::EmacsMule {
+            source: emacs_mule::Source::InternalMultibyte(_),
+            ..
+        } => Some(emacs_mule::Source::InternalMultibyte(bytes)),
+        DecodeInput::EmacsMule {
+            source: emacs_mule::Source::ExternalBytes(_),
+            ..
+        } => Some(emacs_mule::Source::ExternalBytes(bytes)),
         DecodeInput::Raw(_) | DecodeInput::FileGap(_) => None,
     };
 
+    let source_object = match &input {
+        DecodeInput::EmacsMule { object, .. } => Some(*object),
+        DecodeInput::Raw(_) | DecodeInput::FileGap(_) => None,
+    };
     let decoded_eol = runtime_coding_eol(ctx.coding_systems(), coding);
     if let DecodeInput::FileGap(input) = input
         && let Some(validated) = ValidatedFileGap::from_detected(
@@ -6320,7 +6328,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
     // and `produce_charset` for pure-ASCII files under ASCII-compatible codings,
     // handling EOL in place with no `(charset ...)` text properties, ONLY when
     // `get_translation_table(attrs, 0, NULL)` is nil (`:7934`).
-    let file_gap_ascii_opt = entry == CodingEntry::FileGap
+    let mut file_gap_ascii_opt = entry == CodingEntry::FileGap
         && bytes.is_ascii()
         && decode_translation.is_empty()
         && ctx
@@ -6350,6 +6358,8 @@ fn decode_non_hook_bytes_core<H: TextHost>(
 
     let mut scratch = CodingDecoderState::default();
     let mut mule_tail = None;
+    // The prepared source owns post-before-change bytes until LAST tail flush.
+    let mut prepared_source = None;
     let decoded =
         if effective_decoder == EffectiveDecoder::RetainedUndecided || codecs.custom_raw_text {
             Some(decode_raw_text_source(bytes, dos_eol))
@@ -6371,30 +6381,56 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                 _ => None,
             };
             let state = &mut run.decoder_state(&mut scratch).emacs_mule;
-            let (decoded, tail) = if decode_translation.is_empty() {
-                emacs_mule::decode(source, dos_eol, last_block, state)
-            } else if let Some(destination) = destination {
-                let _tables = decode_translation.retain_tables();
+            let (decoded, tail) = if let Some(destination) = destination {
                 let mut sink = mule_destination::Sink::begin(ctx, destination)?;
+                if let Some(source) = sink.source() {
+                    prepared_source = Some(source.clone());
+                } else if let Some(object) = source_object {
+                    prepared_source = Some(
+                        object
+                            .as_lisp_string()
+                            .expect("rooted source remains a string")
+                            .clone(),
+                    );
+                }
+                let source = prepared_source.as_ref().map_or(source, |text| {
+                    if text.is_multibyte() {
+                        emacs_mule::Source::InternalMultibyte(text.as_bytes())
+                    } else {
+                        emacs_mule::Source::ExternalBytes(text.as_bytes())
+                    }
+                });
+                // Tables and mutable source contents are read only AFTER preparation.
                 let live_translation = sink.translation(coding);
+                file_gap_ascii_opt &= live_translation.is_empty();
                 let _live_tables = live_translation.retain_tables();
                 let mode = sink.symbol_mode();
                 let origin = sink.origin();
-                let (mut decoded, tail) = emacs_mule::decode_translated(
-                    source,
-                    dos_eol,
-                    last_block,
-                    state,
-                    &live_translation,
-                    mode,
-                    origin,
-                    Some(&mut sink),
-                )?;
+                let (mut decoded, tail) = if live_translation.is_empty() {
+                    // Keep the existing empty-table scalar parser and workspace budget.
+                    // Its completed bytes/intervals are committed once at production finish.
+                    emacs_mule::decode(source, dos_eol, last_block, state)
+                } else {
+                    emacs_mule::decode_translated(
+                        source,
+                        dos_eol,
+                        last_block,
+                        state,
+                        &live_translation,
+                        mode,
+                        origin,
+                        Some(&mut sink),
+                    )?
+                };
                 let written = sink.written();
                 drop(sink);
-                decoded.runs = written.runs(ctx)?;
+                if !live_translation.is_empty() {
+                    decoded.runs = written.runs(ctx)?;
+                }
                 run.mule_destination = Some(MuleDestination::Written(Box::new(written)));
                 (decoded, tail)
+            } else if decode_translation.is_empty() {
+                emacs_mule::decode(source, dos_eol, last_block, state)
             } else {
                 emacs_mule::decode_translated(
                     source,
@@ -6461,7 +6497,7 @@ fn decode_non_hook_bytes_core<H: TextHost>(
             run.record(decoded.consumed);
             if !codecs.emacs_mule && !decode_translation.is_empty() {
                 decoded.bytes =
-                    decode_translation.translate_for_decode(&decoded.bytes, ctx.symbol_mode());
+                    decode_translation.translate_for_decode(&decoded.bytes, ctx.symbol_mode())?;
                 let new_chars = neovm_value::emacs_char::chars_in_multibyte(&decoded.bytes);
                 for prop_run in &mut decoded.runs {
                     prop_run.start = prop_run.start.min(new_chars);
@@ -6513,12 +6549,17 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                         // This phase only counts emitted characters minus
                         // deleted EOL characters. Only the later post-read
                         // hook may make coding->produced_char negative.
-                        assert!(chars >= 0, "production precedes post-read conversion");
+                        debug_assert!(chars >= 0, "production precedes post-read conversion");
                         CharLen::new(chars as usize)
                     }
                     None => CharLen::new(text.schars()),
                 };
                 written.complete_production(ctx, &text, produced)?;
+                if entry != CodingEntry::FileGap {
+                    written.notify_after_change(ctx)?;
+                }
+                let produced = written.logical_produced();
+                run.record_produced_chars(produced);
                 DecodedCoreText::WithProperties(*retained.as_ref())
             } else {
                 core
@@ -6604,8 +6645,8 @@ fn decode_non_hook_bytes_core<H: TextHost>(
                 };
                 let mut decoded_bytes = decoded.into_bytes();
                 if !decode_translation.is_empty() {
-                    decoded_bytes =
-                        decode_translation.translate_for_decode(&decoded_bytes, ctx.symbol_mode());
+                    decoded_bytes = decode_translation
+                        .translate_for_decode(&decoded_bytes, ctx.symbol_mode())?;
                     let new_chars = neovm_value::emacs_char::chars_in_multibyte(&decoded_bytes);
                     for prop_run in &mut runs {
                         prop_run.start = prop_run.start.min(new_chars);
@@ -7089,7 +7130,10 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
                 };
                 decode_non_hook_bytes_core(
                     ctx,
-                    DecodeInput::EmacsMule(source),
+                    DecodeInput::EmacsMule {
+                        source,
+                        object: args[0],
+                    },
                     coding,
                     reported_coding,
                     effective_decoder,
@@ -7141,10 +7185,22 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
             reported_coding = updated_reported;
             let decoded_value = decoded.into_value();
             if let Some(hook) = dedicated_hook {
-                let (converted, produced_chars) =
-                    run_post_read_conversion(ctx, hook, decoded_value, hook_dst_multibyte)?;
-                run.record_produced_chars(produced_chars);
-                Ok(converted)
+                if let Some(MuleDestination::Written(written)) = run.mule_destination.as_mut() {
+                    let produced = run.produced_chars.unwrap_or_else(|| {
+                        decoded_value
+                            .as_lisp_string()
+                            .expect("decoded string")
+                            .schars() as i64
+                    });
+                    let produced = written.post_read_conversion(ctx, hook, produced)?;
+                    run.record_produced_chars(produced);
+                    Ok(decoded_value)
+                } else {
+                    let (converted, produced_chars) =
+                        run_post_read_conversion(ctx, hook, decoded_value, hook_dst_multibyte)?;
+                    run.record_produced_chars(produced_chars);
+                    Ok(converted)
+                }
             } else {
                 Ok(decoded_value)
             }
@@ -7175,7 +7231,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         .expect("string validated above")
         .clone();
     if let Some(MuleDestination::Written(written)) = run.mule_destination.take() {
-        written.finish(ctx, &result_text, true)?;
+        written.finish(ctx, false)?;
         return Ok(Value::fixnum(
             run.produced_chars()
                 .unwrap_or_else(|| result_text.schars() as i64),
@@ -7516,9 +7572,24 @@ pub fn encode_file_region_in_context<H: TextHost>(
 /// A file decode result whose coding-system selection remains an interned
 /// protocol value until the file-I/O boundary needs its Lisp name.
 #[doc(hidden)]
-pub struct DecodedFileBytes {
-    pub(crate) text: neovm_value::heap_types::LispString,
-    pub(crate) coding_system: neovm_value::intern::SymId,
+pub enum DecodedFileBytes {
+    Text {
+        text: neovm_value::heap_types::LispString,
+        coding_system: neovm_value::intern::SymId,
+    },
+    AlreadyInserted {
+        coding_system: neovm_value::intern::SymId,
+        produced_chars: i64,
+    },
+}
+
+/// File providers keep replacement/affix handling outside the native gap path.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum FileDecodeTarget {
+    Text,
+    Insert(neovm_edit::buffer::BufferId),
+    Visit(neovm_edit::buffer::BufferId),
 }
 
 /// Decode raw file bytes through the complete context-aware coding engine.
@@ -7656,6 +7727,7 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
     ctx: &mut H,
     bytes: &[u8],
     coding: RuntimeCodingSystem,
+    target: FileDecodeTarget,
 ) -> Result<DecodedFileBytes, neovm_value::error::Flow> {
     // GNU decode_coding_gap uses the actual destination buffer's mode,
     // including for retained raw-text :post-read-conversion hooks. A coding
@@ -7664,6 +7736,21 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
         .buffers()
         .current_buffer()
         .map_or(true, |buffer| buffer.get_multibyte());
+    let mut run = CodingRun::complete_source().with_dst_multibyte(dst_multibyte);
+    if !bytes.is_empty() {
+        let request = match target {
+            FileDecodeTarget::Text => None,
+            FileDecodeTarget::Insert(buffer) => Some(mule_destination::Request::FileGap {
+                buffer,
+                preparation: mule_destination::GapPreparation::Prepare,
+            }),
+            FileDecodeTarget::Visit(buffer) => Some(mule_destination::Request::FileGap {
+                buffer,
+                preparation: mule_destination::GapPreparation::NotRequired,
+            }),
+        };
+        run.mule_destination = request.map(MuleDestination::Requested);
+    }
     let (text, coding_system) = decode_raw_bytes_in_context(
         ctx,
         bytes,
@@ -7674,12 +7761,24 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
         // subsidiary `decode_eol` detected -- and detects with
         // `CODING_MODE_LAST_BLOCK` still CLEAR.
         CodingEntry::FileGap,
-        &mut CodingRun::complete_source().with_dst_multibyte(dst_multibyte),
+        &mut run,
     )?;
-    Ok(DecodedFileBytes {
-        text,
-        coding_system,
-    })
+    if let Some(MuleDestination::Written(written)) = run.mule_destination.take() {
+        let produced_chars = run.produced_chars().unwrap_or(text.schars() as i64);
+        if matches!(target, FileDecodeTarget::Insert(_)) && produced_chars > 0 {
+            written.notify_after_change(ctx)?;
+        }
+        written.finish(ctx, false)?;
+        Ok(DecodedFileBytes::AlreadyInserted {
+            coding_system,
+            produced_chars,
+        })
+    } else {
+        Ok(DecodedFileBytes::Text {
+            text,
+            coding_system,
+        })
+    }
 }
 
 /// Decode one run of a subprocess's output through the SAME engine
@@ -7920,7 +8019,10 @@ fn builtin_coding_region<H: TextHost>(
             // unibyte buffer, chars in a multibyte buffer — GNU `src/coding.c:8228-8233`),
             // while `code_convert_region` returns `coding.produced_char` (decoded/encoded
             // character count, `src/coding.c:9497-9499`).
-            let inserted_units = stored.schars();
+            let inserted_units = match direct_written.as_ref() {
+                Some(written) => written.storage_units(ctx)?,
+                None => stored.schars() as i64,
+            };
             let produced_chars = hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64);
             // Capture point geometry BEFORE the replacement so we can mirror
             // GNU's in-place point restoration (coding.c
@@ -7946,7 +8048,7 @@ fn builtin_coding_region<H: TextHost>(
                 .map(mule_destination::Written::original_point_geometry)
                 .unwrap_or_else(geometry);
             if let Some(written) = direct_written {
-                written.finish(ctx, &stored, false)?;
+                written.finish(ctx, false)?;
             } else {
                 neovm_edit::emacs_core::editfns::replace_buffer_emacs_byte_range_lisp_string(
                     ctx,
@@ -7981,7 +8083,7 @@ fn builtin_coding_region<H: TextHost>(
         }
         Some(Some(buffer_id)) => {
             if let Some(written) = direct_written {
-                written.finish(ctx, &result_text, true)?;
+                written.finish(ctx, false)?;
                 return Ok(Value::fixnum(
                     hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64),
                 ));
@@ -8340,19 +8442,6 @@ impl EncodedTextBytes {
     #[doc(hidden)]
     pub fn coding_system(&self) -> neovm_value::intern::SymId {
         self.coding_system
-    }
-}
-
-#[doc(hidden)]
-impl DecodedFileBytes {
-    #[doc(hidden)]
-    pub fn into_parts(
-        self,
-    ) -> (
-        neovm_value::heap_types::LispString,
-        neovm_value::intern::SymId,
-    ) {
-        (self.text, self.coding_system)
     }
 }
 

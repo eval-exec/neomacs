@@ -823,6 +823,9 @@ trait Production {
         work: &mut Work,
     ) -> Result<Option<Pending>, Self::Error>;
     fn finish(&mut self, work: &mut Work) -> Result<(), Self::Error>;
+    fn blocked_refill(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
     fn take_pending_on_error(&mut self) -> Option<Pending> {
         None
     }
@@ -980,6 +983,12 @@ fn decode_with_producer<'a, P: Production>(
                 })
                 >= budget
             {
+                // A translated refill cannot silently fall back to raw
+                // source when its unchanged carry blocks the next decode.
+                if let Err(error) = production.blocked_refill() {
+                    state.pending = pending;
+                    return Err(error);
+                }
                 // GNU aborts or stalls if carryover fills the whole new work
                 // area. Preserve owned state and the unconsumed input instead
                 // of looping without progress or extending the GNU budget.

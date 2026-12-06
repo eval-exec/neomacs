@@ -1134,6 +1134,21 @@ impl Buffer {
             .record_char_modification(modification_tick_delta(changed_chars));
     }
 
+    /// GNU coding.c:7364-7373 records first-change before retaining the
+    /// undo list and disabling it for incremental decoder writes. Point is
+    /// recorded only by the final grouped insertion, against that list.
+    pub(in crate::buffer) fn undo_prepare_coding_insert(&mut self) {
+        let mut ul = self.get_undo_list();
+        if undo::undo_list_is_disabled(&ul) {
+            return;
+        }
+        if self.modified_tick() <= self.save_modified_tick() {
+            undo::undo_list_record_first_change(&mut ul, self.first_change_modtime());
+            self.undo_state.set_recorded_first_change(true);
+        }
+        self.set_undo_list(ul);
+    }
+
     /// GNU `record_point` (undo.c:47-78), the prologue every recorder runs
     /// exactly once before it conses anything for a change starting at `beg`.
     ///

@@ -366,11 +366,27 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.record_undo_point_before_command(id)
     }
 
-    /// Prepare first-change/point undo before a coding conversion suppresses
-    /// per-refill undo recording. The caller later records its one insertion.
+    /// Record first-change before coding suppresses per-refill undo. The
+    /// final grouped insertion runs ordinary point recording afterward.
     #[doc(hidden)]
-    pub fn prepare_coding_insert_undo(&mut self, id: BufferId, from: CharPos0) -> Option<()> {
-        self.manager.get_mut(id)?.undo_prepare_change(from);
+    pub fn prepare_coding_insert_undo(&mut self, id: BufferId) -> Option<()> {
+        self.manager.get_mut(id)?.undo_prepare_coding_insert();
+        Some(())
+    }
+
+    /// Record coding's grouped insertion after restoring its retained list.
+    #[doc(hidden)]
+    pub fn record_coding_insert_undo(
+        &mut self,
+        id: BufferId,
+        from: CharPos0,
+        produced: CharLen,
+    ) -> Option<()> {
+        let buffer = self.manager.get_mut(id)?;
+        buffer.undo_prepare_change(from);
+        let mut undo = buffer.get_undo_list();
+        super::undo::undo_list_record_insert(&mut undo, from, produced);
+        buffer.set_undo_list(undo);
         Some(())
     }
 
