@@ -34,6 +34,13 @@ enum ProductionUndo {
     Completed,
 }
 
+/// Object conversion and FileGap have distinct observable callback phases.
+#[derive(Clone, Copy)]
+enum Destination {
+    Object,
+    FileGap,
+}
+
 /// Conversion-local owning state. Retained values survive the public decode
 /// wrapper's temporary root truncation; dropping an unsuccessful conversion
 /// releases them but deliberately does not restore GNU's disabled undo list.
@@ -46,7 +53,7 @@ pub(super) struct Written {
     boundary_markers: Vec<RetainedLispValue>,
     produced: i64,
     produced_bytes: i64,
-    file_gap: bool,
+    destination: Destination,
 }
 
 impl Written {
@@ -71,7 +78,10 @@ impl Written {
     }
 
     pub(super) fn is_file_gap(&self) -> bool {
-        self.file_gap
+        match self.destination {
+            Destination::Object => false,
+            Destination::FileGap => true,
+        }
     }
 
     pub(super) fn logical_produced(&self) -> i64 {
@@ -278,6 +288,15 @@ impl Written {
         }
         self.produced = produced.get() as i64;
         self.produced_bytes = (self.end.get() - self.before.byte_start().get()) as i64;
+        match self.destination {
+            Destination::Object => {}
+            Destination::FileGap => {
+                // GNU insert_from_gap_1 records physical production before
+                // post-read may move point, edit text, or parse the buffer.
+                ctx.treesit_note_buffer_change(self.buffer, self.before.byte_start());
+                ctx.treesit_finish_buffer_edit(self.buffer, self.end);
+            }
+        }
         Ok(())
     }
 
@@ -290,38 +309,42 @@ impl Written {
         ctx.buffers_view_mut().set_current(self.buffer);
         // fileio.c:5133 notifies from PT after the live post-read hook;
         // decode_coding_object instead uses its original destination origin.
-        let start = if self.file_gap {
-            ctx.buffers()
+        let start = match self.destination {
+            Destination::Object => self.before.char_start(),
+            Destination::FileGap => ctx
+                .buffers()
                 .get(self.buffer)
                 .ok_or_else(deleted)?
                 .point_anchor()
-                .char_pos()
-        } else {
-            self.before.char_start()
+                .char_pos(),
         };
-        let result = if self.file_gap {
-            neovm_edit::emacs_core::editfns::signal_file_gap_after_change_chars(
-                ctx, start, produced,
-            )
-        } else {
-            neovm_edit::emacs_core::editfns::signal_after_change_chars(
+        let result = match self.destination {
+            Destination::Object => neovm_edit::emacs_core::editfns::signal_after_change_chars(
                 ctx,
                 start,
                 self.before.char_len(),
                 produced,
-            )
+            ),
+            Destination::FileGap => {
+                neovm_edit::emacs_core::editfns::signal_file_gap_after_change_chars(
+                    ctx, start, produced,
+                )
+            }
         };
-        if !self.file_gap
-            && let Some(previous) = previous
-        {
-            ctx.buffers_view_mut().set_current(previous);
+        match self.destination {
+            Destination::Object => {
+                if let Some(previous) = previous {
+                    ctx.buffers_view_mut().set_current(previous);
+                }
+            }
+            Destination::FileGap => {}
         }
         result
     }
 
-    /// Run the post-read hook in the authoritative destination, after the
-    /// object path's after-change callback (the file-gap caller orders its
-    /// notification later). Only this phase contributes Z/Z_BYTE deltas.
+    /// Run post-read in the authoritative destination, after object after-change
+    /// (the FileGap caller notifies later). Only this phase contributes deltas.
+    /// Both destinations protect undo/current restoration on Flow and panic.
     pub(super) fn post_read_conversion<H: TextHost>(
         &mut self,
         ctx: &mut H,
@@ -332,68 +355,7 @@ impl Written {
             matches!(self.production, ProductionUndo::Completed),
             "production precedes post-read conversion"
         );
-        if self.file_gap {
-            return self.file_post_read_conversion(ctx, hook, produced);
-        }
         let previous = ctx.buffers().current_buffer_id();
-        let buffer = ctx.buffers().get(self.buffer).ok_or_else(deleted)?;
-        let old_chars = buffer.total_char_len().get() as i64;
-        let old_bytes = buffer.total_emacs_byte_len().get() as i64;
-        let undo = RetainedLispValue::from(buffer.get_undo_list());
-        ctx.buffers_view_mut().set_current(self.buffer);
-        ctx.buffers_view_mut()
-            .set_buffer_undo_list(self.buffer, Value::T)
-            .ok_or_else(deleted)?;
-        let result = (|| {
-            self.restore_origin(ctx)?;
-            let form = Value::list(vec![
-                Value::symbol("funcall"),
-                quote_value(Value::from_sym_id(hook)),
-                Value::fixnum(produced),
-            ]);
-            let value = ctx.eval_sub(form)?;
-            if !matches!(value.as_fixnum(), Some(n) if n >= 0) {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("wholenump"), value],
-                ));
-            }
-            let buffer = ctx.buffers().get(self.buffer).ok_or_else(deleted)?;
-            let char_delta = buffer.total_char_len().get() as i64 - old_chars;
-            let byte_delta = buffer.total_emacs_byte_len().get() as i64 - old_bytes;
-            // coding.c:8194 and 8260-8265 retain separate signed counters;
-            // arbitrary after-change edits never enter either delta.
-            self.produced_bytes = self
-                .produced_bytes
-                .checked_add(byte_delta)
-                .ok_or_else(invalid_endpoint)?;
-            produced
-                .checked_add(char_delta)
-                .ok_or_else(invalid_endpoint)
-        })();
-        // GNU protects post-read undo restoration even when the hook signals;
-        // failed decoder production deliberately has no such restoration.
-        let restored = ctx
-            .buffers_view_mut()
-            .set_buffer_undo_list(self.buffer, *undo.as_ref())
-            .ok_or_else(deleted);
-        if let Some(previous) = previous {
-            ctx.buffers_view_mut().set_current(previous);
-        }
-        let produced = result?;
-        restored?;
-        self.produced = produced;
-        Ok(produced)
-    }
-
-    /// FileGap saves the actual conversion buffer around post-read, but GNU
-    /// samples Z/Z_BYTE in the hook-selected buffer before that unwind.
-    fn file_post_read_conversion<H: TextHost>(
-        &mut self,
-        ctx: &mut H,
-        hook: SymId,
-        produced: i64,
-    ) -> Result<i64, Flow> {
         let buffer = ctx.buffers().get(self.buffer).ok_or_else(deleted)?;
         let old_chars = buffer.total_char_len().get() as i64;
         let old_bytes = buffer.total_emacs_byte_len().get() as i64;
@@ -418,9 +380,12 @@ impl Written {
                     vec![Value::symbol("wholenump"), value],
                 ));
             }
-            let current = ctx.buffers().current_buffer().ok_or_else(deleted)?;
-            let char_delta = current.total_char_len().get() as i64 - old_chars;
-            let byte_delta = current.total_emacs_byte_len().get() as i64 - old_bytes;
+            let measured = match self.destination {
+                Destination::Object => ctx.buffers().get(self.buffer).ok_or_else(deleted)?,
+                Destination::FileGap => ctx.buffers().current_buffer().ok_or_else(deleted)?,
+            };
+            let char_delta = measured.total_char_len().get() as i64 - old_chars;
+            let byte_delta = measured.total_emacs_byte_len().get() as i64 - old_bytes;
             self.produced_bytes = self
                 .produced_bytes
                 .checked_add(byte_delta)
@@ -429,14 +394,24 @@ impl Written {
                 .checked_add(char_delta)
                 .ok_or_else(invalid_endpoint)
         }));
-        // LIFO GNU unwinds restore destination undo, then the conversion's
-        // saved current buffer (coding.c:7894-7900,7834-7847). Its live point
-        // and all completed edits remain, including on signal or native panic.
+        // One protected cleanup: undo first, then the destination's existing
+        // current-buffer policy, before propagating Flow or the original panic.
+        // FileGap measures CURRENT before this unwind; object conversion keeps
+        // its destination measurement and restores its previous caller buffer.
         let restored = ctx
             .buffers_view_mut()
             .set_buffer_undo_list(self.buffer, *undo.as_ref())
             .ok_or_else(deleted);
-        ctx.buffers_view_mut().set_current(self.buffer);
+        match self.destination {
+            Destination::Object => {
+                if let Some(previous) = previous {
+                    ctx.buffers_view_mut().set_current(previous);
+                }
+            }
+            Destination::FileGap => {
+                ctx.buffers_view_mut().set_current(self.buffer);
+            }
+        }
         let produced = match result {
             Ok(result) => result?,
             Err(panic) => std::panic::resume_unwind(panic),
@@ -593,6 +568,13 @@ impl<'a, H: TextHost> Sink<'a, H> {
             } else {
                 None
             };
+            if matches!(request, Request::FileGap { .. }) {
+                // Capture the actual insertion point after preparation ran
+                // Lisp, and the pre-production revision/line-column geometry.
+                // Both streamed Mule and completed generic output use this
+                // owner, so they share the same physical parser transaction.
+                ctx.treesit_begin_buffer_edit(id, before.byte_range());
+            }
             ctx.buffers_view_mut()
                 .delete_buffer_measured_region(id, before)
                 .ok_or_else(deleted)?;
@@ -609,7 +591,10 @@ impl<'a, H: TextHost> Sink<'a, H> {
                     boundary_markers,
                     produced: 0,
                     produced_bytes: 0,
-                    file_gap: matches!(request, Request::FileGap { .. }),
+                    destination: match request {
+                        Request::Insert(_) | Request::Replace(_, _) => Destination::Object,
+                        Request::FileGap { .. } => Destination::FileGap,
+                    },
                 },
                 source,
             ))
@@ -654,7 +639,7 @@ impl<'a, H: TextHost> Sink<'a, H> {
         let written = self.written.as_mut().expect("active sink");
         debug_assert!(matches!(written.production, ProductionUndo::Prepared));
         written.production = if plain_gap {
-            debug_assert!(written.file_gap);
+            debug_assert!(written.is_file_gap());
             ProductionUndo::OrdinaryFileGap
         } else {
             self.ctx

@@ -19,6 +19,7 @@ mod emacs_mule_translation_r3;
 mod eol_decode_matrix;
 mod file_gap_shortcut_scope;
 mod file_postread_destination;
+mod file_postread_review;
 mod file_read_empty_rollback;
 mod file_read_preparation;
 mod file_utf8_carry_semantics;

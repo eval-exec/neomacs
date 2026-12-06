@@ -37,6 +37,29 @@ use neovm_value::intern::SymId;
 use neovm_value::value::Value;
 
 impl EditHost for Context {
+    fn set_current_buffer_multibyte(
+        &mut self,
+        mode: neovm_edit::emacs_core::buffer::BufferMultibyteConversionMode,
+    ) -> EvalResult {
+        use neovm_edit::emacs_core::buffer::BufferMultibyteConversionMode;
+        let flag = match mode {
+            BufferMultibyteConversionMode::AsUnibyte => Value::NIL,
+            BufferMultibyteConversionMode::AsMultibyte => Value::T,
+            BufferMultibyteConversionMode::ToMultibyte => Value::symbol("to"),
+        };
+        // dispatch_subr resolves the registered native body directly; it
+        // does not consult the Lisp function cell or run function advice.
+        self.dispatch_subr("set-buffer-multibyte", vec![flag])
+            .unwrap_or_else(|| {
+                Err(neovm_value::error::signal(
+                    "error",
+                    vec![Value::string(
+                        "set-buffer-multibyte primitive is not registered",
+                    )],
+                ))
+            })
+    }
+
     fn hook_symbol_by_id(&self, hook_sym: SymId) -> SymId {
         hook_runtime::hook_symbol_by_id(self, hook_sym)
     }

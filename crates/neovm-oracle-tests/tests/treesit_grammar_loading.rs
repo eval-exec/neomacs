@@ -355,3 +355,156 @@ fn compiled_query_rejects_mismatched_loaded_tslanguage_across_remap() {
         "(treesit-query-error treesit-query-error treesit-query-error)"
     );
 }
+
+#[test]
+fn file_post_read_parser_edits_use_physical_production_before_lisp() {
+    let grammar = grammar_case("python").prepare().unwrap();
+    let sandbox = MelpaSandbox::new("treesit-file-post-read-production").unwrap();
+    copy_grammar(&grammar, &sandbox.home().join(".emacs.d/tree-sitter"));
+    // GNU insdel.c:insert_from_gap_1 records the physical edit before
+    // coding.c:decode_coding_gap runs post-read Lisp. Fileio.c later reports
+    // logical PT/produced endpoints, which do not describe another edit.
+    // Exercise completed generic output, streamed Mule, optional line/column
+    // tracking, hook point motion, nested edits, and parsing inside the hook.
+    let form = concat!(
+        r#"(progn (require 'treesit)
+           (setq user-emacs-directory "~/.emacs.d/" treesit-extra-load-path nil)
+        "#,
+        r###"(progn
+  (require 'treesit)
+  (defvar tr-file-parser nil)
+  (defvar tr-file-action nil)
+  (defvar tr-file-hook-ranges nil)
+  (defun tr-file-post (n)
+    (cond
+     ((eq tr-file-action 'move) (goto-char 2))
+     ((eq tr-file-action 'ownedit)
+      (goto-char (point-max)) (insert "c=3\n") (goto-char 1))
+     ((eq tr-file-action 'parse)
+      (setq tr-file-hook-ranges
+            (treesit-parser-changed-regions tr-file-parser))))
+    n)
+  (define-coding-system 'tr-file-utf8 "File production parser transaction"
+    :coding-type 'utf-8 :charset-list '(unicode) :mnemonic ?T :eol-type 'unix
+    :post-read-conversion #'tr-file-post)
+  (define-coding-system 'tr-file-mule "Mule production parser transaction"
+    :coding-type 'emacs-mule :charset-list 'emacs-mule :mnemonic ?T :eol-type 'unix
+    :post-read-conversion #'tr-file-post)
+  (defun tr-file-case (file coding tracking action)
+    (with-temp-buffer
+      (insert "a=1\nb=2\n") (goto-char 1)
+      (let* ((treesit-languages-require-line-column-tracking
+              (when tracking '(python)))
+             (tr-file-parser (treesit-parser-create 'python))
+             (old (treesit-parser-root-node tr-file-parser))
+             (tr-file-action action) (tr-file-hook-ranges nil)
+             (coding-system-for-read coding)
+             (set-auto-coding-function nil) (file-coding-system-alist nil)
+             (count (nth 1 (insert-file-contents file)))
+             (outdated (condition-case err (treesit-node-check old 'outdated)
+                         (error (car err))))
+             (ranges (treesit-parser-changed-regions tr-file-parser))
+             (root (treesit-parser-root-node tr-file-parser)))
+        (list action count (point) outdated tr-file-hook-ranges ranges
+              (treesit-node-end root) (treesit-node-check root 'has-error)))))
+  (let ((file (make-temp-file "file-gap-treesit-")))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (write-region "9;\n\n" nil file nil 'silent))
+          (prin1
+           (mapcar
+            (lambda (coding)
+              (list coding
+                    (mapcar
+                     (lambda (tracking)
+                       (list tracking
+                             (mapcar
+                              (lambda (action)
+                                (tr-file-case file coding tracking action))
+                              '(identity move ownedit parse))))
+                     '(nil t))))
+            '(tr-file-utf8 tr-file-mule))))
+      (delete-file file))))"###,
+        ")"
+    );
+    let gnu = run_lisp(&EmacsRuntime::gnu_emacs(), &sandbox, form);
+    // Printed by the attested pinned GNU 31.1 oracle; no snapshot refresh.
+    assert_eq!(
+        gnu,
+        r###"((tr-file-utf8 ((nil ((identity 4 1 nil nil ((1 . 5)) 13 nil) (move 4 2 nil nil ((1 . 5)) 13 nil) (ownedit 8 1 nil nil ((1 . 5) (13 . 16)) 17 nil) (parse 4 1 t ((1 . 5)) nil 13 nil))) (t ((identity 4 1 nil nil ((1 . 5)) 13 nil) (move 4 2 nil nil ((1 . 5)) 13 nil) (ownedit 8 1 nil nil ((1 . 5) (13 . 16)) 17 nil) (parse 4 1 t ((1 . 5)) nil 13 nil))))) (tr-file-mule ((nil ((identity 4 1 nil nil ((1 . 5)) 13 nil) (move 4 2 nil nil ((1 . 5)) 13 nil) (ownedit 8 1 nil nil ((1 . 5) (13 . 16)) 17 nil) (parse 4 1 t ((1 . 5)) nil 13 nil))) (t ((identity 4 1 nil nil ((1 . 5)) 13 nil) (move 4 2 nil nil ((1 . 5)) 13 nil) (ownedit 8 1 nil nil ((1 . 5) (13 . 16)) 17 nil) (parse 4 1 t ((1 . 5)) nil 13 nil))))))"###
+    );
+    assert_eq!(run_lisp(&EmacsRuntime::neomacs(), &sandbox, form), gnu);
+}
+
+#[test]
+fn file_post_read_zero_production_preserves_parser_epoch() {
+    let grammar = grammar_case("python").prepare().unwrap();
+    let sandbox = MelpaSandbox::new("treesit-file-post-read-zero-production").unwrap();
+    copy_grammar(&grammar, &sandbox.home().join(".emacs.d/tree-sitter"));
+    // GNU produce_chars (coding.c:7195-7197) inserts only positive output.
+    // BOM-only bytes still run custom post-read with zero, but identity hooks
+    // must leave a previously parsed node current. Builtins are controls.
+    let form = r####"(progn (require 'treesit)
+ (setq user-emacs-directory "~/.emacs.d/" treesit-extra-load-path nil)
+ (prin1 (progn
+(require 'treesit)
+(defvar noop-events nil)
+(defun noop-before (beg end) (push (list 'before beg end (point)) noop-events))
+(defun noop-after (beg end old) (push (list 'after beg end old (point)) noop-events))
+(defun noop-post (n) (push (list 'post n (point)) noop-events) n)
+(define-coding-system 'noop-bom-utf8 "BOM-only UTF8 with post-read"
+ :coding-type 'utf-8 :charset-list '(unicode) :mnemonic ?U :bom t
+ :eol-type 'unix :post-read-conversion #'noop-post)
+(define-coding-system 'noop-bom-utf16 "BOM-only UTF16LE with post-read"
+ :coding-type 'utf-16 :charset-list '(unicode) :mnemonic ?W :bom t
+ :endian 'little :eol-type 'unix :post-read-conversion #'noop-post)
+(mapcar
+ (lambda (case)
+  (let ((coding (car case)) (bytes (cadr case))
+        (file (make-temp-file "postread-bom-parser-")))
+   (unwind-protect
+    (progn
+     (let ((coding-system-for-write 'no-conversion))
+      (write-region bytes nil file nil 'silent))
+     (with-temp-buffer
+      (insert "a=1
+b=2
+") (goto-char 3)
+      (let* ((parser (treesit-parser-create 'python))
+             (old (treesit-parser-root-node parser))
+             (origin (current-buffer))
+             (noop-events nil)
+             (coding-system-for-read coding)
+             (set-auto-coding-function nil) (file-coding-system-alist nil)
+             (before-change-functions (list #'noop-before))
+             (after-change-functions (list #'noop-after))
+             (count (nth 1 (insert-file-contents file)))
+             (same-current (eq origin (current-buffer)))
+             (at (point))
+             (before-parse (condition-case e (treesit-node-check old 'outdated) (error (car e))))
+             (regions (treesit-parser-changed-regions parser))
+             (after-parse (condition-case e (treesit-node-check old 'outdated) (error (car e)))))
+       (list coding count (nreverse noop-events) same-current at (buffer-string)
+             before-parse regions after-parse))))
+    (delete-file file))))
+ (list (list 'utf-8-with-signature (unibyte-string 239 187 191))
+       (list 'utf-16le-with-signature (unibyte-string 255 254))
+       (list 'noop-bom-utf8 (unibyte-string 239 187 191))
+       (list 'noop-bom-utf16 (unibyte-string 255 254)))))))"####;
+    let gnu = run_lisp(&EmacsRuntime::gnu_emacs(), &sandbox, form);
+    // Exact output from the checked pinned GNU 31.1/a360712c9d oracle.
+    assert_eq!(
+        gnu,
+        r####"((utf-8-with-signature 0 ((before 3 3 3)) t 3 "a=1
+b=2
+" nil nil nil) (utf-16le-with-signature 0 ((before 3 3 3)) t 3 "a=1
+b=2
+" nil nil nil) (noop-bom-utf8 0 ((before 3 3 3) (post 0 3)) t 3 "a=1
+b=2
+" nil nil nil) (noop-bom-utf16 0 ((before 3 3 3) (post 0 3)) t 3 "a=1
+b=2
+" nil nil nil))"####
+    );
+    assert_eq!(run_lisp(&EmacsRuntime::neomacs(), &sandbox, form), gnu);
+}

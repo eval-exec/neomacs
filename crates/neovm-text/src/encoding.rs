@@ -7847,9 +7847,19 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
             .registered_coding(coding)
             .is_some_and(|view| view.for_unibyte())
         {
-            ctx.buffers_view_mut()
-                .set_buffer_multibyte_flag(buffer, false)
-                .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
+            if bytes.is_empty() {
+                // GNU fileio.c:5094-5097 uses Fset_buffer_multibyte for
+                // zero input: keep its undo and indirect-buffer effects.
+                ctx.set_current_buffer_multibyte(
+                    neovm_edit::emacs_core::buffer::BufferMultibyteConversionMode::AsUnibyte,
+                )?;
+            } else {
+                ctx.buffers_view_mut()
+                    .set_buffer_multibyte_flag(buffer, false)
+                    .ok_or_else(|| {
+                        signal("error", vec![Value::string("Selecting deleted buffer")])
+                    })?;
+            }
         }
         Some(requirement)
     } else {

@@ -6726,6 +6726,11 @@ pub(crate) fn builtin_insert_file_contents(
         .get(current_id)
         .is_none_or(|buffer| buffer.get_multibyte());
     let read_end = requested_end.unwrap_or(i64::MAX).max(begin);
+    let budget = if read_end > begin {
+        neovm_text::encoding::FileReadBudget::Positive
+    } else {
+        neovm_text::encoding::FileReadBudget::Zero
+    };
     // GNU nonempty destinations choose/setup their coding before preparation.
     // Only this bounded auto-coding probe may read the descriptor before hooks;
     // its bytes are never reused as the insertion payload.
@@ -6778,7 +6783,7 @@ pub(crate) fn builtin_insert_file_contents(
                 )
             })?;
         }
-        if read_end > begin {
+        if matches!(budget, neovm_text::encoding::FileReadBudget::Positive) {
             // Record the pre-prepare clean visiting state, as GNU's
             // we_locked_file does. The before hook may change current buffer.
             empty_read_lock_rollback =
@@ -6925,11 +6930,6 @@ pub(crate) fn builtin_insert_file_contents(
         )?;
         let decoding = early_decoding
             .unwrap_or_else(|| neovm_text::encoding::file_read_decoding_in_context(eval, coding));
-        let budget = if read_end > begin {
-            neovm_text::encoding::FileReadBudget::Positive
-        } else {
-            neovm_text::encoding::FileReadBudget::Zero
-        };
         neovm_text::encoding::FileDecodeTarget::PreparedInsert(current_id, decoding, budget)
     };
     let contents = decode_insert_file_contents(
@@ -6955,7 +6955,10 @@ pub(crate) fn builtin_insert_file_contents(
                     eval,
                     current_id,
                     &text,
-                    if read_end > begin { produced_chars } else { 0 },
+                    match budget {
+                        neovm_text::encoding::FileReadBudget::Zero => 0,
+                        neovm_text::encoding::FileReadBudget::Positive => produced_chars,
+                    },
                 )?;
                 None
             } else {

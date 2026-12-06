@@ -37,6 +37,7 @@ pub(crate) const NODE_SLOT_TYPE: usize = 0;
 pub(crate) const NODE_SLOT_ID: usize = 1;
 #[doc(hidden)]
 pub const NODE_SLOT_PARSER: usize = 2;
+const NODE_SLOT_REPARSE_EPOCH: usize = 3;
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) const QUERY_SLOT_TYPE: usize = 0;
@@ -1264,6 +1265,11 @@ impl TreeSitterManager {
             return;
         };
         let new_revision = ParserInputRevision::for_buffer(buffer);
+        // A reservation can finish without changing characters. Consume it
+        // without altering existing parser freshness or node lifetimes.
+        if new_revision == edit.content_revision {
+            return;
+        }
         let parser_ids: Vec<u64> = self.parsers.keys().copied().collect();
         for parser_id in parser_ids {
             let action = {
@@ -1600,12 +1606,52 @@ pub fn make_parser_value(id: u64, language_symbol: Value, buffer: Value, tag: Va
 }
 
 #[doc(hidden)]
-pub fn make_node_value(id: u64, parser: Value) -> Value {
+pub fn make_node_value(id: u64, parser: Value, reparse_epoch: u64) -> Value {
     Value::make_treesit_node(vec![
         Value::symbol(TREESIT_NODE_TAG),
         Value::fixnum(id as i64),
         parser,
+        Value::make_integer(reparse_epoch.into()),
     ])
+}
+
+/// Immutable Lisp-node identity survives retirement of its raw TSNode.
+/// Reading this metadata never accesses a TSTree or requires a raw registry entry.
+#[derive(Clone, Copy)]
+#[doc(hidden)]
+pub struct NodeMetadata {
+    parser: Value,
+    reparse_epoch: u64,
+}
+
+#[doc(hidden)]
+impl NodeMetadata {
+    #[doc(hidden)]
+    pub fn parser(self) -> Value {
+        self.parser
+    }
+
+    #[doc(hidden)]
+    pub fn reparse_epoch(self) -> u64 {
+        self.reparse_epoch
+    }
+}
+
+#[doc(hidden)]
+pub fn node_metadata(value: Value) -> Option<NodeMetadata> {
+    node_id(value)?;
+    let items = value.as_treesit_node_data()?;
+    let parser = items.get(NODE_SLOT_PARSER)?;
+    let epoch = items.get(NODE_SLOT_REPARSE_EPOCH)?;
+    let reparse_epoch = if let Some(epoch) = epoch.as_fixnum() {
+        u64::try_from(epoch).ok()?
+    } else {
+        u64::try_from(epoch.as_bignum()?).ok()?
+    };
+    Some(NodeMetadata {
+        parser,
+        reparse_epoch,
+    })
 }
 
 #[doc(hidden)]

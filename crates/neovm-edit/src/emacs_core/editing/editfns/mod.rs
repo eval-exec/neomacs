@@ -400,6 +400,15 @@ enum BufferChangeKind {
     PropertiesOnly,
 }
 
+/// Physical edits normally finish at notification. FileGap production
+/// records its actual bytes before post-read Lisp; its later notification
+/// carries GNU's logical endpoints and must not finish another parser edit.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum AfterChangeTreeSitter {
+    FinishPending,
+    RecordedAtMutation,
+}
+
 /// Verify intervals at the preparation seam. This only reads the owning
 /// host's edit state and publishes no process-global or thread-local state.
 #[inline(always)]
@@ -963,7 +972,14 @@ fn signal_after_change_with_kind<H: crate::emacs_core::edit_host::EditHost>(
     old_len: CharLen,
     kind: BufferChangeKind,
 ) -> Result<(), Flow> {
-    signal_after_change_with_reported_chars(host, byte_range, old_len, kind, None)
+    signal_after_change_with_reported_chars(
+        host,
+        byte_range,
+        old_len,
+        kind,
+        None,
+        AfterChangeTreeSitter::FinishPending,
+    )
 }
 
 fn signal_after_change_with_reported_chars<H: crate::emacs_core::edit_host::EditHost>(
@@ -972,6 +988,7 @@ fn signal_after_change_with_reported_chars<H: crate::emacs_core::edit_host::Edit
     old_len: CharLen,
     kind: BufferChangeKind,
     reported_chars: Option<crate::buffer::CharRange>,
+    treesit: AfterChangeTreeSitter,
 ) -> Result<(), Flow> {
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(());
@@ -997,7 +1014,7 @@ fn signal_after_change_with_reported_chars<H: crate::emacs_core::edit_host::Edit
         evaporate_emptied_overlays_at(host, current_id, byte_range.start());
     }
 
-    if kind == BufferChangeKind::Characters {
+    if kind == BufferChangeKind::Characters && treesit == AfterChangeTreeSitter::FinishPending {
         finish_treesit_after_buffer_change(host, current_id, byte_range.start(), byte_range.end());
     }
 
@@ -1197,8 +1214,9 @@ pub fn signal_after_change_chars<H: crate::emacs_core::edit_host::EditHost>(
 
 /// GNU FileGap reports logical `PT .. PT + produced_char` after post-read,
 /// even when the hook left PT at Z or production differs from storage units.
-/// Keep those exact Lisp/overlay endpoints, but bound all physical byte
-/// geometry used by caches and tree-sitter to the actual live buffer.
+/// Keep those exact Lisp/overlay endpoints and bound cache byte geometry to
+/// the live buffer. Tree-sitter already recorded physical production before
+/// post-read ran, independently of this logical notification.
 #[doc(hidden)]
 pub fn signal_file_gap_after_change_chars<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
@@ -1221,6 +1239,7 @@ pub fn signal_file_gap_after_change_chars<H: crate::emacs_core::edit_host::EditH
         CharLen::ZERO,
         BufferChangeKind::Characters,
         Some(reported),
+        AfterChangeTreeSitter::RecordedAtMutation,
     )
 }
 
@@ -1517,6 +1536,7 @@ pub fn execute_combined_after_change<H: crate::emacs_core::edit_host::EditHost>(
         old_len,
         BufferChangeKind::Characters,
         Some(reported),
+        AfterChangeTreeSitter::FinishPending,
     );
 
     if let Some(prev) = saved_buffer

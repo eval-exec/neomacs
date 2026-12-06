@@ -1,8 +1,9 @@
 //! FileGap restores the actual destination on normal and error exit.
 //! Signed post-read deltas sample the hook-selected buffer BEFORE restoration.
-//! Source: pinned GNU coding.c:8007,8020-8031 and7834-7847.
+//! Source: pinned GNU coding.c:8007,8020-8031 and 7834-7847.
 //! Generic file hooks must see the actual destination; object/string paths differ.
-//! Exact forms and GNU printed outputs retained in postread-staged/provenance.json.
+//! Inline expectations were recorded with checked GNU Emacs 31.1 (a360712c9d),
+//! linux-gtk3, on 2026-12-06 and rerun by VERIFY for this test module.
 use crate::common::assert_oracle_parity_expect;
 use expect_test::expect;
 
@@ -302,7 +303,6 @@ fn file_postread_destination_selected_buffer_deltas_restore_destination() {
 fn file_postread_destination_empty_flush_uses_actual_buffer_and_budget() {
     assert_oracle_parity_expect(
         r####"(progn
-  ;; Exact registered program and internal definition from zero-budget-ccl-diagnostic.el.
   ;; Fresh decoder registers are zero, so the program writes one NUL and ends.
   (register-ccl-program 'df-zero-budget-ccl [1 3 16447 22])
   (define-coding-system-internal

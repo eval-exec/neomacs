@@ -64,6 +64,15 @@ pub trait EditVariableRead<'a>: Copy {
 }
 
 pub trait EditHost {
+    /// GNU Fset_buffer_multibyte, including undo, indirect-buffer checks,
+    /// shared child flags and position/cache/window maintenance. Invoke the
+    /// canonical native primitive, bypassing Lisp function-cell overrides.
+    /// EDIT-HOST row; distinct from the raw buffer flag write capability.
+    fn set_current_buffer_multibyte(
+        &mut self,
+        mode: crate::emacs_core::buffer::BufferMultibyteConversionMode,
+    ) -> EvalResult;
+
     // -------------------------------------------------------------------------
     // eval services (stage-3 gapsurvey series: C13 hooks, C2 variables,
     // C3 funcall/apply/mode/lexical + the opaque specpdl-root API)
