@@ -122,7 +122,8 @@
             (beginning-of-buffer nil))
           (when (eq mode 'redisplay-next-line)
             (condition-case nil (next-line 1) (end-of-buffer nil))
-            (redisplay t))
+            (redisplay t)
+            (push (cons (window-start) (point)) checkpoints))
           (when (eq mode 'redisplay)
             (redisplay)))
         (when (eq mode 'burst)
@@ -130,6 +131,109 @@
         (push (scroll914-snapshot-state) checkpoints)))
     (scroll914-emit
      (format "SCROLL-914 %s %S" name (nreverse checkpoints)))))
+
+(defun scroll914-run-force-start-edge-cases ()
+  "Live GNU 31.1 parity rows for #21172 force_start branches:
+header-line/tab-line origin, partially visible last row, scroll-margin (top and
+bottom), and short-buffer ends_at_zv_p."
+  (let ((buf (get-buffer-create "*scroll-914-force-start*")))
+    (switch-to-buffer buf)
+    (delete-other-windows)
+    (display-line-numbers-mode -1)
+    (setq scroll-preserve-screen-position nil)
+
+    ;; Case 7: header-line, header+tab-line, and 3x tall header-line origin.
+    (erase-buffer)
+    (dotimes (i 200) (insert (format "line-%03d-abcdef\n" i)))
+    (setq-local mode-line-format nil)
+    (setq-local scroll-margin 0)
+    (let ((hdr-results nil))
+      (setq-local header-line-format "h")
+      (setq-local tab-line-format nil)
+      (redisplay t)
+      (goto-char 2500)
+      (set-window-start nil 1)
+      (redisplay t)
+      (push (list 'hdr-only (window-start) (point) (line-number-at-pos (point))) hdr-results)
+
+      (setq-local header-line-format "h")
+      (setq-local tab-line-format "t")
+      (redisplay t)
+      (goto-char 2500)
+      (set-window-start nil 1)
+      (redisplay t)
+      (push (list 'hdr-and-tab (window-start) (point) (line-number-at-pos (point))) hdr-results)
+
+      (setq-local tab-line-format nil)
+      (setq-local header-line-format (propertize "H" 'face '(:height 3.0)))
+      (redisplay t)
+      (goto-char 2500)
+      (set-window-start nil 1)
+      (redisplay t)
+      (push (list 'hdr-3x (window-start) (point) (line-number-at-pos (point))) hdr-results)
+
+      (scroll914-emit
+       (format "SCROLL-914 force-start-header-and-tab-line %S" (nreverse hdr-results))))
+
+    ;; Case 8: point on a partially visible last row under force_start.
+    (erase-buffer)
+    (dotimes (i 120)
+      (if (= i 0)
+          (insert (propertize (format "line-%03d-tall\n" i) 'face '(:height 1.4)))
+        (insert (format "line-%03d-abcdef\n" i))))
+    (setq-local header-line-format nil)
+    (setq-local tab-line-format nil)
+    (setq-local scroll-margin 0)
+    (goto-char (point-min))
+    (set-window-start nil (point-min))
+    (redisplay t)
+    (let* ((we (window-end nil t))
+           (partial-pt (save-excursion (goto-char we) (forward-line -1) (point))))
+      (goto-char partial-pt)
+      (set-window-start nil (point-min))
+      (redisplay t)
+      (scroll914-emit
+       (format "SCROLL-914 force-start-partial-last-row %S"
+               (list (window-start) (point) (line-number-at-pos (point))))))
+
+    ;; Case 9: scroll-margin=3 (bottom M-v+C-n and top margin) + short ZV buffers.
+    (erase-buffer)
+    (dotimes (i 200) (insert (format "line-%03d-abcdef\n" i)))
+    (setq-local scroll-margin 3)
+    (goto-char (point-min))
+    (set-window-start nil (point-min))
+    (redisplay t)
+    (dotimes (_ 3) (scroll-up nil) (setq last-command 'scroll-up) (redisplay t))
+    (scroll-down nil) (setq last-command 'scroll-down)
+    (next-line 1)
+    (redisplay t)
+    (let ((bottom-res (list 'bottom (window-start) (point) (line-number-at-pos (window-start))))
+          top-res zv-nl zv-nonl)
+      (goto-char (point-min))
+      (forward-line 50)
+      (set-window-start nil (point))
+      (forward-line 1)
+      (redisplay t)
+      (setq top-res (list 'top (window-start) (point) (line-number-at-pos (window-start))))
+
+      (erase-buffer)
+      (setq-local scroll-margin 0)
+      (insert "a\nb\nc\n")
+      (goto-char 1)
+      (set-window-start nil 5)
+      (redisplay t)
+      (setq zv-nl (list 'zv-nl (window-start) (point)))
+
+      (erase-buffer)
+      (insert "a\nb\nc")
+      (goto-char 1)
+      (set-window-start nil 5)
+      (redisplay t)
+      (setq zv-nonl (list 'zv-nonl (window-start) (point)))
+
+      (scroll914-emit
+       (format "SCROLL-914 force-start-scroll-margin-and-zv %S"
+               (list bottom-res top-res zv-nl zv-nonl))))))
 
 (set-frame-size (selected-frame) 100 40)
 (switch-to-buffer (scroll914-make-buffer))
@@ -147,6 +251,7 @@
          (scroll914-run-case "default-8x8x8x8-burst" nil nil 'burst '((up . 8) (down . 8) (up . 8) (down . 8)))
          (scroll914-run-case "linenum-redisplay-40x40" t nil 'redisplay '((up . 40) (down . 40)))
          (scroll914-run-case "preserve-burst-40x40" nil t 'burst '((up . 40) (down . 40)))
+         (scroll914-run-force-start-edge-cases)
          (scroll914-emit "COMMIT-EDITING-PASS")
          (kill-emacs 0))
      (error (scroll914-fail err)))))

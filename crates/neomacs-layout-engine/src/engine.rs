@@ -9513,6 +9513,7 @@ impl LayoutEngine {
                 }
                 let mut measurement_params = params.clone();
                 measurement_params.window_start = measurement.probe_window_start().get();
+                measurement_params.force_start = false;
                 measurement_params.previous_visible_end = None;
                 return LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
                     params: measurement_params,
@@ -9599,6 +9600,7 @@ impl LayoutEngine {
                 lisp_ledger.finish_hook_resume(window_id);
                 let mut retry_params = params.clone();
                 retry_params.window_start = resolved_start.get();
+                retry_params.force_start = false;
                 retry_params.previous_visible_end = None;
                 return LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
                     params: retry_params,
@@ -9622,6 +9624,7 @@ impl LayoutEngine {
                 lisp_ledger.finish_hook_resume(window_id);
                 let mut retry_params = params.clone();
                 retry_params.window_start = window_start;
+                retry_params.force_start = false;
                 // The retry re-lays the window from a different start, so the
                 // previous layout's visible end describes nothing about it.
                 retry_params.previous_visible_end = None;
@@ -9667,6 +9670,7 @@ impl LayoutEngine {
                 evaluator.set_window_point_for_redisplay(frame_id, window_id, point_lisp);
                 let mut retry_params = params.clone();
                 retry_params.point = point_charpos;
+                retry_params.force_start = false;
                 return LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
                     params: retry_params,
                     remaining_visibility_retries: remaining_visibility_retries.saturating_sub(1),

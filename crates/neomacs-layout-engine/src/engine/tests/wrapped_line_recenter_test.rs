@@ -433,7 +433,7 @@ fn forced_start_scroll_down_off_bottom_moves_point_to_middle_row_start_21151() {
     let half_height = (text_bottom - text_top) / 2;
     let expected_mid_row = rows
         .iter()
-        .find(|row| (row.y - text_top) + row.height >= half_height)
+        .find(|row| row.y + row.height >= half_height)
         .unwrap_or_else(|| rows.last().unwrap());
     let expected_mid_start = expected_mid_row.start_buffer_pos.unwrap().as_i64();
 
@@ -444,5 +444,61 @@ fn forced_start_scroll_down_off_bottom_moves_point_to_middle_row_start_21151() {
     assert_eq!(
         after_point, expected_mid_start,
         "forced-start off-bottom point must move to middle visible row start (GNU xdisp.c:20803, 20866-20872), not {after_point}"
+    );
+
+    // 3. With a header-line (`text_area_top > 0`), GNU's `MATRIX_ROW_BOTTOM_Y`
+    //    already includes header-line height while `window_box_height` excludes
+    //    it (`src/xdisp.c:3522-3523, 20803, 20867`), so point lands one
+    //    header-height higher than a text-relative origin would compute.
+    eval.eval_str("(setq header-line-format \"h\")").unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    let hdr_rows = text_rows(&eval, frame, window);
+    let hdr_top = hdr_rows.first().unwrap().y;
+    assert!(
+        hdr_top > 0,
+        "header-line must shift row.y > 0, got {hdr_top}"
+    );
+    eval.eval_str(&format!(
+        "(progn (set-window-start nil {start_line_60}) (goto-char {off_bottom}))"
+    ))
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    let hdr_after_point = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+    let hdr_rows = text_rows(&eval, frame, window);
+    let hdr_bottom = hdr_rows.last().unwrap().y + hdr_rows.last().unwrap().height;
+    let hdr_half = (hdr_bottom - hdr_top) / 2;
+    let expected_hdr_row = hdr_rows
+        .iter()
+        .find(|row| row.y + row.height >= hdr_half)
+        .unwrap_or_else(|| hdr_rows.last().unwrap());
+    let expected_hdr_start = expected_hdr_row.start_buffer_pos.unwrap().as_i64();
+    assert_eq!(
+        hdr_after_point, expected_hdr_start,
+        "header-line force_start must compare window-relative row bottom against box_height/2"
+    );
+    assert!(
+        hdr_after_point < after_point,
+        "header-line must shift force_start point up vs no-header-line: hdr={hdr_after_point} no_hdr={after_point}"
+    );
+
+    // 4. `scroll-margin = 3` with point inside the top margin under
+    //    `force_start` must drop `force_start` and recenter (GNU
+    //    `src/xdisp.c:20837-20842`).
+    let line_61 = 61 * line_len + 1;
+    eval.eval_str(&format!(
+        "(progn (setq header-line-format nil) (setq scroll-margin 3) \
+                (set-window-start nil {start_line_60}) (goto-char {line_61}))"
+    ))
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    let margin_start = window_start(&eval, frame, window);
+    let margin_point = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+    assert_eq!(
+        margin_point, line_61,
+        "point stays at line 61 when recentering out of top scroll-margin"
+    );
+    assert!(
+        margin_start < start_line_60,
+        "force_start with point inside top scroll-margin must drop force_start and scroll up: {margin_start} vs {start_line_60}"
     );
 }

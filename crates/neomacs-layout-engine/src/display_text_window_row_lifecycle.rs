@@ -1140,20 +1140,61 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         // remainder of its physical source line. A wrapped line may continue
         // below the viewport while point's row is already completely visible.
         // Scrolling it again undoes a precision-scroll command's destination.
-        let point_row = self
+        let point_row_index = self
             .rows
             .iter()
-            .find(|row| row.start_buffer_pos == Some(point_lisp))
+            .position(|row| row.start_buffer_pos == Some(point_lisp))
             .or_else(|| {
-                self.rows.iter().find(|row| {
+                self.rows.iter().position(|row| {
                     row.start_buffer_pos
                         .is_some_and(|start| start <= point_lisp)
                         && row.end_buffer_pos.is_some_and(|end| point_lisp <= end)
                 })
             });
+        let point_row = point_row_index.map(|idx| &self.rows[idx]);
         let point_row_fully_visible = point_row.is_some_and(|row| {
             row.y >= self.text_area_top && row.y.saturating_add(row.height) <= self.text_area_bottom
         });
+        // GNU `redisplay_window` `force_start` branch (src/xdisp.c:20837-20842):
+        // when point IS visible on screen under a forced start, entering the top
+        // `scroll-margin` still drops `force_start` and goes to `try_to_scroll`.
+        let scroll_down = if matches!(scroll_down, ViewportDecision::Keep)
+            && !point_beyond_visible_span
+            && self.window_start > self.accessible_start
+            && self
+                .tall_point_row_context
+                .is_some_and(|ctx| ctx.force_start)
+            && let Some(row_idx) = point_row_index
+        {
+            let capacity = self.window_row_capacity();
+            let effective_margin = self.scroll_margin.lines(capacity as i64);
+            if effective_margin > 0 && (row_idx as i64) < effective_margin {
+                let lines_back = effective_margin - (row_idx as i64);
+                let lines_above_point = self.scroll_policy.backward_scroll(
+                    lines_back,
+                    true,
+                    capacity,
+                    self.scroll_margin,
+                );
+                let fallback_window_start =
+                    crate::buffer_source::window_source::ResolvedWindowStart::from_layout_charpos(
+                        line_start_above(
+                            self.point_charpos,
+                            lines_above_point,
+                            self.accessible_start,
+                            self.buf_access,
+                        ),
+                    );
+                ViewportDecision::PlaceRelativeToPoint {
+                    lines_above_point,
+                    fallback_window_start,
+                }
+            } else {
+                scroll_down
+            }
+        } else {
+            scroll_down
+        };
         let point_line_window_start = if point_row_fully_visible {
             None
         } else {
@@ -1180,11 +1221,13 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         }
     }
 
-    /// GNU `redisplay_window` `force_start` point target (`src/xdisp.c:20803,
-    /// 20866-20872`): when `w->cursor.vpos < 0` on a forced window start,
-    /// `new_vpos = window_box_height (w) / 2`, walk from the first text row
-    /// while `MATRIX_ROW_BOTTOM_Y (row) < new_vpos && !row->ends_at_zv_p`, and
-    /// move point to `MATRIX_ROW_START_CHARPOS (row)`.
+    /// GNU `redisplay_window` `force_start` point target (`src/xdisp.c:3522-3523,
+    /// 20803, 20866-20872`): when `w->cursor.vpos < 0` on a forced window start,
+    /// `new_vpos = window_box_height (w) / 2` (excluding header/tab/mode lines),
+    /// while `MATRIX_ROW_BOTTOM_Y (row) = row->y + row->height` is window-relative
+    /// and ALREADY includes tab-line + header-line height (`text_area_top`). Walk
+    /// from the first text row while `MATRIX_ROW_BOTTOM_Y (row) < new_vpos &&
+    /// !row->ends_at_zv_p`, and move point to `MATRIX_ROW_START_CHARPOS (row)`.
     fn forced_start_middle_row_start(&self) -> Option<i64> {
         if self.rows.is_empty() {
             return None;
@@ -1193,11 +1236,7 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         let new_vpos = text_area_height / 2;
         let mut idx = 0usize;
         while idx + 1 < self.rows.len()
-            && self.rows[idx]
-                .y
-                .saturating_sub(self.text_area_top)
-                .saturating_add(self.rows[idx].height)
-                < new_vpos
+            && self.rows[idx].y.saturating_add(self.rows[idx].height) < new_vpos
         {
             idx += 1;
         }
