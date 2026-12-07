@@ -50,15 +50,17 @@ fn windows_forced_local_family_keeps_gnu_unknown_address_family_error() {
 fn windows_network_unsupported_types_keep_gnu_error_precedence() {
     crate::test_utils::init_test_tracing();
     for socket_type in ["datagram", "seqpacket"] {
-        let result = eval_network_form(&format!(
-            r#"(condition-case error-data
-                     (make-network-process :type '{socket_type})
-                   (error error-data))"#,
-        ));
-        assert_eq!(
-            result, r#"OK (error "Unsupported connection type")"#,
-            "{socket_type}"
-        );
+        for name in ["", ":name 17"] {
+            let result = eval_network_form(&format!(
+                r#"(condition-case error-data
+                         (make-network-process {name} :type '{socket_type})
+                       (error error-data))"#,
+            ));
+            assert_eq!(
+                result, r#"OK (error "Unsupported connection type")"#,
+                "{name} :type {socket_type}"
+            );
+        }
     }
 }
 
