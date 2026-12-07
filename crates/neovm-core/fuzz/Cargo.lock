@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-display-protocol"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "bitflags",
  "neovm-display-identity",
@@ -478,14 +478,14 @@ dependencies = [
 
 [[package]]
 name = "neovm-display-identity"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "neovm-edit"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "libc",
  "malachite",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-text"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "bitflags",
  "encoding_rs",
@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-value"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "bitflags",
  "bytemuck",
