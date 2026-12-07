@@ -92,10 +92,15 @@ impl FrontendEventQueue {
         &mut self,
         mut predicate: impl FnMut(&InputEvent) -> bool,
     ) -> Vec<InputEvent> {
+        let Some(first_match) = self.events.iter().position(&mut predicate) else {
+            return Vec::new();
+        };
         let mut extracted = Vec::new();
-        let mut kept = VecDeque::with_capacity(self.events.len());
-        while let Some(event) = self.events.pop_front() {
-            if predicate(&event) {
+        let mut kept = VecDeque::with_capacity(self.events.len().saturating_sub(1));
+        for (idx, event) in self.events.drain(..).enumerate() {
+            if idx < first_match {
+                kept.push_back(event);
+            } else if idx == first_match || predicate(&event) {
                 extracted.push(event);
             } else {
                 kept.push_back(event);
