@@ -18,13 +18,12 @@ use std::sync::Arc;
 #[derive(Default)]
 pub(crate) struct PassRecords {
     chrome_generation: FxHashMap<i64, ChromeGenerationRecord>,
-    /// Windows that ran chrome layout with zero active chrome rows
-    /// (`mode-line-format`, `header-line-format`, and `tab-line-format` all
-    /// inactive) while `chrome_dirty` was set. Kept separate from
-    /// `chrome_generation` so `last_pass_generated_chrome_for` still reports
-    /// only actual status-line generation while frame commit acknowledges
-    /// `chrome_dirty` per GNU `mark_window_display_accurate_1`
-    /// (`src/xdisp.c:18371`).
+    /// Windows laid out on the accepted attempt that did not run any chrome
+    /// format evaluator (all chrome formats inactive, or degenerate
+    /// `text_width <= 0`). Kept separate from `chrome_generation` so
+    /// `last_pass_generated_chrome_for` still reports only actual status-line
+    /// generation while frame commit acknowledges `chrome_dirty` per GNU
+    /// `mark_window_display_accurate_1` (`src/xdisp.c:18013-18024, 18371`).
     zero_chrome_acknowledged: FxHashSet<i64>,
     fingerprints: FxHashMap<i64, Vec<ChromeRowFingerprint>>,
 }
@@ -35,7 +34,10 @@ impl PassRecords {
         self.zero_chrome_acknowledged.clear();
     }
 
-    pub(crate) fn reset_fingerprints(&mut self) {
+    /// Clear every per-attempt record before starting a fresh layout attempt
+    /// so discarded retries never leak fingerprints or chrome acknowledgments
+    /// into the accepted commit.
+    pub(crate) fn reset_attempt_records(&mut self) {
         self.fingerprints.clear();
         self.zero_chrome_acknowledged.clear();
     }

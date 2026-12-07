@@ -51,6 +51,19 @@
 ;;      a temporary/hidden buffer marks only that hidden buffer (`Fset_buffer_redisplay`
 ;;      marks `current_buffer`), so neither displayed window w1 nor w2 evaluates
 ;;      its header-line or mode-line on `(redisplay)` (`#20129`).
+;;  27. `zero-chrome-multi-line-hl`: zero-chrome multi-line w2 (`mode-line-format`,
+;;      `header-line-format`, `tab-line-format` all nil) clears `chrome_dirty` on
+;;      layout and skips when b1 sets default `header-line-format` (`LOCAL-ISSUES:1463`).
+;;  28. `zero-chrome-empty-hl`: zero-chrome empty buffer in w2 (1 body row, 0 chrome
+;;      rows) is retained and skips when b1 sets default `header-line-format`.
+;;  29. `zero-chrome-one-row-tall-when`: 1-row-tall zero-chrome w2 with a display
+;;      `(when ...)` property is retained and skips `(when ...)` + header `:eval`
+;;      when b1 sets default `header-line-format`.
+;;  30. `zero-chrome-first-sibling-force-update`: zero-chrome w1 FIRST in window
+;;      order renders clean, then later sibling w2's header `:eval` calls
+;;      `(force-mode-line-update t)` once mid-pass; GNU `mark_window_display_accurate`
+;;      clears w1's `update_mode_line` at commit, so the next idle `(redisplay)`
+;;      evaluates zero forms on both w1 and w2.
 
 (defvar wskip-hl1 0)
 (defvar wskip-hl2 0)
@@ -58,8 +71,10 @@
 (defvar wskip-tl2 0)
 (defvar wskip-ml1 0)
 (defvar wskip-ml2 0)
+(defvar wskip-wh1 0)
 (defvar wskip-wh2 0)
 (defvar wskip-wake-once nil)
+(defvar wskip-fire-once nil)
 
 (defun wskip-reset-counts ()
   (setq wskip-hl1 0
@@ -608,6 +623,71 @@
                                         :w2-h (window-body-height w2-1r)
                                         :hl (list wskip-hl1 wskip-hl2)
                                         :wh2 wskip-wh2)
+                                  res)))
+
+                        ;; Case 30: zero-chrome w1 FIRST in window order renders
+                        ;; while clean, then later sibling w2's header `:eval`
+                        ;; calls `(force-mode-line-update t)` once mid-pass.
+                        ;; GNU `mark_window_display_accurate(root, true)`
+                        ;; (`src/xdisp.c:18013-18024, 18371`) clears
+                        ;; `update_mode_line` for every leaf at commit, so the
+                        ;; next idle `(redisplay)` must not re-evaluate w1 or w2.
+                        (let ((wskip-wh1 0)
+                              (wskip-fire-once nil))
+                          (select-window w1)
+                          (delete-other-windows)
+                          (setq w2 (split-window-right))
+                          (set-window-buffer w1 b1)
+                          (set-window-buffer w2 b2)
+                          (setq-default header-line-format nil)
+                          (setq-default mode-line-format nil)
+                          (setq-default tab-line-format nil)
+                          (with-current-buffer b1
+                            (setq-local mode-line-format nil)
+                            (setq-local header-line-format nil)
+                            (setq-local tab-line-format nil)
+                            (erase-buffer)
+                            (insert "w1-zero-chrome\nline-2\n")
+                            (goto-char (point-min))
+                            (put-text-property
+                             1 3 'display
+                             `(when (progn (setq wskip-wh1 (1+ wskip-wh1)) t) . "W1")))
+                          (with-current-buffer b2
+                            (setq-local mode-line-format nil)
+                            (setq-local tab-line-format nil)
+                            (erase-buffer)
+                            (insert "w2-sibling\nline-2\n")
+                            (goto-char (point-min))
+                            (setq-local header-line-format
+                                        '((:eval (progn
+                                                   (setq wskip-hl2 (1+ wskip-hl2))
+                                                   (when wskip-fire-once
+                                                     (setq wskip-fire-once nil)
+                                                     (force-mode-line-update t))
+                                                   " W2-HL ")))))
+                          (force-mode-line-update t)
+                          (redisplay t)
+                          ;; Pass 1: dirty both buffers without force-mode-line-update
+                          ;; so zero-chrome w1 renders FIRST while chrome-clean,
+                          ;; then w2 renders SECOND and fires (force-mode-line-update t)
+                          ;; once mid-pass.
+                          (wskip-reset-counts)
+                          (setq wskip-wh1 0)
+                          (setq wskip-fire-once t)
+                          (with-current-buffer b1
+                            (save-excursion (goto-char (point-max)) (insert "x")))
+                          (with-current-buffer b2
+                            (save-excursion (goto-char (point-max)) (insert "y")))
+                          (redisplay)
+                          (let ((p1-wh1 wskip-wh1)
+                                (p1-hl2 wskip-hl2))
+                            ;; Pass 2: idle redisplay. Count evals against GNU.
+                            (wskip-reset-counts)
+                            (setq wskip-wh1 0)
+                            (redisplay)
+                            (push (list :zero-chrome-first-sibling-force-update
+                                        :p1-ran (list (> p1-wh1 0) (= p1-hl2 1))
+                                        :idle (list wskip-wh1 wskip-hl2))
                                   res))))
                     (setq-default mode-line-format old-ml)))))))
       (setq-default header-line-format old-hl)

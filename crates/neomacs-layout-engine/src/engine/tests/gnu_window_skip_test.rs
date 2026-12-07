@@ -833,4 +833,65 @@ fn zero_chrome_and_single_row_windows_take_gnu_no_redisplay_skip() {
         1,
         "mid-pass sibling force-mode-line-update must wake zero-chrome w2"
     );
+
+    // 5. Zero-chrome w1 FIRST in window order swallows a later sibling w2's
+    //    mid-pass `(force-mode-line-update t)` at commit (matching GNU
+    //    `mark_window_display_accurate`, `src/xdisp.c:18013-18024, 18371`),
+    //    leaving w1 clean on the next idle redisplay.
+    eval.eval_str(
+        r#"(progn
+             (defvar f4u-fire-once nil)
+             (set-default 'mode-line-format nil)
+             (set-default 'header-line-format nil)
+             (set-default 'tab-line-format nil)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (make-local-variable 'mode-line-format)
+               (setq mode-line-format nil)
+               (make-local-variable 'header-line-format)
+               (setq header-line-format nil)
+               (make-local-variable 'tab-line-format)
+               (setq tab-line-format nil))
+             (save-current-buffer
+               (set-buffer "*f4-b2*")
+               (make-local-variable 'mode-line-format)
+               (setq mode-line-format nil)
+               (make-local-variable 'tab-line-format)
+               (setq tab-line-format nil)
+               (make-local-variable 'header-line-format)
+               (setq header-line-format
+                     '((:eval (progn
+                                (setq f4u-hl2 (1+ f4u-hl2))
+                                (if f4u-fire-once
+                                    (progn
+                                      (setq f4u-fire-once nil)
+                                      (force-mode-line-update t)))
+                                " W2-HL ")))))
+             (force-mode-line-update t))"#,
+    )
+    .expect("setup zero-chrome w1 first + w2 force-update sibling");
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-hl2 0 f4u-fire-once t)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (goto-char (point-max))
+               (insert "x"))
+             (save-current-buffer
+               (set-buffer "*f4-b2*")
+               (goto-char (point-max))
+               (insert "y")))"#,
+    )
+    .expect("dirty both buffers so w1 renders clean first then w2 forces update");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-hl2"), 1);
+    assert!(
+        !eval.chrome_dirty().is_dirty(_w1),
+        "zero-chrome w1 displayed before sibling force-mode-line-update must be acked at commit like GNU"
+    );
+    assert!(
+        !eval.chrome_dirty().is_dirty(w2),
+        "w2 must be acked at commit"
+    );
 }

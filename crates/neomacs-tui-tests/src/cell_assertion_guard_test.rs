@@ -169,13 +169,16 @@ struct CellAssertionPin {
 /// After adding the 13 `redisplay_swallow_events_oracle.rs` timer/redisplay
 /// semantics oracles (`LispOracleOrProperty`):
 /// `min_total = 1209, min_text_and_cells = 1004, text_and_face = 2, text_only = 203, blocked_chrome_divergence = 0`.
+/// After adding `gnu_redisplay_mutation_oracle.rs::zero_chrome_and_one_row_window_skip_matches_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1210, min_text_and_cells = 1004, text_and_face = 2, text_only = 204, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1209,
+        min_total: 1210,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 203,
+        text_only: 204,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -426,6 +429,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
     NonCellAllowance {
         file: "tests/gnu_redisplay_mutation_oracle.rs",
         test: "write_region_visiting_and_siblings_mode_line_updates_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/gnu_redisplay_mutation_oracle.rs",
+        test: "zero_chrome_and_one_row_window_skip_matches_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
     },

@@ -3023,7 +3023,7 @@ impl LayoutEngine {
             // is per attempt (the generation record above is per frame). A
             // nested synchronous query renders no chrome and keeps it.
             if query_window.is_none() {
-                self.pass_records.reset_fingerprints();
+                self.pass_records.reset_attempt_records();
             }
             if query_window.is_none() {
                 let pending = evaluator
@@ -5763,16 +5763,20 @@ impl LayoutEngine {
                     continue;
                 }
                 // A window that laid out zero enabled rows cannot be replayed
-                // or skipped. Mini-windows are retained only when
-                // `mini_windows_stand_still` is enabled (see Phase A). Regular
-                // 1-row windows (empty or 1-line chrome-free buffers, or
-                // 1-row-tall windows) MUST be retained so `GnuNoRedisplaySkip`
-                // matches GNU `needs_no_redisplay` (`src/xdisp.c:14220`); the
-                // degenerate 1-row-tall scroll-off hazard is guarded in
-                // `window_source.rs`/`window_render.rs` (`max_rows <= 1`), and
-                // `RetainedWindowKey` rejects reuse whenever geometry grows.
+                // or skipped. 1-row mini-windows are retained only when
+                // `mini_windows_stand_still` is enabled (multi-row minis keep
+                // their prior retention behavior even with `MINI_STILL=off`).
+                // Regular 1-row windows (empty or 1-line chrome-free buffers,
+                // or 1-row-tall windows) MUST be retained so
+                // `GnuNoRedisplaySkip` matches GNU `needs_no_redisplay`
+                // (`src/xdisp.c:14220`); the degenerate 1-row-tall scroll-off
+                // hazard is guarded in `window_source.rs`/`window_render.rs`
+                // (`max_rows <= 1`), and `RetainedWindowKey` rejects reuse
+                // whenever geometry grows.
                 if enabled_body + enabled_chrome == 0
-                    || (is_mini_window && !mini_windows_stand_still)
+                    || (is_mini_window
+                        && enabled_body + enabled_chrome <= 1
+                        && !mini_windows_stand_still)
                 {
                     continue;
                 }
@@ -9513,6 +9517,20 @@ impl LayoutEngine {
             }
             BufferSourceRenderAttemptOutcome::Skipped
             | BufferSourceRenderAttemptOutcome::EmptyBodyChromeMeasured { .. } => {
+                // A real redisplay attempt that visited this leaf window (e.g.
+                // degenerate `text_width <= 0.0` before reaching the chrome
+                // renderer) must still clear `chrome_dirty` at commit, matching
+                // GNU `mark_window_display_accurate` (`src/xdisp.c:18013-18024,
+                // 18371`).
+                if matches!(
+                    position_publication,
+                    WindowPositionPublication::Redisplay
+                        | WindowPositionPublication::InactiveEchoArea
+                ) && !neovm_core::emacs_core::xdisp::mode_line_display_active(evaluator)
+                {
+                    self.pass_records
+                        .record_zero_chrome_acknowledged(params.window_id);
+                }
                 self.frame_output
                     .render_window_info(WindowFrameInfoRenderRequest::new(
                         params,
