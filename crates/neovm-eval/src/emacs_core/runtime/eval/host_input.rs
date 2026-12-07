@@ -46,36 +46,49 @@ impl super::Context {
     /// every thread and terminal, and `read_char`/`kbd_buffer_get_event` have
     /// no thread test (keyboard.c).
     pub(super) fn publish_host_input(&mut self, receiver: HostInputReceiver) {
-        *self.world_lease().host_input() = receiver;
+        let attached = receiver.as_ref().is_some();
+        let mut guard = self.world_lease().host_input();
+        *guard = receiver;
+        self.world_lease().set_host_input_attached(attached);
     }
 
     /// The host input connection is gone for every owner.
     pub(super) fn retract_host_input(&mut self) {
-        self.world_lease().host_input().clear();
+        let mut guard = self.world_lease().host_input();
+        guard.clear();
+        self.world_lease().set_host_input_attached(false);
     }
 
     /// The World's host input receiver, or `None` without a host (batch).
     /// A handle on the one channel (crossbeam receivers are multi-consumer:
     /// each event goes to exactly one receive), so the caller holds no World
     /// borrow while it waits or runs Lisp.
+    #[inline]
     #[doc(hidden)]
     pub fn host_input_receiver(&self) -> Option<Receiver<InputEvent>> {
+        if !self.world_lease().has_host_input_fast() {
+            return None;
+        }
         self.world_lease().host_input().as_ref().cloned()
     }
 
     /// Whether a host input connection is attached to the World.
+    #[inline(always)]
     #[doc(hidden)]
     pub fn has_host_input(&self) -> bool {
-        self.world_lease().host_input().as_ref().is_some()
+        self.world_lease().has_host_input_fast()
     }
 
     /// Whether host input is queued and not yet received by any owner.
+    #[inline(always)]
     #[doc(hidden)]
     pub fn host_input_queued(&self) -> bool {
-        self.world_lease()
-            .host_input()
-            .as_ref()
-            .is_some_and(|rx| !rx.is_empty())
+        self.world_lease().has_host_input_fast()
+            && self
+                .world_lease()
+                .host_input()
+                .as_ref()
+                .is_some_and(|rx| !rx.is_empty())
     }
 }
 

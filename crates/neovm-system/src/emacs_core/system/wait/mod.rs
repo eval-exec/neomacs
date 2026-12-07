@@ -1443,7 +1443,9 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
     /// `idle_start_time`) and `HostInputReceiver`, and route host-affine events
     /// through `Context::host_route_tier()`.
     fn swallow_events(&mut self, do_display: bool) -> Result<(), Flow> {
-        self.sync_keyboard_terminal_owner();
+        if !self.keyboard_terminal_owner_matches_selected_frame() {
+            self.sync_keyboard_terminal_owner();
+        }
         // GNU `process_special_events ()` (`src/keyboard.c:4679`):
         // stage ready transport events and service leading internal frontend
         // events without discarding readable command input. While a redisplay
@@ -1462,24 +1464,21 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         // when `!input_pending && (!interrupt_input || interrupts_deferred)`.
         // On Linux TTY/X11 (`interrupt_input == true`), input arrives
         // asynchronously and GNU runs `timer_check()` once per `swallow_events`
-        // call. Neomacs's host input channel is likewise asynchronous: we run
-        // `service_pending_timers_with_wait_policy(false)` once, then stage any
-        // transport events that arrived during timers and check
-        // `has_pending_readable_events()`.
-        let input_pending = if !self.quit_flag_value().is_nil() {
-            true
-        } else {
+        // call. When no timer actually ran (`timers_run == old_timers_run`),
+        // the trailing redisplay check is already false and we skip the
+        // redundant second event pull and readability scan.
+        if self.quit_flag_value().is_nil() {
             // GNU `readable_events (READABLE_EVENTS_DO_TIMERS_NOW)` (`src/keyboard.c:3639-3640`):
             // run `timer_check ()` before checking low-level readable events.
             let _ = self.service_pending_timers_with_wait_policy(false)?;
-            self.pull_ready_host_events_for_swallow_events()?;
-            self.has_pending_readable_events()
-        };
-
-        if !input_pending && self.timers_run() != old_timers_run && do_display {
-            // GNU `swallow_events` (`src/keyboard.c:4684-4685`):
-            // `redisplay_preserve_echo_area (7)`.
-            self.redisplay()?;
+            if self.timers_run() != old_timers_run {
+                self.pull_ready_host_events_for_swallow_events()?;
+                if do_display && !self.has_pending_readable_events() {
+                    // GNU `swallow_events` (`src/keyboard.c:4684-4685`):
+                    // `redisplay_preserve_echo_area (7)`.
+                    self.redisplay()?;
+                }
+            }
         }
         Ok(())
     }

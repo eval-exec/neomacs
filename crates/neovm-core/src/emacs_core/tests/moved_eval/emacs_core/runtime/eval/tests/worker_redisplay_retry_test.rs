@@ -846,3 +846,70 @@ fn redisplay_swallow_events_input_pending_quit_flag_and_kbd_macro_contracts() {
         "executing-kbd-macro must still run swallow_events(true) before returning nil"
     );
 }
+
+#[test]
+fn swallow_events_idle_fast_path_guards_all_observable_inputs() {
+    let mut eval = fixture(|_| ());
+    eval.eval_str("(setq timer-list nil timer-idle-list nil quit-flag nil)")
+        .expect("clear state");
+    assert!(
+        eval.swallow_events_is_idle_noop(),
+        "clean idle batch context must take the swallow_events fast path"
+    );
+
+    // Ordinary timer in `timer-list` disables the fast path unless `quit-flag` short-circuits.
+    eval.eval_str("(setq timer-list (list (vector nil 999999 0 0 nil #'ignore nil nil 0 nil)))")
+        .expect("arm future timer");
+    assert!(
+        !eval.swallow_events_is_idle_noop(),
+        "non-nil timer-list must leave the idle fast path"
+    );
+    eval.eval_str("(setq inhibit-quit t quit-flag t)")
+        .expect("set quit-flag");
+    assert!(
+        eval.swallow_events_is_idle_noop(),
+        "non-nil quit-flag short-circuits timer_check when no host/frontend/thread events exist"
+    );
+    eval.eval_str("(setq quit-flag nil inhibit-quit nil timer-list nil)")
+        .expect("clear quit-flag and timer-list");
+    assert!(eval.swallow_events_is_idle_noop());
+
+    // Idle timers disable the fast path only while Emacs is idle.
+    eval.eval_str("(setq timer-idle-list (list (vector nil 0 1 0 nil #'ignore nil t 0 nil)))")
+        .expect("arm idle timer");
+    assert!(
+        eval.swallow_events_is_idle_noop(),
+        "non-idle context with only timer-idle-list stays on the fast path"
+    );
+
+    // Queued host transport event disables the fast path immediately.
+    let (tx, rx) = crossbeam_channel::unbounded();
+    eval.attach_input_receiver(
+        neovm_eval::emacs_core::eval::host_input::HostInputReceiver::from_receiver(rx),
+    );
+    assert!(
+        eval.swallow_events_is_idle_noop(),
+        "attached but empty host input channel stays on the fast path"
+    );
+    tx.send(neovm_eval::emacs_core::eval::keyboard::InputEvent::LayoutInvalidated)
+        .expect("send host event");
+    assert!(
+        !eval.swallow_events_is_idle_noop(),
+        "queued host transport event must bypass the idle fast path"
+    );
+    let _ = eval.pull_ready_host_events_for_swallow_events();
+    assert!(
+        eval.swallow_events_is_idle_noop(),
+        "draining the internal event restores the idle fast path"
+    );
+
+    // Already-staged pending frontend event disables the fast path.
+    eval.command_loop_mut()
+        .keyboard
+        .pending_input_events
+        .push_back(neovm_eval::emacs_core::eval::keyboard::InputEvent::LayoutInvalidated);
+    assert!(
+        !eval.swallow_events_is_idle_noop(),
+        "staged pending_input_events must bypass the idle fast path"
+    );
+}

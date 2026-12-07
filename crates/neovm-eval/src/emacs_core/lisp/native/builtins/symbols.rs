@@ -2586,10 +2586,12 @@ pub fn builtin_redisplay(
     // 3. Run `redisplay_preserve_echo_area (2)` and return t.
     //    GNU ignores FORCE; default `NEOMACS_REDISPLAY_IDLE_SKIP=on` ignores
     //    FORCE as well (explicit `off` is retained as a diagnostic knob).
-    crate::emacs_core::eval::hooks_proof::wait::swallow_events(eval, true)?;
+    if !eval.swallow_events_is_idle_noop() {
+        crate::emacs_core::eval::hooks_proof::wait::swallow_events(eval, true)?;
+    }
     if eval
-        .eval_symbol_by_id(neovm_value::intern::WellKnown::ExecutingKbdMacro.id())
-        .is_ok_and(|value| !value.is_nil())
+        .builtin_var_value(neovm_value::intern::WellKnown::ExecutingKbdMacro.id())
+        .is_some_and(|value| !value.is_nil())
     {
         return Ok(Value::NIL);
     }

@@ -6308,6 +6308,61 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
+    /// Whether the active kboard already matches the selected frame's terminal.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn keyboard_terminal_owner_matches_selected_frame(&self) -> bool {
+        let terminal_id = self
+            .frames
+            .selected_frame()
+            .map(|frame| frame.terminal_id)
+            .unwrap_or(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID);
+        self.command_loop.keyboard.active_terminal_id() == terminal_id
+    }
+
+    /// O(1) idle fast-path check for `swallow_events(do_display)` in `Fredisplay`.
+    ///
+    /// Returns `true` only when `swallow_events` is guaranteed to be an
+    /// observable no-op:
+    /// - no host transport event is queued (one atomic load when unattached),
+    /// - no frontend event is already staged in `pending_input_events`,
+    /// - no main-thread mailbox event is pending, and
+    /// - either `quit-flag` is non-nil (GNU `get_input_pending` short-circuits
+    ///   before `timer_check`) or there are no pending safe funcalls, no
+    ///   ordinary timers (`timer-list` is nil), and either Emacs is not idle or
+    ///   `timer-idle-list` is nil.
+    #[inline(always)]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn swallow_events_is_idle_noop(&self) -> bool {
+        if self.host_input_queued()
+            || !self.command_loop.keyboard.pending_input_events.is_empty()
+            || (self.threads.current_thread_id() == 0
+                && self.threads.has_pending_main_thread_events())
+        {
+            return false;
+        }
+        if !self.quit_flag_value().is_nil() {
+            return true;
+        }
+        if !self.pending_safe_funcalls.is_empty() {
+            return false;
+        }
+        if self
+            .builtin_var_value(neovm_value::intern::WellKnown::TimerList.id())
+            .is_some_and(|value| !value.is_nil())
+        {
+            return false;
+        }
+        if self.command_loop.idle_start_time.is_some()
+            && self
+                .builtin_var_value(neovm_value::intern::WellKnown::TimerIdleList.id())
+                .is_some_and(|value| !value.is_nil())
+        {
+            return false;
+        }
+        true
+    }
+
     /// Whether readable host/terminal input is queued for `read_char` (GNU
     /// `input_pending` after `swallow_events(false)` — buffered terminal
     /// events only, not `Vquit_flag`).

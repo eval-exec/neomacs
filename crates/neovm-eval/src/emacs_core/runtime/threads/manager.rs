@@ -1073,6 +1073,14 @@ impl ThreadManager {
     /// Build ALL receiving leases before removing any stored child. No Lisp
     /// allocation, yield or collection intervenes in this same-World transfer.
     #[doc(hidden)]
+    #[inline(always)]
+    pub(crate) fn has_pending_main_thread_events(&self) -> bool {
+        matches!(
+            self.mailbox_reservation.main,
+            layout::MainMailboxState::Pending
+        )
+    }
+
     pub(crate) fn take_thread_events(
         &mut self,
         target: ThreadId,
