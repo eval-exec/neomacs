@@ -438,7 +438,7 @@ mod unix_impl {
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
+    use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::UnixStream;
     use std::os::unix::process::ExitStatusExt;
     use std::path::{Path, PathBuf};
@@ -2092,6 +2092,11 @@ mod unix_impl {
         #[test]
         fn private_socket_dir_is_owner_only_0700() {
             let owned = bounded_temp_dir("nvz-owner-").expect("owned directory");
+            // The wrapper creates its run directory with mode 0700. This
+            // TempDir fixture otherwise uses the ambient creation mode.
+            fs::set_permissions(owned.path(), fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(private_owner_dir(&owned.path().join("owner.sock")).is_err());
+            fs::set_permissions(owned.path(), fs::Permissions::from_mode(0o700)).unwrap();
             let dir =
                 private_owner_dir(&owned.path().join("owner.sock")).expect("private directory");
             let meta = fs::symlink_metadata(&dir).expect("stat dir");
