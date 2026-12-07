@@ -1,5 +1,20 @@
 //! Issue #944's TCP server and server.el regression paths on every OS.
 
+#[test]
+fn make_network_process_validates_connection_type_before_name() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let result = ev.eval_str(
+        r#"(condition-case data
+               (make-network-process :name 17 :type 'bogus)
+             (error data))"#,
+    );
+    assert_eq!(
+        crate::emacs_core::format_eval_result(&result),
+        r#"OK (error "Unsupported connection type")"#
+    );
+}
+
 /// The reported failure did not supply :reuseaddr: GNU supplies its default
 /// for a server in connect_network_socket (process.c). This row must keep
 /// that option absent from the caller's argument list.
