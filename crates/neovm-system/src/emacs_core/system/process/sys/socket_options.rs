@@ -1,4 +1,7 @@
-//! Raw `setsockopt` socket options (per-facility platform module, Unix only).
+//! Unix socket-option backend for the shared process PAL.
+//!
+//! The PAL selects `socket_options_windows.rs` on Windows; this sibling keeps
+//! the Unix raw option layouts and signed linger semantics.
 //!
 //! neomacs applies most `make-network-process` `:options` through socket2's
 //! typed, portable setters (`set_broadcast`, `set_keepalive`,
