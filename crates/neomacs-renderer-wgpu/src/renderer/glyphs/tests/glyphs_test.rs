@@ -1365,3 +1365,42 @@ fn tall_cursors_clip_to_window_text_body_for_all_styles() {
         Some(Rect::new(18.0, 37.0, 640.0, 119.0))
     );
 }
+
+#[test]
+fn rendered_char_bounds_collection_is_runtime_gated_by_tracing_debug() {
+    struct LevelGateSubscriber(tracing::Level);
+    impl tracing::Subscriber for LevelGateSubscriber {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() <= self.0
+        }
+        fn max_level_hint(&self) -> Option<tracing::metadata::LevelFilter> {
+            Some(self.0.into())
+        }
+        fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+        fn event(&self, _event: &tracing::Event<'_>) {}
+        fn enter(&self, _span: &tracing::span::Id) {}
+        fn exit(&self, _span: &tracing::span::Id) {}
+    }
+
+    let info_collects =
+        tracing::subscriber::with_default(LevelGateSubscriber(tracing::Level::INFO), || {
+            super::super::layer_text::should_collect_rendered_char_bounds()
+        });
+    assert!(
+        !info_collects,
+        "INFO-level sessions must skip per-glyph debug bounds collection"
+    );
+
+    let debug_collects =
+        tracing::subscriber::with_default(LevelGateSubscriber(tracing::Level::DEBUG), || {
+            super::super::layer_text::should_collect_rendered_char_bounds()
+        });
+    assert!(
+        debug_collects,
+        "DEBUG-level sessions must still collect rendered_char_bounds for overlap/alignment logs"
+    );
+}

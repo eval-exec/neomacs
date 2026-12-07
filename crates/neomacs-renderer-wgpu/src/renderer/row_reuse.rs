@@ -356,12 +356,14 @@ impl RowStreams {
 
     /// Append `row`'s streams shifted down by `dy` logical px. `dy == 0.0`
     /// appends byte-identical copies.
-    fn append_shifted(&mut self, row: &RowStreams, dy: f32) {
+    fn append_shifted(&mut self, row: &RowStreams, dy: f32, include_bounds: bool) {
         if dy == 0.0 {
             self.mask.extend_from_slice(&row.mask);
             self.subpixel.extend_from_slice(&row.subpixel);
             self.color.extend_from_slice(&row.color);
-            self.bounds.extend_from_slice(&row.bounds);
+            if include_bounds {
+                self.bounds.extend_from_slice(&row.bounds);
+            }
             return;
         }
         for &(entry, verts) in &row.mask {
@@ -373,10 +375,12 @@ impl RowStreams {
         for &(entry, verts) in &row.color {
             self.color.push((entry, shift_glyph_quad(verts, dy)));
         }
-        for bounds in &row.bounds {
-            let mut shifted = bounds.clone();
-            shifted.geometry = shifted.geometry.translated_y(dy);
-            self.bounds.push(shifted);
+        if include_bounds {
+            for bounds in &row.bounds {
+                let mut shifted = bounds.clone();
+                shifted.geometry = shifted.geometry.translated_y(dy);
+                self.bounds.push(shifted);
+            }
         }
     }
 
@@ -414,6 +418,10 @@ pub(super) struct CachedRow {
     /// y-dependent vertex data the row hash does not cover (gradient-face
     /// background samples, clip-band y-trims).
     verbatim_only: bool,
+    /// Whether `streams.bounds` was populated when this row was captured.
+    /// If runtime debug tracing is enabled later, rows captured without bounds
+    /// bail so overlap/alignment diagnostics stay complete.
+    has_debug_bounds: bool,
     streams: RowStreams,
     tick: u64,
 }
@@ -501,6 +509,9 @@ pub(super) struct ReusePassCtx<'a> {
     /// Capture rows for future reuse (false for the chrome/overlay pass —
     /// chrome rows are always `RowDamage::New`).
     pub(super) allow_store: bool,
+    /// Whether runtime debug tracing requires per-glyph overlap/alignment
+    /// bounds (`tracing::enabled!(tracing::Level::DEBUG)`).
+    pub(super) collect_debug_bounds: bool,
 }
 
 /// Per-row facts only the tessellator can observe, reported back so the
@@ -577,6 +588,7 @@ fn classify(chunk: &RowChunk, ctx: &ReusePassCtx<'_>, cache: &RowReuseCache) -> 
         || cached.scale_bits != ctx.scale_bits
         || cached.atlas_generation != ctx.atlas_generation
         || cached.font_bindings_identity != ctx.font_bindings_identity
+        || (ctx.collect_debug_bounds && !cached.has_debug_bounds)
     {
         return tess(true);
     }
@@ -710,7 +722,7 @@ fn assemble_chunk_slice(
             RowPlan::Splice { dy } => {
                 let cached = &cache.rows[&chunk.key];
                 let marks = out.lens();
-                out.append_shifted(&cached.streams, dy);
+                out.append_shifted(&cached.streams, dy, ctx.collect_debug_bounds);
                 if dy == 0.0 {
                     stats.rows_reused_verbatim += 1;
                 } else {
@@ -729,6 +741,7 @@ fn assemble_chunk_slice(
                             atlas_generation: ctx.atlas_generation,
                             font_bindings_identity: ctx.font_bindings_identity,
                             verbatim_only: cached.verbatim_only,
+                            has_debug_bounds: ctx.collect_debug_bounds,
                             streams: out.segment_since(marks),
                             tick: 0,
                         },
@@ -786,6 +799,7 @@ fn capture_after_tessellation(
             atlas_generation: ctx.atlas_generation,
             font_bindings_identity: ctx.font_bindings_identity,
             verbatim_only: tessellation.verbatim_only,
+            has_debug_bounds: ctx.collect_debug_bounds,
             streams: out.segment_since(marks),
             tick: 0,
         },
