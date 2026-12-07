@@ -752,6 +752,12 @@ struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     /// The section's `SignalHint` pending flag (the section outlives the
     /// port, which holds it).
     hint: *const std::sync::atomic::AtomicBool,
+    /// This World's `HeapIdentity`, copied once so turn-free `MutexKernel`
+    /// enforces same-World identity with zero `RefCell` borrow.
+    heap_identity: HeapIdentity,
+    /// This owner's `ThreadKey::id()` ordinal, copied once so turn-free
+    /// `MutexKernel` runs with zero `RefCell` borrow.
+    owner_thread_id: u64,
     code: OwnerCode<ObarrayCells>,
     /// The section's [`DetachedSnapshot`], copied after every port call that
     /// can detach, so the driver's per-`Call` read borrows nothing.
@@ -784,10 +790,15 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
         obarray: *const Obarray,
         stats: Option<Arc<TurnStats>>,
     ) -> Option<Self> {
-        let (entry, hint) = {
+        let (entry, hint, heap_identity, owner_thread_id) = {
             let mut guard = section.borrow_mut();
             let entry = guard.read_running_mutator(|mutator| mutator.entry()).ok()?;
-            (entry, guard.hint.pending_word())
+            (
+                entry,
+                guard.hint.pending_word(),
+                guard.heap(),
+                guard.key.id(),
+            )
         };
         let detached = section.borrow().detached;
         Some(Self {
@@ -796,6 +807,8 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
             section,
             entry,
             hint,
+            heap_identity,
+            owner_thread_id,
             code: OwnerCode::new(ObarrayCells(obarray)),
             detached,
             stats,
@@ -848,7 +861,14 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         // port; the hint is the section's `SignalHint`, and this port holds
         // the section. A `Vm` holds these words only while this port is
         // installed on it (`Vm::for_owner` borrows the port mutably).
-        unsafe { OwnerPollWords::new(self.entry.poll_word_ptr(), self.hint) }
+        unsafe {
+            OwnerPollWords::new(
+                self.entry.poll_word_ptr(),
+                self.hint,
+                self.heap_identity,
+                self.owner_thread_id,
+            )
+        }
     }
 
     fn stop_or_interrupt(&mut self, ctx: &mut Context, cause: OwnerPollCause) -> Result<(), Flow> {

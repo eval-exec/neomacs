@@ -958,6 +958,9 @@ impl<F: FunctionCellRead> OwnerCode<F> {
             .or_insert_with(|| {
                 let name =
                     neovm_value::intern::resolve_name(neovm_value::intern::symbol_name_id(sym));
+                if let Some(kernel) = super::fixnum_kernel::MutexKernel::for_name(name) {
+                    return Some(PrimitiveArm::Mutex(kernel));
+                }
                 let slot = primitive_slot_by_name(name)?;
                 if admits_owner_slot(slot, AdmissionContext::Primitive) {
                     return match slot.arm {
@@ -1086,6 +1089,7 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
             // bignum or GNU's error data. Nothing ran, so nothing re-runs.
             PrimitiveArm::Fixnum(kernel) => kernel.run(args).map(Ok),
             PrimitiveArm::ConsField(kernel) => kernel.run(args).map(Ok),
+            PrimitiveArm::Mutex(_) => None,
             PrimitiveArm::Direct => {
                 let callee = ResolvedBuiltinCallee::from_subr_value(subr).or_else(|| {
                     subr.as_bare_symbol_id()

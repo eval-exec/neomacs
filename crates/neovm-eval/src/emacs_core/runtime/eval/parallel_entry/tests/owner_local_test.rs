@@ -6264,3 +6264,386 @@ fn fast_reattach_kept_caches_revalidate_across_main_mutations() {
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
+
+#[test]
+fn owner_local_uncontended_mutex_lock_unlock_takes_zero_escapes() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar b22-mx (make-mutex \"b22-mx\"))
+           ;; (lambda (m n) (let ((i 0)) (while (< i n) (mutex-lock m) (mutex-lock m) (mutex-unlock m) (mutex-unlock m) (setq i (1+ i))) i))
+           (fset 'b22-loop
+                 (p4-bc 514 '(192 137 2 87 131 27 0 193 3 33 136 193 3 33 136 194 3 33 136 194 3 33 136 84 130 1 0 135)
+                        [0 mutex-lock mutex-unlock] 6))
+           ;; 0-arg wrapper thunk calling (b22-loop b22-mx n)
+           (fset 'b22-thunk (lambda (m n) (p4-bc 0 '(192 193 194 34 135) (vector 'b22-loop m n) 4))))",
+    );
+    // Warm `b22-loop` admission memo once on an owner.
+    let warm = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-thunk b22-mx 5) \"b22-warm\")))
+           (list (thread-join th) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(warm, "(5 t)");
+
+    let before = ctx.parallel_turn_stats_snapshot().unwrap();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-thunk b22-mx 5000) \"b22-run\")))
+           (list (thread-join th) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(out, "(5000 t)");
+    let after = ctx.parallel_turn_stats_snapshot().unwrap();
+
+    assert_eq!(
+        after.escapes - before.escapes,
+        0,
+        "20,000 uncontended mutex-lock/mutex-unlock calls (including recursive depth 2) must take 0 escapes"
+    );
+    assert!(
+        after.owner_local_dispatches - before.owner_local_dispatches >= 5000 * 16,
+        "loop must run turn-free on the serial owner VM"
+    );
+    // Verify mutex is cleanly unlocked afterwards by locking/unlocking on Main.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (mutex-lock b22-mx) (mutex-unlock b22-mx) 'ok)"
+        ),
+        "ok"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_mutex_wrong_type_and_not_owner_escape_with_gnu_errors() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar b22-err-free (make-mutex \"b22-err-free\"))
+           (defvar b22-err-main (make-mutex \"b22-err-main\"))
+           (fset 'b22-lock1 (lambda (x) (p4-bc 0 '(192 193 33 135) (vector 'mutex-lock x) 3)))
+           (fset 'b22-unlock1 (lambda (x) (p4-bc 0 '(192 193 33 135) (vector 'mutex-unlock x) 3))))",
+    );
+    let wta_lock = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-lock1 42) \"wta-l\")))
+           (list (thread-join th) (thread-last-error) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(wta_lock, "(nil (wrong-type-argument mutexp 42) t)");
+
+    let wta_unlock = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-unlock1 nil) \"wta-u\")))
+           (list (thread-join th) (thread-last-error) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(wta_unlock, "(nil (wrong-type-argument mutexp nil) t)");
+
+    let unowned_free = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-unlock1 b22-err-free) \"unowned-free\")))
+           (list (thread-join th) (thread-last-error) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(
+        unowned_free,
+        "(nil (error \"Cannot unlock mutex owned by another thread\") t)"
+    );
+
+    eval_printed(&mut ctx, "(mutex-lock b22-err-main)");
+    let unowned_main = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (b22-unlock1 b22-err-main) \"unowned-main\")))
+           (list (thread-join th) (thread-last-error) (neomacs-thread-parallel-p th)))",
+    );
+    assert_eq!(
+        unowned_main,
+        "(nil (error \"Cannot unlock mutex owned by another thread\") t)"
+    );
+    eval_printed(&mut ctx, "(mutex-unlock b22-err-main)");
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_mutex_recursive_depth_overflow_escapes_without_wrapping() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let mx_val = ctx
+        .eval_str("(defvar b22-ovf-mx (make-mutex \"b22-ovf-mx\")) b22-ovf-mx")
+        .expect("create mutex");
+    let mx_handle = ctx
+        .threads
+        .mutex_id_from_handle(&mx_val)
+        .expect("mutex handle");
+
+    // 1. Direct atomic payload unit check: depth == u32::MAX refuses turn-free
+    //    re-entrant lock without wrapping, and serial lock returns DepthExhausted.
+    {
+        let payload = ctx.threads.mutex_payload(mx_handle).expect("payload");
+        assert!(payload.try_lock_uncontended(77));
+        payload.set_depth_for_test(u32::MAX);
+        assert!(
+            !payload.try_lock_uncontended(77),
+            "depth == u32::MAX must fail turn-free lock so caller escapes"
+        );
+        assert_eq!(
+            payload.lock_serial_or_mark_waiter(77),
+            neovm_value::heap_types::threading::MutexSerialLock::DepthExhausted,
+            "serial lock at u32::MAX must report DepthExhausted without wrapping"
+        );
+        // Verify depth stayed u32::MAX (did not wrap to 0) and still owned by 77:
+        match payload.ownership() {
+            neovm_value::heap_types::threading::MutexOwnership::Locked { owner, depth } => {
+                assert_eq!(owner.native_key(), 77);
+                assert_eq!(depth.get(), u32::MAX);
+            }
+            other => panic!("expected Locked at u32::MAX, got {other:?}"),
+        }
+        // Reset back to depth 1 and unlock cleanly.
+        payload.set_depth_for_test(1);
+        assert!(payload.try_unlock_uncontended(77, || false));
+    }
+
+    // 2. End-to-end parallel owner: lock `b22-ovf-mx`, escape via `b22-max-depth`
+    //    hook (on Main/ticket) to set depth to `u32::MAX`, then return to
+    //    turn-free owner bytecode and execute `(mutex-lock b22-ovf-mx)` -> must
+    //    escape cleanly and signal "Mutex recursion depth limit exceeded" while
+    //    leaving `b22-ovf-mx` locked at depth `u32::MAX`.
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar b22-ovf-gate (make-mutex \"b22-ovf-gate\"))
+           (defvar b22-ovf-ready nil)
+           (mutex-lock b22-ovf-gate)
+           ;; (lambda () (mutex-lock b22-ovf-mx) (setq b22-ovf-ready t) (mutex-lock b22-ovf-gate) (mutex-unlock b22-ovf-gate) (mutex-lock b22-ovf-mx))
+           ;; Use an admitted owner-local body calling a helper that sets ready+waits on gate,
+           ;; then performs a turn-free (mutex-lock b22-ovf-mx) right after!
+           (fset 'b22-ovf-wait (lambda ()
+                                 (setq b22-ovf-ready t)
+                                 (mutex-lock b22-ovf-gate)
+                                 (mutex-unlock b22-ovf-gate)))
+           (fset 'b22-ovf-body
+                 (p4-bc 0 '(192 193 33 136 194 32 136 192 193 33 135)
+                        (vector 'mutex-lock b22-ovf-mx 'b22-ovf-wait) 4)))",
+    );
+    let th_val = ctx
+        .eval_str("(neomacs-make-parallel-thread (symbol-function 'b22-ovf-body) \"b22-ovf\")")
+        .expect("spawn owner");
+    ctx.eval_str("(while (null b22-ovf-ready) (thread-yield))")
+        .expect("wait for owner to acquire b22-ovf-mx");
+    // Owner now holds `b22-ovf-mx` at depth 1 and is parked on `b22-ovf-gate`.
+    {
+        let payload = ctx.threads.mutex_payload(mx_handle).expect("payload");
+        match payload.ownership() {
+            neovm_value::heap_types::threading::MutexOwnership::Locked { owner, depth } => {
+                assert_ne!(owner.native_key(), 0, "owner must hold b22-ovf-mx");
+                assert_eq!(depth.get(), 1);
+            }
+            other => panic!("expected owner to hold b22-ovf-mx, got {other:?}"),
+        }
+        payload.set_depth_for_test(u32::MAX);
+    }
+    ctx.eval_str("(mutex-unlock b22-ovf-gate)")
+        .expect("release gate");
+    ctx.eval_str("(setq b22-ovf-th nil)").unwrap();
+    let joined = ctx
+        .apply(
+            neovm_value::value::Value::symbol("thread-join"),
+            vec![th_val],
+        )
+        .expect("join");
+    assert!(joined.is_nil());
+    let last_err = eval_printed(&mut ctx, "(thread-last-error)");
+    assert_eq!(
+        last_err, "(error \"Mutex recursion depth limit exceeded\")",
+        "owner-local recursive lock at u32::MAX must signal exact overflow error"
+    );
+    // Verify depth stayed u32::MAX (never wrapped to 0)
+    {
+        let payload = ctx.threads.mutex_payload(mx_handle).expect("payload");
+        match payload.ownership() {
+            neovm_value::heap_types::threading::MutexOwnership::Locked { depth, .. } => {
+                assert_eq!(depth.get(), u32::MAX);
+            }
+            other => panic!("mutex must remain locked at u32::MAX after overflow, got {other:?}"),
+        }
+    }
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_mutex_final_unlock_delivers_pending_thread_signal_not_nested() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    let mx_val = ctx
+        .eval_str("(defvar b22-sig-mx (make-mutex \"b22-sig-mx\")) b22-sig-mx")
+        .expect("create mutex");
+    let mx_handle = ctx
+        .threads
+        .mutex_id_from_handle(&mx_val)
+        .expect("mutex handle");
+
+    // 1. Direct atomic payload unit check (matches GNU `lisp_mutex_unlock` +
+    //    `mutex_unlock_callback`, src/thread.c:259-271, 372-379):
+    //    - nested unlock (depth 2 -> 1) does NOT consult `signal_pending` and succeeds;
+    //    - final unlock (depth 1 -> 0) consults `signal_pending`: when true, returns
+    //      `false` WITHOUT releasing so the caller escapes to release + raise signal.
+    {
+        let payload = ctx.threads.mutex_payload(mx_handle).expect("payload");
+        assert!(payload.try_lock_uncontended(99));
+        assert!(payload.try_lock_uncontended(99));
+        let mut probed = false;
+        assert!(
+            payload.try_unlock_uncontended(99, || {
+                probed = true;
+                true
+            }),
+            "nested unlock (depth 2 -> 1) must succeed without probing signal_pending"
+        );
+        assert!(
+            !probed,
+            "nested unlock must not probe signal_pending (GNU thread.c:264-265)"
+        );
+        assert!(
+            !payload.try_unlock_uncontended(99, || {
+                probed = true;
+                true
+            }),
+            "final unlock with pending signal must fail fast path so serial path unlocks & raises"
+        );
+        assert!(probed, "final unlock must check signal_pending");
+        assert!(
+            payload.is_owned_by(99),
+            "failed fast unlock must leave mutex owned at depth 1 for serial unlock"
+        );
+        assert!(payload.try_unlock_uncontended(99, || false));
+    }
+
+    // 2. End-to-end GNU 31.1 oracle parity form on a thread:
+    //    uncontended lock, recursive lock, and nested unlock do NOT raise;
+    //    final unlock releases the mutex AND raises the pending thread-signal.
+    let gnu_form_out = eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar b22-gnu-mx (make-mutex \"b22-gnu-sig\"))
+           (defvar b22-gnu-log nil)
+           (let ((th (make-thread
+                      (lambda ()
+                        (mutex-lock b22-gnu-mx)
+                        (mutex-lock b22-gnu-mx)
+                        (setq b22-gnu-log (cons 'locked-2 b22-gnu-log))
+                        (mutex-unlock b22-gnu-mx)
+                        (setq b22-gnu-log (cons 'nested-unlock-ok b22-gnu-log))
+                        (condition-case e
+                            (progn
+                              (mutex-unlock b22-gnu-mx)
+                              (setq b22-gnu-log (cons 'final-unlock-no-sig b22-gnu-log)))
+                          (error
+                           (setq b22-gnu-log (cons (list 'caught e) b22-gnu-log))
+                           (mutex-lock b22-gnu-mx)
+                           (mutex-unlock b22-gnu-mx)
+                           (setq b22-gnu-log (cons 'relocked-after-caught b22-gnu-log))))))))
+             (thread-signal th 'error (list \"sig-on-unlock\"))
+             (condition-case nil (thread-join th) (error nil))
+             (nreverse b22-gnu-log)))",
+    );
+    assert_eq!(
+        gnu_form_out,
+        "(locked-2 nested-unlock-ok (caught (error \"sig-on-unlock\")) relocked-after-caught)"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_mutex_contended_wakeup_between_main_and_owners_no_lost_wake() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // 3 parallel owners + Main all hammer one shared mutex (mixing turn-free
+    // uncontended fast-path locks/unlocks, recursive depth-2 locks, and
+    // contended WAITERS_BIT handoffs). Verifies 0 deadlocks, 0 lost wakeups,
+    // and exact mutual exclusion under heavy contention.
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar b22-race-mx (make-mutex \"b22-race-mx\"))
+           (defvar b22-race-counter 0)
+           (fset 'b22-bump (lambda () (setq b22-race-counter (1+ b22-race-counter))))
+           ;; Admitted owner-local loop:
+           ;; (lambda (m n) (let ((i 0)) (while (< i n) (mutex-lock m) (mutex-lock m) (b22-bump) (mutex-unlock m) (mutex-unlock m) (setq i (1+ i))) i))
+           (fset 'b22-race-loop
+                 (p4-bc 514
+                        '(192 137 2 87 131 30 0
+                          193 3 33 136
+                          193 3 33 136
+                          195 32 136
+                          194 3 33 136
+                          194 3 33 136
+                          84 130 1 0 135)
+                        [0 mutex-lock mutex-unlock b22-bump] 6))
+           (fset 'b22-race-thunk (lambda (m n) (p4-bc 0 '(192 193 194 34 135) (vector 'b22-race-loop m n) 4))))",
+    );
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((t1 (neomacs-make-parallel-thread (b22-race-thunk b22-race-mx 150) \"b22-r1\"))
+               (t2 (neomacs-make-parallel-thread (b22-race-thunk b22-race-mx 150) \"b22-r2\"))
+               (t3 (neomacs-make-parallel-thread (b22-race-thunk b22-race-mx 150) \"b22-r3\"))
+               (i 0))
+           (while (< i 150)
+             (mutex-lock b22-race-mx)
+             (setq b22-race-counter (1+ b22-race-counter))
+             (mutex-unlock b22-race-mx)
+             (setq i (1+ i)))
+           (list (thread-join t1) (thread-join t2) (thread-join t3)
+                 b22-race-counter
+                 (neomacs-thread-parallel-p t1)
+                 (neomacs-thread-parallel-p t2)
+                 (neomacs-thread-parallel-p t3)))",
+    );
+    assert_eq!(out, "(150 150 150 600 t t t)");
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn owner_local_mutex_kernel_rejects_foreign_world_heap_identity() {
+    use crate::emacs_core::eval::parallel_exec::fixnum_kernel::MutexKernel;
+    use neovm_value::tagged::gc::TaggedHeap;
+    use neovm_value::value::Value;
+
+    let mut ctx = with_prelude();
+    let mutex_val = ctx
+        .eval_str("(make-mutex \"world-a\")")
+        .expect("make-mutex");
+    let own_heap = ctx.tagged_heap.heap_identity();
+    let foreign_heap = TaggedHeap::new().heap_identity();
+    assert_ne!(own_heap, foreign_heap);
+
+    assert_eq!(
+        MutexKernel::Lock.run(&[mutex_val], foreign_heap, 1, || false),
+        None,
+        "foreign World HeapIdentity must fail closed to serial rejection"
+    );
+    assert_eq!(
+        MutexKernel::Lock.run(&[mutex_val], own_heap, 1, || false),
+        Some(Value::NIL),
+        "same World HeapIdentity must take the turn-free uncontended lock fast path"
+    );
+    assert_eq!(
+        MutexKernel::Unlock.run(&[mutex_val], foreign_heap, 1, || false),
+        None,
+        "foreign World HeapIdentity must not unlock another World's mutex"
+    );
+    assert_eq!(
+        MutexKernel::Unlock.run(&[mutex_val], own_heap, 1, || false),
+        Some(Value::NIL),
+        "same World HeapIdentity must release the lock turn-free"
+    );
+    ctx.green_teardown();
+}

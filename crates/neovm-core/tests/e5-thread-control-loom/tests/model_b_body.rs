@@ -7,7 +7,7 @@ pub(super) mod api {
     pub(crate) fn mutex_depth_exhausted() -> Flow {
         signal(
             "error",
-            vec![Value::string("Mutex recursion depth exhausted")],
+            vec![Value::string("Mutex recursion depth limit exceeded")],
         )
     }
 }

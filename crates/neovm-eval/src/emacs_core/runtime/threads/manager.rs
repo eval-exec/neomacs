@@ -804,24 +804,6 @@ impl ThreadManager {
     }
 
     #[doc(hidden)]
-    pub(crate) fn update_mutex<R>(
-        &mut self,
-        mutex: MutexHandle,
-        update: impl FnOnce(&mut MutexPayload) -> R,
-    ) -> Option<R> {
-        let op = |heap: &mut neovm_value::tagged::gc::TaggedHeap| {
-            // SAFETY: typed handle is rooted by its Lisp argument/continuation,
-            // World serial authority excludes mutation and workers defer the
-            // payload; callers below do not allocate Lisp, collect or yield.
-            unsafe { heap.with_mutex_payload_mut(mutex.value, update) }
-        };
-        // SAFETY: `&mut self` grants exclusive serial authority over mutex
-        // payloads (no live HeapRef borrow of this mutex); `op` never collects,
-        // re-enters `with_tagged_heap`, or mints capability tokens.
-        unsafe { with_tagged_heap(op) }
-    }
-
-    #[doc(hidden)]
     pub(crate) fn mutex_id_from_handle(&self, value: &Value) -> Option<MutexHandle> {
         if value.veclike_type()? != VecLikeType::Mutex {
             return None;
@@ -854,12 +836,7 @@ impl ThreadManager {
     #[doc(hidden)]
     pub(crate) fn mutex_owned_by_current_thread(&self, mutex: MutexHandle) -> bool {
         self.mutex_payload(mutex)
-            .is_some_and(|payload| match payload.ownership() {
-                MutexOwnership::Unlocked => false,
-                MutexOwnership::Locked { owner, depth: _ } => {
-                    owner.native_key() == self.current_thread.native_key()
-                }
-            })
+            .is_some_and(|payload| payload.is_owned_by(self.current_thread.native_key()))
     }
 
     #[doc(hidden)]
@@ -870,59 +847,50 @@ impl ThreadManager {
         else {
             return MutexAcquisition::Blocked;
         };
-        self.update_mutex(mutex, |state| match state.ownership() {
-            MutexOwnership::Unlocked => {
-                *state.ownership_mut() = MutexOwnership::Locked {
-                    owner: current,
-                    depth: RecursionDepth::ONE,
-                };
+        let Some(payload) = self.mutex_payload(mutex) else {
+            return MutexAcquisition::Blocked;
+        };
+        match payload.lock_serial_or_mark_waiter(current.native_key()) {
+            neovm_value::heap_types::threading::MutexSerialLock::Acquired => {
                 MutexAcquisition::Acquired
             }
-            MutexOwnership::Locked { owner, depth } if owner == current => {
-                let Some(depth) = depth.checked_increment() else {
-                    return MutexAcquisition::DepthExhausted;
-                };
-                *state.ownership_mut() = MutexOwnership::Locked { owner, depth };
-                MutexAcquisition::Acquired
+            neovm_value::heap_types::threading::MutexSerialLock::Blocked => {
+                MutexAcquisition::Blocked
             }
-            MutexOwnership::Locked { .. } => MutexAcquisition::Blocked,
-        })
-        .unwrap_or(MutexAcquisition::Blocked)
+            neovm_value::heap_types::threading::MutexSerialLock::DepthExhausted => {
+                MutexAcquisition::DepthExhausted
+            }
+        }
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn mutex_unlock_with_waiters(&mut self, mutex: MutexHandle) -> (MutexRelease, bool) {
+        let current = self.current_thread.native_key();
+        let Some(payload) = self.mutex_payload(mutex) else {
+            return (MutexRelease::NotOwner, false);
+        };
+        match payload.unlock_serial(current) {
+            neovm_value::heap_types::threading::MutexSerialUnlock::StillLocked => {
+                (MutexRelease::StillLocked, false)
+            }
+            neovm_value::heap_types::threading::MutexSerialUnlock::Released { had_waiters } => {
+                (MutexRelease::Released, had_waiters)
+            }
+            neovm_value::heap_types::threading::MutexSerialUnlock::NotOwner => {
+                (MutexRelease::NotOwner, false)
+            }
+        }
     }
 
     #[doc(hidden)]
     pub(crate) fn mutex_unlock(&mut self, mutex: MutexHandle) -> MutexRelease {
-        let current = self.current_thread.native_key();
-        self.update_mutex(mutex, |state| match state.ownership() {
-            MutexOwnership::Unlocked => MutexRelease::NotOwner,
-            MutexOwnership::Locked { owner, depth } if owner.native_key() == current => {
-                match RecursionDepth::new(depth.get() - 1) {
-                    Some(depth) => {
-                        *state.ownership_mut() = MutexOwnership::Locked { owner, depth };
-                        MutexRelease::StillLocked
-                    }
-                    None => {
-                        *state.ownership_mut() = MutexOwnership::Unlocked;
-                        MutexRelease::Released
-                    }
-                }
-            }
-            MutexOwnership::Locked { .. } => MutexRelease::NotOwner,
-        })
-        .unwrap_or(MutexRelease::NotOwner)
+        self.mutex_unlock_with_waiters(mutex).0
     }
 
     #[doc(hidden)]
     pub(crate) fn mutex_unlock_for_wait(&mut self, mutex: MutexHandle) -> Option<RecursionDepth> {
         let current = self.current_thread.native_key();
-        self.update_mutex(mutex, |state| match state.ownership() {
-            MutexOwnership::Unlocked => None,
-            MutexOwnership::Locked { owner, depth } if owner.native_key() == current => {
-                *state.ownership_mut() = MutexOwnership::Unlocked;
-                Some(depth)
-            }
-            MutexOwnership::Locked { .. } => None,
-        })?
+        self.mutex_payload(mutex)?.unlock_for_wait_serial(current)
     }
 
     #[doc(hidden)]
@@ -937,14 +905,20 @@ impl ThreadManager {
         else {
             return MutexAcquisition::Blocked;
         };
-        self.update_mutex(mutex, |state| match state.ownership() {
-            MutexOwnership::Unlocked => {
-                *state.ownership_mut() = MutexOwnership::Locked { owner, depth };
+        let Some(payload) = self.mutex_payload(mutex) else {
+            return MutexAcquisition::Blocked;
+        };
+        match payload.relock_serial_or_mark_waiter(owner.native_key(), depth) {
+            neovm_value::heap_types::threading::MutexSerialLock::Acquired => {
                 MutexAcquisition::Acquired
             }
-            MutexOwnership::Locked { .. } => MutexAcquisition::Blocked,
-        })
-        .unwrap_or(MutexAcquisition::Blocked)
+            neovm_value::heap_types::threading::MutexSerialLock::Blocked => {
+                MutexAcquisition::Blocked
+            }
+            neovm_value::heap_types::threading::MutexSerialLock::DepthExhausted => {
+                MutexAcquisition::DepthExhausted
+            }
+        }
     }
 
     #[doc(hidden)]

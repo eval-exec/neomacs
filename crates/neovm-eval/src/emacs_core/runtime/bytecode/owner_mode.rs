@@ -48,7 +48,7 @@ use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
 use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
 use neovm_value::error::Flow;
 use neovm_value::intern::SymId;
-use neovm_value::tagged::gc::MutatorEntry;
+use neovm_value::tagged::gc::{HeapIdentity, MutatorEntry};
 use neovm_value::value::Value;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -60,6 +60,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub(crate) struct OwnerPollWords {
     stop: *const u64,
     hint: *const AtomicBool,
+    heap_identity: HeapIdentity,
+    thread_id: u64,
 }
 
 impl OwnerPollWords {
@@ -70,8 +72,37 @@ impl OwnerPollWords {
     /// for as long as the `Vm` holding these words runs. The borrows are
     /// erased here because the words outlive the port's `RefCell` borrow
     /// that produced them.
-    pub(crate) unsafe fn new(stop: *const u64, hint: *const AtomicBool) -> Self {
-        Self { stop, hint }
+    pub(crate) unsafe fn new(
+        stop: *const u64,
+        hint: *const AtomicBool,
+        heap_identity: HeapIdentity,
+        thread_id: u64,
+    ) -> Self {
+        Self {
+            stop,
+            hint,
+            heap_identity,
+            thread_id,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn heap_identity(&self) -> HeapIdentity {
+        self.heap_identity
+    }
+
+    #[inline(always)]
+    pub(crate) fn thread_id(&self) -> u64 {
+        self.thread_id
+    }
+
+    /// `Acquire` check of the owner's `SignalHint` pending flag, used by
+    /// turn-free final `mutex-unlock` so a pending `thread-signal` escapes to
+    /// the serial path to run GNU's `post_acquire_global_lock`.
+    #[inline(always)]
+    pub(crate) fn signal_hint_pending(&self) -> bool {
+        // SAFETY: `self.hint` is live for the run (see `new`).
+        unsafe { (*self.hint).load(Ordering::Acquire) }
     }
 
     /// The fast path: a stop is requested or a signal is pending. The stop
