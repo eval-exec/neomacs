@@ -90,7 +90,7 @@ fn set_frame_size_immediate_geometry_matches_gnu_gui_x11() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
 
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("gnu-session"))
@@ -163,7 +163,7 @@ fn set_frame_size_after_delayed_noop_and_earlier_resize_settles_to_target_on_x11
     fs::create_dir_all(&artifacts).unwrap();
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/set-frame-size-domino-x11.el");
     let result_path = artifacts.join("probe-result.txt");
 

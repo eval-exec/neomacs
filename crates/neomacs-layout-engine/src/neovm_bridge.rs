@@ -726,7 +726,6 @@ fn layout_var_info(var: LayoutVar) -> &'static LayoutVarInfo {
                             | LayoutVar::NeomacsVisualCursors
                             | LayoutVar::ShowTrailingWhitespace
                             | LayoutVar::StandardDisplayTable
-                            | LayoutVar::TabStopList
                             | LayoutVar::WrapPrefix
                             | LayoutVar::WordWrapByCategory
                     ),
@@ -1297,17 +1296,6 @@ fn chrome_face_pixel_height(
         0.0
     };
     (line_height + box_pixels).max(1.0)
-}
-
-pub(crate) fn buffer_local_list_values<B: LayoutBufferView>(
-    buffer: &B,
-    var: LayoutVar,
-) -> Vec<Value> {
-    // `list_to_vec' takes `&Value'; feed the borrowed form since
-    // `buffer_local_value' returns the `Copy' `Value' by value.
-    buffer_local_value(buffer, var)
-        .and_then(|v| list_to_vec(&v))
-        .unwrap_or_default()
 }
 
 /// Resolve a LOGICAL fringe indicator (`empty-line`, `truncation`,
@@ -2817,10 +2805,6 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         scroll_minibuffer_conservatively,
         make_cursor_line_fully_visible,
         scroll_margin,
-        tab_stop_list: buffer_local_list_values(buffer, LayoutVar::TabStopList)
-            .iter()
-            .filter_map(|v| v.as_int().map(|n| n as i32))
-            .collect(),
         default_fg,
         default_bg,
         frame_foreground,

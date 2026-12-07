@@ -63,6 +63,8 @@ mod transitions;
 mod ui_commands;
 mod window_commands;
 mod window_events;
+#[cfg(any(target_os = "linux", test))]
+mod x11_monitors;
 
 pub use crate::window_identity::WindowIdentity;
 #[cfg(feature = "neo-term")]
@@ -80,6 +82,8 @@ pub use state::{
     MonitorInfo, RendererPhase, SharedImageRenderState, SharedMonitorInfo,
 };
 pub use thread_handle::RenderThread;
+#[cfg(target_os = "linux")]
+pub use x11_monitors::X11MonitorTracker;
 
 /// Header-only image geometry, for placing an image whose pixels have not been
 /// decoded yet (see `neomacs_renderer_wgpu::image_probe`).

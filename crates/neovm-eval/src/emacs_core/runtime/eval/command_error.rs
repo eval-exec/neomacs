@@ -41,7 +41,9 @@ impl super::Context {
     pub fn report_command_error(&mut self, data: Value, context: &str) -> Result<(), Flow> {
         // GNU clears quit-flag and sets inhibit-quit around the report, so a
         // pending C-g cannot interrupt the reporting of an earlier error.
-        self.assign("quit-flag", Value::NIL);
+        // Owner-scoped write: consumes ONLY this owner's presses, never a
+        // `ParallelActive` peer's press (#18052 r5 Finding B).
+        self.overwrite_owned_quit_flag(Value::NIL);
         self.assign("inhibit-quit", Value::T);
 
         // GNU `cmd_error_internal` dereferences `Vcommand_error_function`

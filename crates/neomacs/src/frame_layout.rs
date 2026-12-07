@@ -290,7 +290,8 @@ pub(crate) fn frontend_redisplay_outcome(
     use neovm_core::emacs_core::eval::RedisplayOutcome;
     let Some(runtime) = display_runtime(evaluator) else {
         paint(evaluator);
-        return if evaluator.has_mode_line_display_flow() {
+        return if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending()
+        {
             RedisplayOutcome::Aborted
         } else {
             RedisplayOutcome::Painted
@@ -298,7 +299,7 @@ pub(crate) fn frontend_redisplay_outcome(
     };
     let watch = runtime.begin_busy_watch();
     paint(evaluator);
-    if evaluator.has_mode_line_display_flow() {
+    if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending() {
         return RedisplayOutcome::Aborted;
     }
     if watch.saw_refusal() {
@@ -364,8 +365,12 @@ pub fn install_frame_snapshot_fn(evaluator: &mut Context) {
         }
         let states = collect_snapshot_states(eval, &request.target)?;
         Ok(match request.format {
-            SnapshotFormat::Json => serde_json::to_string(&SnapshotDoc { frames: &states })
-                .map_err(|error| format!("frame snapshot JSON serialization failed: {error}"))?,
+            SnapshotFormat::Json => {
+                neomacs_display_protocol::font::serialize_diagnostic_json(&SnapshotDoc {
+                    frames: &states,
+                })
+                .map_err(|error| format!("frame snapshot JSON serialization failed: {error}"))?
+            }
             SnapshotFormat::JsonGeometry => {
                 let frames = states
                     .iter()
@@ -437,7 +442,7 @@ fn capture_display_debug_bundle_json(
     //    without sending a frame to the render thread).
     let selected_frame_id = eval.frame_manager().selected_frame().map(|f| f.id.0);
     let last_interaction_presentation = eval.last_interaction_presentation();
-    let (last_presented, render_capture_error) = match eval.display_host.as_deref() {
+    let (last_presented, render_capture_error) = match eval.local_display_host_ref() {
         Some(host) => match host.capture_display_debug_state() {
             Ok(raw_json) => match serde_json::from_str::<
                 Vec<neomacs_display_protocol::PresentedFrameDebugSnapshot>,
@@ -622,7 +627,7 @@ mod display_debug_tests {
             input_scroll_active: false,
             input_scroll_offset: 0.0,
         };
-        eval.display_host = Some(Box::new(MockDebugDisplayHost {
+        eval.set_display_host(Box::new(MockDebugDisplayHost {
             payload: serde_json::to_string(&vec![mock_frame]).expect("encode mock frame"),
         }));
 

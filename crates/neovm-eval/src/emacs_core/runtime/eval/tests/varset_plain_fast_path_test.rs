@@ -465,18 +465,13 @@ fn display_vars_are_marked_display_affecting_and_bump_epoch_on_every_transition(
     assert_let_bind_and_unwind_bump(&mut ev, "display-line-numbers", Value::NIL);
 
     // 3. Plainval global + S1 layout-read variables:
-    // truncate-partial-width-windows, standard-display-table, tab-stop-list,
+    // truncate-partial-width-windows, standard-display-table,
     // large-hscroll-threshold, fill-column, neomacs-visual-cursors,
     // neomacs-cursor-effect
     ev.eval_str("(setq truncate-partial-width-windows 50)")
         .unwrap();
     assert_let_bind_and_unwind_bump(&mut ev, "truncate-partial-width-windows", Value::NIL);
     assert_let_bind_and_unwind_bump(&mut ev, "standard-display-table", Value::NIL);
-    assert_let_bind_and_unwind_bump(
-        &mut ev,
-        "tab-stop-list",
-        Value::list(vec![Value::fixnum(30)]),
-    );
     assert_let_bind_and_unwind_bump(&mut ev, "large-hscroll-threshold", Value::fixnum(500));
     assert_let_bind_and_unwind_bump(&mut ev, "fill-column", Value::fixnum(40));
     assert_let_bind_and_unwind_bump(&mut ev, "neomacs-visual-cursors", Value::T);
@@ -484,15 +479,15 @@ fn display_vars_are_marked_display_affecting_and_bump_epoch_on_every_transition(
 
     // 3b. makunbound on a plain display variable must invalidate redisplay and
     // bump display_var_change_count.
-    ev.eval_str("(setq tab-stop-list '(30))").unwrap();
+    ev.eval_str("(setq neomacs-visual-cursors t)").unwrap();
     let before_makunbound = (ev.redisplay_generation(), ev.display_var_change_count);
-    ev.eval_str("(makunbound 'tab-stop-list)").unwrap();
+    ev.eval_str("(makunbound 'neomacs-visual-cursors)").unwrap();
     assert!(
         ev.redisplay_generation() > before_makunbound.0
             && ev.display_var_change_count > before_makunbound.1,
-        "makunbound on display variable tab-stop-list must invalidate redisplay and bump epoch"
+        "makunbound on display variable neomacs-visual-cursors must invalidate redisplay and bump epoch"
     );
-    ev.eval_str("(setq tab-stop-list nil)").unwrap();
+    ev.eval_str("(setq neomacs-visual-cursors nil)").unwrap();
 
     // 3c. Compiled bytecode VM + native JIT `let` bind + unwind path
     // (`Op::VarBind` + `Op::Unbind` -> `pop_simple_specpdl_suffix_compiled`
@@ -504,7 +499,7 @@ fn display_vars_are_marked_display_affecting_and_bump_epoch_on_every_transition(
             ("truncate-lines", Value::T),
             ("face-remapping-alist", Value::NIL),
             ("truncate-partial-width-windows", Value::NIL),
-            ("tab-stop-list", Value::list(vec![Value::fixnum(30)])),
+            ("neomacs-visual-cursors", Value::T),
         ] {
             let sym_val = Value::symbol(sym_name);
             let ops = vec![
@@ -561,29 +556,58 @@ fn display_vars_are_marked_display_affecting_and_bump_epoch_on_every_transition(
     assert_let_bind_and_unwind_bump(&mut ev, "neomacs--test-trunc-alias", Value::T);
 
     // 5. kill-local-variable (BufferObjFwd & Localized) and kill-all-local-variables
-    let before = ev.display_var_change_count;
-    ev.eval_str("(kill-local-variable 'truncate-lines)")
-        .unwrap();
-    assert!(
-        ev.display_var_change_count > before,
-        "kill-local-variable on BufferObjFwd display var must bump display_var_change_count"
-    );
-    let before = ev.display_var_change_count;
-    ev.eval_str("(kill-local-variable 'face-remapping-alist)")
-        .unwrap();
-    assert!(
-        ev.display_var_change_count > before,
-        "kill-local-variable on Localized display var must bump display_var_change_count"
-    );
+    // Under GNU redisplay scoping, buffer-local display-var writes and kills
+    // invalidate only the target buffer's `body_redisplay_revision` without
+    // bumping global `display_var_change_count` (which would wake unrelated windows).
     {
-        let _gnu_policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
         let other_buf = ev.edit.buffers.create_buffer("*kalv-other*");
         let current_buf = ev.edit.buffers.current_buffer_id().expect("current buffer");
         let probe_win = neovm_edit::emacs_core::display_metrics::WindowId(1);
-        // Under GNU redisplay scoping, buffer-local display-var writes (such as
-        // `font-lock-change-mode`'s `(setq-local char-property-alias-alist ...)`
-        // during `kill-all-local-variables`) must invalidate only the target
-        // buffer without bumping global `display_var_change_count`.
+
+        let before_current_body = ev.body_redisplay_revision(probe_win, current_buf);
+        let before_other_body = ev.body_redisplay_revision(probe_win, other_buf);
+        let before_display_var = ev.display_var_change_count;
+        ev.eval_str("(kill-local-variable 'truncate-lines)")
+            .unwrap();
+        assert_ne!(
+            ev.body_redisplay_revision(probe_win, current_buf),
+            before_current_body,
+            "kill-local-variable on BufferObjFwd display var must bump current buffer's body_redisplay_revision"
+        );
+        assert_eq!(
+            ev.body_redisplay_revision(probe_win, other_buf),
+            before_other_body,
+            "kill-local-variable on BufferObjFwd display var must not disturb other buffers"
+        );
+        assert_eq!(
+            ev.display_var_change_count, before_display_var,
+            "kill-local-variable on BufferObjFwd display var must not bump global display_var_change_count"
+        );
+
+        let before_current_body = ev.body_redisplay_revision(probe_win, current_buf);
+        let before_other_body = ev.body_redisplay_revision(probe_win, other_buf);
+        let before_display_var = ev.display_var_change_count;
+        ev.eval_str("(kill-local-variable 'face-remapping-alist)")
+            .unwrap();
+        assert_ne!(
+            ev.body_redisplay_revision(probe_win, current_buf),
+            before_current_body,
+            "kill-local-variable on Localized display var must bump current buffer's body_redisplay_revision"
+        );
+        assert_eq!(
+            ev.body_redisplay_revision(probe_win, other_buf),
+            before_other_body,
+            "kill-local-variable on Localized display var must not disturb other buffers"
+        );
+        assert_eq!(
+            ev.display_var_change_count, before_display_var,
+            "kill-local-variable on Localized display var must not bump global display_var_change_count"
+        );
+
+        // Buffer-local display-var writes (such as `font-lock-change-mode`'s
+        // `(setq-local char-property-alias-alist ...)` during
+        // `kill-all-local-variables`) must invalidate only the target buffer
+        // without bumping global `display_var_change_count`.
         let before_current_body = ev.body_redisplay_revision(probe_win, current_buf);
         let before_other_body = ev.body_redisplay_revision(probe_win, other_buf);
         let before_display_var = ev.display_var_change_count;

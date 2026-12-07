@@ -28,9 +28,10 @@ use cranelift_module::{Linkage, Module, default_libcall_names};
 
 use super::ParallelCompileError;
 use super::runtime_v2::{
-    NativeAnchorScope, NativeFrameAnchor, NmjitPollContext, NmjitPollStatus, OwnerRuntimeV2,
-    assert_not_in_nmjit_leaf_call,
+    NativeAnchorScope, NativeFrameAnchor, NmjitCallStatus, NmjitDeoptOut, NmjitPollContext,
+    NmjitPollStatus, OwnerRuntimeV2, assert_not_in_nmjit_leaf_call,
 };
+use neovm_value::value::Value;
 
 /// Fail-closed RAII guard matching `live_admission::AbortOnUnwind` (`F4`):
 /// guarantees any unexpected Rust panic inside `nmjit_poll_slow_rust` aborts
@@ -315,6 +316,339 @@ static POLL_TRAMPOLINE: OnceLock<Result<PreserveAllTrampoline, String>> = OnceLo
 pub(crate) fn poll_trampoline() -> Result<&'static PreserveAllTrampoline, ParallelCompileError> {
     POLL_TRAMPOLINE
         .get_or_init(PreserveAllTrampoline::build)
+        .as_ref()
+        .map_err(|msg| ParallelCompileError::Module(msg.clone()))
+}
+
+/// Rust transition entry invoked by [`call_general_trampoline`] for general
+/// `Op::Call(n)` inside `nmjit` SSA frames (`Slice 3.2c`).
+///
+/// # Safety
+/// `rt`, `args_ptr` (`nargs` words), and `out_result` must be live and aligned
+/// for the active compiled frame; `(caller_sp, caller_fp, caller_ret_pc)` must
+/// describe the suspended compiled frame whose `UserStackMap` covers all live
+/// heap roots.
+pub(crate) unsafe extern "C" fn nmjit_call_general_rust(
+    rt: *mut OwnerRuntimeV2,
+    caller_sp: usize,
+    caller_fp: usize,
+    caller_ret_pc: usize,
+    callee_bits: usize,
+    args_ptr: *const usize,
+    nargs: usize,
+    out_result: *mut usize,
+) -> i64 {
+    if rt.is_null() || out_result.is_null() {
+        return NmjitCallStatus::Error as i64;
+    }
+    let abort_guard = AbortOnUnwind::arm("nmjit_call_general_rust");
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert_not_in_nmjit_leaf_call("nmjit_call_general_rust");
+        // SAFETY: caller forwarded the live pinned `rt` pointer.
+        let rt_ref = unsafe { &mut *rt };
+        let anchor = NativeFrameAnchor {
+            prev: rt_ref.last_anchor(),
+            fp: caller_fp,
+            ret_pc: caller_ret_pc,
+            sp: caller_sp,
+        };
+        // SAFETY: `anchor` stays pinned on this stack frame for `_scope`.
+        let _scope = unsafe { NativeAnchorScope::push(rt_ref, &anchor) };
+
+        let poll_ctx_ptr = rt_ref.poll_ctx.cast::<NmjitPollContext<'_>>();
+        if poll_ctx_ptr.is_null() {
+            return NmjitCallStatus::Error as i64;
+        }
+        // SAFETY: `poll_ctx` borrows the active `NmjitPollContext`.
+        let poll_ctx = unsafe { &mut *poll_ctx_ptr };
+        let Some(on_call) = poll_ctx.on_call.as_deref_mut() else {
+            return NmjitCallStatus::Error as i64;
+        };
+        // SAFETY: `callee_bits` is a live tagged `Value` word from native code.
+        let callee = unsafe { Value::from_bits(callee_bits) };
+        let mut staged = [Value::NIL; super::runtime_v2::MAX_NMJIT_CALL_ARGS];
+        if nargs > staged.len() {
+            return NmjitCallStatus::Error as i64;
+        }
+        if nargs > 0 {
+            if args_ptr.is_null() {
+                return NmjitCallStatus::Error as i64;
+            }
+            for (i, slot) in staged[..nargs].iter_mut().enumerate() {
+                // SAFETY: caller staged `nargs` valid `Value` words at `args_ptr`.
+                *slot = unsafe { Value::from_bits(*args_ptr.add(i)) };
+            }
+        }
+        let mut result_val = Value::NIL;
+        let status = on_call(
+            rt_ref,
+            caller_ret_pc,
+            callee,
+            &staged[..nargs],
+            &mut result_val,
+        );
+        // SAFETY: `out_result` points to a writable 8-byte slot in the caller frame.
+        unsafe { *out_result = result_val.bits() };
+        status as i64
+    }));
+    match outcome {
+        Ok(status) => {
+            abort_guard.disarm();
+            status
+        }
+        Err(_) => {
+            drop(abort_guard);
+            NmjitCallStatus::Error as i64
+        }
+    }
+}
+
+/// Rust transition entry invoked by [`resume_callee_deopt_trampoline`] when a
+/// direct-called `nmjit` leaf deopts mid-body (`deopt_id != 0`) after side
+/// effects (`Slice 3.2c`).
+///
+/// # Safety
+/// Same as [`nmjit_call_general_rust`], plus `deopt_out` must point to the
+/// callee's populated [`NmjitDeoptOut`] buffer.
+pub(crate) unsafe extern "C" fn nmjit_resume_callee_deopt_rust(
+    rt: *mut OwnerRuntimeV2,
+    caller_sp: usize,
+    caller_fp: usize,
+    caller_ret_pc: usize,
+    slot_idx: usize,
+    args_ptr: *const usize,
+    nargs: usize,
+    deopt_out: *const NmjitDeoptOut,
+    out_result: *mut usize,
+) -> i64 {
+    if rt.is_null() || deopt_out.is_null() || out_result.is_null() {
+        return NmjitCallStatus::Error as i64;
+    }
+    let abort_guard = AbortOnUnwind::arm("nmjit_resume_callee_deopt_rust");
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert_not_in_nmjit_leaf_call("nmjit_resume_callee_deopt_rust");
+        // SAFETY: caller forwarded the live pinned `rt` pointer.
+        let rt_ref = unsafe { &mut *rt };
+        let anchor = NativeFrameAnchor {
+            prev: rt_ref.last_anchor(),
+            fp: caller_fp,
+            ret_pc: caller_ret_pc,
+            sp: caller_sp,
+        };
+        // SAFETY: `anchor` stays pinned on this stack frame for `_scope`.
+        let _scope = unsafe { NativeAnchorScope::push(rt_ref, &anchor) };
+
+        let poll_ctx_ptr = rt_ref.poll_ctx.cast::<NmjitPollContext<'_>>();
+        if poll_ctx_ptr.is_null() {
+            return NmjitCallStatus::Error as i64;
+        }
+        // SAFETY: `poll_ctx` borrows the active `NmjitPollContext`.
+        let poll_ctx = unsafe { &mut *poll_ctx_ptr };
+        let Some(on_resume) = poll_ctx.on_resume_callee_deopt.as_deref_mut() else {
+            return NmjitCallStatus::Error as i64;
+        };
+        let mut staged = [Value::NIL; super::runtime_v2::MAX_NMJIT_CALL_ARGS];
+        if nargs > staged.len() {
+            return NmjitCallStatus::Error as i64;
+        }
+        if nargs > 0 {
+            if args_ptr.is_null() {
+                return NmjitCallStatus::Error as i64;
+            }
+            for (i, slot) in staged[..nargs].iter_mut().enumerate() {
+                // SAFETY: caller staged `nargs` valid `Value` words at `args_ptr`.
+                *slot = unsafe { Value::from_bits(*args_ptr.add(i)) };
+            }
+        }
+        // SAFETY: `deopt_out` points to the caller-stack callee deopt buffer.
+        let deopt_ref = unsafe { &*deopt_out };
+        let mut result_val = Value::NIL;
+        let status = on_resume(
+            rt_ref,
+            caller_ret_pc,
+            slot_idx,
+            &staged[..nargs],
+            deopt_ref,
+            &mut result_val,
+        );
+        // SAFETY: `out_result` points to a writable 8-byte slot in the caller frame.
+        unsafe { *out_result = result_val.bits() };
+        status as i64
+    }));
+    match outcome {
+        Ok(status) => {
+            abort_guard.disarm();
+            status
+        }
+        Err(_) => {
+            drop(abort_guard);
+            NmjitCallStatus::Error as i64
+        }
+    }
+}
+
+/// Process-wide Cranelift-compiled C-ABI transition trampolines capturing
+/// `(caller_fp, caller_ret_pc)` so `CallGeneral` and `ResumeCalleeDeopt` bind
+/// 1-to-1 to Cranelift `UserStackMap` safepoints (`Slice 3.2c`).
+pub(crate) struct CallTransitionTrampolines {
+    call_general_addr: usize,
+    resume_callee_deopt_addr: usize,
+}
+
+static_assertions::assert_impl_all!(CallTransitionTrampolines: Send, Sync);
+
+impl CallTransitionTrampolines {
+    #[inline(always)]
+    pub(crate) fn call_general_addr(&self) -> usize {
+        self.call_general_addr
+    }
+
+    #[inline(always)]
+    pub(crate) fn resume_callee_deopt_addr(&self) -> usize {
+        self.resume_callee_deopt_addr
+    }
+
+    fn build() -> Result<Self, String> {
+        let mut flag_builder = settings::builder();
+        flag_builder
+            .set("opt_level", "speed")
+            .map_err(|e| e.to_string())?;
+        flag_builder
+            .set("preserve_frame_pointers", "true")
+            .map_err(|e| e.to_string())?;
+        let isa_builder = cranelift_native::builder().map_err(|e| e.to_string())?;
+        let isa = isa_builder
+            .finish(settings::Flags::new(flag_builder))
+            .map_err(|e| e.to_string())?;
+        let c_conv = isa.default_call_conv();
+
+        let mut jit_builder = JITBuilder::with_isa(isa.clone(), default_libcall_names());
+        jit_builder.symbol(
+            "nmjit_call_general_rust",
+            nmjit_call_general_rust as *const u8,
+        );
+        jit_builder.symbol(
+            "nmjit_resume_callee_deopt_rust",
+            nmjit_resume_callee_deopt_rust as *const u8,
+        );
+        let mut module = JITModule::new(jit_builder);
+        let ptr_ty = module.target_config().pointer_type();
+        if ptr_ty != types::I64 {
+            return Err("nmjit call transition trampolines require 64-bit pointers".into());
+        }
+
+        // Helper to emit a trampoline forwarding `(rt, caller_sp, extra[0..K])`
+        // plus captured `(caller_fp, caller_ret_pc)` into `rust_sym` -> `I64`.
+        let emit_one = |module: &mut JITModule,
+                        rust_name: &str,
+                        tramp_name: &str,
+                        extra_params: usize|
+         -> Result<cranelift_module::FuncId, String> {
+            let mut rust_sig = Signature::new(c_conv);
+            for _ in 0..(4 + extra_params) {
+                rust_sig.params.push(AbiParam::new(types::I64));
+            }
+            rust_sig.returns.push(AbiParam::new(types::I64));
+            let rust_id = module
+                .declare_function(rust_name, Linkage::Import, &rust_sig)
+                .map_err(|e| e.to_string())?;
+
+            let mut tramp_sig = Signature::new(c_conv);
+            for _ in 0..(2 + extra_params) {
+                tramp_sig.params.push(AbiParam::new(types::I64));
+            }
+            tramp_sig.returns.push(AbiParam::new(types::I64));
+            let tramp_id = module
+                .declare_function(tramp_name, Linkage::Local, &tramp_sig)
+                .map_err(|e| e.to_string())?;
+
+            let mut ctx = module.make_context();
+            ctx.func.signature = tramp_sig;
+            let rust_ref = module.declare_func_in_func(rust_id, &mut ctx.func);
+            let mut fb_ctx = FunctionBuilderContext::new();
+            {
+                let mut b = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
+                let entry = b.create_block();
+                b.append_block_params_for_function_params(entry);
+                b.switch_to_block(entry);
+                b.seal_block(entry);
+
+                let params: Vec<_> = b.block_params(entry).to_vec();
+                let rt = params[0];
+                let caller_sp = params[1];
+
+                let my_fp = b.ins().get_frame_pointer(ptr_ty);
+                let fp_zero = b.ins().icmp_imm(IntCC::Equal, my_fp, 0);
+                let zero = b.ins().iconst(ptr_ty, 0);
+                let load_block = b.create_block();
+                let call_block = b.create_block();
+                b.append_block_param(call_block, ptr_ty);
+                b.ins()
+                    .brif(fp_zero, call_block, &[zero.into()], load_block, &[]);
+
+                b.switch_to_block(load_block);
+                b.seal_block(load_block);
+                let caller_fp = b.ins().load(ptr_ty, MemFlagsData::trusted(), my_fp, 0);
+                b.ins().jump(call_block, &[caller_fp.into()]);
+
+                b.switch_to_block(call_block);
+                b.seal_block(call_block);
+                let caller_fp_val = b.block_params(call_block)[0];
+                let caller_ret_pc = b.ins().get_return_address(ptr_ty);
+
+                let mut call_args = Vec::with_capacity(4 + extra_params);
+                call_args.push(rt);
+                call_args.push(caller_sp);
+                call_args.push(caller_fp_val);
+                call_args.push(caller_ret_pc);
+                call_args.extend_from_slice(&params[2..]);
+
+                let call_inst = b.ins().call(rust_ref, &call_args);
+                let ret = b.inst_results(call_inst)[0];
+                b.ins().return_(&[ret]);
+                b.finalize(module.target_config());
+            }
+            if let Err(verr) = cranelift_codegen::verify_function(&ctx.func, isa.as_ref()) {
+                return Err(format!("call trampoline verifier error: {verr}"));
+            }
+            module
+                .define_function(tramp_id, &mut ctx)
+                .map_err(|e| format!("{e:?}"))?;
+            module.clear_context(&mut ctx);
+            Ok(tramp_id)
+        };
+
+        let call_general_id = emit_one(
+            &mut module,
+            "nmjit_call_general_rust",
+            "nmjit_call_general_trampoline",
+            4,
+        )?;
+        let resume_callee_id = emit_one(
+            &mut module,
+            "nmjit_resume_callee_deopt_rust",
+            "nmjit_resume_callee_deopt_trampoline",
+            5,
+        )?;
+        module.finalize_definitions().map_err(|e| e.to_string())?;
+        let call_general_addr = module.get_finalized_function(call_general_id) as usize;
+        let resume_callee_deopt_addr = module.get_finalized_function(resume_callee_id) as usize;
+        std::mem::forget(module);
+        Ok(Self {
+            call_general_addr,
+            resume_callee_deopt_addr,
+        })
+    }
+}
+
+static CALL_TRAMPOLINES: OnceLock<Result<CallTransitionTrampolines, String>> = OnceLock::new();
+
+/// Access the process-wide Cranelift-compiled `CallGeneral` and
+/// `ResumeCalleeDeopt` transition trampolines (`Slice 3.2c`).
+pub(crate) fn call_transition_trampolines()
+-> Result<&'static CallTransitionTrampolines, ParallelCompileError> {
+    CALL_TRAMPOLINES
+        .get_or_init(CallTransitionTrampolines::build)
         .as_ref()
         .map_err(|msg| ParallelCompileError::Module(msg.clone()))
 }

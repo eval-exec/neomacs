@@ -560,7 +560,7 @@ fn e53b_row4a_baton_joins_parallel_owner_result_gc_rooted_and_retires() {
         },
         move |mut state, mut port, home, control| {
             let key = {
-                let (grant, lend) = port.request_turn().ok().expect("turn1");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn1");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("begin1");
@@ -658,7 +658,7 @@ fn e53b_row4b_baton_joins_parallel_owner_reraises_signal_snapshot() {
         |_| {},
         move |mut state, mut port, home, control| {
             let key = {
-                let (grant, lend) = port.request_turn().ok().expect("turn1");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn1");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("begin1");
@@ -729,7 +729,7 @@ fn e53b_row4c_baton_joins_parallel_owner_uncaught_internal_error() {
         |_| {},
         move |mut state, mut port, home, control| {
             let key = {
-                let (grant, lend) = port.request_turn().ok().expect("turn1");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn1");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("begin1");
@@ -786,7 +786,7 @@ fn e53b_row4d_baton_joiner_own_signal_preempts_parallel_target_snapshot() {
         |_| {},
         move |mut state, mut port, home, control| {
             let key = {
-                let (grant, lend) = port.request_turn().ok().expect("turn1");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn1");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("begin1");
@@ -890,7 +890,7 @@ fn e53b_row4_parallel_owner_joins_baton_worker_result() {
         },
         move |mut state, mut port, home, control| {
             wait_for_flag(&worker_ready_p, "worker_ready");
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("begin");
@@ -1008,7 +1008,7 @@ fn e53b_row4f_parallel_owner_joins_parallel_owner_result() {
         move |mut state, mut port, home, control| {
             wait_for_flag(&p2_ready_1, "p2_ready");
             let p2_key = p2_key_1.lock().unwrap().expect("p2 key");
-            let (grant, lend) = port.request_turn().ok().expect("p1 turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("p1 turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("p1 begin");
@@ -1033,7 +1033,7 @@ fn e53b_row4f_parallel_owner_joins_parallel_owner_result() {
         },
         move |mut state, mut port, home, control| {
             let p2_key = {
-                let (grant, lend) = port.request_turn().ok().expect("p2 turn1");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("p2 turn1");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("p2 begin1");
@@ -1096,7 +1096,7 @@ fn e53b_row4f2_parallel_joiner_own_signal_preempts_parallel_target_snapshot() {
         |_| {},
         move |mut state, mut port, home, control| {
             wait_for_flag(&p2_signalled_1, "p2_signalled");
-            let (grant, lend) = port.request_turn().ok().expect("p1 turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("p1 turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("p1 begin");
@@ -1123,7 +1123,7 @@ fn e53b_row4f2_parallel_joiner_own_signal_preempts_parallel_target_snapshot() {
         },
         move |mut state, mut port, home, control| {
             let p2_key = {
-                let (grant, lend) = port.request_turn().ok().expect("p2 turn1");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("p2 turn1");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("p2 begin1");
@@ -1216,7 +1216,7 @@ fn e53b_row4g_g5_retire_unwinds_specpdl_and_unregisters_owner_slab() {
             }
 
             let (key, slab_handle): (ThreadKey, OwnerSlabHandle) = {
-                let (grant, lend) = port.request_turn().ok().expect("turn1");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn1");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("begin1");
@@ -1323,7 +1323,7 @@ fn e53b_row4h_parallel_owner_join_cycle_deadlock_signals() {
         "e53b-row4h-join-cycle-d8",
         |_| {},
         move |mut state, mut port, home, control| {
-            let (grant, lend) = port.request_turn().ok().expect("p1 turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("p1 turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("p1 begin");
@@ -1382,7 +1382,7 @@ fn e53b_row4h_parallel_owner_join_cycle_deadlock_signals() {
                 std::thread::yield_now();
             }
 
-            let (grant, lend) = port.request_turn().ok().expect("p2 turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("p2 turn");
             let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                 .ok()
                 .expect("p2 begin");
@@ -1437,7 +1437,7 @@ fn e53b_row4i_step4_poisoned_retire_wakes_joiner_and_returns_era_poisoned() {
         |_| {},
         move |mut state, mut port, home, control| {
             let key = {
-                let (grant, lend) = port.request_turn().ok().expect("turn1");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn1");
                 let mut turn = begin_turn(&mut state, home, (grant, lend), &mut port, standalone)
                     .ok()
                     .expect("begin1");

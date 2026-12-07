@@ -11,9 +11,6 @@ pub(super) fn prepare(
     snapshot: &mut WindowConfigurationSnapshot,
     options: WindowConfigurationRestoreOptions,
 ) {
-    if !crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        return;
-    }
     let Some(frame) = eval.frame_manager().get(snapshot.frame_id) else {
         return;
     };

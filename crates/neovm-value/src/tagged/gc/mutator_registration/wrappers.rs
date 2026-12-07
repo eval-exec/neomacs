@@ -471,6 +471,17 @@ macro_rules! era_operations {
                 self.core.try_stop()
             }
 
+            /// Stop every registered owner and return the exclusive
+            /// [`AllStopped`] guard.
+            ///
+            /// Returns `Err(RendezvousError::Busy)` on transient registry-gate
+            /// or peer-entry mutex contention (e.g. an active owner entering
+            /// `wait_request`, `acknowledge`, or `begin_restore_retry`) as well
+            /// as on keeper self-wait (`Phase::Tracing`, a keeper-thread owner
+            /// in `Running`/`Publishing`, or keeper-thread resume debt). Callers
+            /// with concurrent owners must retry `Busy` and may read
+            /// [`Self::gate_holder`] to distinguish brief contention from
+            /// self-wait.
             pub fn stop(&self) -> Result<AllStopped<'_>, RendezvousError> {
                 self.core.stop()
             }
@@ -483,6 +494,8 @@ macro_rules! era_operations {
 
             /// [`Self::stop`] bounded by BUDGET (L6.7 K8). A pending attempt
             /// leaves the request standing; the next attempt continues it.
+            /// Refuses `Err(RendezvousError::Busy)` under the same transient
+            /// gate/entry contention and self-wait rules as [`Self::stop`].
             pub fn stop_within(
                 &self,
                 budget: std::time::Duration,
@@ -500,6 +513,50 @@ macro_rules! era_operations {
                 stopped: &mut AllStopped<'_>,
             ) -> Result<bool, RendezvousError> {
                 self.core.should_collect_stopped(stopped)
+            }
+
+            /// Grant closed cons reserves for a batch of registered owners
+            /// during a single [`AllStopped`] stop. See
+            /// [`EraCore::grant_owner_cons_reserves_stopped`].
+            #[cold]
+            #[doc(hidden)]
+            pub fn grant_owner_cons_reserves_stopped(
+                &self,
+                stopped: &AllStopped<'_>,
+                requests: &[(super::MutatorKey, super::super::MeasuredInterval)],
+            ) -> Result<
+                Vec<(
+                    super::MutatorKey,
+                    Result<super::super::ClosedConsReserve, super::super::ReserveError>,
+                )>,
+                CollectionError,
+            > {
+                self.core
+                    .grant_owner_cons_reserves_stopped(stopped, requests)
+            }
+
+            /// Reclaim closed owner-cons leases for specific registrations
+            /// during an [`AllStopped`] stop (for non-collecting refills and
+            /// eager retired-book reclaim). See
+            /// [`EraCore::reclaim_owner_cons_registrations_stopped`].
+            #[cold]
+            #[doc(hidden)]
+            pub fn reclaim_owner_cons_registrations_stopped(
+                &self,
+                stopped: &AllStopped<'_>,
+                registrations: &[std::num::NonZeroU64],
+            ) -> Result<usize, RegistrationError> {
+                self.core
+                    .reclaim_owner_cons_registrations_stopped(stopped, registrations)
+            }
+
+            /// Reclaim closed cons leases queued by retired owners on the
+            /// keeper thread without requiring a full GC stop. See
+            /// [`EraCore::reclaim_retired_owner_cons`].
+            #[cold]
+            #[doc(hidden)]
+            pub fn reclaim_retired_owner_cons(&self) -> Result<(), RegistrationError> {
+                self.core.reclaim_retired_owner_cons()
             }
 
             #[cfg(any(test, feature = "test-support"))]
@@ -620,6 +677,36 @@ macro_rules! era_operations {
 
             pub fn rendezvous(&self) -> Rendezvous<'_> {
                 self.core.rendezvous()
+            }
+
+            /// Reclaim retired owner cons reserves and verify that no live
+            /// owner cons leases remain, minting the single-use
+            /// [`super::OwnerReservesDrained`] proof required by
+            /// [`Self::finish_drained`].
+            #[cold]
+            #[doc(hidden)]
+            pub fn drain_owner_cons_reserves_for_finish(
+                &self,
+                retired: impl IntoIterator<Item = super::super::ClosedConsReserve>,
+            ) -> Result<super::OwnerReservesDrained, RegistrationError> {
+                self.core.drain_owner_cons_reserves_for_finish(retired)
+            }
+
+            /// Finish this era using a single-use [`super::OwnerReservesDrained`]
+            /// proof minted by [`Self::drain_owner_cons_reserves_for_finish`].
+            #[doc(hidden)]
+            pub fn finish_drained(
+                self,
+                drained: super::OwnerReservesDrained,
+            ) -> Result<(QuiescentCollector<'heap>, K), $failure<'heap, K>> {
+                let Self { core, witness } = self;
+                core.finish_drained(drained).map_err(|failure| $failure {
+                    reason: failure.reason,
+                    era: Self {
+                        core: failure.core,
+                        witness,
+                    },
+                })
             }
 
             #[doc(hidden)]

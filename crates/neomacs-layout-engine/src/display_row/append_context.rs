@@ -360,7 +360,7 @@ impl DisplayRowAppendSurface {
         self.area.right_edge()
     }
 
-    /// The surface's tab policy (buffer `tab-width` / `tab-stop-list`), the
+    /// The surface's tab policy (buffer `tab-width`), the
     /// one every append frame built from this surface expands tabs with.
     pub(crate) fn tab_policy(&self) -> &DisplayTabPolicy {
         &self.tab_policy

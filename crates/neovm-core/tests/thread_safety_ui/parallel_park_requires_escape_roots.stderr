@@ -1,0 +1,25 @@
+error[E0277]: the trait bound `UnrootedParkLocal: neovm_eval::owner_escape_contract::EscapeRoots` is not satisfied
+ --> tests/thread_safety_ui/parallel_park_requires_escape_roots.rs:9:41
+  |
+9 |     parallel_park_in_turn_contract(ctx, local);
+  |     ------------------------------      ^^^^^ unsatisfied trait bound
+  |     |
+  |     required by a bound introduced by this call
+  |
+help: the trait `neovm_eval::owner_escape_contract::EscapeRoots` is not implemented for `UnrootedParkLocal`
+ --> tests/thread_safety_ui/parallel_park_requires_escape_roots.rs:6:1
+  |
+6 | struct UnrootedParkLocal;
+  | ^^^^^^^^^^^^^^^^^^^^^^^^
+  = help: the following other types implement trait `neovm_eval::owner_escape_contract::EscapeRoots`:
+            ()
+            Flow
+            Result<T, Flow>
+            [neovm_value::tagged::value::TaggedValue]
+            neovm_value::tagged::value::TaggedValue
+            usize
+note: required by a bound in `neovm_eval::owner_escape_contract::parallel_park_in_turn_contract`
+ --> $WORKSPACE/crates/neovm-eval/src/lib.rs
+  |
+  |     pub fn parallel_park_in_turn_contract<H: EscapeRoots + ?Sized>(
+  |                                              ^^^^^^^^^^^ required by this bound in `parallel_park_in_turn_contract`

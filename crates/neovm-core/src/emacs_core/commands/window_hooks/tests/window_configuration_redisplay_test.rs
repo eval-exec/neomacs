@@ -2,7 +2,7 @@
 //! Fixture state belongs to one exclusive Context; numeric policy guards are
 //! test-only and cannot migrate between mutator threads.
 use super::super::*;
-use crate::emacs_core::eval::{Context, RedisplayHookPolicyGuard};
+use crate::emacs_core::eval::Context;
 
 fn fixture() -> (Context, crate::window::FrameId, crate::window::WindowId) {
     crate::test_utils::init_test_tracing();
@@ -57,7 +57,6 @@ fn buffer_callbacks(eval: &mut Context, buffer: crate::buffer::BufferId) {
 
 #[test]
 fn gnu_dont_set_miniwindow_restores_geometry_after_sizing_transfer() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame_id, mini_id) = fixture();
     capture(&mut eval);
     let live = eval
@@ -113,30 +112,7 @@ fn gnu_dont_set_miniwindow_restores_geometry_after_sizing_transfer() {
 }
 
 #[test]
-fn legacy_dont_set_miniwindow_keeps_existing_geometry_policy() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
-    let (mut eval, frame_id, mini_id) = fixture();
-    capture(&mut eval);
-    let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
-    let plan = frame.plan_mini_window_resize(3.0, 3.0).expect("grow plan");
-    frame.apply_mini_window_resize(plan);
-    eval.eval_str("(set-window-configuration d5-config nil t)")
-        .expect("legacy restoration");
-    assert_eq!(
-        eval.frame_manager()
-            .get(frame_id)
-            .expect("frame")
-            .find_window(mini_id)
-            .expect("mini")
-            .bounds()
-            .height,
-        3.0
-    );
-}
-
-#[test]
 fn gnu_configuration_across_record_keeps_unchanged_buffer_callbacks_silent() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame_id, _) = fixture();
     let root = eval
         .frame_manager()
@@ -185,7 +161,6 @@ fn gnu_configuration_across_record_keeps_unchanged_buffer_callbacks_silent() {
 
 #[test]
 fn gnu_configuration_across_record_notifies_actual_outgoing_and_restored_buffers() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame_id, _) = fixture();
     let root = eval
         .frame_manager()
@@ -231,7 +206,6 @@ fn gnu_configuration_across_record_notifies_actual_outgoing_and_restored_buffers
 
 #[test]
 fn gnu_configuration_temporary_same_epoch_buffer_excursion_is_silent() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame_id, _) = fixture();
     let root = eval
         .frame_manager()

@@ -354,7 +354,7 @@ pub struct FontResolver {
     render_options_cache: Mutex<
         HashMap<
             (String, u32, u32, Option<u32>),
-            Option<neomacs_font_materializer::fontconfig::FontRenderOptions>,
+            neomacs_font_materializer::fontconfig::PolicyLookup,
         >,
     >,
     primary_cache: Mutex<HashMap<PrimaryCacheKey, Option<PlatformFontMatch>>>,
@@ -435,6 +435,19 @@ impl FontResolver {
         size: f32,
         weight: Option<f32>,
     ) -> Option<neomacs_font_materializer::fontconfig::FontRenderOptions> {
+        self.render_policy(file, selector, size, weight)
+            .into_options()
+    }
+
+    /// Raw native policy, retaining final refusals across the cache boundary.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn render_policy(
+        &self,
+        file: &str,
+        selector: u32,
+        size: f32,
+        weight: Option<f32>,
+    ) -> neomacs_font_materializer::fontconfig::PolicyLookup {
         let key = (
             file.to_owned(),
             selector,
@@ -446,7 +459,7 @@ impl FontResolver {
         {
             return *options;
         }
-        let options = self.backend.render_options(file, selector, size, weight);
+        let options = self.backend.render_policy(file, selector, size, weight);
         if let Ok(mut cache) = self.render_options_cache.lock() {
             cache.insert(key, options);
         }
@@ -1292,6 +1305,7 @@ impl FontResolver {
     ) -> Option<PlatformFontMatch> {
         self.resolve_character(
             family,
+            None,
             ch,
             requested_weight,
             requested_slant,
@@ -1302,9 +1316,11 @@ impl FontResolver {
         .font
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn resolve_character(
         &self,
         family: &str,
+        foundry: Option<&str>,
         ch: char,
         requested_weight: u16,
         requested_slant: FontSlant,
@@ -1315,9 +1331,11 @@ impl FontResolver {
         if ch.is_ascii() {
             return CharacterResolution::none();
         }
+        let foundry = foundry.filter(|value| !value.is_empty());
         let key = CharCacheKey {
             fontset,
             family: family.to_string(),
+            foundry: foundry.map(str::to_owned),
             ch,
             weight: requested_weight,
             slant: requested_slant.gnu_numeric(),
@@ -1358,6 +1376,7 @@ impl FontResolver {
             let keep_going = self.consider_fontset_entry(
                 &entry,
                 family,
+                foundry,
                 ch,
                 requested_weight,
                 requested_slant,
@@ -1384,6 +1403,7 @@ impl FontResolver {
                 let keep_going = self.consider_fontset_entry(
                     entry,
                     family,
+                    foundry,
                     ch,
                     requested_weight,
                     requested_slant,
@@ -1413,6 +1433,7 @@ impl FontResolver {
         if selected.is_none() && allow_generic_fallback {
             let policy = CapturedCharacterPolicy::capture(
                 family,
+                foundry,
                 ch,
                 requested_weight,
                 requested_slant,
@@ -1505,6 +1526,7 @@ impl FontResolver {
         &self,
         entry: &FontSpecEntry,
         family: &str,
+        foundry: Option<&str>,
         ch: char,
         requested_weight: u16,
         requested_slant: FontSlant,
@@ -1523,6 +1545,7 @@ impl FontResolver {
             FontSpecEntry::Font(spec) => {
                 let policy = CapturedCharacterPolicy::capture(
                     family,
+                    foundry,
                     ch,
                     requested_weight,
                     requested_slant,
@@ -1847,6 +1870,7 @@ impl FontResolver {
     ) -> Option<PlatformFontCandidate> {
         let policy = CapturedCharacterPolicy::capture(
             requested_family,
+            None,
             ch,
             requested_weight,
             requested_slant,
@@ -1917,6 +1941,38 @@ impl FontResolver {
                 None => candidates,
             };
             let candidates = self.classify_unknown_candidate_sizes(candidates);
+            // GNU `font_find_for_lface` (`src/font.c:3267-3280`, `:3347-3376`)
+            // tries the face's inherited foundry before relaxing to an
+            // unconstrained foundry inside each family pass.
+            if let Some(requested_foundry) = policy.foundry.as_deref() {
+                let foundry_candidates: Vec<FontCandidate> = candidates
+                    .iter()
+                    .filter(|candidate| {
+                        candidate
+                            .matched
+                            .metadata
+                            .foundry
+                            .as_ref()
+                            .is_some_and(|actual| actual.eq_ignore_ascii_case(requested_foundry))
+                    })
+                    .cloned()
+                    .collect();
+                if !foundry_candidates.is_empty() {
+                    let (tie, sort_ranks) = if family.as_family().is_none() {
+                        (
+                            EqualScoreTie::Fallback,
+                            self.fallback_sort_ranks(policy, &foundry_candidates),
+                        )
+                    } else {
+                        (EqualScoreTie::Discovery, Vec::new())
+                    };
+                    if let Some(matched) =
+                        select_best_candidate(foundry_candidates, &request, tie, &sort_ranks)
+                    {
+                        return Some(matched);
+                    }
+                }
+            }
             // FcFontSort reorders only the unconstrained fallback. An explicit
             // fontset family, and the primary face, keep GNU list order when
             // scores tie. Scoring itself is unchanged.
@@ -2073,6 +2129,7 @@ impl FontResolver {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CapturedCharacterPolicy {
     requested_family: String,
+    foundry: Option<String>,
     ch: char,
     families: CapturedFontFamilyPolicy,
     charset_ranges: Vec<(u32, u32)>,
@@ -2086,8 +2143,10 @@ struct CapturedCharacterPolicy {
 }
 
 impl CapturedCharacterPolicy {
+    #[allow(clippy::too_many_arguments)]
     fn capture(
         family: &str,
+        foundry: Option<&str>,
         ch: char,
         weight: u16,
         slant: FontSlant,
@@ -2097,6 +2156,7 @@ impl CapturedCharacterPolicy {
     ) -> Self {
         Self {
             requested_family: family.to_owned(),
+            foundry: foundry.filter(|value| !value.is_empty()).map(str::to_owned),
             ch,
             families: FontFamilySource::for_spec(family, spec).capture(),
             charset_ranges: Vec::new(),
@@ -2145,6 +2205,7 @@ enum SpecResolution {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 struct OpenedFallbackKey {
     requested_family: String,
+    foundry: Option<String>,
     families: OpenedFamilyKey,
     languages: Vec<String>,
     weight: u16,
@@ -2171,6 +2232,7 @@ impl OpenedFallbackKey {
         };
         Self {
             requested_family: policy.requested_family.clone(),
+            foundry: policy.foundry.clone(),
             families,
             languages: policy.languages.clone(),
             weight: policy.weight,
@@ -2250,6 +2312,7 @@ impl FontResolver {
 struct CharCacheKey {
     fontset: crate::font::fallback_order::FaceFontsetId,
     family: String,
+    foundry: Option<String>,
     ch: char,
     weight: u16,
     slant: u16,
@@ -2536,6 +2599,8 @@ pub(crate) fn apply_desktop_font_render_options(
     options: neomacs_font_materializer::fontconfig::FontRenderOptions,
     desktop_render_options: Option<neomacs_display_protocol::DesktopFontRenderOptions>,
 ) -> neomacs_font_materializer::fontconfig::FontRenderOptions {
+    #[cfg(test)]
+    DESKTOP_POLICY_APPLICATIONS.set(DESKTOP_POLICY_APPLICATIONS.get() + 1);
     match desktop_render_options {
         Some(preferences) => options.for_pgtk(
             neomacs_font_materializer::fontconfig::SurfaceFontOptions::from_desktop_options(
@@ -2544,6 +2609,16 @@ pub(crate) fn apply_desktop_font_render_options(
         ),
         None => options,
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    static DESKTOP_POLICY_APPLICATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn desktop_policy_applications() -> usize {
+    DESKTOP_POLICY_APPLICATIONS.get()
 }
 
 #[cfg(test)]

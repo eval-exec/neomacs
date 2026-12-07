@@ -131,10 +131,9 @@ fn unseen_row_worker_glyphs_match_canonical_window_body() {
             )
             .unwrap(),
             metrics,
-            tabs: crate::display_row::builder::DisplayTabPolicy::from_tab_width_and_stops(
+            tabs: crate::display_row::builder::DisplayTabPolicy::from_origin_and_tab_width(
                 key.partition.text_body().x,
                 key.tab_width,
-                &key.tab_stop_list,
             ),
             base_face: base_id,
             background: neomacs_display_protocol::types::Color::BLACK,
@@ -3160,7 +3159,6 @@ fn idle_worker_prefix_publication_does_not_repeat_logical_redisplay() {
         }
     }
 
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let line = "ordinary offscreen text\n";
     let (mut eval, frame, _, window) = incr_editing_frame(&line.repeat(300), 800, 600);
     assert!(eval.frame_manager_mut().select_frame(frame));

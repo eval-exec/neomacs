@@ -130,14 +130,9 @@ fn tty_redisplay_retry_matches_gnu() {
         "neomacs binary not found at {}",
         program.display()
     );
-    for (label, extra_env) in [
-        ("legacy", &[][..]),
-        ("gnu-hooks", &[("NEOMACS_REDISPLAY_GNU_HOOKS", "1")][..]),
-    ] {
-        let neo = run_probe(label, program.clone(), &[], extra_env);
-        assert_eq!(
-            neo, gnu,
-            "TTY redisplay retry ({label}) diverged from GNU 31.1:\nGNU:\n{gnu}\nNeomacs ({label}):\n{neo}"
-        );
-    }
+    let neo = run_probe("Neomacs", program, &[], &[]);
+    assert_eq!(
+        neo, gnu,
+        "TTY redisplay retry diverged from GNU 31.1:\nGNU:\n{gnu}\nNeomacs:\n{neo}"
+    );
 }

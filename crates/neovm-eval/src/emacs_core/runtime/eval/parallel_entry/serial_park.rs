@@ -122,10 +122,15 @@ pub(crate) trait KeeperPort {
     /// The keeper holds the ring's HEAD for this owner's next request and
     /// collects first in the stop that grants it; REPLY gets the report.
     fn give_back_to_collect(&mut self, returned: ReturnedSerialTicket, reply: Self::CollectReply);
-    /// Publish this owner's image, commit a request at the ring tail under
-    /// that publication, and wait, NativeStopped, for the grant. The guard
-    /// is armed: the ticket is out from here until it goes back.
-    fn request_turn(&mut self) -> Result<(Grant, Self::LendGuard), PortRefusal>;
+    /// Publish an empty root list (`&[]`), commit a request at the ring tail,
+    /// and wait `NativeStopped` for the grant, backed by a typed
+    /// [`RootlessTurnWitness`] proving no unrooted Lisp `Value` is held
+    /// outside `TransportRootTable` (PARALLEL-IN-HOSTED-r6 §2.2 X1, §7 A6).
+    /// The guard is armed: the ticket is out from here until it goes back.
+    fn request_turn_rootless(
+        &mut self,
+        witness: &RootlessTurnWitness,
+    ) -> Result<(Grant, Self::LendGuard), PortRefusal>;
     /// A granted ticket this owner could not receive goes back unopened.
     fn refuse(&mut self, ticket: StoppedSerialTicket, reason: ReceiveReason);
     /// Abandon an active `Driver::head_hold` if this owner unwinds or fails
@@ -161,12 +166,90 @@ pub(crate) struct LiveSerial<'t, C: SerialHost, G: LendGuard = ()> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Collecting;
 
-/// A parked turn. It holds no ticket: only the parked E5.1 turn and the
-/// owner's fixed facts.
+/// Private proof token witnessing that this owner's parked `Context` has
+/// published its private roots into `TransportRootTable` (via
+/// `TurnHostOps::detach_owner_for_collect` or `LiveSerial::park` /
+/// `LiveSerial::park_to_collect`), so requesting a follow-up serial turn with
+/// empty `e.roots` is sound (PARALLEL-IN-HOSTED-r6 §2.2 X1, §7 A6).
+#[derive(Debug)]
+pub(crate) struct ParkRootToken {
+    _priv: (),
+}
+
+impl ParkRootToken {
+    /// Module-private constructor for `LiveSerial::park` and
+    /// `LiveSerial::park_to_collect` after detaching parked roots into
+    /// `TransportRootTable`.
+    const fn mint() -> Self {
+        Self { _priv: () }
+    }
+
+    /// Minted strictly by `serial_detach::detach_owner_for_collect` using its
+    /// module-private [`super::serial_detach::SerialDetachRootSeal`].
+    pub(super) const fn mint_from_detach(
+        _seal: super::serial_detach::SerialDetachRootSeal,
+    ) -> Self {
+        Self { _priv: () }
+    }
+}
+
+#[derive(Debug)]
+enum RootlessTurnWitnessKind {
+    BootstrapBeforeContext,
+    ParkedInTransportTable(ParkRootToken),
+    #[cfg(test)]
+    ForTest,
+}
+
+/// Typed proof required to call [`KeeperPort::request_turn_rootless`]
+/// (replacing the deleted unguarded `KeeperPort::request_turn`).
+///
+/// Every production caller proves at the type level why no unrooted Lisp
+/// `Value` is held outside `TransportRootTable` across the `NativeStopped`
+/// grant window (PARALLEL-IN-HOSTED-r6 §2.2 X1, §7 A6).
+#[derive(Debug)]
+pub(crate) struct RootlessTurnWitness(RootlessTurnWitnessKind);
+
+impl RootlessTurnWitness {
+    /// Minted strictly at parallel-owner OS-thread bootstrap
+    /// (`live_admission.rs`) BEFORE any `Context` or Lisp `Value` exists on
+    /// this OS thread, enforced by
+    /// [`super::live_admission::LiveAdmissionBootstrapSeal`].
+    pub(super) const fn bootstrap_before_context(
+        _seal: super::live_admission::LiveAdmissionBootstrapSeal,
+    ) -> Self {
+        Self(RootlessTurnWitnessKind::BootstrapBeforeContext)
+    }
+
+    /// Minted strictly from a [`ParkRootToken`] returned by
+    /// `detach_owner_for_collect` or stored inside [`ParkedSerial`].
+    pub(super) const fn parked_in_transport_table(token: ParkRootToken) -> Self {
+        Self(RootlessTurnWitnessKind::ParkedInTransportTable(token))
+    }
+
+    fn into_park_token(self) -> ParkRootToken {
+        match self.0 {
+            RootlessTurnWitnessKind::ParkedInTransportTable(token) => token,
+            _ => unreachable!("into_park_token called on non-park witness"),
+        }
+    }
+
+    /// Test-only witness for unit harnesses and `#[cfg(test)]` retirement
+    /// helpers (`retire_parallel_owner`, `retire_dormant_state_under_ticket_for_test`).
+    #[cfg(test)]
+    pub(crate) const fn for_test() -> Self {
+        Self(RootlessTurnWitnessKind::ForTest)
+    }
+}
+
+/// A parked turn. It holds no ticket: only the parked E5.1 turn, the
+/// owner's fixed facts, and the [`ParkRootToken`] witnessing that its parked
+/// roots live in `TransportRootTable`.
 #[must_use = "a parked serial turn must resume"]
 pub(crate) struct ParkedSerial<'t, C: SerialHost, W> {
     parked: ParkedTurn<'t, C, LocalSerialOwner, W>,
     home: SerialHome,
+    root_token: ParkRootToken,
 }
 
 /// Why a turn did not begin or resume. The ticket already went back.
@@ -307,16 +390,18 @@ impl<P: KeeperPort> Drop for HeadHoldExitGuard<'_, P> {
 #[allow(dead_code)]
 fn resume_ticket_for_collect<P: KeeperPort, A>(
     home: SerialHome,
+    park_token: ParkRootToken,
     port: &mut P,
     activate: &mut impl FnMut(&mut LocalSerialOwner) -> Result<(), A>,
 ) -> Result<
     (SerialDestination, LocalSerialOwner, P::LendGuard),
     TurnStartRefusal<std::convert::Infallible, A>,
 > {
+    let witness = RootlessTurnWitness::parked_in_transport_table(park_token);
     let (grant, guard) = {
         let mut head_guard = HeadHoldExitGuard::new(port);
         loop {
-            match head_guard.port_mut().request_turn() {
+            match head_guard.port_mut().request_turn_rootless(&witness) {
                 Ok(granted) => {
                     head_guard.disarm();
                     break granted;
@@ -505,8 +590,9 @@ pub(crate) fn retire_dormant_state_under_ticket_for_test<P: KeeperPort, A>(
     ),
 > {
     let start = std::time::Instant::now();
+    let witness = RootlessTurnWitness::for_test();
     let grant = loop {
-        match port.request_turn() {
+        match port.request_turn_rootless(&witness) {
             Ok(grant) => break grant,
             Err(PortRefusal::Retry) if start.elapsed() < budget => {
                 std::thread::yield_now();
@@ -633,7 +719,11 @@ impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
             Ok((parked, local)) => {
                 give_back(seat, local, port, CarriedRoots::ContextPublished);
                 guard.disarm();
-                Ok(ParkedSerial { parked, home })
+                Ok(ParkedSerial {
+                    parked,
+                    home,
+                    root_token: ParkRootToken::mint(),
+                })
             }
             Err((turn, wait, refusal)) => Err((
                 LiveSerial {
@@ -679,7 +769,11 @@ impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
         match turn.park(Collecting) {
             Ok((parked, local)) => {
                 park_ticket_to_collect(seat, local, guard, reply, port);
-                Ok(ParkedSerial { parked, home })
+                Ok(ParkedSerial {
+                    parked,
+                    home,
+                    root_token: ParkRootToken::mint(),
+                })
             }
             Err((turn, Collecting, refusal)) => Err((
                 LiveSerial {
@@ -730,6 +824,12 @@ pub(super) struct SerialRebindState<'g, 'p, G: LendGuard, P: KeeperPort<LendGuar
 /// as a typed `Option` instead of a `RefCell` borrow panic.
 pub(super) struct SerialRebindFrame<'g, 'p, G: LendGuard, P: KeeperPort<LendGuard = G>, A> {
     state: std::cell::Cell<Option<SerialRebindState<'g, 'p, G, P, A>>>,
+    /// Monotonic nanoseconds spent detached inside nested `ParkWait` cycles
+    /// (`HostRoute`, `Mutex`, `Condition`, `Join`, `Select`, `Yield`, `Native`)
+    /// on this frame. Enclosing escape timers subtract deltas of this counter
+    /// so detached park/wait time (and nested `:host-route` time) is never
+    /// double-counted in the enclosing escape's `:escape-class-hold-ns-total`.
+    detached_park_ns: std::cell::Cell<u64>,
 }
 
 impl<'g, 'p, G: LendGuard, P: KeeperPort<LendGuard = G>, A> SerialRebindFrame<'g, 'p, G, P, A> {
@@ -742,6 +842,17 @@ impl<'g, 'p, G: LendGuard, P: KeeperPort<LendGuard = G>, A> SerialRebindFrame<'g
     pub(super) fn put_state(&self, state: SerialRebindState<'g, 'p, G, P, A>) {
         let prev = self.state.replace(Some(state));
         debug_assert!(prev.is_none(), "SerialRebindFrame state put twice");
+    }
+
+    #[inline]
+    pub(super) fn detached_park_ns(&self) -> u64 {
+        self.detached_park_ns.get()
+    }
+
+    #[inline]
+    pub(super) fn add_detached_park_ns(&self, ns: u64) {
+        self.detached_park_ns
+            .set(self.detached_park_ns.get().saturating_add(ns));
     }
 }
 
@@ -825,14 +936,13 @@ where
                     return Err(SerialCollectError::MissingEpoch);
                 }
             };
-            if let Err(refusal) = state
-                .ops
-                .detach_owner_for_collect(ev, epoch)
-                .map(|_snapshot| ())
-            {
-                self.put_state(state);
-                return Err(SerialCollectError::Detach(refusal));
-            }
+            let (_snapshot, park_token) = match state.ops.detach_owner_for_collect(ev, epoch) {
+                Ok(parts) => parts,
+                Err(refusal) => {
+                    self.put_state(state);
+                    return Err(SerialCollectError::Detach(refusal));
+                }
+            };
             let local = state
                 .local_slot
                 .take()
@@ -843,28 +953,32 @@ where
                 .expect("live serial turn holds its seat and guard before collect park");
             let (report_tx, report_rx) = super::sync::mpsc::sync_channel(1);
             park_ticket_to_collect(seat, local, guard, Some(report_tx), state.port);
-            let (seat2, local2, guard2) =
-                match resume_ticket_for_collect(state.home, state.port, &mut state.activate) {
-                    Ok(resumed) => resumed,
-                    Err(TurnStartRefusal::Port(PortRefusal::Poisoned)) => {
-                        return Err(SerialCollectError::Poisoned);
-                    }
-                    Err(TurnStartRefusal::Port(PortRefusal::Failed)) => {
-                        return Err(SerialCollectError::Failed);
-                    }
-                    Err(TurnStartRefusal::Port(PortRefusal::Retry)) => {
-                        unreachable!("resume_ticket_for_collect retries PortRefusal::Retry")
-                    }
-                    Err(TurnStartRefusal::Receive(reason)) => {
-                        return Err(SerialCollectError::Receive(reason));
-                    }
-                    Err(TurnStartRefusal::Activate(_)) => {
-                        return Err(SerialCollectError::Activate);
-                    }
-                    Err(TurnStartRefusal::Turn(_)) => {
-                        unreachable!("resume_ticket_for_collect does not call Turn::resume")
-                    }
-                };
+            let (seat2, local2, guard2) = match resume_ticket_for_collect(
+                state.home,
+                park_token,
+                state.port,
+                &mut state.activate,
+            ) {
+                Ok(resumed) => resumed,
+                Err(TurnStartRefusal::Port(PortRefusal::Poisoned)) => {
+                    return Err(SerialCollectError::Poisoned);
+                }
+                Err(TurnStartRefusal::Port(PortRefusal::Failed)) => {
+                    return Err(SerialCollectError::Failed);
+                }
+                Err(TurnStartRefusal::Port(PortRefusal::Retry)) => {
+                    unreachable!("resume_ticket_for_collect retries PortRefusal::Retry")
+                }
+                Err(TurnStartRefusal::Receive(reason)) => {
+                    return Err(SerialCollectError::Receive(reason));
+                }
+                Err(TurnStartRefusal::Activate(_)) => {
+                    return Err(SerialCollectError::Activate);
+                }
+                Err(TurnStartRefusal::Turn(_)) => {
+                    unreachable!("resume_ticket_for_collect does not call Turn::resume")
+                }
+            };
             *state.local_slot = Some(local2);
             *state.active_slot = Some((seat2, guard2));
             let report = match report_rx.recv() {
@@ -936,6 +1050,7 @@ impl<'t, G: LendGuard> LiveSerial<'t, super::super::Context, G> {
                     port,
                     activate: &mut activate,
                 })),
+                detached_park_ns: std::cell::Cell::new(0),
             };
             body(ctx, &frame)
         })
@@ -1073,19 +1188,37 @@ impl<'t, C: SerialHost, W> ParkedSerial<'t, C, W> {
         port: &mut P,
         activate: impl FnOnce(&mut LocalSerialOwner) -> Result<(), A>,
     ) -> Result<LiveSerial<'t, C, P::LendGuard>, (Self, TurnStartRefusal<C::Refusal, A>)> {
-        let ParkedSerial { parked, home } = self;
-        let (grant, guard) = match port.request_turn() {
+        let ParkedSerial {
+            parked,
+            home,
+            root_token,
+        } = self;
+        let witness = RootlessTurnWitness::parked_in_transport_table(root_token);
+        let (grant, guard) = match port.request_turn_rootless(&witness) {
             Ok(granted) => granted,
             Err(refusal) => {
                 return Err((
-                    ParkedSerial { parked, home },
+                    ParkedSerial {
+                        parked,
+                        home,
+                        root_token: witness.into_park_token(),
+                    },
                     TurnStartRefusal::Port(refusal),
                 ));
             }
         };
         let (seat, local, guard) = match receive(home, grant, guard, port, activate) {
             Ok(received) => received,
-            Err(refusal) => return Err((ParkedSerial { parked, home }, refusal)),
+            Err(refusal) => {
+                return Err((
+                    ParkedSerial {
+                        parked,
+                        home,
+                        root_token: witness.into_park_token(),
+                    },
+                    refusal,
+                ));
+            }
         };
         match parked.resume(local) {
             Ok(turn) => Ok(LiveSerial {
@@ -1097,7 +1230,11 @@ impl<'t, C: SerialHost, W> ParkedSerial<'t, C, W> {
                 give_back(seat, local, port, CarriedRoots::TurnRefused);
                 guard.disarm();
                 Err((
-                    ParkedSerial { parked, home },
+                    ParkedSerial {
+                        parked,
+                        home,
+                        root_token: witness.into_park_token(),
+                    },
                     TurnStartRefusal::Turn(refusal),
                 ))
             }

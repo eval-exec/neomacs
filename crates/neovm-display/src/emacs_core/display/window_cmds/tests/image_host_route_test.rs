@@ -653,7 +653,7 @@ fn main_direct_image_path_does_not_hop() {
 /// the buffer's `'display` text property (the sole external reference to the
 /// image spec and its `:margin` cons), clears `buffer-invisibility-spec`, and
 /// forces an exact GC + cons reuse. With `spec` rooted via
-/// `Context::with_host_hop_roots`, there is no crash or stale read and the
+/// `Context::routed_host_hop`, there is no crash or stale read and the
 /// worker returns the exact margined pixel extent main produces for that spec.
 #[test]
 fn a_worker_image_element_extent_keeps_spec_rooted_across_hop_gc() {

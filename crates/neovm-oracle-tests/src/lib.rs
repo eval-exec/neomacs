@@ -145,6 +145,7 @@ mod flatten_tree_semantics;
 mod float_nan_misc_edge_semantics;
 mod float_operations_comprehensive;
 mod following_char_operations;
+mod font_get_glyphs_semantics;
 mod font_otf_availability_semantics;
 #[cfg(test)]
 #[path = "fontset_repertory_test.rs"]

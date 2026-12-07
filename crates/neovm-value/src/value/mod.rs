@@ -3433,6 +3433,17 @@ impl TaggedValue {
         }
     }
 
+    /// The window object when the registry still has `id`.
+    ///
+    /// Unlike [`Self::make_window`], a missing entry returns `None` and does
+    /// not allocate or insert.
+    pub fn registered_window(id: u64) -> Option<Self> {
+        // SAFETY: read-only window-handle registry lookup; never allocates,
+        // collects, re-enters `with_tagged_heap`, mints capability tokens, or
+        // mutates Lisp payloads.
+        unsafe { with_tagged_heap(|h| h.window_value(id)) }
+    }
+
     /// Return the frame object for `id`.
     ///
     /// Frame creation ([`Self::mint_frame`]) is the only mint. A missing

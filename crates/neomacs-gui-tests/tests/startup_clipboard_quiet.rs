@@ -24,7 +24,7 @@ fn startup_logs_no_clipboard_warn(backend: GuiBackend) {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/startup-clipboard-quiet.el");
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts.join("session"))
         .unwrap();

@@ -277,3 +277,62 @@ fn display_line_numbers_inline_before_string_posn_and_eol_hit_match_gnu() {
     read_both(&mut gnu, &mut neo, Duration::from_millis(1200));
     assert_pair_exact_display("issue-911-lnum-inline-overlays-30x120", &gnu, &neo);
 }
+
+#[test]
+fn consecutive_scroll_up_down_preserve_goal_column_via_startup_scroll_command_property() {
+    let (mut gnu, mut neo) = boot_pair("");
+    resize_both(&mut gnu, &mut neo, 30, 80);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+
+    eval_expression(
+        &mut gnu,
+        &mut neo,
+        r#"(progn
+             (switch-to-buffer (get-buffer-create "*scroll-cmd-prop*"))
+             (erase-buffer)
+             (dotimes (i 60)
+               (insert (if (= i 13) "x\n" "0123456789abcdefghij\n")))
+             (setq-local truncate-lines nil)
+             (goto-char (point-min))
+             (forward-line 10)
+             (set-window-start nil (point))
+             (forward-line 2)
+             (move-to-column 12)
+             (redisplay t)
+             (let ((scroll-preserve-screen-position 'always)
+                   (scroll-margin 0)
+                   (last-command nil)
+                   trace)
+               ;; Step 1: initial scroll-up onto the short line ("x\n")
+               (scroll-up 1)
+               (redisplay t)
+               (push (list 'up-short (window-start) (point) (current-column)) trace)
+               ;; Step 2: consecutive scroll-up with last-command='scroll-up must restore col 12
+               (setq last-command 'scroll-up)
+               (scroll-up 1)
+               (redisplay t)
+               (push (list 'up-long (window-start) (point) (current-column)) trace)
+               ;; Step 3: consecutive scroll-down onto short line with last-command='scroll-down
+               (setq last-command 'scroll-down)
+               (scroll-down 1)
+               (redisplay t)
+               (push (list 'dn-short (window-start) (point) (current-column)) trace)
+               ;; Step 4: consecutive scroll-down past short line must restore col 12
+               (setq last-command 'scroll-down)
+               (scroll-down 1)
+               (redisplay t)
+               (push (list 'dn-long (window-start) (point) (current-column)) trace)
+               (switch-to-buffer (get-buffer-create "*scroll-cmd-prop-summary*"))
+               (erase-buffer)
+               (insert (format "PROPS=%S\n"
+                               (list (get 'scroll-up 'scroll-command)
+                                     (get 'scroll-down 'scroll-command))))
+               (dolist (row (nreverse trace))
+                 (insert (format "%S\n" row)))
+               (goto-char (point-min))
+               (redisplay t)
+               (message "DONE")))"#,
+    );
+    read_both(&mut gnu, &mut neo, Duration::from_millis(1200));
+    assert_pair_exact_display("scroll-command-prop-goal-col-30x80", &gnu, &neo);
+}

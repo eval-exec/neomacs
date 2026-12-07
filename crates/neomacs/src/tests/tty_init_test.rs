@@ -481,3 +481,10 @@ fn unix_initial_tty_startup_keeps_ioctl_and_termcap_fallback_unchanged() {
     );
     assert_eq!(super::default_controlling_tty_name(), "/dev/tty");
 }
+
+#[test]
+fn windows_terminal_type_matches_gnu_dispnew_w32console() {
+    assert_eq!(super::windows_terminal_type(), "w32console");
+    #[cfg(windows)]
+    assert_eq!(super::detect_tty_type().as_deref(), Some("w32console"));
+}

@@ -1,5 +1,6 @@
 #[doc(hidden)]
 pub(crate) use super::{FixedMin2, NativeFn, NoEvalPolicy, SubrArity, SubrSpec, no_eval_policy};
+use super::{FixedMin7, FixedMin8};
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::subr_abi::SubrFn;
 use neovm_value::intern::intern;
@@ -77,6 +78,41 @@ fn fixed_native_function_derives_its_maximum_arity() {
 
     assert!(matches!(spec.function(), Some(SubrFn::A2(_))));
     assert_eq!(spec.arity(), SubrArity::new(1, Some(2)));
+}
+
+#[test]
+fn fixed_seven_and_eight_slot_entries_preserve_nil_defaults_and_original_arity() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    ctx.register_subr(SubrSpec::fixed7(
+        "test-seven-slots",
+        |_ctx, a, b, c, d, e, f, g| Ok(Value::list(vec![a, b, c, d, e, f, g])),
+        FixedMin7::Six,
+    ));
+    ctx.register_subr(SubrSpec::fixed8(
+        "test-eight-slots",
+        |_ctx, a, b, c, d, e, f, g, h| Ok(Value::list(vec![a, b, c, d, e, f, g, h])),
+        FixedMin8::Seven,
+    ));
+    let result = ctx
+        .eval_str(
+            "(list (subr-arity (symbol-function 'test-seven-slots))
+               (subr-arity (symbol-function 'test-eight-slots))
+               (test-seven-slots 1 2 3 4 5 6)
+               (test-seven-slots 1 2 3 4 5 6 nil)
+               (test-eight-slots 1 2 3 4 5 6 7)
+               (test-eight-slots 1 2 3 4 5 6 7 8)
+               (funcall 'test-seven-slots 1 2 3 4 5 6)
+               (apply 'test-eight-slots '(1 2 3 4 5 6 7))
+               (condition-case err (test-seven-slots 1 2 3 4 5)
+                 (wrong-number-of-arguments (nth 2 err)))
+               (condition-case err (test-eight-slots 1 2 3 4 5 6 7 8 9)
+                 (wrong-number-of-arguments (nth 2 err))))",
+        )
+        .expect("fixed7/8 should use the ordinary Lisp call boundary");
+    assert_eq!(
+        format!("{result}"),
+        "((6 . 7) (7 . 8) (1 2 3 4 5 6 nil) (1 2 3 4 5 6 nil) (1 2 3 4 5 6 7 nil) (1 2 3 4 5 6 7 8) (1 2 3 4 5 6 nil) (1 2 3 4 5 6 7 nil) 5 9)"
+    );
 }
 
 #[test]

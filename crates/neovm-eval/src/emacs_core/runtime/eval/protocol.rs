@@ -334,6 +334,14 @@ pub struct FontCoverageRequest {
     pub character: EmacsChar,
 }
 
+/// All characters are measured on this retained opened identity and size.
+#[derive(Clone, Debug)]
+pub struct FontGlyphMetricsRequest {
+    pub identity: ResolvedFontIdentity,
+    pub pixel_size: std::num::NonZeroU32,
+    pub characters: Vec<EmacsChar>,
+}
+
 /// Fully qualified GNU resource keys. Native backends own their database
 /// precedence, including whether explicit resources bypass inhibition.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -439,6 +447,14 @@ pub trait DisplayHost {
         Ok(None)
     }
 
+    /// Refresh platform-live monitor workareas (e.g. X11 EWMH `_NET_WORKAREA`
+    /// / `_GTK_WORKAREAS_D<n>`) from the host's persistent display connection.
+    fn refresh_monitor_workareas(
+        &mut self,
+        _monitors: &mut [crate::emacs_core::builtins::NeomacsMonitorInfo],
+    ) {
+    }
+
     fn gui_resource(&self, _query: &GuiResourceQuery) -> Option<String> {
         None
     }
@@ -538,6 +554,16 @@ pub trait DisplayHost {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// Show or hide the platform window's mouse pointer for `FRAME`
+    /// (`frame_make_pointer_invisible` / `frame_make_pointer_visible`,
+    /// GNU `src/frame.c:6973-6998`).
+    fn set_gui_frame_pointer_visible(
+        &mut self,
+        _frame_id: FrameId,
+        _visible: bool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
     /// Apply each accepted legacy alpha operation synchronously, independently
     /// of replaceable scene transport. Negative components mean retain.
     fn set_gui_frame_alpha(
@@ -575,6 +601,12 @@ pub trait DisplayHost {
     /// parameters, before user `after-make-frame-functions` run.
     fn finish_gui_frame_creation(&mut self, _request: GuiFrameHostRequest) -> Result<(), String> {
         Ok(())
+    }
+    /// True if `frame_id` was explicitly destroyed on this display host (used
+    /// to surface `HostFrameError::StaleFrame` when a frame is deleted between
+    /// routed request mint and Main-thread service).
+    fn is_gui_frame_destroyed(&self, _frame_id: FrameId) -> bool {
+        false
     }
 
     /// Retire a display-free GUI startup after an uncaught top-level error.
@@ -689,6 +721,9 @@ pub trait DisplayHost {
     ) -> Result<Option<ResolvedFrameFont>, String> {
         Ok(None)
     }
+    /// Invalidate host-side face/font selection caches on GNU `(clear-face-cache)`
+    /// (`src/xfaces.c:794`).
+    fn clear_face_cache(&mut self, _thoroughly: bool) {}
     fn resolve_font_for_spec(
         &mut self,
         _request: FontSpecResolveRequest,
@@ -709,6 +744,12 @@ pub trait DisplayHost {
         _request: FontCoverageRequest,
     ) -> Result<FontCoverage, String> {
         Ok(FontCoverage::NeedsOpening)
+    }
+    fn font_glyph_metrics(
+        &mut self,
+        _request: FontGlyphMetricsRequest,
+    ) -> Result<Vec<Option<crate::host_effect::font_host::FontGlyphMetricsRepr>>, String> {
+        Err("opened-font glyph metrics are unavailable".to_owned())
     }
     /// GNU `font_pixel_size` for a point size on the selected frame: the
     /// frame's resolution converts points to pixels. `None` when the host has

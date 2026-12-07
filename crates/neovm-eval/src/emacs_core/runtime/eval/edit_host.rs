@@ -33,10 +33,33 @@ use neovm_edit::emacs_core::display_metrics::{
 use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_value::error::{EvalResult, Flow};
 use neovm_value::heap_types::LispString;
-use neovm_value::intern::SymId;
+use neovm_value::intern::{SymId, WellKnown};
 use neovm_value::value::Value;
 
 impl EditHost for Context {
+    fn set_current_buffer_multibyte(
+        &mut self,
+        mode: neovm_edit::emacs_core::buffer::BufferMultibyteConversionMode,
+    ) -> EvalResult {
+        use neovm_edit::emacs_core::buffer::BufferMultibyteConversionMode;
+        let flag = match mode {
+            BufferMultibyteConversionMode::AsUnibyte => Value::NIL,
+            BufferMultibyteConversionMode::AsMultibyte => Value::T,
+            BufferMultibyteConversionMode::ToMultibyte => Value::symbol("to"),
+        };
+        // dispatch_subr_id resolves the registered native body directly; it
+        // does not consult the Lisp function cell or run function advice.
+        self.dispatch_subr_id(WellKnown::SetBufferMultibyte.id(), vec![flag])
+            .unwrap_or_else(|| {
+                Err(neovm_value::error::signal(
+                    "error",
+                    vec![Value::string(
+                        "set-buffer-multibyte primitive is not registered",
+                    )],
+                ))
+            })
+    }
+
     fn hook_symbol_by_id(&self, hook_sym: SymId) -> SymId {
         hook_runtime::hook_symbol_by_id(self, hook_sym)
     }
@@ -467,6 +490,11 @@ impl EditHost for Context {
         Context::gnu_mark_buffer_redisplay(self, buffer)
     }
 
+    fn note_buffer_swap_text(&mut self, current: BufferId, other: BufferId) {
+        self.mark_buffer_body_redisplay(current);
+        self.mark_buffer_body_redisplay(other);
+    }
+
     fn sync_window_positions(&mut self, buffer: BufferId) {
         // Pre-split inherent body (core window/display.rs, moved by the eval
         // split): walk every frame and refresh the leaf window caches from
@@ -664,7 +692,7 @@ pub(crate) fn reset_buffer_local_variables(
     // bump global `display_var_change_count` or call global
     // `invalidate_redisplay()`, either of which would wake unrelated windows'
     // `RetainedWindowKey` and re-evaluate their mode-line `:eval` forms.
-    eval.mark_buffer_body_redisplay(buffer);
+    eval.mark_buffer_display_var_redisplay(buffer);
 }
 
 #[cfg(test)]

@@ -202,13 +202,28 @@ fn initialized_redisplay_test_frame(
         .initial = false;
 
     super::super::frame_layout::install_window_layout_query_fn(&mut eval);
-    let initial = super::super::frame_layout::layout_frame_display_state(
-        &mut eval,
-        frame_id,
-        super::super::frame_layout::FrameLayoutPurpose::Redisplay,
-    )
-    .expect("initial layout");
-    let _ = initial.discard(&mut eval);
+    // Run the initial layout through `redisplay_with_force(true)` so the
+    // startup `windows_or_buffers_changed` (`PendingScope::All`) obligation is
+    // cleared just like GNU's initial `(redisplay t)` (`src/xdisp.c:18158`).
+    // Leaving `PendingScope::All` uncleared causes subsequent single-window
+    // `(set-window-start selected-window POS)` tests to spuriously trigger GNU
+    // Call site 1 (`src/xdisp.c:20575-20580`, `windows_or_buffers_changed != 0`),
+    // whereas GNU `wset_redisplay` (`src/xdisp.c:870-876`) does NOT raise
+    // `windows_or_buffers_changed` for the selected window.
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            let initial = super::super::frame_layout::layout_frame_display_state(
+                eval,
+                frame_id,
+                super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+            )
+            .expect("initial layout");
+            let _ = initial.discard(eval);
+        },
+    ));
+    eval.redisplay_with_force(true)
+        .expect("initial settled redisplay");
+    eval.redisplay_fn = None;
     (eval, buffer_id, frame_id, window_id)
 }
 
@@ -557,10 +572,19 @@ fn scroll_hook_window_tree_mutation_restarts_the_frame_plan() {
             .as_fixnum(),
         Some(1)
     );
-    let expected_start = eval
+    // `"scroll hook topology fixture\n"` is 29 chars × 300 lines (point-max = 8701),
+    // so `neomacs-topology-resume-start = (- (point-max) 5) = 8696` sits mid-line
+    // on line 300 (`8672..8701`). Because `(select-window w2)` and
+    // `(delete-window-internal w1)` set `windows_or_buffers_changed != 0`, GNU's
+    // Call site 1 (`compute_window_start_on_continuation_line`, `src/xdisp.c:20575-20580`)
+    // rereads the hook-written `8696` on restart and snaps it to line 300's BOL `8672`
+    // (attested GNU 31.1 `a360712c9d` linux-gtk3:
+    // `(row2-exact :resume-start 8696 :hook-count 1 :hook-starts (117) :final-ws 8672 :final-pt 8696)`).
+    let expected_mid_line = eval
         .eval_str("neomacs-topology-resume-start")
         .expect("hook-selected resume start")
         .as_fixnum();
+    assert_eq!(expected_mid_line, Some(8696));
     assert_eq!(
         eval.eval_form(Value::list(vec![
             Value::symbol("window-start"),
@@ -568,8 +592,8 @@ fn scroll_hook_window_tree_mutation_restarts_the_frame_plan() {
         ]))
         .expect("post-hook surviving window start")
         .as_fixnum(),
-        expected_start,
-        "GNU rereads the hook-updated start before reacting to the topology mutation"
+        Some(8672),
+        "GNU rereads the hook-updated mid-line start (8696) and snaps it to BOL (8672) on topology mutation"
     );
     assert!(
         redisplay
@@ -853,14 +877,14 @@ fn rejected_chrome_convergence_restores_the_last_accepted_window_end() {
     let seen_provisional_ends = list_to_vec(
         &eval
             .eval_str("neomacs-rejected-end-seen")
-            .expect("provisional ends observed by chrome"),
+            .expect("ends observed by snapshot chrome"),
     )
-    .expect("provisional end list");
+    .expect("snapshot end list");
     assert!(
         seen_provisional_ends
             .iter()
-            .any(|end| end.as_fixnum().is_some_and(|pos| pos != accepted_end)),
-        "chrome must observe the speculative body's provisional end before rejection: {seen_provisional_ends:?}"
+            .all(|end| end.as_fixnum() == Some(accepted_end)),
+        "renderer-inert snapshot must not leak speculative window ends: {seen_provisional_ends:?}"
     );
     let after = eval
         .eval_form(Value::list(vec![
@@ -873,15 +897,17 @@ fn rejected_chrome_convergence_restores_the_last_accepted_window_end() {
         .expect("stored end position");
     assert_eq!(
         after, accepted_end,
-        "a rejected body's provisional end is visible to its chrome, but must never become previous accepted viewport evidence"
+        "a rejected snapshot must never alter accepted viewport evidence"
     );
 
-    // 2. Live `Redisplay` exhausts the same 2 converging attempts, rolls back
-    //    those rejected attempts, then publishes one callback-inhibited
+    // 2. Live `Redisplay` exposes each attempt's speculative body end to its
+    //    chrome, exhausts the same 2 converging attempts, rolls back those
+    //    rejected attempts, then publishes one callback-inhibited
     //    ExhaustionSnapshot (GNU safety net) with reused chrome and live margins.
     eval.eval_str(
         "(progn
            (setq neomacs-rejected-end-attempt 0)
+           (setq neomacs-rejected-end-seen nil)
            (set-window-margins (selected-window) 0 0))",
     )
     .expect("reset counter and margins for live redisplay");
@@ -891,6 +917,18 @@ fn rejected_chrome_convergence_restores_the_last_accepted_window_end() {
         super::super::frame_layout::FrameLayoutPurpose::Redisplay,
     )
     .expect("live redisplay must publish callback-inhibited ExhaustionSnapshot at exhaustion");
+    let redisplay_seen_ends = list_to_vec(
+        &eval
+            .eval_str("neomacs-rejected-end-seen")
+            .expect("provisional ends observed by redisplay chrome"),
+    )
+    .expect("redisplay provisional end list");
+    assert!(
+        redisplay_seen_ends
+            .iter()
+            .any(|end| end.as_fixnum().is_some_and(|pos| pos != accepted_end)),
+        "live redisplay chrome must observe the speculative body's provisional end: {redisplay_seen_ends:?}"
+    );
     assert_eq!(
         eval.eval_str("neomacs-rejected-end-attempt")
             .expect("redisplay attempt count")
@@ -1612,6 +1650,7 @@ fn current_fresh_window_end_does_not_reenter_the_layout_adapter() {
     .activate(&mut eval)
     .expect("activate current presentation");
     drop(activated);
+    eval.settle_gnu_redisplay_marks_for_test();
     let expected = eval
         .eval_form(Value::list(vec![
             Value::symbol("window-end"),
@@ -1860,7 +1899,6 @@ fn synchronous_window_end_uses_the_final_source_buffer_identity() {
 /// borrow panic.
 #[test]
 fn redisplay_from_a_fontifier_inside_a_window_end_query_does_not_panic() {
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let (mut eval, _buffer_id, frame_id, window_id) = initialized_redisplay_test_frame(
         "query-reentrant-redisplay",
         800,
@@ -1918,14 +1956,15 @@ fn redisplay_from_a_fontifier_inside_a_window_end_query_does_not_panic() {
     let witness = eval
         .eval_str(
             r#"(progn
-                 (setq rr-end (condition-case nil (window-end nil t) (error nil)))
-                 (list rr-once rr-result (integerp rr-end)))"#,
+                 (setq rr-end (catch 'top-level
+                                (condition-case nil (window-end nil t) (error nil))))
+                 (list rr-once rr-result rr-end))"#,
         )
         .expect("the query and its re-entrant redisplay complete without a panic");
     let witness = print_value_with_eval(&eval, &witness);
     assert!(
-        witness.starts_with("(t (ok "),
-        "the fontifier ran and both nested redisplays returned: {witness}"
+        witness.starts_with("(t (ok ") && witness.ends_with(" nil)"),
+        "the fontifier ran, both nested redisplays returned, and GNU dsafe_call1 aborted via top-level: {witness}"
     );
 }
 
@@ -1934,7 +1973,6 @@ fn synchronous_window_end_fontification_message_reenters_geometry_preparation() 
     use neovm_core::emacs_core::eval::data::window_layout_query::WindowLayoutQueryAdapter;
     use std::cell::Cell;
 
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let (mut eval, _buffer_id, frame_id, window_id) = initialized_redisplay_test_frame(
         "query-fontification-message",
         800,
@@ -1949,7 +1987,6 @@ fn synchronous_window_end_fontification_message_reenters_geometry_preparation() 
         assert!(!frame.initial);
     }
     assert!(!eval.noninteractive());
-    assert!(eval.gnu_redisplay_hooks_policy_enabled());
     super::super::frame_layout::install_frame_snapshot_fn(&mut eval);
     eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
         move |eval| {
@@ -3528,6 +3565,8 @@ fn opening_gui_frame_adoption_does_not_push_stale_window_size() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     neovm_core::emacs_core::DisplayHost::realize_gui_frame(
@@ -3613,6 +3652,8 @@ fn opening_gui_frame_adoption_applies_fullscreen_mode() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     neovm_core::emacs_core::DisplayHost::realize_gui_frame(
@@ -3679,6 +3720,8 @@ fn primary_display_host_destroy_gui_frame_routes_primary_and_secondary_windows()
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     neovm_core::emacs_core::DisplayHost::destroy_gui_frame(&mut host, FrameId(0x100000002))
@@ -3733,6 +3776,8 @@ fn primary_display_host_popup_menu_routes_primary_and_secondary_frames() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let entry = PopupMenuEntry {
@@ -3821,6 +3866,8 @@ fn primary_image_catalog_lookup_returns_pending_without_waiting_for_render_threa
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let repo_root = neomacs_infra::workspace_root();
     let image_path = repo_root.join("test/data/image/blank-100x200.png");
@@ -4059,6 +4106,8 @@ fn primary_image_catalog_does_not_block_on_render_command_backpressure() {
             requested_frame_shader: Mutex::new(None),
             #[cfg(feature = "neo-term")]
             terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+            #[cfg(target_os = "linux")]
+            x11_monitor_tracker: None,
         };
         let lookup = unbounded_lookup(&host.image_catalog, request.clone());
         let duplicate_lookup = unbounded_lookup(&host.image_catalog, request);
@@ -4122,6 +4171,8 @@ fn primary_image_catalog_does_not_wait_for_renderer_metadata_lock() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
         spec: test_image_spec_identity("metadata-lock.png"),
@@ -4195,6 +4246,8 @@ fn primary_display_host_expands_tilde_in_image_file_before_render_command() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
         spec: test_image_spec_identity("~/Pictures/Pik.png"),
@@ -4304,6 +4357,8 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = ImageResolveRequest {
         spec: test_image_spec_identity("failed-decode.png"),
@@ -4425,6 +4480,8 @@ fn primary_display_host_request_video_reuses_supported_handle_or_reports_unavail
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = VideoResolveRequest {
         source: VideoResolveSource::File(LispString::from_utf8("/tmp/demo.mp4")),
@@ -4525,6 +4582,8 @@ fn primary_display_host_request_video_uri_preserves_supported_source_or_reports_
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = VideoResolveRequest {
         source: VideoResolveSource::Uri(LispString::from_utf8("https://example.com/video.mp4")),
@@ -4588,6 +4647,8 @@ fn primary_display_host_video_session_lifecycle_respects_compiled_capability() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let open = VideoOpenRequest {
         source: VideoSource::File("movie.mp4".into()),
@@ -4684,6 +4745,8 @@ fn primary_display_host_request_webkit_queues_create_and_load_once_with_stable_i
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let request = WebKitResolveRequest {
         source: WebKitResolveSource::Uri(LispString::from_utf8("https://example.com")),
@@ -4742,6 +4805,8 @@ fn primary_display_host_preserves_file_navigation_as_a_typed_path() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let path = std::path::PathBuf::from("/tmp/neomacs web#view.html");
     let request = WebKitResolveRequest {
@@ -4790,6 +4855,8 @@ fn primary_display_host_xwidget_lifecycle_uses_explicit_xwidget_id() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let id = WebViewId::new(42);
@@ -4868,6 +4935,8 @@ fn bootstrap_gui_frame_adoption_routes_future_resizes_to_primary_window() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     }));
 
     adopt_existing_primary_gui_frame(&mut eval).expect("bootstrap GUI frame should adopt");
@@ -4940,6 +5009,8 @@ fn primary_window_resize_does_not_wait_for_host_acknowledgement() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let started = Instant::now();
@@ -5014,6 +5085,8 @@ fn primary_window_display_host_forwards_visual_config_to_renderer() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let mut config = neomacs_display_protocol::VisualConfig::default();
@@ -5060,6 +5133,8 @@ fn primary_window_display_host_forwards_chrome_controls_to_renderer() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     neovm_core::emacs_core::DisplayHost::set_scroll_indicators(&mut host, true)
@@ -5142,6 +5217,8 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     neovm_core::emacs_core::DisplayHost::set_clipboard_text(&mut host, Some("copied"))
@@ -5218,6 +5295,8 @@ fn redisplay_title_sync_formats_frame_title_format_for_primary_window() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     }));
 
     adopt_existing_primary_gui_frame(&mut eval).expect("bootstrap GUI frame should adopt");
@@ -5271,6 +5350,8 @@ fn frame_host_title_formats_the_restored_runtime_system_name() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     }));
     let expected_system_name: String = hostname::get()
         .expect("OS hostname")
@@ -5705,17 +5786,17 @@ fn rejected_gui_frame_is_discarded_instead_of_becoming_active() {
 fn early_cli_handles_gnu_c_owned_help_and_version_options() {
     assert_eq!(
         classify_early_cli_action(
-            ["./target/release/neomacs", "--help"]
+            ["./target/release-fast/neomacs", "--help"]
                 .into_iter()
                 .map(str::to_string)
         ),
         Some(EarlyCliAction::PrintHelp {
-            program: "./target/release/neomacs".to_string()
+            program: "./target/release-fast/neomacs".to_string()
         })
     );
     assert_eq!(
         classify_early_cli_action(
-            ["./target/release/neomacs", "-version"]
+            ["./target/release-fast/neomacs", "-version"]
                 .into_iter()
                 .map(str::to_string)
         ),
@@ -5723,7 +5804,7 @@ fn early_cli_handles_gnu_c_owned_help_and_version_options() {
     );
     assert_eq!(
         classify_early_cli_action(
-            ["./target/release/neomacs", "--fingerprint"]
+            ["./target/release-fast/neomacs", "--fingerprint"]
                 .into_iter()
                 .map(str::to_string)
         ),
@@ -5731,7 +5812,7 @@ fn early_cli_handles_gnu_c_owned_help_and_version_options() {
     );
     assert_eq!(
         classify_early_cli_action(
-            ["./target/release/neomacs", "--", "--help"]
+            ["./target/release-fast/neomacs", "--", "--help"]
                 .into_iter()
                 .map(str::to_string)
         ),
@@ -7080,6 +7161,8 @@ fn macos_ns_panel_primitives_and_display_host_dispatch() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let expected_req = NsFilePanelRequest {
         kind: NsFilePanelKind::Save,
@@ -9165,6 +9248,8 @@ fn gnu_startup_next_line_moves_point_on_live_gui_frame() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     }));
 
     let result = eval
@@ -9799,6 +9884,8 @@ fn primary_display_host_reports_quality_policy_frame_shader_suppression() {
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let error = neovm_core::emacs_core::DisplayHost::set_frame_shader(
@@ -9881,6 +9968,8 @@ fn primary_display_host_routes_typed_terminal_requests_to_the_renderer() {
         render_capabilities: Arc::new(SharedRenderCapabilities::default()),
         requested_frame_shader: Mutex::new(None),
         terminal_state: super::super::TerminalHostState::new(shared_terminals),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
 
     let id = neovm_core::emacs_core::DisplayHost::create_terminal(
@@ -10249,6 +10338,8 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: super::super::TerminalHostState::new(new_shared_terminals()),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker: None,
     };
     let frame_id = FrameId(0x100000001);
     let hints_a = GuiFrameGeometryHints {
@@ -10524,8 +10615,11 @@ fn a_redisplay_from_fontification_inside_a_query_is_busy_and_stays_owed() {
                 (setq fontification-functions
                       (list (lambda (_pos)
                               (if (null r4-n2-done)
-                                  ;; Fontification runs with inhibit-redisplay
-                                  ;; bound (GNU safe_call); Lisp can rebind it.
+                                  ;; Fontification runs under GNU `dsafe_call1`
+                                  ;; (`src/xdisp.c:4723, 4747, 4751`), which binds
+                                  ;; `inhibit-redisplay` and aborts via
+                                  ;; `(throw 'top-level nil)` when Lisp rebinds it
+                                  ;; and triggers a nested `(redisplay t)`.
                                   (progn (setq r4-n2-done t)
                                          (let ((inhibit-redisplay nil))
                                            (redisplay t))))))))",
@@ -10533,7 +10627,13 @@ fn a_redisplay_from_fontification_inside_a_query_is_busy_and_stays_owed() {
     .expect("fixture");
     eval.eval_str("(put-text-property (point-min) (point-max) 'fontified nil)")
         .expect("unfontify");
-    eval.eval_str("(window-end nil t)").expect("query");
+    let query_result = eval
+        .eval_str("(catch 'top-level (window-end nil t) 'no-throw)")
+        .expect("query catches GNU dsafe_call1 top-level abort");
+    assert!(
+        query_result.is_nil(),
+        "nested (redisplay t) inside fontification-functions must abort via (throw 'top-level nil) like GNU 31.1"
+    );
     assert_eq!(
         outcomes.borrow().as_slice(),
         &[neovm_core::emacs_core::eval::RedisplayOutcome::Busy],
@@ -10855,18 +10955,178 @@ fn r5_main_redisplay_returns_while_a_worker_pass_is_parked_in_fontification() {
     );
 }
 
+// All font services in these Linux fixtures must see the same private native
+// catalog from process startup. Follow platform_startup_test's child-only env
+// boundary: never mutate the parent process's Fontconfig configuration.
+#[cfg(target_os = "linux")]
+fn chrome_test_in_pinned_catalog(test_name: &str) -> bool {
+    const MARKER: &str = "NEOMACS_CHROME_FONT_FIXTURE";
+    if let Ok(child_name) = std::env::var(MARKER) {
+        assert_eq!(child_name, test_name, "exact child fixture selection");
+        return false;
+    }
+    let fixture = neomacs_test_fonts::dejavu_2_37();
+    let directory = tempfile::Builder::new()
+        .prefix("chrome-fonts-")
+        .tempdir()
+        .unwrap();
+    let fonts = directory.path().join("fonts");
+    let cache = directory.path().join("cache");
+    std::fs::create_dir_all(&fonts).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+    for source in [
+        fixture.mono_regular(),
+        fixture.mono_bold(),
+        fixture.mono_oblique(),
+        fixture.mono_bold_oblique(),
+        fixture.sans_regular(),
+        fixture.sans_bold(),
+        fixture.sans_oblique(),
+        fixture.sans_bold_oblique(),
+        fixture.serif_regular(),
+        fixture.serif_bold(),
+        fixture.serif_italic(),
+        fixture.serif_bold_italic(),
+    ] {
+        std::fs::copy(source, fonts.join(source.file_name().unwrap())).unwrap();
+    }
+    assert_eq!(std::fs::read_dir(&fonts).unwrap().count(), 12);
+    let xml_path = |path: &std::path::Path| {
+        path.to_str()
+            .unwrap()
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    // Same LIGHT policy as layout font/fontconfig/test_config.rs:100-111,
+    // TestFontconfig::new; preserve the existing target=pattern rule.
+    // Fix it before running the row; never select hinting from counter results.
+    let mut config = format!(
+        "<fontconfig><dir>{}</dir><cachedir>{}</cachedir>",
+        xml_path(&fonts),
+        xml_path(&cache)
+    );
+    for (generic, family) in [
+        ("monospace", "DejaVu Sans Mono"),
+        ("Monospace", "DejaVu Sans Mono"),
+        ("sans-serif", "DejaVu Sans"),
+        ("Sans Serif", "DejaVu Sans"),
+        ("serif", "DejaVu Serif"),
+    ] {
+        config.push_str(&format!("<alias binding=\"same\"><family>{generic}</family><prefer><family>{family}</family></prefer></alias>"));
+    }
+    config.push_str("<match target=\"pattern\"><edit name=\"hintstyle\" mode=\"assign\"><const>hintslight</const></edit></match></fontconfig>");
+    let config_path = directory.path().join("fonts.conf");
+    std::fs::write(&config_path, config).unwrap();
+    let module = module_path!()
+        .split_once("::")
+        .map_or(module_path!(), |(_, rest)| rest);
+    let selected_test = format!("{module}::{test_name}");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", selected_test.as_str(), "--nocapture"])
+        .env("FONTCONFIG_FILE", config_path)
+        .env_remove("FONTCONFIG_PATH")
+        .env_remove("FONTCONFIG_SYSROOT")
+        .env(MARKER, test_name)
+        .env("NEOMACS_CHROME_FONT_DIRECTORY", &fonts)
+        .output()
+        .expect("run the same chrome row in its private catalog");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{selected_test}: {}\n{stdout}\n{stderr}",
+        output.status
+    );
+    true
+}
+
+fn bootstrap_chrome_test(eval: &mut Context) -> super::super::BootstrapResult {
+    #[cfg(target_os = "linux")]
+    {
+        let display = gui_display();
+        // The XLFD pixel-size field fixes the request independently of DPI.
+        // 16px is the existing pinned Mono GUI profile, not a count calibration.
+        let selected = super::super::startup_font::StartupFont::select(
+            &display,
+            Some("-*-DejaVu Sans Mono-medium-r-normal-*-16-*-*-*-m-0-iso10646-1"),
+        )
+        .expect("open the pinned 16px startup font");
+        let result = super::super::bootstrap_buffers_with_font(
+            eval,
+            960,
+            640,
+            display,
+            super::super::startup_font::BootstrapFont::Gui(Box::new(selected)),
+        );
+        let value = eval
+            .eval_str("(frame-parameter nil 'font-parameter)")
+            .expect("retained bootstrap font object");
+        let opened = value.as_font_data().expect("opened startup font");
+        let path = std::path::Path::new(opened.identity.file_path.as_deref().expect("font file"));
+        let directory =
+            std::path::PathBuf::from(std::env::var("NEOMACS_CHROME_FONT_DIRECTORY").unwrap());
+        assert!(
+            path.starts_with(&directory),
+            "startup font escaped private catalog: {path:?}"
+        );
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            std::fs::read(neomacs_test_fonts::dejavu_2_37().mono_regular()).unwrap()
+        );
+        assert_eq!(opened.metrics.pixel_size, 16);
+        let frame = eval.frame_manager().selected_frame().unwrap();
+        assert_eq!(frame.font_pixel_size, opened.metrics.pixel_size as f32);
+        assert_eq!(frame.char_width, opened.metrics.average_width as f32);
+        assert_eq!(frame.char_height, opened.metrics.height as f32);
+        result
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        bootstrap_buffers(eval, 960, 640, gui_display())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn assert_chrome_fonts_are_pinned(
+    state: &neomacs_display_protocol::glyph_matrix::FrameDisplayState,
+) {
+    let directory =
+        std::path::PathBuf::from(std::env::var("NEOMACS_CHROME_FONT_DIRECTORY").unwrap());
+    for font in state.fonts.values() {
+        let path =
+            std::path::Path::new(font.identity.file_path.as_deref().expect("real file font"));
+        assert!(
+            path.starts_with(&directory),
+            "unbundled frame font: {path:?}"
+        );
+        assert!(
+            ["DejaVu Sans Mono", "DejaVu Sans", "DejaVu Serif"].contains(&font.family.as_str()),
+            "unexpected realized family: {}",
+            font.family
+        );
+    }
+}
+
 #[test]
 fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout() {
-    for (cosmic, use_gnu) in [(false, false), (false, true), (true, false), (true, true)] {
-        let _policy = if use_gnu {
-            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu()
-        } else {
-            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::legacy()
-        };
+    #[cfg(target_os = "linux")]
+    if chrome_test_in_pinned_catalog(
+        "chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout",
+    ) {
+        return;
+    }
+    for cosmic in [false, true] {
         let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
             .expect("cached bootstrap evaluator");
         eval.set_variable("noninteractive", Value::NIL);
-        let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
+        let _bootstrap = bootstrap_chrome_test(&mut eval);
+        // This row tests unchanged effective chrome heights. The default
+        // variable-pitch tab face is 0.9 and can genuinely shrink on first
+        // enable; the separate height-change guard covers that transition.
+        #[cfg(target_os = "linux")]
+        eval.eval_str("(set-face-attribute 'tab-line nil :height 1.0)")
+            .expect("height-stable tab base, preserving its Sans family and box");
         let frame_id = eval
             .frame_manager()
             .selected_frame()
@@ -10876,6 +11136,13 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
         if cosmic {
             super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
         }
+        // bootstrap_chrome_test verifies this against opened.metrics.height.
+        #[cfg(target_os = "linux")]
+        let frame_height = eval.frame_manager().get(frame_id).unwrap().char_height;
+        #[cfg(target_os = "linux")]
+        let height_stable_witness = Rc::new(std::cell::Cell::new(false));
+        #[cfg(target_os = "linux")]
+        let witness = height_stable_witness.clone();
         eval.install_frontend_redisplay(move |eval| {
             super::super::frame_layout::frontend_redisplay_outcome(eval, |eval| {
                 if let Some(display) = super::super::frame_layout::layout_frame_display_state(
@@ -10883,6 +11150,40 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
                     frame_id,
                     super::super::frame_layout::FrameLayoutPurpose::Redisplay,
                 ) {
+                    #[cfg(target_os = "linux")]
+                    let accepted = display.activate(eval).expect("activate chrome presentation");
+                    #[cfg(target_os = "linux")]
+                    if cosmic {
+                        use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+                        let state = accepted.state();
+                        assert_chrome_fonts_are_pinned(state);
+                        let roles = [
+                            GlyphRowRole::ModeLine,
+                            GlyphRowRole::HeaderLine,
+                            GlyphRowRole::TabLine,
+                        ];
+                        for entry in &state.window_matrices {
+                            let rows: Vec<_> = entry.matrix.rows.iter()
+                                .filter(|row| row.enabled && roles.contains(&row.role)).collect();
+                            for row in &rows {
+                                assert_eq!(row.height_px, frame_height,
+                                    "height-stable native {:?} row must match the opened frame metrics", row.role);
+                                let info = state.window_infos.iter()
+                                    .find(|info| info.window_id == entry.window_id).unwrap();
+                                let published = match row.role {
+                                    GlyphRowRole::ModeLine => info.mode_line_height,
+                                    GlyphRowRole::HeaderLine => info.header_line_height,
+                                    GlyphRowRole::TabLine => info.tab_line_height,
+                                    _ => unreachable!(),
+                                };
+                                assert_eq!(published, row.height_px, "accepted chrome geometry");
+                            }
+                            if roles.iter().all(|role| rows.iter().any(|row| row.role == *role)) {
+                                witness.set(true);
+                            }
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
                     let _ = display.activate(eval);
                 }
             })
@@ -10950,8 +11251,16 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
         assert_eq!(
             print_value_with_eval(&eval, &res),
             "((default-to-ml 1 1) (nil-to-all 1 1 1) (bold-to-plain 1 1) (idle 0 0 0) (edit 1 1 1) (split 2 2 2 2))",
-            "cosmic={cosmic} use_gnu={use_gnu}"
+            "cosmic={cosmic}"
         );
+
+        #[cfg(target_os = "linux")]
+        if cosmic {
+            assert!(
+                height_stable_witness.get(),
+                "all three native chrome roles were witnessed"
+            );
+        }
 
         // Class audit: `frame-title-format` evaluates once per `sync_live_gui_frame_titles`.
         eval.eval_str(
@@ -10965,19 +11274,208 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
         assert_eq!(
             eval.eval_str("c-ft").expect("c-ft").as_fixnum(),
             Some(1),
-            "cosmic={cosmic} use_gnu={use_gnu}: frame-title-format must evaluate once per title sync"
+            "cosmic={cosmic}: frame-title-format must evaluate once per title sync"
         );
+    }
+}
+
+// Guard: real growth and shrinkage may require repeated evaluation.
+// GNU 31.1 xdisp.c:17926-17934 retries the frame when fonts_changed; the
+// checked chrome-gnu-contract/findings.txt run observed 3/3/3. The pinned
+// original-row diagnostic also observed the newly enabled Sans/0.9 tab shrink.
+// Neither case establishes a universal count, so require >1, never exactly3.
+#[cfg(target_os = "linux")]
+#[test]
+fn chrome_height_change_retries_real_layout_and_publishes_last_value() {
+    use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+    use neomacs_display_protocol::glyph_matrix::{GlyphArea, GlyphType};
+    #[derive(Clone, Copy, Debug)]
+    enum HeightChange {
+        FormattedModeLineGrows,
+        EnabledTabLineShrinks,
+    }
+    if chrome_test_in_pinned_catalog(
+        "chrome_height_change_retries_real_layout_and_publishes_last_value",
+    ) {
+        return;
+    }
+    for change in [
+        HeightChange::FormattedModeLineGrows,
+        HeightChange::EnabledTabLineShrinks,
+    ] {
+        {
+            let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"]).unwrap();
+            eval.set_variable("noninteractive", Value::NIL);
+            let _bootstrap = bootstrap_chrome_test(&mut eval);
+            // Preserve the actual variable-pitch base that caused the original
+            // nil-to-all retry. This is not a formatted string height override.
+            eval.eval_str("(set-face-attribute 'tab-line nil :height 0.9)")
+                .expect("ordinary smaller variable-pitch tab base");
+            let frame_id = eval.frame_manager().selected_frame().unwrap().id;
+            let window_id = eval.frame_manager().get(frame_id).unwrap().selected_window;
+            let frame_height = eval.frame_manager().get(frame_id).unwrap().char_height;
+            let frame_pixels = eval.frame_manager().get(frame_id).unwrap().font_pixel_size;
+            eval.frame_manager_mut().get_mut(frame_id).unwrap().initial = false;
+            super::super::frame_layout::enable_cosmic_metrics_for_test(&eval);
+            let published = Rc::new(RefCell::new(None));
+            let capture = published.clone();
+            eval.install_frontend_redisplay(move |eval| {
+                super::super::frame_layout::frontend_redisplay_outcome(eval, |eval| {
+                    if let Some(display) = super::super::frame_layout::layout_frame_display_state(
+                        eval,
+                        frame_id,
+                        super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+                    ) {
+                        assert_chrome_fonts_are_pinned(&display);
+                        *capture.borrow_mut() =
+                            Some(display.activate(eval).expect("activate real chrome layout"));
+                    }
+                })
+            });
+            eval.eval_str("(progn (setq-default mode-line-format '(\"INIT\") header-line-format nil tab-line-format nil) (redisplay t))").unwrap();
+            {
+                let baseline = published.borrow();
+                let rows = &baseline
+                    .as_ref()
+                    .expect("initial presentation")
+                    .state()
+                    .window_matrices
+                    .iter()
+                    .find(|entry| entry.window_id.get() == window_id.0 as i64)
+                    .unwrap()
+                    .matrix
+                    .rows;
+                assert_eq!(
+                    rows.iter()
+                        .find(|row| row.enabled && row.role == GlyphRowRole::ModeLine)
+                        .unwrap()
+                        .height_px,
+                    frame_height,
+                    "baseline uses the opened frame metrics"
+                );
+                assert!(
+                    !rows
+                        .iter()
+                        .any(|row| row.enabled && row.role == GlyphRowRole::TabLine),
+                    "the shrinking tab must be newly enabled"
+                );
+            }
+            let (role, form) = match change {
+                HeightChange::FormattedModeLineGrows => (
+                    GlyphRowRole::ModeLine,
+                    r#"(progn
+                    (setq chrome-height-count 0 chrome-height-last nil)
+                    (setq-default mode-line-format
+                      '((:eval (progn
+                         (setq chrome-height-count (1+ chrome-height-count))
+                         (setq chrome-height-last (format "TALL:%d" chrome-height-count))
+                         (propertize chrome-height-last 'face '(:height 2.0))))))
+                    (force-mode-line-update t)
+                    (redisplay t))"#,
+                ),
+                HeightChange::EnabledTabLineShrinks => (
+                    GlyphRowRole::TabLine,
+                    r#"(progn
+                    (setq chrome-height-count 0 chrome-height-last nil)
+                    (setq-default tab-line-format
+                      '((:eval (progn
+                         (setq chrome-height-count (1+ chrome-height-count))
+                         (setq chrome-height-last (format "SMALL:%d" chrome-height-count))))))
+                    (force-mode-line-update t)
+                    (redisplay t))"#,
+                ),
+            };
+            eval.eval_str(form).expect("real chrome height change");
+            assert_eq!(
+                super::super::frame_layout::last_layout_stats_for_test(&eval)
+                    .exhaustion_snapshot_passes,
+                0,
+                "fixed height change must converge: {change:?}"
+            );
+            let count = eval
+                .eval_str("chrome-height-count")
+                .unwrap()
+                .as_fixnum()
+                .unwrap();
+            assert!(
+                count > 1,
+                "real height discovery must retry; {change:?}, count={count}"
+            );
+            let last = eval.eval_str("chrome-height-last").unwrap();
+            let snapshot = published.borrow();
+            let state = snapshot
+                .as_ref()
+                .expect("activated changed presentation")
+                .state();
+            let row = state
+                .window_matrices
+                .iter()
+                .find(|entry| entry.window_id.get() == window_id.0 as i64)
+                .unwrap()
+                .matrix
+                .rows
+                .iter()
+                .find(|row| row.enabled && row.role == role)
+                .unwrap();
+            let text: String = row.glyphs[GlyphArea::Text.index()]
+                .iter()
+                .filter_map(|glyph| match &glyph.glyph_type {
+                    GlyphType::Char { ch } => Some(ch.to_string()),
+                    GlyphType::Composite { text } => Some(text.to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                text.trim(),
+                last.as_utf8_str().unwrap(),
+                "accepted row must show last formatted value; {change:?}"
+            );
+            let info = state
+                .window_infos
+                .iter()
+                .find(|info| info.window_id.get() == window_id.0 as i64)
+                .expect("published window geometry");
+            let published_height = match change {
+                HeightChange::FormattedModeLineGrows => info.mode_line_height,
+                HeightChange::EnabledTabLineShrinks => info.tab_line_height,
+            };
+            assert_eq!(
+                published_height, row.height_px,
+                "geometry and activated glyph row agree"
+            );
+            let glyph = row.glyphs[GlyphArea::Text.index()].iter()
+                .find(|glyph| matches!(&glyph.glyph_type, GlyphType::Char { ch } if ch.is_ascii_alphabetic()))
+                .expect("formatted row character");
+            let face = state.faces.get(&glyph.face_id).expect("actual glyph face");
+            let font = state
+                .fonts
+                .get(&face.default_resolved_font_id.expect("actual glyph font"))
+                .expect("resolved pinned font");
+            match change {
+                HeightChange::FormattedModeLineGrows => {
+                    assert!(
+                        row.height_px > frame_height,
+                        "formatted mode line must grow"
+                    );
+                    assert!(font.pixel_size > frame_pixels, "real larger row font");
+                    assert_eq!(font.family, "DejaVu Sans Mono");
+                }
+                HeightChange::EnabledTabLineShrinks => {
+                    assert!(
+                        row.height_px < frame_height,
+                        "new variable-pitch tab must shrink"
+                    );
+                    assert!(font.pixel_size < frame_pixels, "real smaller row font");
+                    assert_eq!(font.family, "DejaVu Sans");
+                }
+            }
+        }
     }
 }
 
 #[test]
 fn publish_gui_frame_matches_gnu_title_call_sites_and_pass1_toolbar_order() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu()
-        } else {
-            neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
             .expect("cached bootstrap evaluator");
         eval.set_variable("noninteractive", Value::NIL);
@@ -11027,7 +11525,7 @@ fn publish_gui_frame_matches_gnu_title_call_sites_and_pass1_toolbar_order() {
         assert_eq!(
             print_value_with_eval(&eval, &unwarmed),
             expected_unwarmed,
-            "use_gnu={use_gnu}: un-warmed GUI frame must match GNU Pass-1 mode-line/toolbar/title order"
+            "un-warmed GUI frame must match GNU Pass-1 mode-line/toolbar/title order"
         );
 
         // F1: warmed GUI frame with bars off — verify Call site 1 (prepare_menu_bars)
@@ -11109,7 +11607,267 @@ fn publish_gui_frame_matches_gnu_title_call_sites_and_pass1_toolbar_order() {
         assert_eq!(
             print_value_with_eval(&eval, &warmed),
             "((idle nil) (point-move nil) (edit (ml ft)) (force-nil (ft ml ft)) (force-t (ft ml ft)) (split-force-t 2 2) (edit-other-buf (ml)))",
-            "use_gnu={use_gnu}: warmed GUI frame title call sites must match GNU"
+            "warmed GUI frame title call sites must match GNU"
         );
     }
+}
+
+#[test]
+fn loaded_q_default_display_vars_fingerprint_as_cached() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("bootstrap -Q evaluator");
+    let scratch_buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("initial *scratch* buffer");
+
+    // Non-vacuous check: verify the dumped `-Q` Lisp runtime actually loaded
+    // `characters.el`'s large display char-tables (`composition-function-table`
+    // and `glyphless-char-display`) rather than testing empty defaults.
+    let cft = eval
+        .eval_str("(char-table-p composition-function-table)")
+        .expect("check composition-function-table");
+    assert!(
+        cft.is_truthy(),
+        "N4: loaded -Q runtime must have char-table composition-function-table"
+    );
+    let glyphless = eval
+        .eval_str("(char-table-p glyphless-char-display)")
+        .expect("check glyphless-char-display");
+    assert!(
+        glyphless.is_truthy(),
+        "N4: loaded -Q runtime must have char-table glyphless-char-display"
+    );
+
+    // Every default `-Q` display variable on `*scratch*` must fingerprint as
+    // `Cached(_)` (never silently failing closed to `Uncacheable`).
+    let fp = eval.buffer_display_var_fingerprint(scratch_buf);
+    assert!(
+        matches!(fp, neovm_core::window::DisplayVarFingerprint::Cached(_)),
+        "N4: default -Q *scratch* display vars must fingerprint as Cached, got {fp:?}"
+    );
+    assert_eq!(
+        eval.buffer_display_var_fingerprint(scratch_buf),
+        fp,
+        "N4: repeated fingerprint of unchanged -Q *scratch* must compare equal"
+    );
+}
+
+#[test]
+fn f1_jit_inline_in_place_mutations_on_display_vars_seen_out_of_pass() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("bootstrap -Q evaluator");
+    let buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("initial *scratch* buffer");
+
+    // Compile three lexical-binding hot mutators covering JIT inline cons store
+    // (`setcdr`), JIT inline vector store (`aset`), and JIT inline string store
+    // (`aset`), with a trivial loop so they pass the profitability gate and
+    // compile under `NEOVM_JIT_THRESHOLD=1`.
+    eval.eval_str(
+        "(eval
+          '(progn
+             (setq face-remapping-alist (list (list 'default '(:foreground \"red\"))))
+             (setq buffer-display-table (make-char-table 'display-table))
+             (aset buffer-display-table ?a (vector ?x))
+             (setq wrap-prefix (copy-sequence \"ab\"))
+             (defalias 'f1-jit-setcdr
+               (byte-compile
+                (lambda (cell val)
+                  (let ((i 0))
+                    (while (< i 1)
+                      (setcdr cell val)
+                      (setq i (1+ i)))))))
+             (defalias 'f1-jit-aset-vec
+               (byte-compile
+                (lambda (vec ch)
+                  (let ((i 0))
+                    (while (< i 1)
+                      (aset vec 0 ch)
+                      (setq i (1+ i)))))))
+             (defalias 'f1-jit-aset-str
+               (byte-compile
+                (lambda (s ch)
+                  (let ((i 0))
+                    (while (< i 1)
+                      (aset s 0 ch)
+                      (setq i (1+ i)))))))
+             (let ((cell (car face-remapping-alist))
+                   (vec (aref buffer-display-table ?a)))
+               (dotimes (_ 5)
+                 (f1-jit-setcdr cell '(:foreground \"red\"))
+                 (f1-jit-aset-vec vec ?x)
+                 (f1-jit-aset-str wrap-prefix ?a))))
+          t)",
+    )
+    .expect("compile and warm JIT mutators");
+
+    let cons_cell = eval
+        .eval_str("(car face-remapping-alist)")
+        .expect("grab cons cell");
+    let green_val = eval
+        .eval_str("'(:foreground \"green\")")
+        .expect("pre-allocate green face spec");
+    let glyph_vec = eval
+        .eval_str("(aref buffer-display-table ?a)")
+        .expect("grab glyph vector");
+    let wrap_str = eval.eval_str("wrap-prefix").expect("grab wrap-prefix");
+
+    // 1. JIT inline `setcdr` on `face-remapping-alist`.
+    // Call via `apply` (not `eval_str`) so the Lisp reader does not allocate
+    // or mutate conses between the two fingerprint queries and mask a missed
+    // JIT inline store.
+    let fp_cons_0 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(fp_cons_0, fp_cons_0, "initial fingerprint must be Cached");
+    eval.apply(Value::symbol("f1-jit-setcdr"), vec![cons_cell, green_val])
+        .expect("JIT inline setcdr");
+    let fp_cons_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp_cons_1, fp_cons_0,
+        "F1: JIT inline setcdr on face-remapping-alist must be seen by buffer_display_var_fingerprint"
+    );
+
+    // 2. JIT inline vector `aset` on an inner glyph vector inside
+    //    `buffer-display-table`.
+    let fp_vec_0 = eval.buffer_display_var_fingerprint(buf);
+    eval.apply(
+        Value::symbol("f1-jit-aset-vec"),
+        vec![glyph_vec, Value::fixnum(b'y' as i64)],
+    )
+    .expect("JIT inline vector aset");
+    let fp_vec_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp_vec_1, fp_vec_0,
+        "F1: JIT inline vector aset on buffer-display-table glyph vector must be seen by buffer_display_var_fingerprint"
+    );
+
+    // 3. JIT inline string `aset` on `wrap-prefix`.
+    let fp_str_0 = eval.buffer_display_var_fingerprint(buf);
+    eval.apply(
+        Value::symbol("f1-jit-aset-str"),
+        vec![wrap_str, Value::fixnum(b'z' as i64)],
+    )
+    .expect("JIT inline string aset");
+    let fp_str_1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp_str_1, fp_str_0,
+        "F1: JIT inline string aset on wrap-prefix must be seen by buffer_display_var_fingerprint"
+    );
+}
+
+#[test]
+fn mapped_pdump_display_var_jit_inline_setcdr_invalidates_tier2_fingerprint() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("bootstrap -Q evaluator");
+    let buf = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("initial *scratch* buffer");
+
+    // Compile and warm a JIT `setcdr` helper so subsequent calls execute the
+    // JIT inline cons-store barrier against a mapped pdump cons cell.
+    #[cfg(all(feature = "jit", debug_assertions))]
+    let inline_stores_before =
+        neovm_core::emacs_core::eval::Context::jit_inline_heap_stores_emitted_for_test();
+    eval.eval_str(
+        "(eval
+          '(progn
+             (require 'bytecomp)
+             (fset 'dvf-mapped-jit-setcdr
+                   (byte-compile
+                    (lambda (cell val)
+                      (let ((i 0))
+                        (while (< i 1)
+                          (setcdr cell val)
+                          (setq i (1+ i))))
+                      val)))
+             (let ((probe (cons 'a 'b)))
+               (dotimes (_ 1100)
+                 (dvf-mapped-jit-setcdr probe 'c))))
+          t)",
+    )
+    .expect("compile and warm dvf-mapped-jit-setcdr");
+
+    // Precondition 1: `dvf-mapped-jit-setcdr` was actually JIT-compiled and
+    // emitted an inline cons store (not interpreter/bytecode fallback).
+    #[cfg(feature = "jit")]
+    assert!(
+        eval.jit_function_compiled_for_test("dvf-mapped-jit-setcdr"),
+        "precondition: dvf-mapped-jit-setcdr must be JIT-compiled"
+    );
+    #[cfg(all(feature = "jit", debug_assertions))]
+    assert!(
+        neovm_core::emacs_core::eval::Context::jit_inline_heap_stores_emitted_for_test()
+            > inline_stores_before,
+        "precondition: dvf-mapped-jit-setcdr must emit a JIT inline cons store"
+    );
+
+    // Precondition 2: `(car fringe-cursor-alist)` is a mapped pdump cons cell.
+    let head_cell = eval
+        .eval_str("(car fringe-cursor-alist)")
+        .expect("grab mapped fringe-cursor-alist entry");
+    assert!(
+        eval.is_mapped_cons_value_for_test(head_cell),
+        "precondition: (car fringe-cursor-alist) must be a mapped pdump cons cell"
+    );
+
+    // Precondition 3: the mapped cons graph folded into Tier 2's immutable
+    // prefix with `recheck_len == 0` (and subsequent lookup hits Tier 2).
+    let fp0 = eval.buffer_display_var_fingerprint(buf);
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_recheck_len_for_test(buf),
+        Some(0),
+        "precondition: pure mapped-cons display vars must fold into Tier 2 with recheck_len == 0"
+    );
+    let hits_before = eval.display_var_fingerprint_tier2_hits_for_test();
+    assert_eq!(
+        eval.buffer_display_var_fingerprint(buf),
+        fp0,
+        "warm Tier 2 lookup must match initial fingerprint"
+    );
+    assert_eq!(
+        eval.display_var_fingerprint_tier2_hits_for_test(),
+        hits_before + 1,
+        "precondition: second lookup must hit Tier 2"
+    );
+
+    // 1. Mutate the mapped pdump cons cell with a symbol value via JIT setcdr.
+    let slow_before_sym = neovm_value::tagged::gc::barrier_slow_calls_for_test();
+    eval.apply(
+        Value::symbol("dvf-mapped-jit-setcdr"),
+        vec![head_cell, Value::symbol("hollow-rectangle")],
+    )
+    .expect("JIT inline setcdr (symbol) on mapped fringe-cursor-alist");
+    assert!(
+        neovm_value::tagged::gc::barrier_slow_calls_for_test() > slow_before_sym,
+        "precondition: mapped cons JIT inline setcdr (symbol) must hit slow barrier path"
+    );
+    let fp1 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp1, fp0,
+        "JIT inline setcdr (symbol) on mapped pdump fringe-cursor-alist must invalidate Tier 2"
+    );
+
+    // 2. Mutate the same mapped pdump cons cell with a fixnum value (must STILL
+    //    bypass the fixnum card-mark filter via the dump barrier window).
+    let slow_before_fix = neovm_value::tagged::gc::barrier_slow_calls_for_test();
+    eval.apply(
+        Value::symbol("dvf-mapped-jit-setcdr"),
+        vec![head_cell, Value::fixnum(42)],
+    )
+    .expect("JIT inline setcdr (fixnum) on mapped fringe-cursor-alist");
+    assert!(
+        neovm_value::tagged::gc::barrier_slow_calls_for_test() > slow_before_fix,
+        "precondition: mapped cons JIT inline setcdr (fixnum) must hit slow barrier path"
+    );
+    let fp2 = eval.buffer_display_var_fingerprint(buf);
+    assert_ne!(
+        fp2, fp1,
+        "JIT inline setcdr (fixnum) on mapped pdump fringe-cursor-alist must invalidate Tier 2"
+    );
 }

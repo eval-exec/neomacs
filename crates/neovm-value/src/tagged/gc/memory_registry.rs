@@ -198,14 +198,16 @@ impl TaggedHeap {
         std::mem::take(&mut self.ephemeron_records.reclaimed_process_ids)
     }
 
-    /// True when `make_window` has registered a window object for `id`.
-    ///
-    /// The window registry is an unconditional root. A deleted frame that
-    /// owns any such window stays a root too: GNU `mark_window` marks
-    /// `w->frame`.
+    /// Return the registered window object for `id`, if materialized.
     #[doc(hidden)]
-    pub fn window_object_registered(&self, id: u64) -> bool {
-        self.window_registry.contains_key(&id)
+    pub fn registered_window_value(&self, id: u64) -> Option<TaggedValue> {
+        self.window_value(id)
+    }
+
+    /// Return the registered frame object for `id`, if still present.
+    #[doc(hidden)]
+    pub fn registered_frame_value(&self, id: u64) -> Option<TaggedValue> {
+        self.frame_value(id)
     }
 
     /// Arm deleted-frame fields as ephemerons for the next full collection.
@@ -220,13 +222,26 @@ impl TaggedHeap {
         std::mem::take(&mut self.ephemeron_records.reclaimed_frame_ids)
     }
 
+    /// Arm deleted-window fields (for windows of deleted frames) as ephemerons
+    /// for the next full collection.
+    #[doc(hidden)]
+    pub fn arm_deleted_window_ephemerons(&mut self, deleted: Vec<(u64, Vec<TaggedValue>)>) {
+        self.ephemeron_records.deleted_window_ephemerons = deleted.into_iter().collect();
+    }
+
+    /// Take the window ids reclaimed by the last full collection.
+    #[doc(hidden)]
+    pub fn take_reclaimed_window_ids(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.ephemeron_records.reclaimed_window_ids)
+    }
+
     /// Drop an uncommitted explicit-collection arm.
     ///
     /// A collection that panics before its restore commits must not leave
-    /// killed buffers, retired processes, or deleted frames unrooted, and
-    /// must not leave reclaimed ids for a later cycle to apply. Registry
-    /// entries are left as they are. One function clears every kind so the
-    /// three disarms cannot drift.
+    /// killed buffers, retired processes, deleted frames, or deleted windows
+    /// unrooted, and must not leave reclaimed ids for a later cycle to apply.
+    /// Registry entries are left as they are. One function clears every kind
+    /// so the disarms cannot drift.
     #[doc(hidden)]
     pub fn abandon_explicit_ephemerons(&mut self) {
         self.ephemeron_records.retired_process_ephemerons.clear();
@@ -235,6 +250,8 @@ impl TaggedHeap {
         self.ephemeron_records.reclaimed_buffer_ids.clear();
         self.ephemeron_records.deleted_frame_ephemerons.clear();
         self.ephemeron_records.reclaimed_frame_ids.clear();
+        self.ephemeron_records.deleted_window_ephemerons.clear();
+        self.ephemeron_records.reclaimed_window_ids.clear();
     }
 
     /// True when no explicit-collection ephemeron map or reclaimed-id list
@@ -249,6 +266,8 @@ impl TaggedHeap {
             && records.reclaimed_buffer_ids.is_empty()
             && records.deleted_frame_ephemerons.is_empty()
             && records.reclaimed_frame_ids.is_empty()
+            && records.deleted_window_ephemerons.is_empty()
+            && records.reclaimed_window_ids.is_empty()
     }
 
     /// Add one Context's slice to this heap's cycle bank.
@@ -734,9 +753,10 @@ pub(crate) mod b13_test_hooks {
     }
 }
 
-/// Retired-process, killed-buffer, and deleted-frame records armed as
-/// ephemerons for the next explicit full collection, keyed on the process,
-/// buffer, or frame object, plus the ids that collection did not reach.
+/// Retired-process, killed-buffer, deleted-frame, and deleted-window records
+/// armed as ephemerons for the next explicit full collection, keyed on the
+/// process, buffer, frame, or window object, plus the ids that collection did
+/// not reach.
 ///
 /// There is no durable set of reclaimed frame ids. Frame creation mints the
 /// object, and a later missing `frame_registry` entry means reclaimed or
@@ -757,6 +777,11 @@ pub(crate) struct EphemeronRecords {
     pub(crate) deleted_frame_ephemerons: FxHashMap<u64, Vec<TaggedValue>>,
     /// Frame ids whose ephemeron keys were unreachable in the last full cycle.
     pub(crate) reclaimed_frame_ids: Vec<u64>,
+    /// Deleted-window fields (for windows of deleted frames) armed for the next
+    /// stop-the-world full cycle.
+    pub(crate) deleted_window_ephemerons: FxHashMap<u64, Vec<TaggedValue>>,
+    /// Window ids whose ephemeron keys were unreachable in the last full cycle.
+    pub(crate) reclaimed_window_ids: Vec<u64>,
 }
 
 #[cfg(test)]

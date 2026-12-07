@@ -1,20 +1,20 @@
 //! Host-keyed pty-output-versus-child-exit probes.
 //!
-//! On Darwin the last slave-fd close blocks in the tty drain (~600 ms on
-//! macmini macOS 27.0.1) and then discards the slave's unread output; a later
-//! `read(master)` returns 0. Linux keeps the bytes and reports EIO only after
-//! they are drained. GNU closes the parent's `pty_tty` after fork
-//! (src/process.c:2313-2314) and Neomacs drops the slave at the same point
-//! (crates/neovm-system/src/emacs_core/system/process/types.rs:5259-5261), so
-//! the right answer here is the GNU answer on the same host, not one fixed
-//! expectation.
+//! Darwin can discard unread PTY output during the last slave close's tty
+//! drain (~600 ms observed on macmini macOS 27.0.1). Linux keeps queued bytes
+//! until they are read. GNU closes the parent's slave at process.c:2313-2314
+//! in the pinned 31.1 source; keeping an extra slave would change that contract.
 //!
-//! Each row therefore carries two expectations, both derived from the
-//! attested GNU oracle on that host: the Linux snapshots compare Neomacs with
-//! the linux-gtk3 row, and `neovm-oracle-families-macos` selects this module
-//! and runs it in verify mode against the macos-ns oracle. The forms are the
-//! peer's probes 6142 (`probe.el`, `probe2.el`), embedded here rather than
-//! referenced by path.
+//! The child-status rows validate GNU and Neo against each editor's own
+//! measured spawn-to-first-accept history. One invocation can legitimately
+//! reach that accept after the drain while the other reaches it promptly.
+//! Exact token output is always valid; the exact status-only output is allowed
+//! only on Darwin after that invocation's measured late-stall gate. Early loss
+//! and all other status/buffer results remain failures.
+//!
+//! Linux snapshots retain the token. The macOS CI family runs these rows in
+//! verify mode against the attested NS oracle. These forms originate in the
+//! peer's probes 6142 (`probe.el`, `probe2.el`) and stay embedded here.
 //!
 //! The busy wait is deliberate: `sleep-for`/`sit-for` run
 //! `wait_reading_process_output` and would read the output (or observe the
@@ -257,44 +257,173 @@ fn pty_output_read_after_darwin_drain_is_host_keyed() {
     assert_oracle_parity_expect(&late_read_probe("1.5"), expect);
 }
 
-/// `probe2.el`: the settled status and buffer while its pty output was still
-/// unread for 0.3 s. The pre-read `early` status is NOT compared: GNU's
-/// SIGCHLD handler reaps the child, so GNU says `exit` after a pure spin on
-/// Linux while this port says `run` until a wait (ledger 180 §9.1 divergence,
-/// `child_status.rs:140-149`). That gap is a separate FIX item owned
-/// elsewhere; this row deliberately does not record the divergent value as
-/// expected behaviour.
-#[test]
-fn pty_child_status_while_output_unread_is_host_keyed() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    let expect = if cfg!(target_os = "macos") {
-        expect![[
-            r#""OK \"late=exit buffer=\\\"hello-token<NL><NL>Process neo-pty-probe2 finished<NL>\\\"\"""#
-        ]]
-    } else {
-        expect![[
-            r#""OK \"late=exit buffer=\\\"hello-token<NL><NL>Process neo-pty-probe2 finished<NL>\\\"\"""#
-        ]]
-    };
-    assert_oracle_parity_expect(
+/// The Darwin status-only allowance applies to an editor's own measured
+/// spawn-to-first-accept interval. This is the conservative gate from the
+/// attested Darwin probes, not a promise that every later child loses output.
+const DARWIN_STATUS_ONLY_MIN_STALL_SECS: f64 = 0.55;
+
+const CHILD_TOKEN_TRANSCRIPT: &str =
+    r#"OK "late=exit buffer=\"hello-token<NL><NL>Process neo-pty-probe2 finished<NL>\"""#;
+const CHILD_STATUS_ONLY_TRANSCRIPT: &str =
+    r#"OK "late=exit buffer=\"<NL>Process neo-pty-probe2 finished<NL>\"""#;
+
+#[derive(Debug)]
+struct ChildPtyObservation {
+    before_accept_seconds: f64,
+    spawn_call_seconds: f64,
+    accepts_seconds: f64,
+    transcript: String,
+}
+
+fn child_timing_field<'a>(text: &'a str, prefix: &str) -> (f64, &'a str) {
+    let rest = text
+        .strip_prefix(prefix)
+        .unwrap_or_else(|| panic!("missing {prefix:?} in timed PTY result: {text:?}"));
+    let (number, rest) = rest
+        .split_once(' ')
+        .unwrap_or_else(|| panic!("unterminated {prefix:?} in timed PTY result: {text:?}"));
+    let seconds: f64 = number
+        .parse()
+        .unwrap_or_else(|error| panic!("invalid PTY timing {number:?}: {error}"));
+    assert!(
+        seconds.is_finite() && seconds >= 0.0,
+        "invalid PTY timing: {number:?}"
+    );
+    (seconds, rest)
+}
+
+impl ChildPtyObservation {
+    fn parse(transcript: &str) -> Self {
+        let fields = transcript
+            .strip_prefix("OK \"")
+            .unwrap_or_else(|| panic!("timed PTY probe did not return a string: {transcript:?}"));
+        let (before_accept_seconds, fields) = child_timing_field(fields, "stall=");
+        let (spawn_call_seconds, fields) = child_timing_field(fields, "spawn=");
+        let (accepts_seconds, fields) = child_timing_field(fields, "accepts=");
+        assert!(
+            spawn_call_seconds <= before_accept_seconds,
+            "PTY spawn exceeds pre-accept interval: {transcript:?}"
+        );
+        Self {
+            before_accept_seconds,
+            spawn_call_seconds,
+            accepts_seconds,
+            transcript: format!("OK \"{fields}"),
+        }
+    }
+
+    fn assert_output(&self) {
+        // GNU closes the parent's slave at process.c:2313-2314. Its NS oracle
+        // can lose the token after an unread busy wait on Darwin. Accept only
+        // that exact status-only payload, on Darwin, after THIS editor's own
+        // measured stall. Prompt loss and every other payload remain errors.
+        let expected = if cfg!(target_os = "macos")
+            && self.before_accept_seconds >= DARWIN_STATUS_ONLY_MIN_STALL_SECS
+            && self.transcript == CHILD_STATUS_ONLY_TRANSCRIPT
+        {
+            CHILD_STATUS_ONLY_TRANSCRIPT
+        } else {
+            CHILD_TOKEN_TRANSCRIPT
+        };
+        assert_eq!(
+            self.transcript, expected,
+            "invalid timed PTY result: {self:?}"
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ChildProbeEditor {
+    Gnu,
+    Neo,
+}
+
+fn observe_child_probe(form: &str, editor: ChildProbeEditor) -> ChildPtyObservation {
+    let start = std::time::Instant::now();
+    let transcript = match editor {
+        ChildProbeEditor::Gnu => run_oracle_eval(form),
+        ChildProbeEditor::Neo => run_neovm_eval(form),
+    }
+    .expect("timed child PTY probe should run");
+    let evaluation_seconds = start.elapsed().as_secs_f64();
+    let observation = ChildPtyObservation::parse(&transcript);
+    eprintln!(
+        "pty-unread {editor:?}: evaluation={evaluation_seconds:.6}s spawn={:.6}s after-spawn-to-accept={:.6}s accepts={:.6}s outside-measured-spans={:.6}s transcript={:?}",
+        observation.spawn_call_seconds,
+        observation.before_accept_seconds - observation.spawn_call_seconds,
+        observation.accepts_seconds,
+        evaluation_seconds - observation.before_accept_seconds - observation.accepts_seconds,
+        observation.transcript,
+    );
+    observation
+}
+
+fn child_status_probe(extra_wait: &str) -> String {
+    format!(
         r##"(let* ((buf (get-buffer-create " *neo-pty-probe2*"))
-               (proc (make-process :name "neo-pty-probe2"
-                                   :buffer buf
-                                   :connection-type 'pty
-                                   :command (list "echo" "hello-token"))))
+                  (spawn-start (float-time))
+                  (proc (make-process :name "neo-pty-probe2"
+                                      :buffer buf
+                                      :connection-type 'pty
+                                      :command (list "echo" "hello-token")))
+                  (spawn-end (float-time)))
   (unwind-protect
       (progn
         (set-process-query-on-exit-flag proc nil)
         (let ((end (+ (float-time) 0.3)))
           (while (< (float-time) end)))
-        (accept-process-output proc 1)
-        (accept-process-output nil 0.3)
-        (format "late=%S buffer=%S"
-                (process-status proc)
-                (replace-regexp-in-string
-                 "\r?\n" "<NL>"
-                 (with-current-buffer buf (buffer-string)))))
-    (when (buffer-live-p buf) (kill-buffer buf))))"##,
-        expect,
-    );
+        (let ((end (+ (float-time) {extra_wait})))
+          (while (< (float-time) end)))
+        (let ((first-accept (float-time)))
+          (accept-process-output proc 1)
+          (accept-process-output nil 0.3)
+          (let ((after-accepts (float-time)))
+            (format "stall=%.9f spawn=%.9f accepts=%.9f late=%S buffer=%S"
+                    (- first-accept spawn-start)
+                    (- spawn-end spawn-start)
+                    (- after-accepts first-accept)
+                    (process-status proc)
+                    (replace-regexp-in-string
+                     "\r?\n" "<NL>"
+                     (with-current-buffer buf (buffer-string)))))))
+    (when (buffer-live-p buf) (kill-buffer buf))))"##
+    )
+}
+
+fn assert_child_status_probe(extra_wait: &str) {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = child_status_probe(extra_wait);
+    match OracleMode::from_env() {
+        OracleMode::Snapshot => observe_child_probe(&form, ChildProbeEditor::Neo).assert_output(),
+        OracleMode::Refresh => observe_child_probe(&form, ChildProbeEditor::Gnu).assert_output(),
+        OracleMode::Verify | OracleMode::Live => {
+            let gnu = observe_child_probe(&form, ChildProbeEditor::Gnu);
+            let neo = observe_child_probe(&form, ChildProbeEditor::Neo);
+            gnu.assert_output();
+            neo.assert_output();
+            if neo.before_accept_seconds > gnu.before_accept_seconds * 2.0 + 0.05 {
+                eprintln!(
+                    "pty-unread latency: Neo reached its first accept later than GNU: neo={neo:?}, gnu={gnu:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Settle status and buffer after leaving PTY output unread. Compare each
+/// editor with the contract for its own measured history: cross-editor
+/// equality is invalid when only one side crossed Darwin's drain window.
+/// The pre-read status remains outside this row: GNU can reap during a pure
+/// spin while Neo's deferred child-status path still reports run until a wait.
+#[test]
+fn pty_child_status_while_output_unread_is_host_keyed() {
+    assert_child_status_probe("0");
+}
+
+/// GNU/Darwin can discard the unread token after the controlled extra busy wait;
+/// GNU/Linux retains it. The old shared token expectation fails on the NS
+/// oracle here. This exercises the delayed arm without relying on host load.
+#[test]
+fn pty_child_status_while_output_unread_after_extra_delay_is_host_keyed() {
+    assert_child_status_probe("0.8");
 }

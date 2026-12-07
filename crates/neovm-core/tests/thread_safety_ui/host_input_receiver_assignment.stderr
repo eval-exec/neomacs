@@ -4,4 +4,4 @@ error[E0609]: no field `input_rx` on type `&mut neovm_core::Context`
 5 |     context.input_rx = Some(receiver);
   |             ^^^^^^^^ unknown field
   |
-  = note: available fields are: `edit`, `quit_requested`, `input_progress`, `redisplay_fn`, `redisplay_prepare_fn` ... and 5 others
+  = note: available fields are: `edit`, `quit_requested`, `input_progress`, `redisplay_fn`, `redisplay_prepare_fn` ... and 4 others

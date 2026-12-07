@@ -328,10 +328,10 @@ impl TimerContextExt for neovm_eval::emacs_core::eval::Context {
         // The GcRoot is popped by unbind_to together with the specbind.
         self.push_specpdl_root(saved_deactivate_mark);
 
-        let result = (|| {
-            self.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-quit"), Value::T)?;
-            self.apply(callback, args)
-        })();
+        let result = self.run_main_lisp_in_read_char(|ctx| {
+            ctx.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-quit"), Value::T)?;
+            ctx.apply(callback, args)
+        });
         if let Some(buffer_id) = saved_current_buffer {
             self.restore_current_buffer_if_live(buffer_id);
         }

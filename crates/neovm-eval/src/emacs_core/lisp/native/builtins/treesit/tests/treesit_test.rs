@@ -2274,3 +2274,357 @@ fn treesit_pure_predicate_parser_rejects_lisp_and_cyclic_shapes() {
         );
     }
 }
+
+/// Source contract: pinned GNU treesit.c compares timestamp for `outdated`
+/// before treesit_check_node. Attested GNU 31.1 also checks live/type errors
+/// after reparsing; the internal invalidation case tests the epoch invariant.
+#[test]
+fn treesit_outdated_predicate_survives_reparse_raw_retirement() {
+    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
+    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial root");
+    let parser_id = runtime::parser_id(parser).expect("parser id");
+    let node_id = runtime::node_id(root).expect("intrinsic node id");
+    let (generation0, epoch0) = {
+        let entry = eval.treesit.parser(parser_id).expect("parser");
+        (entry.generation(), entry.reparse_epoch())
+    };
+    assert!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+            .expect("initial outdated predicate")
+            .is_nil()
+    );
+    assert_eq!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("live")])
+            .expect("initial live predicate"),
+        Value::T
+    );
+    assert_eq!(
+        builtin_treesit_node_type(&mut eval, vec![root]).expect("initial type"),
+        Value::string("document")
+    );
+
+    eval.eval_str("(progn (goto-char (point-max)) (insert \" \"))")
+        .expect("edit without forcing a reparse");
+    {
+        let entry = eval.treesit.parser(parser_id).expect("edited parser");
+        assert!(entry.generation() > generation0);
+        assert_eq!(
+            entry.reparse_epoch(),
+            epoch0,
+            "editing alone is not a reparse"
+        );
+    }
+    assert!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+            .expect("edited node remains epoch-current")
+            .is_nil()
+    );
+    assert_eq!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("live")])
+            .expect("edited live predicate"),
+        Value::T
+    );
+    assert_eq!(
+        builtin_treesit_node_type(&mut eval, vec![root]).expect("edited type"),
+        Value::string("document")
+    );
+
+    builtin_treesit_parser_changed_regions(&mut eval, vec![parser]).expect("force reparse");
+    {
+        let entry = eval.treesit.parser(parser_id).expect("reparsed parser");
+        assert!(entry.generation() > generation0);
+        assert!(entry.reparse_epoch() > epoch0);
+    }
+    assert!(
+        eval.treesit.node(node_id).is_none(),
+        "retired raw node must stay absent"
+    );
+    assert_eq!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+            .expect("metadata-only outdated predicate after raw retirement"),
+        Value::T
+    );
+    expect_signal(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("live")]),
+        "treesit-node-outdated",
+    );
+    expect_signal(
+        builtin_treesit_node_type(&mut eval, vec![root]),
+        "treesit-node-outdated",
+    );
+
+    let fresh = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("fresh root");
+    assert!(
+        builtin_treesit_node_check(&mut eval, vec![fresh, Value::symbol("outdated")])
+            .expect("fresh outdated predicate")
+            .is_nil()
+    );
+    assert_eq!(
+        builtin_treesit_node_check(&mut eval, vec![fresh, Value::symbol("live")])
+            .expect("fresh live predicate"),
+        Value::T
+    );
+    assert_eq!(
+        builtin_treesit_node_type(&mut eval, vec![fresh]).expect("fresh type"),
+        Value::string("document")
+    );
+    assert!(
+        eval.treesit.node(node_id).is_none(),
+        "observing predicates cannot restore stale raw nodes"
+    );
+}
+
+/// Losing safe raw access is distinct from advancing the GNU node timestamp.
+#[test]
+fn treesit_outdated_predicate_uses_epoch_after_raw_invalidation_without_reparse() {
+    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
+    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial root");
+    let parser_id = runtime::parser_id(parser).expect("parser id");
+    let node_id = runtime::node_id(root).expect("intrinsic node id");
+    let (buffer_id, generation0, epoch0) = {
+        let entry = eval.treesit.parser(parser_id).expect("parser");
+        (
+            entry.orig_buffer_id(),
+            entry.generation(),
+            entry.reparse_epoch(),
+        )
+    };
+    // Deliberately bypass the normal edit seam for the first change. The next
+    // edit must take BufferEditAction::Invalidate because the tree's accepted
+    // content revision no longer matches the pending edit's starting revision.
+    eval.edit
+        .buffers
+        .get_mut(buffer_id)
+        .expect("buffer")
+        .insert(" ");
+    {
+        let buffer = eval.edit.buffers.get(buffer_id).expect("buffer");
+        let end = buffer.accessible_emacs_byte_range().end();
+        eval.treesit
+            .begin_buffer_edit(buffer_id, buffer, EmacsByteRange::new(end, end));
+    }
+    eval.edit
+        .buffers
+        .get_mut(buffer_id)
+        .expect("buffer")
+        .insert(" ");
+    {
+        let buffer = eval.edit.buffers.get(buffer_id).expect("buffer");
+        eval.treesit.finish_buffer_edit(
+            buffer_id,
+            buffer,
+            buffer.accessible_emacs_byte_range().end(),
+        );
+    }
+    {
+        let entry = eval.treesit.parser(parser_id).expect("invalidated parser");
+        assert!(entry.generation() > generation0);
+        assert_eq!(
+            entry.reparse_epoch(),
+            epoch0,
+            "invalidation alone is not reparse"
+        );
+    }
+    assert!(
+        eval.treesit.node(node_id).is_none(),
+        "safety invalidation purges raw entry"
+    );
+    assert!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+            .expect("timestamp predicate is independent of raw availability")
+            .is_nil()
+    );
+    expect_signal(
+        builtin_treesit_node_type(&mut eval, vec![root]),
+        "treesit-node-outdated",
+    );
+    builtin_treesit_parser_changed_regions(&mut eval, vec![parser]).expect("force reparse");
+    assert!(
+        eval.treesit
+            .parser(parser_id)
+            .expect("parser")
+            .reparse_epoch()
+            > epoch0
+    );
+    assert_eq!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+            .expect("actual reparse makes old node outdated"),
+        Value::T
+    );
+    assert!(
+        eval.treesit.node(node_id).is_none(),
+        "metadata checks never resurrect raw entries"
+    );
+}
+
+#[test]
+fn treesit_node_identity_metadata_keeps_full_u64_epoch() {
+    let (_eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
+    for epoch in [0, u64::MAX] {
+        let node = runtime::make_node_value(123, parser, epoch);
+        let metadata =
+            runtime::node_metadata(node).expect("intrinsic metadata without raw registry");
+        assert_eq!(metadata.parser(), parser);
+        assert_eq!(metadata.reparse_epoch(), epoch);
+        assert_eq!(runtime::node_id(node), Some(123));
+    }
+}
+
+#[test]
+fn treesit_unchanged_edit_clean_keeps_nodes_current() {
+    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
+    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial root");
+    let parser_id = runtime::parser_id(parser).expect("parser id");
+    let node_id = runtime::node_id(root).expect("node id");
+    let (buffer_id, generation, epoch, freshness) = {
+        let entry = eval.treesit.parser(parser_id).expect("parser");
+        assert!(matches!(entry.freshness(), ParserFreshness::Clean(_)));
+        (
+            entry.orig_buffer_id(),
+            entry.generation(),
+            entry.reparse_epoch(),
+            entry.freshness(),
+        )
+    };
+    {
+        let buffer = eval.edit.buffers.get(buffer_id).expect("buffer");
+        let end = buffer.accessible_emacs_byte_range().end();
+        eval.treesit
+            .begin_buffer_edit(buffer_id, buffer, EmacsByteRange::new(end, end));
+    }
+    assert!(eval.treesit.has_pending_edit(buffer_id));
+    {
+        let buffer = eval.edit.buffers.get(buffer_id).expect("unchanged buffer");
+        eval.treesit.finish_buffer_edit(
+            buffer_id,
+            buffer,
+            buffer.accessible_emacs_byte_range().end(),
+        );
+    }
+    assert!(
+        !eval.treesit.has_pending_edit(buffer_id),
+        "unchanged edit still consumes its transaction"
+    );
+    {
+        let entry = eval
+            .treesit
+            .parser(parser_id)
+            .expect("parser after unchanged edit");
+        assert_eq!(
+            entry.generation(),
+            generation,
+            "unchanged clean edit must not advance generation"
+        );
+        assert_eq!(entry.reparse_epoch(), epoch);
+        assert_eq!(
+            entry.freshness(),
+            freshness,
+            "unchanged edit must leave parser clean"
+        );
+    }
+    assert!(
+        eval.treesit.node(node_id).is_some(),
+        "unchanged edit retains current raw node"
+    );
+    assert!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+            .expect("current node")
+            .is_nil()
+    );
+    assert_eq!(
+        builtin_treesit_node_type(&mut eval, vec![root]).expect("node remains readable"),
+        Value::string("document")
+    );
+    assert!(
+        builtin_treesit_parser_changed_regions(&mut eval, vec![parser])
+            .expect("unchanged regions")
+            .is_nil()
+    );
+    assert_eq!(
+        eval.treesit
+            .parser(parser_id)
+            .expect("clean parser")
+            .reparse_epoch(),
+        epoch
+    );
+    assert!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+            .expect("still current after parse request")
+            .is_nil()
+    );
+}
+
+#[test]
+fn treesit_unchanged_edit_keeps_prior_reparse_pending() {
+    let (mut eval, parser) = eval_with_json_parser(r#"{"a": 1}"#);
+    let root = builtin_treesit_parser_root_node(&mut eval, vec![parser]).expect("initial root");
+    let parser_id = runtime::parser_id(parser).expect("parser id");
+    let epoch = eval
+        .treesit
+        .parser(parser_id)
+        .expect("parser")
+        .reparse_epoch();
+    eval.eval_str(r#"(progn (goto-char (point-max)) (insert " "))"#)
+        .expect("real tracked edit");
+    let (buffer_id, generation, pending) = {
+        let entry = eval.treesit.parser(parser_id).expect("edited parser");
+        assert!(matches!(
+            entry.freshness(),
+            ParserFreshness::ReparsePending(_)
+        ));
+        (
+            entry.orig_buffer_id(),
+            entry.generation(),
+            entry.freshness(),
+        )
+    };
+    {
+        let buffer = eval.edit.buffers.get(buffer_id).expect("buffer");
+        let end = buffer.accessible_emacs_byte_range().end();
+        eval.treesit
+            .begin_buffer_edit(buffer_id, buffer, EmacsByteRange::new(end, end));
+    }
+    assert!(eval.treesit.has_pending_edit(buffer_id));
+    {
+        let buffer = eval.edit.buffers.get(buffer_id).expect("unchanged buffer");
+        eval.treesit.finish_buffer_edit(
+            buffer_id,
+            buffer,
+            buffer.accessible_emacs_byte_range().end(),
+        );
+    }
+    assert!(!eval.treesit.has_pending_edit(buffer_id));
+    {
+        let entry = eval.treesit.parser(parser_id).expect("pending parser");
+        assert_eq!(
+            entry.generation(),
+            generation,
+            "unchanged pending edit must not advance generation"
+        );
+        assert_eq!(
+            entry.freshness(),
+            pending,
+            "no-op must preserve prior reparse pending state"
+        );
+        assert_eq!(entry.reparse_epoch(), epoch);
+    }
+    assert!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+            .expect("real edit has not reparsed yet")
+            .is_nil()
+    );
+    builtin_treesit_parser_changed_regions(&mut eval, vec![parser])
+        .expect("complete prior real edit");
+    assert!(
+        eval.treesit
+            .parser(parser_id)
+            .expect("reparsed parser")
+            .reparse_epoch()
+            > epoch
+    );
+    assert_eq!(
+        builtin_treesit_node_check(&mut eval, vec![root, Value::symbol("outdated")])
+            .expect("real edit still causes eventual reparse"),
+        Value::T
+    );
+}

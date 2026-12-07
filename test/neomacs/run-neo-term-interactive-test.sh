@@ -109,7 +109,7 @@ require_gui_probe_tools
 
 echo "Starting Neomacs with neo-term interactive test..."
 
-RUST_LOG=neomacs_display=debug ./target/release/neomacs -Q \
+RUST_LOG=neomacs_display=debug ./target/release-fast/neomacs -Q \
     -l test/neomacs/neo-term-interactive-test.el >"$LOG" 2>&1 &
 EMACS_PID=$!
 

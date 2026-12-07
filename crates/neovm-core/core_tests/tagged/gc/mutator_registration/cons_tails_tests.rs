@@ -7,6 +7,7 @@ use crate::tagged::gc::mutator_registration::era_fixtures::EraFixtureExt;
 use crate::tagged::transport::SharedRoot;
 use crate::tagged::value::TaggedValue as Value;
 use neovm_eval::test_support::authority::WorldProofEra as ParallelHeapEra;
+use neovm_value::test_support::authority::poison_registry_for_test;
 use std::collections::HashSet;
 use std::sync::mpsc;
 use std::thread;
@@ -36,38 +37,81 @@ fn retire(owner: Mutator<'_>) {
 // Their admission retry contracts are audited independently of these histories.
 mod contended {
     use super::*;
+    use std::time::{Duration, Instant};
 
+    const RETRY_DEADLINE: Duration = Duration::from_secs(60);
+
+    #[track_caller]
     pub(super) fn retry_registration<T>(mut f: impl FnMut() -> Result<T, RegistrationError>) -> T {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match f() {
                 Ok(value) => return value,
-                Err(RegistrationError::Busy) => thread::yield_now(),
-                Err(error) => panic!("tails registration: {error:?}"),
+                Err(RegistrationError::Busy) if Instant::now() < deadline => thread::yield_now(),
+                Err(RegistrationError::Busy) => panic!(
+                    "tails registration retry timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(error) => panic!("tails registration at {caller}: {error:?}"),
             }
         }
     }
+    #[track_caller]
     pub(super) fn retry<T>(mut f: impl FnMut() -> Result<T, RendezvousError>) -> T {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match f() {
                 Ok(value) => return value,
-                Err(RendezvousError::Busy) => thread::yield_now(),
-                Err(error) => panic!("tails protocol: {error:?}"),
+                Err(RendezvousError::Busy) if Instant::now() < deadline => thread::yield_now(),
+                Err(RendezvousError::Busy) => panic!(
+                    "tails protocol retry timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(error) => panic!("tails protocol at {caller}: {error:?}"),
             }
         }
     }
+    #[track_caller]
     pub(super) fn activate<'era>(
         mut permit: MutatorPermit<'era>,
         heap: HeapIdentity,
         id: u64,
     ) -> Mutator<'era> {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match permit.activate(heap, id) {
                 Ok(owner) => return owner,
-                Err(failure) if failure.reason == RegistrationError::Busy => {
+                Err(failure)
+                    if failure.reason == RegistrationError::Busy && Instant::now() < deadline =>
+                {
                     permit = failure.into_permit();
                     thread::yield_now();
                 }
-                Err(failure) => panic!("activate tails owner: {:?}", failure.reason),
+                Err(failure) if failure.reason == RegistrationError::Busy => panic!(
+                    "activate tails owner timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("activate tails owner at {caller}: {:?}", failure.reason),
+            }
+        }
+    }
+    #[track_caller]
+    pub(super) fn retire(mut owner: Mutator<'_>) {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
+        loop {
+            match owner.retire_rooted(&[]) {
+                Ok(()) => return,
+                Err(failure)
+                    if failure.reason == RendezvousError::Busy && Instant::now() < deadline =>
+                {
+                    owner = failure.into_owner();
+                    thread::yield_now();
+                }
+                Err(failure) if failure.reason == RendezvousError::Busy => panic!(
+                    "retire tails owner timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("retire tails owner at {caller}: {:?}", failure.reason),
             }
         }
     }
@@ -77,27 +121,23 @@ mod contended {
     ) -> R {
         super::run_body(owner.run_access_after_resume_drain().unwrap(), body)
     }
+    #[track_caller]
     pub(super) fn complete(mut stopped: AllStopped<'_>) {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match stopped.complete() {
                 Ok(()) => return,
-                Err(failure) if failure.reason == RendezvousError::Busy => {
+                Err(failure)
+                    if failure.reason == RendezvousError::Busy && Instant::now() < deadline =>
+                {
                     stopped = failure.into_stopped();
                     thread::yield_now();
                 }
-                Err(failure) => panic!("complete tails stop: {:?}", failure.reason),
-            }
-        }
-    }
-    pub(super) fn retire(mut owner: Mutator<'_>) {
-        loop {
-            match owner.retire_rooted(&[]) {
-                Ok(()) => return,
-                Err(failure) if failure.reason == RendezvousError::Busy => {
-                    owner = failure.into_owner();
-                    thread::yield_now();
-                }
-                Err(failure) => panic!("retire tails owner: {:?}", failure.reason),
+                Err(failure) if failure.reason == RendezvousError::Busy => panic!(
+                    "complete tails stop timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("complete tails stop at {caller}: {:?}", failure.reason),
             }
         }
     }
@@ -278,7 +318,16 @@ fn two_owners_carve_disjoint_exclusive_tails() {
             era.register(1815, 8).unwrap(),
         ];
         let (tx, rx) = mpsc::channel();
+        struct PoisonOnUnwind<'a, 'heap>(&'a ParallelHeapEra<'heap>);
+        impl Drop for PoisonOnUnwind<'_, '_> {
+            fn drop(&mut self) {
+                if thread::panicking() {
+                    poison_registry_for_test(self.0);
+                }
+            }
+        }
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             // Drop the keeper's wake sender before scope joins on unwind, so
             // an assertion or owner failure cannot strand a peer in recv().
             let (go, go_rx) = mpsc::channel();
@@ -289,7 +338,7 @@ fn two_owners_carve_disjoint_exclusive_tails() {
                 let (cars, nil) = (&cars, &nil);
                 let heap = era.heap_identity();
                 scope.spawn(move || {
-                    let mut owner = activate(permit, heap, 1814 + index as u64);
+                    let mut owner = contended::activate(permit, heap, 1814 + index as u64);
                     let words = with_run(&mut owner, |run| {
                         let mut words = Vec::new();
                         for _ in 0..200 {
@@ -319,7 +368,7 @@ fn two_owners_carve_disjoint_exclusive_tails() {
                             Err(error) => panic!("resume tails owner: {error:?}"),
                         }
                     }
-                    retire(owner);
+                    contended::retire(owner);
                 });
             }
             drop(tx);

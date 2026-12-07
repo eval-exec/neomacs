@@ -22,7 +22,7 @@ pub use selection::{builtin_handle_switch_frame, builtin_select_frame};
 
 use super::window_cmds::{
     DeleteFrameMode, FRAME_TEXT_LINES_PARAM, FRAME_TOTAL_COLS_PARAM, FRAME_TOTAL_LINES_PARAM,
-    FrameResizeRequest, FrameSizeParam, MIN_FRAME_TEXT_LINES, OtherFramePurpose,
+    FrameResizeRequest, FrameSizeParam, MIN_FRAME_TEXT_LINES, OtherFramePurpose, ResolvedFrame,
     adjust_frame_glyph_matrices, delete_frame_owned, ensure_selected_frame_id_in_state, expect_int,
     frame_is_top_level_non_window, frame_name_parameter_value, frame_non_text_total_height_pixels,
     frame_non_text_total_width_pixels_in_state, frame_realized_lines, frame_size_param_to_cells,
@@ -31,12 +31,13 @@ use super::window_cmds::{
     host_outer_non_text_height_pixels, make_frame_plain_on_terminal,
     note_explicit_tool_bar_omission, other_frames_in_state, parse_frame_size_param,
     remember_selected_window_point_in_state, request_live_gui_frame_resize, resize_live_gui_frame,
-    resolve_frame_id, resolve_frame_id_in_state, selected_frame_impl, set_frame_text_size,
-    stringish_value, sync_selected_window_buffer_in_state,
+    resolve_any_frame_id, resolve_any_frame_id_in_state, resolve_frame_id,
+    resolve_frame_id_in_state, selected_frame_impl, set_frame_text_size, stringish_value,
+    sync_selected_window_buffer_in_state,
 };
-use crate::window::FrameManager;
 #[cfg(target_os = "linux")]
 use crate::window::ToolkitToolBar;
+use crate::window::{DeletedFrameGeometry, FrameManager};
 use crate::window::{
     FrameDivider, FrameFullscreen, FrameId, FrameParam, FrameParamKey, FrameVisibility,
 };
@@ -189,13 +190,10 @@ pub fn builtin_redirect_frame_focus(
 ) -> EvalResult {
     expect_min_args("redirect-frame-focus", &args, 1)?;
     expect_max_args("redirect-frame-focus", &args, 2)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
     let focus_frame = if let Some(value) = args.get(1) {
         if value.is_nil() {
             Value::NIL
@@ -211,6 +209,9 @@ pub fn builtin_redirect_frame_focus(
         }
     } else {
         Value::NIL
+    };
+    let ResolvedFrame::Live(fid) = resolved else {
+        return Ok(Value::NIL);
     };
     let frame = eval
         .frame_manager_mut()
@@ -467,63 +468,8 @@ pub fn builtin_visible_frame_list(
 /// `(frame-char-height &optional FRAME)` -> integer.
 ///
 /// GNU Emacs returns the default character height in pixels for FRAME.
-#[doc(hidden)]
-pub fn builtin_frame_char_height(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: &[Value],
-) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    expect_max_args("frame-char-height", &args, 1)?;
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
-    let ch = frames.get(fid).map(|f| f.char_height as i64).unwrap_or(16);
-    Ok(Value::fixnum(ch))
-}
-
-/// `(frame-char-width &optional FRAME)` -> integer.
-///
-/// GNU Emacs returns the default character width in pixels for FRAME.
-#[doc(hidden)]
-pub fn builtin_frame_char_width(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: &[Value],
-) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    expect_max_args("frame-char-width", &args, 1)?;
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
-    let cw = frames.get(fid).map(|f| f.char_width as i64).unwrap_or(8);
-    Ok(Value::fixnum(cw))
-}
-
-/// `(frame-native-height &optional FRAME)` -> integer.
-#[doc(hidden)]
-pub fn builtin_frame_native_height(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_max_args("frame-native-height", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
-    eval.sync_pending_resize_events();
-    let frame = eval
-        .frame_manager()
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
+fn live_frame_native_height(frame: &crate::window::Frame) -> i64 {
+    if frame_uses_window_system_pixels(frame) {
         // GNU's Gtk+ and NS builds report the native frame without the menu
         // and tool bars (src/frame.c:4401-4418), the same bars `frame-edges`
         // and `frame-outer-height` include.  Neomacs paints those bars inside
@@ -539,7 +485,162 @@ pub fn builtin_frame_native_height(
         frame.height.saturating_sub(external_bar_height) as i64
     } else {
         frame_total_lines(frame)
-    }))
+    }
+}
+
+fn live_frame_native_width(frame: &crate::window::Frame) -> i64 {
+    if frame_uses_window_system_pixels(frame) {
+        frame.width as i64
+    } else {
+        frame_total_cols(frame)
+    }
+}
+
+fn live_frame_text_cols(frame: &crate::window::Frame) -> i64 {
+    if frame_uses_window_system_pixels(frame) {
+        frame
+            .active_pending_gui_resize()
+            .map_or_else(|| frame_total_cols(frame), |pending| pending.committed_cols)
+    } else {
+        frame_total_cols(frame)
+    }
+}
+
+fn live_frame_text_lines(frame: &crate::window::Frame) -> i64 {
+    if frame_uses_window_system_pixels(frame) {
+        frame.active_pending_gui_resize().map_or_else(
+            || {
+                let char_height = frame.char_height.max(1.0);
+                ((frame_text_height_pixels(frame) as f32) / char_height)
+                    .floor()
+                    .max(1.0) as i64
+            },
+            |pending| pending.committed_lines,
+        )
+    } else {
+        frame_text_lines(frame)
+    }
+}
+
+fn live_frame_text_width(frames: &FrameManager, fid: FrameId, frame: &crate::window::Frame) -> i64 {
+    if frame_uses_window_system_pixels(frame) {
+        frame.active_pending_gui_resize().map_or_else(
+            || frame_text_width_pixels_in_state(frames, fid) as i64,
+            |pending| i64::from(pending.committed_text_width),
+        )
+    } else {
+        frame_text_cols(frame)
+    }
+}
+
+fn live_frame_text_height(frame: &crate::window::Frame) -> i64 {
+    if frame_uses_window_system_pixels(frame) {
+        frame.active_pending_gui_resize().map_or_else(
+            || frame_text_height_pixels(frame) as i64,
+            |pending| i64::from(pending.committed_text_height),
+        )
+    } else {
+        frame_text_lines(frame)
+    }
+}
+
+/// Snapshot display-layer geometry for a live frame immediately before
+/// deletion so `decode_any_frame` geometry accessors report the same values
+/// after `delete-frame`, matching GNU `struct frame` field retention.
+fn capture_deleted_frame_geometry(
+    frames: &FrameManager,
+    fid: FrameId,
+) -> Option<DeletedFrameGeometry> {
+    let frame = frames.get(fid)?;
+    Some(DeletedFrameGeometry {
+        char_height: frame.char_height as i64,
+        char_width: frame.char_width as i64,
+        native_width: live_frame_native_width(frame),
+        native_height: live_frame_native_height(frame),
+        text_cols: live_frame_text_cols(frame),
+        text_lines: live_frame_text_lines(frame),
+        total_cols: frame_total_cols(frame),
+        total_lines: frame_total_lines(frame),
+        text_width: live_frame_text_width(frames, fid, frame),
+        text_height: live_frame_text_height(frame),
+        scroll_bar_width: frame.vertical_scroll_bar_area_width(),
+        scroll_bar_height: frame.horizontal_scroll_bar_area_height(),
+        fringe_width: frame.total_fringe_width(),
+        child_frame_border_width: frame.frame_child_frame_border_width(),
+        internal_border_width: frame.internal_border_width(),
+        right_divider_width: frame.effective_divider_width(FrameDivider::Right),
+        bottom_divider_width: frame.effective_divider_width(FrameDivider::Bottom),
+    })
+}
+
+/// Delete `fid` while capturing its display-layer geometry snapshot atomically
+/// into the immutable [`crate::window::DeletedFrameTombstone`].
+pub(crate) fn delete_frame_capturing_geometry(
+    frames: &mut FrameManager,
+    fid: FrameId,
+) -> crate::window::FrameDeletion {
+    let geometry = capture_deleted_frame_geometry(frames, fid);
+    frames.delete_frame_with_geometry(fid, geometry)
+}
+
+#[doc(hidden)]
+pub fn builtin_frame_char_height(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    expect_max_args("frame-char-height", &args, 1)?;
+    match resolve_any_frame_id_in_state(frames, &mut buffers, args.first())? {
+        ResolvedFrame::Live(fid) => {
+            let ch = frames.get(fid).map(|f| f.char_height as i64).unwrap_or(16);
+            Ok(Value::fixnum(ch))
+        }
+        ResolvedFrame::Dead(tombstone) => Ok(Value::fixnum(tombstone.geometry().char_height)),
+    }
+}
+
+/// `(frame-char-width &optional FRAME)` -> integer.
+///
+/// GNU Emacs returns the default character width in pixels for FRAME.
+#[doc(hidden)]
+pub fn builtin_frame_char_width(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: &[Value],
+) -> EvalResult {
+    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    expect_max_args("frame-char-width", &args, 1)?;
+    match resolve_any_frame_id_in_state(frames, &mut buffers, args.first())? {
+        ResolvedFrame::Live(fid) => {
+            let cw = frames.get(fid).map(|f| f.char_width as i64).unwrap_or(8);
+            Ok(Value::fixnum(cw))
+        }
+        ResolvedFrame::Dead(tombstone) => Ok(Value::fixnum(tombstone.geometry().char_width)),
+    }
+}
+
+/// `(frame-native-height &optional FRAME)` -> integer.
+#[doc(hidden)]
+pub fn builtin_frame_native_height(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    expect_max_args("frame-native-height", &args, 1)?;
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let fid = match resolved {
+        ResolvedFrame::Live(fid) => fid,
+        ResolvedFrame::Dead(tombstone) => {
+            return Ok(Value::fixnum(tombstone.geometry().native_height));
+        }
+    };
+    eval.sync_pending_resize_events();
+    let frame = eval
+        .frame_manager()
+        .get(fid)
+        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+    Ok(Value::fixnum(live_frame_native_height(frame)))
 }
 
 /// `(frame-native-width &optional FRAME)` -> integer.
@@ -549,13 +650,16 @@ pub fn builtin_frame_native_width(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("frame-native-width", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let fid = match resolved {
+        ResolvedFrame::Live(fid) => fid,
+        ResolvedFrame::Dead(tombstone) => {
+            return Ok(Value::fixnum(tombstone.geometry().native_width));
+        }
+    };
     eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
@@ -579,11 +683,7 @@ pub fn builtin_frame_native_width(
             frame.fixed_parameter(crate::window::FrameQueryParam::WindowSystem)
         );
     }
-    Ok(Value::fixnum(if uses_window_system_pixels {
-        frame.width as i64
-    } else {
-        frame_total_cols(frame)
-    }))
+    Ok(Value::fixnum(live_frame_native_width(frame)))
 }
 
 /// `(frame-text-cols &optional FRAME)` -> integer.
@@ -593,25 +693,22 @@ pub fn builtin_frame_text_cols(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("frame-text-cols", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let fid = match resolved {
+        ResolvedFrame::Live(fid) => fid,
+        ResolvedFrame::Dead(tombstone) => {
+            return Ok(Value::fixnum(tombstone.geometry().text_cols));
+        }
+    };
     eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame
-            .active_pending_gui_resize()
-            .map_or_else(|| frame_total_cols(frame), |pending| pending.committed_cols)
-    } else {
-        frame_total_cols(frame)
-    }))
+    Ok(Value::fixnum(live_frame_text_cols(frame)))
 }
 
 /// `(frame-text-lines &optional FRAME)` -> integer.
@@ -621,31 +718,22 @@ pub fn builtin_frame_text_lines(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("frame-text-lines", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let fid = match resolved {
+        ResolvedFrame::Live(fid) => fid,
+        ResolvedFrame::Dead(tombstone) => {
+            return Ok(Value::fixnum(tombstone.geometry().text_lines));
+        }
+    };
     eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame.active_pending_gui_resize().map_or_else(
-            || {
-                let char_height = frame.char_height.max(1.0);
-                ((frame_text_height_pixels(frame) as f32) / char_height)
-                    .floor()
-                    .max(1.0) as i64
-            },
-            |pending| pending.committed_lines,
-        )
-    } else {
-        frame_text_lines(frame)
-    }))
+    Ok(Value::fixnum(live_frame_text_lines(frame)))
 }
 
 /// `(frame-text-width &optional FRAME)` -> integer.
@@ -657,26 +745,22 @@ pub fn builtin_frame_text_width(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("frame-text-width", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let fid = match resolved {
+        ResolvedFrame::Live(fid) => fid,
+        ResolvedFrame::Dead(tombstone) => {
+            return Ok(Value::fixnum(tombstone.geometry().text_width));
+        }
+    };
     eval.sync_pending_resize_events();
-    let frame = eval
-        .frame_manager()
+    let frames = eval.frame_manager();
+    let frame = frames
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame.active_pending_gui_resize().map_or_else(
-            || frame_text_width_pixels_in_state(&eval.frame_manager(), fid) as i64,
-            |pending| i64::from(pending.committed_text_width),
-        )
-    } else {
-        frame_text_cols(frame)
-    }))
+    Ok(Value::fixnum(live_frame_text_width(&frames, fid, frame)))
 }
 
 /// `(frame-text-height &optional FRAME)` -> integer.
@@ -688,26 +772,22 @@ pub fn builtin_frame_text_height(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("frame-text-height", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let fid = match resolved {
+        ResolvedFrame::Live(fid) => fid,
+        ResolvedFrame::Dead(tombstone) => {
+            return Ok(Value::fixnum(tombstone.geometry().text_height));
+        }
+    };
     eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    Ok(Value::fixnum(if frame_uses_window_system_pixels(frame) {
-        frame.active_pending_gui_resize().map_or_else(
-            || frame_text_height_pixels(frame) as i64,
-            |pending| i64::from(pending.committed_text_height),
-        )
-    } else {
-        frame_text_lines(frame)
-    }))
+    Ok(Value::fixnum(live_frame_text_height(frame)))
 }
 
 /// `(frame-total-cols &optional FRAME)` -> integer.
@@ -717,13 +797,16 @@ pub fn builtin_frame_total_cols(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("frame-total-cols", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let fid = match resolved {
+        ResolvedFrame::Live(fid) => fid,
+        ResolvedFrame::Dead(tombstone) => {
+            return Ok(Value::fixnum(tombstone.geometry().total_cols));
+        }
+    };
     eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
@@ -739,13 +822,16 @@ pub fn builtin_frame_total_lines(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("frame-total-lines", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let fid = match resolved {
+        ResolvedFrame::Live(fid) => fid,
+        ResolvedFrame::Dead(tombstone) => {
+            return Ok(Value::fixnum(tombstone.geometry().total_lines));
+        }
+    };
     eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
@@ -918,7 +1004,7 @@ pub fn note_linux_toolkit_tool_bar_allocation(
         // eats text rows. This is not a host request: the pixels already
         // match the window that omitted the bar.
         {
-            let (frames, mut buffers, _) = eval.frame_manager_buffer_view_and_display_host_mut();
+            let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
             if let Some(frame) = frames.get_mut(fid) {
                 frame.resize_pixelwise_with_buffer_constraints(&buffers, outer_width, outer_height);
             }
@@ -1736,7 +1822,7 @@ pub fn builtin_make_terminal_frame(
             .get(frame_id)
             .is_none_or(|frame| frame.terminal_id != DRAFT_TERMINAL_ID)
         {
-            let _ = eval.frame_manager_mut().delete_frame(frame_id);
+            let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
             return Err(signal(
                 "error",
                 vec![Value::string(
@@ -1745,31 +1831,31 @@ pub fn builtin_make_terminal_frame(
             ));
         }
         if device.is_empty() {
-            let _ = eval.frame_manager_mut().delete_frame(frame_id);
+            let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
             return Err(signal(
                 "error",
                 vec![Value::string("Invalid terminal device")],
             ));
         }
         if terminal_type.is_empty() {
-            let _ = eval.frame_manager_mut().delete_frame(frame_id);
+            let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
             return Err(signal(
                 "error",
                 vec![Value::string("Invalid terminal type")],
             ));
         }
-        let routed = eval.is_hosted_green_worker();
+        let routed = eval.host_route_tier().is_routed();
         let outcome = if routed {
             // S3b.3 case 3c: open and install the native TTY host on main's
             // restored Context via `MainJobRequest::OpenTty`. Root `parameters`
             // (`args[0]` alist) and `frame` across the worker's park so main's
             // GC cannot collect them while serving the job (S3b.3 §2.5).
-            match eval.with_host_hop_roots(&[parameters, frame], |eval| {
+            match eval.routed_host_hop(&[parameters, frame][..], |eval| {
                 eval.open_tty_via_main_job(frame_id, &device, &terminal_type)
             }) {
                 Ok(outcome) => outcome,
                 Err(flow) => {
-                    let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                    let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
                     // S1 / R1: if main already installed a terminal for
                     // `frame_id` before the worker failed on reply decode or
                     // parked-root retirement, roll back that exact terminal
@@ -1791,7 +1877,7 @@ pub fn builtin_make_terminal_frame(
             }) => match super::terminal::pure::TtyFrameSize::new(columns, rows) {
                 Some(size) => (terminal_id, size, erase_char),
                 None => {
-                    let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                    let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
                     super::terminal::pure::rollback_opened_tty_for_frame(eval, frame_id);
                     return Err(signal(
                         "error",
@@ -1802,7 +1888,7 @@ pub fn builtin_make_terminal_frame(
             Ok(neovm_eval::host_effect::contracts::OpenTtyMainJobOutcome::ExistingTerminal {
                 terminal_id: existing_terminal_id,
             }) => {
-                let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
                 return make_terminal_frame_on_existing_terminal(
                     eval,
                     vec![parameters],
@@ -1810,7 +1896,7 @@ pub fn builtin_make_terminal_frame(
                 );
             }
             Err(message) => {
-                let _ = eval.frame_manager_mut().delete_frame(frame_id);
+                let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
                 return Err(signal("error", vec![Value::string(message)]));
             }
         };
@@ -1923,7 +2009,7 @@ fn make_terminal_frame_on_existing_terminal(
         .get(frame_id)
         .is_none_or(|frame| frame.terminal_id != terminal_id)
     {
-        let _ = eval.frame_manager_mut().delete_frame(frame_id);
+        let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
         return Err(signal(
             "error",
             vec![Value::string(
@@ -1933,7 +2019,7 @@ fn make_terminal_frame_on_existing_terminal(
     }
     let displays_chrome = !eval.noninteractive();
     let Some(size) = super::terminal::pure::TtyFrameSize::new(width, height) else {
-        let _ = eval.frame_manager_mut().delete_frame(frame_id);
+        let _ = delete_frame_capturing_geometry(eval.frame_manager_mut(), frame_id);
         return Err(signal(
             "error",
             vec![Value::string("Screen size is too small")],
@@ -2105,21 +2191,12 @@ pub fn builtin_delete_frame(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("delete-frame", &args, 2)?;
-    if let Some(frame) = args.first()
-        && matches!(frame.kind(), ValueKind::Veclike(VecLikeType::Frame))
-        && let Some(raw_id) = frame.as_frame_id()
-        && eval.frame_manager().get(FrameId(raw_id)).is_none()
-    {
-        return Ok(Value::NIL);
-    }
-    let fid = {
+    let resolved = {
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-        resolve_frame_id_in_state(
-            frames,
-            &mut buffers,
-            args.first(),
-            crate::emacs_core::window_cmds::FrameDomain::Any,
-        )?
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let ResolvedFrame::Live(fid) = resolved else {
+        return Ok(Value::NIL);
     };
     let force_non_nil = args.get(1).copied().unwrap_or(Value::NIL).is_truthy();
     delete_frame_owned(eval, fid, DeleteFrameMode::Public { force_non_nil })
@@ -2175,11 +2252,18 @@ pub fn builtin_frame_parameter(
 ) -> EvalResult {
     expect_min_args("frame-parameter", &args, 2)?;
     expect_max_args("frame-parameter", &args, 2)?;
-    let fid = resolve_frame_id(
-        eval,
-        Some(&args[0]),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
+    // GNU `Fframe_parameter` (src/frame.c:4177-4184): decode_any_frame first,
+    // then CHECK_SYMBOL (parameter), then return nil for dead frames.
+    let resolved = resolve_any_frame_id(eval, Some(&args[0]))?;
+    if !args[1].is_symbol(eval.symbol_mode()) {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("symbolp"), args[1]],
+        ));
+    }
+    let ResolvedFrame::Live(fid) = resolved else {
+        return Ok(Value::NIL);
+    };
     let Some(param_key) = FrameParamKey::from_symbol_value(args[1]) else {
         return Ok(Value::NIL);
     };
@@ -2200,12 +2284,11 @@ pub fn builtin_frame_parameters(
     let symbol_mode = eval.symbol_mode();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("frame-parameters", &args, 1)?;
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
+    let fid = match resolve_any_frame_id_in_state(frames, &mut buffers, args.first())? {
+        ResolvedFrame::Live(fid) => fid,
+        // GNU `Fframe_parameters` (src/frame.c:4091-4095): dead frame -> nil.
+        ResolvedFrame::Dead(_) => return Ok(Value::NIL),
+    };
     let frame = frames
         .get(fid)
         .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
@@ -2235,7 +2318,7 @@ pub fn builtin_frame_parameters(
     let height = if frame_uses_window_system_pixels(frame) {
         gui_frame_height_parameter(frame)
     } else if frame_is_top_level_non_window(frame) {
-        Value::fixnum(frame_realized_lines(frame))
+        tty_frame_height_parameter(frame)
     } else {
         frame
             .fixed_parameter(crate::window::FrameQueryParam::Height)
@@ -2322,20 +2405,24 @@ pub fn builtin_frame_bottom_divider_width(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("frame-bottom-divider-width", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
-    let frame = eval
-        .frame_manager_mut()
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    Ok(Value::fixnum(
-        frame.effective_divider_width(FrameDivider::Bottom),
-    ))
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    match resolved {
+        ResolvedFrame::Live(fid) => {
+            let frame = eval
+                .frame_manager_mut()
+                .get(fid)
+                .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+            Ok(Value::fixnum(
+                frame.effective_divider_width(FrameDivider::Bottom),
+            ))
+        }
+        ResolvedFrame::Dead(tombstone) => {
+            Ok(Value::fixnum(tombstone.geometry().bottom_divider_width))
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -2344,18 +2431,22 @@ pub fn builtin_frame_child_frame_border_width(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("frame-child-frame-border-width", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
-    let frame = eval
-        .frame_manager_mut()
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    Ok(Value::fixnum(frame.frame_child_frame_border_width()))
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    match resolved {
+        ResolvedFrame::Live(fid) => {
+            let frame = eval
+                .frame_manager_mut()
+                .get(fid)
+                .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+            Ok(Value::fixnum(frame.frame_child_frame_border_width()))
+        }
+        ResolvedFrame::Dead(tombstone) => {
+            Ok(Value::fixnum(tombstone.geometry().child_frame_border_width))
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -2364,18 +2455,22 @@ pub fn builtin_frame_internal_border_width(
     args: &[Value],
 ) -> EvalResult {
     expect_max_args("frame-internal-border-width", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
-    let frame = eval
-        .frame_manager_mut()
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    Ok(Value::fixnum(frame.internal_border_width()))
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    match resolved {
+        ResolvedFrame::Live(fid) => {
+            let frame = eval
+                .frame_manager_mut()
+                .get(fid)
+                .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+            Ok(Value::fixnum(frame.internal_border_width()))
+        }
+        ResolvedFrame::Dead(tombstone) => {
+            Ok(Value::fixnum(tombstone.geometry().internal_border_width))
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -2384,20 +2479,24 @@ pub fn builtin_frame_right_divider_width(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("frame-right-divider-width", &args, 1)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = resolve_frame_id_in_state(
-        frames,
-        &mut buffers,
-        args.first(),
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
-    let frame = eval
-        .frame_manager_mut()
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    Ok(Value::fixnum(
-        frame.effective_divider_width(FrameDivider::Right),
-    ))
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    match resolved {
+        ResolvedFrame::Live(fid) => {
+            let frame = eval
+                .frame_manager_mut()
+                .get(fid)
+                .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+            Ok(Value::fixnum(
+                frame.effective_divider_width(FrameDivider::Right),
+            ))
+        }
+        ResolvedFrame::Dead(tombstone) => {
+            Ok(Value::fixnum(tombstone.geometry().right_divider_width))
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -2668,6 +2767,7 @@ fn modify_frame_parameters_rooted(
     let mut matrix_geometry_changed = false;
     let mut chrome_resize = None;
     let mut fullscreen_changed = false;
+    let mut sync_other_non_window_bars = false;
     let mut pending_redisplay_effect = FrameParamRedisplayEffect::None;
 
     for item in items.into_iter().rev() {
@@ -2683,25 +2783,35 @@ fn modify_frame_parameters_rooted(
                     pair_cdr,
                     chrome_resize.as_ref(),
                 )?;
-                if matches!(
-                    key_name,
-                    "internal-border-width"
-                        | "right-divider-width"
-                        | "bottom-divider-width"
-                        | "left-fringe"
-                        | "right-fringe"
-                        | "vertical-scroll-bars"
-                        | "horizontal-scroll-bars"
-                        | "scroll-bar-width"
-                        | "scroll-bar-height"
-                        | "menu-bar-lines"
-                        | "tool-bar-lines"
-                        | "tab-bar-lines"
-                ) && eval
-                    .frame_manager()
-                    .get(fid)
-                    .and_then(|frame| frame.parameter(key_name))
-                    != Some(pair_cdr)
+                if matches!(key_name, "tool-bar-lines" | "compact-bar-lines") {
+                    sync_other_non_window_bars = true;
+                }
+                let is_deferred_tty_bar_param =
+                    matches!(key_name, "menu-bar-lines" | "tab-bar-lines")
+                        && eval.frame_manager().get(fid).is_some_and(|frame| {
+                            !frame_uses_window_system_pixels(frame) && frame.displays_chrome
+                        });
+                if !is_deferred_tty_bar_param
+                    && matches!(
+                        key_name,
+                        "internal-border-width"
+                            | "right-divider-width"
+                            | "bottom-divider-width"
+                            | "left-fringe"
+                            | "right-fringe"
+                            | "vertical-scroll-bars"
+                            | "horizontal-scroll-bars"
+                            | "scroll-bar-width"
+                            | "scroll-bar-height"
+                            | "menu-bar-lines"
+                            | "tool-bar-lines"
+                            | "tab-bar-lines"
+                    )
+                    && eval
+                        .frame_manager()
+                        .get(fid)
+                        .and_then(|frame| frame.parameter(key_name))
+                        != Some(pair_cdr)
                 {
                     matrix_geometry_changed = true;
                 }
@@ -3131,6 +3241,75 @@ fn modify_frame_parameters_rooted(
                                 }
                                 mark_frame_cursor_type_changed(eval, fid);
                             }
+                            FrameParamKey::Known(FrameParam::MenuBarLines)
+                                if eval.frame_manager().get(fid).is_some_and(|frame| {
+                                    !frame_uses_window_system_pixels(frame) && frame.displays_chrome
+                                }) =>
+                            {
+                                // GNU `set_menu_bar_lines` (`src/frame.c:222-249`):
+                                // on TTY frames, child frames force 0 and top-level
+                                // frames clamp positive counts to 1 (Bug#77015);
+                                // a change queues `change_frame_size(..., delay=true)`
+                                // instead of resizing windows synchronously.
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    let char_height =
+                                        (frame.char_height.max(1.0).round() as u32).max(1);
+                                    let old_lines = frame.menu_bar_height / char_height;
+                                    let new_lines: u32 =
+                                        if frame.parent_frame.as_frame_id().is_some() {
+                                            0
+                                        } else if pair_cdr.as_int().is_some_and(|n| n > 0) {
+                                            1
+                                        } else {
+                                            0
+                                        };
+                                    frame.set_known_parameter(
+                                        FrameParam::MenuBarLines,
+                                        Value::fixnum(i64::from(new_lines)),
+                                    );
+                                    frame.menu_bar_height = new_lines.saturating_mul(char_height);
+                                    if new_lines != old_lines {
+                                        frame.queue_delayed_size_change(frame.width, frame.height);
+                                    }
+                                }
+                            }
+                            FrameParamKey::Known(FrameParam::TabBarLines)
+                                if eval.frame_manager().get(fid).is_some_and(|frame| {
+                                    !frame_uses_window_system_pixels(frame) && frame.displays_chrome
+                                }) =>
+                            {
+                                // GNU `set_tab_bar_lines` (`src/frame.c:266-282`):
+                                // on TTY frames, update `FRAME_TAB_BAR_LINES` /
+                                // `FRAME_TAB_BAR_HEIGHT` and queue a delayed resize
+                                // via `change_frame_size(..., delay=true)` when the
+                                // line count changes.
+                                if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                    let minibuf_only = frame.minibuffer_leaf.is_none()
+                                        && frame.minibuffer_window.is_some();
+                                    if !minibuf_only {
+                                        let char_height =
+                                            (frame.char_height.max(1.0).round() as u32).max(1);
+                                        let old_lines = frame.tab_bar_height / char_height;
+                                        let new_lines: u32 = pair_cdr
+                                            .as_int()
+                                            .filter(|&n| n >= 0 && n <= i64::from(i32::MAX))
+                                            .unwrap_or(0)
+                                            as u32;
+                                        frame.set_known_parameter(
+                                            FrameParam::TabBarLines,
+                                            Value::fixnum(i64::from(new_lines)),
+                                        );
+                                        frame.tab_bar_height =
+                                            new_lines.saturating_mul(char_height);
+                                        if new_lines != old_lines {
+                                            frame.queue_delayed_size_change(
+                                                frame.width,
+                                                frame.height,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
                             key => {
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
                                     frame.set_parameter_key(key, pair_cdr);
@@ -3148,8 +3327,12 @@ fn modify_frame_parameters_rooted(
         }
     }
     if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-        frame.sync_tab_bar_height_from_parameters();
-        frame.sync_bar_heights_from_parameters();
+        if frame_uses_window_system_pixels(frame) || !frame.displays_chrome {
+            frame.sync_tab_bar_height_from_parameters();
+            frame.sync_bar_heights_from_parameters();
+        } else if sync_other_non_window_bars {
+            frame.sync_bar_heights_from_parameters();
+        }
     }
 
     let mut requested_width =
@@ -3973,6 +4156,19 @@ pub(crate) fn frame_icon_name_parameter_value(value: &Value) -> Option<Value> {
 }
 
 /// `(frame-parameter FRAME PARAMETER)` -> value or nil.
+fn tty_frame_height_parameter(frame: &crate::window::Frame) -> Value {
+    // GNU `Fframe_parameters` (`src/frame.c:4141-4143`): when a delayed size
+    // change is pending (`f->new_size_p && f->new_height >= 0`), report
+    // `f->new_height / FRAME_LINE_HEIGHT (f)`; otherwise report committed
+    // `FRAME_LINES (f)`.
+    if let Some(pending) = frame.pending_delayed_size_change {
+        let char_height = frame.char_height.max(1.0);
+        Value::fixnum(((pending.height as f32) / char_height).floor().max(1.0) as i64)
+    } else {
+        Value::fixnum(frame_realized_lines(frame))
+    }
+}
+
 pub(crate) fn frame_parameter_value(
     frame: &crate::window::Frame,
     param_key: FrameParamKey,
@@ -4061,9 +4257,7 @@ pub(crate) fn frame_parameter_value(
         // for top-level non-window frames, even after their parameter alist has
         // stored requested size values.
         "width" if frame_is_top_level_non_window(frame) => Value::fixnum(frame.columns() as i64),
-        "height" if frame_is_top_level_non_window(frame) => {
-            Value::fixnum(frame_realized_lines(frame))
-        }
+        "height" if frame_is_top_level_non_window(frame) => tty_frame_height_parameter(frame),
         "width" if frame_uses_window_system_pixels(frame) => gui_frame_width_parameter(frame),
         "width" => frame
             .fixed_parameter(crate::window::FrameQueryParam::Width)

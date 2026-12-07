@@ -26,6 +26,46 @@ use fs4::FileExt;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+/// Environment variable that disables runtime downloads in `neomacs-test-fonts`.
+///
+/// When set to any truthy value (anything non-empty other than `0`, `false`,
+/// or `no`), every fixture accessor verifies the cached file(s) in
+/// [`font_fixture_cache_root`] and panics with `FIXTURE-MISSING:` on a miss or
+/// SHA-256 mismatch instead of touching the network.
+pub const FONT_FIXTURE_OFFLINE_ENV: &str = "NEOMACS_FONT_FIXTURE_OFFLINE";
+
+/// Whether a cache miss may fetch from upstream or must fail closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FontFixtureFetchPolicy {
+    /// Local developer convenience: verify cache first, download on miss.
+    FetchOnMiss,
+    /// Strict CI / offline mode: never touch the network; fail closed with
+    /// `FIXTURE-MISSING:` if any pinned file is absent or mismatched.
+    CacheOnly,
+}
+
+#[must_use]
+pub fn font_fixture_fetch_policy() -> FontFixtureFetchPolicy {
+    resolve_font_fixture_fetch_policy(std::env::var_os(FONT_FIXTURE_OFFLINE_ENV))
+}
+
+pub(crate) fn resolve_font_fixture_fetch_policy(value: Option<OsString>) -> FontFixtureFetchPolicy {
+    let Some(raw) = value else {
+        return FontFixtureFetchPolicy::FetchOnMiss;
+    };
+    let text = raw.to_string_lossy();
+    let trimmed = text.trim();
+    if trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("0")
+        || trimmed.eq_ignore_ascii_case("false")
+        || trimmed.eq_ignore_ascii_case("no")
+    {
+        FontFixtureFetchPolicy::FetchOnMiss
+    } else {
+        FontFixtureFetchPolicy::CacheOnly
+    }
+}
+
 /// Directory of sha-verified font fixtures, shared by every worktree.
 ///
 /// `NEOMACS_FONT_FIXTURE_CACHE` selects the directory. Otherwise it is
@@ -77,6 +117,9 @@ pub(crate) fn fixture_fetch_message(
 }
 
 fn panic_fixture_fetch(url: &str, sha256: &str, error: &FixtureError) -> ! {
+    if matches!(error, FixtureError::MissingCached { .. }) {
+        panic!("FIXTURE-MISSING: {error}");
+    }
     let (url, sha256) = match error {
         FixtureError::Fixture {
             url: failed_url,
@@ -140,7 +183,13 @@ const NOTO_SANS_HEBREW_VARIABLE_SHA256: &str =
 // the exact file the GNU oracle rows were produced against, so both engines
 // shape the same outlines under a private fontconfig.
 const FREEFONT_ARCHIVE_NAME: &str = "freefont-ttf-20120503.zip";
-const FREEFONT_ARCHIVE_URL: &str = "https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip";
+// Prefer GNU's GeoIP mirror redirector (ftpmirror.gnu.org) over the single
+// ftp.gnu.org host, which intermittently drops connections from CI runners.
+// Both URLs are verified against the identical pinned archive and member SHA-256.
+const FREEFONT_ARCHIVE_URL: &str =
+    "https://ftpmirror.gnu.org/gnu/freefont/freefont-ttf-20120503.zip";
+const FREEFONT_ARCHIVE_FALLBACK_URL: &str =
+    "https://ftp.gnu.org/gnu/freefont/freefont-ttf-20120503.zip";
 const FREEFONT_ARCHIVE_SHA256: &str =
     "7c85baf1bf82a1a1845d1322112bc6ca982221b484e3b3925022e25b5cae89af";
 const FREE_SERIF_NAME: &str = "FreeSerif-20120503.ttf";
@@ -270,11 +319,29 @@ pub fn plemol_jp_console_nf_regular() -> &'static Path {
 }
 
 fn prepare_plemol_jp() -> Result<PathBuf, FixtureError> {
+    prepare_plemol_jp_in(&font_fixture_cache_root(), font_fixture_fetch_policy())
+}
+
+fn prepare_plemol_jp_in(
+    root: &Path,
+    policy: FontFixtureFetchPolicy,
+) -> Result<PathBuf, FixtureError> {
+    const FONT_NAME: &str = "PlemolJPConsoleNF-Regular-v3.1.0.ttf";
     const FONT_SHA: &str = "0dadabb6766f13e31787d26d73467dd613a777e509a8214bc898333299dd4be4";
     const ZIP_SHA: &str = "015142b7ce4fb497ea6eb14567c435b69450eb5028fb7d29c032d1ffb3854abb";
     const ENTRY: &str = "PlemolJP_NF_v3.1.0/PlemolJPConsole_NF/PlemolJPConsoleNF-Regular.ttf";
-    let root = font_fixture_cache_root();
-    create_dir_all(&root)?;
+    let destination = root.join(FONT_NAME);
+    if destination.is_file() && verify_sha256(&destination, FONT_SHA).is_ok() {
+        return Ok(destination);
+    }
+    if policy == FontFixtureFetchPolicy::CacheOnly {
+        return Err(FixtureError::MissingCached {
+            name: FONT_NAME.to_owned(),
+            sha256: FONT_SHA,
+            path: destination,
+        });
+    }
+    create_dir_all(root)?;
     let lock_path = root.join(".plemol-jp-v3.1.0.lock");
     let lock = open_lock(&lock_path)?;
     lock.lock().map_err(|source| FixtureError::Io {
@@ -282,7 +349,6 @@ fn prepare_plemol_jp() -> Result<PathBuf, FixtureError> {
         source,
     })?;
     let result = (|| {
-        let destination = root.join("PlemolJPConsoleNF-Regular-v3.1.0.ttf");
         if destination.exists() && verify_sha256(&destination, FONT_SHA).is_ok() {
             return Ok(destination);
         }
@@ -540,9 +606,26 @@ pub fn free_serif() -> &'static Path {
 }
 
 fn prepare_free_serif() -> Result<PathBuf, FixtureError> {
+    prepare_free_serif_in(&font_fixture_cache_root(), font_fixture_fetch_policy())
+}
+
+pub(crate) fn prepare_free_serif_in(
+    root: &Path,
+    policy: FontFixtureFetchPolicy,
+) -> Result<PathBuf, FixtureError> {
     const ENTRY: &str = "freefont-20120503/FreeSerif.ttf";
-    let root = font_fixture_cache_root();
-    create_dir_all(&root)?;
+    let destination = root.join(FREE_SERIF_NAME);
+    if destination.is_file() && verify_sha256(&destination, FREE_SERIF_SHA256).is_ok() {
+        return Ok(destination);
+    }
+    if policy == FontFixtureFetchPolicy::CacheOnly {
+        return Err(FixtureError::MissingCached {
+            name: FREE_SERIF_NAME.to_owned(),
+            sha256: FREE_SERIF_SHA256,
+            path: destination,
+        });
+    }
+    create_dir_all(root)?;
     let lock_path = root.join(".freefont-ttf-20120503.lock");
     let lock = open_lock(&lock_path)?;
     lock.lock().map_err(|source| FixtureError::Io {
@@ -550,7 +633,6 @@ fn prepare_free_serif() -> Result<PathBuf, FixtureError> {
         source,
     })?;
     let result = (|| {
-        let destination = root.join(FREE_SERIF_NAME);
         if destination.exists() && verify_sha256(&destination, FREE_SERIF_SHA256).is_ok() {
             return Ok(destination);
         }
@@ -560,6 +642,14 @@ fn prepare_free_serif() -> Result<PathBuf, FixtureError> {
             FREEFONT_ARCHIVE_SHA256,
             16 * 1024 * 1024,
         )
+        .or_else(|_| {
+            neomacs_infra::pinned::pinned_file_with_limit(
+                FREEFONT_ARCHIVE_NAME,
+                FREEFONT_ARCHIVE_FALLBACK_URL,
+                FREEFONT_ARCHIVE_SHA256,
+                16 * 1024 * 1024,
+            )
+        })
         .map_err(|source| FixtureError::Fixture {
             name: FREEFONT_ARCHIVE_NAME.to_owned(),
             url: FREEFONT_ARCHIVE_URL,
@@ -672,15 +762,32 @@ pub fn desktop_fonts() -> &'static DesktopFontFixtures {
 }
 
 fn prepare_desktop_fonts() -> Result<DesktopFontFixtures, FixtureError> {
-    let cache_root = font_fixture_cache_root();
-    create_dir_all(&cache_root)?;
+    prepare_desktop_fonts_in(&font_fixture_cache_root(), font_fixture_fetch_policy())
+}
+
+pub(crate) fn prepare_desktop_fonts_in(
+    cache_root: &Path,
+    policy: FontFixtureFetchPolicy,
+) -> Result<DesktopFontFixtures, FixtureError> {
+    let directory = cache_root.join("desktop-fonts");
+    if desktop_font_files_match(&directory)? {
+        return Ok(DesktopFontFixtures { directory });
+    }
+    if policy == FontFixtureFetchPolicy::CacheOnly {
+        return Err(FixtureError::MissingCached {
+            name: "desktop-fonts".to_owned(),
+            sha256: UBUNTU_FONTS_ARCHIVE_SHA256,
+            path: directory,
+        });
+    }
+    create_dir_all(cache_root)?;
     let lock_path = cache_root.join(".desktop-fonts.lock");
     let lock = open_lock(&lock_path)?;
     lock.lock().map_err(|source| FixtureError::Io {
         path: lock_path.clone(),
         source,
     })?;
-    let result = prepare_desktop_fonts_locked(&cache_root);
+    let result = prepare_desktop_fonts_locked(cache_root);
     FileExt::unlock(&lock).map_err(|source| FixtureError::Io {
         path: lock_path,
         source,
@@ -880,8 +987,26 @@ pub fn lxgw_wenkai_nerd_regular_1_522() -> &'static Path {
 }
 
 fn prepare_lxgw_nerd_regular() -> Result<PathBuf, FixtureError> {
-    let cache = font_fixture_cache_root();
-    create_dir_all(&cache)?;
+    prepare_lxgw_nerd_regular_in(&font_fixture_cache_root(), font_fixture_fetch_policy())
+}
+
+fn prepare_lxgw_nerd_regular_in(
+    cache: &Path,
+    policy: FontFixtureFetchPolicy,
+) -> Result<PathBuf, FixtureError> {
+    let directory = cache.join(LXGW_NERD_RELEASE);
+    let destination = directory.join(LXGW_NERD_REGULAR);
+    if destination.is_file() && verify_sha256(&destination, LXGW_NERD_REGULAR_SHA256).is_ok() {
+        return Ok(destination);
+    }
+    if policy == FontFixtureFetchPolicy::CacheOnly {
+        return Err(FixtureError::MissingCached {
+            name: format!("{LXGW_NERD_RELEASE}/{LXGW_NERD_REGULAR}"),
+            sha256: LXGW_NERD_REGULAR_SHA256,
+            path: destination,
+        });
+    }
+    create_dir_all(cache)?;
     let lock_path = cache.join(format!(".{LXGW_NERD_RELEASE}.lock"));
     let lock = open_lock(&lock_path)?;
     lock.lock().map_err(|source| FixtureError::Io {
@@ -889,9 +1014,7 @@ fn prepare_lxgw_nerd_regular() -> Result<PathBuf, FixtureError> {
         source,
     })?;
     let result = (|| {
-        let directory = cache.join(LXGW_NERD_RELEASE);
         create_dir_all(&directory)?;
-        let destination = directory.join(LXGW_NERD_REGULAR);
         if destination.is_file() && verify_sha256(&destination, LXGW_NERD_REGULAR_SHA256).is_ok() {
             return Ok(destination);
         }
@@ -990,13 +1113,49 @@ enum FixtureError {
     },
     #[error("archive {archive} did not contain {entry}")]
     MissingArchiveEntry { archive: PathBuf, entry: String },
+    #[error(
+        "pinned font fixture {name} (sha256={sha256}) is absent or SHA-256 mismatched at {path} while {FONT_FIXTURE_OFFLINE_ENV} is enabled; provision the font fixture cache before running tests (`cargo xtask font-fixtures` or `python3 scripts/ci/prefetch-font-fixtures.py --workspace .`)"
+    )]
+    MissingCached {
+        name: String,
+        sha256: &'static str,
+        path: PathBuf,
+    },
     #[error("invalid archive entry path: {0}")]
     InvalidArchiveEntry(PathBuf),
 }
 
 fn prepare_spleen_fixtures() -> Result<SpleenFixtures, FixtureError> {
-    let cache_root = font_fixture_cache_root();
-    create_dir_all(&cache_root)?;
+    prepare_spleen_fixtures_in(&font_fixture_cache_root(), font_fixture_fetch_policy())
+}
+
+pub(crate) fn prepare_spleen_fixtures_in(
+    cache_root: &Path,
+    policy: FontFixtureFetchPolicy,
+) -> Result<SpleenFixtures, FixtureError> {
+    let fixture_root = cache_root.join(RELEASE_NAME);
+    if all_extracted_files_match(&fixture_root)? {
+        let gzip_path = fixture_root.join("spleen-8x16.pcf.gz");
+        let source_path = fixture_root.join("spleen-8x16.pcf");
+        if gzip_path.is_file() && gzip_expands_to(&gzip_path, &source_path).unwrap_or(false) {
+            return Ok(SpleenFixtures { root: fixture_root });
+        }
+        if policy == FontFixtureFetchPolicy::CacheOnly {
+            // `spleen-8x16.pcf` is verified on disk; derive the local `.pcf.gz`
+            // without touching the network if the cache only kept the five
+            // archive members, or fail closed if writing fails.
+            ensure_gzipped_pcf(&fixture_root)?;
+            return Ok(SpleenFixtures { root: fixture_root });
+        }
+    }
+    if policy == FontFixtureFetchPolicy::CacheOnly {
+        return Err(FixtureError::MissingCached {
+            name: RELEASE_NAME.to_owned(),
+            sha256: RELEASE_SHA256,
+            path: fixture_root,
+        });
+    }
+    create_dir_all(cache_root)?;
 
     let lock_path = cache_root.join(format!(".{RELEASE_NAME}.lock"));
     let lock = open_lock(&lock_path)?;
@@ -1005,7 +1164,7 @@ fn prepare_spleen_fixtures() -> Result<SpleenFixtures, FixtureError> {
         source,
     })?;
 
-    let result = prepare_spleen_fixtures_locked(&cache_root);
+    let result = prepare_spleen_fixtures_locked(cache_root);
     FileExt::unlock(&lock).map_err(|source| FixtureError::Io {
         path: lock_path,
         source,
@@ -1021,14 +1180,40 @@ fn prepare_pinned_file(name: &'static str, url: &'static str, sha256: &'static s
 }
 
 /// Return the shared-cache copy of `name`, downloading only when that copy is
-/// missing or its SHA-256 does not match the pin.
+/// missing or its SHA-256 does not match the pin and offline mode is disabled.
 fn install_pinned_file(
     name: &'static str,
     url: &'static str,
     sha256: &'static str,
 ) -> Result<PathBuf, FixtureError> {
-    let cache = font_fixture_cache_root();
-    create_dir_all(&cache)?;
+    install_pinned_file_in(
+        &font_fixture_cache_root(),
+        name,
+        url,
+        sha256,
+        font_fixture_fetch_policy(),
+    )
+}
+
+pub(crate) fn install_pinned_file_in(
+    cache: &Path,
+    name: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+    policy: FontFixtureFetchPolicy,
+) -> Result<PathBuf, FixtureError> {
+    let destination = cache.join(name);
+    if destination.is_file() && verify_sha256(&destination, sha256).is_ok() {
+        return Ok(destination);
+    }
+    if policy == FontFixtureFetchPolicy::CacheOnly {
+        return Err(FixtureError::MissingCached {
+            name: name.to_owned(),
+            sha256,
+            path: destination,
+        });
+    }
+    create_dir_all(cache)?;
     let lock_path = cache.join(format!(".{name}.lock"));
     let lock = open_lock(&lock_path)?;
     lock.lock().map_err(|source| FixtureError::Io {
@@ -1036,7 +1221,6 @@ fn install_pinned_file(
         source,
     })?;
     let result = (|| {
-        let destination = cache.join(name);
         if destination.is_file() && verify_sha256(&destination, sha256).is_ok() {
             return Ok(destination);
         }

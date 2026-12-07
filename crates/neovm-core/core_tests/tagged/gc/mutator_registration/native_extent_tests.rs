@@ -12,6 +12,16 @@ use crate::emacs_core::eval::Context;
 use crate::tagged::transport::SharedRoot;
 use crate::tagged::value::TaggedValue;
 use neovm_eval::test_support::authority::WorldProofEra as ParallelHeapEra;
+use neovm_value::test_support::authority::poison_registry_for_test;
+
+struct PoisonOnUnwind<'a, 'heap>(&'a ParallelHeapEra<'heap>);
+impl Drop for PoisonOnUnwind<'_, '_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            poison_registry_for_test(self.0);
+        }
+    }
+}
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
@@ -498,6 +508,7 @@ fn a7_extent_blocks_while_peer_allocates_and_keeper_collects_repeatedly() {
         let (activated_tx, activated_rx) = channel();
         let heap = era.heap_identity();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             scope.spawn(move || peer_loop(peer_permit, heap, 6701, one, &peer_rx, &activated_tx));
             scope.spawn(move || {
                 blocked_owner_thread(
@@ -590,6 +601,7 @@ fn a7_wake_during_active_stop_cannot_run_until_resume() {
         let (activated_tx, activated_rx) = channel();
         let heap = era.heap_identity();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             scope.spawn(move || peer_loop(peer_permit, heap, 6711, one, &peer_rx, &activated_tx));
             scope.spawn(move || {
                 blocked_owner_thread(
@@ -659,6 +671,7 @@ fn a7_native_entry_races_request() {
         let (activated_tx, activated_rx) = channel();
         let heap = era.heap_identity();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             scope.spawn(move || peer_loop(peer_permit, heap, 6721, one, &peer_rx, &activated_tx));
             scope.spawn(move || {
                 let mut owner = activate(racer_permit, heap, 6722);
@@ -737,6 +750,7 @@ fn a7_native_return_races_request() {
         let (activated_tx, activated_rx) = channel();
         let heap = era.heap_identity();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             scope.spawn(move || peer_loop(peer_permit, heap, 6731, one, &peer_rx, &activated_tx));
             scope.spawn(move || {
                 serving_racer_thread(
@@ -845,6 +859,7 @@ fn a7_lost_wakeup_stress_rotating_schedules() {
         let (activated_tx, activated_rx) = channel();
         let heap = era.heap_identity();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(&era);
             scope.spawn(move || peer_loop(peer_permit, heap, 6741, one, &peer_rx, &activated_tx));
             scope.spawn(move || {
                 serving_racer_thread(
@@ -956,6 +971,7 @@ fn a7_extent_handle_grants_no_thread_or_capability_escape() {
         let (wake_tx, wake_rx) = channel();
         let heap = era.heap_identity();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era);
             scope.spawn(move || {
                 blocked_owner_thread(
                     permit,

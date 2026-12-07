@@ -1,7 +1,9 @@
 //! Native Lisp declarations for shader surfaces.
 
 use super::*;
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{
+    FixedMin1, FixedMin2, FixedMin3, NativeFn, SubrArity, SubrSpec,
+};
 
 neovm_eval::emacs_core::subr::define_subrs! {
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
@@ -9,29 +11,28 @@ neovm_eval::emacs_core::subr::define_subrs! {
         NativeFn::ContextVec(create),
         SubrArity::new(0, None),
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "neomacs-surface-set-uniform",
-        NativeFn::ContextVec(set_uniform),
-        SubrArity::new(3, Some(3)),
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| set_uniform(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2]),
+        FixedMin3::Three,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-surface-destroy",
-        NativeFn::ContextVec(destroy),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| destroy(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "neomacs-surface-available-p",
-        NativeFn::ContextVec(available),
-        SubrArity::new(0, Some(0)),
+        |ctx| available(ctx, ::std::vec![]),
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "neomacs-frame-shader",
-        NativeFn::ContextVec(set_frame_shader),
-        SubrArity::new(1, Some(3)),
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| set_frame_shader(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2]),
+        FixedMin3::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "neomacs-frame-shader-set-uniform",
-        NativeFn::ContextVec(set_frame_shader_uniform),
-        SubrArity::new(2, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| set_frame_shader_uniform(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
 }

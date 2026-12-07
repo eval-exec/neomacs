@@ -63,7 +63,7 @@ Start a headless display and a GUI NeoMacs with the elisp server:
 
 ```sh
 Xvfb :99 -screen 0 1280x800x24 -nolisten tcp &
-DISPLAY=:99 target/release/neomacs -Q \
+DISPLAY=:99 target/release-fast/neomacs -Q \
   --eval '(progn (setq server-name "neomacs-agent") (server-start))' &
 ```
 
@@ -124,7 +124,7 @@ NEOMACS_GUI_TEST_BACKEND=x11 cargo nextest run -p neomacs-gui-tests \
   -E 'test(real_gui_smoke)' > tmp/gui-smoke.log 2>&1
 ```
 
-(release binary and matching runtime required: `cargo xtask fresh-build --release`.)
+(fresh-built default runtime required: `cargo xtask fresh-build --profile release-fast`.)
 
 ### Org image scrolling regressions
 
@@ -136,11 +136,11 @@ the window and must exercise pixel scrolling. Both must return to
 
 ```sh
 NEOMACS_GUI_TEST_BACKEND=x11 cargo nextest run -p neomacs-gui-tests \
-  --test real_gui_smoke -E 'test(scrolling::)'
+  --test gui -E 'test(scrolling::)'
 ```
 
 Set `NEOMACS_GUI_TEST_BINARY` when the fresh-built executable is outside
-`target/release/neomacs`. These tests run in the existing X11 GUI CI job;
+`target/release-fast/neomacs`. These tests run in the existing X11 GUI CI job;
 they are not ignored. Their fixture needs no third-party Lisp packages or
 network access.
 

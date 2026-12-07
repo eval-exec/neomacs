@@ -197,10 +197,14 @@ const AARCH64_ADDRESS_RUN: &str = "movaddr";
 /// Fold every aarch64 `movz` + `movk`... run that builds a runtime address
 /// (see [`is_runtime_address`]) into one `movaddr xN, #ADDR` line. aarch64 has
 /// no 64-bit immediate move, so a baked address arrives as 16-bit halves that
-/// no hex mask sees, and an address with a zero half takes one move fewer:
-/// two compiles of one body baking different boxes differ only there. A run
-/// building any other constant is left alone, so a changed constant still
-/// shows.
+/// no hex mask sees, and an address with a zero half takes one move fewer.
+/// Note: on aarch64 a shorter `movz`/`movk` sequence also shifts VCode
+/// instruction spans fed to `regalloc2`, which can change callee-saved
+/// register assignment between two compiles baking different heap boxes; tests
+/// proving lowering identity across separate compiles should compare
+/// [`mask_runtime_addresses`] over [`captured_clif`] rather than post-regalloc
+/// disassembly. A run building any other constant is left alone, so a changed
+/// constant still shows.
 fn mask_aarch64_address_materialization(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
@@ -457,7 +461,12 @@ pub(crate) fn corpus() -> Vec<(Vec<Op>, Vec<Value>, usize)> {
 
 /// Compile every corpus body through the cache (a fresh function object per
 /// body, so each compiles) and return its captured code.
+///
+/// Pins baked heap-box addresses via [`lowering::DeterministicBakedAddrsScope`]
+/// so separate compiles never execute the leaves and cannot flake on aarch64
+/// when a fresh heap box lands on a 64 KiB boundary (`0x..._0000`).
 fn compile_corpus() -> Vec<String> {
+    let _pinned = lowering::DeterministicBakedAddrsScope::enter();
     force_deopt_for_test(false);
     let mut ev = Context::new(crate::test_utils::unit_runtime());
     let ctx = &mut ev as *mut Context;

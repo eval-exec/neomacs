@@ -17,6 +17,7 @@
 //! out of it). A host refusal is the direct body's `(error MESSAGE)`.
 
 use super::Context;
+use super::green::ThreadKey;
 use super::protocol::DisplayHost;
 pub use crate::host_effect::frame_host::{
     FrameFullscreenMode, FrameHostReply, FrameHostRequest, FrameVisibilityMode, GuiFrameResize,
@@ -24,18 +25,106 @@ pub use crate::host_effect::frame_host::{
 use neovm_value::display_vocab::{FrameFullscreen, FrameId, FrameVisibility};
 use neovm_value::error::{Flow, signal};
 use neovm_value::value::Value;
+use std::num::NonZeroU64;
+
+/// Non-borrowing host-routing classification of the current [`Context`]
+/// (`PARALLEL-IN-HOSTED-r6` §2.3).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostRouteTier {
+    /// Main thread with local `DisplayHost` (accessed via `with_local_display_host`
+    /// or `local_display_host_ref`).
+    LocalMain,
+    /// Hosted Green Baton worker routing through Main's `DisplayHost`.
+    RoutedGreen(ThreadKey),
+    /// Hosted parallel owner (holding a `SerialTurn`) routing through Main's
+    /// `DisplayHost`.
+    RoutedParallel(ThreadKey),
+    /// Batch / non-hosted session with no display host.
+    NoHost,
+}
+
+impl HostRouteTier {
+    /// True when the local `DisplayHost` lives on this OS thread (Main).
+    #[inline]
+    pub const fn is_local(self) -> bool {
+        matches!(self, Self::LocalMain)
+    }
+
+    /// True when host operations from this owner route across the host-service
+    /// hop to Main (either a Green Baton worker or a parallel owner).
+    #[inline]
+    pub const fn is_routed(self) -> bool {
+        matches!(self, Self::RoutedGreen(_) | Self::RoutedParallel(_))
+    }
+
+    /// True when a `DisplayHost` exists in this session (locally or routed).
+    #[inline]
+    pub const fn has_host(self) -> bool {
+        !matches!(self, Self::NoHost)
+    }
+}
+
+/// Host-side frame error surfaced when a frame targeted by a routed request is
+/// deleted between request mint and Main-thread service (`PARALLEL-IN-HOSTED-r6`
+/// §2.5.2; distinct from VM's `EngineFault::StaleFrame`).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostFrameError {
+    /// Frame `id` was destroyed before Main served the host request.
+    StaleFrame(u64),
+}
+
+impl std::fmt::Display for HostFrameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::StaleFrame(id) => {
+                write!(f, "Frame {id} was deleted before host service ran")
+            }
+        }
+    }
+}
+
+impl std::error::Error for HostFrameError {}
+
+/// RAII guard restoring `Context::display_host` after a scoped
+/// [`Context::with_local_display_host`] call (including across Rust panics).
+struct LocalDisplayHostGuard<'a> {
+    ctx: &'a mut Context,
+    host: Option<Box<dyn DisplayHost>>,
+}
+
+impl Drop for LocalDisplayHostGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(host) = self.host.take() {
+            debug_assert!(
+                self.ctx.display_host.is_none(),
+                "display_host replaced while LocalDisplayHostGuard was active"
+            );
+            self.ctx.display_host = Some(host);
+        }
+    }
+}
 
 /// The host half: exactly the host call the direct body makes.
 pub(crate) fn perform_frame_host(
     host: &mut dyn DisplayHost,
     request: FrameHostRequest,
 ) -> FrameHostReply {
+    if let Some(frame) = request.live_target_frame_id()
+        && host.is_gui_frame_destroyed(FrameId(frame))
+    {
+        return FrameHostReply::StaleFrame(frame);
+    }
     let result = match request {
         FrameHostRequest::Position { frame, x, y } => {
             host.set_gui_frame_position(FrameId(frame), x, y)
         }
         FrameHostRequest::Undecorated { frame, undecorated } => {
             host.set_gui_frame_undecorated(FrameId(frame), undecorated)
+        }
+        FrameHostRequest::PointerVisible { frame, visible } => {
+            host.set_gui_frame_pointer_visible(FrameId(frame), visible)
         }
         FrameHostRequest::Fullscreen { frame, fullscreen } => {
             host.set_gui_frame_fullscreen(FrameId(frame), fullscreen_from_mode(fullscreen))
@@ -87,6 +176,9 @@ pub(crate) fn perform_frame_host(
             host.set_gui_frame_title(FrameId(frame), title)
         }
         FrameHostRequest::Realize(resize) => host.realize_gui_frame(gui_frame_request(resize)),
+        FrameHostRequest::FinishGuiFrameCreation(resize) => {
+            host.finish_gui_frame_creation(gui_frame_request(resize))
+        }
         FrameHostRequest::GeometryHints { frame, hints } => {
             host.set_gui_frame_geometry_hints(FrameId(frame), geometry_hints_from(hints))
         }
@@ -385,18 +477,126 @@ pub enum FrameHostOutcome {
 }
 
 impl Context {
+    /// Classify how this owner reaches the session's `DisplayHost` without
+    /// borrowing `self` (`PARALLEL-IN-HOSTED-r6` §2.3).
+    #[doc(hidden)]
+    #[inline]
+    pub fn host_route_tier(&self) -> HostRouteTier {
+        if self.display_host.is_some() {
+            HostRouteTier::LocalMain
+        } else if self.in_hosted_green_session() {
+            if let Some(owner) = super::parallel_entry::thread_control::active_serial_park_key(self)
+            {
+                HostRouteTier::RoutedParallel(owner)
+            } else if let Some(key) = self.green_key()
+                && key != ThreadKey::Main
+            {
+                HostRouteTier::RoutedGreen(key)
+            } else {
+                HostRouteTier::NoHost
+            }
+        } else {
+            HostRouteTier::NoHost
+        }
+    }
+
+    /// True when this session has a live `DisplayHost` (locally on Main, or
+    /// routed from a Green worker or parallel owner).
+    #[doc(hidden)]
+    #[inline]
+    pub fn has_hosted_display_session(&self) -> bool {
+        self.host_route_tier().has_host()
+    }
+
+    /// Scoped access to Main's local `&mut dyn DisplayHost` alongside `&mut Self`
+    /// (`PARALLEL-IN-HOSTED-r6` §2.3). Temporarily takes the private
+    /// `display_host` and restores it via a drop guard, returning `None` off-Main
+    /// or in unhosted sessions.
+    #[doc(hidden)]
+    pub fn with_local_display_host<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self, &mut (dyn DisplayHost + 'static)) -> R,
+    ) -> Option<R> {
+        let host = self.display_host.take()?;
+        let mut guard = LocalDisplayHostGuard {
+            ctx: self,
+            host: Some(host),
+        };
+        let host_ref = guard.host.as_deref_mut().expect("host present in guard");
+        Some(f(guard.ctx, host_ref))
+    }
+
+    /// Scoped access to Main's local `Option<&mut dyn DisplayHost>` alongside
+    /// `&mut Self`. Runs `f` with `Some(host)` on `LocalMain` and `None`
+    /// otherwise, restoring any taken host via an RAII drop guard.
+    #[doc(hidden)]
+    pub fn with_local_display_host_opt<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self, Option<&mut (dyn DisplayHost + 'static)>) -> R,
+    ) -> R {
+        let host = self.display_host.take();
+        let mut guard = LocalDisplayHostGuard { ctx: self, host };
+        let host_ref = guard.host.as_deref_mut();
+        f(guard.ctx, host_ref)
+    }
+
+    /// Read-only Main-local `&dyn DisplayHost` reference for layout/capture
+    /// passes that run strictly on Main (`None` off-Main or when unhosted).
+    #[doc(hidden)]
+    #[inline]
+    pub fn local_display_host_ref(&self) -> Option<&(dyn DisplayHost + 'static)> {
+        self.display_host.as_deref()
+    }
+
+    /// Detach and return Main's local `DisplayHost`, if installed.
+    #[doc(hidden)]
+    #[inline]
+    pub fn take_display_host(&mut self) -> Option<Box<dyn DisplayHost>> {
+        self.display_host.take()
+    }
+
+    /// Drop Main's local `DisplayHost`, if installed.
+    #[doc(hidden)]
+    #[inline]
+    pub fn clear_display_host(&mut self) {
+        self.display_host = None;
+    }
+
+    /// Finish native GUI frame creation (`frame-after-make-frame` /
+    /// `x-create-frame`) wherever the display host lives (`PARALLEL-IN-HOSTED-r6`
+    /// §2.3 M3).
+    #[doc(hidden)]
+    pub fn finish_gui_frame_creation_where_hosted(
+        &mut self,
+        request: super::GuiFrameHostRequest,
+    ) -> Result<FrameHostOutcome, Flow> {
+        self.frame_host(FrameHostRequest::FinishGuiFrameCreation(gui_frame_resize(
+            request,
+        )))
+    }
+
     /// Run one GUI frame native-window change where the display host is.
     /// A host refusal is `(error MESSAGE)`, as the direct bodies signal it.
     pub fn frame_host(&mut self, request: FrameHostRequest) -> Result<FrameHostOutcome, Flow> {
-        let reply = if let Some(host) = self.display_host.as_deref_mut() {
-            perform_frame_host(host, request)
-        } else if self.is_green_worker_owner() && self.in_hosted_green_session() {
-            self.green_host_frame(request)?
-        } else {
-            return Ok(FrameHostOutcome::NoHost);
+        let reply = match self.host_route_tier() {
+            HostRouteTier::LocalMain => {
+                let host = self
+                    .display_host
+                    .as_deref_mut()
+                    .expect("LocalMain has host");
+                perform_frame_host(host, request)
+            }
+            HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {
+                self.green_host_frame(request)?
+            }
+            HostRouteTier::NoHost => return Ok(FrameHostOutcome::NoHost),
         };
         match reply {
             FrameHostReply::Done => Ok(FrameHostOutcome::Ran),
+            FrameHostReply::StaleFrame(frame) => Err(signal(
+                "error",
+                vec![Value::string(HostFrameError::StaleFrame(frame).to_string())],
+            )),
             FrameHostReply::HostError(message) => {
                 Err(signal("error", vec![Value::string(message)]))
             }
@@ -417,15 +617,28 @@ impl Context {
         function: &str,
         request: FrameHostRequest,
     ) -> Result<FrameHostOutcome, Flow> {
-        let reply = if let Some(host) = self.display_host.as_deref_mut() {
-            perform_frame_host(host, request)
-        } else if self.is_green_worker_owner() && self.in_hosted_green_session() {
-            self.green_host_frame(request)?
-        } else {
-            return Ok(FrameHostOutcome::NoHost);
+        let reply = match self.host_route_tier() {
+            HostRouteTier::LocalMain => {
+                let host = self
+                    .display_host
+                    .as_deref_mut()
+                    .expect("LocalMain has host");
+                perform_frame_host(host, request)
+            }
+            HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {
+                self.green_host_frame(request)?
+            }
+            HostRouteTier::NoHost => return Ok(FrameHostOutcome::NoHost),
         };
         match reply {
             FrameHostReply::Done => Ok(FrameHostOutcome::Ran),
+            FrameHostReply::StaleFrame(frame) => Err(signal(
+                "error",
+                vec![Value::string(format!(
+                    "{function}: {}",
+                    HostFrameError::StaleFrame(frame)
+                ))],
+            )),
             FrameHostReply::HostError(message) => Err(signal(
                 "error",
                 vec![Value::string(format!("{function}: {message}"))],
@@ -449,19 +662,25 @@ impl Context {
         &mut self,
         request: super::ShaderSurfaceCreateRequest,
     ) -> Result<Option<u32>, Flow> {
-        if let Some(host) = self.display_host.as_deref() {
-            return host
-                .create_shader_surface(request)
-                .map(Some)
-                .map_err(|message| signal("error", vec![Value::string(message)]));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            HostRouteTier::LocalMain => {
+                let host = self.display_host.as_deref().expect("LocalMain has host");
+                return host
+                    .create_shader_surface(request)
+                    .map(Some)
+                    .map_err(|message| signal("error", vec![Value::string(message)]));
+            }
+            HostRouteTier::NoHost => return Ok(None),
+            HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {}
         }
         let encoded = crate::host_effect::encoded::encode(&request)
             .map_err(|message| signal("error", vec![Value::string(message)]))?;
         match self.green_host_frame(FrameHostRequest::CreateShaderSurface(encoded))? {
             FrameHostReply::SurfaceId(id) => Ok(Some(id)),
+            FrameHostReply::StaleFrame(frame) => Err(signal(
+                "error",
+                vec![Value::string(HostFrameError::StaleFrame(frame).to_string())],
+            )),
             FrameHostReply::HostError(message) => {
                 Err(signal("error", vec![Value::string(message)]))
             }
@@ -478,11 +697,13 @@ impl Context {
     /// Whether the host's opening GUI frame is still to be adopted, wherever
     /// the host is (S3b.1 class 3b); no host: false.
     pub fn opening_gui_frame_pending_where_hosted(&mut self) -> Result<bool, Flow> {
-        if let Some(host) = self.display_host.as_deref() {
-            return Ok(host.opening_gui_frame_pending());
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(false);
+        match self.host_route_tier() {
+            HostRouteTier::LocalMain => {
+                let host = self.display_host.as_deref().expect("LocalMain has host");
+                return Ok(host.opening_gui_frame_pending());
+            }
+            HostRouteTier::NoHost => return Ok(false),
+            HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {}
         }
         match self.green_host_frame(FrameHostRequest::OpeningFramePending)? {
             FrameHostReply::Pending(pending) => Ok(pending),
@@ -499,12 +720,14 @@ impl Context {
     /// Wait until the host's one-time initial GUI window / GPU startup has
     /// finished, wherever the host is; no-op without a host.
     pub fn wait_for_initial_window_ready_where_hosted(&mut self) -> Result<(), Flow> {
-        if let Some(host) = self.display_host.as_deref() {
-            host.wait_for_initial_window_ready();
-            return Ok(());
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(());
+        match self.host_route_tier() {
+            HostRouteTier::LocalMain => {
+                let host = self.display_host.as_deref().expect("LocalMain has host");
+                host.wait_for_initial_window_ready();
+                return Ok(());
+            }
+            HostRouteTier::NoHost => return Ok(()),
+            HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {}
         }
         match self.green_host_frame(FrameHostRequest::WaitForInitialWindowReady)? {
             FrameHostReply::Done => Ok(()),
@@ -523,11 +746,13 @@ impl Context {
     pub fn primary_window_size_where_hosted(
         &mut self,
     ) -> Result<Option<super::GuiFrameHostSize>, Flow> {
-        if let Some(host) = self.display_host.as_deref() {
-            return Ok(host.current_primary_window_size());
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            HostRouteTier::LocalMain => {
+                let host = self.display_host.as_deref().expect("LocalMain has host");
+                return Ok(host.current_primary_window_size());
+            }
+            HostRouteTier::NoHost => return Ok(None),
+            HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {}
         }
         match self.green_host_frame(FrameHostRequest::PrimaryWindowSize)? {
             FrameHostReply::Size(size) => {
@@ -543,33 +768,36 @@ impl Context {
         }
     }
 
-    /// Run F, a body that makes host calls, with VALUES rooted while those
-    /// calls hop (S3b.1 hop-roots).
+    /// Run `f`, a body that makes routed host calls, with `held` rooted across
+    /// every park/detach boundary via the single [`EscapeRoots`] trait
+    /// (PARALLEL-IN-HOSTED-r6 §2.2 X1/S5, replacing the deleted
+    /// `with_host_hop_roots`).
     ///
-    /// A routed host call parks this owner and gives up the Baton: other
-    /// threads run, and a collection can run, before the owner reads what
-    /// it kept. The park keeps this owner's roots (its specpdl, scratch
-    /// roots and stack), but a `Value` held only in a Rust local is not one.
-    /// Root every Value F reads after a hop that no argument, Lisp stack slot
-    /// or root already holds. That covers a Value read from mutable shared
-    /// state (frame parameters, face tables, variable values, an object's
-    /// slots), since another thread may replace it, and a Value freshly
-    /// allocated before the hop.
-    ///
-    /// The roots are specpdl entries, removed when F returns, on success or
-    /// error. On main, where host calls do not hop, F runs unrooted as
-    /// before.
-    pub fn with_host_hop_roots<T>(
+    /// A routed host call from a hosted Green worker OR a hosted parallel
+    /// owner parks this owner and releases World access: other threads run,
+    /// and an exact GC collection can run, before the owner resumes. Every
+    /// live `Value` held only in Rust locals across a hop MUST be passed in
+    /// `held: &H` (`H: EscapeRoots + ?Sized`). Values are pinned onto
+    /// `specpdl` roots before `f` runs (so both Green Baton parks and parallel
+    /// `detach_owner_for_collect` publish them into `TransportRootTable`) and
+    /// popped when `f` returns, on success or error. On Main / non-hosted
+    /// sessions where host calls never park, `f` runs directly.
+    pub fn routed_host_hop<H, T>(
         &mut self,
-        values: &[Value],
+        held: &H,
         f: impl FnOnce(&mut Self) -> Result<T, Flow>,
-    ) -> Result<T, Flow> {
-        if !self.is_hosted_green_worker() {
+    ) -> Result<T, Flow>
+    where
+        H: super::parallel_entry::owner_local::EscapeRoots + ?Sized,
+    {
+        if !self.host_route_tier().is_routed() {
             return f(self);
         }
+        let mut values = Vec::new();
+        held.escape_roots(&mut values);
         let scope = self.save_specpdl_roots();
         for value in values {
-            self.push_specpdl_root(*value);
+            self.push_specpdl_root(value);
         }
         let result = f(self);
         self.restore_specpdl_roots(scope);
@@ -584,17 +812,19 @@ impl Context {
         &mut self,
         display: Option<&str>,
     ) -> Result<ConnectionAdmission, Flow> {
-        if let Some(host) = self.display_host.as_deref() {
-            return Ok(match host.graphical_connection_identity(display) {
-                Ok(Some(identity)) => ConnectionAdmission::Admitted {
-                    backend: identity.backend(),
-                },
-                Ok(None) => ConnectionAdmission::NoConnection,
-                Err(reason) => ConnectionAdmission::Refused(reason),
-            });
-        }
-        if !self.is_hosted_green_worker() {
-            return Ok(ConnectionAdmission::NoHost);
+        match self.host_route_tier() {
+            HostRouteTier::LocalMain => {
+                let host = self.display_host.as_deref().expect("LocalMain has host");
+                return Ok(match host.graphical_connection_identity(display) {
+                    Ok(Some(identity)) => ConnectionAdmission::Admitted {
+                        backend: identity.backend(),
+                    },
+                    Ok(None) => ConnectionAdmission::NoConnection,
+                    Err(reason) => ConnectionAdmission::Refused(reason),
+                });
+            }
+            HostRouteTier::NoHost => return Ok(ConnectionAdmission::NoHost),
+            HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {}
         }
         Ok(
             match self.green_host_frame(FrameHostRequest::ConnectionAdmitted {
@@ -612,6 +842,9 @@ impl Context {
                     }
                 }
                 FrameHostReply::Admitted(None) => ConnectionAdmission::NoConnection,
+                FrameHostReply::StaleFrame(frame) => {
+                    ConnectionAdmission::Refused(HostFrameError::StaleFrame(frame).to_string())
+                }
                 FrameHostReply::HostError(reason) => ConnectionAdmission::Refused(reason),
                 FrameHostReply::Done
                 | FrameHostReply::Pending(_)
@@ -623,10 +856,21 @@ impl Context {
         )
     }
 
+    /// Refresh platform-live monitor workareas from the active display host
+    /// (no-op when unhosted or on backends without live workarea queries).
+    pub fn refresh_monitor_workareas(
+        &mut self,
+        monitors: &mut [crate::emacs_core::builtins::NeomacsMonitorInfo],
+    ) {
+        if let Some(host) = self.display_host.as_deref_mut() {
+            host.refresh_monitor_workareas(monitors);
+        }
+    }
+
     /// Whether a frame host call from this owner reaches a native window
     /// (directly or routed). Callers that build a request only to discard
     /// it can skip the work when this is false.
     pub fn has_frame_host_route(&self) -> bool {
-        self.display_host.is_some() || self.is_hosted_green_worker()
+        self.has_hosted_display_session()
     }
 }

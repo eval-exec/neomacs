@@ -78,6 +78,85 @@ fn byte_only_parser_edit_preparation_does_not_scan_for_line_columns() {
     assert_eq!(relative.edit.old_end_position, Point::new(1, 0));
 }
 
+/// Check the actual InputEdit supplied to Tree-sitter: changed byte ranges
+/// alone cannot detect incorrect point coordinates. GNU treesit_record_change_1
+/// (src/treesit.c:1462-1510) supplies parser-relative points only when tracking
+/// line/column, and otherwise uses TREESIT_TS_POINT_1_0.
+#[test]
+fn parser_input_edit_points_count_bytes_across_multiline_insert_and_replace() {
+    crate::test_utils::init_test_tracing();
+    for tracking in [
+        ParserPointTracking::LineAndColumn,
+        ParserPointTracking::BytesOnly,
+    ] {
+        // Replace beta, or insert immediately after it. Tabs count as one
+        // byte; Greek letters count as two, regardless of display width.
+        for (start, old_end, new_end, start_column) in [(10, 12, 16, 1), (12, 12, 18, 3)] {
+            let mut buffer = Buffer::new(
+                BufferId(7),
+                Value::string("test"),
+                neovm_edit::buffer::shared::SavedPointBeforeCommand::new_editor_global(),
+            );
+            buffer.insert("def f():\n\tβ = 2\n");
+            let windows = [
+                (1u64, EmacsByteRange::from_usize(0, 17)),
+                (2u64, EmacsByteRange::from_usize(9, 17)),
+            ];
+            let edit = PendingBufferEdit::for_buffer(
+                &buffer,
+                EmacsByteRange::from_usize(start, old_end),
+                tracking,
+                windows.into_iter(),
+            );
+
+            buffer.delete_emacs_byte_range(EmacsByteRange::from_usize(start, old_end));
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(start));
+            buffer.insert("α\n\tδ");
+
+            for (parser_id, window) in windows {
+                let relative =
+                    edit.for_window(&buffer, parser_id, window, EmacsBytePos::new(new_end));
+                let base = window.start().get();
+                assert_eq!(
+                    (
+                        relative.edit.start_byte,
+                        relative.edit.old_end_byte,
+                        relative.edit.new_end_byte
+                    ),
+                    (start - base, old_end - base, new_end - base),
+                    "{tracking:?}, start={start}, parser={parser_id}",
+                );
+                let expected_points = match tracking {
+                    ParserPointTracking::LineAndColumn => {
+                        let first_row = usize::from(parser_id == 1);
+                        (
+                            Point::new(first_row, start_column),
+                            Point::new(first_row, 3),
+                            Point::new(first_row + 1, 3),
+                        )
+                    }
+                    ParserPointTracking::BytesOnly => {
+                        (Point::new(1, 0), Point::new(1, 0), Point::new(1, 0))
+                    }
+                };
+                assert_eq!(
+                    (
+                        relative.edit.start_position,
+                        relative.edit.old_end_position,
+                        relative.edit.new_end_position
+                    ),
+                    expected_points,
+                    "{tracking:?}, start={start}, parser={parser_id}",
+                );
+                assert_eq!(
+                    relative.new_visible,
+                    EmacsByteRange::from_usize(base, 17 + new_end - old_end),
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn walk_edit_node_collection_filters_stale_reparse_epoch_and_tree_ptr() {
     crate::test_utils::init_test_tracing();

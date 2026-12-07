@@ -15,11 +15,9 @@
 
 use neovm_core::host_input::HostInputPublisher;
 use neovm_core::keyboard::{InputEvent, KeyEvent};
-use neovm_eval::emacs_core::eval::RedisplayHookPolicyGuard;
 
 #[test]
 fn minibuffer_exit_restores_the_previous_minibuffer_window_state_under_gnu_hooks() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = neovm_core::emacs_core::load_boot::create_runtime_startup_evaluator_cached()
         .expect("runtime startup evaluator");
 

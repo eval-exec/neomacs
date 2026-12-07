@@ -288,6 +288,10 @@ pub(super) fn insert_default_process_buffer_payload(
         eval.restore_current_buffer_if_live(saved_buffer_id);
     }
 
+    // GNU `read_process_output_after_insert` (`src/process.c:6395`) raises
+    // global `update_mode_lines = 23` after default process buffer insertion.
+    eval.request_mode_line_update(neovm_eval::emacs_core::eval::ModeLineUpdateTarget::AllBuffers);
+
     Ok(Value::NIL)
 }
 

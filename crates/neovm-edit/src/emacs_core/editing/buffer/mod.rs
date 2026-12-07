@@ -1404,9 +1404,15 @@ pub fn builtin_buffer_swap_text<H: EditHost>(host: &mut H, args: Vec<Value>) -> 
         let (edit, _vars) = host.edit_and_vars();
         edit.buffers.swap_buffer_text(current_id, other_id)
     };
-    swapped
-        .map(|()| Value::NIL)
-        .map_err(|err| host.signal_c_error(neovm_value::errors::CErrorMessage::from(err.message())))
+    match swapped {
+        Ok(()) => {
+            host.note_buffer_swap_text(current_id, other_id);
+            Ok(Value::NIL)
+        }
+        Err(err) => {
+            Err(host.signal_c_error(neovm_value::errors::CErrorMessage::from(err.message())))
+        }
+    }
 }
 
 #[doc(hidden)]
@@ -1464,14 +1470,13 @@ pub fn builtin_insert_buffer_substring<H: EditHost>(host: &mut H, args: Vec<Valu
 #[doc(hidden)]
 pub fn builtin_kill_all_local_variables<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
     expect_args_range("kill-all-local-variables", &args, 0, 1)?;
-    let (initial_id, kill_permanent) = {
+    let kill_permanent = {
         let (edit, _) = host.edit_and_vars();
-        let current_id = edit
+        let _ = edit
             .buffers
             .current_buffer_id()
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let kill_permanent = args.first().copied().unwrap_or(Value::NIL).is_truthy();
-        (current_id, kill_permanent)
+        args.first().copied().unwrap_or(Value::NIL).is_truthy()
     };
     // GNU `Fkill_all_local_variables` (buffer.c) runs the normal hook
     // `change-major-mode-hook` as its very first action, *before* any local
@@ -1483,13 +1488,11 @@ pub fn builtin_kill_all_local_variables<H: EditHost>(host: &mut H, args: Vec<Val
     // buffer's local variables and local hook value still in effect, and with
     // `major-mode' still naming the *previous* mode -- matches GNU exactly.
     run_buffer_change_major_mode_hook(host)?;
-    let current_id = if super::redisplay_policy::gnu_redisplay_hooks_enabled() {
+    let current_id = {
         let (edit, _) = host.edit_and_vars();
         edit.buffers
             .current_buffer_id()
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
-    } else {
-        initial_id
     };
 
     // GNU buffer.c reset_buffer_local_variables:
@@ -1502,14 +1505,10 @@ pub fn builtin_kill_all_local_variables<H: EditHost>(host: &mut H, args: Vec<Val
     // raises global `update_mode_lines` even for an offscreen buffer, ensuring
     // the menu and mode line are rebuilt if this major-mode transition is
     // immediately followed by displaying that buffer.
-    if super::redisplay_policy::gnu_redisplay_hooks_enabled() {
-        // GNU bset_update_mode_line is SOME. The typed helper marks only
-        // windows sharing this buffer's text and requests the menu rebuild.
-        // Broad chrome cache dirtiness would evaluate unrelated :eval forms.
-        host.gnu_mark_buffer_mode_line(current_id);
-    } else {
-        host.request_global_mode_line_update();
-    }
+    // GNU bset_update_mode_line is SOME. The typed helper marks only
+    // windows sharing this buffer's text and requests the menu rebuild.
+    // Broad chrome cache dirtiness would evaluate unrelated :eval forms.
+    host.gnu_mark_buffer_mode_line(current_id);
     Ok(Value::NIL)
 }
 
@@ -4745,10 +4744,6 @@ pub(crate) fn builtin_make_overlay_in_buffers(
 /// (delete-overlay OVERLAY)
 #[doc(hidden)]
 pub fn builtin_delete_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    if !super::redisplay_policy::gnu_redisplay_hooks_enabled() {
-        let (edit, _) = host.edit_and_vars();
-        return builtin_delete_overlay_in_buffers(&mut edit.buffers, args);
-    }
     expect_args("delete-overlay", &args, 1)?;
     let overlay = expect_overlay(&args[0])?;
     let buffer = resolve_overlay_buffer_id(overlay);
@@ -4778,10 +4773,6 @@ pub(crate) fn builtin_delete_overlay_in_buffers(
 /// (overlay-put OVERLAY PROP VAL)
 #[doc(hidden)]
 pub fn builtin_overlay_put<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    if !super::redisplay_policy::gnu_redisplay_hooks_enabled() {
-        let (edit, _) = host.edit_and_vars();
-        return builtin_overlay_put_in_buffers(&mut edit.buffers, args);
-    }
     expect_args("overlay-put", &args, 3)?;
     let overlay = expect_overlay(&args[0])?;
     let (result, redisplay) = {
@@ -5014,10 +5005,6 @@ pub fn builtin_overlay_recenter(
 /// (move-overlay OVERLAY BEG END &optional BUFFER)
 #[doc(hidden)]
 pub fn builtin_move_overlay<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
-    if !super::redisplay_policy::gnu_redisplay_hooks_enabled() {
-        let (edit, _) = host.edit_and_vars();
-        return builtin_move_overlay_in_buffers(&mut edit.buffers, args);
-    }
     expect_min_args("move-overlay", &args, 3)?;
     expect_max_args("move-overlay", &args, 4)?;
     let overlay = expect_overlay(&args[0])?;

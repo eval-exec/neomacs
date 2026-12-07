@@ -235,10 +235,13 @@ pub(super) fn build_selected_leaf_fn<S: LeafSink>(
         // Deopt-buffer base addresses (for the JIT `iconst` path). The CLIF
         // `DeoptRefs` is materialized in the entry block below (the baseline tier
         // has no AOT path yet, so always the `iconst` form).
-        let spill_base_addr = deopt_spill.as_ptr() as i64;
-        let meta_pc_addr = &deopt_meta.pc as *const core::cell::Cell<i64> as i64;
-        let meta_depth_addr = &deopt_meta.depth as *const core::cell::Cell<i64> as i64;
-        let meta_handlers_addr = &deopt_meta.handlers as *const core::cell::Cell<i64> as i64;
+        let (spill_base_addr, meta_pc_addr, meta_depth_addr, meta_handlers_addr) =
+            lowering::baked_deopt_addrs(
+                deopt_spill.as_ptr() as i64,
+                &deopt_meta.pc as *const core::cell::Cell<i64> as i64,
+                &deopt_meta.depth as *const core::cell::Cell<i64> as i64,
+                &deopt_meta.handlers as *const core::cell::Cell<i64> as i64,
+            );
         // Shared signal-propagation block (returns STATUS_SIGNAL), created
         // lazily by the first `Call` lowering.
         let mut signal_exit: Option<Block> = None;
@@ -320,7 +323,10 @@ pub(super) fn build_selected_leaf_fn<S: LeafSink>(
                 LeafSidecar::OFF_RELOC_BASE,
             ))
         } else {
-            Some(fb.ins().iconst(ptr_ty, reloc_data.as_ptr() as i64))
+            Some(fb.ins().iconst(
+                ptr_ty,
+                lowering::baked_reloc_addr(reloc_data.as_ptr() as i64),
+            ))
         };
         // R2 increment B2: the AOT sidecar's spec-slot / spec-expected array bases,
         // loaded ONCE here (the entry block dominates every block, incl. cold deopt)
@@ -1127,7 +1133,11 @@ pub(super) fn build_selected_leaf_fn<S: LeafSink>(
                                 (
                                     site.sym,
                                     site.expected_bits,
-                                    &spec_slots[site.slot] as *const SpecSlot as i64,
+                                    lowering::baked_spec_slot_addr(
+                                        &spec_slots[site.slot] as *const SpecSlot as i64,
+                                        site.slot,
+                                        std::mem::size_of::<SpecSlot>(),
+                                    ),
                                     // R2 increment B2: the slot index the AOT sidecar's
                                     // spec-slot / spec-expected arrays are keyed by.
                                     site.slot,

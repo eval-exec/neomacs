@@ -1,7 +1,6 @@
 //! GNU automatic minibuffer height and public text extent have distinct
 //! contracts for an overlay string ending in a newline.
 use super::*;
-use neovm_core::emacs_core::eval::RedisplayHookPolicyGuard;
 use neovm_core::window::WindowLayoutQueryOutcome;
 use std::{cell::RefCell, rc::Rc};
 
@@ -47,7 +46,6 @@ fn assert_mini_offset_height(
     tail: CandidateTail,
     line_policy: MiniLinePolicy,
 ) {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut eval =
         create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");

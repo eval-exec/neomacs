@@ -18,7 +18,7 @@ fn truncated_line_rows() -> Vec<DisplayRowSnapshot> {
 }
 
 fn lookup_ending_at(rows: &[DisplayRowSnapshot], pos: i64, end: i64) -> Option<usize> {
-    let rows: Vec<&DisplayRowSnapshot> = rows.iter().collect();
+    let rows = SnapshotTextRows::Borrowed(rows);
     snapshot_row_index_for_pos_or_truncated_line(
         &rows,
         LispCharPos1::new(pos),
@@ -258,4 +258,99 @@ fn an_eob_overlay_extent_for_another_anchor_is_not_motion_evidence() {
             .expect("forward extent"),
     );
     assert!(overlay_motion(&snapshot, 4, 1, 1).settled().is_none());
+}
+
+fn text_row_at(row: i64, start: i64, end: i64, y: i64, height: i64) -> DisplayRowSnapshot {
+    DisplayRowSnapshot {
+        row,
+        y,
+        height,
+        start_buffer_pos: Some(LispCharPos1::new(start)),
+        end_buffer_pos: Some(LispCharPos1::new(end)),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn snapshot_text_rows_borrows_contiguous_sorted_run_including_chrome_brackets() {
+    let mut snapshot = WindowDisplaySnapshot::default();
+    assert!(matches!(
+        snapshot_text_rows(&snapshot),
+        SnapshotTextRows::Borrowed([])
+    ));
+
+    snapshot.rows = vec![
+        DisplayRowSnapshot {
+            row: 0,
+            ..Default::default()
+        },
+        text_row_at(1, 1, 10, 0, 17),
+        text_row_at(2, 11, 20, 17, 17),
+        text_row_at(3, 21, 30, 34, 17),
+        DisplayRowSnapshot {
+            row: 4,
+            ..Default::default()
+        },
+    ];
+    let mut rows = snapshot_text_rows(&snapshot);
+    assert!(matches!(rows, SnapshotTextRows::Borrowed(_)));
+    assert_eq!(rows.len(), 3);
+    assert!(rows.has_contiguous_y());
+    assert_eq!(
+        rows.iter().map(|r| r.row).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    assert_eq!(
+        rows.iter().rev().map(|r| r.row).collect::<Vec<_>>(),
+        vec![3, 2, 1]
+    );
+    assert_eq!(
+        rows.slice(1..).iter().map(|r| r.row).collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+    rows.pop();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.last().map(|r| r.row), Some(2));
+    rows.truncate(1);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.first().map(|r| r.row), Some(1));
+}
+
+#[test]
+fn snapshot_text_rows_falls_back_to_sorted_owned_on_interleaved_or_unsorted_rows() {
+    let interleaved = WindowDisplaySnapshot {
+        rows: vec![
+            text_row_at(1, 1, 10, 0, 17),
+            DisplayRowSnapshot {
+                row: 2,
+                ..Default::default()
+            },
+            text_row_at(3, 11, 20, 17, 17),
+        ],
+        ..Default::default()
+    };
+    let rows = snapshot_text_rows(&interleaved);
+    assert!(matches!(rows, SnapshotTextRows::Owned(_)));
+    assert_eq!(rows.iter().map(|r| r.row).collect::<Vec<_>>(), vec![1, 3]);
+    assert!(rows.has_contiguous_y());
+
+    let unsorted = WindowDisplaySnapshot {
+        rows: vec![
+            text_row_at(5, 21, 30, 34, 17),
+            text_row_at(1, 1, 10, 0, 17),
+            text_row_at(3, 11, 20, 17, 17),
+        ],
+        ..Default::default()
+    };
+    let mut rows = snapshot_text_rows(&unsorted);
+    assert!(matches!(rows, SnapshotTextRows::Owned(_)));
+    assert_eq!(
+        rows.iter().map(|r| r.row).collect::<Vec<_>>(),
+        vec![1, 3, 5]
+    );
+    assert!(rows.has_contiguous_y());
+    rows.pop();
+    assert_eq!(rows.iter().map(|r| r.row).collect::<Vec<_>>(), vec![1, 3]);
+    rows.truncate(1);
+    assert_eq!(rows.iter().map(|r| r.row).collect::<Vec<_>>(), vec![1]);
 }

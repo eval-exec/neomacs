@@ -223,6 +223,10 @@ pub(crate) enum NmjitLoopExit {
     /// written to `out_result`), boxed by the Rust caller without allocating in
     /// native code (`Slice 3.2a`).
     ReturnedF64 = 3,
+    /// A Lisp signal or throw escaped from a `CallGeneral` / `ResumeCalleeDeopt`
+    /// transition inside native code; the pending `Flow` is stored in the
+    /// caller's transition state (`Slice 3.2c`).
+    Signal = 4,
 }
 
 impl NmjitLoopExit {
@@ -233,6 +237,7 @@ impl NmjitLoopExit {
             1 => Some(Self::Deopt),
             2 => Some(Self::Error),
             3 => Some(Self::ReturnedF64),
+            4 => Some(Self::Signal),
             _ => None,
         }
     }
@@ -246,6 +251,70 @@ pub(crate) enum NmjitRunOutcome {
     ReturnedF64(f64),
     Deopt,
     Error,
+    Signal,
+}
+
+/// Maximum number of per-function direct-call cache slots (`Slice 3.2c`).
+pub(crate) const MAX_DIRECT_CALL_SLOTS: usize = 8;
+
+/// Maximum argument count supported by `nmjit` `Op::Call(n)` lowering (`Slice 3.2c`).
+pub(crate) const MAX_NMJIT_CALL_ARGS: usize = 8;
+
+/// Pointer-free compile-time descriptor of a constant-symbol `Op::Call(n)` site
+/// eligible for direct native `nmjit -> nmjit` dispatch (`Slice 3.2c`).
+///
+/// Stores ONLY `(sym_id, nargs)` — zero GC heap pointers and zero raw code
+/// addresses are baked into compiled code or metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DirectCallSpec {
+    pub(crate) sym_id: neovm_value::intern::SymId,
+    pub(crate) nargs: u16,
+}
+
+/// Per-activation resolved direct-call table entry passed on the stack via
+/// [`OwnerRuntimeV2::direct_calls_ptr`] (`Slice 3.2c`).
+///
+/// Populated at entry to `run_nmjit_dispatch_on_main` and refreshed after every
+/// safepoint transition (`on_poll`, `on_call`, `on_resume_callee_deopt`).
+/// `entry == 0` forces the site onto the general `CallGeneral` slow path.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NmjitDirectCallEntry {
+    /// Offset 0: finalized `NmjitLoopEntry` address (`0` = unresolved).
+    pub(crate) entry: usize,
+    /// Offset 8: live callee `ByteCodeFunction` tagged `Value` bits (GC-rooted in `bc_buf`).
+    pub(crate) func_bits: u64,
+    /// Offset 16: live callee constants slice pointer.
+    pub(crate) consts_ptr: *const u64,
+    /// Offset 24: active `NmjitLeafId::get()` for mid-body callee deopt lookup.
+    pub(crate) leaf_id: u64,
+}
+
+impl NmjitDirectCallEntry {
+    pub(crate) const EMPTY: Self = Self {
+        entry: 0,
+        func_bits: 0,
+        consts_ptr: std::ptr::null(),
+        leaf_id: 0,
+    };
+    pub(crate) const SIZE: usize = std::mem::size_of::<Self>();
+    pub(crate) const OFF_ENTRY: i32 = offset_of!(Self, entry) as i32;
+    pub(crate) const OFF_FUNC_BITS: i32 = offset_of!(Self, func_bits) as i32;
+    pub(crate) const OFF_CONSTS_PTR: i32 = offset_of!(Self, consts_ptr) as i32;
+    pub(crate) const OFF_LEAF_ID: i32 = offset_of!(Self, leaf_id) as i32;
+}
+
+/// Status returned from `nmjit_call_general_trampoline` and
+/// `nmjit_resume_callee_deopt_trampoline` into native code (`Slice 3.2c`).
+#[repr(i64)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NmjitCallStatus {
+    /// Call completed normally; result tagged `Value` written to `out_result`.
+    Ok = 0,
+    /// Lisp signal or throw escaped; pending `Flow` stashed in caller state.
+    Signal = 1,
+    /// Protocol error or unavailable transition context (e.g. parallel owner).
+    Error = -1,
 }
 
 /// Why a compiled frame requested deoptimization.
@@ -261,6 +330,10 @@ pub(crate) enum DeoptReason {
     InterruptOrClosing = 2,
     /// Call-depth or unsupported dynamic edge.
     Fallback = 3,
+    /// OSR entry-time prologue rejection (e.g. `nargs != osr.depth` or
+    /// `world_heap == null`) BEFORE any loop iteration ran; caller resumes
+    /// interpreting cleanly at `target_pc` without replaying from `pc = 0`.
+    OsrEntryRejected = 4,
 }
 
 /// Where a bytecode operand or local value lives at a deopt point.
@@ -273,6 +346,12 @@ pub(crate) enum DeoptValueLoc {
     /// Value sits in `NmjitDeoptOut::spill_words[index]` as raw IEEE-754 `f64::to_bits()`,
     /// boxed into a heap `FloatObj` back in Rust when resolving the deopt frame (`Slice 3.2a`).
     UnboxedF64SpillSlot(u16),
+    /// Promoted `RawF64` loop phi with an optional pre-reassignment tagged
+    /// identity: if `spill_words[tagged_slot]` is non-`nil`, use that exact
+    /// original `FloatObj` (preserving GNU `eq` identity on zero-trip / iter-0
+    /// deopt); otherwise box `spill_words[f64_slot]` once (deduplicated per
+    /// `f64_slot`).
+    TaggedOrF64SpillSlot { tagged_slot: u16, f64_slot: u16 },
     /// Constant tagged `Value` bits (e.g., immediate or rooted function constant).
     ConstantBits(usize),
 }
@@ -379,14 +458,33 @@ impl NmjitDeoptOut {
     }
 }
 
-/// Type-erased callback context invoked by `nmjit_poll_slow_rust` when a cold
-/// safepoint poll triggers.
+/// Type-erased callback context invoked by `nmjit_poll_slow_rust` and
+/// Slice 3.2c call/callee-deopt trampolines.
 ///
-/// The callback receives `(&mut OwnerRuntimeV2, caller_ret_pc)` after the
+/// Each callback receives `&mut OwnerRuntimeV2` and `caller_ret_pc` after the
 /// [`NativeFrameAnchor`] for the current compiled frame has ALREADY been linked
 /// into `rt.last_native_frame`.
 pub(crate) struct NmjitPollContext<'a> {
     pub(crate) on_poll: &'a mut dyn FnMut(&mut OwnerRuntimeV2, usize) -> NmjitPollStatus,
+    pub(crate) on_call: Option<
+        &'a mut dyn FnMut(
+            &mut OwnerRuntimeV2,
+            usize,
+            Value,
+            &[Value],
+            &mut Value,
+        ) -> NmjitCallStatus,
+    >,
+    pub(crate) on_resume_callee_deopt: Option<
+        &'a mut dyn FnMut(
+            &mut OwnerRuntimeV2,
+            usize,
+            usize,
+            &[Value],
+            &NmjitDeoptOut,
+            &mut Value,
+        ) -> NmjitCallStatus,
+    >,
     pub(crate) last_error: Option<RendezvousError>,
 }
 
@@ -423,7 +521,11 @@ pub(crate) struct OwnerRuntimeV2 {
     pub(crate) deopt_out: *mut NmjitDeoptOut,
     /// Offset 56: checked-leaf nesting counter (`#17866`).
     pub(crate) leaf_depth: AtomicU32,
-    pub(crate) _pad_status: u32,
+    /// Offset 60: set to `1` by OSR-entry native code once it completes at
+    /// least one loop back-edge (`Opcode::Poll`) or observable post-guard
+    /// vector store (`Opcode::StoreVecElem`). Read on Main exit so entry-block
+    /// or iteration-0 header-guard deopts never count as an OSR transfer.
+    pub(crate) osr_progress: u32,
     /// Offset 64: status written by `nmjit_poll_slow_rust` because
     /// `CallConv::PreserveAll` preserves every register including `RAX`/`X0`
     /// and therefore takes void return (`JIT-MODERN-r1` Q3).
@@ -437,6 +539,28 @@ pub(crate) struct OwnerRuntimeV2 {
     /// prologue so `make-closure` instances share one compiled template and
     /// read per-closure captured constants without baking heap pointers.
     pub(crate) callee_constants_ptr: *const u64,
+    /// Offset 88: raw pointer to Main's `TaggedHeap` while Main exclusively
+    /// holds `BatonWorldTurn` (null on turn-free parallel owner threads so
+    /// heap-allocating or vector-mutating kernels cleanly deopt in prologue).
+    pub(crate) world_heap: *mut neovm_value::tagged::gc::TaggedHeap,
+    /// Offset 96: pointer to the per-activation resolved [`NmjitDirectCallEntry`]
+    /// table (`Slice 3.2c`; null when this function has no direct-call slots or
+    /// runs on a parallel owner).
+    pub(crate) direct_calls_ptr: *const NmjitDirectCallEntry,
+    /// Offset 104: number of entries in `direct_calls_ptr`.
+    pub(crate) direct_calls_len: usize,
+    /// Offset 112: set to `1` by native code before every `DirectCall`
+    /// indirect call (`S3'`). Read on exit so a caller whose only calls were
+    /// native `DirectCall`s never silently falls back to pc 0 after a
+    /// non-resumable or frameless deopt.
+    pub(crate) direct_call_executed: u64,
+    /// Offset 120: `slot_idx + 1` of the `DirectCall` site whose bound leaf
+    /// just exited with a non-resumable `Fallback`, written by native code on
+    /// the fallback edge right before the site's general `CallGeneral`, and
+    /// read and cleared by `on_call` (#45 step 1). `0` = the general call is
+    /// not a fallback. Lets `on_call` charge exactly that site's leaf instead
+    /// of inferring it from the callee's identity.
+    pub(crate) direct_fallback_slot: u64,
 }
 
 impl OwnerRuntimeV2 {
@@ -446,9 +570,15 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_NATIVE_DEPTH: i32 = offset_of!(Self, native_depth) as i32;
     pub(crate) const OFF_DEPTH_LIMIT: i32 = offset_of!(Self, depth_limit) as i32;
     pub(crate) const OFF_DEOPT_OUT: i32 = offset_of!(Self, deopt_out) as i32;
+    pub(crate) const OFF_OSR_PROGRESS: i32 = offset_of!(Self, osr_progress) as i32;
     pub(crate) const OFF_LAST_POLL_STATUS: i32 = offset_of!(Self, last_poll_status) as i32;
     pub(crate) const OFF_CALLEE_FUNC: i32 = offset_of!(Self, callee_func) as i32;
     pub(crate) const OFF_CALLEE_CONSTANTS_PTR: i32 = offset_of!(Self, callee_constants_ptr) as i32;
+    pub(crate) const OFF_WORLD_HEAP: i32 = offset_of!(Self, world_heap) as i32;
+    pub(crate) const OFF_DIRECT_CALLS_PTR: i32 = offset_of!(Self, direct_calls_ptr) as i32;
+    pub(crate) const OFF_DIRECT_CALLS_LEN: i32 = offset_of!(Self, direct_calls_len) as i32;
+    pub(crate) const OFF_DIRECT_CALL_EXECUTED: i32 = offset_of!(Self, direct_call_executed) as i32;
+    pub(crate) const OFF_DIRECT_FALLBACK_SLOT: i32 = offset_of!(Self, direct_fallback_slot) as i32;
 
     /// Construct a pinned runtime header for one `nmjit` activation.
     ///
@@ -473,11 +603,26 @@ impl OwnerRuntimeV2 {
             registry: std::ptr::from_ref(registry),
             deopt_out: std::ptr::from_mut(deopt_out),
             leaf_depth: AtomicU32::new(0),
-            _pad_status: 0,
+            osr_progress: 0,
             last_poll_status: NmjitPollStatus::Continue as i64,
             callee_func: Value::NIL.bits() as u64,
             callee_constants_ptr: std::ptr::null(),
+            world_heap: std::ptr::null_mut(),
+            direct_calls_ptr: std::ptr::null(),
+            direct_calls_len: 0,
+            direct_call_executed: 0,
+            direct_fallback_slot: 0,
         }
+    }
+
+    /// Install the per-activation resolved direct-call table (`Slice 3.2c`).
+    ///
+    /// # Safety
+    /// `entries` must stay valid and pinned for the duration of the native call.
+    #[inline(always)]
+    pub(crate) unsafe fn set_direct_calls(&mut self, entries: &[NmjitDirectCallEntry]) {
+        self.direct_calls_ptr = entries.as_ptr();
+        self.direct_calls_len = entries.len();
     }
 
     /// Populate per-call callee metadata before invoking a shared template
@@ -486,6 +631,24 @@ impl OwnerRuntimeV2 {
     pub(crate) fn set_callee(&mut self, func_value: Value, constants: &[Value]) {
         self.callee_func = func_value.bits() as u64;
         self.callee_constants_ptr = constants.as_ptr().cast::<u64>();
+    }
+
+    /// Grant this activation access to Main's `TaggedHeap` while Main holds
+    /// `BatonWorldTurn` (enabling `nmjit_alloc_float` and `nmjit_aset_vector`).
+    ///
+    /// # Safety
+    /// Caller must hold exclusive `BatonWorldTurn` on Main and clear the
+    /// pointer via [`Self::clear_world_heap`] before releasing or mutating
+    /// `Context` directly.
+    #[inline(always)]
+    pub(crate) unsafe fn set_world_heap(&mut self, heap: *mut neovm_value::tagged::gc::TaggedHeap) {
+        self.world_heap = heap;
+    }
+
+    /// Revoke heap access at the end of a native activation.
+    #[inline(always)]
+    pub(crate) fn clear_world_heap(&mut self) {
+        self.world_heap = std::ptr::null_mut();
     }
 
     /// Current head of the non-TLS [`NativeFrameAnchor`] chain.
@@ -502,9 +665,80 @@ const _: () = {
     assert!(OwnerRuntimeV2::OFF_LAST_POLL_STATUS == 64);
     assert!(OwnerRuntimeV2::OFF_CALLEE_FUNC == 72);
     assert!(OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR == 80);
+    assert!(OwnerRuntimeV2::OFF_WORLD_HEAP == 88);
+    assert!(OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR == 96);
+    assert!(OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN == 104);
+    assert!(OwnerRuntimeV2::OFF_DIRECT_CALL_EXECUTED == 112);
+    assert!(OwnerRuntimeV2::OFF_DIRECT_FALLBACK_SLOT == 120);
+    assert!(NmjitDirectCallEntry::SIZE == 32);
+    assert!(NmjitDirectCallEntry::OFF_ENTRY == 0);
+    assert!(NmjitDirectCallEntry::OFF_FUNC_BITS == 8);
+    assert!(NmjitDirectCallEntry::OFF_CONSTS_PTR == 16);
+    assert!(NmjitDirectCallEntry::OFF_LEAF_ID == 24);
     assert!(WorldBases::OFF_FUNCTION_EPOCH_PTR == 0);
     assert!(WorldBases::OFF_ITU_INVALIDATION_SEQ_PTR == 8);
 };
+
+/// Fast non-GC-triggering float allocation helper for `nmjit` SSA kernels
+/// (`Opcode::AllocFloat`).
+///
+/// Allocates directly from `(*rt).world_heap`'s open float arena region with
+/// zero TLS reads and zero GC safepoints. Returns `0` (`NIL`) if `world_heap`
+/// is null (caller guards `world_heap != null` in the function prologue).
+///
+/// Fast-path inline float allocation for `nmjit` SSA kernels (`Opcode::AllocFloat`),
+/// routed through `rt.world_heap` with zero TLS reads.
+///
+/// Returns `0` if `rt.world_heap` is null (e.g. on parallel owners), otherwise
+/// the tagged `Float` `Value` bits allocated on the Main thread's `TaggedHeap`.
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] for this call.
+pub(crate) unsafe extern "C" fn nmjit_alloc_float(rt: *mut OwnerRuntimeV2, value: f64) -> u64 {
+    // SAFETY: `rt` is pinned for the duration of the native activation.
+    let heap = unsafe { (*rt).world_heap };
+    if heap.is_null() {
+        return 0;
+    }
+    // SAFETY: `world_heap` is exclusively owned by Main under `BatonWorldTurn`.
+    unsafe { (*heap).alloc_float_inline(value).bits() as u64 }
+}
+
+/// Vector `aset` helper for `nmjit` SSA kernels (`Opcode::StoreVecElem` /
+/// `Opcode::Opaque(Op::Aset)`), firing the exact GC write barrier and
+/// collection revision bump via [`Value::set_vector_slot`] (which accesses
+/// `TAGGED_HEAP` TLS on the canonical store path).
+///
+/// Subtype (`VecLikeType::Vector`) and bounds (`index < len`) are verified
+/// BEFORE calling [`Value::set_vector_slot`] so a rejected `aset` on a record,
+/// char-table, non-vector, or out-of-range index never records a spurious
+/// journal write before deopting to the interpreter.
+///
+/// Returns `0` on success (in which case the Lisp result of `aset` is
+/// `item_bits`), or `1` if `world_heap` is null, `vec_bits` is not a plain
+/// vector, or `index` is out of range (caller deopts cleanly at `Op::Aset` PC).
+///
+/// # Safety
+/// `rt` must point to the active pinned [`OwnerRuntimeV2`] for this call, and
+/// `vec_bits`/`item_bits` must be valid tagged Lisp `Value` bit patterns.
+pub(crate) unsafe extern "C" fn nmjit_aset_vector(
+    rt: *mut OwnerRuntimeV2,
+    vec_bits: u64,
+    index: i64,
+    item_bits: u64,
+) -> i32 {
+    if index < 0 || unsafe { (*rt).world_heap.is_null() } {
+        return 1;
+    }
+    // SAFETY: caller passes valid tagged Lisp value words under `BatonWorldTurn`.
+    let vec = unsafe { Value::from_bits(vec_bits as usize) };
+    let idx = index as usize;
+    if vec.as_vector_data().is_none_or(|data| idx >= data.len()) {
+        return 1;
+    }
+    let item = unsafe { Value::from_bits(item_bits as usize) };
+    if vec.set_vector_slot(idx, item) { 0 } else { 1 }
+}
 
 /// RAII scope pushing a [`NativeFrameAnchor`] onto `last_native_frame` and
 /// popping it unconditionally on drop (`Q1(b)`).
@@ -723,6 +957,32 @@ where
                         let f = f64::from_bits(deopt_out.spill_words[i] as u64);
                         let boxed = box_float(f)?;
                         boxed_f64_slots[i] = Some(boxed);
+                        boxed
+                    }
+                }
+                DeoptValueLoc::TaggedOrF64SpillSlot {
+                    tagged_slot,
+                    f64_slot,
+                } => {
+                    let ti = tagged_slot as usize;
+                    let fi = f64_slot as usize;
+                    if ti >= deopt_out.spill_len as usize
+                        || ti >= deopt_out.spill_words.len()
+                        || fi >= deopt_out.spill_len as usize
+                        || fi >= deopt_out.spill_words.len()
+                    {
+                        return Err(RendezvousError::Publication);
+                    }
+                    // SAFETY: caller guarantees valid tagged Value word in `tagged_slot`.
+                    let orig = unsafe { Value::from_bits(deopt_out.spill_words[ti]) };
+                    if !orig.is_nil() {
+                        orig
+                    } else if let Some(existing) = boxed_f64_slots[fi] {
+                        existing
+                    } else {
+                        let f = f64::from_bits(deopt_out.spill_words[fi] as u64);
+                        let boxed = box_float(f)?;
+                        boxed_f64_slots[fi] = Some(boxed);
                         boxed
                     }
                 }

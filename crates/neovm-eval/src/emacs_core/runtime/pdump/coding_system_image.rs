@@ -243,6 +243,11 @@ pub(crate) fn validate_coding_system_manager_graph(
     Ok(())
 }
 
+/// Check the section contract without restoring runtime state.
+pub(crate) fn validate_section_header(section: &[u8]) -> Result<(), DumpError> {
+    read_header(section).map(|_| ())
+}
+
 fn read_header(section: &[u8]) -> Result<CodingHeader, DumpError> {
     // Version is in the shared prefix. Reject v2 explicitly even if its header
     // size/layout differs; there is no lossy old-name-table importer.

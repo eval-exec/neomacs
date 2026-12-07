@@ -5,11 +5,13 @@ with Neo's native Wayland backend in one private headless Sway session.
 It changes no product policy. It stops and records the first difference for
 a reference decision; it does not bless either backend's output.
 
-The test is explicitly ignored in the ordinary suite because it requires a
-real GNOME settings daemon and complete GNOME schemas, and a difference is
-an unresolved reference decision. An ignored row is not a parity pass.
+This tracked diagnostic tool lives outside the nextest suite
+(`crates/neomacs-gui-tests/src/bin/neomacs-font-xwayland-parity.rs`, exposed
+through `cargo xtask font-xwayland-parity`) because it requires a real GNOME
+settings daemon and complete GNOME schemas, and a difference is an unresolved
+reference decision rather than a pass/fail CI contract.
 
-Set these executable/schema paths before running the row:
+Set these executable/schema paths before running the diagnostic:
 
 - `NEOMACS_GUI_SWAY`: the direct, unwrapped Sway ELF executable. A shell
   wrapper can leave a compositor running after its owned wrapper exits.
@@ -30,10 +32,11 @@ On a software Vulkan host, also select the installed lavapipe ICD through
 normal development environment:
 
 ```sh
-cargo nextest run --locked -p neomacs-gui-tests --test gui -j 1 \
-  --run-ignored only \
-  -E 'test(=font_xwayland_parity::attested_gnu_xwayland_and_native_wayland_raster_preferences)'
+cargo xtask font-xwayland-parity
 ```
+
+(Equivalently:
+`cargo run --locked -p neomacs-gui-tests --bin neomacs-font-xwayland-parity`.)
 
 The helper owns a private D-Bus session, keyfile GSettings backend and real
 `gsd-xsettings`. It refuses an existing XSETTINGS owner. It proves the

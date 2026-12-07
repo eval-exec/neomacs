@@ -838,7 +838,7 @@ impl SyntaxTable {
         } else {
             builtin_copy_syntax_table(vec![source]).unwrap_or(source)
         };
-        buf.slots_mut()[BUFFER_SLOT_SYNTAX_TABLE.index()] = own;
+        buf.set_slot(BUFFER_SLOT_SYNTAX_TABLE, own);
         Self { chartable: own }
     }
 

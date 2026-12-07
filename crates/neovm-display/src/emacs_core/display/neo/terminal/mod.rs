@@ -93,9 +93,16 @@ fn number(value: Value, operation: TerminalOperation, argument: &str) -> Result<
 }
 
 fn display_host(eval: &Context, operation: TerminalOperation) -> Result<&dyn DisplayHost, Flow> {
-    eval.display_host
-        .as_deref()
-        .ok_or_else(|| terminal_error(format!("{operation}: no GUI display host in this session")))
+    match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            Ok(eval.local_display_host_ref().expect("LocalMain has host"))
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::NoHost => Err(terminal_error(format!(
+            "{operation}: no GUI display host in this session"
+        ))),
+    }
 }
 
 /// `(neomacs-terminal-create COLS ROWS MODE &optional SHELL)`.

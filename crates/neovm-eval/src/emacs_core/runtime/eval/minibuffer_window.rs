@@ -123,8 +123,7 @@ impl Context {
             return Ok(None);
         };
         let previous_selected_window = frame.selected_window;
-        if super::gnu_redisplay_hooks_enabled() && frame.find_window(minibuffer_window_id).is_some()
-        {
+        if frame.find_window(minibuffer_window_id).is_some() {
             // GNU minibuf.c:828 publishes set_window_buffer before normal
             // Fselect_window; no Lisp executes until this transition commits.
             self.gnu_mark_window_mode_line(minibuffer_window_id);
@@ -144,16 +143,13 @@ impl Context {
         if let Some(frame) = self.frames.get_mut(frame_id) {
             if let Some(window) = frame.find_window_mut(minibuffer_window_id) {
                 window.set_buffer(minibuf_id);
-                if super::gnu_redisplay_hooks_enabled() {
-                    if let crate::emacs_core::eval::data::window_state::Window::Leaf {
-                        hscroll,
-                        ..
-                    } = window
-                    {
-                        *hscroll = 0;
-                    }
-                    window.set_suspend_auto_hscroll(false);
+                if let crate::emacs_core::eval::data::window_state::Window::Leaf {
+                    hscroll, ..
+                } = window
+                {
+                    *hscroll = 0;
                 }
+                window.set_suspend_auto_hscroll(false);
                 let mut buffers = neovm_edit::buffer::BufferManagerMut::new(&mut self.edit.buffers);
                 crate::emacs_core::eval::data::window_markers::attach_window_position_markers(
                     &mut buffers,

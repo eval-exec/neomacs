@@ -1564,11 +1564,22 @@ pub enum InputEvent {
     },
     /// Native outer window position changed (GNU `MOVE_FRAME_EVENT` /
     /// `ConfigureNotify` / `windowDidMove:`).
-    WindowMoved { x: i32, y: i32, emacs_frame_id: u64 },
+    WindowMoved {
+        x: i32,
+        y: i32,
+        emacs_frame_id: u64,
+        notify: neovm_value::display_vocab::WindowMoveNotify,
+    },
     /// Native WM fullscreen / maximized state changed (GNU `x_net_wm_state` /
     /// `windowDidResize:`).
     WindowFullscreenChanged {
         fullscreen: neovm_value::display_vocab::FrameFullscreen,
+        emacs_frame_id: u64,
+    },
+    /// Native OS window-manager decoration insets changed (e.g. macOS 32 px
+    /// overlay title bar on decorated frames vs 0 on undecorated/fullscreen).
+    WindowFrameInsetsChanged {
+        insets: neovm_value::display_vocab::NativeFrameInsets,
         emacs_frame_id: u64,
     },
     /// Window focus change.
@@ -1670,6 +1681,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
             | Self::WindowFullscreenChanged { .. }
+            | Self::WindowFrameInsetsChanged { .. }
             | Self::Focus { .. }
             | Self::MonitorsChanged { .. }
             | Self::SystemFontsChanged { .. }
@@ -1747,6 +1759,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { emacs_frame_id, .. }
             | Self::WindowMoved { emacs_frame_id, .. }
             | Self::WindowFullscreenChanged { emacs_frame_id, .. }
+            | Self::WindowFrameInsetsChanged { emacs_frame_id, .. }
             | Self::Focus { emacs_frame_id, .. }
             | Self::WindowClose { emacs_frame_id, .. } => {
                 if *emacs_frame_id != 0 {
@@ -1901,6 +1914,7 @@ impl InputEvent {
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
             | Self::WindowFullscreenChanged { .. }
+            | Self::WindowFrameInsetsChanged { .. }
             | Self::Focus { .. }
             | Self::MonitorsChanged { .. }
             | Self::SystemFontsChanged { .. }
@@ -2034,6 +2048,22 @@ fn apply_window_moved_input_event_in_keyboard_runtime(
     changed.then_some(fid)
 }
 
+fn apply_window_frame_insets_input_event_in_keyboard_runtime(
+    frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
+    insets: neovm_value::display_vocab::NativeFrameInsets,
+    emacs_frame_id: u64,
+) {
+    let fid = if emacs_frame_id == 0 {
+        frames.selected_frame().map(|frame| frame.id)
+    } else {
+        Some(neovm_value::display_vocab::FrameId(emacs_frame_id))
+    };
+    let Some(frame) = fid.and_then(|fid| frames.get_mut(fid)) else {
+        return;
+    };
+    frame.native_frame_insets = insets;
+}
+
 fn apply_window_fullscreen_input_event_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     fullscreen: neovm_value::display_vocab::FrameFullscreen,
@@ -2158,6 +2188,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
             event,
             InputEvent::ResizeRequestCompleted { .. }
                 | InputEvent::WindowFullscreenChanged { .. }
+                | InputEvent::WindowFrameInsetsChanged { .. }
                 | InputEvent::Resize { .. }
         )
     };
@@ -2182,6 +2213,16 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                     emacs_frame_id,
                 );
             }
+            InputEvent::WindowFrameInsetsChanged {
+                insets,
+                emacs_frame_id,
+            } => {
+                apply_window_frame_insets_input_event_in_keyboard_runtime(
+                    frames,
+                    insets,
+                    emacs_frame_id,
+                );
+            }
             InputEvent::Resize {
                 width,
                 height,
@@ -2197,9 +2238,7 @@ fn sync_pending_resize_events_in_keyboard_runtime(
                     emacs_frame_id,
                 ) {
                     size_changed = true;
-                    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                        publications.push(frame);
-                    }
+                    publications.push(frame);
                 }
                 applied_resize = true;
             }
@@ -2231,30 +2270,12 @@ fn sync_pending_resize_events_in_keyboard_runtime(
     (applied_resize, size_changed)
 }
 
-fn sync_opening_gui_frame_size_from_host_in_keyboard_runtime(
+fn apply_opening_gui_frame_size_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
-    display_host: Option<&dyn crate::emacs_core::eval::DisplayHost>,
+    size: crate::emacs_core::eval::GuiFrameHostSize,
 ) -> Option<neovm_value::display_vocab::FrameId> {
     let trace_host_sync = diagnostic_knobs::trace_host_sync_enabled();
-    let Some(host) = display_host else {
-        if trace_host_sync {
-            tracing::debug!("sync_opening_gui_frame_size_from_host: no display host");
-        }
-        return None;
-    };
-    if !host.opening_gui_frame_pending() {
-        if trace_host_sync {
-            tracing::debug!("sync_opening_gui_frame_size_from_host: no opening gui frame pending");
-        }
-        return None;
-    }
-    let Some(size) = host.current_primary_window_size() else {
-        if trace_host_sync {
-            tracing::debug!("sync_opening_gui_frame_size_from_host: host size unavailable");
-        }
-        return None;
-    };
     if size.width == 0 || size.height == 0 {
         if trace_host_sync {
             tracing::debug!(
@@ -3542,10 +3563,90 @@ impl crate::emacs_core::eval::Context {
         self.sync_pending_resize_events_inner().1
     }
 
+    /// Apply any delayed frame size changes queued by GNU `change_frame_size(..., delay = true)`
+    /// (`src/dispnew.c:6665-6690`, `do_pending_window_change`).
+    ///
+    /// `safe` mirrors GNU's `safe` parameter: when `false`, returns immediately
+    /// while a redisplay pass is already in progress.
+    ///
+    /// Returns `true` when at least one frame's window geometry changed.
+    #[doc(hidden)]
+    pub fn do_pending_window_change(&mut self, safe: bool) -> bool {
+        if !safe && (self.gnu_redisplay_hooks.is_active() || self.world_redisplay_held_by_other()) {
+            return false;
+        }
+        let mut changed_frames = Vec::new();
+        loop {
+            let mut applied_any = false;
+            let frame_ids = self.frames.frame_list();
+            for fid in frame_ids {
+                let Some(frame) = self.frames.get_mut(fid) else {
+                    continue;
+                };
+                let Some(pending) = frame.pending_delayed_size_change.take() else {
+                    continue;
+                };
+                applied_any = true;
+                let old_root_bounds = *frame.root_window().bounds();
+                let old_top_line = frame.root_window().top_line();
+                crate::emacs_core::eval::lifecycle::resize_frame_pixelwise_with_buffer_constraints(
+                    frame,
+                    &self.edit.buffers,
+                    pending.width,
+                    pending.height,
+                );
+                if (*frame.root_window().bounds() != old_root_bounds
+                    || frame.root_window().top_line() != old_top_line)
+                    && !changed_frames.contains(&fid)
+                {
+                    changed_frames.push(fid);
+                }
+            }
+            if !applied_any {
+                break;
+            }
+        }
+        for fid in &changed_frames {
+            super::redisplay_hooks::adjust_gui_glyph_matrices(self, *fid, false);
+            self.gnu_mark_frame_redisplay(*fid);
+            self.gnu_mark_frame_window_change(*fid);
+        }
+        !changed_frames.is_empty()
+    }
+
+    fn sync_opening_gui_frame_size_from_host(
+        &mut self,
+    ) -> Option<neovm_value::display_vocab::FrameId> {
+        let trace_host_sync = diagnostic_knobs::trace_host_sync_enabled();
+        // Opening GUI frame adoption only happens on Main (workers cannot open
+        // the initial GUI frame, and `sync_pending_resize_events_inner` is an
+        // infallible non-rooted boundary that must never park or swallow Quit).
+        let Some(host) = self.local_display_host_ref() else {
+            if trace_host_sync {
+                tracing::debug!("sync_opening_gui_frame_size_from_host: no local display host");
+            }
+            return None;
+        };
+        if !host.opening_gui_frame_pending() {
+            if trace_host_sync {
+                tracing::debug!(
+                    "sync_opening_gui_frame_size_from_host: no opening gui frame pending"
+                );
+            }
+            return None;
+        }
+        let Some(size) = host.current_primary_window_size() else {
+            if trace_host_sync {
+                tracing::debug!("sync_opening_gui_frame_size_from_host: host size unavailable");
+            }
+            return None;
+        };
+        apply_opening_gui_frame_size_in_keyboard_runtime(&mut self.frames, &self.edit.buffers, size)
+    }
     fn sync_pending_resize_events_inner(&mut self) -> (bool, bool) {
         if self.command_loop.keyboard.pending_input_events.is_empty()
             && !self.has_host_input()
-            && self.display_host.is_none()
+            && self.local_display_host_ref().is_none()
         {
             return (false, false);
         }
@@ -3559,17 +3660,9 @@ impl crate::emacs_core::eval::Context {
             &mut self.command_loop.keyboard,
             &mut publications,
         );
-        if let Some(frame) = sync_opening_gui_frame_size_from_host_in_keyboard_runtime(
-            &mut self.frames,
-            &self.edit.buffers,
-            self.display_host.as_deref(),
-        ) {
+        if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
             size_changed = true;
-            if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                publications.push(frame);
-            } else {
-                super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
-            }
+            publications.push(frame);
         }
         for frame in publications {
             super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
@@ -3593,11 +3686,7 @@ impl crate::emacs_core::eval::Context {
                 Instant::now() + timeout,
             )
             .unwrap_or(false);
-        if let Some(frame) = sync_opening_gui_frame_size_from_host_in_keyboard_runtime(
-            &mut self.frames,
-            &self.edit.buffers,
-            self.display_host.as_deref(),
-        ) {
+        if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
             super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
             self.gnu_mark_frame_redisplay(frame);
             self.gnu_mark_frame_window_change(frame);
@@ -3838,25 +3927,36 @@ impl crate::emacs_core::eval::Context {
                     x,
                     y,
                     emacs_frame_id,
+                    notify,
                 } => {
-                    idle_policy.resume_idle(self);
-                    if let Some(fid) = apply_window_moved_input_event_in_keyboard_runtime(
+                    let changed_fid = apply_window_moved_input_event_in_keyboard_runtime(
                         &mut self.frames,
                         x,
                         y,
                         emacs_frame_id,
-                    ) {
-                        outcome = outcome
-                            .merge(SpecialInputServiceOutcome::any_activity().after_callback());
-                        // GNU `src/keyboard.c:6246-6248`: `(move-frame (FRAME))`,
-                        // dispatched via `special-event-map` to `handle-move-frame`.
-                        let event = Value::list(vec![
-                            Value::symbol("move-frame"),
-                            Value::list(vec![Value::make_frame(fid.0)]),
-                        ]);
-                        let _ = self.execute_special_event_if_bound(event)?;
-                    } else {
-                        outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
+                    );
+                    match notify {
+                        neovm_value::display_vocab::WindowMoveNotify::DispatchMoveFrame => {
+                            idle_policy.resume_idle(self);
+                            if let Some(fid) = changed_fid {
+                                outcome = outcome.merge(
+                                    SpecialInputServiceOutcome::any_activity().after_callback(),
+                                );
+                                // GNU `src/keyboard.c:6246-6248`: `(move-frame (FRAME))`,
+                                // dispatched via `special-event-map` to `handle-move-frame`.
+                                let event = Value::list(vec![
+                                    Value::symbol("move-frame"),
+                                    Value::list(vec![Value::make_frame(fid.0)]),
+                                ]);
+                                let _ = self.execute_special_event_if_bound(event)?;
+                            } else {
+                                outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
+                            }
+                        }
+                        // GNU `src/nsterm.m:8185-8213` updates `left_pos`/`top_pos`
+                        // without queuing `MOVE_FRAME_EVENT`, so idle timers do not
+                        // restart and no special event is dispatched.
+                        neovm_value::display_vocab::WindowMoveNotify::PositionOnly => {}
                     }
                 }
                 InputEvent::WindowFullscreenChanged {
@@ -3870,6 +3970,16 @@ impl crate::emacs_core::eval::Context {
                         emacs_frame_id,
                     );
                     idle_policy.resume_idle(self);
+                }
+                InputEvent::WindowFrameInsetsChanged {
+                    insets,
+                    emacs_frame_id,
+                } => {
+                    apply_window_frame_insets_input_event_in_keyboard_runtime(
+                        &mut self.frames,
+                        insets,
+                        emacs_frame_id,
+                    );
                 }
                 InputEvent::Resize {
                     width,
@@ -4241,7 +4351,7 @@ impl crate::emacs_core::eval::Context {
             self.begin_key_sequence_read(options.continue_echo);
             self.command_loop
                 .set_command_key_sequences(Vec::new(), Vec::new());
-            self.clear_key_echo_message();
+            self.clear_key_echo_message()?;
             return Ok(CommandKeySequenceRead::End(
                 CommandKeySequenceEnd::KeyboardMacroIteration,
             ));
@@ -4351,7 +4461,11 @@ impl crate::emacs_core::eval::Context {
     ) -> Result<(Vec<Value>, ReadCommandBinding), neovm_value::error::Flow> {
         let read = self.read_key_sequence_inner(options)?;
         if self.command_loop.keyboard.kboard.last_read_menu_rejected {
-            self.set_quit_flag_value(Value::T);
+            // Owner-scoped write: GNU `Vquit_flag = Qt` (`keyboard.c:11929-11933`)
+            // overwrites this owner's undrained `C-g` press (preventing a
+            // spurious TTY 2nd-C-g emergency escape under `inhibit-quit`) while
+            // never touching a `ParallelActive` peer's press (#18052 r5 Finding C).
+            self.overwrite_owned_quit_flag(Value::T);
             self.maybe_quit()?;
         }
         Ok(read)
@@ -5325,7 +5439,7 @@ impl crate::emacs_core::eval::Context {
                             );
                             return Ok(ReadCharInputOutcome::Consumed);
                         }
-                        self.clear_current_message_for_keyboard_input();
+                        self.clear_current_message_for_keyboard_input()?;
                         let raw_event = Value::fixnum(i64::from(byte));
                         if self.event_is_quit_char(&raw_event) {
                             self.request_quit_from_keyboard_input();
@@ -5376,7 +5490,7 @@ impl crate::emacs_core::eval::Context {
                     );
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let raw_event = Value::fixnum(i64::from(character.code()));
                 // GNU compares the quit character against the byte the
                 // terminal delivered (kbd_buffer_store_event, before read_char
@@ -5433,9 +5547,6 @@ impl crate::emacs_core::eval::Context {
                 emacs_frame_id,
             } => {
                 self.apply_resize_input_event(width, height, scale_factor, emacs_frame_id, true)?;
-                if !crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-                    self.redisplay()?;
-                }
                 idle_policy.resume_idle(self);
                 Ok(ReadCharInputOutcome::Consumed)
             }
@@ -5451,25 +5562,35 @@ impl crate::emacs_core::eval::Context {
                 x,
                 y,
                 emacs_frame_id,
+                notify,
             } => {
-                idle_policy.resume_idle(self);
-                if let Some(fid) = apply_window_moved_input_event_in_keyboard_runtime(
+                let changed_fid = apply_window_moved_input_event_in_keyboard_runtime(
                     &mut self.frames,
                     x,
                     y,
                     emacs_frame_id,
-                ) {
-                    // GNU `src/keyboard.c:6246-6248`: `(move-frame (FRAME))`,
-                    // dispatched via `special-event-map` to `handle-move-frame`,
-                    // or surfaced to Lisp if unbound.
-                    let event = Value::list(vec![
-                        Value::symbol("move-frame"),
-                        Value::list(vec![Value::make_frame(fid.0)]),
-                    ]);
-                    if self.execute_special_event_if_bound(event)? {
-                        return Ok(ReadCharInputOutcome::Consumed);
+                );
+                match notify {
+                    neovm_value::display_vocab::WindowMoveNotify::DispatchMoveFrame => {
+                        idle_policy.resume_idle(self);
+                        if let Some(fid) = changed_fid {
+                            // GNU `src/keyboard.c:6246-6248`: `(move-frame (FRAME))`,
+                            // dispatched via `special-event-map` to `handle-move-frame`,
+                            // or surfaced to Lisp if unbound.
+                            let event = Value::list(vec![
+                                Value::symbol("move-frame"),
+                                Value::list(vec![Value::make_frame(fid.0)]),
+                            ]);
+                            if self.execute_special_event_if_bound(event)? {
+                                return Ok(ReadCharInputOutcome::Consumed);
+                            }
+                            return Ok(ReadCharInputOutcome::Event(event));
+                        }
                     }
-                    return Ok(ReadCharInputOutcome::Event(event));
+                    // GNU `src/nsterm.m:8185-8213` updates `left_pos`/`top_pos`
+                    // without queuing `MOVE_FRAME_EVENT`, so idle timers do not
+                    // restart and no event is surfaced.
+                    neovm_value::display_vocab::WindowMoveNotify::PositionOnly => {}
                 }
                 Ok(ReadCharInputOutcome::Consumed)
             }
@@ -5483,6 +5604,17 @@ impl crate::emacs_core::eval::Context {
                     emacs_frame_id,
                 );
                 idle_policy.resume_idle(self);
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::WindowFrameInsetsChanged {
+                insets,
+                emacs_frame_id,
+            } => {
+                apply_window_frame_insets_input_event_in_keyboard_runtime(
+                    &mut self.frames,
+                    insets,
+                    emacs_frame_id,
+                );
                 Ok(ReadCharInputOutcome::Consumed)
             }
             InputEvent::DisplayReset => {
@@ -5605,7 +5737,7 @@ impl crate::emacs_core::eval::Context {
                     );
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let event = kind.to_emacs_event_value();
                 self.command_loop.store_kbd_macro_event(event);
                 Ok(ReadCharInputOutcome::Event(event))
@@ -5632,7 +5764,7 @@ impl crate::emacs_core::eval::Context {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
                 tracing::debug!("read_char: received KeyPress {:?}", key);
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let raw_event = key.to_emacs_event_value();
                 if self.event_is_quit_char(&raw_event) {
                     self.request_quit_from_keyboard_input();
@@ -5649,7 +5781,7 @@ impl crate::emacs_core::eval::Context {
                 target_frame_id,
             } => {
                 self.forget_last_mouse_glyph();
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 // A drag of a window edge begins here, at the moment the
                 // command loop consumes the press rather than the moment the
                 // render thread saw it. Redisplay runs between two of these
@@ -5696,7 +5828,7 @@ impl crate::emacs_core::eval::Context {
                 target_frame_id,
             } => {
                 self.forget_last_mouse_glyph();
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 self.window_edge_drag.released(button);
                 // GNU keeps one down position per button and clears it on
                 // release, so an up event with no matching down is dropped
@@ -5841,7 +5973,7 @@ impl crate::emacs_core::eval::Context {
                 // returned by GNU Emacs's read_menu_command/read_char path.
                 // Clear only the logical echo-area message here; redisplay may
                 // remain inhibited by the modal native-menu session.
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let mut parts = vec![Value::symbol("menu-selection"), Value::fixnum(index as i64)];
                 if let Some(token) = token {
                     parts.push(Value::fixnum(token.session as i64));
@@ -5868,7 +6000,7 @@ impl crate::emacs_core::eval::Context {
                 if self.frames.get(frame_id).is_none() {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let position = Self::make_mouse_position(x, y, frame_id.0, self);
                 let urls = Value::list(
                     paths
@@ -6016,7 +6148,7 @@ impl crate::emacs_core::eval::Context {
                 if !self.should_emit_mouse_movement(x, y, target_frame_id) {
                     return Ok(ReadCharInputOutcome::SuppressedMotion);
                 }
-                self.clear_current_message_for_keyboard_input();
+                self.clear_current_message_for_keyboard_input()?;
                 let event = self.make_lispy_movement(x, y, target_frame_id);
                 self.command_loop.store_kbd_macro_event(event);
                 Ok(ReadCharInputOutcome::Event(event))
@@ -6071,28 +6203,8 @@ impl crate::emacs_core::eval::Context {
         // `Control.state` with an epoch-tied take, unconditionally on
         // `inhibit-quit` (since `command_loop_1` binds `inhibit-quit = t` around
         // `read_key_sequence`).
-        if let Some(seat) = self.green_seat() {
-            let key = seat.key;
-            let control = std::sync::Arc::clone(seat.control());
-            loop {
-                match control.claim_quit_for_idle_reader(key, &self.quit_requested) {
-                    crate::emacs_core::eval::green::QuitClaim::Nothing => break,
-                    crate::emacs_core::eval::green::QuitClaim::PeerOwns(_) => {
-                        self.green_yield_to_runnable_peer_if_any()?;
-                    }
-                    crate::emacs_core::eval::green::QuitClaim::MainOwns { presses } => {
-                        self.record_quit_interrupts(presses);
-                        break;
-                    }
-                }
-            }
-        } else {
-            let presses = self.quit_requested.take_count();
-            if presses != 0 {
-                self.record_quit_interrupts(presses);
-            }
-        }
-        let quit_flag = self.quit_flag_value();
+        self.claim_pending_quit_for_idle_reader()?;
+        let quit_flag = self.raw_quit_flag_value();
         if quit_flag.is_nil() {
             return Ok(None);
         }
@@ -6109,9 +6221,9 @@ impl crate::emacs_core::eval::Context {
         }
 
         idle_policy.stop_idle(self);
-        self.clear_current_message_for_keyboard_input();
-        if self.inhibit_quit.is_truthy() {
-            self.set_quit_flag_value(Value::NIL);
+        self.clear_current_message_for_keyboard_input()?;
+        if self.is_inhibit_quit_live() {
+            self.set_quit_flag_raw_value(Value::NIL);
         }
         let raw_event = Value::fixnum(self.quit_char());
         let emacs_event = self.translate_fresh_character_event(raw_event);
@@ -6195,6 +6307,12 @@ impl crate::emacs_core::eval::Context {
         command_input: bool,
         tty_input_decoding: TtyInputDecoding,
     ) -> Result<Option<ReadCharEvent>, neovm_value::error::Flow> {
+        // Main marks `idle_in_read_char` ONLY around the non-Lisp blocking
+        // waits (`block_for_wait_request`, timer sleep, and
+        // `claim_pending_quit_for_idle_reader`) rather than around the entire
+        // `read_char` loop, keeping `eval_sub`/`apply` free of any hot-path
+        // branch (#18052 S4) while every Lisp callback dispatched inside
+        // `read_char` runs through `run_main_lisp_in_read_char` (#18052 F6/S3).
         let result = self.read_char_event_with_timeout_policy_inner(
             timeout,
             command_input,
@@ -6230,9 +6348,12 @@ impl crate::emacs_core::eval::Context {
             // Service cross-thread tasks (e.g. diagnostics profile capture) at
             // this Lisp-safe point — between forms, never mid-primitive. Runs on
             // every idle wake, so a request is handled within one iteration.
-            self.drain_eval_tasks();
-            crate::emacs_core::builtins::drain_file_notify_events(self)?;
-            crate::emacs_core::eval::lifecycle::dbusbind_drain_events(self)?;
+            self.run_main_lisp_in_read_char(|ctx| -> Result<(), neovm_value::error::Flow> {
+                ctx.drain_eval_tasks();
+                crate::emacs_core::builtins::drain_file_notify_events(ctx)?;
+                crate::emacs_core::eval::lifecycle::dbusbind_drain_events(ctx)?;
+                Ok(())
+            })?;
             match self.pop_queued_read_char_event(idle_policy)? {
                 QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
                 QueuedReadCharEvent::HandledInternally => {
@@ -6259,7 +6380,7 @@ impl crate::emacs_core::eval::Context {
                         // before redisplay so `redisplay-skip-fontification-on-input`
                         // observes it, then perform one feedback redisplay.
                         self.set_input_was_pending(true);
-                        self.redisplay_for_input_wait()?;
+                        self.run_main_lisp_in_read_char(|ctx| ctx.redisplay_for_input_wait())?;
                         match self.pop_queued_read_char_event(idle_policy)? {
                             QueuedReadCharEvent::Event(event) => return Ok(Some(event)),
                             QueuedReadCharEvent::HandledInternally => {
@@ -6290,7 +6411,9 @@ impl crate::emacs_core::eval::Context {
             }
             if let Some(event) = self.drain_ready_input_event_for_read_char(idle_policy)? {
                 let origin = event.read_char_origin();
-                match self.read_char_input_outcome(event, tty_input_decoding, idle_policy)? {
+                match self.run_main_lisp_in_read_char(|ctx| {
+                    ctx.read_char_input_outcome(event, tty_input_decoding, idle_policy)
+                })? {
                     ReadCharInputOutcome::Event(value) => {
                         return Ok(Some(ReadCharEvent {
                             origin,
@@ -6372,7 +6495,9 @@ impl crate::emacs_core::eval::Context {
             }
             if let Some(event) = self.drain_ready_input_event_for_read_char(idle_policy)? {
                 let origin = event.read_char_origin();
-                match self.read_char_input_outcome(event, tty_input_decoding, idle_policy)? {
+                match self.run_main_lisp_in_read_char(|ctx| {
+                    ctx.read_char_input_outcome(event, tty_input_decoding, idle_policy)
+                })? {
                     ReadCharInputOutcome::Event(value) => {
                         return Ok(Some(ReadCharEvent {
                             origin,
@@ -6431,12 +6556,17 @@ impl crate::emacs_core::eval::Context {
                 if let Some(timer_timeout) = next_timer_timeout {
                     if !timer_timeout.is_zero() {
                         let timeout = timer_timeout.min(std::time::Duration::from_millis(50));
-                        match self.green_select_switch(timeout)? {
-                            crate::host_effect::wake::SelectTurn::Switched => {}
-                            crate::host_effect::wake::SelectTurn::Block(timeout) => {
+                        let prev_idle = self.set_read_char_idle_state(true);
+                        let sleep_res = match self.green_select_switch(timeout) {
+                            Ok(crate::host_effect::wake::SelectTurn::Switched) => Ok(()),
+                            Ok(crate::host_effect::wake::SelectTurn::Block(timeout)) => {
                                 std::thread::sleep(timeout);
+                                Ok(())
                             }
-                        }
+                            Err(flow) => Err(flow),
+                        };
+                        self.set_read_char_idle_state(prev_idle);
+                        sleep_res?;
                     }
                     crate::emacs_core::eval::hooks_proof::wait::service_timers_without_redisplay(
                         self,
@@ -6511,14 +6641,16 @@ impl crate::emacs_core::eval::Context {
                                     None,
                                     KeyEchoDecoration::Start,
                                 );
-                                self.redisplay()?;
+                                self.run_main_lisp_in_read_char(|ctx| ctx.redisplay())?;
                             }
                         }
                     }
                     if idle_auto_save_deadline.is_some_and(|deadline| now >= deadline) {
                         idle_auto_save_deadline = None;
-                        self.run_command_loop_auto_save("idle timeout");
-                        self.redisplay()?;
+                        self.run_main_lisp_in_read_char(|ctx| {
+                            ctx.run_command_loop_auto_save("idle timeout");
+                            ctx.redisplay()
+                        })?;
                     }
                     if only_maintenance {
                         redisplay_phase = ReadCharRedisplayPhase::IdleMaintenance;
@@ -6659,7 +6791,7 @@ impl crate::emacs_core::eval::Context {
                 self.assign_by_id(LAST_INPUT_EVENT.id(), read_event.event);
             }
         }
-        if self.inhibit_quit.is_truthy() && self.event_is_quit_char(&read_event.event) {
+        if self.is_inhibit_quit_live() && self.event_is_quit_char(&read_event.event) {
             self.clear_quit_flag_after_read_char_under_inhibit_quit();
         }
         Ok(Some(read_event.event))
@@ -6861,6 +6993,39 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
+    /// GNU `frame_make_pointer_invisible` (`src/frame.c:6973-6985`):
+    /// when `make-pointer-invisible` is non-nil and the selected frame is a
+    /// live graphical frame, mark its mouse pointer invisible until the next
+    /// mouse movement and notify the GUI host on the Visible -> Invisible edge.
+    #[doc(hidden)]
+    pub fn make_selected_frame_pointer_invisible(&mut self) {
+        if !self
+            .special_variable_value_by_id(neovm_value::intern::WellKnown::MakePointerInvisible.id())
+            .is_some_and(Value::is_truthy)
+        {
+            return;
+        }
+        let transition_frame = if let Some(frame) = self.frames.selected_frame_mut()
+            && frame.effective_window_system().is_some()
+            && frame.pointer_visibility
+                != crate::emacs_core::eval::data::window_state::FramePointerVisibility::Invisible
+        {
+            frame.pointer_visibility =
+                crate::emacs_core::eval::data::window_state::FramePointerVisibility::Invisible;
+            Some(frame.id)
+        } else {
+            None
+        };
+        if let Some(frame_id) = transition_frame {
+            let _ = self.frame_host(
+                crate::emacs_core::eval::frame_host::FrameHostRequest::PointerVisible {
+                    frame: frame_id.0,
+                    visible: false,
+                },
+            );
+        }
+    }
+
     #[doc(hidden)]
     pub fn note_mouse_move_for_frame(
         &mut self,
@@ -6868,6 +7033,29 @@ impl crate::emacs_core::eval::Context {
         x: i64,
         y: i64,
     ) {
+        // GNU `frame_make_pointer_visible` (`src/frame.c:6988-6998`):
+        // mouse movement restores pointer visibility unconditionally (even if
+        // `make-pointer-invisible` was cleared after the pointer was hidden).
+        let target_fid = frame_id.or_else(|| self.frames.selected_frame().map(|f| f.id));
+        let restored_frame = if let Some(fid) = target_fid
+            && let Some(frame) = self.frames.get_mut(fid)
+            && frame.pointer_visibility
+                != crate::emacs_core::eval::data::window_state::FramePointerVisibility::Visible
+        {
+            frame.pointer_visibility =
+                crate::emacs_core::eval::data::window_state::FramePointerVisibility::Visible;
+            frame.effective_window_system().is_some().then_some(fid)
+        } else {
+            None
+        };
+        if let Some(fid) = restored_frame {
+            let _ = self.frame_host(
+                crate::emacs_core::eval::frame_host::FrameHostRequest::PointerVisible {
+                    frame: fid.0,
+                    visible: true,
+                },
+            );
+        }
         self.record_mouse_pixel_position(frame_id, x, y);
         self.queue_mouse_help_echo_update(frame_id, x, y);
     }
@@ -7045,7 +7233,7 @@ impl crate::emacs_core::eval::Context {
         // Root the incoming Values across the hop: callers such as
         // `TtyMenuHelpUpdate::publish` pass freshly allocated strings and
         // mouse help-echo passes values from mutable buffer/overlay properties.
-        let tooltip_generation = self.with_host_hop_roots(&[help, window, object, pos], |ctx| {
+        let tooltip_generation = self.routed_host_hop(&[help, window, object, pos][..], |ctx| {
             ctx.tooltip_generation_host()
         })?;
         if !help.is_nil() && !help.is_string() {
@@ -7096,7 +7284,7 @@ impl crate::emacs_core::eval::Context {
             self.set_current_message(Some(message.clone()));
             self.redisplay()?;
         } else {
-            self.clear_current_message();
+            self.clear_current_message()?;
         }
 
         idle_policy.resume_idle(self);

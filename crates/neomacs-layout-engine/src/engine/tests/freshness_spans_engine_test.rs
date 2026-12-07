@@ -252,6 +252,7 @@ fn freshness_spans_preserve_completed_body_across_late_chrome_source_changes() {
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.layout_frame_rust(&mut eval, frame);
     activate_last_engine_presentation(&mut eval, &engine, frame);
+    eval.settle_gnu_redisplay_marks_for_test();
     let before = selected_window_layout_trace(&eval, &engine, frame);
     let before_id = engine
         .last_frame_display_state
@@ -312,7 +313,6 @@ fn freshness_spans_preserve_completed_body_across_late_chrome_source_changes() {
 
 #[test]
 fn freshness_spans_keep_scroll_hook_mutation_before_leaf_callbacks() {
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let text = format!("{}\n", "abcdefghij".repeat(12)).repeat(12);
     let (mut eval, frame, _, window) = incr_editing_frame(&text, 160, 240);
     realize_test_gui_frame(&mut eval, frame);

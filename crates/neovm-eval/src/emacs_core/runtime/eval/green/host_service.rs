@@ -42,24 +42,73 @@ pub(super) use pump::{MainNativeDrain, OwnerReceive};
 pub(super) use scheduling::RealWaitPermit;
 pub(super) use scheduling::resume_owner_step;
 pub(super) use scheduling::{HostResume, dispatch_host};
-pub(super) use transport::NativeSettlement;
+pub(super) use transport::{CancelReason, NativeOutcome, NativeSettlement};
+
+/// Monotonic per-turn identity tying a parallel owner's host-service
+/// reservation to the exact `SerialTurn` that submitted it so stale
+/// completions cannot match a subsequent turn (`PARALLEL-IN-HOSTED-r6` §2.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc(hidden)]
+pub struct SerialTurnId(NonZeroU64);
+
+impl SerialTurnId {
+    #[inline]
+    pub(crate) const fn new(raw: NonZeroU64) -> Self {
+        Self(raw)
+    }
+
+    #[inline]
+    pub(crate) const fn get(self) -> NonZeroU64 {
+        self.0
+    }
+}
+
+/// Target identity of a hosted parallel owner's routed host call
+/// (`PARALLEL-IN-HOSTED-r6` §2.3 & §2.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[doc(hidden)]
+pub struct ParallelTarget {
+    pub(crate) owner: ThreadKey,
+    pub(crate) turn: SerialTurnId,
+}
+
+impl ParallelTarget {
+    #[inline]
+    pub(crate) const fn new(owner: ThreadKey, turn: SerialTurnId) -> Self {
+        Self { owner, turn }
+    }
+
+    #[inline]
+    pub(crate) const fn owner(self) -> ThreadKey {
+        self.owner
+    }
+
+    #[inline]
+    pub(crate) const fn turn(self) -> SerialTurnId {
+        self.turn
+    }
+}
 
 /// Who asked the host service to run an effect, and therefore where the
-/// settlement must be delivered. H1 names only Green owners; H2 adds
-/// `Parallel(SerialTurnId)` without changing the Green completion path. This
+/// settlement must be delivered. H1 names Green Baton owners; P1 adds
+/// `Parallel(ParallelTarget)` without changing the Green completion path. This
 /// is deliberately not a third `ThreadKey` variant: a parallel owner has no
 /// Green seat, reservation or wake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum HostRequester {
     Green(ThreadKey),
+    Parallel(ParallelTarget),
 }
 
 /// The mechanism that receives the settled effect. `Green` is the existing
-/// scheduler route; H2 adds the keeper/turn target. The service actor chooses
-/// its dispatch path from this value, never from a raw `ThreadKey`.
+/// scheduler route; `Parallel` delivers via `Control`'s `OwnerWake` +
+/// settlement map so the parallel owner reacquires a `SerialTurn` from the
+/// keeper. The service actor chooses its dispatch path from this value, never
+/// from a raw `ThreadKey`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CompletionTarget {
     Green(ThreadKey),
+    Parallel(ParallelTarget),
 }
 
 impl HostRequester {
@@ -68,28 +117,279 @@ impl HostRequester {
         Self::Green(owner)
     }
 
-    /// The Green owner for H1's registry keys and scheduler comparisons.
+    #[doc(hidden)]
+    pub(super) const fn parallel(target: ParallelTarget) -> Self {
+        Self::Parallel(target)
+    }
+
+    /// The owning `ThreadKey` for registry keys and scheduler comparisons.
     #[doc(hidden)]
     pub(super) const fn green_owner(self) -> ThreadKey {
         match self {
             Self::Green(owner) => owner,
+            Self::Parallel(target) => target.owner,
         }
     }
 
     #[doc(hidden)]
     pub(super) const fn completion_target(self) -> CompletionTarget {
-        CompletionTarget::Green(self.green_owner())
+        match self {
+            Self::Green(owner) => CompletionTarget::Green(owner),
+            Self::Parallel(target) => CompletionTarget::Parallel(target),
+        }
     }
 }
 
 impl CompletionTarget {
-    /// Main's local service path; every routed Green worker is non-local.
-    /// Used by the H1 rows and the H2 local/routed seam.
+    /// Main's local service path; every routed Green worker or parallel owner
+    /// is non-local.
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-support"))]
     pub(super) const fn is_local(self) -> bool {
         matches!(self, Self::Green(ThreadKey::Main))
     }
+}
+
+/// Exclusive World authority authorizing host-root record operations without
+/// requiring a `GreenSeat` on parallel owners (`PARALLEL-IN-HOSTED-r6` §2.4 &
+/// §2.5.1). Verifies `WorldLease::world_held_here()` and matching
+/// `HeapIdentity`.
+pub(crate) enum HostOwnerAuthority<'a> {
+    Baton(&'a TurnRight),
+    Serial {
+        world: &'a WorldLease,
+        heap: HeapIdentity,
+    },
+}
+
+impl<'a> HostOwnerAuthority<'a> {
+    #[inline]
+    pub(crate) fn from_baton(baton: &'a TurnRight) -> Self {
+        Self::Baton(baton)
+    }
+
+    #[inline]
+    pub(crate) fn from_serial_context(ctx: &'a super::super::Context) -> Self {
+        Self::Serial {
+            world: ctx.world_lease(),
+            heap: ctx.tagged_heap.heap_identity(),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn heap_identity(&self) -> HeapIdentity {
+        match self {
+            Self::Baton(baton) => baton.parallel_heap_identity(),
+            Self::Serial { heap, .. } => *heap,
+        }
+    }
+
+    pub(crate) fn verify(&self, expected_heap: HeapIdentity) -> Result<(), HostRootError> {
+        let held_here = match self {
+            Self::Baton(baton) => baton.held_here(),
+            Self::Serial { world, .. } => world.world_held_here(),
+        };
+        if !held_here {
+            return Err(HostRootError::BatonRequired);
+        }
+        let actual = self.heap_identity();
+        if actual != expected_heap {
+            return Err(HostRootError::ForeignHeap {
+                expected: expected_heap,
+                actual,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Strictly `Send` lifecycle stage for a parallel host-root record owned under
+/// `Control`'s `Mutex<ControlState>` (`PARALLEL-IN-HOSTED-r6` §2.5.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParallelRecordState {
+    Published,
+    TerminalAwaitingOwner,
+}
+
+#[derive(Debug)]
+struct ParallelHostRootRecord {
+    requester: HostRequester,
+    state: ParallelRecordState,
+    roots: Vec<RootBatchLease>,
+}
+
+/// Strictly `Send` host-root record store owned under `Control`'s
+/// `Mutex<ControlState>` (`PARALLEL-IN-HOSTED-r6` §2.5.1 N3).
+///
+/// Strict 4-step lock order:
+/// 1. Acquire exclusive World access (`HostOwnerAuthority`, verified via
+///    `WorldLease::world_held_here()`).
+/// 2. Publish any `RootBatchLease` into `TaggedHeap`'s `TransportRootTable`
+///    BEFORE locking `Control::state()`.
+/// 3. Lock `Control::state()`, mutate `HostRootRecords`, immediately unlock.
+/// 4. Decode `TaggedValue`s or retire popped `RootBatchLease`s AFTER unlocking
+///    `Control::state()`.
+///
+/// GC traces `TransportRootTable` directly and never locks `Control::state()`.
+#[derive(Debug, Default)]
+pub(super) struct HostRootRecords {
+    heap: Option<HeapIdentity>,
+    session: SessionState,
+    records: BTreeMap<HostRequestKey, ParallelHostRootRecord>,
+}
+
+impl HostRootRecords {
+    pub(super) fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    fn next_key(&mut self) -> Result<HostRequestKey, HostRootError> {
+        if matches!(self.session, SessionState::Dormant) {
+            self.session = SessionState::Open(OpenSession {
+                id: SESSIONS.issue()?,
+                requests: RequestSequence(NonZeroU64::MIN),
+            });
+        }
+        match &mut self.session {
+            SessionState::Open(open) => Ok(HostRequestKey::from_owner_identity(
+                open.id,
+                open.requests.issue()?,
+                HostRequestGeneration::from_owner_id(NonZeroU64::MIN),
+            )),
+            SessionState::Dormant | SessionState::Closing | SessionState::Closed => {
+                Err(HostRootError::Closed)
+            }
+        }
+    }
+
+    pub(super) fn prepare_parallel(
+        &mut self,
+        authority: &HostOwnerAuthority<'_>,
+        target: ParallelTarget,
+        pre_published_leases: Vec<RootBatchLease>,
+    ) -> Result<HostRequestKey, HostRootError> {
+        let heap = match self.heap {
+            Some(expected) => expected,
+            None => {
+                let id = authority.heap_identity();
+                self.heap = Some(id);
+                id
+            }
+        };
+        authority.verify(heap)?;
+        for lease in &pre_published_leases {
+            let actual = lease.heap_identity();
+            if actual != heap {
+                return Err(HostRootError::ForeignHeap {
+                    expected: heap,
+                    actual,
+                });
+            }
+        }
+        let key = self.next_key()?;
+        self.records.insert(
+            key,
+            ParallelHostRootRecord {
+                requester: HostRequester::parallel(target),
+                state: ParallelRecordState::Published,
+                roots: pre_published_leases,
+            },
+        );
+        Ok(key)
+    }
+
+    pub(super) fn mark_terminal(&mut self, key: HostRequestKey) {
+        if let Some(record) = self.records.get_mut(&key) {
+            record.state = ParallelRecordState::TerminalAwaitingOwner;
+        }
+    }
+
+    /// Acknowledge a settled parallel host request and remove its record,
+    /// returning its `RootBatchLease`s so the caller retires them AFTER
+    /// unlocking `Control::state()`.
+    pub(super) fn acknowledge_and_take_leases(
+        &mut self,
+        authority: &HostOwnerAuthority<'_>,
+        target: ParallelTarget,
+        key: HostRequestKey,
+    ) -> Result<Vec<RootBatchLease>, HostRootError> {
+        let heap = self.heap.ok_or(HostRootError::UnknownRequest)?;
+        authority.verify(heap)?;
+        let record = self
+            .records
+            .get(&key)
+            .ok_or(HostRootError::UnknownRequest)?;
+        if record.requester != HostRequester::parallel(target) {
+            return Err(HostRootError::ForeignOwner);
+        }
+        if record.state != ParallelRecordState::TerminalAwaitingOwner {
+            return Err(HostRootError::WrongStage);
+        }
+        let record = self
+            .records
+            .remove(&key)
+            .ok_or(HostRootError::UnknownRequest)?;
+        Ok(record.roots)
+    }
+
+    /// Roll back a prepared parallel host record when pre-park detach fails
+    /// before releasing `SerialTurn`.
+    pub(super) fn abort_unstarted_and_take_leases(
+        &mut self,
+        owner: ThreadKey,
+        key: HostRequestKey,
+    ) -> Vec<RootBatchLease> {
+        let matches_owner = self
+            .records
+            .get(&key)
+            .is_some_and(|r| r.requester.green_owner() == owner);
+        if !matches_owner {
+            return Vec::new();
+        }
+        self.records
+            .remove(&key)
+            .map(|r| r.roots)
+            .unwrap_or_default()
+    }
+
+    pub(super) fn begin_closing(&mut self) {
+        match self.session {
+            SessionState::Dormant | SessionState::Open(_) => {
+                self.session = SessionState::Closing;
+            }
+            SessionState::Closing | SessionState::Closed => {}
+        }
+    }
+
+    /// Drain all remaining `RootBatchLease`s during World teardown; caller
+    /// retires them via `root_registry::finish` AFTER unlocking `Control::state()`.
+    pub(super) fn close_and_drain(&mut self) -> Vec<RootBatchLease> {
+        self.session = SessionState::Closed;
+        let mut leases = Vec::new();
+        let records = std::mem::take(&mut self.records);
+        for (_, mut record) in records {
+            leases.append(&mut record.roots);
+        }
+        leases
+    }
+}
+
+/// `!Send` multi-step callback registry confined to `GreenRuntime::parked`
+/// (`PARALLEL-IN-HOSTED-r6` §2.5.1 N3). Parallel owners do not use
+/// `OwnerSteps`, preserving all `owner_step_*` UI compile-fail contracts.
+#[derive(Debug, Default)]
+#[allow(
+    dead_code,
+    reason = "explicit !Send registry seam for Green Baton OwnerSteps"
+)]
+pub(super) struct OwnerStepsRegistry {
+    steps: BTreeMap<HostRequestKey, owner_steps::OwnerSteps>,
+    _confined: PhantomData<Rc<()>>,
 }
 
 /// Process-wide correlation allocation, not host authority or a TLS slot.
@@ -1655,6 +1955,8 @@ pub(super) fn cancel_host_request_for_signal(
     }
 }
 
+static_assertions::assert_impl_all!(HostRootRecords: Send);
+static_assertions::assert_not_impl_any!(OwnerStepsRegistry: Send, Sync);
 static_assertions::assert_not_impl_any!(SettledHostCall: Send, Sync, Clone, Copy);
 static_assertions::assert_not_impl_any!(RestoredHostOwner<'static>: Send, Sync, Clone, Copy);
 static_assertions::assert_not_impl_any!(OwnerAcknowledged<'static>: Send, Sync, Clone, Copy);
@@ -1691,3 +1993,7 @@ mod requester_tests;
 #[cfg(test)]
 #[path = "host_service/tests/main_job.rs"]
 mod main_job_tests;
+
+#[cfg(test)]
+#[path = "host_service/tests/parallel_host.rs"]
+mod parallel_host_tests;

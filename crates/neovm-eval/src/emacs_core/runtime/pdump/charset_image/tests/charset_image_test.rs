@@ -6,7 +6,7 @@ fn charset_section_round_trips_registry_state() {
     let registry = DumpCharsetRegistry {
         charsets: vec![
             DumpCharsetInfo {
-                id: 1,
+                id: 0,
                 name_sym: Some(DumpSymId(2)),
                 name: Some("charset-one".into()),
                 dimension: 2,
@@ -32,8 +32,8 @@ fn charset_section_round_trips_registry_state() {
                 plist: vec![("prop".into(), DumpValue::True)],
             },
             DumpCharsetInfo {
-                id: 7,
-                name_sym: None,
+                id: 1,
+                name_sym: Some(DumpSymId(8)),
                 name: Some("charset-two".into()),
                 dimension: 1,
                 code_space: [0, 255, 0, 0, 0, 0, 0, 0],
@@ -55,6 +55,7 @@ fn charset_section_round_trips_registry_state() {
         priority_syms: vec![DumpSymId(10)],
         priority: vec!["charset-one".into()],
         emacs_mule_order_syms: Some(vec![DumpSymId(2), DumpSymId(8)]),
+        emacs_mule_tables: empty_charset_registry().emacs_mule_tables,
         priority_identity_syms: Some(vec![DumpSymId(8), DumpSymId(2)]),
         alias_syms: Some(vec![(DumpSymId(12), DumpSymId(8))]),
         iso_designation_syms: Some(vec![((1, true, 124), DumpSymId(8))]),
@@ -63,7 +64,7 @@ fn charset_section_round_trips_registry_state() {
         plist_slots: Some(vec![None, Some(vec![(DumpSymId(5), DumpValue::Int(6))])]),
         iso2022_members: Some(vec![DumpSymId(8)]),
         plist_lisp: Some(vec![None, Some(DumpValue::Int(42))]),
-        next_id: 11,
+        next_id: 2,
     };
 
     let bytes = charset_section_bytes(&registry).expect("encode charset registry");

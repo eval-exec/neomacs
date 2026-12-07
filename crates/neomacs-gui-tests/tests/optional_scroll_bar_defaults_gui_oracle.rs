@@ -80,7 +80,7 @@ fn omitted_scroll_bar_type_slots_match_nil_in_gnu_gui() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(artifacts.join("session"))
         .unwrap();

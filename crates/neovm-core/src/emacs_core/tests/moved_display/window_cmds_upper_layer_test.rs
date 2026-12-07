@@ -114,10 +114,16 @@ fn graphical_recenter_context(
                 let by_stop = ((stop_after.as_i64() - start.as_i64()).max(0) / 5 + 1) as usize;
                 (start, count.get().min(by_stop))
             }
-            WindowLayoutQueryScope::Pixels { start, height } => {
+            WindowLayoutQueryScope::Pixels { start, height }
+            | WindowLayoutQueryScope::PixelsGeometry { start, height } => {
                 (start, height.get().div_ceil(row_height as usize))
             }
             WindowLayoutQueryScope::PixelsUntil {
+                start,
+                height,
+                stop_after,
+            }
+            | WindowLayoutQueryScope::PixelsGeometryUntil {
                 start,
                 height,
                 stop_after,

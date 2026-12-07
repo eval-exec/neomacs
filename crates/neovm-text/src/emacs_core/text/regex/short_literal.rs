@@ -116,7 +116,10 @@ impl Literal {
         if stop - start >= super::PREFILTER_MIN_BUILD_SPAN {
             return None;
         }
-        if neovm_value::quit::quit_pending() {
+        if !matches!(
+            neovm_value::quit::poll_quit_for_leaf(),
+            neovm_value::quit::LeafQuitPoll::Continue
+        ) {
             return None;
         }
         let mut candidate = start;

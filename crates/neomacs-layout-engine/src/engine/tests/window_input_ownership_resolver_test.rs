@@ -45,7 +45,6 @@ fn resolver_fixture() -> (Context, neovm_core::window::FrameId, WindowParams) {
     params.previous_visible_end = Some(31);
     params.hscroll = 5;
     params.vscroll = 7;
-    params.tab_stop_list = vec![3, 9, 17];
     params.wrap_prefix = "→ ".as_bytes().to_vec();
     params.line_prefix = b"| ".to_vec();
     let mut profile = neomacs_display_protocol::effect_config::EffectsConfig::default();
@@ -69,7 +68,6 @@ fn paired_resolve(
     let legacy = resolve_window_display_source_params_legacy(eval, params, purpose);
     assert_eq!(calls.get(), 1, "legacy host query count");
     let mut actual = params.clone();
-    let tab_storage = actual.tab_stop_list.as_ptr();
     let prefix_storage = actual.wrap_prefix.as_ptr();
     let profile = actual.cursor_effects.clone();
     let source = resolve_window_display_source_params(eval, &mut actual, purpose);
@@ -89,7 +87,6 @@ fn paired_resolve(
         before,
         "borrowed legacy source remains unchanged"
     );
-    assert_eq!(actual.tab_stop_list.as_ptr(), tab_storage);
     assert_eq!(actual.wrap_prefix.as_ptr(), prefix_storage);
     for result in [&legacy.params, &actual] {
         let catalog = &result.space_image_catalog.as_ref().expect("host catalog").0;

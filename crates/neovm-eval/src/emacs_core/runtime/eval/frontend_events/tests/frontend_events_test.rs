@@ -620,3 +620,77 @@ fn mouse_move_coalescing_respects_non_motion_barriers_and_frame_boundaries() {
         Some(InputEvent::MouseMove { x, y, target_frame_id: 2, .. }) if x == 7.0 && y == 8.0
     ));
 }
+
+/// GH #840 Wave 2 (W2-2b): `sync_pending_resize_events_inner` calls
+/// `extract_matching` on every `redisplay` and `query_window_layout_scope`.
+/// When no queued event matches (the 99.9% steady state), `extract_matching`
+/// must not reallocate or memmove the backing `VecDeque`; when events do match,
+/// both extracted and remaining events must preserve exact FIFO order.
+#[test]
+fn extract_matching_skips_reallocation_when_no_events_match_and_preserves_fifo() {
+    use crate::emacs_core::eval::keyboard::KeyEvent;
+
+    let mut queue = FrontendEventQueue::default();
+    for ch in ['a', 'b', 'c', 'd', 'e', 'f'] {
+        queue.push_back(InputEvent::key_press(KeyEvent::char(ch)));
+    }
+    let ptr_before = queue.events.as_slices().0.as_ptr();
+    let cap_before = queue.events.capacity();
+
+    let extracted = queue.extract_matching(|ev| matches!(ev, InputEvent::Resize { .. }));
+    assert!(extracted.is_empty());
+    assert_eq!(queue.len(), 6);
+    assert_eq!(
+        queue.events.as_slices().0.as_ptr(),
+        ptr_before,
+        "non-matching extract_matching must not reallocate or memmove queued events"
+    );
+    assert_eq!(queue.events.capacity(), cap_before);
+
+    // Interleave resize events and verify exact FIFO extraction + remaining FIFO order.
+    queue.push_back(InputEvent::Resize {
+        width: 800,
+        height: 600,
+        scale_factor: 1.0,
+        emacs_frame_id: 1,
+    });
+    queue.push_back(InputEvent::key_press(KeyEvent::char('g')));
+    queue.push_back(InputEvent::Resize {
+        width: 1024,
+        height: 768,
+        scale_factor: 1.0,
+        emacs_frame_id: 2,
+    });
+    let extracted = queue.extract_matching(|ev| matches!(ev, InputEvent::Resize { .. }));
+    assert_eq!(extracted.len(), 2);
+    assert!(matches!(
+        extracted[0],
+        InputEvent::Resize {
+            width: 800,
+            emacs_frame_id: 1,
+            ..
+        }
+    ));
+    assert!(matches!(
+        extracted[1],
+        InputEvent::Resize {
+            width: 1024,
+            emacs_frame_id: 2,
+            ..
+        }
+    ));
+    assert_eq!(queue.len(), 7);
+    let remaining_chars: Vec<i64> = std::iter::from_fn(|| queue.pop_visible_front())
+        .map(|ev| match ev {
+            InputEvent::KeyPress { key, .. } => key.to_emacs_event_value().as_fixnum().unwrap(),
+            _ => panic!("unexpected remaining event"),
+        })
+        .collect();
+    assert_eq!(
+        remaining_chars,
+        ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+            .into_iter()
+            .map(|c| c as i64)
+            .collect::<Vec<_>>()
+    );
+}

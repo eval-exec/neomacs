@@ -420,7 +420,10 @@ fn run_inner(pass: &mut ChangePass<'_>) -> EvalResult {
         }
     }
     if run_state_hook {
-        let symbol = hook_runtime::hook_symbol_by_id(pass.eval, WINDOW_STATE_CHANGE_HOOK.id());
+        let symbol = crate::emacs_core::hook_runtime::hook_symbol_by_id(
+            pass.eval,
+            WINDOW_STATE_CHANGE_HOOK.id(),
+        );
         safe_named_hook(pass.eval, symbol, &[])?;
     }
     Ok(Value::NIL)

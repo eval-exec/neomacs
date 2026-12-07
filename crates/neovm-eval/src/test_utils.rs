@@ -787,14 +787,109 @@ mod unit_runtime {
     ///
     /// Nothing else is skipped: the unit runtime has no source that could
     /// produce a delivery, so the fold is exact rather than a stub.
-    fn unit_drain_pending_os_signals(_ctx: &mut Context) -> Result<(), neovm_value::error::Flow> {
+    fn unit_take_termination_signal() -> Option<i32> {
+        crate::emacs_core::eval::ASYNC_ATTENTION
+            .take(crate::emacs_core::eval::AsyncSource::TerminationSignal);
+        s::input_take_termination_signal()
+    }
+
+    type UnitOsSignalPollHook =
+        fn(neovm_value::quit::LeafOsSignalContext<'_>) -> neovm_value::quit::LeafOsSignalPoll;
+    type UnitDrainOsSignalsHook = fn(&mut Context) -> Result<(), neovm_value::error::Flow>;
+
+    thread_local! {
+        static UNIT_OS_SIGNAL_POLL_HOOK: std::cell::Cell<Option<UnitOsSignalPollHook>> =
+            const { std::cell::Cell::new(None) };
+        static UNIT_DRAIN_OS_SIGNALS_HOOK: std::cell::Cell<Option<UnitDrainOsSignalsHook>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn with_unit_os_signal_hooks<R>(
+        poll_hook: UnitOsSignalPollHook,
+        drain_hook: UnitDrainOsSignalsHook,
+        body: impl FnOnce() -> R,
+    ) -> R {
+        let prev_poll = UNIT_OS_SIGNAL_POLL_HOOK.with(|slot| slot.replace(Some(poll_hook)));
+        let prev_drain = UNIT_DRAIN_OS_SIGNALS_HOOK.with(|slot| slot.replace(Some(drain_hook)));
+        struct Guard(Option<UnitOsSignalPollHook>, Option<UnitDrainOsSignalsHook>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = UNIT_OS_SIGNAL_POLL_HOOK.try_with(|slot| slot.set(self.0.take()));
+                let _ = UNIT_DRAIN_OS_SIGNALS_HOOK.try_with(|slot| slot.set(self.1.take()));
+            }
+        }
+        let _guard = Guard(prev_poll, prev_drain);
+        body()
+    }
+
+    fn unit_drain_pending_os_signals(ctx: &mut Context) -> Result<(), neovm_value::error::Flow> {
+        if let Some(hook) = UNIT_DRAIN_OS_SIGNALS_HOOK
+            .try_with(|slot| slot.get())
+            .ok()
+            .flatten()
+        {
+            return hook(ctx);
+        }
         crate::emacs_core::eval::ASYNC_ATTENTION
             .take(crate::emacs_core::eval::AsyncSource::OsSignal);
         Ok(())
     }
 
-    fn unit_try_controlling_tty_emergency_escape(_ctx: &mut Context) -> bool {
-        false
+    fn unit_poll_os_signal_for_leaf(
+        ctx: neovm_value::quit::LeafOsSignalContext<'_>,
+    ) -> neovm_value::quit::LeafOsSignalPoll {
+        if let Some(hook) = UNIT_OS_SIGNAL_POLL_HOOK
+            .try_with(|slot| slot.get())
+            .ok()
+            .flatten()
+        {
+            return hook(ctx);
+        }
+        crate::emacs_core::eval::ASYNC_ATTENTION
+            .take(crate::emacs_core::eval::AsyncSource::TerminationSignal);
+        crate::emacs_core::eval::ASYNC_ATTENTION
+            .take(crate::emacs_core::eval::AsyncSource::OsSignal);
+        neovm_value::quit::LeafOsSignalPoll::Continue
+    }
+
+    type UnitTtyEscapeHook = fn(&mut Context) -> bool;
+
+    thread_local! {
+        static UNIT_TTY_ESCAPE_HOOK: std::cell::Cell<Option<UnitTtyEscapeHook>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    /// Install a thread-local test hook for `try_controlling_tty_emergency_escape`
+    /// under `unit_runtime()` (#18052 SF3 / r10). Restored automatically on drop.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn with_unit_tty_emergency_escape_hook<R>(
+        hook: fn(&mut Context) -> bool,
+        body: impl FnOnce() -> R,
+    ) -> R {
+        let prev = UNIT_TTY_ESCAPE_HOOK.with(|slot| slot.replace(Some(hook)));
+        struct Guard(Option<fn(&mut Context) -> bool>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = UNIT_TTY_ESCAPE_HOOK.try_with(|slot| slot.set(self.0.take()));
+            }
+        }
+        let _guard = Guard(prev);
+        body()
+    }
+
+    fn unit_has_controlling_tty_emergency_escape() -> bool {
+        UNIT_TTY_ESCAPE_HOOK
+            .try_with(|slot| slot.get().is_some())
+            .unwrap_or(false)
+    }
+
+    fn unit_try_controlling_tty_emergency_escape(ctx: &mut Context) -> bool {
+        let hook = UNIT_TTY_ESCAPE_HOOK
+            .try_with(|slot| slot.get())
+            .ok()
+            .flatten();
+        hook.is_some_and(|f| f(ctx))
     }
 
     fn unit_write_fatal_abort_diagnostic() {}
@@ -806,12 +901,14 @@ mod unit_runtime {
     static INPUT: InputHooks = InputHooks::new(
         s::input_interrupt_for_input_event_if_requested,
         unit_os_signal_pending,
-        s::input_take_termination_signal,
+        unit_take_termination_signal,
         unit_drain_pending_os_signals,
+        unit_poll_os_signal_for_leaf,
         SignalWakeSource::SelfPipe {
             read_fd: s::input_signal_wake_pipe_read_fd,
             drain: s::input_drain_signal_wake_pipe,
         },
+        unit_has_controlling_tty_emergency_escape,
         unit_try_controlling_tty_emergency_escape,
         unit_write_fatal_abort_diagnostic,
         unit_terminate_with_abort,
@@ -3799,7 +3896,10 @@ mod unit_runtime {
 #[allow(unused_imports)]
 pub(crate) use unit_runtime::unit_runtime;
 #[cfg(test)]
-pub(crate) use unit_runtime::{auto_save_slot_calls_for_test, reset_auto_save_slot_calls_for_test};
+pub(crate) use unit_runtime::{
+    auto_save_slot_calls_for_test, reset_auto_save_slot_calls_for_test, with_unit_os_signal_hooks,
+    with_unit_tty_emergency_escape_hook,
+};
 
 /// Enter an explicitly context-free evaluator unit fixture.
 ///
@@ -4103,6 +4203,13 @@ mod plan_consistency {
                 ),
                 ("w32-get-codepage-charset", 1, Some(1), "system", "windows"),
                 ("w32-shell-execute", 2, Some(4), "system", "windows"),
+                (
+                    "w32-use-virtual-terminal-p",
+                    0,
+                    Some(0),
+                    "display",
+                    "windows"
+                ),
             ],
             "the canonical plan must retain the cfg(windows) registrar"
         );

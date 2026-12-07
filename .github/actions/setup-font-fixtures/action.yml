@@ -1,0 +1,73 @@
+name: 'Set up pinned font fixtures'
+description: >-
+  Restore, verify, and (on cache miss) materialize every pinned font fixture
+  declared by crates/neomacs-test-fonts without compiling Rust, then export
+  NEOMACS_FONT_FIXTURE_CACHE and NEOMACS_FONT_FIXTURE_OFFLINE=1 so downstream
+  Rust tests fail closed on any missing or corrupted fixture instead of hitting
+  upstream hosts at test runtime.
+
+inputs:
+  cache-dir:
+    description: >-
+      Directory where pinned font fixtures are cached and exported as
+      NEOMACS_FONT_FIXTURE_CACHE.
+    required: false
+    default: '${{ github.workspace }}/tmp/font-fixtures'
+  cache-version:
+    description: >-
+      Manual cache namespace bump if the cache layout changes independently of
+      the pinned SHA-256 manifest.
+    required: false
+    default: '1'
+
+outputs:
+  cache-key:
+    description: SHA-256 cache key of the pinned font-fixture manifest.
+    value: ${{ steps.font-pins.outputs.key }}
+  cache-hit:
+    description: Whether actions/cache hit the exact font-fixture key.
+    value: ${{ steps.font-cache.outputs.cache-hit }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Hash pinned font fixtures
+      id: font-pins
+      shell: bash
+      run: |
+        set -euo pipefail
+        cache_dir="${{ inputs.cache-dir }}"
+        mkdir -p "$cache_dir"
+        py=python3
+        if ! "$py" --version >/dev/null 2>&1; then
+          py=python
+        fi
+        key=$("$py" scripts/ci/prefetch-font-fixtures.py --workspace "$GITHUB_WORKSPACE" --print-cache-key)
+        echo "key=${key}" >> "$GITHUB_OUTPUT"
+        echo "NEOMACS_FONT_FIXTURE_CACHE=${cache_dir}" >> "$GITHUB_ENV"
+
+    # Single OS-independent content-addressed cache shared across Linux, macOS,
+    # and Windows jobs (~172 MiB). restore-keys lets a pin bump reuse the
+    # unchanged files and only fetch the newly added or updated pin.
+    - name: Restore pinned font fixtures
+      id: font-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.cache-dir }}
+        key: font-fixtures-v${{ inputs.cache-version }}-${{ steps.font-pins.outputs.key }}
+        restore-keys: |
+          font-fixtures-v${{ inputs.cache-version }}-
+        enableCrossOsArchive: true
+
+    # Always run the provisioner even on a cache hit so every single file is
+    # re-hashed against crates/neomacs-test-fonts pins before tests run.
+    - name: Verify and provision pinned font fixtures
+      shell: bash
+      run: |
+        set -euo pipefail
+        py=python3
+        if ! "$py" --version >/dev/null 2>&1; then
+          py=python
+        fi
+        "$py" scripts/ci/prefetch-font-fixtures.py --workspace "$GITHUB_WORKSPACE"
+        echo "NEOMACS_FONT_FIXTURE_OFFLINE=1" >> "$GITHUB_ENV"

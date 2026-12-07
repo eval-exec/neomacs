@@ -165,7 +165,7 @@ impl Desktop {
         } else {
             std::env::var_os("NEOMACS_GUI_TEST_BINARY")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| root.join("target/release/neomacs"))
+                .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
         };
         let child = Command::new(binary)
             .args(["-Q", "-l"])

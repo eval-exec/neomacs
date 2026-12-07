@@ -28,7 +28,7 @@ const INIT: &str = r#"(setq inhibit-startup-screen t initial-scratch-message nil
                   (let ((recenter-redisplay 'tty)) (recenter nil t))))
 "#;
 
-fn pair(hooks: bool) -> (TuiSession, TuiSession, TuiTempDirectory) {
+fn pair() -> (TuiSession, TuiSession, TuiTempDirectory) {
     let files = TuiTempDirectory::new("neomacs-redisplay-transitions-");
     let script = files.path().join("transitions.el");
     std::fs::write(&script, INIT).expect("write shared transition fixture");
@@ -56,10 +56,6 @@ fn pair(hooks: bool) -> (TuiSession, TuiSession, TuiTempDirectory) {
             .arg("--load")
             .arg(&script)
             .env("LC_ALL", "C.UTF-8")
-            .env(
-                "NEOMACS_REDISPLAY_GNU_HOOKS",
-                if hooks { "on" } else { "off" },
-            )
             .env("NEOMACS_TTY_SILENT", "on")
             .env("NEOMACS_MODE_LINE_GATE", "gnu")
             .env("NEOMACS_LAYOUT_EDIT_SYNC", "sync"),
@@ -119,7 +115,7 @@ fn assert_mode_line(gnu: &TuiSession, neo: &TuiSession, expected: &str) {
 
 #[test]
 fn keyboard_macro_mode_line_transitions_match_gnu_with_shipping_policy() {
-    let (mut gnu, mut neo, _files) = pair(false);
+    let (mut gnu, mut neo, _files) = pair();
     send_both(&mut gnu, &mut neo, "C-x (");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("STATE:Def|BODY"))
@@ -137,7 +133,7 @@ fn keyboard_macro_mode_line_transitions_match_gnu_with_shipping_policy() {
 
 #[test]
 fn recursive_edit_mode_line_transitions_match_gnu_with_shipping_policy() {
-    let (mut gnu, mut neo, _files) = pair(false);
+    let (mut gnu, mut neo, _files) = pair();
     send_both(&mut gnu, &mut neo, "C-c e");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("STATE:Idle|[BODY]"))
@@ -150,8 +146,9 @@ fn recursive_edit_mode_line_transitions_match_gnu_with_shipping_policy() {
     assert_mode_line(&gnu, &neo, "STATE:Idle|BODY");
 }
 
-fn assert_external_damage_is_repaired(hooks: bool) {
-    let (mut gnu, mut neo, _files) = pair(hooks);
+#[test]
+fn explicit_redraw_repairs_external_tty_damage_with_silent_output() {
+    let (mut gnu, mut neo, _files) = pair();
     for command in ["C-c d", "C-c f", "C-c l"] {
         send_both(&mut gnu, &mut neo, "C-c g");
         wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
@@ -177,24 +174,9 @@ fn assert_external_damage_is_repaired(hooks: bool) {
         );
         assert_eq!(
             neo_grid[0], gnu_grid[0],
-            "{command}, hooks={hooks}: damaged row must repaint"
+            "{command}: damaged row must repaint"
         );
-        assert_row_cells_match_gnu(
-            &format!("repaired row 0 ({command}, hooks={hooks})"),
-            &gnu,
-            &neo,
-            0,
-        );
+        assert_row_cells_match_gnu(&format!("repaired row 0 ({command})"), &gnu, &neo, 0);
         assert_mode_line(&gnu, &neo, "STATE:Idle|BODY");
     }
-}
-
-#[test]
-fn explicit_redraw_repairs_external_tty_damage_with_silent_output_and_hooks_off() {
-    assert_external_damage_is_repaired(false);
-}
-
-#[test]
-fn explicit_redraw_repairs_external_tty_damage_with_silent_output_and_hooks_on() {
-    assert_external_damage_is_repaired(true);
 }

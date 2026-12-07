@@ -400,6 +400,15 @@ enum BufferChangeKind {
     PropertiesOnly,
 }
 
+/// Physical edits normally finish at notification. FileGap production
+/// records its actual bytes before post-read Lisp; its later notification
+/// carries GNU's logical endpoints and must not finish another parser edit.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum AfterChangeTreeSitter {
+    FinishPending,
+    RecordedAtMutation,
+}
+
 /// Verify intervals at the preparation seam. This only reads the owning
 /// host's edit state and publishes no process-global or thread-local state.
 #[inline(always)]
@@ -606,11 +615,6 @@ fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
     let mut start = range.char_start();
     let mut live = LiveChangeRange::new(range);
 
-    let gnu_hooks = super::redisplay_policy::gnu_redisplay_hooks_enabled();
-    if !gnu_hooks {
-        verify_change_text_read_only(host, range.byte_range())?;
-    }
-
     let mut range = range;
     if let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() {
         let undo_enabled = host
@@ -633,10 +637,8 @@ fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
     };
     // GNU insdel.c:2145 publishes after undoable-change and before any
     // interval callback, including the inhibited-modification-hooks arm.
-    if gnu_hooks {
-        host.mark_buffer_redisplay(current_id);
-        verify_change_text_read_only(host, range.byte_range())?;
-    }
+    host.mark_buffer_redisplay(current_id);
+    verify_change_text_read_only(host, range.byte_range())?;
 
     if kind == BufferChangeKind::Characters && host.treesit_has_editable_tree(current_id) {
         host.treesit_begin_buffer_edit(current_id, range.byte_range());
@@ -802,9 +804,7 @@ pub fn signal_before_text_change<H: crate::emacs_core::edit_host::EditHost>(
 /// practice fully materialize -- the inserted text before it could signal.
 /// This signature removes that obligation from the type, so the pre-hook
 /// snapshot cannot be reintroduced by accident.  See DIVERGENCES.md 164.
-pub(crate) fn signal_before_insertion_at_emacs_byte_pos<
-    H: crate::emacs_core::edit_host::EditHost,
->(
+pub fn signal_before_insertion_at_emacs_byte_pos<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     byte_pos: EmacsBytePos,
 ) -> Result<(), Flow> {
@@ -825,6 +825,57 @@ pub(crate) fn signal_before_insertion_at_emacs_byte_pos<
         ChangeStartPolicy::Fixed,
     )
     .map(|_| ())
+}
+
+/// The empty-read cleanup GNU records immediately before file insertion
+/// preparation. This records eligibility, not a snapshot of a lock pathname:
+/// GNU unlocks the current buffer's live truename after the raw read.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum FileReadLockRollback {
+    NotRequired,
+    UnlockCurrent,
+}
+
+#[doc(hidden)]
+pub fn capture_file_read_lock_rollback<H: crate::emacs_core::edit_host::EditHost>(
+    host: &mut H,
+) -> FileReadLockRollback {
+    let Some(buffer) = host.edit_and_vars().0.buffers.current_buffer() else {
+        return FileReadLockRollback::NotRequired;
+    };
+    let visiting = ["buffer-file-name", "buffer-file-truename"]
+        .iter()
+        .all(|name| {
+            buffer
+                .buffer_local_value(name)
+                .is_some_and(|value| !value.is_nil())
+        });
+    if visiting && buffer.modified_state_value().is_nil() {
+        FileReadLockRollback::UnlockCurrent
+    } else {
+        FileReadLockRollback::NotRequired
+    }
+}
+
+#[doc(hidden)]
+pub fn rollback_empty_file_read_lock<H: crate::emacs_core::edit_host::EditHost>(
+    host: &mut H,
+    rollback: FileReadLockRollback,
+) -> Result<(), Flow> {
+    match rollback {
+        FileReadLockRollback::NotRequired => Ok(()),
+        FileReadLockRollback::UnlockCurrent => {
+            let filename = host
+                .edit_and_vars()
+                .0
+                .buffers
+                .current_buffer()
+                .and_then(|buffer| buffer.buffer_local_value("buffer-file-truename"))
+                .unwrap_or(Value::NIL);
+            host.unlock_file(filename)
+        }
+    }
 }
 
 /// Run GNU's modification-hook protocol for a text-property-only change.
@@ -921,6 +972,24 @@ fn signal_after_change_with_kind<H: crate::emacs_core::edit_host::EditHost>(
     old_len: CharLen,
     kind: BufferChangeKind,
 ) -> Result<(), Flow> {
+    signal_after_change_with_reported_chars(
+        host,
+        byte_range,
+        old_len,
+        kind,
+        None,
+        AfterChangeTreeSitter::FinishPending,
+    )
+}
+
+fn signal_after_change_with_reported_chars<H: crate::emacs_core::edit_host::EditHost>(
+    host: &mut H,
+    byte_range: EmacsByteRange,
+    old_len: CharLen,
+    kind: BufferChangeKind,
+    reported_chars: Option<crate::buffer::CharRange>,
+    treesit: AfterChangeTreeSitter,
+) -> Result<(), Flow> {
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(());
     };
@@ -945,7 +1014,7 @@ fn signal_after_change_with_kind<H: crate::emacs_core::edit_host::EditHost>(
         evaporate_emptied_overlays_at(host, current_id, byte_range.start());
     }
 
-    if kind == BufferChangeKind::Characters {
+    if kind == BufferChangeKind::Characters && treesit == AfterChangeTreeSitter::FinishPending {
         finish_treesit_after_buffer_change(host, current_id, byte_range.start(), byte_range.end());
     }
 
@@ -977,8 +1046,13 @@ fn signal_after_change_with_kind<H: crate::emacs_core::edit_host::EditHost>(
         let deferred_fields = {
             let (edit, _vars) = host.edit_and_vars();
             edit.buffers.get(current_id).map(|buf| {
-                let beg_char = buf.emacs_byte_pos_to_char_pos_clamped(byte_range.start());
-                let end_char = buf.emacs_byte_pos_to_char_pos_clamped(byte_range.end());
+                let (beg_char, end_char) = match reported_chars {
+                    Some(chars) => (chars.start(), chars.end()),
+                    None => (
+                        buf.emacs_byte_pos_to_char_pos_clamped(byte_range.start()),
+                        buf.emacs_byte_pos_to_char_pos_clamped(byte_range.end()),
+                    ),
+                };
                 let beg_char = beg_char.get() as i64;
                 let end_char = end_char.get() as i64;
                 let charpos = beg_char + 1; // 1-based, like GNU's PT/charpos.
@@ -1033,12 +1107,18 @@ fn signal_after_change_with_kind<H: crate::emacs_core::edit_host::EditHost>(
         let Some(buf) = host.edit_and_vars().0.buffers.get(current_id) else {
             return Ok(());
         };
-        let beg_char = buf
-            .emacs_byte_pos_to_lisp_char_pos(byte_range.start())
-            .as_i64();
-        let end_char = buf
-            .emacs_byte_pos_to_lisp_char_pos(byte_range.end())
-            .as_i64();
+        let (beg_char, end_char) = match reported_chars {
+            Some(chars) => (
+                chars.start().to_lisp().as_i64(),
+                chars.end().to_lisp().as_i64(),
+            ),
+            None => (
+                buf.emacs_byte_pos_to_lisp_char_pos(byte_range.start())
+                    .as_i64(),
+                buf.emacs_byte_pos_to_lisp_char_pos(byte_range.end())
+                    .as_i64(),
+            ),
+        };
         (beg_char, end_char, old_len.get() as i64)
     };
 
@@ -1129,6 +1209,37 @@ pub fn signal_after_change_chars<H: crate::emacs_core::edit_host::EditHost>(
         after.byte_range(),
         deleted,
         BufferChangeKind::Characters,
+    )
+}
+
+/// GNU FileGap reports logical `PT .. PT + produced_char` after post-read,
+/// even when the hook left PT at Z or production differs from storage units.
+/// Keep those exact Lisp/overlay endpoints and bound cache byte geometry to
+/// the live buffer. Tree-sitter already recorded physical production before
+/// post-read ran, independently of this logical notification.
+#[doc(hidden)]
+pub fn signal_file_gap_after_change_chars<H: crate::emacs_core::edit_host::EditHost>(
+    host: &mut H,
+    start: crate::buffer::CharPos0,
+    inserted: CharLen,
+) -> Result<(), Flow> {
+    let reported = crate::buffer::CharRange::from_start_len(start, inserted);
+    let Some(after) = host
+        .edit_and_vars()
+        .0
+        .buffers
+        .current_buffer()
+        .map(|buf| live_edit_range_for_chars(buf, reported))
+    else {
+        return Ok(());
+    };
+    signal_after_change_with_reported_chars(
+        host,
+        after.byte_range(),
+        CharLen::ZERO,
+        BufferChangeKind::Characters,
+        Some(reported),
+        AfterChangeTreeSitter::RecordedAtMutation,
     )
 }
 
@@ -1402,8 +1513,13 @@ pub fn execute_combined_after_change<H: crate::emacs_core::edit_host::EditHost>(
 
     let _ = list_len;
 
-    // Convert merged 1-based char range back into byte positions for our
-    // signal_after_change typed byte range.
+    // Preserve the merged GNU character endpoints for reporting. They can
+    // extend past Z after a FileGap hook moved PT; only physical cache/byte
+    // geometry is clamped when the merged notification is replayed.
+    let reported = crate::buffer::CharRange::new(
+        LispCharPos1::new(begpos).to_char_pos(),
+        LispCharPos1::new(endpos).to_char_pos(),
+    );
     let byte_range = {
         let (edit, _vars) = host.edit_and_vars();
         let buf = edit.buffers.get(target_id).expect("target buffer");
@@ -1414,7 +1530,14 @@ pub fn execute_combined_after_change<H: crate::emacs_core::edit_host::EditHost>(
     };
     let old_len = CharLen::new((endpos - begpos - change_total).max(0) as usize);
 
-    let result = signal_after_change(host, byte_range, old_len);
+    let result = signal_after_change_with_reported_chars(
+        host,
+        byte_range,
+        old_len,
+        BufferChangeKind::Characters,
+        Some(reported),
+        AfterChangeTreeSitter::FinishPending,
+    );
 
     if let Some(prev) = saved_buffer
         && prev != target_id

@@ -510,11 +510,7 @@ impl RowProgram {
         {
             return Err(RowProgramError::Budget);
         }
-        let mut metadata_bytes = geometry
-            .tabs
-            .stop_cols
-            .len()
-            .saturating_mul(std::mem::size_of::<usize>());
+        let mut metadata_bytes = 0usize;
         for face in &faces {
             if face.stipple.is_some() {
                 return Err(RowProgramError::Unsupported);

@@ -226,7 +226,7 @@ pub(super) fn query_scope(
     scope: WindowLayoutQueryScope,
 ) -> Result<Option<WindowDisplaySnapshot>, Flow> {
     eval.maybe_quit()?;
-    let snapshot = match eval.query_window_layout_scope(frame, window, scope) {
+    let snapshot = match eval.query_window_layout_scope(frame, window, scope)? {
         WindowLayoutQueryOutcome::Ready(query) => query
             .into_geometry()
             .ok_or_else(|| failed("Display motion query produced no rows"))?,
@@ -236,7 +236,9 @@ pub(super) fn query_scope(
                 "Window layout query reentered an active layout callback",
             ));
         }
-        WindowLayoutQueryOutcome::Failed(error) => return Err(failed(error.message())),
+        WindowLayoutQueryOutcome::Failed(error) => {
+            return Err(failed(error.message()));
+        }
     };
     if motion_window(eval, Some(window), buffer) != Some((frame, window)) {
         return Err(failed("Window changed during display motion"));
@@ -349,11 +351,13 @@ pub(super) fn resolve_with_snapshot_min_rows(
             RowMotion::Complete(motion) | RowMotion::AccessibleBoundary(motion) => {
                 return Ok(Some((motion, snapshot)));
             }
-            RowMotion::NeedsPoints if !needs_points => {
+            RowMotion::NeedsPoints | RowMotion::NeedsGoalColumnRow { .. } if !needs_points => {
                 needs_points = true;
                 continue;
             }
-            RowMotion::NeedsPoints | RowMotion::NeedsMoreRows => {}
+            RowMotion::NeedsPoints
+            | RowMotion::NeedsGoalColumnRow { .. }
+            | RowMotion::NeedsMoreRows => {}
         }
         // GNU backs up through source lines and measures forward. Expand
         // geometrically only when the measured rows prove the region too short.

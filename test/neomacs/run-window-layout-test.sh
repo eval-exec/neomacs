@@ -23,7 +23,7 @@ TEST_NAME="Window Layout"
 echo "=== $TEST_NAME Test ==="
 echo "Starting Neomacs..."
 
-RUST_LOG=neomacs_display=debug DISPLAY=:0 ./target/release/neomacs -Q \
+RUST_LOG=neomacs_display=debug DISPLAY=:0 ./target/release-fast/neomacs -Q \
     -l test/neomacs/window-layout-test.el >"$LOG" 2>&1 &
 EMACS_PID=$!
 

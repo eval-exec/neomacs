@@ -68,9 +68,6 @@ fn native_resize_counts_the_entire_grown_minibuffer_in_frame_height() {
 
 #[test]
 fn moving_a_child_frame_marks_it_for_redisplay() {
-    use neovm_eval::emacs_core::eval::RedisplayHookPolicyGuard;
-
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
     let buffer = eval.edit.buffers.create_buffer("*child-move*");
     let fid = eval

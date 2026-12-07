@@ -22,7 +22,10 @@ body:
            ```
            If it is not on `PATH`, use its full path, for example
            `./target/release/neomacs --version`. Paste **every line** of the
-           output into **Neomacs --version output** below.
+           output into **Neomacs --version output** below. Use the executable
+           that actually showed the bug: `release` is the shipping/performance
+           profile; `--profile release-fast` builds the optimized development profile
+           in `target/release-fast`.
         2. For **display, rendering, or cursor-position bugs**, launch with
            cursor-geometry telemetry enabled and capture a single debug bundle
            while the bug is visible:
@@ -114,7 +117,8 @@ body:
       description: Where the executable you ran came from. Which build it is decides whether a fix is already in it.
       options:
         - Prebuilt release asset (downloaded from Releases)
-        - Built from source (`cargo xtask fresh-build --release`)
+        - Built from source, shipping profile (`cargo xtask fresh-build --profile release`)
+        - Built from source, optimized development profile (`cargo xtask fresh-build --profile release-fast`)
         - Built from source, some other way
         - Distribution / package manager
         - Not sure

@@ -241,3 +241,878 @@ fn reclaimed_frame_id_does_not_reach_make_frame_from_an_event() {
     assert_eq!(ev.event_frame_value(id.0), Value::NIL);
     assert!(!ev.frame_manager().deleted_frames.contains_key(&id));
 }
+
+#[test]
+fn dead_frame_decode_any_frame_and_live_frame_primitives_match_gnu() {
+    let (mut ev, buf) = fresh();
+    let id = ev.frame_manager_mut().create_frame("F3", 90, 30, buf);
+    let frame = Value::make_frame(id.0);
+    let live = Value::make_frame(ev.frame_manager().selected_frame().expect("keeper").id.0);
+    ev.set_variable("dead-f", frame);
+    ev.set_variable("live-f", live);
+
+    // Record live geometry before deleting via the public `delete-frame` path
+    // so display-layer tombstone capture runs.
+    let live_geom = ev
+        .eval_str(
+            "(list (frame-char-height dead-f) \
+                   (frame-char-width dead-f) \
+                   (frame-native-width dead-f) \
+                   (frame-native-height dead-f) \
+                   (frame-text-cols dead-f) \
+                   (frame-text-lines dead-f) \
+                   (frame-total-cols dead-f) \
+                   (frame-total-lines dead-f) \
+                   (frame-text-width dead-f) \
+                   (frame-text-height dead-f) \
+                   (frame-child-frame-border-width dead-f) \
+                   (frame-internal-border-width dead-f) \
+                   (frame-right-divider-width dead-f) \
+                   (frame-bottom-divider-width dead-f))",
+        )
+        .expect("live geometry");
+    ev.set_variable("live-geom", live_geom);
+    assert_eq!(
+        ev.eval_str("(frame-parameter dead-f 'name)")
+            .expect("live name"),
+        Value::string("F3")
+    );
+
+    assert_eq!(
+        ev.eval_str("(delete-frame dead-f)").expect("delete-frame"),
+        Value::NIL
+    );
+
+    // Verify both immediately after deletion and after a GC cycle.
+    for _ in 0..2 {
+        assert_eq!(
+            ev.eval_str("(frame-parameters dead-f)")
+                .expect("frame-parameters"),
+            Value::NIL
+        );
+        assert_eq!(
+            ev.eval_str("(frame-parameter dead-f 'name)")
+                .expect("frame-parameter name"),
+            Value::NIL
+        );
+        assert_eq!(
+            ev.eval_str("(frame-parameter dead-f 'last-focus-update)")
+                .expect("frame-parameter last-focus-update"),
+            Value::NIL
+        );
+        assert_eq!(
+            ev.eval_str(
+                "(condition-case e (frame-parameter dead-f 123) (error (list (car e) (car (cdr e)))))"
+            )
+            .expect("frame-parameter non-symbol"),
+            Value::list(vec![
+                Value::symbol("wrong-type-argument"),
+                Value::symbol("symbolp"),
+            ])
+        );
+        assert_eq!(
+            ev.eval_str("(window-system dead-f)")
+                .expect("window-system"),
+            Value::NIL
+        );
+        assert_eq!(
+            ev.eval_str(
+                "(equal live-geom \
+                        (list (frame-char-height dead-f) \
+                              (frame-char-width dead-f) \
+                              (frame-native-width dead-f) \
+                              (frame-native-height dead-f) \
+                              (frame-text-cols dead-f) \
+                              (frame-text-lines dead-f) \
+                              (frame-total-cols dead-f) \
+                              (frame-total-lines dead-f) \
+                              (frame-text-width dead-f) \
+                              (frame-text-height dead-f) \
+                              (frame-child-frame-border-width dead-f) \
+                              (frame-internal-border-width dead-f) \
+                              (frame-right-divider-width dead-f) \
+                              (frame-bottom-divider-width dead-f)))",
+            )
+            .expect("dead geometry equals live geometry"),
+            Value::T
+        );
+        assert_eq!(
+            ev.eval_str(
+                "(list (tab-bar-height dead-f) (tool-bar-height dead-f) (delete-frame dead-f))"
+            )
+            .expect("dead any-frame misc"),
+            Value::list(vec![Value::fixnum(0), Value::fixnum(0), Value::NIL])
+        );
+        // Neomacs-only safety invariant: GNU `Fredirect_frame_focus`
+        // (src/frame.c:3732-3740) decodes arg1 with `decode_any_frame` and
+        // arg2 with `CHECK_LIVE_FRAME`, then dereferences
+        // `FRAME_TERMINAL(f)->frame_rehighlight_hook` with `f->terminal == 0`
+        // (NULL deref / SIGSEGV on a dead frame), so no GNU oracle can confirm
+        // a return value here; Neomacs returns nil safely after checking arg2.
+        assert_eq!(
+            ev.eval_str("(redirect-frame-focus dead-f live-f)")
+                .expect("neomacs-only safe redirect-frame-focus on dead frame"),
+            Value::NIL
+        );
+        assert_eq!(
+            ev.eval_str(
+                "(condition-case e (window-list dead-f) (error (list (car e) (car (cdr e)))))"
+            )
+            .expect("window-list dead"),
+            Value::list(vec![
+                Value::symbol("wrong-type-argument"),
+                Value::symbol("window-live-p"),
+            ])
+        );
+
+        // `decode_live_frame` / `CHECK_LIVE_FRAME` primitives must reject dead
+        // frames with `(wrong-type-argument frame-live-p ...)`.
+        for form in [
+            "(raise-frame dead-f)",
+            "(posn-at-x-y 0 0 dead-f)",
+            "(color-distance \"red\" \"blue\" dead-f)",
+            "(internal-lisp-face-equal-p 'default 'default dead-f)",
+            "(internal-lisp-face-empty-p 'default dead-f)",
+            "(internal-merge-in-global-face 'default dead-f)",
+            "(let ((noninteractive nil)) (display-supports-face-attributes-p '(:weight bold) dead-f))",
+            "(frame-terminal dead-f)",
+            "(frame-visible-p dead-f)",
+            "(select-frame dead-f)",
+            "(redirect-frame-focus live-f dead-f)",
+        ] {
+            let expr = format!("(condition-case e {form} (error (list (car e) (car (cdr e)))))");
+            assert_eq!(
+                ev.eval_str(&expr)
+                    .unwrap_or_else(|e| panic!("{form}: {e:?}")),
+                Value::list(vec![
+                    Value::symbol("wrong-type-argument"),
+                    Value::symbol("frame-live-p"),
+                ]),
+                "expected frame-live-p rejection for {form}"
+            );
+        }
+
+        ev.eval_str("(garbage-collect)").expect("garbage-collect");
+    }
+}
+
+#[test]
+fn window_list_on_dead_frame_preserves_selected_window_eq_identity() {
+    let (mut ev, buf) = fresh();
+    // Case 1: dead frame whose selected window was never materialized before
+    // deletion — repeated `(window-list dead-f)` calls must signal the same
+    // `eq` Lisp window object, matching GNU's single `f->selected_window`.
+    let id1 = ev
+        .frame_manager_mut()
+        .create_frame("dead-unmaterialized", 80, 24, buf);
+    ev.set_variable("dead-f1", Value::make_frame(id1.0));
+    assert_eq!(
+        ev.eval_str("(delete-frame dead-f1)")
+            .expect("delete-frame 1"),
+        Value::NIL
+    );
+    assert_eq!(
+        ev.eval_str(
+            "(let (a b) \
+               (condition-case e (window-list dead-f1) (error (setq a (car (cdr (cdr e)))))) \
+               (condition-case e (window-list dead-f1) (error (setq b (car (cdr (cdr e)))))) \
+               (list (windowp a) (eq a b)))"
+        )
+        .expect("window-list eq identity on unmaterialized dead frame"),
+        Value::list(vec![Value::T, Value::T])
+    );
+
+    // Case 2: dead frame whose selected window was already materialized before
+    // deletion — `(window-list dead-f)` must signal a datum `eq` to that window.
+    let id2 = ev
+        .frame_manager_mut()
+        .create_frame("dead-materialized", 80, 24, buf);
+    ev.set_variable("dead-f2", Value::make_frame(id2.0));
+    ev.eval_str("(setq orig-w (frame-selected-window dead-f2))")
+        .expect("frame-selected-window");
+    assert_eq!(
+        ev.eval_str("(delete-frame dead-f2)")
+            .expect("delete-frame 2"),
+        Value::NIL
+    );
+    assert_eq!(
+        ev.eval_str(
+            "(let (a b) \
+               (condition-case e (window-list dead-f2) (error (setq a (car (cdr (cdr e)))))) \
+               (condition-case e (window-list dead-f2) (error (setq b (car (cdr (cdr e)))))) \
+               (list (eq a orig-w) (eq a b)))"
+        )
+        .expect("window-list eq identity on materialized dead frame"),
+        Value::list(vec![Value::T, Value::T])
+    );
+}
+
+#[test]
+fn window_list_on_dead_frame_preserves_eq_across_gc_and_reclaims_when_dropped() {
+    let (mut ev, buf) = fresh();
+    let id = ev
+        .frame_manager_mut()
+        .create_frame("ephemeral-eq-gc", 80, 24, buf);
+    let wid = root_window(&ev, id);
+    let frame = Value::make_frame(id.0);
+    ev.set_variable("dead-f", frame);
+
+    assert_eq!(
+        ev.eval_str("(delete-frame dead-f)").expect("delete-frame"),
+        Value::NIL
+    );
+    // Materialize the deleted frame's selected window via `(window-list dead-f)`
+    // without keeping any Lisp reference to the window object itself.
+    let signaled_before = ev
+        .eval_str("(condition-case e (window-list dead-f) (error (car (cdr (cdr e)))))")
+        .expect("first window-list on dead frame");
+    assert_eq!(Value::registered_window(wid.0), Some(signaled_before));
+
+    // Phase 1: `dead-f` is still rooted, so GC must keep both `dead-f` and its
+    // materialized `selected_window` alive, preserving `eq` across GC.
+    ev.eval_str("(garbage-collect)")
+        .expect("gc while dead-f rooted");
+    assert_eq!(Value::registered_frame(id.0), Some(frame));
+    assert_eq!(Value::registered_window(wid.0), Some(signaled_before));
+    let signaled_after = ev
+        .eval_str("(condition-case e (window-list dead-f) (error (car (cdr (cdr e)))))")
+        .expect("second window-list on dead frame after gc");
+    assert_eq!(
+        signaled_after, signaled_before,
+        "selected window must remain eq across GC while its dead frame is reachable"
+    );
+
+    // Phase 2: drop `dead-f`; neither frame nor materialized window is rooted,
+    // so GC must reclaim both registry entries and manager records.
+    ev.set_variable("dead-f", Value::NIL);
+    ev.eval_str("(garbage-collect)")
+        .expect("gc after dropping dead-f");
+    assert!(
+        Value::registered_frame(id.0).is_none(),
+        "deleted frame must not stay pinned in frame_registry after (window-list dead-f)"
+    );
+    assert!(
+        Value::registered_window(wid.0).is_none(),
+        "deleted frame's window must not stay pinned in window_registry after drop"
+    );
+    assert!(!ev.frame_manager().deleted_frames.contains_key(&id));
+    assert!(!ev.frame_manager().deleted_windows.contains_key(&wid));
+}
+
+#[test]
+fn materialized_window_and_deleted_frame_cycle_reclaimed_when_both_dropped() {
+    let (mut ev, buf) = fresh();
+    let id = ev
+        .frame_manager_mut()
+        .create_frame("cycle-dead", 80, 24, buf);
+    let wid = root_window(&ev, id);
+    let frame = Value::make_frame(id.0);
+    let window = Value::make_window(wid.0);
+    ev.frame_manager_mut().set_window_parameter(
+        wid,
+        Value::symbol("self-cycle"),
+        Value::cons(frame, window),
+    );
+    assert!(ev.frame_manager_mut().delete_frame(id).was_deleted());
+
+    // Neither frame nor window is referenced from any Lisp root; their mutual
+    // cycle through `deleted_window_parameters` and `w->frame` must not pin.
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    assert!(Value::registered_frame(id.0).is_none());
+    assert!(Value::registered_window(wid.0).is_none());
+    assert!(!ev.frame_manager().deleted_frames.contains_key(&id));
+    assert!(!ev.frame_manager().deleted_windows.contains_key(&wid));
+    assert!(
+        !ev.frame_manager()
+            .deleted_window_parameters
+            .contains_key(&wid)
+    );
+}
+
+#[test]
+fn reached_dead_frame_reclaims_unreached_non_selected_materialized_window() {
+    let (mut ev, buf) = fresh();
+    let id = ev
+        .frame_manager_mut()
+        .create_frame("split-dead", 80, 24, buf);
+    let frame = Value::make_frame(id.0);
+    ev.set_variable("held-f", frame);
+    ev.frame_manager_mut().select_frame(id);
+
+    // Split the frame's root window so it has two leaves: `sel_wid` (selected)
+    // and `other_wid` (non-selected). Materialize both and attach a parameter
+    // to `other_wid`, then delete the frame while keeping only `held-f` rooted.
+    let sel_wid = root_window(&ev, id);
+    let sel_val = Value::make_window(sel_wid.0);
+    let other_wid = ev
+        .frame_manager_mut()
+        .split_window(
+            id,
+            sel_wid,
+            crate::window::SplitDirection::Vertical,
+            buf,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split fixture window");
+    let other_val = Value::make_window(other_wid.0);
+    assert_ne!(sel_wid, other_wid);
+    assert_eq!(Value::registered_window(sel_wid.0), Some(sel_val));
+    assert_eq!(Value::registered_window(other_wid.0), Some(other_val));
+    ev.frame_manager_mut().set_window_parameter(
+        other_wid,
+        Value::symbol("other-marker"),
+        Value::cons(Value::fixnum(9), Value::fixnum(9)),
+    );
+
+    assert_eq!(
+        ev.eval_str("(delete-frame held-f)").expect("delete-frame"),
+        Value::NIL
+    );
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    // `held-f` and its materialized `selected_window` survive.
+    assert_eq!(Value::registered_frame(id.0), Some(frame));
+    assert_eq!(Value::registered_window(sel_wid.0), Some(sel_val));
+    assert!(ev.frame_manager().deleted_frames.contains_key(&id));
+    assert!(ev.frame_manager().deleted_windows.contains_key(&sel_wid));
+
+    // The unreached non-selected window is reclaimed and its manager records dropped.
+    assert!(
+        Value::registered_window(other_wid.0).is_none(),
+        "unreached non-selected window of a reached dead frame must be reclaimed"
+    );
+    assert!(!ev.frame_manager().deleted_windows.contains_key(&other_wid));
+    assert!(
+        !ev.frame_manager()
+            .deleted_window_parameters
+            .contains_key(&other_wid)
+    );
+}
+
+#[test]
+fn weak_hash_tables_with_deleted_window_match_all_weakness_kinds() {
+    let (mut ev, buf) = fresh();
+    let make_dead_window = |ev: &mut neovm_eval::emacs_core::eval::Context, name: &str| {
+        let fid = ev.frame_manager_mut().create_frame(name, 80, 24, buf);
+        let wid = root_window(ev, fid);
+        let fval = Value::make_frame(fid.0);
+        let wval = Value::make_window(wid.0);
+        assert!(ev.frame_manager_mut().delete_frame(fid).was_deleted());
+        (fid, wid, fval, wval)
+    };
+
+    // 1. `:weakness key`
+    // - (dead-win -> strong-val): key unreached -> swept, window+frame reclaimed.
+    // - (strong-key -> dead-win): key reached -> kept, window+frame survive.
+    let (f_key_drop, w_key_drop, _, w_key_drop_v) = make_dead_window(&mut ev, "wk-drop");
+    let (f_key_keep, w_key_keep, f_key_keep_v, w_key_keep_v) = make_dead_window(&mut ev, "wk-keep");
+    let t_key = ev
+        .eval_str("(make-hash-table :test 'eq :weakness 'key)")
+        .unwrap();
+    ev.set_variable("t-key", t_key);
+    ev.set_variable("strong-k", Value::cons(Value::fixnum(1), Value::NIL));
+    ev.set_variable("strong-v", Value::cons(Value::fixnum(2), Value::NIL));
+    ev.set_variable("tmp-w1", w_key_drop_v);
+    ev.set_variable("tmp-w2", w_key_keep_v);
+    ev.eval_str("(puthash tmp-w1 strong-v t-key)").unwrap();
+    ev.eval_str("(puthash strong-k tmp-w2 t-key)").unwrap();
+    ev.set_variable("tmp-w1", Value::NIL);
+    ev.set_variable("tmp-w2", Value::NIL);
+
+    // 2. `:weakness value`
+    // - (strong-key -> dead-win): value unreached -> swept, window+frame reclaimed.
+    // - (dead-win -> strong-val): value reached -> kept, window+frame survive.
+    let (f_val_drop, w_val_drop, _, w_val_drop_v) = make_dead_window(&mut ev, "wv-drop");
+    let (f_val_keep, w_val_keep, f_val_keep_v, w_val_keep_v) = make_dead_window(&mut ev, "wv-keep");
+    let t_val = ev
+        .eval_str("(make-hash-table :test 'eq :weakness 'value)")
+        .unwrap();
+    ev.set_variable("t-val", t_val);
+    ev.set_variable("tmp-w1", w_val_drop_v);
+    ev.set_variable("tmp-w2", w_val_keep_v);
+    ev.eval_str("(puthash strong-k tmp-w1 t-val)").unwrap();
+    ev.eval_str("(puthash tmp-w2 strong-v t-val)").unwrap();
+    ev.set_variable("tmp-w1", Value::NIL);
+    ev.set_variable("tmp-w2", Value::NIL);
+
+    // 3. `:weakness key-or-value`
+    // - (dead-win -> unrooted-cons): neither reached -> swept, window+frame reclaimed.
+    // - (dead-win -> strong-val): value reached -> kept, window+frame survive.
+    let (f_or_drop, w_or_drop, _, w_or_drop_v) = make_dead_window(&mut ev, "wor-drop");
+    let (f_or_keep, w_or_keep, f_or_keep_v, w_or_keep_v) = make_dead_window(&mut ev, "wor-keep");
+    let t_or = ev
+        .eval_str("(make-hash-table :test 'eq :weakness 'key-or-value)")
+        .unwrap();
+    ev.set_variable("t-or", t_or);
+    ev.set_variable("tmp-w1", w_or_drop_v);
+    ev.set_variable("tmp-w2", w_or_keep_v);
+    ev.eval_str("(puthash tmp-w1 (cons 99 nil) t-or)").unwrap();
+    ev.eval_str("(puthash tmp-w2 strong-v t-or)").unwrap();
+    ev.set_variable("tmp-w1", Value::NIL);
+    ev.set_variable("tmp-w2", Value::NIL);
+
+    // 4. `:weakness key-and-value`
+    // - (dead-win -> strong-val) with frame unrooted: key unreached -> swept, reclaimed.
+    // - (dead-win -> strong-val) with dead frame rooted: ephemeron marks selected_window -> kept.
+    let (f_and_drop, w_and_drop, _, w_and_drop_v) = make_dead_window(&mut ev, "wand-drop");
+    let (f_and_keep, w_and_keep, f_and_keep_v, w_and_keep_v) =
+        make_dead_window(&mut ev, "wand-keep");
+    let t_and = ev
+        .eval_str("(make-hash-table :test 'eq :weakness 'key-and-value)")
+        .unwrap();
+    ev.set_variable("t-and", t_and);
+    ev.set_variable("held-and-f", f_and_keep_v);
+    ev.set_variable("tmp-w1", w_and_drop_v);
+    ev.set_variable("tmp-w2", w_and_keep_v);
+    ev.eval_str("(puthash tmp-w1 strong-v t-and)").unwrap();
+    ev.eval_str("(puthash tmp-w2 strong-v t-and)").unwrap();
+    ev.set_variable("tmp-w1", Value::NIL);
+    ev.set_variable("tmp-w2", Value::NIL);
+
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    // Dropped entries & their dead windows/frames must be reclaimed.
+    for (label, fid, wid) in [
+        ("key-drop", f_key_drop, w_key_drop),
+        ("value-drop", f_val_drop, w_val_drop),
+        ("key-or-value-drop", f_or_drop, w_or_drop),
+        ("key-and-value-drop", f_and_drop, w_and_drop),
+    ] {
+        assert!(
+            Value::registered_window(wid.0).is_none(),
+            "{label}: window must be reclaimed"
+        );
+        assert!(
+            Value::registered_frame(fid.0).is_none(),
+            "{label}: frame must be reclaimed"
+        );
+    }
+
+    // Surviving entries & their dead windows/frames must remain registered.
+    for (label, fid, wid, fval, wval) in [
+        (
+            "key-keep",
+            f_key_keep,
+            w_key_keep,
+            f_key_keep_v,
+            w_key_keep_v,
+        ),
+        (
+            "value-keep",
+            f_val_keep,
+            w_val_keep,
+            f_val_keep_v,
+            w_val_keep_v,
+        ),
+        (
+            "key-or-value-keep",
+            f_or_keep,
+            w_or_keep,
+            f_or_keep_v,
+            w_or_keep_v,
+        ),
+        (
+            "key-and-value-keep",
+            f_and_keep,
+            w_and_keep,
+            f_and_keep_v,
+            w_and_keep_v,
+        ),
+    ] {
+        assert_eq!(
+            Value::registered_window(wid.0),
+            Some(wval),
+            "{label}: window"
+        );
+        assert_eq!(Value::registered_frame(fid.0), Some(fval), "{label}: frame");
+    }
+
+    // Exact entry counts: 1 surviving entry per weak table.
+    for (name, table) in [
+        ("t-key", t_key),
+        ("t-val", t_val),
+        ("t-or", t_or),
+        ("t-and", t_and),
+    ] {
+        assert_eq!(
+            table.as_hash_table().expect("hash table").data.len(),
+            1,
+            "{name} should retain exactly 1 surviving entry"
+        );
+    }
+}
+
+#[test]
+fn frame_fringe_width_and_pointer_visibility_match_gnu_live_and_dead() {
+    let (mut ev, buf) = fresh();
+
+    // 1. TTY/batch frame: fringe width is always 0 even when left/right-fringe
+    // parameters are modified, and typing does not hide the pointer.
+    let tty_id = ev
+        .frame_manager_mut()
+        .create_frame("tty-fringe", 80, 24, buf);
+    ev.frame_manager_mut().select_frame(tty_id);
+    ev.set_variable("tty-f", Value::make_frame(tty_id.0));
+    ev.set_variable("make-pointer-invisible", Value::T);
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width tty-f)")
+            .expect("tty fringe"),
+        Value::fixnum(0)
+    );
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p tty-f)")
+            .expect("tty ptr"),
+        Value::T
+    );
+    ev.eval_str("(modify-frame-parameters tty-f '((left-fringe . 12) (right-fringe . 4)))")
+        .expect("modify tty fringes");
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width tty-f)")
+            .expect("tty fringe after modify"),
+        Value::fixnum(0)
+    );
+    ev.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p tty-f)")
+            .expect("tty ptr stays visible"),
+        Value::T
+    );
+
+    // 2. Graphical frame: default 8+8=16, respects 0, abs(-10), nil->8, and
+    // preserves total fringe width on dead frame tombstone.
+    let gui_id = ev
+        .frame_manager_mut()
+        .create_frame("gui-fringe", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(gui_id)
+        .expect("gui frame")
+        .set_window_system(Some(Value::symbol("x")));
+    ev.frame_manager_mut().select_frame(gui_id);
+    ev.set_variable("gui-f", Value::make_frame(gui_id.0));
+
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width gui-f)")
+            .expect("gui default fringe"),
+        Value::fixnum(16)
+    );
+    ev.eval_str("(modify-frame-parameters gui-f '((left-fringe . 0) (right-fringe . 12)))")
+        .expect("gui 0/12");
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width gui-f)").expect("gui 0+12"),
+        Value::fixnum(12)
+    );
+    ev.eval_str("(modify-frame-parameters gui-f '((left-fringe . -10)))")
+        .expect("gui -10");
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width gui-f)")
+            .expect("gui abs(-10)+12"),
+        Value::fixnum(22)
+    );
+    ev.eval_str("(modify-frame-parameters gui-f '((left-fringe . nil)))")
+        .expect("gui nil");
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width gui-f)")
+            .expect("gui default 8+12"),
+        Value::fixnum(20)
+    );
+
+    // 3. Graphical pointer visibility transitions: respects
+    // `make-pointer-invisible`, restored unconditionally on mouse movement,
+    // and restored to `t` on frame deletion (GNU xterm.c:29612).
+    ev.set_variable("make-pointer-invisible", Value::NIL);
+    ev.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p gui-f)")
+            .expect("ptr visible when make-pointer-invisible nil"),
+        Value::T
+    );
+
+    ev.set_variable("make-pointer-invisible", Value::T);
+    ev.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p gui-f)")
+            .expect("ptr invisible after typing"),
+        Value::NIL
+    );
+
+    // Clearing `make-pointer-invisible` while hidden must still let mouse move
+    // restore visibility (GNU frame.c:6990-6997).
+    ev.set_variable("make-pointer-invisible", Value::NIL);
+    ev.note_mouse_move_for_frame(Some(gui_id), 10, 20);
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p gui-f)")
+            .expect("ptr visible after mouse move"),
+        Value::T
+    );
+
+    // Hide again, then delete the frame: dead frame keeps fringe_width=20 and
+    // reports pointer visible (`t`).
+    ev.set_variable("make-pointer-invisible", Value::T);
+    ev.make_selected_frame_pointer_invisible();
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p gui-f)")
+            .expect("ptr invisible before delete"),
+        Value::NIL
+    );
+    assert_eq!(
+        ev.eval_str("(delete-frame gui-f)").expect("delete gui-f"),
+        Value::NIL
+    );
+    assert_eq!(
+        ev.eval_str("(frame-fringe-width gui-f)")
+            .expect("dead gui fringe preserved"),
+        Value::fixnum(20)
+    );
+    assert_eq!(
+        ev.eval_str("(frame-pointer-visible-p gui-f)")
+            .expect("dead gui ptr restored to t"),
+        Value::T
+    );
+
+    // 4. Non-frame arguments signal `(wrong-type-argument framep ...)`.
+    for form in ["(frame-fringe-width 42)", "(frame-pointer-visible-p 42)"] {
+        let expr = format!("(condition-case e {form} (error (list (car e) (car (cdr e)))))");
+        assert_eq!(
+            ev.eval_str(&expr).expect(form),
+            Value::list(vec![
+                Value::symbol("wrong-type-argument"),
+                Value::symbol("framep"),
+            ])
+        );
+    }
+}
+
+#[test]
+fn pointer_visibility_transitions_dispatch_to_display_host_only_on_edges() {
+    use neovm_eval::emacs_core::eval::protocol::DisplayHost;
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingPointerHost {
+        events: Arc<Mutex<Vec<(neovm_value::display_vocab::FrameId, bool)>>>,
+    }
+
+    impl DisplayHost for RecordingPointerHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn set_gui_frame_pointer_visible(
+            &mut self,
+            frame_id: neovm_value::display_vocab::FrameId,
+            visible: bool,
+        ) -> Result<(), String> {
+            self.events.lock().unwrap().push((frame_id, visible));
+            Ok(())
+        }
+    }
+
+    let (mut ev, buf) = fresh();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    ev.set_display_host(Box::new(RecordingPointerHost {
+        events: Arc::clone(&events),
+    }));
+
+    // TTY frame never calls the GUI host even when make-pointer-invisible is t.
+    let tty_id = ev
+        .frame_manager_mut()
+        .create_frame("tty-ptr-host", 80, 24, buf);
+    ev.frame_manager_mut().select_frame(tty_id);
+    ev.set_variable("make-pointer-invisible", Value::T);
+    ev.make_selected_frame_pointer_invisible();
+    ev.note_mouse_move_for_frame(Some(tty_id), 1, 2);
+    assert!(events.lock().unwrap().is_empty());
+
+    // Graphical frame: nil make-pointer-invisible emits no host call.
+    let gui_id = ev
+        .frame_manager_mut()
+        .create_frame("gui-ptr-host", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(gui_id)
+        .expect("gui frame")
+        .set_window_system(Some(Value::symbol("x")));
+    ev.frame_manager_mut().select_frame(gui_id);
+
+    ev.set_variable("make-pointer-invisible", Value::NIL);
+    ev.make_selected_frame_pointer_invisible();
+    assert!(events.lock().unwrap().is_empty());
+
+    // Transition Visible -> Invisible notifies host exactly once even across
+    // repeated self-inserts.
+    ev.set_variable("make-pointer-invisible", Value::T);
+    ev.make_selected_frame_pointer_invisible();
+    ev.make_selected_frame_pointer_invisible();
+    assert_eq!(*events.lock().unwrap(), vec![(gui_id, false)]);
+
+    // Mouse movement restores visibility once even after make-pointer-invisible
+    // is cleared; subsequent mouse moves do not emit duplicate host calls.
+    ev.set_variable("make-pointer-invisible", Value::NIL);
+    ev.note_mouse_move_for_frame(Some(gui_id), 10, 20);
+    ev.note_mouse_move_for_frame(Some(gui_id), 12, 24);
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![(gui_id, false), (gui_id, true)]
+    );
+}
+
+#[test]
+fn deleted_internal_parent_window_preserves_params_keeps_frame_alive_and_reclaims_when_dropped() {
+    let (mut ev, buf) = fresh();
+    let base_frames = ev.frame_manager().deleted_frames.len();
+    let base_windows = ev.frame_manager().deleted_windows.len();
+    let base_params = ev.frame_manager().deleted_window_parameters.len();
+
+    let id = ev
+        .frame_manager_mut()
+        .create_frame("internal-parent-dead", 80, 24, buf);
+    let frame = Value::make_frame(id.0);
+    ev.set_variable("tmp-f", frame);
+    ev.frame_manager_mut().select_frame(id);
+
+    let sel_wid = root_window(&ev, id);
+    let _other_wid = ev
+        .frame_manager_mut()
+        .split_window(
+            id,
+            sel_wid,
+            crate::window::SplitDirection::Vertical,
+            buf,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split fixture window");
+    let parent_wid = ev
+        .frame_manager()
+        .get(id)
+        .expect("live frame")
+        .tree()
+        .parent_of(sel_wid)
+        .expect("split creates an internal parent window");
+    assert!(
+        !ev.frame_manager()
+            .get(id)
+            .expect("live frame")
+            .find_window(parent_wid)
+            .expect("internal parent window")
+            .is_leaf(),
+        "parent window must be an internal (non-leaf) combination window"
+    );
+
+    let parent_val = Value::make_window(parent_wid.0);
+    let param_val = Value::cons(Value::symbol("bar"), Value::fixnum(42));
+    ev.frame_manager_mut()
+        .set_window_parameter(parent_wid, Value::symbol("foo"), param_val);
+    ev.set_variable("held-parent", parent_val);
+
+    assert_eq!(
+        ev.eval_str("(delete-frame tmp-f)").expect("delete-frame"),
+        Value::NIL
+    );
+    // Drop every reference to the frame and its leaves; keep only the internal parent.
+    ev.set_variable("tmp-f", Value::NIL);
+
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    // Holding the deleted internal parent preserves its window parameter and keeps
+    // its owning deleted frame alive across GC (GNU `mark_window` marks `w->frame`).
+    assert_eq!(
+        ev.eval_str("(window-parameter held-parent 'foo)")
+            .expect("window-parameter on dead internal parent"),
+        param_val
+    );
+    assert_eq!(
+        Value::registered_window(parent_wid.0),
+        Some(parent_val),
+        "rooted internal parent window must stay registered"
+    );
+    assert_eq!(
+        Value::registered_frame(id.0),
+        Some(frame),
+        "deleted internal parent must keep its owning frame alive across GC"
+    );
+    assert!(ev.frame_manager().deleted_frames.contains_key(&id));
+    assert!(ev.frame_manager().deleted_windows.contains_key(&parent_wid));
+
+    // Dropping the internal parent must allow both the internal parent and its
+    // deleted frame to be fully reclaimed back to baseline.
+    ev.set_variable("held-parent", Value::NIL);
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    assert!(
+        Value::registered_window(parent_wid.0).is_none(),
+        "dropped internal parent window must not pin window_registry"
+    );
+    assert!(
+        Value::registered_frame(id.0).is_none(),
+        "deleted frame must be reclaimed once its internal parent is dropped"
+    );
+    assert_eq!(ev.frame_manager().deleted_frames.len(), base_frames);
+    assert_eq!(ev.frame_manager().deleted_windows.len(), base_windows);
+    assert_eq!(
+        ev.frame_manager().deleted_window_parameters.len(),
+        base_params
+    );
+}
+
+#[test]
+fn reached_dead_frame_reclaims_unreached_internal_parent_window() {
+    let (mut ev, buf) = fresh();
+    let id = ev
+        .frame_manager_mut()
+        .create_frame("internal-parent-unreached", 80, 24, buf);
+    let frame = Value::make_frame(id.0);
+    ev.set_variable("held-f", frame);
+    ev.frame_manager_mut().select_frame(id);
+
+    let sel_wid = root_window(&ev, id);
+    let _other_wid = ev
+        .frame_manager_mut()
+        .split_window(
+            id,
+            sel_wid,
+            crate::window::SplitDirection::Vertical,
+            buf,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split fixture window");
+    let parent_wid = ev
+        .frame_manager()
+        .get(id)
+        .expect("live frame")
+        .tree()
+        .parent_of(sel_wid)
+        .expect("split creates an internal parent window");
+    let parent_val = Value::make_window(parent_wid.0);
+    assert_eq!(Value::registered_window(parent_wid.0), Some(parent_val));
+
+    assert_eq!(
+        ev.eval_str("(delete-frame held-f)").expect("delete-frame"),
+        Value::NIL
+    );
+    ev.eval_str("(garbage-collect)").expect("garbage-collect");
+
+    // `held-f` stays alive, while the unreached materialized internal parent is reclaimed.
+    assert_eq!(Value::registered_frame(id.0), Some(frame));
+    assert!(
+        Value::registered_window(parent_wid.0).is_none(),
+        "unreached internal parent window of a reached dead frame must be reclaimed"
+    );
+    assert!(!ev.frame_manager().deleted_windows.contains_key(&parent_wid));
+    assert!(
+        !ev.frame_manager()
+            .deleted_window_parameters
+            .contains_key(&parent_wid)
+    );
+}

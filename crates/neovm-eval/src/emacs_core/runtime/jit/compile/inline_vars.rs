@@ -347,9 +347,21 @@ fn spec_layout() -> Option<SpecLayout> {
     })
 }
 
+/// True when `id` is `quit-flag`, whose nil obarray cell may project an
+/// unconsumed cross-thread `QuitRequest` (`#18052`).
+#[inline]
+pub(crate) fn is_quit_flag_symbol(id: SymId) -> bool {
+    static QUIT_FLAG_SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    id == *QUIT_FLAG_SYM.get_or_init(|| neovm_value::intern::intern("quit-flag"))
+}
+
 /// The site a `varref` of SYM gets, if the knob inlines reads.
 pub(crate) fn read_site(sym: u32) -> Option<VarSite> {
     if !jit_inline_vars().read {
+        return None;
+    }
+    // SAFETY: round-trip of interned ids stored in inline-var sites (peer seal N8).
+    if is_quit_flag_symbol(unsafe { SymId::from_raw(sym) }) {
         return None;
     }
     classify(sym)
@@ -361,6 +373,10 @@ pub(crate) fn read_site(sym: u32) -> Option<VarSite> {
 /// not a forwarded per-buffer slot's symbol.
 pub(crate) fn set_site(sym: u32) -> Option<VarSite> {
     if !jit_inline_vars().set {
+        return None;
+    }
+    // SAFETY: round-trip of interned ids stored in inline-var sites (peer seal N8).
+    if is_quit_flag_symbol(unsafe { SymId::from_raw(sym) }) {
         return None;
     }
     let site = classify(sym)?;
@@ -381,6 +397,12 @@ pub(crate) struct BindSite {
 /// records its keyboard, `where.kbd`).
 pub(crate) fn bind_site(sym: u32) -> Option<BindSite> {
     if !jit_inline_vars().bind {
+        return None;
+    }
+    // `quit-flag` binds must go through the general path so `let`-binding
+    // `quit-flag` suspends/clears pending `QuitRequest`s (#18052 N1).
+    // SAFETY: round-trip of interned ids stored in inline-var sites (peer seal N8).
+    if is_quit_flag_symbol(unsafe { SymId::from_raw(sym) }) {
         return None;
     }
     let layout = spec_layout()?;

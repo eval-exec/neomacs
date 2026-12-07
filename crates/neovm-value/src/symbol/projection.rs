@@ -194,6 +194,7 @@ pub(super) fn store_projected_canonical(
     forwarded: super::cell::ForwardedArm<'_, '_>,
     projection: &'static ThreadProjectionDescriptor,
     value: Value,
+    raw: bool,
 ) {
     let projection = if projection.is_void() {
         match materialize_in_place(forwarded, projection) {
@@ -222,7 +223,11 @@ pub(super) fn store_projected_canonical(
             let fwd = builtin.descriptor();
             match fwd.store(value) {
                 Ok(store) => {
-                    fwd.commit(store);
+                    if raw {
+                        fwd.commit_raw(store);
+                    } else {
+                        fwd.commit(store);
+                    }
                 }
                 Err(error) => {
                     debug_assert!(false, "forwarded slot refused an internal write: {error:?}")
@@ -537,6 +542,115 @@ impl Obarray {
     /// `variable-binding-locus` refuses a nil `where_buf`, re-deriving from
     /// the buffer itself and answering with the object it allocates there.
     /// The next read after the object exists swaps the cache in as usual.
+    /// Fast BLV-cache-first canonical read of a projected `Localized` variable,
+    /// returning `(is_buffer_local, canonical_value)`.
+    ///
+    /// Checks `(*blv_ptr).alist_epoch == blv_alist_epoch()` and
+    /// `(*blv_ptr).where_buf_id == buffer.buffer_id().0` BEFORE touching
+    /// `with_tagged_heap` or walking `buffer.local_binding_cell(id)`. On a BLV
+    /// cache hit, `(*blv_ptr).found` already records whether `buffer` holds a
+    /// local binding (`Channel::BufferLocal`) vs default (`Channel::Default`),
+    /// and `(*blv_ptr).valcell.cons_cdr()` is the live canonical value.
+    ///
+    /// # Thread Safety (BLV `Cell` exclusion)
+    /// `LispBufferLocalValue`'s `alist_epoch`, `where_buf_id`, and `found` are
+    /// unsynchronized `Cell`s (with atomic release stores on `valcell` and
+    /// `where_buf` for the concurrent collector). Only the holder of the
+    /// exclusive World Baton (Main, or a seated/ticketed worker running inside
+    /// `&Context` / `&mut Context` serial authority) may call this method:
+    /// detached parallel owners never reach it (`run_owner_interpreter` does
+    /// not admit `Op::VarRef`/`Op::VarSet`/`Op::VarBind` or context-taking
+    /// builtins without first taking a serial ticket, and `VmExec::step_plain`
+    /// refuses `Localized` and `Forwarded` variables back to the serial
+    /// ticket). Because the World Baton strictly serializes every BLV reader
+    /// and writer across Main buffer switches and BLV swaps, reading these
+    /// `Cell`s here cannot data-race.
+    #[inline]
+    #[doc(hidden)]
+    pub fn read_projected_localized_fast<B: BufferLocalView>(
+        &self,
+        id: SymId,
+        blv: CanonicalBlv,
+        buffer: Option<&B>,
+    ) -> (bool, crate::value::Value) {
+        let blv_ptr = blv.blv().as_ptr();
+        let Some(buffer) = buffer else {
+            // SAFETY: exclusive World Baton holder; `blv_ptr` is owned by this
+            // obarray's BLV pool and `defcell` is read without mutation.
+            return (false, unsafe { (*blv_ptr).defcell.get().cons_cdr() });
+        };
+        let epoch = super::blv_alist_epoch();
+        let target_buf_id = buffer.buffer_id().0;
+        // SAFETY: exclusive World Baton holder (see Thread Safety above);
+        // `blv_ptr` belongs to this obarray's BLV pool. Matching both
+        // `alist_epoch` and `where_buf_id` guarantees no structural alist
+        // mutation occurred since `found` and `valcell` were cached for this
+        // buffer, and value writes update the shared `valcell` cons in place.
+        unsafe {
+            if (*blv_ptr).alist_epoch.get() == epoch
+                && (*blv_ptr).where_buf_id.get() == target_buf_id
+            {
+                debug_assert_eq!(
+                    (*blv_ptr)
+                        .where_buf
+                        .get()
+                        .as_buffer_id()
+                        .map_or(super::NO_WHERE_BUF, |b| b.0),
+                    (*blv_ptr).where_buf_id.get(),
+                    "a BLV writer bypassed set_where"
+                );
+                return ((*blv_ptr).found.get(), (*blv_ptr).valcell.get().cons_cdr());
+            }
+        }
+        self.read_projected_localized_miss(id, blv, buffer)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn read_projected_localized_miss<B: BufferLocalView>(
+        &self,
+        id: SymId,
+        blv: CanonicalBlv,
+        buffer: &B,
+    ) -> (bool, crate::value::Value) {
+        let blv_ptr = blv.blv().as_ptr();
+        // SAFETY: read-only buffer-handle registry lookup; never collects,
+        // re-enters `with_tagged_heap`, mints capability tokens, or mutates
+        // any Lisp payload.
+        let target_buf = unsafe {
+            crate::tagged::gc::with_tagged_heap(|heap| heap.buffer_value(buffer.buffer_id()))
+        };
+        match target_buf {
+            // SAFETY: exclusive World Baton holder; `blv_ptr` belongs to this
+            // obarray's BLV pool. `read_blv_with_lookup` updates `where_buf`,
+            // `where_buf_id`, `found`, `valcell`, and `alist_epoch` before
+            // returning, so `(*blv_ptr).found.get()` reflects `buffer`.
+            Some(target_buf) => unsafe {
+                let value = Self::read_blv_with_lookup(blv_ptr, target_buf, || {
+                    buffer.local_binding_cell(id).unwrap_or(Value::NIL)
+                });
+                ((*blv_ptr).found.get(), value)
+            },
+            None => {
+                let found_cell = buffer.local_binding_cell(id).unwrap_or(Value::NIL);
+                let found = !found_cell.is_nil();
+                // SAFETY: as above; same stores as `read_projected_localized`.
+                unsafe {
+                    (*blv_ptr).set_where(Value::NIL);
+                    (*blv_ptr).found.set(found);
+                    let valcell = if found {
+                        found_cell
+                    } else {
+                        (*blv_ptr).defcell.get()
+                    };
+                    (*blv_ptr).valcell.store_atomic(valcell);
+                    (*blv_ptr).alist_epoch.set(super::blv_alist_epoch());
+                    (found, valcell.cons_cdr())
+                }
+            }
+        }
+    }
+
     #[doc(hidden)]
     pub fn read_projected_localized<B: BufferLocalView>(
         &self,
@@ -629,6 +743,32 @@ impl Obarray {
                 let fwd = builtin.descriptor();
                 return fwd
                     .load()
+                    .or_else(|| fwd.as_buffer_obj_fwd().map(|buf_fwd| buf_fwd.default));
+            }
+        };
+        (!value.is_unbound()).then_some(value)
+    }
+
+    /// Raw form of [`Self::projected_default_value`] that reads `fwd.load_raw()`
+    /// without `quit-flag` projection (for host-mirror syncs and panic recovery).
+    #[cold]
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn projected_default_value_raw(
+        &self,
+        projection: &ThreadProjectionDescriptor,
+    ) -> Option<crate::value::Value> {
+        let value = match projection.arm() {
+            CanonicalArm::Plain => projection.plain_value(),
+            // SAFETY: a projection's localized arm names a live record of the
+            // obarray's BLV pool; the default cell is only read.
+            CanonicalArm::Localized(blv) => unsafe {
+                (*blv.blv().as_ptr()).defcell.get().cons_cdr()
+            },
+            CanonicalArm::Forwarded(builtin) => {
+                let fwd = builtin.descriptor();
+                return fwd
+                    .load_raw()
                     .or_else(|| fwd.as_buffer_obj_fwd().map(|buf_fwd| buf_fwd.default));
             }
         };

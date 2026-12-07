@@ -49,6 +49,11 @@ fn image_cache_size_accounting_and_clear_are_synchronous_like_gnu() {
 }
 
 #[test]
+fn toolbar_image_cache_size_is_synchronous_like_gnu() {
+    compare("toolbar-cache");
+}
+
+#[test]
 fn image_decode_cancel_on_free_leaves_no_stale_cache_like_gnu() {
     compare("cancel");
 }
@@ -68,7 +73,7 @@ fn compare(case: &str) {
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/image-api-parity.el");
     let mut values = Vec::new();
     for (editor, binary) in [("gnu", gnu), ("neo", neo)] {
@@ -112,6 +117,22 @@ fn compare(case: &str) {
             values[0].trim(),
             "(60 8 -60 0)",
             "GNU image-cache-size accounting contract"
+        );
+    }
+    if case == "toolbar-cache" {
+        // Attested GNU 31.1 (linux-gtk3, USE_CAIRO):
+        // - before redisplay: 0
+        // - startup toolbar icons synchronously during `(redisplay t)': 28224
+        //   (22560 RGBA pixmaps + 5664 Cairo A8 masks across 10 toolbar XPMs)
+        //   with zero subsequent async drift (28224 -> 28224)
+        // - 5x3 opaque PNG default: +60/-60; `:mask heuristic': +84/-84 (+24 A8)
+        // - 2x1 binary-tRNS PNG default: +12/-12 (+4 A8); `:mask nil': +8/-8
+        // - 2x1 continuous-alpha RGBA PNG: +8/-8 (no clipping mask)
+        // - `(clear-image-cache t)' + `(redisplay t)' + sit on empty buffer: 0 0 0
+        assert_eq!(
+            values[0].trim(),
+            "(0 28224 28224 (60 -60) (84 -84) (12 -12) (8 -8) (8 -8) 0 0 0)",
+            "GNU toolbar and mask image-cache-size contract"
         );
     }
     if case == "cancel" {

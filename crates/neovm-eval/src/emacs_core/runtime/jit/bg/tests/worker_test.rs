@@ -124,6 +124,10 @@ fn jit_bg_cancelled_job_is_skipped() {
 /// (with an argument count no body accepts, so nothing runs), installing
 /// any pending leaf, and return its machine code and CLIF.
 fn corpus_by_dispatch(mode: BgMode) -> (Vec<String>, Vec<String>) {
+    // Compile-only comparison (`&wrong` fails arity before native entry): pin
+    // baked heap-box addresses across main and worker threads so aarch64
+    // `movz`/`movk` VCode lengths never shift `regalloc2` between runs.
+    let _pinned = crate::emacs_core::jit::compile::lowering::DeterministicBakedAddrsScope::enter();
     force_mode_for_test(Some(mode));
     force_deopt_for_test(false);
     // The corpus bodies are small. Unarmed, their backends run in line and

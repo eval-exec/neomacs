@@ -348,3 +348,33 @@ fn rejects_relocation_outside_location_section() {
         Err(DumpError::ImageFormatError(_))
     ));
 }
+
+#[test]
+fn rejects_pre_allocator_image_before_fingerprint_or_section_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old-allocator-image.pdump");
+    write_image(
+        &path,
+        &[ImageSection {
+            kind: DumpSectionKind::SymbolTable,
+            flags: 0,
+            bytes: b"not a symbol-table section",
+        }],
+    )
+    .expect("write structurally valid outer image");
+    // The outer loader validates the image, not the section codec.
+    drop(load_image(&path).expect("current outer version is accepted"));
+
+    let mut bytes = std::fs::read(&path).unwrap();
+    let mut header = bytemuck::pod_read_unaligned::<DumpImageHeader>(&bytes[..HEADER_SIZE]);
+    assert_eq!(header.version, 18);
+    header.version = 17;
+    header.fingerprint[0] ^= 1;
+    bytes[..HEADER_SIZE].copy_from_slice(bytemuck::bytes_of(&header));
+    std::fs::write(&path, bytes).unwrap();
+
+    assert!(matches!(
+        load_image(&path),
+        Err(DumpError::UnsupportedVersion(17))
+    ));
+}

@@ -102,7 +102,7 @@ fn wayland_font_preferences_reopen_metrics_without_reloading_exact_fonts() {
         );
         for size in [14, 7] {
             let native_options = service
-                .native_render_options(&identity, size as f32)
+                .native_render_options(&identity, service.selection_size(size as f32))
                 .unwrap();
             assert_eq!(
                 native_options.metrics_load_flags(),
@@ -116,7 +116,7 @@ fn wayland_font_preferences_reopen_metrics_without_reloading_exact_fonts() {
                 "aggregate/vertical probes must apply the connection options"
             );
             let ascii = service
-                .probe_resolved_font_device_ascii_advances(&identity, size as f32)
+                .probe_opened_font_ascii_advances(&identity, size as f32)
                 .unwrap();
             for ch in 32_u8..127 {
                 assert_eq!(
@@ -191,11 +191,15 @@ fn x11_connections_keep_catalog_policy_when_desktop_preferences_change() {
     service.set_display_identity(display.clone());
     let file = neomacs_test_fonts::noto_sans_variable().to_str().unwrap();
     let identity = ResolvedFontIdentity::from_file(file, 0, None);
-    let before = service.native_render_options(&identity, 14.0).unwrap();
+    let before = service
+        .native_render_options(&identity, service.selection_size(14.0))
+        .unwrap();
     let metrics = service.probe_font_px_metrics(file, 0, 14, None).unwrap();
     assert!(!display.observe_font_render_options(preferences(DesktopFontHinting::Full)));
     assert!(!service.synchronize_font_catalog().changed());
-    let after = service.native_render_options(&identity, 14.0).unwrap();
+    let after = service
+        .native_render_options(&identity, service.selection_size(14.0))
+        .unwrap();
     assert_eq!(after.metrics_load_flags(), before.metrics_load_flags());
     assert_eq!(after.lcd_filter() as u32, before.lcd_filter() as u32);
     for mode in [

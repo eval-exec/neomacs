@@ -11,6 +11,8 @@ use super::super::cons_allocator::ConsBlockBase;
 use super::super::jit_state::JitHeapState;
 use super::super::mark_word::MarkWord;
 use super::super::mutator_gc::{MutatorGcState, SatbMutatorState};
+#[cfg(any(test, feature = "test-support", debug_assertions))]
+use super::super::mutator_gc::{ParallelRememberedTracker, TrackedRememberedSet};
 use super::super::owner_alloc_region::OwnerAllocRegion;
 use super::super::pacing::GenerationPacingCounters;
 use super::super::young_registry::{
@@ -81,6 +83,8 @@ pub(in crate::tagged::gc) struct OwnerGcState {
     /// publication/finish refuse with `OutstandingLoan` so every hold's raw
     /// table pointer remains rooted until drop.
     pub(super) user_test_holds: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(any(test, feature = "test-support", debug_assertions))]
+    pub(super) tracked_remset: TrackedRememberedSet,
 }
 
 impl std::fmt::Debug for OwnerGcState {
@@ -119,6 +123,8 @@ struct Facts {
 pub(in crate::tagged::gc) struct PublishedGcImage {
     facts: Facts,
     young: YoungBlockLog,
+    #[cfg(any(test, feature = "test-support", debug_assertions))]
+    tracked_remset: TrackedRememberedSet,
 }
 
 /// Owned cycle obligations; address families retain their original meaning.
@@ -131,6 +137,15 @@ pub(super) struct CollectionWork {
     pub(super) symbols: Vec<SymId>,
     pub(super) cons_writes: Vec<MarkWord>,
     pub(super) written_owners: Vec<usize>,
+    #[cfg(any(test, feature = "test-support", debug_assertions))]
+    tracked_remset: TrackedRememberedSet,
+}
+
+#[cfg(any(test, feature = "test-support", debug_assertions))]
+impl CollectionWork {
+    pub(super) fn clear_tracked_remset(&mut self) {
+        self.tracked_remset.clear();
+    }
 }
 
 /// Only the serial owner's cumulative history is restored after a temporary
@@ -391,6 +406,8 @@ impl OwnerGcState {
         heap: HeapIdentity,
         id: YoungRegistrationId,
         root_capacity: usize,
+        #[cfg(any(test, feature = "test-support", debug_assertions))]
+        tracker: ParallelRememberedTracker,
     ) -> Result<Self, ImageError> {
         if id.heap_identity() != heap {
             return Err(YoungRegistryError::WrongHeap.into());
@@ -412,6 +429,8 @@ impl OwnerGcState {
             cons_tails: Vec::new(),
             numeric: super::numeric_allocation::NumericOwnerBook::new(),
             user_test_holds: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            #[cfg(any(test, feature = "test-support", debug_assertions))]
+            tracked_remset: TrackedRememberedSet::new(tracker),
         })
     }
 
@@ -461,6 +480,8 @@ impl OwnerGcState {
         Ok(PublishedGcImage {
             facts: Facts::take(&mut self.hot, &mut self.cold, roots, stats),
             young,
+            #[cfg(any(test, feature = "test-support", debug_assertions))]
+            tracked_remset: self.tracked_remset.take_all(),
         })
     }
 
@@ -494,16 +515,28 @@ impl OwnerGcState {
         if let Err(error) = result {
             return Err(RestoreImageFailure { error, image });
         }
-        let PublishedGcImage { facts, young } = image;
+        let PublishedGcImage {
+            facts,
+            young,
+            #[cfg(any(test, feature = "test-support", debug_assertions))]
+            tracked_remset,
+        } = image;
         if let Err((error, young)) = self.cold.young.restore_owner_payload(young) {
             return Err(RestoreImageFailure {
                 error: error.into(),
-                image: PublishedGcImage { facts, young },
+                image: PublishedGcImage {
+                    facts,
+                    young,
+                    #[cfg(any(test, feature = "test-support", debug_assertions))]
+                    tracked_remset,
+                },
             });
         }
         // SAFETY: caller upholds owning-thread and live-era contract for `facts`.
         (self.root_scratch, self.region_stats) =
             unsafe { facts.restore(&mut self.hot, &mut self.cold) };
+        #[cfg(any(test, feature = "test-support", debug_assertions))]
+        self.tracked_remset.merge_from(tracked_remset);
         Ok(())
     }
 
@@ -669,6 +702,8 @@ impl PublishedGcImage {
             symbols: f.symbol_preimages.clone(),
             cons_writes: f.cons_writes.clone(),
             written_owners: f.snapshotted_owners.iter().copied().collect(),
+            #[cfg(any(test, feature = "test-support", debug_assertions))]
+            tracked_remset: self.tracked_remset.take_all(),
         };
         f.remset.clear();
         f.mapped_seen.clear();
@@ -875,9 +910,17 @@ impl PublishedGcImage {
         let young = heap.current_mutator_satb_mut().young.take_owner_payload()?;
         let stats = std::mem::take(&mut heap.region_stats);
         let mut hot = std::mem::replace(heap.current_mutator_gc_mut(), MutatorGcState::new());
+        let facts = Facts::take(&mut hot, heap.current_mutator_satb_mut(), Vec::new(), stats);
+        #[cfg(any(test, feature = "test-support", debug_assertions))]
+        let tracked_remset = TrackedRememberedSet::with_words(
+            heap._satb_layout_reserve.parallel_remembered_tracker(),
+            facts.remset.iter().map(|word| word.bits()),
+        );
         Ok(Self {
-            facts: Facts::take(&mut hot, heap.current_mutator_satb_mut(), Vec::new(), stats),
+            facts,
             young,
+            #[cfg(any(test, feature = "test-support", debug_assertions))]
+            tracked_remset,
         })
     }
 
@@ -914,7 +957,12 @@ impl PublishedGcImage {
         if let Err(error) = result {
             return Err(RestoreImageFailure { error, image: self });
         }
-        let Self { facts, young } = self;
+        let Self {
+            facts,
+            young,
+            #[cfg(any(test, feature = "test-support", debug_assertions))]
+            tracked_remset,
+        } = self;
         if let Err((error, young)) = heap
             .current_mutator_satb_mut()
             .young
@@ -922,7 +970,12 @@ impl PublishedGcImage {
         {
             return Err(RestoreImageFailure {
                 error: error.into(),
-                image: Self { facts, young },
+                image: Self {
+                    facts,
+                    young,
+                    #[cfg(any(test, feature = "test-support", debug_assertions))]
+                    tracked_remset,
+                },
             });
         }
         let mut hot = MutatorGcState::new();
@@ -930,6 +983,8 @@ impl PublishedGcImage {
         let (_, stats) = unsafe { facts.restore(&mut hot, heap.current_mutator_satb_mut()) };
         *heap.current_mutator_gc_mut() = hot;
         heap.region_stats = stats;
+        #[cfg(any(test, feature = "test-support", debug_assertions))]
+        drop(tracked_remset);
         Ok(())
     }
 
@@ -1088,6 +1143,8 @@ impl PublishedGcImage {
         }
         let dst = &mut self.facts;
         let mut src = other.facts;
+        #[cfg(any(test, feature = "test-support", debug_assertions))]
+        let other_tracked = other.tracked_remset;
         dst.allocated_count = dst.allocated_count.saturating_add(src.allocated_count);
         dst.bytes_since_gc = dst.bytes_since_gc.saturating_add(src.bytes_since_gc);
         dst.bytes_banked_at_resets = dst
@@ -1131,6 +1188,8 @@ impl PublishedGcImage {
             float_short_runs,
             float_tail_closes
         );
+        #[cfg(any(test, feature = "test-support", debug_assertions))]
+        self.tracked_remset.merge_from(other_tracked);
         Ok(())
     }
 }

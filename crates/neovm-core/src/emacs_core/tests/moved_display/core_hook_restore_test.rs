@@ -6,7 +6,6 @@ use crate::emacs_core::load_boot::load_from_dump;
 use crate::window::DisplayFrameManagerExt;
 use neovm_eval::emacs_core::data;
 use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::eval::RedisplayHookPolicyGuard;
 use neovm_eval::emacs_core::pdump::dump_to_file;
 use neovm_eval::emacs_core::print::format_eval_result;
 use neovm_value::forward::LispFwdType;
@@ -18,7 +17,6 @@ use std::path::Path;
 const HOOK: &str = "window-configuration-change-hook";
 
 fn dump_legacy(path: &Path, setup: impl FnOnce(&mut Context)) {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     // An image dumped before Neo seeded GNU's initial DEFSYM membership: the
     // symbol slot is genuinely absent, not an empty member.
     let hooks = crate::emacs_core::eval_hook_installers::install_eval_hooks();
@@ -53,14 +51,6 @@ fn file_restore_initializes_only_missing_gnu_configuration_hook() {
             "legacy fixture omits the GNU-owned default cell"
         );
     });
-    {
-        let _policy = RedisplayHookPolicyGuard::legacy();
-        let loaded = load_from_dump(&path).expect("restore legacy projection");
-        assert!(loaded.obarray().get_by_id(symbol).is_none());
-        assert_eq!(data::default_value_by_id(&loaded, symbol), None);
-        assert_eq!(loaded.obarray().forward_type(symbol), None);
-    }
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut loaded = load_from_dump(&path).expect("restore with GNU ownership");
     // GNU window.c:9383–9398 creates the nil special Obj cell before Lisp.
     assert_eq!(data::default_value_by_id(&loaded, symbol), Some(Value::NIL));
@@ -121,7 +111,6 @@ fn file_restore_preserves_configuration_hook_default_and_local_lists() {
             "fixture must exercise the localized default cell"
         );
     });
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut loaded = load_from_dump(&path).expect("restore configured image under GNU policy");
     assert_eq!(
         loaded
@@ -178,7 +167,6 @@ fn file_restore_preserves_an_explicit_unbound_configuration_hook_cell() {
         );
         assert!(!eval.obarray().is_special_id(symbol));
     });
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut loaded = load_from_dump(&path).expect("restore deliberately unbound cell");
     assert_eq!(
         loaded

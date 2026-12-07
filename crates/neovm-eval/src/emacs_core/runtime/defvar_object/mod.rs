@@ -262,7 +262,18 @@ fn adopt_one(obarray: &mut Obarray, var: &GnuObjectVariable) -> Adoption {
         return Adoption::Absent;
     };
     match symbol.redirect() {
-        SymbolRedirect::Forwarded => return Adoption::AlreadyForwarded,
+        SymbolRedirect::Forwarded => {
+            if var.name == "quit-flag"
+                && let Some(obj_fwd) = symbol
+                    .forwarded_descriptor()
+                    .and_then(|fwd| fwd.as_obj_fwd())
+                && !obj_fwd.is_quit_flag()
+            {
+                let fwd = neovm_value::forward::alloc_quit_flag_objfwd(obj_fwd.get_raw());
+                obarray.install_objfwd(id, fwd);
+            }
+            return Adoption::AlreadyForwarded;
+        }
         SymbolRedirect::Varalias => return Adoption::Alias,
         SymbolRedirect::Localized => {
             // GNU's `make_blv` moved the descriptor into the BLV, so put an
@@ -285,7 +296,11 @@ fn adopt_one(obarray: &mut Obarray, var: &GnuObjectVariable) -> Adoption {
     }
     match var.kind {
         GnuObjectForward::Global => {
-            let fwd = neovm_value::forward::alloc_objfwd(value);
+            let fwd = if var.name == "quit-flag" {
+                neovm_value::forward::alloc_quit_flag_objfwd(value)
+            } else {
+                neovm_value::forward::alloc_objfwd(value)
+            };
             obarray.install_objfwd(id, fwd);
         }
         GnuObjectForward::Keyboard => {

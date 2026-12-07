@@ -130,7 +130,12 @@ impl PackageTuiScenario {
     pub fn new(label: impl Into<String>, packages: &PreparedPackageSet) -> Self {
         Self {
             label: label.into(),
-            packages: packages.clone(),
+            // Interactive TUI package scenarios (such as Magit) load packages
+            // from `.el` source while invoking `byte-compile` via `cl-generic`;
+            // preload the editor's compiled byte-compiler before restricting
+            // `load-suffixes` to avoid GNU's load-time self-compilation noise
+            // without changing batch MELPA parity harnesses.
+            packages: packages.clone().with_preloaded_compiled_bytecomp(),
             terminal_profile: TerminalProfile::default(),
             git_fixture: None,
         }
@@ -456,6 +461,20 @@ fn with_git_fixture(launch: TuiLaunch, fixture: Option<&GitFixture>) -> TuiLaunc
     }
 }
 
+/// Host desktop D-Bus session variables that must not leak into package TUI
+/// sandboxes.  A leaked `DBUS_SESSION_BUS_ADDRESS` lets GNU Emacs's
+/// `tramp-gvfs.el:121-129` connect to the host bus on lazy Tramp loads (e.g.
+/// the first `M-x helm-pydoc`) and run `tramp-process-running-p`
+/// (`lisp/net/tramp.el:7342-7356`) three times over every PID on the host in
+/// interpreted Elisp (>2 s idle, >12 s under parallel suite load).  Tests that
+/// intentionally exercise D-Bus (such as `clatter_test`) spawn their own
+/// private bus instead of using `PackageTuiScenario`.
+const DBUS_ENV_LEAKS: &[&str] = &[
+    "DBUS_SESSION_BUS_ADDRESS",
+    "DBUS_STARTER_ADDRESS",
+    "DBUS_STARTER_BUS_TYPE",
+];
+
 fn editor_launch(
     runtime: EmacsRuntime,
     sandbox: &MelpaSandbox,
@@ -486,6 +505,9 @@ fn editor_launch(
     // `GIT_DIR` aims magit's own git commands at another repository, and the
     // system gitconfig can change what the expected grids show.
     for leak in GIT_ENV_LEAKS {
+        launch = launch.env_remove(*leak);
+    }
+    for leak in DBUS_ENV_LEAKS {
         launch = launch.env_remove(*leak);
     }
     launch.env("GIT_CONFIG_NOSYSTEM", "1")

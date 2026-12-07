@@ -63,3 +63,6 @@ pub fn builtin_x_popup_menu(eval: &mut Context, args: Vec<Value>) -> EvalResult 
 
 #[path = "display_suite/inner.rs"]
 pub mod inner;
+
+#[path = "display_suite/parallel_host_route_test.rs"]
+pub mod parallel_host_route_test;

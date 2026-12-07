@@ -50,7 +50,7 @@
 //! one-binary-per-crate lint). The rows and the launcher are tracked under
 //! `crates/neovm-core/tests/soak/`, and the editor is resolved from
 //! `NEOVM_BINARY_PATH` / `NEOMACS_BIN` (both exported by CI for the runtime
-//! artifact) or the workspace's `target/release/neomacs`; a missing editor
+//! artifact) or the workspace's `target/release-fast/neomacs`; a missing editor
 //! fails with the actionable build message. `SOAK_CPUS` is empty by default
 //! (no `taskset`) because CI runners have no CPUs 14-31; the soak lane sets
 //! `0-3,14-31`. Default runs therefore execute the smoke; long arms and the
@@ -1623,7 +1623,7 @@ fn soak() {
     );
     assert!(
         config.bin.join("neomacs").is_file(),
-        "editor binary missing at {}; build it with `cargo xtask fresh-build --release` \
+        "editor binary missing at {}; build it with `cargo xtask fresh-build --profile release-fast` \
          or point SOAK_BIN (or NEOVM_BINARY_PATH/NEOMACS_BIN) at a built editor",
         config.bin.display()
     );

@@ -404,7 +404,9 @@ impl Context {
         _tier: CachedVarReadTier,
     ) -> Option<Value> {
         let value = match sym.redirect() {
-            SymbolRedirect::Localized => self.read_localized_cached(sym),
+            SymbolRedirect::Localized => self
+                .read_localized_cached(sym)
+                .map(|value| self.project_quit_flag_read(id, value)),
             SymbolRedirect::Forwarded => self.read_forwarded_cached(id, sym),
             SymbolRedirect::Plainval | SymbolRedirect::Varalias => return None,
         };
@@ -693,6 +695,7 @@ impl Context {
         };
         if hit.found() {
             self.push_specpdl_with(|| SpecBinding::LetLocal {
+                display_dirty_on_unwind: false,
                 sym_id: id,
                 old_value: old,
                 buffer_id,
@@ -700,6 +703,7 @@ impl Context {
             note(VarCacheEvent::BindLetLocal);
         } else if hit.valcell().bits() == hit.defcell().bits() {
             self.push_specpdl_with(|| SpecBinding::LetDefault {
+                display_dirty_on_unwind: false,
                 sym_id: id,
                 old_value: SavedBindingValue::from_option(Some(old)),
                 buffer_id: SavedBufferId::from_option(Some(buffer_id)),
@@ -727,6 +731,7 @@ impl Context {
             return false;
         };
         self.push_specpdl_with(|| SpecBinding::Let {
+            display_dirty_on_unwind: false,
             sym_id: id,
             old_value: SavedBindingValue::from_option(Some(old)),
         });

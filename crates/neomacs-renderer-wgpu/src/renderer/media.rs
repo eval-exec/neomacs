@@ -62,9 +62,15 @@ impl WgpuRenderer {
     }
 
     /// Exact image texture and decoded animation-sequence bytes currently
-    /// retained by the renderer.
+    /// retained by the renderer (both Emacs images and renderer chrome).
     pub fn image_cache_usage(&self) -> neomacs_display_protocol::ImageCacheUsage {
         self.caches.image.memory_usage()
+    }
+
+    /// Emacs Lisp-visible image cache usage (`image-cache-size`), excluding
+    /// renderer-private chrome textures such as `ToolbarResources` icons.
+    pub fn emacs_image_cache_usage(&self) -> neomacs_display_protocol::ImageCacheUsage {
+        self.caches.image.emacs_memory_usage()
     }
 
     /// Load image from file path (async - returns immediately)
@@ -87,7 +93,7 @@ impl WgpuRenderer {
         match key.source() {
             neomacs_display_protocol::ToolBarImageSource::GnuRaster { path }
             | neomacs_display_protocol::ToolBarImageSource::ThemedVector { path } => {
-                self.caches.image.load_file(
+                self.caches.image.load_chrome_file(
                     path,
                     key.size_spec(),
                     ImageRotation::None,

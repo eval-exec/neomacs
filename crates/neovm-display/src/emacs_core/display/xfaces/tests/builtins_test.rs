@@ -62,50 +62,79 @@ fn install_font_at_display_host(eval: &mut Context, family: &str) {
 }
 
 #[test]
-fn clear_font_cache_resets_face_caches() {
+fn clear_font_cache_preserves_lisp_face_definitions_and_attributes() {
     crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
     let face_name = "__neovm_clear_font_cache_unit_test";
-    let _ = call_font_builtin!(
-        builtin_internal_make_lisp_face,
-        vec![Value::symbol(face_name)]
-    )
-    .unwrap();
-    let _ = call_font_builtin!(
-        builtin_internal_set_lisp_face_attribute,
+    let _ = builtin_internal_make_lisp_face(&mut eval, vec![Value::symbol(face_name)]).unwrap();
+    let _ = builtin_internal_set_lisp_face_attribute(
+        &mut eval,
         vec![
             Value::symbol(face_name),
             Value::keyword(":foreground"),
             Value::string("white"),
-        ]
+        ],
     )
     .unwrap();
+    let _ = builtin_internal_set_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol(face_name),
+            Value::keyword(":weight"),
+            Value::symbol("bold"),
+            Value::T,
+        ],
+    )
+    .unwrap();
+    let face_id_before = builtin_face_id(vec![Value::symbol(face_name)]).unwrap();
 
+    let face_sym = neovm_value::intern::intern(face_name);
     FACE_ATTR_STATE.with(|slot| {
-        assert!(
-            slot.borrow()
-                .created_lisp_faces
-                .contains(&neovm_value::intern::intern(face_name,))
-        );
-    });
-    FACE_ATTR_STATE.with(|slot| {
-        assert!(!slot.borrow().selected_overrides.is_empty());
+        let state = slot.borrow();
+        assert!(state.created_lisp_faces.contains(&face_sym));
+        assert!(state.created_face_ids.contains_key(&face_sym));
+        assert!(!state.selected_overrides.is_empty());
+        assert!(!state.defaults_overrides.is_empty());
     });
 
-    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    // GNU `Fclear_font_cache` (`src/font.c:4576-4586`) clears only per-frame
+    // font caches and never resets Lisp face definitions or attribute overrides.
     let result = clear_font_cache(&mut eval, vec![]).unwrap();
     assert!(result.is_nil());
 
-    FACE_ATTR_STATE.with(|slot| assert!(slot.borrow().created_lisp_faces.is_empty()));
-    FACE_ATTR_STATE.with(|slot| assert!(slot.borrow().created_face_ids.is_empty()));
-    FACE_ATTR_STATE.with(|slot| {
-        assert_eq!(slot.borrow().next_created_face_id, FIRST_DYNAMIC_FACE_ID);
-    });
     FACE_ATTR_STATE.with(|slot| {
         let state = slot.borrow();
-        assert!(state.selected_overrides.is_empty());
-        assert!(state.defaults_overrides.is_empty());
-        assert!(state.selected_created.is_empty());
+        assert!(state.created_lisp_faces.contains(&face_sym));
+        assert!(state.created_face_ids.contains_key(&face_sym));
+        assert!(state.next_created_face_id > FIRST_DYNAMIC_FACE_ID);
+        assert!(state.selected_overrides.contains_key(&face_sym));
+        assert!(state.defaults_overrides.contains_key(&face_sym));
     });
+    assert_eq!(
+        builtin_face_id(vec![Value::symbol(face_name)]).unwrap(),
+        face_id_before
+    );
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![Value::symbol(face_name), Value::keyword(":foreground")]
+        )
+        .unwrap(),
+        Value::string("white")
+    );
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![
+                Value::symbol(face_name),
+                Value::keyword(":weight"),
+                Value::T,
+            ]
+        )
+        .unwrap(),
+        Value::symbol("bold")
+    );
+    clear_font_cache_state();
 }
 
 #[test]
@@ -1776,20 +1805,37 @@ fn internal_lisp_face_empty_p_rejects_non_nil_non_t_frame_designator() {
 #[test]
 fn internal_lisp_face_comparators_accept_frame_handles() {
     crate::test_utils::init_test_tracing();
-    let frame = Value::mint_frame(FRAME_ID_BASE);
-    let empty_result = call_font_builtin!(
-        builtin_internal_lisp_face_empty_p,
-        vec![Value::symbol("default"), frame]
-    )
-    .unwrap();
+    let mut eval = crate::test_utils::unit_context();
+    let buf = eval.edit.buffers.create_buffer("*scratch*");
+    let fid = eval.frame_manager_mut().create_frame("F1", 80, 24, buf);
+    let frame = Value::make_frame(fid.0);
+
+    let empty_result =
+        builtin_internal_lisp_face_empty_p(&mut eval, vec![Value::symbol("default"), frame])
+            .unwrap();
     assert!(empty_result.is_nil());
 
-    let equal_result = call_font_builtin!(
-        builtin_internal_lisp_face_equal_p,
-        vec![Value::symbol("default"), Value::symbol("mode-line"), frame,]
+    let equal_result = builtin_internal_lisp_face_equal_p(
+        &mut eval,
+        vec![Value::symbol("default"), Value::symbol("mode-line"), frame],
     )
     .unwrap();
     assert!(equal_result.is_nil());
+
+    // After deletion, GNU `decode_live_frame` (src/xfaces.c:4545,4563) rejects
+    // the dead frame with `frame-live-p`.
+    assert!(eval.frame_manager_mut().delete_frame(fid).was_deleted());
+    assert!(
+        builtin_internal_lisp_face_empty_p(&mut eval, vec![Value::symbol("default"), frame])
+            .is_err()
+    );
+    assert!(
+        builtin_internal_lisp_face_equal_p(
+            &mut eval,
+            vec![Value::symbol("default"), Value::symbol("mode-line"), frame],
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -2893,11 +2939,11 @@ fn internal_get_lisp_face_attribute_eval_prefers_explicit_lisp_face_values() {
 #[test]
 fn internal_face_x_get_resource_returns_nil_for_string_args() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_internal_face_x_get_resource(vec![
-        Value::string("font"),
-        Value::string("Font"),
-        Value::NIL,
-    ])
+    let mut ev = crate::test_utils::unit_context();
+    let result = builtin_internal_face_x_get_resource(
+        &mut ev,
+        vec![Value::string("font"), Value::string("Font"), Value::NIL],
+    )
     .unwrap();
     assert!(result.is_nil());
 }
@@ -2905,10 +2951,17 @@ fn internal_face_x_get_resource_returns_nil_for_string_args() {
 #[test]
 fn internal_face_x_get_resource_validates_string_args_and_arity() {
     crate::test_utils::init_test_tracing();
-    assert!(builtin_internal_face_x_get_resource(vec![]).is_err());
-    assert!(builtin_internal_face_x_get_resource(vec![Value::NIL]).is_err());
-    assert!(builtin_internal_face_x_get_resource(vec![Value::NIL, Value::string("Font")]).is_err());
-    assert!(builtin_internal_face_x_get_resource(vec![Value::string("font"), Value::NIL]).is_err());
+    let mut ev = crate::test_utils::unit_context();
+    assert!(builtin_internal_face_x_get_resource(&mut ev, vec![]).is_err());
+    assert!(builtin_internal_face_x_get_resource(&mut ev, vec![Value::NIL]).is_err());
+    assert!(
+        builtin_internal_face_x_get_resource(&mut ev, vec![Value::NIL, Value::string("Font")])
+            .is_err()
+    );
+    assert!(
+        builtin_internal_face_x_get_resource(&mut ev, vec![Value::string("font"), Value::NIL])
+            .is_err()
+    );
 }
 
 #[test]

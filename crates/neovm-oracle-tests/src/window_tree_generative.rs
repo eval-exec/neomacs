@@ -414,3 +414,7 @@ mod restore_config;
 #[cfg(test)]
 #[path = "window_tree_generative/combination_resize.rs"]
 mod combination_resize;
+
+#[cfg(test)]
+#[path = "window_tree_generative/delete_other_windows.rs"]
+mod delete_other_windows;

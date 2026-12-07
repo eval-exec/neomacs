@@ -13,7 +13,8 @@ fn baseline_advances() -> RetainedCompositionAdvances {
         buffer_modiff: 11,
         overlay_modified_tick: 13,
         face_change_count: 17,
-        display_var_change_count: 19,
+        display_vars: neovm_core::window::DisplayVarFingerprint::Cached(19),
+        window_display_table: neovm_core::window::DisplayVarFingerprint::Cached(0),
         body_redisplay: neovm_core::window::BodyRedisplayRevision::new(23, 29, 31),
         fontset_generation: 37,
         window_parameters_generation: 41,
@@ -29,7 +30,7 @@ fn current(
     buffer_modiff: i64,
     overlay_modified_tick: i64,
     face_change_count: u64,
-    display_var_change_count: u64,
+    display_vars: neovm_core::window::DisplayVarFingerprint,
     body_redisplay: neovm_core::window::BodyRedisplayRevision,
     fontset_generation: u64,
     window_parameters_generation: u64,
@@ -40,7 +41,8 @@ fn current(
         buffer_modiff,
         overlay_modified_tick,
         face_change_count,
-        display_var_change_count,
+        display_vars,
+        cache.window_display_table,
         body_redisplay,
         fontset_generation,
         window_parameters_generation,
@@ -50,7 +52,7 @@ fn current(
 
 /// Every field of the cache key is load-bearing: moving exactly one of them
 /// must reject the retained advances, including the face-remapping
-/// (`display_var_change_count`) and forced-body-redisplay (`body_redisplay`)
+/// (`display_vars`) and forced-body-redisplay (`body_redisplay`)
 /// terms that a `text-scale-adjust`/`force-window-update` moves without
 /// touching any buffer/face/font tick.
 #[test]
@@ -66,7 +68,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -82,7 +84,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff + 1,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -97,7 +99,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick + 1,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -112,7 +114,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count + 1,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -127,7 +129,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count + 1,
+            neovm_core::window::DisplayVarFingerprint::Cached(20),
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -142,7 +144,37 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            neovm_core::window::DisplayVarFingerprint::Uncacheable,
+            body,
+            cache.fontset_generation,
+            cache.window_parameters_generation,
+            bits,
+        ),
+        "an uncacheable display-var fingerprint must fail closed and reject retained advances"
+    );
+    assert!(
+        !cache.is_current_for(
+            buffer,
+            cache.buffer_modiff,
+            cache.overlay_modified_tick,
+            cache.face_change_count,
+            cache.display_vars,
+            neovm_core::window::DisplayVarFingerprint::Cached(99),
+            body,
+            cache.fontset_generation,
+            cache.window_parameters_generation,
+            bits,
+        ),
+        "a window display-table change must reject the retained advances"
+    );
+    assert!(
+        !current(
+            &cache,
+            buffer,
+            cache.buffer_modiff,
+            cache.overlay_modified_tick,
+            cache.face_change_count,
+            cache.display_vars,
             neovm_core::window::BodyRedisplayRevision::new(23, 29, 32),
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -157,7 +189,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             neovm_core::window::BodyRedisplayRevision::new(23, 30, 31),
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -172,7 +204,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             neovm_core::window::BodyRedisplayRevision::new(24, 29, 31),
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -187,7 +219,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation + 1,
             cache.window_parameters_generation,
@@ -202,7 +234,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation + 1,
@@ -217,7 +249,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -232,7 +264,7 @@ fn retained_composition_advances_reject_each_moved_input() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             body,
             cache.fontset_generation,
             cache.window_parameters_generation,
@@ -316,15 +348,15 @@ fn composition_cache_key_tracks_real_display_inputs() {
             cache.buffer_modiff,
             cache.overlay_modified_tick,
             cache.face_change_count,
-            cache.display_var_change_count,
+            cache.display_vars,
             cache.body_redisplay,
         )
     };
 
     let before = key(&engine);
     // `setq-local` is a Lisp macro from subr.el and this is an unbootstrapped
-    // VM; `set` writes the buffer-local slot through the same variable-set
-    // chokepoint (`mark_redisplay_dirty_if_display_var`).
+    // VM; `set` writes the buffer-local slot and changes the buffer's
+    // per-buffer `DisplayVarFingerprint`.
     eval.eval_str("(set 'face-remapping-alist '((default (:height 2.0))))")
         .expect("face-remapping-alist is a display-affecting buffer-local");
     engine.retained_window_matrices.clear();
@@ -332,7 +364,7 @@ fn composition_cache_key_tracks_real_display_inputs() {
     let after = key(&engine);
     assert_ne!(
         after.3, before.3,
-        "a face-remapping-alist write must move display_var_change_count"
+        "a face-remapping-alist write must move display_vars fingerprint"
     );
 
     let before = after;
@@ -373,5 +405,486 @@ fn composition_cache_key_tracks_real_display_inputs() {
     assert_eq!(
         after, before,
         "point/repaint-only motion must keep every composition input unchanged"
+    );
+}
+
+#[test]
+fn multi_window_display_var_fingerprint_isolates_unrelated_window_and_fails_closed() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let b1 = eval.buffer_manager().current_buffer().expect("b1").id();
+    let b2 = eval.buffer_manager_mut().create_buffer("*dvf-win2*");
+    eval.buffer_manager_mut()
+        .get_mut(b1)
+        .expect("b1")
+        .insert(&"alpha beta gamma delta\n".repeat(20));
+    eval.buffer_manager_mut()
+        .get_mut(b2)
+        .expect("b2")
+        .insert(&"one two three four\n".repeat(20));
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("dvf-multi-window", 800, 400, b1);
+    let w1 = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    let w2 = eval
+        .frame_manager_mut()
+        .split_window(
+            frame_id,
+            w1,
+            neovm_core::window::SplitDirection::Horizontal,
+            b2,
+            None,
+            neovm_core::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split window");
+    realize_test_gui_frame(&mut eval, frame_id);
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let key_for = |engine: &LayoutEngine, w: neovm_core::window::WindowId| {
+        engine
+            .retained_window_matrices
+            .get(&DisplayWindowId::new(w.0 as i64))
+            .expect("retained window matrix")
+            .key
+            .clone()
+    };
+
+    let prev_w1 = key_for(&engine, w1);
+    let prev_w2 = key_for(&engine, w2);
+
+    // 1. Buffer-local `truncate-lines` in b1 changes w1's fingerprint only; w2
+    // stays completely still and takes the retained-row fast path.
+    eval.eval_str("(set (make-local-variable 'truncate-lines) t)")
+        .expect("local truncate-lines in b1");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let curr_w1 = key_for(&engine, w1);
+    let curr_w2 = key_for(&engine, w2);
+    assert!(
+        crate::incremental_layout::WindowDelta::between(&prev_w1, &curr_w1).other_changed,
+        "w1 must escalate when b1's truncate-lines changes"
+    );
+    assert!(
+        crate::incremental_layout::WindowDelta::between(&prev_w2, &curr_w2).is_still(),
+        "w2 on unrelated buffer b2 must stay still when b1's display var changes"
+    );
+
+    // 2. Setting an Uncacheable value in b1 (`hash-table` in
+    // `face-remapping-alist`) fails closed on w1 while keeping w2 still.
+    let prev_w1 = curr_w1;
+    let prev_w2 = curr_w2;
+    eval.eval_str("(set (make-local-variable 'face-remapping-alist) (make-hash-table))")
+        .expect("uncacheable face-remapping-alist in b1");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let curr_w1 = key_for(&engine, w1);
+    let curr_w2 = key_for(&engine, w2);
+    assert!(
+        matches!(
+            curr_w1.display_vars,
+            neovm_core::window::DisplayVarFingerprint::Uncacheable
+        ),
+        "b1 with hash-table face-remapping-alist must be Uncacheable"
+    );
+    assert!(
+        crate::incremental_layout::WindowDelta::between(&prev_w1, &curr_w1).other_changed,
+        "w1 with Uncacheable fingerprint must fail closed"
+    );
+    assert!(
+        crate::incremental_layout::WindowDelta::between(&curr_w1, &curr_w1).other_changed,
+        "Uncacheable must never match even itself"
+    );
+    assert!(
+        crate::incremental_layout::WindowDelta::between(&prev_w2, &curr_w2).is_still(),
+        "w2 on unrelated buffer b2 must stay still when b1 becomes Uncacheable"
+    );
+}
+
+fn setup_composition_query_fixture(
+    frame_name: &str,
+    line_count: usize,
+    probe_line: usize,
+) -> (
+    neovm_core::emacs_core::Context,
+    neovm_core::window::FrameId,
+    neovm_core::window::WindowId,
+    usize,
+) {
+    struct CompositionQueryFontHost;
+    impl neovm_core::emacs_core::display_host::DisplayHost for CompositionQueryFontHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_core::emacs_core::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_core::emacs_core::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn resolve_font_for_char(
+            &mut self,
+            _request: neovm_core::emacs_core::display_host::FontResolveRequest,
+        ) -> Result<Option<neovm_core::emacs_core::eval::ResolvedFontMatch>, String> {
+            use neomacs_display_protocol::font::{
+                FontBackendKind, FontMemoryAsset, FontOutlineAsset, FontReplay, FontSlantKind,
+                ResolvedFont, ResolvedFontId, ResolvedFontIdentity,
+            };
+            Ok(Some(neovm_core::emacs_core::eval::ResolvedFontMatch {
+                font: neovm_core::emacs_core::eval::ResolvedOpenedFont {
+                    resolved: ResolvedFont {
+                        id: ResolvedFontId(0),
+                        identity: ResolvedFontIdentity::from_memory(
+                            FontBackendKind::Fontconfig,
+                            "test:composition-query".to_owned(),
+                            0,
+                            None,
+                        ),
+                        replay: FontReplay::Swash {
+                            asset: FontOutlineAsset::Memory(
+                                FontMemoryAsset::new(
+                                    "test:composition-query".to_owned(),
+                                    std::sync::Arc::new(vec![0, 1, 0, 0]),
+                                    0,
+                                )
+                                .expect("non-empty test font"),
+                            ),
+                        },
+                        family: "Monospace".to_owned(),
+                        full_name: None,
+                        postscript_name: None,
+                        weight: 400,
+                        slant: FontSlantKind::Normal,
+                        width: 5,
+                        pixel_size: 14.0,
+                        ascent_px: 12.0,
+                        descent_px: 4.0,
+                        space_advance_px: 8.0,
+                        glyph_advance: Default::default(),
+                        spacing: None,
+                    },
+                    foundry: None,
+                    slant: neovm_core::face::FontSlant::Normal,
+                    metrics: neovm_core::emacs_core::eval::FontPxProbeResult {
+                        pixel_size: 14,
+                        height: 16,
+                        ascent: 12,
+                        descent: 4,
+                        max_width: 8,
+                        space_width: 8,
+                        average_width: 8,
+                    },
+                    capability: None,
+                },
+                glyph_code: Some(1),
+            }))
+        }
+    }
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.set_display_host(Box::new(CompositionQueryFontHost));
+    crate::test_composition::install_rules(&mut eval);
+    // Minimal graphical `auto-compose-chars` + `save-match-data` for the
+    // unbootstrapped unit context so `gstring_pixel_advance` records a
+    // concrete width per composition span.
+    eval.eval_str(
+        "(progn
+           (fset 'save-match-data
+                 (cons 'macro (lambda (&rest body) (cons 'progn body))))
+           (fset 'auto-compose-chars
+                 (lambda (_func from to font-object string &rest _rest)
+                   (let ((gs (composition-get-gstring from to font-object string)))
+                     (aset gs 2 (vector 0 1 101 101 10 0 10 8 2 nil))
+                     gs))))",
+    )
+    .expect("install auto-compose-chars");
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let mut text = String::new();
+    let mut probe_char_pos = 0usize;
+    for i in 0..line_count {
+        if i == probe_line {
+            probe_char_pos = text.chars().count();
+        }
+        text.push_str(&format!(
+            "Line {i:02}: cafe\u{0301} na\u{0308}ive re\u{0301}sume\u{0301} entry padding text here\n"
+        ));
+    }
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert(&text);
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame(frame_name, 800, 720, buf_id);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    realize_test_gui_frame(&mut eval, frame_id);
+    (eval, frame_id, window_id, probe_char_pos)
+}
+
+/// GH #840 R1: a transient synchronous layout query (`vertical-motion` /
+/// `next-line` `WindowLayoutQueryScope::Rows`) snapshots only a narrow band
+/// around point. It must NOT evict the displayed viewport's validated
+/// `RetainedCompositionAdvances`, which would otherwise force the following
+/// redisplay to re-resolve every dropped composition span from scratch.
+#[test]
+fn narrow_synchronous_query_preserves_retained_viewport_composition_advances() {
+    let (mut eval, frame_id, window_id, line_15_char_pos) =
+        setup_composition_query_fixture("composition-query-preserve", 45, 15);
+    let window = DisplayWindowId::new(window_id.0 as i64);
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let initial_retained = engine
+        .retained_composition_advances
+        .get(&window)
+        .expect("initial full layout must retain composition advances")
+        .advances
+        .len();
+    assert!(
+        initial_retained >= 40,
+        "expected >= 40 retained composition spans across viewport, got {initial_retained}"
+    );
+
+    // Simulate `next-line` -> `vertical-motion`: a narrow 2-row synchronous
+    // query starting at line 15 (past char 0..line_15_char_pos).
+    engine
+        .query_window_layout(
+            &mut eval,
+            frame_id,
+            window_id,
+            neovm_core::window::WindowLayoutQueryScope::Rows {
+                start: neovm_core::buffer::LispCharPos1::new((line_15_char_pos + 1) as i64),
+                count: std::num::NonZeroUsize::new(2).expect("non-zero"),
+            },
+        )
+        .expect("narrow Rows query must succeed");
+
+    let after_query_retained = engine
+        .retained_composition_advances
+        .get(&window)
+        .expect("retained composition advances after narrow query")
+        .advances
+        .len();
+    assert!(
+        after_query_retained >= initial_retained,
+        "narrow Rows query evicted viewport composition advances: {initial_retained} -> {after_query_retained}"
+    );
+
+    // The following full redisplay must hit 100% of retained spans (0 misses).
+    let misses_before_redisplay = engine.composition_resolve_misses;
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let redisplay_misses = engine.composition_resolve_misses - misses_before_redisplay;
+    assert_eq!(
+        redisplay_misses, 0,
+        "full redisplay after narrow Rows query must not re-resolve evicted composition spans"
+    );
+}
+
+#[test]
+fn narrow_query_seeded_composition_advances_invalidate_on_edit_face_and_text_scale() {
+    // 200 lines (~11K chars) puts line 150 well past the initial screenful
+    // resolve horizon (~4.6K chars), so the narrow query genuinely resolves and
+    // seeds brand-new advances into the retained set.
+    let (mut eval, frame_id, window_id, line_150_char_pos) =
+        setup_composition_query_fixture("composition-query-invalidate", 200, 150);
+    let window = DisplayWindowId::new(window_id.0 as i64);
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let run_narrow_query = |engine: &mut LayoutEngine,
+                            eval: &mut neovm_core::emacs_core::Context| {
+        let before_count = engine
+            .retained_composition_advances
+            .get(&window)
+            .expect("retained advances before narrow query")
+            .advances
+            .len();
+        engine
+            .query_window_layout(
+                eval,
+                frame_id,
+                window_id,
+                neovm_core::window::WindowLayoutQueryScope::Rows {
+                    start: neovm_core::buffer::LispCharPos1::new((line_150_char_pos + 1) as i64),
+                    count: std::num::NonZeroUsize::new(2).expect("non-zero"),
+                },
+            )
+            .expect("narrow Rows query must succeed");
+        let after_count = engine
+            .retained_composition_advances
+            .get(&window)
+            .expect("retained advances after narrow query")
+            .advances
+            .len();
+        assert!(
+            after_count > before_count,
+            "narrow Rows query at offscreen line 150 must seed new advances: {before_count} -> {after_count}"
+        );
+    };
+
+    // Row 1: buffer edit after narrow query must invalidate merged retained advances.
+    run_narrow_query(&mut engine, &mut eval);
+    eval.eval_str(r#"(save-excursion (goto-char (point-min)) (insert "x"))"#)
+        .expect("insert x");
+    let before_edit_redisplay = engine.composition_resolve_misses;
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let edit_misses = engine.composition_resolve_misses - before_edit_redisplay;
+    assert!(
+        edit_misses > 0,
+        "buffer edit after narrow query must re-resolve composition advances, got {edit_misses} misses"
+    );
+
+    // Steady-state follow-up must hit again.
+    let before_steady = engine.composition_resolve_misses;
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        engine.composition_resolve_misses - before_steady,
+        0,
+        "steady-state redisplay after edit must reuse retained composition advances"
+    );
+
+    // Row 2: face attribute change after narrow query must invalidate merged retained advances.
+    run_narrow_query(&mut engine, &mut eval);
+    eval.eval_str("(internal-set-lisp-face-attribute 'default :height 200 (selected-frame))")
+        .expect("set default face :height 200");
+    let before_face_redisplay = engine.composition_resolve_misses;
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let face_misses = engine.composition_resolve_misses - before_face_redisplay;
+    assert!(
+        face_misses > 0,
+        "face attribute change after narrow query must re-resolve composition advances, got {face_misses} misses"
+    );
+
+    // Row 3: text-scale / face-remapping-alist change after narrow query must invalidate merged advances.
+    run_narrow_query(&mut engine, &mut eval);
+    eval.eval_str("(set (make-local-variable 'face-remapping-alist) '((default (:height 1.5))))")
+        .expect("set buffer-local face-remapping-alist");
+    let before_scale_redisplay = engine.composition_resolve_misses;
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let scale_misses = engine.composition_resolve_misses - before_scale_redisplay;
+    assert!(
+        scale_misses > 0,
+        "text-scale (face-remapping-alist) change after narrow query must re-resolve composition advances, got {scale_misses} misses"
+    );
+}
+
+#[test]
+fn merge_query_composition_advances_evicts_distant_entries_instead_of_starving_new_spans() {
+    let mut retained = rustc_hash::FxHashMap::default();
+    let viewport_anchor = 100usize;
+    // Seed 50 hot viewport spans near `viewport_anchor` and distant spans to
+    // reach the 4096 cap.
+    for i in 0..50usize {
+        retained.insert((viewport_anchor + i * 2, viewport_anchor + i * 2 + 2), 10.0);
+    }
+    let remaining = MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES - retained.len();
+    for i in 0..remaining {
+        let pos = 200_000 + i * 2;
+        retained.insert((pos, pos + 2), 11.0);
+    }
+    assert_eq!(
+        retained.len(),
+        MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES
+    );
+
+    // Merging a brand-new span at 50_000 when already at capacity must evict
+    // distant entries and retain BOTH the new span AND hot viewport spans.
+    let mut resolved = rustc_hash::FxHashMap::default();
+    resolved.insert(50_000usize, 12.5f32);
+    merge_query_composition_advances_in_place(
+        &mut retained,
+        std::iter::once((50_000, 50_002)),
+        &resolved,
+        viewport_anchor,
+    );
+
+    assert_eq!(
+        retained.get(&(50_000, 50_002)),
+        Some(&12.5),
+        "new query span must not be starved at the 4096 cap"
+    );
+    assert!(
+        retained.len() <= MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES,
+        "retained map must remain bounded: len={}",
+        retained.len()
+    );
+    for i in 0..50usize {
+        assert_eq!(
+            retained.get(&(viewport_anchor + i * 2, viewport_anchor + i * 2 + 2)),
+            Some(&10.0),
+            "viewport span {i} near anchor must survive distant eviction"
+        );
+    }
+}
+
+#[test]
+fn text_extent_foreign_buffer_check_compares_against_window_buffer_not_cache_entry() {
+    let (mut eval, frame_id, window_id, _) =
+        setup_composition_query_fixture("composition-foreign-buf", 10, 0);
+    let window = DisplayWindowId::new(window_id.0 as i64);
+    let buf_a = eval.buffer_manager().current_buffer().expect("buf_a").id();
+    let buf_b = eval.buffer_manager_mut().create_buffer("*foreign-comp-b*");
+    eval.buffer_manager_mut()
+        .get_mut(buf_b)
+        .expect("buf_b")
+        .insert("cafe\u{0301} na\u{0308}ive\n");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // Case A: window displays `buf_a` with NO cached entry yet. Running
+    // `TextExtent` on foreign `buf_b` must NOT pollute `window`'s cache slot.
+    assert!(engine.retained_composition_advances.get(&window).is_none());
+    let text_extent_b = neovm_core::window::WindowLayoutQueryScope::TextExtent {
+        buffer: buf_b,
+        start: neovm_core::buffer::LispCharPos1::new(1),
+        end: neovm_core::buffer::LispCharPos1::new(12),
+        width: None,
+        height: None,
+    };
+    engine
+        .query_window_layout(&mut eval, frame_id, window_id, text_extent_b)
+        .expect("foreign TextExtent query must succeed");
+    assert!(
+        engine.retained_composition_advances.get(&window).is_none(),
+        "foreign TextExtent on empty window cache must not pollute window slot with foreign buffer"
+    );
+
+    // Case B: lay out `buf_a` so cache holds `buf_a`, then switch the window to
+    // display `buf_b`. Now `TextExtent` on `buf_b` IS the window's own buffer
+    // and must replace the stale `buf_a` cache entry rather than preserving it.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        engine
+            .retained_composition_advances
+            .get(&window)
+            .map(|c| c.buffer_id),
+        Some(buf_a)
+    );
+    eval.eval_str("(set-window-buffer nil \"*foreign-comp-b*\")")
+        .expect("switch window buffer to buf_b");
+    engine
+        .query_window_layout(&mut eval, frame_id, window_id, text_extent_b)
+        .expect("own-buffer TextExtent query must succeed");
+    assert_eq!(
+        engine
+            .retained_composition_advances
+            .get(&window)
+            .map(|c| c.buffer_id),
+        Some(buf_b),
+        "TextExtent on the window's newly displayed buffer must update the stale prior-buffer cache"
     );
 }

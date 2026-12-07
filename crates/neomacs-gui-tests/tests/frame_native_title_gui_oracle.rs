@@ -79,7 +79,7 @@ fn native_title_follows_title_and_name_like_gnu_on_x11() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let gnu = observe(
         &root,
         &artifacts.join("gnu"),

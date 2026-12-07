@@ -33,7 +33,7 @@ fn minibuffer_line_renders_in_the_graphical_miniwindow() {
         .expect("display session should start");
     let program = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     // Provision through the ELPA lock row (name + version + commit; no
     // package source is vendored) into the shared cache.
     let provisioned = packages::provision(

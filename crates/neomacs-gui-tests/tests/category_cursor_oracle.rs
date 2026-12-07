@@ -36,7 +36,7 @@ fn n832_category_face_put_then_cursor_move_keeps_the_row() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();
@@ -87,7 +87,7 @@ fn pr923_absent_to_present_category_updates_row_height_and_position_like_gnu() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)
         .unwrap();

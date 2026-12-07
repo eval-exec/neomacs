@@ -6,7 +6,8 @@
 use neovm_value::tagged::value::SymbolMode;
 
 use super::super::charset::{
-    char_charset_name, charset_decode_char, charset_encode_char, charset_id_of, charset_sym_by_id,
+    char_charset_name, charset_decode_char_physical, charset_encode_char, charset_id_of,
+    charset_sym_by_id,
 };
 use super::super::chartable::char_table_ref_and_range_with_symbols;
 use super::{
@@ -94,15 +95,7 @@ pub(super) fn execute_extension(
             Ok(ExtensionStep::Continue)
         }
         ExtendedCommand::WriteMultibyte => {
-            let charset_id = ccl_reg(registers, status_register);
-            let code = ccl_reg(registers, value_register);
-            let character = if charset_id == 0 {
-                i64::from(code)
-            } else {
-                charset_sym_by_id(i64::from(charset_id))
-                    .and_then(|name| charset_decode_char(name, i64::from(code)))
-                    .unwrap_or(i64::from(code))
-            };
+            let character = decode_register_character(registers, status_register, value_register);
             write_character(character)?;
             Ok(ExtensionStep::Continue)
         }
@@ -213,6 +206,8 @@ fn encode_character(
     registers[code_register] = code;
 }
 
+// GNU CCL_DECODE_CHAR addresses the numeric physical slot (ccl.c:809–817),
+// independent of a later public alias of that slot's original name.
 fn decode_register_character(
     registers: &[i64; 8],
     charset_register: usize,
@@ -224,7 +219,7 @@ fn decode_register_character(
         return code;
     }
     charset_sym_by_id(i64::from(charset_id))
-        .and_then(|name| charset_decode_char(name, code))
+        .and_then(|identity| charset_decode_char_physical(identity, code))
         .unwrap_or(code)
 }
 

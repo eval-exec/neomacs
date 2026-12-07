@@ -778,3 +778,17 @@ fn cli_formatting_preserves_small_mad_precision_and_non_convertible_label() {
         "non-gating report row stdout must print sample span: {line}"
     );
 }
+
+#[test]
+fn run_defaults_to_shipping_dist_and_preserves_explicit_editors() {
+    let root = std::path::Path::new("/workspace");
+    assert_eq!(
+        super::resolve_run_editor(root, None),
+        root.join("target/release/neomacs")
+    );
+    let explicit = PathBuf::from("/immutable/historical-release/neomacs");
+    assert_eq!(
+        super::resolve_run_editor(root, Some(explicit.clone())),
+        explicit
+    );
+}

@@ -23,7 +23,6 @@
 //! | `NEOMACS_POSN_BOUNDED_TEXT` | `on` | `off`; `on`/`1`/`true`/`yes` | Bound text copied by approximate window-position fallbacks |
 //! | `NEOMACS_MODE_LINE_PROP_BORROW` | `off` | `off`; `on`/`1`/`true`/`yes` | Borrow source string intervals during synchronous mode-line property reads |
 //! | `NEOMACS_MODE_LINE_NUMERIC_PADDING` | `on` | `off`; `on`/`1`/`true`/`yes` | Keep numeric-wrapper padding independent of inherited mode-line properties |
-//! | `NEOMACS_REDISPLAY_GNU_HOOKS` | `off` | `off`; `on`/`1`/`true`/`yes` | GNU redisplay transaction, owned pre targets, live hook order and core configuration-hook default; selected-mini preparation; renderer-inert snapshot positions |
 
 mod eval_display_queries;
 mod mode_line_append;
@@ -171,40 +170,7 @@ pub fn run_window_scroll_functions_for_window(
         return Ok(Value::NIL);
     };
     let window_id = WindowId(wid);
-    if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        return run_eager_scroll(eval, window_id);
-    }
-    let frame_id = eval
-        .frame_manager()
-        .find_window_frame_id(window_id)
-        .ok_or_else(|| {
-            signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("window-live-p"), window_arg],
-            )
-        })?;
-    let window_start = super::window_cmds::builtin_window_start(eval, &[window_arg])?;
-    let hook_sym = hook_runtime::hook_symbol_by_id(eval, WINDOW_SCROLL_FUNCTIONS.id());
-    let saved_buffer_id = eval.edit.buffers.current_buffer_id();
-    if let Some(buffer_id) = window_buffer_id_in_state(eval, frame_id, window_id) {
-        // GNU `set_window_buffer` temporarily enters the displayed buffer
-        // with `Fset_buffer` before running `window-scroll-functions`
-        // (window.c), which does not call `record_buffer` or change
-        // `buffer-list` recency.
-        let _ = eval.set_current_buffer_unrecorded(buffer_id);
-    }
-    let hook_value = hook_runtime::hook_value_by_id(eval, hook_sym).unwrap_or(Value::NIL);
-    let result = hook_runtime::run_hook_value(
-        eval,
-        hook_sym,
-        hook_value,
-        &[window_arg, window_start],
-        true,
-    );
-    if let Some(buffer_id) = saved_buffer_id {
-        eval.restore_current_buffer_if_live(buffer_id);
-    }
-    result
+    run_eager_scroll(eval, window_id)
 }
 
 /// Explicit/eager run-window-scroll-functions has ordinary hook error and
@@ -287,8 +253,6 @@ pub trait XdispContextExt {
         &mut self,
         window_id: WindowId,
     ) -> EvalResult;
-
-    fn run_window_scroll_functions_for_committed_start_legacy(&mut self, window_id: WindowId);
 }
 
 impl XdispContextExt for neovm_eval::emacs_core::eval::Context {
@@ -410,33 +374,7 @@ impl XdispContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         window_id: WindowId,
     ) -> EvalResult {
-        if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-            return run_committed_scroll_functions(self, window_id);
-        }
-        self.run_window_scroll_functions_for_committed_start_legacy(window_id);
-        Ok(Value::NIL)
-    }
-
-    fn run_window_scroll_functions_for_committed_start_legacy(&mut self, window_id: WindowId) {
-        // No global-value early-out: `window-scroll-functions` may be
-        // buffer-local, and the builtin enters the displayed buffer before it
-        // reads the hook (GNU `run_window_scroll_functions` runs with the
-        // window's buffer current).
-        let window = Value::make_window(window_id.0);
-        let specpdl_count = self.specpdl().len();
-        if let Err(flow) = self.try_specbind_or_unwind_to(
-            specpdl_count,
-            ModeLineSymbol::InhibitRedisplay.id(),
-            Value::T,
-        ) {
-            tracing::debug!("window-scroll binding signalled (ignored): {flow:?}");
-            return;
-        }
-        let result = run_window_scroll_functions_for_window(self, window);
-        let result = self.unbind_to_with_result(specpdl_count, result);
-        if let Err(flow) = result {
-            tracing::debug!("window-scroll-functions signalled (ignored): {flow:?}");
-        }
+        run_committed_scroll_functions(self, window_id)
     }
 }
 
@@ -2964,7 +2902,7 @@ fn resolve_display_element(
 
     let is_buffer_object = object.is_buffer();
     let mut ran_lisp = false;
-    let outcome = eval.with_host_hop_roots(&hop_roots, |eval| {
+    let outcome = eval.routed_host_hop(hop_roots.as_slice(), |eval| {
         let mut resolved: Option<DisplayElement> = None;
         let mut string_from_display_prop = false;
         let mut tty_fringe_direct_advance = false;
@@ -3138,7 +3076,7 @@ fn resolve_display_element(
         }))
     });
 
-    if may_hop_image && eval.display_host.is_none() {
+    if may_hop_image && eval.host_route_tier().is_routed() {
         prop_env.refresh(eval, buffer_id);
     }
     if let Some(scope) = root_scope {
@@ -3430,7 +3368,7 @@ fn image_element_extent(
     // Green worker `image_host_lookup_catalog` yields the Baton, so another
     // thread may remove the buffer/overlay `display` property and trigger GC
     // while `spec` (and any `HashKey::Ptr` derived from it) is still needed.
-    eval.with_host_hop_roots(&[spec], |eval| {
+    eval.routed_host_hop(&spec, |eval| {
         let Some(live_frame) = eval.frame_manager().get(frame) else {
             return Ok(None);
         };
@@ -9667,22 +9605,19 @@ pub(crate) fn builtin_tool_bar_height(args: Vec<Value>) -> EvalResult {
 
 /// `(tool-bar-height &optional FRAME PIXELWISE)` evaluator-backed variant.
 ///
-/// Accepts nil or a live frame designator for FRAME.
+/// Accepts nil or any frame designator (`decode_any_frame`) for FRAME.
 #[doc(hidden)]
 pub fn builtin_tool_bar_height_ctx(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("tool-bar-height", &args, 0, 2)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = match args.first().filter(|frame| !frame.is_nil()) {
-        Some(frame) => super::window_cmds::resolve_frame_id_in_state(
-            frames,
-            &mut buffers,
-            Some(frame),
-            crate::emacs_core::window_cmds::FrameDomain::Any,
-        )?,
-        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, &mut buffers),
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        super::window_cmds::resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let super::window_cmds::ResolvedFrame::Live(fid) = resolved else {
+        return Ok(Value::fixnum(0));
     };
     let frame = eval
         .frame_manager()
@@ -9711,22 +9646,19 @@ pub(crate) fn builtin_tab_bar_height(args: Vec<Value>) -> EvalResult {
 
 /// `(tab-bar-height &optional FRAME PIXELWISE)` evaluator-backed variant.
 ///
-/// Accepts nil or a live frame designator for FRAME.
+/// Accepts nil or any frame designator (`decode_any_frame`) for FRAME.
 #[doc(hidden)]
 pub fn builtin_tab_bar_height_ctx(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args_range("tab-bar-height", &args, 0, 2)?;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let fid = match args.first().filter(|frame| !frame.is_nil()) {
-        Some(frame) => super::window_cmds::resolve_frame_id_in_state(
-            frames,
-            &mut buffers,
-            Some(frame),
-            crate::emacs_core::window_cmds::FrameDomain::Any,
-        )?,
-        None => super::window_cmds::ensure_selected_frame_id_in_state(frames, &mut buffers),
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        super::window_cmds::resolve_any_frame_id_in_state(frames, &mut buffers, args.first())?
+    };
+    let super::window_cmds::ResolvedFrame::Live(fid) = resolved else {
+        return Ok(Value::fixnum(0));
     };
     let frame = eval
         .frame_manager()
@@ -10640,27 +10572,6 @@ impl PositionVisibility {
     }
 }
 
-/// Take a deferred chrome exit before a Position query is mapped to a layout
-/// error. GNU's redisplay handler propagates throws and non-error signals to
-/// the enclosing Lisp `catch`; leaving the exit pending would turn it into
-/// `DidNotConverge` and leak it into the next redisplay.
-fn take_position_query_flow(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    scope: crate::window::WindowLayoutQueryScope,
-    query_failed: bool,
-) -> Result<(), Flow> {
-    if query_failed
-        && matches!(
-            scope,
-            crate::window::WindowLayoutQueryScope::Position { .. }
-        )
-        && let Some(flow) = eval.take_mode_line_display_flow()
-    {
-        return Err(flow);
-    }
-    Ok(())
-}
-
 /// Where GNU `pos_visible_p` (xdisp.c) takes the X of a character displayed
 /// from a display vector.  Its walk stops on the vector's LAST glyph, so it
 /// re-walks from window start to the previous position and reports the x
@@ -11319,13 +11230,7 @@ fn live_position_visibility_with_snapshot(
     let scope = pos.map_or(crate::window::WindowLayoutQueryScope::Viewport, |target| {
         crate::window::WindowLayoutQueryScope::Position { target }
     });
-    let outcome = eval.query_window_layout_scope(fid, wid, scope);
-    take_position_query_flow(
-        eval,
-        scope,
-        matches!(&outcome, crate::window::WindowLayoutQueryOutcome::Failed(_)),
-    )?;
-    match outcome {
+    match eval.query_window_layout_scope(fid, wid, scope)? {
         crate::window::WindowLayoutQueryOutcome::Ready(query) => match query.into_geometry() {
             Some(geometry) => {
                 let visibility = measure(&geometry, None)?;
@@ -12162,11 +12067,11 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
     pos: i64,
     window_bounds: Option<neovm_eval::emacs_core::eval::long_line::LongLineNarrowingBounds>,
     observer: &mut O,
-) {
+) -> Result<(), Flow> {
     let hook_sym = FONTIFICATION_FUNCTIONS.id();
     let functions = hook_runtime::collect_hook_functions_in_state(ctx, hook_sym, hook_value, true);
     if functions.is_empty() {
-        return;
+        return Ok(());
     }
 
     let roots = ctx.save_specpdl_roots();
@@ -12179,14 +12084,8 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
 
     let binding_count = ctx.specpdl().len();
     if let Err(flow) = ctx.try_specbind_or_unwind_to(binding_count, hook_sym, Value::NIL) {
-        let rendered = neovm_eval::emacs_core::print::format_flow_with_eval(ctx, &flow);
-        tracing::warn!(
-            "error binding redisplay fontification hook at {}: {}",
-            pos,
-            rendered
-        );
         ctx.restore_specpdl_roots(roots);
-        return;
+        return Err(flow);
     }
 
     // GNU runs the fontification functions on a labeled narrowing centred on
@@ -12198,35 +12097,16 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
         "long-line-optimizations-in-fontification-functions",
     );
 
-    // GNU `handle_fontified_prop` calls each function with `dsafe_call1`,
-    // which binds `inhibit-redisplay` and logs ordinary errors without
-    // aborting the redisplay pass.  Do the same per function so one broken
-    // hook cannot prevent later hooks from running.
+    // GNU `handle_fontified_prop` (`src/xdisp.c:4723,4747,4751`) calls each
+    // function with `dsafe_call1`, which binds `inhibit-redisplay`, mutes
+    // ordinary signals so later hooks still run, and propagates non-local exits
+    // (including `throw` and `top-level` after a nested redisplay) immediately.
+    let mut call_result: EvalResult = Ok(Value::NIL);
     for function in functions {
-        let call_count = ctx.specpdl().len();
-        if let Err(flow) = ctx.try_specbind_or_unwind_to(
-            call_count,
-            ModeLineSymbol::InhibitRedisplay.id(),
-            Value::T,
-        ) {
-            let rendered = neovm_eval::emacs_core::print::format_flow_with_eval(ctx, &flow);
-            tracing::warn!(
-                "error binding redisplay inhibition at {}: {}",
-                pos,
-                rendered
-            );
-            continue;
-        }
         observer.callback();
-        let result = ctx.apply(function, vec![arg]);
-        let result = ctx.unbind_to_with_result(call_count, result);
-        if let Err(flow) = result {
-            let rendered = neovm_eval::emacs_core::print::format_flow_with_eval(ctx, &flow);
-            tracing::warn!(
-                "error during redisplay fontification at {}: {}",
-                pos,
-                rendered
-            );
+        if let Err(flow) = ctx.dsafe_call(false, function, vec![arg]) {
+            call_result = Err(flow);
+            break;
         }
     }
 
@@ -12234,15 +12114,9 @@ fn call_fontification_functions_at<O: FontificationDemandObserver>(
         ctx.exit_long_line_narrowing(narrowing);
     }
 
-    if let Err(flow) = ctx.unbind_to_with_result(binding_count, Ok(Value::NIL)) {
-        let rendered = neovm_eval::emacs_core::print::format_flow_with_eval(ctx, &flow);
-        tracing::warn!(
-            "error restoring redisplay fontification bindings at {}: {}",
-            pos,
-            rendered
-        );
-    }
+    let result = ctx.unbind_to_with_result(binding_count, call_result);
     ctx.restore_specpdl_roots(roots);
+    result.map(|_| ())
 }
 
 /// Whether a redisplay fontification request changed an unfontified position
@@ -12647,7 +12521,7 @@ fn ensure_fontified_for_redisplay_inner<O: FontificationDemandObserver>(
             // Mark before entering Lisp, including callbacks which fail,
             // decline to fontify, or remove the current buffer.
             outcome = outcome.merge(RedisplayFontificationOutcome::CallbacksUnchanged);
-            call_fontification_functions_at(ctx, hook_value, pos, window_bounds, observer);
+            call_fontification_functions_at(ctx, hook_value, pos, window_bounds, observer)?;
             if ctx.edit.buffers.current_buffer_id() != Some(buf_id) {
                 ctx.restore_current_buffer_if_live(buf_id);
             }
@@ -12760,7 +12634,10 @@ fn resolve_posn_at_xy_window(
         ));
     };
     let Some(frame) = frames.get(fid) else {
-        return Ok(None);
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("frame-live-p"), *frameish],
+        ));
     };
     Ok(Some((fid, frame.selected_window, false)))
 }
@@ -12949,13 +12826,7 @@ fn compute_live_window_geometry_scope(
     {
         return Ok(None);
     }
-    let outcome = eval.query_window_layout_scope(fid, wid, scope);
-    take_position_query_flow(
-        eval,
-        scope,
-        matches!(&outcome, crate::window::WindowLayoutQueryOutcome::Failed(_)),
-    )?;
-    match outcome {
+    match eval.query_window_layout_scope(fid, wid, scope)? {
         crate::window::WindowLayoutQueryOutcome::Ready(query) => Ok(query.into_geometry()),
         crate::window::WindowLayoutQueryOutcome::Unavailable => Ok(None),
         crate::window::WindowLayoutQueryOutcome::LayoutBusy => Err(signal(
@@ -13799,7 +13670,7 @@ fn run_frame_snapshot(
     };
     let result = hook(eval, request);
     eval.frame_snapshot_fn = Some(hook);
-    if let Some(flow) = eval.take_mode_line_display_flow() {
+    if let Some(flow) = eval.take_deferred_display_flow() {
         return Err(flow);
     }
     result.map_err(|message| signal("error", vec![Value::string(message)]))
@@ -13860,7 +13731,7 @@ pub fn builtin_neomacs_debug_lose_device(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     _args: Vec<Value>,
 ) -> EvalResult {
-    let Some(host) = eval.display_host.as_deref() else {
+    let Some(host) = eval.local_display_host_ref() else {
         return Ok(Value::NIL);
     };
     host.debug_lose_device();

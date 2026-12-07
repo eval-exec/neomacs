@@ -40,10 +40,9 @@ fn oracle_backtrace_frame_base_counts_from_nearest_activation() {
 
 /// P2.3 O1: an observation call beneath two recursive, fib-shaped compiled
 /// levels must see each activation's symbol and its original arguments.
-#[test]
-fn oracle_inline_o1_mapbacktrace_two_recursive_levels() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    crate::inlined_call_semantics::check(
+#[cfg(test)]
+mod oracle_inline_o1_mapbacktrace_two_recursive_levels {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defalias 'inline-o1-observe
     (lambda ()
@@ -72,10 +71,9 @@ fn oracle_inline_o1_mapbacktrace_two_recursive_levels() {
 /// P2.3 O2: BASE starts from the nearest recursive activation, then counts
 /// into its callers. The frame function is the called symbol, including
 /// when BASE itself is an alias of that function.
-#[test]
-fn oracle_inline_o2_backtrace_base_finds_nearest_inline_activation() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    crate::inlined_call_semantics::check(
+#[cfg(test)]
+mod oracle_inline_o2_backtrace_base_finds_nearest_inline_activation {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defalias 'inline-o2-observe
     (lambda ()

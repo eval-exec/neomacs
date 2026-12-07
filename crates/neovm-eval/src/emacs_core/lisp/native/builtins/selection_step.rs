@@ -51,10 +51,10 @@ pub(super) fn installed(ctx: &crate::emacs_core::eval::Context) -> SelectionInst
         SelectionPhase::Routed | SelectionPhase::AwaitingRollback => {
             SelectionInstaller::OwnedRoutedWorker
         }
-        // A worker has no per-owner activation; only a hosted World routes
-        // it. Unhosted Green keeps the thread-local cache, exactly as before.
+        // A worker or parallel owner has no per-owner activation; only a hosted
+        // World routes it. Unhosted Green keeps the thread-local cache, as before.
         SelectionPhase::Uninstalled => {
-            if ctx.is_green_worker_owner() && ctx.in_hosted_green_session() {
+            if ctx.host_route_tier().is_routed() {
                 SelectionInstaller::OwnedRoutedWorker
             } else {
                 SelectionInstaller::InlineSerialMain

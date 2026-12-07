@@ -34,7 +34,9 @@ mod pixel_measurement;
 mod process_plist_isolation;
 mod process_send_encoding;
 mod stalled_tls;
+mod tty_deferred_bar_resize_oracle;
 mod tty_emergency_escape;
+mod tty_window_resize_remainder_oracle;
 
 #[cfg(test)]
 #[path = "mode_line_min_width_boundary_oracle.rs"]
@@ -126,6 +128,8 @@ mod issue_909_scroll_line_parity;
 mod issue_913_invisible_ellipsis_cursor_parity;
 #[path = "issue_914_scroll_paging_oracle.rs"]
 mod issue_914_scroll_paging_oracle;
+#[path = "issue_941_folded_display_string_cursor_parity.rs"]
+mod issue_941_folded_display_string_cursor_parity;
 #[path = "mark_region_fill.rs"]
 mod mark_region_fill;
 #[path = "menu_bar.rs"]
@@ -253,3 +257,11 @@ mod issue_702_truncated_margin_parity;
 
 #[path = "issue_860_display_table_newline_parity.rs"]
 mod issue_860_display_table_newline_parity;
+#[path = "issue_937_dead_frame_oracle.rs"]
+mod issue_937_dead_frame_oracle;
+
+#[path = "tab_stop_list_display_tui_oracle.rs"]
+mod tab_stop_list_display_tui_oracle;
+
+#[path = "continuation_window_start_oracle.rs"]
+mod continuation_window_start_oracle;

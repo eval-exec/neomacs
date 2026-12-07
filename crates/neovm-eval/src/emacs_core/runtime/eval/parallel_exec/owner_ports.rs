@@ -30,14 +30,14 @@
 use super::super::owner_bindings::{
     Channel, OwnerBindingRecord, OwnerRecordId, SlotState, UndoTarget,
 };
-use super::dispatch::{opcode_slot, primitive_slot_by_name};
+use super::dispatch::{AdmissionContext, admits_owner_slot, opcode_slot, primitive_slot_by_name};
 use super::effective::{
     EraId, OwnerSlots, OwnerSlotsMut, PlainAccess, PlainAccessError, PlainAdmission, PlainRefusal,
     ShapeGeneration,
 };
 use super::engine::CoreOutcome;
-use super::fixnum_kernel::{IntKernel, PrimitiveArm};
-use super::frames::FrameArena;
+use super::fixnum_kernel::{ConsFieldKernel, IntKernel, PrimitiveArm};
+use super::frames::{FrameArena, NmjitRootSource};
 use super::vm::{
     ArithOps, ArithRefusal, CallClass, CallEnv, CallEscape, CodeRefusal, EscapeCompletion,
     EscapeWhy, HandlerDelta, NumericClass, RecordDelta, SymbolCallLookup, UnwindCompletion, VmCode,
@@ -49,17 +49,19 @@ use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::bytecode::vm::ResolvedBuiltinCallee;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Op, Vm};
 use crate::emacs_core::eval::Context;
+use crate::emacs_core::eval::parallel_entry::driver_core::{EscapeAttribution, TicketEscapeClass};
+use crate::emacs_core::eval::parallel_entry::escape_class::classify_callee_escape;
+use crate::emacs_core::eval::parallel_entry::owner_book::RegionClosed;
 use crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots;
 use crate::emacs_core::eval::world::poll::{
     PollOutcome, poll_nmjit_safepoint, poll_serial_request, poll_vm_back_edge, poll_vm_call,
 };
 use crate::emacs_core::jit::parallel::NmjitPollStatus;
-use crate::emacs_core::subr::effect_schema::{
-    DispatchSlot, ParallelArm, SealedAuthority, WorldSplit,
-};
+use crate::emacs_core::subr::effect_schema::{ParallelArm, SealedAuthority, WorldSplit};
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::forward::TlsIndex;
 use neovm_value::intern::SymId;
+use neovm_value::tagged::bytecode::chunk::OwnerAdmissionGeneration;
 use neovm_value::tagged::gc::{HeapIdentity, Mutator, RendezvousError};
 use neovm_value::tagged::transport::SharedRoot;
 use neovm_value::tagged::value::TaggedValue;
@@ -74,28 +76,60 @@ pub(crate) trait OwnerSerial {
     /// The era heap the arena's roots are published into.
     fn heap(&self) -> HeapIdentity;
 
-    /// Lend the owner's `Mutator` in `Mode::Running` for one poll. `Err` when
-    /// the owner is not between tickets (a contract fault: the ports only run
-    /// in that state).
-    fn with_running_mutator<R>(
+    /// Close and verify the owner's allocation book (ALLOCATION A1): the
+    /// proof every method below that can publish the owner's roots takes,
+    /// so no port can publish with the book open. A refusal is a
+    /// stop-protocol fault.
+    fn close_book(&mut self) -> Result<RegionClosed, RendezvousError>;
+
+    /// One safepoint poll of the owner's `Mutator` in `Mode::Running`, which
+    /// may park the owner and publish its roots, so it takes the closed-book
+    /// proof. `poll` is the `world/poll.rs` wrapper for the site; the batch
+    /// closure it is handed runs `roots` only once a stop targets this owner,
+    /// just before the owner parks. From then until the poll returns (or
+    /// unwinds) the owner counts as publishing and has woken the keeper
+    /// (`keeper_driver::ParkSignal`), so a stop held for a Baton group's
+    /// interval ends at the group's next switch point instead of waiting
+    /// on an owner that cannot request. The fast path (no stop requested)
+    /// is the wrapper's single poll-word load. `Err` when the owner is not
+    /// between tickets (a contract fault: the ports only run in that state).
+    fn poll_running(
         &mut self,
-        f: impl FnOnce(&mut Mutator<'_>) -> R,
-    ) -> Result<R, RendezvousError>;
+        closed: &RegionClosed,
+        poll: impl FnOnce(
+            &mut Mutator<'_>,
+            &mut dyn FnMut() -> Result<Vec<SharedRoot>, RendezvousError>,
+        ) -> Result<PollOutcome, RendezvousError>,
+        roots: impl FnMut() -> Result<Vec<SharedRoot>, RendezvousError>,
+    ) -> Result<PollOutcome, RendezvousError>;
+
+    /// Run `body` with the owner `NativeStopped` publishing `roots`
+    /// (`Mutator::with_native_extent`), under the closed-book proof. The
+    /// return to `Mode::Running` waits out a stop that is open, so it raises
+    /// the same park signal as [`Self::poll_running`] for the span of that
+    /// return.
+    fn native_extent_running(
+        &mut self,
+        closed: &RegionClosed,
+        roots: &[SharedRoot],
+        body: &mut dyn FnMut(),
+    ) -> Result<(), RendezvousError>;
 
     /// Acquire load of this owner's rendezvous `poll_word` (`JIT-MODERN-r1` Q4).
     fn poll_word_load(&mut self) -> Result<u64, RendezvousError>;
 
     /// Take a serial ticket, run `f` on the attached `Context`, give the
     /// ticket back. `roots` is the arena's scan, published for the stop that
-    /// lends the ticket. The [`CallEnv`] is read under the ticket as it ends.
-    /// `Err` is the typed refusal of the protocol, already a Lisp `Flow`; the
-    /// section is attached and holds its ticket afterwards (the owner-local
-    /// run must end).
+    /// lends the ticket, with the book closed. The [`CallEnv`] is read under
+    /// the ticket as it ends. `Err` is the typed refusal of the protocol,
+    /// already a Lisp `Flow`; the section is attached and holds its ticket
+    /// afterwards (the owner-local run must end).
     fn serial<R: EscapeRoots>(
         &mut self,
         ctx: &mut Context,
         roots: &[SharedRoot],
-        f: impl FnOnce(&mut Context) -> R,
+        closed: &RegionClosed,
+        f: impl FnOnce(&mut Context) -> (EscapeAttribution, R),
     ) -> Result<(R, CallEnv), Flow>;
 
     /// Whether an interrupt may be pending for this owner: loads only, no
@@ -103,12 +137,14 @@ pub(crate) trait OwnerSerial {
     fn interrupt_pending(&mut self, ctx: &Context) -> bool;
 
     /// Deliver the pending interrupt under a ticket (`maybe_quit`, the
-    /// thread signal, the closing runtime). `Err(flow)` is the delivered
-    /// signal; `Ok` carries the [`CallEnv`] read as the ticket ends.
+    /// thread signal, the closing runtime), with the book closed.
+    /// `Err(flow)` is the delivered signal; `Ok` carries the [`CallEnv`]
+    /// read as the ticket ends.
     fn deliver_interrupt(
         &mut self,
         ctx: &mut Context,
         roots: &[SharedRoot],
+        closed: &RegionClosed,
     ) -> Result<CallEnv, Flow>;
 }
 
@@ -139,11 +175,11 @@ fn arena_roots(arena: &FrameArena, heap: HeapIdentity) -> Result<Vec<SharedRoot>
     Ok(out)
 }
 
-/// Every opcode of `bc` runs owner-locally in this cut: Scalar, numeric
-/// arithmetic, `Return`, or `Call(n)` (classified at run time), and the
-/// function captures no environment. Everything else keeps today's ticket
-/// path. The callee of an admitted `Call` is scanned the same way by
-/// [`OwnerCode::classify_call`].
+/// Every opcode of `bc` runs owner-locally under the single canonical
+/// [`admits_owner_slot`] predicate (`AdmissionContext::Opcode`) or is
+/// `Op::Call(n)` (classified dynamically by [`OwnerCode::classify_call`]),
+/// and the function captures no environment. Everything else keeps the
+/// ticketed path.
 pub(crate) fn admits_owner_local(bc: &ByteCodeFunction) -> bool {
     if bc.env().is_some() {
         return false;
@@ -151,13 +187,162 @@ pub(crate) fn admits_owner_local(bc: &ByteCodeFunction) -> bool {
     let Some(ops) = ready_bytecode_ops(bc) else {
         return false;
     };
-    ops.iter().all(|op| match opcode_slot(op).arm {
-        ParallelArm::Scalar => true,
-        ParallelArm::World(WorldSplit::Arith(_)) => true,
-        ParallelArm::World(WorldSplit::Return(_)) => true,
-        ParallelArm::World(WorldSplit::Escape) => matches!(op, Op::Call(_)),
-        ParallelArm::Sealed(_) | ParallelArm::World(WorldSplit::PlainVar(_)) => false,
+    ops_admit_owner_local(ops)
+}
+
+/// The instruction half of [`admits_owner_local`]: what the memo records.
+fn ops_admit_owner_local(ops: &[Op]) -> bool {
+    ops.iter().all(|op| {
+        #[cfg(test)]
+        if ADMIT_CONS_LIST_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed)
+            && matches!(op, Op::Cons | Op::List(_))
+        {
+            return true;
+        }
+        matches!(op, Op::Call(_)) || admits_owner_slot(opcode_slot(op), AdmissionContext::Opcode)
     })
+}
+
+/// Test-only (ALLOCATION A1): admit `Cons` and `List` owner-locally so rows
+/// reach the serial owner's bump arms before A3 widens the policy. Rows that
+/// set it pin the serial engine; set it before the body is first admitted.
+#[cfg(test)]
+pub(crate) static ADMIT_CONS_LIST_FOR_TEST: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The generation of [`admits_owner_local`]'s accepted set. Bump it in the
+/// same commit that widens or narrows that set (an opcode arm, the
+/// environment rule, an admission context): every answer memoized in a
+/// function's `LazyGnuCode` under an older generation then reads as unknown,
+/// and the callee takes the cold-admission ticket again instead of running
+/// under the old rule.
+pub(crate) const OWNER_ADMISSION_POLICY: OwnerAdmissionGeneration =
+    OwnerAdmissionGeneration::new(2);
+
+/// Test-only override of [`OWNER_ADMISSION_POLICY`]: `0` means the const.
+/// A process-wide static, not TLS: nextest runs each test in its own process.
+#[cfg(test)]
+static OWNER_ADMISSION_POLICY_OVERRIDE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+/// The admission policy generation in force.
+#[inline(always)]
+pub(crate) fn owner_admission_policy() -> OwnerAdmissionGeneration {
+    #[cfg(test)]
+    {
+        let forced = OWNER_ADMISSION_POLICY_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
+        if forced != 0 {
+            return OwnerAdmissionGeneration::new(forced);
+        }
+    }
+    OWNER_ADMISSION_POLICY
+}
+
+/// Bump the policy generation in force, as a commit that changes the
+/// accepted set would (the memo row).
+#[cfg(test)]
+pub(crate) fn bump_owner_admission_policy_for_test() {
+    let next = owner_admission_policy().get() + 1;
+    OWNER_ADMISSION_POLICY_OVERRIDE.store(next, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many times [`admits_owner_local`] scanned a callee's instructions for
+/// [`peek_callee_admission`] or [`owner_admission_of`] (the memo row).
+#[cfg(test)]
+static CALLEE_ADMISSION_SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn callee_admission_scans_for_test() -> u64 {
+    CALLEE_ADMISSION_SCANS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn scan_callee(bc: &ByteCodeFunction) -> bool {
+    #[cfg(test)]
+    CALLEE_ADMISSION_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    admits_owner_local(bc)
+}
+
+/// What an owner may do with a byte-code callee whose iterative admission
+/// is already known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CalleeAdmission {
+    /// Every opcode is in the owner-local set and no environment is
+    /// captured: install it as an iterative frame.
+    Admitted,
+    /// It runs as the serial call under a ticket.
+    Refused,
+    /// The memo for the policy in force is not written yet: warm it under a
+    /// ticket (`ByteCodeFunctionExt::warm_owner_admission`) and classify again.
+    Cold,
+}
+
+/// The owner-local admission of a callee, without writing anything: safe
+/// between tickets, while other owners may be running the same function.
+///
+/// A GNU-backed callee answers from the memo in its shared `LazyGnuCode`
+/// (constant time); a memo of another policy generation is [`Cold`]. An
+/// eager callee has no shared cell to memoize in and is scanned here (its
+/// call cache, not this memo, removes the scan from its repeated calls).
+///
+/// [`Cold`]: CalleeAdmission::Cold
+#[inline]
+pub(crate) fn peek_callee_admission(bc: &ByteCodeFunction) -> CalleeAdmission {
+    if bc.env().is_some() {
+        return CalleeAdmission::Refused;
+    }
+    let answer = match bc.lazy_gnu_code() {
+        Some(lazy) => lazy.peek_owner_admission(owner_admission_policy()),
+        None => Some(scan_callee(bc)),
+    };
+    match answer {
+        Some(true) => CalleeAdmission::Admitted,
+        Some(false) => CalleeAdmission::Refused,
+        None => CalleeAdmission::Cold,
+    }
+}
+
+/// The owner-local admission policy in force applied to decoded
+/// instructions, with the generation that names it: what
+/// `ByteCodeFunctionExt::warm_owner_admission` memoizes under a ticket. The
+/// pair comes from one place so a memo cannot record one rule's answer under
+/// another rule's generation.
+pub(crate) fn owner_admission_of(ops: &[Op]) -> (OwnerAdmissionGeneration, bool) {
+    #[cfg(test)]
+    CALLEE_ADMISSION_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    (owner_admission_policy(), ops_admit_owner_local(ops))
+}
+
+/// Test-only: the owner poll sites, for counting where an owner parked.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ParkSiteForTest {
+    /// `SerialOwnerPort::stop_or_interrupt` (the serial VM's back edges).
+    SerialVm = 0,
+    /// [`OwnerPoll`]'s back edge, call and serial-request polls (VmExec).
+    VmExec = 1,
+    /// [`OwnerPoll`]'s `nmjit` safepoint.
+    Nmjit = 2,
+}
+
+#[cfg(test)]
+static PARKS_FOR_TEST: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// Test-only: count a poll at SITE that parked on a stop (`Resumed`).
+#[cfg(test)]
+pub(crate) fn note_park_for_test(
+    site: ParkSiteForTest,
+    outcome: &Result<PollOutcome, RendezvousError>,
+) {
+    if matches!(outcome, Ok(PollOutcome::Resumed { .. })) {
+        PARKS_FOR_TEST[site as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Test-only: how many polls at SITE parked on a stop in this process.
+#[cfg(test)]
+pub(crate) fn parks_for_test(site: ParkSiteForTest) -> u64 {
+    PARKS_FOR_TEST[site as usize].load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The owner's poll capability over its `Mutator`, publishing the arena
@@ -181,8 +366,11 @@ impl<S: OwnerSerial> OwnerPoll<S> {
     ) -> Result<PollOutcome, RendezvousError> {
         let mut section = self.section.borrow_mut();
         let heap = section.heap();
-        let mut roots = || arena_roots(arena, heap);
-        section.with_running_mutator(|mutator| poll(mutator, &mut roots))?
+        let closed = section.close_book()?;
+        let outcome = section.poll_running(&closed, poll, || arena_roots(arena, heap));
+        #[cfg(test)]
+        note_park_for_test(ParkSiteForTest::VmExec, &outcome);
+        outcome
     }
 }
 
@@ -220,10 +408,15 @@ impl<S: OwnerSerial> VmPoll for OwnerPoll<S> {
     ) -> Result<NmjitPollStatus, RendezvousError> {
         let mut section = self.section.borrow_mut();
         let heap = section.heap();
-        let _outcome = section.with_running_mutator(|mutator| {
-            let mut roots = || build_roots(heap);
-            poll_nmjit_safepoint(mutator, &mut roots)
-        })??;
+        let closed = section.close_book()?;
+        let outcome = section.poll_running(
+            &closed,
+            |mutator, roots| poll_nmjit_safepoint(mutator, roots),
+            || build_roots(heap),
+        );
+        #[cfg(test)]
+        note_park_for_test(ParkSiteForTest::Nmjit, &outcome);
+        let _outcome = outcome?;
         let word = section.poll_word_load()?;
         if word
             & (neovm_value::tagged::gc::MutatorEntry::POLL_SIGNAL_PENDING
@@ -237,15 +430,14 @@ impl<S: OwnerSerial> VmPoll for OwnerPoll<S> {
 
     fn nmjit_run_outside_run_access(
         &mut self,
-        arena: &FrameArena,
+        roots: &dyn NmjitRootSource,
         body: &mut dyn FnMut(),
     ) -> Result<(), RendezvousError> {
         let mut section = self.section.borrow_mut();
         let heap = section.heap();
-        let roots = arena_roots(arena, heap)?;
-        let _ret = section
-            .with_running_mutator(|mutator| mutator.with_native_extent(&roots, |_| body()))??;
-        Ok(())
+        let closed = section.close_book()?;
+        let roots = roots.engine_roots(heap)?;
+        section.native_extent_running(&closed, &roots, body)
     }
 }
 
@@ -270,21 +462,33 @@ impl<S: OwnerSerial> OwnerEscape<S> {
         &mut self,
         ctx: &mut Context,
         arena: &FrameArena,
-        f: impl FnOnce(&mut Context) -> R,
+        f: impl FnOnce(&mut Context) -> (EscapeAttribution, R),
     ) -> Result<R, Flow> {
         let mut section = self.section.borrow_mut();
         let roots = Self::roots_or_flow(&*section, arena)?;
+        let closed = Self::closed_or_flow(&mut *section)?;
         // The arena's live values are pinned in a Context-traced root frame
         // for the ticket's whole span: every detach inside `f` (a park, a
         // collect, a nested collection) publishes the Context's roots and
         // would otherwise miss them, and the give-back carries them in
         // `CarriedRoots::Roots` by the same walk (gcfix #18157 B1/B2).
         let pinned = ArenaPin::pin(ctx, arena);
-        let outcome = section.serial(ctx, &roots, f);
+        let outcome = section.serial(ctx, &roots, &closed, f);
         pinned.release(ctx);
         let (result, env) = outcome?;
         self.pending_env = Some(env);
         Ok(result)
+    }
+
+    fn closed_or_flow(section: &mut S) -> Result<RegionClosed, Flow> {
+        section.close_book().map_err(|error| {
+            signal(
+                "error",
+                vec![Value::string(format!(
+                    "neovm internal error: owner's allocation book refused to close: {error:?}"
+                ))],
+            )
+        })
     }
 
     fn roots_or_flow(section: &S, arena: &FrameArena) -> Result<Vec<SharedRoot>, Flow> {
@@ -355,12 +559,20 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
                 let designator = segment[start];
                 let args: Vec<Value> = segment[start + 1..].to_vec();
                 let cold = request.call_escape == Some(CallEscape::ColdAdmission);
+                let call_escape = request.call_escape;
                 match self.serial(ctx, arena, |ev| {
                     if cold && warm_cold_callee(ev, designator, *n) {
-                        return CallOutcome::Retry;
+                        return (
+                            EscapeAttribution::per_op(TicketEscapeClass::OtherWorld),
+                            CallOutcome::Retry,
+                        );
                     }
-                    CallOutcome::Done(
-                        ev.with_lisp_eval_depth_offset(depth, |ev| ev.apply(designator, args)),
+                    let attribution = classify_callee_escape(ev, designator, call_escape);
+                    (
+                        attribution,
+                        CallOutcome::Done(
+                            ev.with_lisp_eval_depth_offset(depth, |ev| ev.apply(designator, args)),
+                        ),
                     )
                 }) {
                     Ok(CallOutcome::Retry) => EscapeCompletion::Retry,
@@ -383,7 +595,10 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
                 let args: Vec<Value> = segment[start..].to_vec();
                 let consumed = static_stack_effect(op).consumed;
                 match self.serial(ctx, arena, |ev| {
-                    ev.with_lisp_eval_depth_offset(depth, |ev| arith_builtin(ev, kind, &args))
+                    (
+                        EscapeAttribution::per_op(TicketEscapeClass::OtherWorld),
+                        ev.with_lisp_eval_depth_offset(depth, |ev| arith_builtin(ev, kind, &args)),
+                    )
                 }) {
                     Ok(Ok(value)) => Self::completed(consumed, value),
                     Ok(Err(flow)) | Err(flow) => EscapeCompletion::Flow(flow),
@@ -416,10 +631,14 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
             Ok(roots) => roots,
             Err(flow) => return Some(flow),
         };
+        let closed = match Self::closed_or_flow(&mut *section) {
+            Ok(closed) => closed,
+            Err(flow) => return Some(flow),
+        };
         // As in `serial`: the arena stays reachable from the Context while the
         // interrupt is delivered under the ticket and given back.
         let pinned = ArenaPin::pin(ctx, arena);
-        let delivered = section.deliver_interrupt(ctx, &roots);
+        let delivered = section.deliver_interrupt(ctx, &roots, &closed);
         pinned.release(ctx);
         match delivered {
             Ok(env) => {
@@ -602,12 +821,32 @@ impl VmPlain for OwnerPlain {
     }
 }
 
-/// No sealed cons opcode is admitted in this cut.
+/// Sealed cons-field reads (`Car`, `Cdr`, `CarSafe`, `CdrSafe`) run
+/// owner-locally via atomic `Acquire` loads (PARALLEL-IN-HOSTED-r6 §7 A1/A3).
+/// Cons writes and cons allocation remain refused by [`admits_owner_slot`].
 pub(crate) struct OwnerSealed;
 
 impl VmSealed for OwnerSealed {
-    fn read_cons_field(&mut self, _: &mut Context, _: &'static str, _: &[Value]) -> CoreOutcome {
-        CoreOutcome::MissingCore
+    fn read_cons_field(
+        &mut self,
+        ctx: &mut Context,
+        name: &'static str,
+        args: &[Value],
+    ) -> CoreOutcome {
+        let Some(&arg) = args.first() else {
+            return CoreOutcome::MissingCore;
+        };
+        let res = match name {
+            "car" | "error-type" => crate::emacs_core::builtins::builtin_car_1_owner(ctx, arg),
+            "cdr" => crate::emacs_core::builtins::builtin_cdr_1_owner(ctx, arg),
+            "car-safe" => crate::emacs_core::builtins::builtin_car_safe_1_owner(ctx, arg),
+            "cdr-safe" => crate::emacs_core::builtins::builtin_cdr_safe_1_owner(ctx, arg),
+            _ => return CoreOutcome::MissingCore,
+        };
+        match res {
+            Ok(v) => CoreOutcome::Value(v),
+            Err(flow) => CoreOutcome::Signal(flow),
+        }
     }
     fn write_cons_field(&mut self, _: &mut Context, _: &'static str, _: &[Value]) -> CoreOutcome {
         CoreOutcome::MissingCore
@@ -622,32 +861,12 @@ pub(crate) trait FunctionCellRead {
     fn function_cell(&self, sym: SymId) -> Option<Value>;
 }
 
-/// Whether the catalog arm of a primitive may run on a detached owner in
-/// this cut (phase 4 slice 2 item 2): a Scalar arm, or a Sealed read of one
-/// immutable header word or one cons field. Excluded: `ConsAllocation`
-/// (an owner between tickets has no allocation region), `ConsFieldWrite`
-/// (the generational barrier from a detached owner is its own proof),
-/// `HashRead` and `CanonicalSymbol` (no primitive carries them today; the
-/// day one does, its proof is read here).
-pub(crate) const fn admits_owner_primitive(slot: DispatchSlot) -> bool {
-    match slot.arm {
-        ParallelArm::Scalar => true,
-        ParallelArm::Sealed(SealedAuthority::HeaderWord | SealedAuthority::ConsFieldRead) => true,
-        ParallelArm::Sealed(
-            SealedAuthority::ConsFieldWrite
-            | SealedAuthority::ConsAllocation
-            | SealedAuthority::HashRead
-            | SealedAuthority::CanonicalSymbol,
-        ) => false,
-        ParallelArm::World(_) => false,
-    }
-}
-
 /// Programs and call classification for the owner (the production
 /// `EntryCode`): a frame's code is its materialized bytecode; `Call(n)` is
 /// classified by the production classifier and, when owner-local, the
-/// callee is scanned by [`admits_owner_local`] so a callee outside the cut
-/// escapes to the serial `funcall` instead of pushing a frame. A callee that
+/// callee is scanned by [`admits_owner_local`] (delegating to
+/// [`admits_owner_slot`]) so a callee outside the cut escapes to the serial
+/// `funcall` instead of pushing a frame. A callee that
 /// is a subr whose catalog arm [`admits_owner_primitive`] runs owner-locally
 /// through its production `SubrFn` ([`CallClass::Primitive`]).
 /// Object-safe bridge combining safepoint polling and outside-`RunAccess`
@@ -660,7 +879,7 @@ pub(crate) trait OwnerNmjitPoll {
 
     fn run_outside_run_access(
         &mut self,
-        arena: &FrameArena,
+        roots: &dyn NmjitRootSource,
         body: &mut dyn FnMut(),
     ) -> Result<(), RendezvousError>;
 }
@@ -675,21 +894,27 @@ impl<P: VmPoll> OwnerNmjitPoll for P {
 
     fn run_outside_run_access(
         &mut self,
-        arena: &FrameArena,
+        roots: &dyn NmjitRootSource,
         body: &mut dyn FnMut(),
     ) -> Result<(), RendezvousError> {
-        self.nmjit_run_outside_run_access(arena, body)
+        self.nmjit_run_outside_run_access(roots, body)
     }
 }
 
 /// Optional Slice 3.1 `nmjit` loop execution hook attached to [`OwnerCode`] so
 /// `owner_ports.rs` remains `#![forbid(unsafe_code)]`.
 pub(crate) trait OwnerNmjitDispatch {
+    /// ROOTS is the calling engine's root source (VmExec's [`FrameArena`],
+    /// or the serial owner's `Context`).
+    /// DEPTH_ROOM is the `max-lisp-eval-depth` room left at this call (the
+    /// limit minus the calling engine's current depth), the budget the
+    /// native code's calls would charge.
     fn try_run_loop(
         &self,
         callee_code: Value,
         args: &[Value],
-        arena: &FrameArena,
+        depth_room: u32,
+        roots: &dyn NmjitRootSource,
         poll: &mut dyn OwnerNmjitPoll,
     ) -> Option<Result<Value, RendezvousError>>;
 }
@@ -734,8 +959,13 @@ impl<F: FunctionCellRead> OwnerCode<F> {
                 let name =
                     neovm_value::intern::resolve_name(neovm_value::intern::symbol_name_id(sym));
                 let slot = primitive_slot_by_name(name)?;
-                if admits_owner_primitive(slot) {
-                    return Some(PrimitiveArm::Direct);
+                if admits_owner_slot(slot, AdmissionContext::Primitive) {
+                    return match slot.arm {
+                        ParallelArm::Sealed(SealedAuthority::ConsFieldRead) => {
+                            ConsFieldKernel::for_name(name).map(PrimitiveArm::ConsField)
+                        }
+                        _ => Some(PrimitiveArm::Direct),
+                    };
                 }
                 match slot.arm {
                     ParallelArm::World(WorldSplit::Arith(_)) => {
@@ -823,8 +1053,8 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
                     .is_some_and(admits_owner_local) =>
             {
                 // Single shared admission predicate across interpreter and
-                // `nmjit` (`F2`): functions touching World conses (`Op::Cdr`)
-                // or other non-owner-local ops escape cleanly to a serial turn.
+                // `nmjit` (`F2`): functions containing any non-admitted opcode
+                // under `admits_owner_slot` escape cleanly to a serial turn.
                 CallClass::Escape(CallEscape::Ineligible)
             }
             // `debug-on-next-call` and compiler overrides were refused
@@ -855,6 +1085,7 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
             // as `NotByteCode` and the serial builtin computes the float, the
             // bignum or GNU's error data. Nothing ran, so nothing re-runs.
             PrimitiveArm::Fixnum(kernel) => kernel.run(args).map(Ok),
+            PrimitiveArm::ConsField(kernel) => kernel.run(args).map(Ok),
             PrimitiveArm::Direct => {
                 let callee = ResolvedBuiltinCallee::from_subr_value(subr).or_else(|| {
                     subr.as_bare_symbol_id()
@@ -874,10 +1105,11 @@ impl<F: FunctionCellRead> VmCode for OwnerCode<F> {
         &self,
         code: Value,
         args: &[Value],
+        depth_room: u32,
         arena: &FrameArena,
         poll: &mut P,
     ) -> Option<Result<Value, RendezvousError>> {
         let runner = self.nmjit.as_ref()?;
-        runner.try_run_loop(code, args, arena, poll)
+        runner.try_run_loop(code, args, depth_room, arena, poll)
     }
 }

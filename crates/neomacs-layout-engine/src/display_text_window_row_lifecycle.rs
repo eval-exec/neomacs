@@ -106,21 +106,20 @@ impl TextWindowRightEdgeReservation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct TextWindowAppendSurfaceRequest<'a> {
+pub(crate) struct TextWindowAppendSurfaceRequest {
     content_x: f32,
     text_width: f32,
     line_number_width: f32,
     right_edge_reservation: TextWindowRightEdgeReservation,
     char_width: f32,
     tab_width: i32,
-    tab_stop_list: &'a [i32],
     /// GNU `it->line_wrap` for every row this window appends into the surface;
     /// see `DisplayRowLineWrap`.  Required, never defaulted: the glyph writer
     /// decides GNU's image-crop rule with it.
     line_wrap: DisplayRowLineWrap,
 }
 
-impl<'a> TextWindowAppendSurfaceRequest<'a> {
+impl TextWindowAppendSurfaceRequest {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         content_x: f32,
@@ -130,7 +129,6 @@ impl<'a> TextWindowAppendSurfaceRequest<'a> {
         reserve_right_special_col: bool,
         char_width: f32,
         tab_width: i32,
-        tab_stop_list: &'a [i32],
         line_wrap: DisplayRowLineWrap,
     ) -> Self {
         Self {
@@ -143,7 +141,6 @@ impl<'a> TextWindowAppendSurfaceRequest<'a> {
             ),
             char_width,
             tab_width,
-            tab_stop_list,
             line_wrap,
         }
     }
@@ -182,11 +179,7 @@ impl<'a> TextWindowAppendSurfaceRequest<'a> {
                 self.line_number_width,
                 line_end_border_width,
             ),
-            DisplayTabPolicy::from_tab_width_and_stops(
-                self.content_x,
-                self.tab_width,
-                self.tab_stop_list,
-            ),
+            DisplayTabPolicy::from_origin_and_tab_width(self.content_x, self.tab_width),
             self.line_wrap,
         )
         .with_right_edge_marker_column(right_edge_marker_column)
@@ -432,6 +425,7 @@ pub(crate) struct TextWindowVisibilityRetryOutcome {
     visible_end_lisp: Option<LispCharPos1>,
     visible_progress: i64,
     point_beyond_visible_span: bool,
+    forced_start_point_charpos: Option<i64>,
     scroll_down: ViewportDecision,
     point_row_window_start: Option<i64>,
     point_line_window_start: Option<i64>,
@@ -1146,20 +1140,61 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         // remainder of its physical source line. A wrapped line may continue
         // below the viewport while point's row is already completely visible.
         // Scrolling it again undoes a precision-scroll command's destination.
-        let point_row = self
+        let point_row_index = self
             .rows
             .iter()
-            .find(|row| row.start_buffer_pos == Some(point_lisp))
+            .position(|row| row.start_buffer_pos == Some(point_lisp))
             .or_else(|| {
-                self.rows.iter().find(|row| {
+                self.rows.iter().position(|row| {
                     row.start_buffer_pos
                         .is_some_and(|start| start <= point_lisp)
                         && row.end_buffer_pos.is_some_and(|end| point_lisp <= end)
                 })
             });
+        let point_row = point_row_index.map(|idx| &self.rows[idx]);
         let point_row_fully_visible = point_row.is_some_and(|row| {
             row.y >= self.text_area_top && row.y.saturating_add(row.height) <= self.text_area_bottom
         });
+        // GNU `redisplay_window` `force_start` branch (src/xdisp.c:20837-20842):
+        // when point IS visible on screen under a forced start, entering the top
+        // `scroll-margin` still drops `force_start` and goes to `try_to_scroll`.
+        let scroll_down = if matches!(scroll_down, ViewportDecision::Keep)
+            && !point_beyond_visible_span
+            && self.window_start > self.accessible_start
+            && self
+                .tall_point_row_context
+                .is_some_and(|ctx| ctx.force_start)
+            && let Some(row_idx) = point_row_index
+        {
+            let capacity = self.window_row_capacity();
+            let effective_margin = self.scroll_margin.lines(capacity as i64);
+            if effective_margin > 0 && (row_idx as i64) < effective_margin {
+                let lines_back = effective_margin - (row_idx as i64);
+                let lines_above_point = self.scroll_policy.backward_scroll(
+                    lines_back,
+                    true,
+                    capacity,
+                    self.scroll_margin,
+                );
+                let fallback_window_start =
+                    crate::buffer_source::window_source::ResolvedWindowStart::from_layout_charpos(
+                        line_start_above(
+                            self.point_charpos,
+                            lines_above_point,
+                            self.accessible_start,
+                            self.buf_access,
+                        ),
+                    );
+                ViewportDecision::PlaceRelativeToPoint {
+                    lines_above_point,
+                    fallback_window_start,
+                }
+            } else {
+                scroll_down
+            }
+        } else {
+            scroll_down
+        };
         let point_line_window_start = if point_row_fully_visible {
             None
         } else {
@@ -1172,15 +1207,50 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
             )
         };
 
+        let forced_start_point_charpos = self.forced_start_middle_row_start();
+
         TextWindowVisibilityRetryOutcome {
             start,
             visible_end_lisp,
             visible_progress,
             point_beyond_visible_span,
+            forced_start_point_charpos,
             scroll_down,
             point_row_window_start,
             point_line_window_start,
         }
+    }
+
+    /// GNU `redisplay_window` `force_start` point target (`src/xdisp.c:3522-3523,
+    /// 20803, 20866-20872`): when `w->cursor.vpos < 0` on a forced window start,
+    /// `new_vpos = window_box_height (w) / 2` (excluding header/tab/mode lines),
+    /// while `MATRIX_ROW_BOTTOM_Y (row) = row->y + row->height` is window-relative
+    /// and ALREADY includes tab-line + header-line height (`text_area_top`). Walk
+    /// from the first text row while `MATRIX_ROW_BOTTOM_Y (row) < new_vpos &&
+    /// !row->ends_at_zv_p`, and move point to `MATRIX_ROW_START_CHARPOS (row)`.
+    fn forced_start_middle_row_start(&self) -> Option<i64> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let text_area_height = self.text_area_bottom.saturating_sub(self.text_area_top);
+        let new_vpos = text_area_height / 2;
+        let mut idx = 0usize;
+        while idx + 1 < self.rows.len()
+            && self.rows[idx].y.saturating_add(self.rows[idx].height) < new_vpos
+        {
+            idx += 1;
+        }
+        self.rows
+            .get(idx)
+            .and_then(|row| row.start_buffer_pos)
+            .or_else(|| {
+                self.rows[..=idx]
+                    .iter()
+                    .rev()
+                    .find_map(|row| row.start_buffer_pos)
+            })
+            .or_else(|| self.rows.iter().find_map(|row| row.start_buffer_pos))
+            .map(crate::coords::lisp_char_pos_to_layout_i64)
     }
 
     /// New window start when point laid out below the bottom scroll margin —
@@ -1494,9 +1564,12 @@ impl TextWindowVisibilityRetryOutcome {
         self.visible_end_lisp
     }
 
-    #[cfg(test)]
     pub(crate) fn point_beyond_visible_span(&self) -> bool {
         self.point_beyond_visible_span
+    }
+
+    pub(crate) fn forced_start_point_charpos(&self) -> Option<i64> {
+        self.forced_start_point_charpos
     }
 
     pub(crate) fn scroll_down_window_start(&self) -> Option<i64> {

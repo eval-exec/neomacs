@@ -78,6 +78,22 @@ impl Context {
         self.republish_owner_mirrors();
     }
 
+    /// Raw backing value of `quit-flag` for this owner (owner's default slab
+    /// binding if any, else canonical raw `LispObjFwd`), without projecting
+    /// an unconsumed `QuitRequest` into `self.quit_flag`.
+    #[inline]
+    pub(crate) fn raw_owner_or_canonical_quit_flag(&self) -> Value {
+        if let Some(binding) = self.owner_default_binding(self.quit_flag_symbol) {
+            return binding.bound().unwrap_or(Value::NIL);
+        }
+        self.obarray
+            .canonical_value_raw(
+                neovm_value::symbol::CanonicalAccess::STORAGE,
+                self.quit_flag_symbol,
+            )
+            .unwrap_or(Value::NIL)
+    }
+
     /// Republish every host mirror and the debugger header from what this
     /// owner sees now. Allocates nothing, so admission's commit runs it too.
     pub(crate) fn republish_owner_mirrors(&mut self) {
@@ -88,9 +104,13 @@ impl Context {
                 word &= word - 1;
                 // SAFETY: round-trip of an interned id stored in the owner mirror (peer seal N8).
                 let id = unsafe { SymId::from_raw((word_index * 64 + bit) as u32) };
-                let visible = match self.find_symbol_value_by_id(id) {
-                    Ok(SymbolValueLookup::Bound(value)) => value,
-                    _ => Value::NIL,
+                let visible = if id == self.quit_flag_symbol {
+                    self.raw_owner_or_canonical_quit_flag()
+                } else {
+                    match self.find_symbol_value_by_id(id) {
+                        Ok(SymbolValueLookup::Bound(value)) => value,
+                        _ => Value::NIL,
+                    }
                 };
                 self.sync_cached_runtime_binding_by_id(id, visible);
                 self.sync_keyboard_runtime_binding_by_id(id, visible);
@@ -115,6 +135,7 @@ impl Context {
         });
         if has_display_binding {
             self.display_var_change_count = self.display_var_change_count.wrapping_add(1);
+            self.invalidate_display_var_fingerprint_memo();
         }
     }
 

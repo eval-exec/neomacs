@@ -189,7 +189,8 @@ use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::display::gui_window_system_symbol;
 use neovm_core::emacs_core::display_host::{
     AvailableFontFamilyName, FontCoverage, FontCoverageRequest, FontCoverageTarget,
-    FontEntityHandle, FontResolveRequest, FrameFontRequest, XwidgetScriptRequestId,
+    FontEntityHandle, FontGlyphMetricsRepr, FontGlyphMetricsRequest, FontResolveRequest,
+    FrameFontRequest, XwidgetScriptRequestId,
 };
 #[cfg(feature = "neo-term")]
 use neovm_core::emacs_core::display_host::{
@@ -1528,6 +1529,8 @@ struct PrimaryWindowDisplayHost {
     requested_frame_shader: Mutex<Option<RequestedFrameShader>>,
     #[cfg(feature = "neo-term")]
     terminal_state: TerminalHostState,
+    #[cfg(target_os = "linux")]
+    x11_monitor_tracker: Option<neomacs_display_runtime::render_thread::X11MonitorTracker>,
 }
 
 /// The native primary can be assigned once, and a retired assignment cannot
@@ -1888,6 +1891,16 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             ));
         }
         Ok(Some(identity.clone()))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn refresh_monitor_workareas(
+        &mut self,
+        monitors: &mut [neovm_core::emacs_core::builtins::NeomacsMonitorInfo],
+    ) {
+        if let Some(tracker) = self.x11_monitor_tracker.as_mut() {
+            tracker.refresh_monitor_workareas(monitors);
+        }
     }
 
     fn fail_pending_gui_startup(&mut self, error: String) -> bool {
@@ -2660,6 +2673,18 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
+    fn set_gui_frame_pointer_visible(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        visible: bool,
+    ) -> Result<(), String> {
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetFramePointerVisible { frame, visible }),
+            "failed to update GUI frame pointer visibility",
+        )
+    }
+
     fn set_gui_frame_title(
         &mut self,
         frame_id: neovm_core::window::FrameId,
@@ -2916,6 +2941,12 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         }))
     }
 
+    fn clear_face_cache(&mut self, thoroughly: bool) {
+        if let Some(metrics) = self.font_metrics.as_mut() {
+            metrics.clear_face_cache(thoroughly);
+        }
+    }
+
     fn resolve_font_for_spec(
         &mut self,
         request: FontSpecResolveRequest,
@@ -3013,6 +3044,36 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             Some(false) => FontCoverage::Absent,
             None => FontCoverage::NeedsOpening,
         })
+    }
+
+    fn font_glyph_metrics(
+        &mut self,
+        request: FontGlyphMetricsRequest,
+    ) -> Result<Vec<Option<FontGlyphMetricsRepr>>, String> {
+        let characters: Vec<_> = request.characters.iter().map(|ch| ch.code()).collect();
+        let metrics = self
+            .synchronized_font_metrics()
+            .font_glyph_metrics_in_identity(
+                &request.identity,
+                request.pixel_size.get() as f32,
+                &characters,
+            )?;
+        Ok(metrics
+            .into_iter()
+            .map(|metrics| {
+                metrics.map(|metrics| {
+                    let extents = metrics.extents;
+                    FontGlyphMetricsRepr {
+                        code: metrics.code,
+                        width: extents.advance_px.round() as i64,
+                        lbearing: extents.lbearing_px.round() as i64,
+                        rbearing: extents.rbearing_px.round() as i64,
+                        ascent: extents.ascent_px.round() as i64,
+                        descent: extents.descent_px.round() as i64,
+                    }
+                })
+            })
+            .collect())
     }
 
     fn font_opening_pixel_size(
@@ -3960,8 +4021,7 @@ fn frame_host_title(eval: &mut Context, frame_id: FrameId) -> LispString {
 #[cfg(test)]
 fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
     if eval
-        .display_host
-        .as_ref()
+        .local_display_host_ref()
         .is_none_or(|host| !host.opening_gui_frame_pending())
     {
         return Ok(());
@@ -4001,21 +4061,21 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
         eval.builtin_var_value_by_name("frame-alpha-lower-limit")
             .unwrap_or(Value::fixnum(20)),
     );
-    let Some(host) = eval.display_host.as_mut() else {
-        return Ok(());
-    };
-    host.set_gui_frame_alpha(frame_id, alpha, limit)?;
-    host.realize_gui_frame(GuiFrameHostRequest {
-        resize_request_id: None,
-        frame_id,
-        width,
-        height,
-        title,
-        geometry_hints,
-        visibility,
-        decorated,
-        fullscreen,
+    eval.with_local_display_host(|_ctx, host| {
+        host.set_gui_frame_alpha(frame_id, alpha, limit)?;
+        host.realize_gui_frame(GuiFrameHostRequest {
+            resize_request_id: None,
+            frame_id,
+            width,
+            height,
+            title,
+            geometry_hints,
+            visibility,
+            decorated,
+            fullscreen,
+        })
     })
+    .unwrap_or(Ok(()))
 }
 
 fn sync_gui_frame_title(eval: &mut Context, frame_id: FrameId) {
@@ -4029,9 +4089,9 @@ fn sync_gui_frame_title(eval: &mut Context, frame_id: FrameId) {
     if eval.has_mode_line_display_flow() {
         return;
     }
-    if let Some(host) = eval.display_host.as_mut() {
+    eval.with_local_display_host(|_ctx, host| {
         let _ = host.set_gui_frame_title(frame_id, title);
-    }
+    });
 }
 
 #[cfg(test)]
@@ -4280,9 +4340,9 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
             // chrome sync must not consume a pending unused-font opening.
             neovm_core::emacs_core::window_cmds::adjust_frame_glyph_matrices(eval, frame_id);
         }
-        if let Some(host) = eval.display_host.as_mut() {
+        eval.with_local_display_host(|_ctx, host| {
             let _ = host.set_gui_frame_geometry_hints(frame_id, hints);
-        }
+        });
     }
 }
 
@@ -4976,6 +5036,13 @@ fn run_gui_evaluator_worker(
     let BootstrapDisplayKind::Gui { identity, .. } = &bootstrap_display.kind else {
         unreachable!("GUI evaluator requires graphical bootstrap configuration");
     };
+    #[cfg(target_os = "linux")]
+    let x11_monitor_tracker =
+        if identity.backend() == neomacs_display_protocol::GraphicalBackend::X11 {
+            neomacs_display_runtime::render_thread::X11MonitorTracker::connect(identity.x_display())
+        } else {
+            None
+        };
     if startup.daemon.is_none() {
         evaluator.initialize_graphical_terminal(identity.clone());
         // Seed after loading the image, on its Lisp owner thread. GNU's
@@ -5063,6 +5130,8 @@ fn run_gui_evaluator_worker(
         requested_frame_shader: Mutex::new(None),
         #[cfg(feature = "neo-term")]
         terminal_state: TerminalHostState::new(shared_terminals),
+        #[cfg(target_os = "linux")]
+        x11_monitor_tracker,
     }));
     let secondary_ttys = secondary_tty::SecondaryTtyRegistry::default();
     let display_input_rx = emacs_comms.input_rx;
@@ -5879,6 +5948,8 @@ pub unsafe fn run(mode: RuntimeMode) {
         // this must NOT run there -- `baud-rate' stays at the 0 the bootstrap
         // seeded, which is what GNU reports.
         evaluator.set_variable("baud-rate", Value::fixnum(tty_init::detect_baud_rate()));
+        #[cfg(windows)]
+        tty_init::initialize_w32_console_state(&mut evaluator);
     } else {
         reset_terminal_host();
         reset_terminal_runtime();
@@ -6028,7 +6099,7 @@ pub unsafe fn run(mode: RuntimeMode) {
                 .filter(|_| startup.daemon.is_none())
             {
                 frame.displays_chrome = true;
-                frame.sync_window_area_bounds();
+                frame.resize_pixelwise(frame.width, frame.height);
             }
 
             // Connect the evaluator at the original post-frontend step.

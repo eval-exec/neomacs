@@ -61,11 +61,10 @@ pub(crate) fn publish_frame_switch(
     eval: &mut crate::emacs_core::eval::Context,
     frame: neovm_value::display_vocab::FrameId,
 ) {
-    if !crate::emacs_core::eval::gnu_redisplay_hooks_enabled()
-        || eval
-            .frame_manager()
-            .selected_frame()
-            .is_some_and(|selected| selected.id == frame)
+    if eval
+        .frame_manager()
+        .selected_frame()
+        .is_some_and(|selected| selected.id == frame)
     {
         return;
     }
@@ -129,10 +128,11 @@ pub(crate) fn publish_expired_buffer(
     eval: &mut crate::emacs_core::eval::Context,
     buffer: crate::buffer::BufferId,
 ) {
-    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled()
-        && eval.edit.buffers.get(buffer).is_some_and(|buffer| {
-            buffer.total_char_len().get() != 0 || !buffer.overlays().is_empty()
-        })
+    if eval
+        .edit
+        .buffers
+        .get(buffer)
+        .is_some_and(|buffer| buffer.total_char_len().get() != 0 || !buffer.overlays().is_empty())
     {
         eval.gnu_mark_buffer_redisplay(buffer);
     }

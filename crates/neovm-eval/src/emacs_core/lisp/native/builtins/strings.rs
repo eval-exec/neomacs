@@ -3642,7 +3642,9 @@ pub fn builtin_bitmap_spec_p(args: Vec<Value>) -> EvalResult {
 #[doc(hidden)]
 pub fn builtin_clear_face_cache(ctx: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
     expect_max_args("clear-face-cache", &args, 1)?;
+    let thoroughly = args.first().copied().is_some_and(Value::is_truthy);
     ctx.face_change_count += 1;
+    let _ = ctx.with_local_display_host(|_, host| host.clear_face_cache(thoroughly));
     Ok(Value::NIL)
 }
 

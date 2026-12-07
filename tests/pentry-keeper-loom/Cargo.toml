@@ -38,3 +38,7 @@ path = "tests/tsan_scaffold.rs"
 [[test]]
 name = "parallel_select"
 path = "tests/parallel_select.rs"
+
+[[test]]
+name = "parallel_host_service"
+path = "tests/parallel_host_service.rs"

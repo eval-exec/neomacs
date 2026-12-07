@@ -1,7 +1,7 @@
 //! Shared oracle helpers for Elisp unit tests.
 //!
 //! These helpers are intentionally test-only. The default snapshot mode only
-//! requires a Neomacs release binary at `target/release/neomacs` (or
+//! requires a fresh-built Neomacs runtime at `target/release-fast/neomacs` (or
 //! `NEOVM_BINARY_PATH`). Live oracle modes also require GNU Emacs on PATH (or
 //! via `NEOVM_FORCE_ORACLE_PATH`).
 
@@ -448,7 +448,7 @@ fn oracle_emacs_available() -> bool {
 pub(crate) fn neomacs_binary_path() -> String {
     let path = std::env::var("NEOVM_BINARY_PATH").unwrap_or_else(|_| {
         oracle_sandbox::project_root()
-            .join("target/release/neomacs")
+            .join("target/release-fast/neomacs")
             .to_string_lossy()
             .into_owned()
     });

@@ -166,15 +166,16 @@ for STABLE-SECONDS when non-nil), bounded by TIMEOUT-SECONDS."
 (defun image-api-cache ()
   ;; GNU frees the frame image cache on the caller's thread; the shared-cache
   ;; frontend must make the same post-invalidation total visible immediately.
+  ;; Disable the tool bar and clear startup chrome icons before measuring so
+  ;; asynchronous toolbar icon uploads cannot land inside the measured deltas
+  ;; under CPU load.
   (let ((buf (get-buffer-create "*image-api-cache*")))
+    (tool-bar-mode -1)
     (switch-to-buffer buf)
     (erase-buffer)
     (redisplay t)
-    ;; State-gate on startup chrome icon residency rather than a blind 0.3s
-    ;; sleep: under parallel load, async GPU startup plus toolbar icon upload
-    ;; can exceed 0.3s, which would otherwise let toolbar bytes land inside
-    ;; the first image's delta window.
-    (let* ((base (image-api-wait-cache-size (lambda (n) (> n 0)) 0.3 10.0))
+    (clear-image-cache t)
+    (let* ((base (image-cache-size))
            (img (create-image (base64-decode-string image-api-png) 'png t :scale 1))
            (aimg (create-image (base64-decode-string image-api-alpha-png) 'png t :scale 1)))
       (goto-char (point-max))
@@ -191,6 +192,63 @@ for STABLE-SECONDS when non-nil), bounded by TIMEOUT-SECONDS."
                (flush-immediate (progn (image-flush img t) (image-cache-size)))
                (clear-immediate (progn (clear-image-cache t) (image-cache-size))))
           (list plain masked (- flush-immediate after-alpha) clear-immediate))))))
+
+(defun image-api-toolbar-cache ()
+  ;; GNU src/xdisp.c:15648 (`update_tool_bar`), lisp/tool-bar.el:189
+  ;; (`image-mask-p`), src/gtkutil.c:5853 (`update_frame_tool_bar`), and
+  ;; src/image.c:243,2479-2485 (`image_size_in_bytes` under USE_CAIRO):
+  ;; - With `tool-bar-mode' enabled, startup toolbar images enter
+  ;;   `image-cache-size' synchronously during `(redisplay t)' with exact
+  ;;   pixmap + Cairo A8 mask byte accounting (28224 = 22560 + 5664) and no
+  ;;   later asynchronous chrome growth.
+  ;; - Explicit `:mask heuristic' and binary-tRNS clipping masks add Cairo A8
+  ;;   mask bytes (`height * ((width + 3) & ~3)'), while `:mask nil' and
+  ;;   continuous-alpha RGBA images add 0 mask bytes.
+  ;; - `(clear-image-cache t)' followed by `(redisplay t)' on an empty buffer
+  ;;   stays 0 rather than re-inflating from chrome textures.
+  (let* ((before (image-cache-size))
+         (after-r1 (progn (redisplay t) (image-cache-size)))
+         (after-sit (progn (sit-for 0.5) (image-cache-size)))
+         (buf (get-buffer-create "*image-api-toolbar-cache*"))
+         (trns-bin-bytes
+          (base64-decode-string
+           "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAMAAADD/I+4AAAABlBMVEX/AAAA/wDSh+9xAAAAAnRSTlMA/1uRIrUAAAALSURBVHicY2BgBAAABAACv3o/SgAAAABJRU5ErkJggg=="))
+         (img-plain (create-image (base64-decode-string image-api-png) 'png t :scale 1))
+         (img-heur (create-image (base64-decode-string image-api-png) 'png t :scale 1 :mask 'heuristic))
+         (img-trns-mask (create-image trns-bin-bytes 'png t :scale 1))
+         (img-trns-nomask (create-image trns-bin-bytes 'png t :scale 1 :mask nil))
+         (img-rgba (create-image (base64-decode-string image-api-alpha-png) 'png t :scale 1))
+         (measure-insert-flush
+          (lambda (spec base)
+            (switch-to-buffer buf)
+            (erase-buffer)
+            (insert-image spec)
+            (redisplay t)
+            (let* ((after-ins (image-api-wait-cache-size (lambda (n) (> n base)) 0.0 10.0))
+                   (ins-delta (- after-ins base))
+                   (flush-delta (- (progn (image-flush spec t) (image-cache-size)) after-ins)))
+              (erase-buffer)
+              (redisplay t)
+              (list ins-delta flush-delta))))
+         (plain-res (funcall measure-insert-flush img-plain after-sit))
+         (heur-res (funcall measure-insert-flush img-heur after-sit))
+         (trns-mask-res (funcall measure-insert-flush img-trns-mask after-sit))
+         (trns-nomask-res (funcall measure-insert-flush img-trns-nomask after-sit))
+         (rgba-res (funcall measure-insert-flush img-rgba after-sit))
+         (after-clear (progn (clear-image-cache t) (image-cache-size)))
+         (after-clear-r (progn (redisplay t) (image-cache-size)))
+         (after-clear-sit (progn (sit-for 0.5) (image-cache-size))))
+    (list before
+          after-r1
+          after-sit
+          plain-res
+          heur-res
+          trns-mask-res
+          trns-nomask-res
+          rgba-res
+          after-clear
+          after-clear-r
+          after-clear-sit)))
 
 (defun image-api-cancel ()
   ;; A decode may still be in flight when the cache is freed.  GNU frees and
@@ -336,6 +394,7 @@ for STABLE-SECONDS when non-nil), bounded by TIMEOUT-SECONDS."
        ("tiff" (image-api-tiff))
        ("tiff-links" (image-api-tiff-damaged-links))
        ("cache" (image-api-cache))
+       ("toolbar-cache" (image-api-toolbar-cache))
        ("cancel" (image-api-cancel))
        ("failed" (image-api-failed))
        (_ (error "Unknown image API case: %s" case))))

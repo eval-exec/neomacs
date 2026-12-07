@@ -7,4 +7,4 @@ TMPHOME="$(mktemp -d "${TMPDIR:-/tmp}/neomacs-pkgtest.XXXXXX")"
 export HOME="$TMPHOME"
 cleanup() { rm -rf "$TMPHOME"; }
 trap cleanup EXIT
-exec ./target/release/neomacs -Q -l test/neomacs/package-archive-test.el
+exec ./target/release-fast/neomacs -Q -l test/neomacs/package-archive-test.el

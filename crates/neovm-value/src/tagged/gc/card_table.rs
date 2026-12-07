@@ -20,12 +20,17 @@
 //! with every mutator stopped.
 
 use std::alloc::{self, Layout};
+use std::marker::PhantomData;
 use std::mem::size_of;
+use std::ptr::NonNull;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
-use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU8, Ordering};
+
+use super::HeapIdentity;
+use super::stopped_world_proof::StoppedWorldProof;
 
 /// log2 of the card size: 512 bytes, 32 cons cells.
 #[doc(hidden)]
@@ -126,14 +131,48 @@ impl ChunkSlot {
 }
 
 /// Heap-owned zeroed byte table; its address is fixed for the heap's life.
+///
+/// Mutator-side writes and single-card queries use [`AtomicU8`] (`Relaxed`) so
+/// `&CardTable` is `Sync` and data-race-free. Wide non-atomic word scans and
+/// clears are exposed ONLY through [`StoppedCardTableView`] (requiring a live
+/// [`StoppedWorldProof`] matching `heap_identity`) and
+/// [`CardTable::clear_slot_world_stopped`] (requiring `&mut self` plus that
+/// same proof).
 pub(crate) struct CardTable {
     bytes: NonNull<AtomicU8>,
+    heap_identity: HeapIdentity,
 }
 
-// SAFETY: the table is a fixed allocation of atomic bytes; every access goes
-// through `AtomicU8`, and the allocation lives until the owning heap drops it.
+// SAFETY: the table is a fixed allocation of atomic bytes; every `&self`
+// access without a `StoppedWorldProof` goes through `AtomicU8`, and the
+// allocation lives until the owning heap drops it. Wide non-atomic reads and
+// clears are gated on `&StoppedWorldProof` for `self.heap_identity`, which
+// guarantees all mutators are stopped with happens-before synchronization.
 unsafe impl Send for CardTable {}
 unsafe impl Sync for CardTable {}
+
+/// Non-escaping, thread-confined, copy-out-only wide view of a [`CardTable`],
+/// authorized by a live [`StoppedWorldProof`] for the owning [`TaggedHeap`].
+///
+/// Two mechanisms together keep plain `&[u64]` reads through this view free of
+/// both data races and aliasing UB:
+/// - **Other threads:** construction requires `&'a StoppedWorldProof<'stop>`
+///   whose `heap_identity()` matches `CardTable::heap_identity`, proving every
+///   other thread (mutators, JIT compiled card stores, background workers) is
+///   stopped with a happens-before edge from every prior `AtomicU8::store` and
+///   cannot write during `'a`.
+/// - **Same thread:** this view is `!Send + !Sync + !Clone + !Copy`, keeps its
+///   internal slice helpers private and bounded by `&self`, and exposes only
+///   pure copy-out methods (`collect_dirty_slots`, `dirty_cards`) that neither
+///   return references into the table nor invoke caller callbacks, so no
+///   same-thread `mark` / `mark_owner_card` / store can interleave with a live
+///   wide slice.
+pub(crate) struct StoppedCardTableView<'a> {
+    cards: &'a CardTable,
+    _not_send_sync: PhantomData<Rc<()>>,
+}
+
+static_assertions::assert_not_impl_any!(StoppedCardTableView<'static>: Send, Sync, Clone, Copy);
 
 impl CardTable {
     fn layout() -> Layout {
@@ -141,13 +180,34 @@ impl CardTable {
             .expect("card table layout")
     }
 
-    pub(crate) fn new() -> Self {
+    fn alloc_with_identity(heap_identity: HeapIdentity) -> Self {
         let layout = Self::layout();
         // SAFETY: non-zero size; zero is CARD_CLEAN for every byte.
         let raw = unsafe { alloc::alloc_zeroed(layout) };
         let bytes = NonNull::new(raw.cast::<AtomicU8>())
             .unwrap_or_else(|| alloc::handle_alloc_error(layout));
-        Self { bytes }
+        Self {
+            bytes,
+            heap_identity,
+        }
+    }
+
+    /// Construct a card table bound to `heap`'s permanent [`HeapIdentity`].
+    /// Requires `generational::CardTableInstallGrant` (constructible only
+    /// inside `tagged::gc::generational`) and extracts the identity directly
+    /// from `heap`, so no other module can mint a `CardTable` or supply an
+    /// arbitrary identity.
+    pub(super) fn new_for_heap(
+        heap: &super::TaggedHeap,
+        _grant: super::generational::CardTableInstallGrant,
+    ) -> Self {
+        Self::alloc_with_identity(heap.heap_identity())
+    }
+
+    /// Test-support constructor for standalone card-table unit tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn new_for_test(heap_identity: HeapIdentity) -> Self {
+        Self::alloc_with_identity(heap_identity)
     }
 
     /// The table's fixed address, which compiled cons stores index.
@@ -165,20 +225,9 @@ impl CardTable {
             Self::TOTAL_BYTES
         );
         // SAFETY: `index < Self::TOTAL_BYTES` is within the live allocation
-        // owned by `self`; every read and write in the table uses `AtomicU8`.
+        // owned by `self`; every `&self` access without a `StoppedWorldProof`
+        // uses `AtomicU8`.
         unsafe { &*self.bytes.as_ptr().add(index) }
-    }
-
-    #[inline(always)]
-    fn slice_range(&self, start: usize, len: usize) -> &[AtomicU8] {
-        assert!(
-            start <= Self::TOTAL_BYTES && len <= Self::TOTAL_BYTES - start,
-            "card table slice range {start}..+{len} exceeds {}",
-            Self::TOTAL_BYTES
-        );
-        // SAFETY: `start..start + len` lies within the live allocation owned
-        // by `self`; every read and write in the table uses `AtomicU8`.
-        unsafe { std::slice::from_raw_parts(self.bytes.as_ptr().add(start), len) }
     }
 
     #[inline(always)]
@@ -201,24 +250,145 @@ impl CardTable {
         self.byte(card_index(owner_addr)).load(Ordering::Relaxed) != CARD_CLEAN
     }
 
+    /// Open a read-only wide-word view of this card table, authorized by a
+    /// live [`StoppedWorldProof`] for the owning heap.
+    ///
+    /// # Panics
+    /// Panics if `stopped` belongs to a different [`HeapIdentity`].
+    #[inline]
+    pub(crate) fn world_stopped_view<'a, 'stop>(
+        &'a self,
+        stopped: &'a StoppedWorldProof<'stop>,
+    ) -> StoppedCardTableView<'a> {
+        assert_eq!(
+            stopped.heap_identity(),
+            self.heap_identity,
+            "CardTable::world_stopped_view: StoppedWorldProof belongs to a different TaggedHeap"
+        );
+        StoppedCardTableView {
+            cards: self,
+            _not_send_sync: PhantomData,
+        }
+    }
+
+    /// Clean SLOT's summary and all 128 of its cards with every mutator
+    /// stopped. Taking `&mut self` statically excludes any live
+    /// [`StoppedCardTableView`] borrow, while `stopped` guarantees all
+    /// mutators of this heap are stopped with happens-before synchronization.
+    ///
+    /// # Panics
+    /// Panics if `stopped` belongs to a different [`HeapIdentity`].
+    #[inline]
+    pub(crate) fn clear_slot_world_stopped(
+        &mut self,
+        stopped: &StoppedWorldProof<'_>,
+        slot: ChunkSlot,
+    ) {
+        assert_eq!(
+            stopped.heap_identity(),
+            self.heap_identity,
+            "CardTable::clear_slot_world_stopped: StoppedWorldProof belongs to a different TaggedHeap"
+        );
+        let summary_offset = CHUNK_SUMMARY_OFFSET + slot.0 as usize;
+        let first_card = slot.first_card();
+        debug_assert!(summary_offset < Self::TOTAL_BYTES);
+        debug_assert!(first_card + CHUNK_CARDS <= CARD_TABLE_BYTES);
+        // SAFETY:
+        // - Both `summary_offset` and `first_card..first_card + CHUNK_CARDS`
+        //   lie within the live allocation owned by `self`.
+        // - `stopped` (`&StoppedWorldProof` matching `self.heap_identity`) is
+        //   the synchronization invariant that excludes every raw-pointer
+        //   mutator/JIT alias (`TaggedHeap::card_table_base_0..7`,
+        //   `ConsCatalog.card_base`, and Cranelift JIT plain stores in
+        //   `emit_card_mark`), establishing a happens-before edge from all
+        //   prior card marks and synchronizing-with any mark after the stop
+        //   ends.
+        // - `&mut self` additionally excludes any live Rust `&CardTable` or
+        //   `StoppedCardTableView` borrow on the collector thread.
+        unsafe {
+            let base = self.bytes.as_ptr().cast::<u8>();
+            *base.add(summary_offset) = CARD_CLEAN;
+            std::ptr::write_bytes(base.add(first_card), CARD_CLEAN, CHUNK_CARDS);
+        }
+    }
+
+    /// Clean one card, leaving its chunk summary dirty (tests: the collector
+    /// cleans whole chunks).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn clear(&self, owner_addr: usize) {
+        self.byte(card_index(owner_addr))
+            .store(CARD_CLEAN, Ordering::Relaxed);
+    }
+}
+
+impl<'a> StoppedCardTableView<'a> {
+    /// All 8,192 summary words (64 KiB, 64-byte aligned). Byte `k` of word `w`
+    /// in little-endian order is summary slot `8 * w + k`.
+    ///
+    /// Private and tied to `&self` (never `'a`): only copy-out methods on
+    /// `StoppedCardTableView` may read through this slice, so no same-thread
+    /// card mark can execute while the shared slice is live.
+    #[inline(always)]
+    fn summary_words(&self) -> &[u64] {
+        const SUMMARY_WORDS: usize = CHUNK_SUMMARY_BYTES / size_of::<u64>();
+        // SAFETY:
+        // - `self.cards.bytes` is 64-byte aligned with length `TOTAL_BYTES`,
+        //   and `CHUNK_SUMMARY_OFFSET` is 64-byte aligned (compile-time
+        //   asserted), so `bytes + CHUNK_SUMMARY_OFFSET` is aligned for `u64`
+        //   and covers `SUMMARY_WORDS` initialized `u64` words.
+        // - Construction of `StoppedCardTableView` required a live
+        //   `&'a StoppedWorldProof` for `self.cards.heap_identity`, excluding
+        //   all other threads' mutator/JIT writes with happens-before
+        //   synchronization.
+        // - This helper is private and only called inside pure copy-out
+        //   methods that neither invoke callbacks nor mark cards, excluding
+        //   same-thread writes while the slice is live.
+        unsafe {
+            std::slice::from_raw_parts(
+                self.cards
+                    .bytes
+                    .as_ptr()
+                    .cast_const()
+                    .add(CHUNK_SUMMARY_OFFSET)
+                    .cast::<u64>(),
+                SUMMARY_WORDS,
+            )
+        }
+    }
+
+    /// The 16 card words (128 card bytes, 64-byte aligned) of `slot`.
+    ///
+    /// Private and tied to `&self` (never `'a`); see `summary_words`.
+    #[inline(always)]
+    fn card_words(&self, slot: ChunkSlot) -> &[u64; CHUNK_CARD_WORDS] {
+        let first_card = slot.first_card();
+        debug_assert!(first_card + CHUNK_CARDS <= CARD_TABLE_BYTES);
+        // SAFETY: `first_card` is a multiple of `CHUNK_CARDS` (128), so
+        // `bytes + first_card` is 64-byte aligned and in bounds for
+        // `[u64; CHUNK_CARD_WORDS]`; cross-thread and same-thread exclusion as
+        // in `summary_words`.
+        unsafe {
+            &*self
+                .cards
+                .bytes
+                .as_ptr()
+                .cast_const()
+                .add(first_card)
+                .cast::<[u64; CHUNK_CARD_WORDS]>()
+        }
+    }
+
     /// The 128 card bytes of SLOT, or `None` when every one is clean, packed
-    /// into sixteen little-endian words. Uses `AtomicU8` Relaxed loads so
-    /// `&CardTable` remains data-race-free under `Sync`; calling with every
-    /// mutator stopped observes a quiescent snapshot.
+    /// into sixteen little-endian words.
     #[inline]
     pub(crate) fn dirty_cards(&self, slot: ChunkSlot) -> Option<ChunkCards> {
-        const WORD_BYTES: usize = size_of::<u64>();
-        let cards = self.slice_range(slot.first_card(), CHUNK_CARDS);
+        let raw = *self.card_words(slot);
         let mut packed = [0u64; CHUNK_CARD_WORDS];
         let mut any = 0u64;
-        for (dst, chunk) in packed.iter_mut().zip(cards.chunks_exact(WORD_BYTES)) {
-            let mut bytes = [0u8; WORD_BYTES];
-            for (byte_dst, atomic) in bytes.iter_mut().zip(chunk) {
-                *byte_dst = atomic.load(Ordering::Relaxed);
-            }
-            let word = u64::from_le_bytes(bytes);
-            *dst = word;
-            any |= word;
+        for (dst, word) in packed.iter_mut().zip(raw) {
+            let le = u64::from_le(word);
+            *dst = le;
+            any |= le;
         }
         if any == 0 {
             return None;
@@ -226,29 +396,16 @@ impl CardTable {
         Some(ChunkCards(packed))
     }
 
-    /// Clean SLOT's summary and every one of its cards via `AtomicU8` Relaxed
-    /// stores (data-race-free under `Sync`; called by the collector with every
-    /// mutator stopped so no concurrent mark is lost).
-    #[inline]
-    pub(crate) fn clear_slot(&self, slot: ChunkSlot) {
-        self.summary(slot).store(CARD_CLEAN, Ordering::Relaxed);
-        let cards = self.slice_range(slot.first_card(), CHUNK_CARDS);
-        for byte in cards {
-            byte.store(CARD_CLEAN, Ordering::Relaxed);
-        }
-    }
-
     /// Append every slot whose summary is dirty to OUT, in slot order. The
-    /// 64 KiB of summaries are scanned a cache line (eight words) at a time
-    /// via `AtomicU8` Relaxed loads so `&CardTable` remains data-race-free
-    /// under `Sync`.
+    /// 64 KiB of summaries are scanned a 64-byte cache line (eight `u64`
+    /// words) at a time under the world-stopped proof.
     pub(crate) fn collect_dirty_slots(&self, out: &mut Vec<ChunkSlot>) {
         self.collect_dirty_slots_in_lines(0..CHUNK_SUMMARY_BYTES / 64, out);
     }
 
-    /// Scan summary cache lines `lines` (each 64 summary bytes) via `AtomicU8`
-    /// Relaxed loads. Factored out so Miri can exercise the exact production
-    /// summary-scan loop concurrently with `mark()` on a bounded line range.
+    /// Scan summary cache lines `lines` (each 64 summary bytes = 8 `u64`
+    /// words). Factored out so Miri can exercise the exact production wide
+    /// summary-scan loop on a bounded line range.
     pub(super) fn collect_dirty_slots_in_lines(
         &self,
         lines: std::ops::Range<usize>,
@@ -257,34 +414,23 @@ impl CardTable {
         const WORD_BYTES: usize = size_of::<u64>();
         const LINE_WORDS: usize = 8;
         const LINE_BYTES: usize = LINE_WORDS * WORD_BYTES;
-        let total_lines = CHUNK_SUMMARY_BYTES / LINE_BYTES;
+        let summary = self.summary_words();
+        let total_lines = summary.len() / LINE_WORDS;
         assert!(
             lines.end <= total_lines,
             "summary line range {lines:?} exceeds {total_lines}"
         );
-        for line_idx in lines {
-            let line_base = line_idx * LINE_BYTES;
-            let line = self.slice_range(CHUNK_SUMMARY_OFFSET + line_base, LINE_BYTES);
-            let mut words = [0u64; LINE_WORDS];
-            let mut any = 0u64;
-            for (dst, chunk) in words.iter_mut().zip(line.chunks_exact(WORD_BYTES)) {
-                let mut bytes = [0u8; WORD_BYTES];
-                for (byte_dst, atomic) in bytes.iter_mut().zip(chunk) {
-                    *byte_dst = atomic.load(Ordering::Relaxed);
-                }
-                let word = u64::from_le_bytes(bytes);
-                *dst = word;
-                any |= word;
-            }
-            if any == 0 {
-                continue;
-            }
-            for (word_idx, mut bytes) in words.into_iter().enumerate() {
-                while bytes != 0 {
-                    let byte = bytes.trailing_zeros() as usize / 8;
-                    bytes &= !(0xff << (byte * 8));
-                    out.push(ChunkSlot((line_base + word_idx * WORD_BYTES + byte) as u16));
-                }
+        let slice = &summary[lines.start * LINE_WORDS..lines.end * LINE_WORDS];
+        for (rel_idx, chunk) in slice.chunks_exact(LINE_WORDS).enumerate() {
+            // Unrolled 64-byte cache-line OR-reduction: LLVM lowers this to
+            // wide vector loads + OR/PTEST with zero branches on clean lines.
+            let line: &[u64; LINE_WORDS] = chunk.try_into().expect("chunks_exact(8)");
+            let any = (line[0] | line[1])
+                | (line[2] | line[3])
+                | (line[4] | line[5])
+                | (line[6] | line[7]);
+            if any != 0 {
+                push_dirty_line_slots(line, (lines.start + rel_idx) * LINE_BYTES, out);
             }
         }
     }
@@ -296,13 +442,21 @@ impl CardTable {
         self.collect_dirty_slots(&mut slots);
         slots
     }
+}
 
-    /// Clean one card, leaving its chunk summary dirty (tests: the collector
-    /// cleans whole chunks).
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn clear(&self, owner_addr: usize) {
-        self.byte(card_index(owner_addr))
-            .store(CARD_CLEAN, Ordering::Relaxed);
+/// Outlined dirty-line extraction so the hot 64 KiB summary scan loop stays
+/// branchless and free of `Vec::push` register pressure on clean lines.
+#[cold]
+#[inline(never)]
+fn push_dirty_line_slots(line: &[u64; 8], line_base: usize, out: &mut Vec<ChunkSlot>) {
+    const WORD_BYTES: usize = size_of::<u64>();
+    for (word_idx, &raw_word) in line.iter().enumerate() {
+        let mut bytes = u64::from_le(raw_word);
+        while bytes != 0 {
+            let byte = bytes.trailing_zeros() as usize / 8;
+            bytes &= !(0xff << (byte * 8));
+            out.push(ChunkSlot((line_base + word_idx * WORD_BYTES + byte) as u16));
+        }
     }
 }
 
@@ -369,9 +523,9 @@ impl CardSlots {
         self.blocks.get(&slot).map_or(&[], |bases| bases.as_slice())
     }
 
-    /// Replace `dirty` with the slots CARDS reports dirty now. With every
-    /// mutator stopped.
-    pub(crate) fn scan(&mut self, cards: &CardTable) {
+    /// Replace `dirty` with the slots CARDS reports dirty now, under a live
+    /// world-stopped card-table view.
+    pub(crate) fn scan(&mut self, cards: &StoppedCardTableView<'_>) {
         self.dirty.clear();
         cards.collect_dirty_slots(&mut self.dirty);
     }

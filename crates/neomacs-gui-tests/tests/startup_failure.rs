@@ -162,7 +162,7 @@ fn check_pending_gpu(action: GpuStartupAction) {
         .unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut command = Command::new(binary);
     let mut driver_files = manifest.clone().into_os_string();
     command
@@ -550,7 +550,7 @@ fn run_with_pending_font(action: PendingFontAction) -> neomacs_gui_tests::GuiRun
         .unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut plan = GuiTestPlan::new(
         backend,
         &root,
@@ -656,7 +656,7 @@ fn check_lisp_startup_exit_status(status: i32) {
         .unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut plan = GuiTestPlan::new(
         backend,
         &root,
@@ -698,7 +698,7 @@ fn evaluator_image_failure_exits_instead_of_waiting_for_initial_window() {
         .unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut plan = GuiTestPlan::new(
         backend,
         &root,
@@ -750,7 +750,7 @@ fn empty_native_font_catalog_reports_startup_failure_without_a_window() {
         .unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

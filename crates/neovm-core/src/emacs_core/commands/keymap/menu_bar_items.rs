@@ -14,12 +14,22 @@ use crate::window::DisplayFrameManagerExt;
 
 pub(crate) fn builtin_menu_bar_menu_at_x_y(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args_range("menu-bar-menu-at-x-y", &args, 2, 3)?;
+    // GNU `Fmenu_bar_menu_at_x_y` (src/menu.c:1072-1075): decode_any_frame,
+    // then `if (!FRAME_LIVE_P (f)) return Qnil;`.
+    let resolved = {
+        let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+        crate::emacs_core::window_cmds::resolve_any_frame_id_in_state(
+            frames,
+            &mut buffers,
+            args.get(2),
+        )?
+    };
+    let crate::emacs_core::window_cmds::ResolvedFrame::Live(fid) = resolved else {
+        return Ok(Value::NIL);
+    };
     let x = args[0].as_fixnum().unwrap_or(0);
     let mut hpos = 0i64;
-    let frame_id = args
-        .get(2)
-        .and_then(|frame| frame.as_frame_id().map(neovm_value::display_vocab::FrameId))
-        .or_else(|| eval.frame_manager().selected_frame().map(|frame| frame.id));
+    let frame_id = Some(fid);
     if let Some(anchor) = &eval.pending_menu_bar_popup_anchor
         && frame_id.is_none_or(|id| id == anchor.frame_id)
         && let Some(menu_key) = &anchor.menu_key

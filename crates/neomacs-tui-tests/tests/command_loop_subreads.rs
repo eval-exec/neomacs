@@ -505,3 +505,208 @@ fn single_keyboard_quit_aborts_zap_char_read() {
 
     assert_pair_exact_display("single_keyboard_quit_aborts_zap_char_read", &gnu, &neo);
 }
+
+/// GNU Emacs 31.1 runs `window-state-change-functions` via `safe_calln`
+/// (`src/window.c:4018` buffer-local, `src/window.c:4040` global;
+/// `src/eval.c:3229-3242`), NOT `dsafe__call`. When a
+/// `window-state-change-functions` entry calls `read-string` during redisplay,
+/// the minibuffer recursive edit releases `redisplaying_p` (`keyboard.c:739`)
+/// and minibuffer redisplays advance `redisplay_counter`, yet when the hook
+/// returns GNU continues the outer command instead of throwing to `top-level`.
+#[test]
+fn read_string_in_window_state_change_functions_continues_like_gnu() {
+    let init = r#";;; -*- lexical-binding: t; -*-
+(progn
+  (defvar wsc-rs-done nil)
+  (defvar wsc-rs-val nil)
+  (defun wsc-rs-cmd ()
+    (interactive)
+    (let ((buf (get-buffer-create "*wsc-rs*")))
+      (switch-to-buffer buf)
+      (erase-buffer)
+      (setq wsc-rs-done nil wsc-rs-val nil)
+      (let ((window-state-change-functions
+             (list (lambda (_frame)
+                     (unless wsc-rs-done
+                       (setq wsc-rs-done t)
+                       (setq wsc-rs-val (read-string "WSC-PROMPT: ")))))))
+        (let ((res (catch 'top-level
+                     (redisplay t)
+                     'continued)))
+          (insert (format "DONE:%S:%S" res wsc-rs-val))))))
+  (global-set-key (kbd "C-c r") #'wsc-rs-cmd))"#;
+    let init_file = write_shared_temp_file("wsc-rs.el", init);
+    let (mut gnu, mut neo) = boot_pair(&format!("-l {}", init_file.path().display()));
+
+    send_both(&mut gnu, &mut neo, "C-c r");
+    let prompt_visible = |grid: &[String]| grid.iter().any(|row| row.contains("WSC-PROMPT:"));
+    gnu.read_until(Duration::from_secs(6), prompt_visible);
+    neo.read_until(Duration::from_secs(8), prompt_visible);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(200));
+
+    send_both(&mut gnu, &mut neo, "o k RET");
+    let finished = |grid: &[String]| grid.iter().any(|row| row.contains("DONE:"));
+    gnu.read_until(Duration::from_secs(6), finished);
+    neo.read_until(Duration::from_secs(8), finished);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+
+    let gnu_grid = gnu.text_grid();
+    let neo_grid = neo.text_grid();
+    assert!(
+        gnu_grid
+            .iter()
+            .any(|row| row.contains("DONE:continued:\"ok\"")),
+        "GNU oracle must continue after read-string in window-state-change-functions:\n{}",
+        gnu_grid.join("\n")
+    );
+    assert!(
+        neo_grid
+            .iter()
+            .any(|row| row.contains("DONE:continued:\"ok\"")),
+        "Neomacs must continue after read-string in window-state-change-functions like GNU:\n{}",
+        neo_grid.join("\n")
+    );
+    assert_pair_exact_display(
+        "read_string_in_window_state_change_functions_continues_like_gnu",
+        &gnu,
+        &neo,
+    );
+}
+
+/// F1 (#20762): GNU `handle_fontified_prop` (`src/xdisp.c:4723,4747,4751`)
+/// calls `fontification-functions` via `dsafe_call1`, which lets throws unwind
+/// immediately without visiting later unfontified stops or windows.
+#[test]
+fn fontification_throw_unwinds_immediately_like_gnu() {
+    let init = r#";;; -*- lexical-binding: t; -*-
+(progn
+  (defun f1-fontify-throw-cmd ()
+    (interactive)
+    (let ((buf (get-buffer-create "*f1-fontify*"))
+          (res-buf (get-buffer-create "*f1-result*"))
+          (n 0))
+      (with-current-buffer buf
+        (erase-buffer)
+        (insert (make-string 2000 ?a))
+        (goto-char (point-min))
+        (setq-local fontification-functions
+                    (list (lambda (pos)
+                            (setq n (1+ n))
+                            (put-text-property pos (min (point-max) (+ pos 100)) 'fontified t)
+                            (throw 'f1-tag n)))))
+      (switch-to-buffer buf)
+      (let ((caught (catch 'f1-tag (redisplay t) 'no-throw)))
+        (switch-to-buffer res-buf)
+        (erase-buffer)
+        (insert (format "F1-RESULT:(%S %S)" caught n))
+        (redisplay t))))
+  (global-set-key (kbd "C-c f") #'f1-fontify-throw-cmd))"#;
+    let init_file = write_shared_temp_file("f1-fontify.el", init);
+    let (mut gnu, mut neo) = boot_pair(&format!("-l {}", init_file.path().display()));
+
+    send_both(&mut gnu, &mut neo, "C-c f");
+    let finished = |grid: &[String]| grid.iter().any(|row| row.contains("F1-RESULT:"));
+    gnu.read_until(Duration::from_secs(6), finished);
+    neo.read_until(Duration::from_secs(8), finished);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(200));
+
+    let gnu_grid = gnu.text_grid();
+    let neo_grid = neo.text_grid();
+    assert!(
+        gnu_grid.iter().any(|row| row.contains("F1-RESULT:(1 1)")),
+        "GNU oracle must unwind on the first fontification throw:\n{}",
+        gnu_grid.join("\n")
+    );
+    assert!(
+        neo_grid.iter().any(|row| row.contains("F1-RESULT:(1 1)")),
+        "Neomacs must unwind on the first fontification throw like GNU:\n{}",
+        neo_grid.join("\n")
+    );
+    assert_pair_exact_display(
+        "fontification_throw_unwinds_immediately_like_gnu",
+        &gnu,
+        &neo,
+    );
+}
+
+/// B2 (#20799): synchronous display queries (`posn-at-point`,
+/// `pos-visible-in-window-p`, `vertical-motion`, `window-text-pixel-size`)
+/// must propagate throws from both `fontification-functions` and post-walk
+/// `display (when (throw ...) . SPEC)` immediately without leaking any
+/// deferred flow into the next `(redisplay t)` or command.
+#[test]
+fn sync_queries_propagate_fontification_and_display_when_throws_like_gnu() {
+    let init = r#";;; -*- lexical-binding: t; -*-
+(progn
+  (defun b2-run-fontify-query (label thunk)
+    (let ((buf (get-buffer-create (format "*b2-f-%s*" label)))
+          (n 0))
+      (with-current-buffer buf
+        (erase-buffer)
+        (insert (make-string 2000 ?a))
+        (goto-char (point-min))
+        (setq-local fontification-functions
+                    (list (lambda (pos)
+                            (setq n (1+ n))
+                            (put-text-property pos (min (point-max) (+ pos 100)) 'fontified t)
+                            (throw 'b2-f-tag n)))))
+      (switch-to-buffer buf)
+      (let* ((caught (catch 'b2-f-tag (funcall thunk) 'no-throw))
+             (next-ok (progn
+                        (with-current-buffer buf (setq-local fontification-functions nil))
+                        (catch 'b2-f-tag (redisplay t) 'clean))))
+        (list label caught n next-ok))))
+
+  (defun b2-run-when-query (label thunk)
+    (let ((buf (get-buffer-create (format "*b2-w-%s*" label))))
+      (with-current-buffer buf
+        (erase-buffer)
+        ;; Place a 12000-char invisible prefix before the `when' display spec
+        ;; so it lies beyond pre-walk's `max_rows * 200' scan and is evaluated
+        ;; by post-walk `settle_display_when_visits' (`engine.rs:8724').
+        (insert (make-string 12000 ?x) "abc\n")
+        (put-text-property 1 12001 'invisible t)
+        (put-text-property 12001 12002 'display '(when (throw 'b2-w-tag 'escaped) . "Q"))
+        (goto-char 12001))
+      (switch-to-buffer buf)
+      (let* ((caught (catch 'b2-w-tag (funcall thunk) 'no-throw))
+             (next-ok (progn
+                        (with-current-buffer buf
+                          (remove-text-properties 12001 12002 '(display nil)))
+                        (catch 'b2-w-tag (redisplay t) 'clean))))
+        (list label caught next-ok))))
+
+  (defun b2-sync-queries-cmd ()
+    (interactive)
+    (let* ((res-buf (get-buffer-create "*b2-results*"))
+           (results
+            (list
+             (b2-run-fontify-query 'posn (lambda () (posn-at-point 1)))
+             (b2-run-fontify-query 'posvis (lambda () (pos-visible-in-window-p 1 nil t)))
+             (b2-run-fontify-query 'vmot (lambda () (vertical-motion 1)))
+             (b2-run-fontify-query 'wtps (lambda () (window-text-pixel-size nil)))
+             (b2-run-when-query 'posvis-w (lambda () (pos-visible-in-window-p 12001 nil t)))
+             (b2-run-when-query 'posn-w (lambda () (posn-at-point 12001)))
+             (b2-run-when-query 'vmot-w (lambda () (vertical-motion 1)))
+             (b2-run-when-query 'wtps-w (lambda () (window-text-pixel-size nil))))))
+      (switch-to-buffer res-buf)
+      (erase-buffer)
+      (insert (format "B2-RESULTS:%S" results))
+      (redisplay t)))
+
+  (global-set-key (kbd "C-c q") #'b2-sync-queries-cmd))"#;
+    let init_file = write_shared_temp_file("b2-sync-queries.el", init);
+    let (mut gnu, mut neo) = boot_pair(&format!("-l {}", init_file.path().display()));
+
+    send_both(&mut gnu, &mut neo, "C-c q");
+    let finished = |grid: &[String]| grid.iter().any(|row| row.contains("B2-RESULTS:"));
+    gnu.read_until(Duration::from_secs(6), finished);
+    neo.read_until(Duration::from_secs(8), finished);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(200));
+
+    assert_pair_exact_display(
+        "sync_queries_propagate_fontification_and_display_when_throws_like_gnu",
+        &gnu,
+        &neo,
+    );
+}

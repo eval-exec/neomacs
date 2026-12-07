@@ -67,7 +67,7 @@ fn check_startup(command_line: CommandLine, init_directory: InitDirectory) {
         .unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     // Pin discovery inputs even for the explicit-directory cases. Neither
     // editor may consult the operator's config, package cache or state.
     let home = artifacts.join("home");

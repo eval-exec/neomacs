@@ -273,6 +273,8 @@ fn nmjit_preserve_all_trampoline_roundtrip_and_cfi_emission() {
     };
     let mut poll_ctx = NmjitPollContext {
         on_poll: &mut on_poll,
+        on_call: None,
+        on_resume_callee_deopt: None,
         last_error: None,
     };
     rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast();
@@ -420,6 +422,8 @@ fn nmjit_itu_guard_deopts_at_guard_pc_on_seq_bump() {
     };
     let mut poll_ctx = NmjitPollContext {
         on_poll: &mut on_poll,
+        on_call: None,
+        on_resume_callee_deopt: None,
         last_error: None,
     };
     rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast();
@@ -684,6 +688,8 @@ fn nmjit_uncounted_cons_listlen_exact_roots_capacity_and_liveness() {
     };
     let mut poll_ctx = NmjitPollContext {
         on_poll: &mut on_poll,
+        on_call: None,
+        on_resume_callee_deopt: None,
         last_error: None,
     };
     rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast();
@@ -869,6 +875,8 @@ fn nmjit_native_frame_only_root_survives_real_gc_sweep_and_reclaim() {
     };
     let mut poll_ctx = NmjitPollContext {
         on_poll: &mut on_poll,
+        on_call: None,
+        on_resume_callee_deopt: None,
         last_error: None,
     };
     rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast();
@@ -1099,6 +1107,65 @@ fn nmjit_poll_word_delivers_thread_signal_to_running_native_loop() {
     assert!(
         elapsed < std::time::Duration::from_secs(2),
         "POLL_SIGNAL_PENDING must interrupt the 20B-iter native loop promptly, took {elapsed:?}"
+    );
+    ctx.green_teardown();
+}
+
+/// Ring waiter (#20466) regression row: a parallel owner parked on a stop
+/// must not cost Main its turns. A worker in a long compiled native loop
+/// parks on every stop the keeper takes for Main. When that park was a
+/// standing "waiter" read at Main's switch points, Main's condition-wait
+/// wake-up handed every turn straight back (Case (ii), then End), and this
+/// hand-off took 266 s instead of 0.15 s; only an explicit `thread-yield`
+/// may hand a turn to a parked owner, once. The same shape as
+/// `nmjit_poll_word_delivers_thread_signal_to_running_native_loop`, timed:
+/// the worker's notify, Main's wake-up and `(sleep-for 0.1)` must finish
+/// well within the bound (10 s).
+#[test]
+fn nmjit_parked_native_owner_does_not_slow_mains_condition_wait_wakeup() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, R1_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+    assert_eq!(eval_printed(&mut ctx, "(s31-hot-loop 100)"), "4950");
+    let t0 = std::time::Instant::now();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (setq s31-pk-mx (make-mutex \"s31-pk-mx\"))
+               (setq s31-pk-cv (make-condition-variable s31-pk-mx \"s31-pk-cv\"))
+               (setq s31-pk-entered nil)
+               (fset 's31-pk-ready
+                     (lambda ()
+                       (mutex-lock s31-pk-mx)
+                       (setq s31-pk-entered t)
+                       (condition-notify s31-pk-cv)
+                       (mutex-unlock s31-pk-mx)))
+               (let ((worker-fn (s31-bc 0 '(192 32 136 193 194 33 135)
+                                        [s31-pk-ready s31-hot-loop 20000000000] 4)))
+                 (mutex-lock s31-pk-mx)
+                 (setq s31-pk-th (neomacs-make-parallel-thread worker-fn \"s31-pk\"))
+                 (while (null s31-pk-entered)
+                   (condition-wait s31-pk-cv))
+                 (mutex-unlock s31-pk-mx))
+               (sleep-for 0.1)
+               (neomacs-thread-parallel-p s31-pk-th))",
+        ),
+        "t"
+    );
+    let elapsed = t0.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "Main's condition-wait wake-up beside a parked native owner took {elapsed:?}"
+    );
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (thread-signal s31-pk-th 'error '(\"s31-pk-stop\"))
+               (condition-case e (thread-join s31-pk-th) (error e)))",
+        ),
+        "(error \"s31-pk-stop\")"
     );
     ctx.green_teardown();
 }
@@ -2251,43 +2318,44 @@ fn nmjit_f1b_main_listlen_frame_and_cursor_survive_defalias_and_gc_inside_on_pol
     ctx.green_teardown();
 }
 
-/// F2 regression row (RED-first on `dc1d394a52`):
-/// Compiled `nmjit` on parallel owners MUST obey the exact same admission
-/// predicate as the interpreter (`admits_owner_local`, refusing turn-free
-/// `Op::Cdr` / `ConsFieldRead` over shared World conses). Racing parallel
-/// owners calling `s31-listlen` in a tight bytecode loop against Main running
-/// `(setq xs (nreverse xs))` MUST observe zero torn mid-reversal lengths (every
-/// call must see strictly `50000` or `1`).
+/// F2 regression row (RED-first on `dc1d394a52`, updated under Phase 2 P1 A3/A4):
+/// Compiled `nmjit` on parallel owners MUST obey the exact same unified
+/// admission predicate as the interpreter (`admits_owner_slot`, refusing
+/// non-admitted World opcodes such as `Op::Aref` over shared World vectors).
+/// Racing parallel owners calling `nmjit`-compiled `s31-vecsum` (`Op::Aref`)
+/// in a tight bytecode loop against Main running `(fillarray vec 0)` /
+/// `(fillarray vec 1)` MUST observe zero torn mid-fill sums (every call must
+/// see strictly `0` or `4000`, escaping cleanly to a serial ticket without
+/// bypassing `admits_owner_slot` via `NmjitOnly`).
 #[test]
-fn nmjit_f2_parallel_owner_listlen_racing_main_nreverse_matches_serial_outcomes() {
+fn nmjit_f2_parallel_owner_non_admitted_aref_racing_main_fillarray_matches_serial_outcomes() {
     let mut ctx = green_context();
     assert_eq!(eval_printed(&mut ctx, R1_PRELUDE), "t");
     ctx.ensure_live_parallel_era().unwrap();
-    // Pre-compile `s31-listlen` on Main so it is active in `NmjitCodeRegistry`.
-    assert_eq!(
-        eval_printed(&mut ctx, "(s31-listlen (make-list 100 'x))"),
-        "100"
-    );
-    // Bytecode helper compiled by GNU Emacs 31.1 using `=` (`Op::Eqlsign`, 85)
-    // so `admits_owner_local` admits `s31-f2-scan` directly into `VmExec`:
-    // (lambda (xs k) (let ((i 0) (bad 0)) (while (< i k) (let ((r (s31-listlen xs)))
-    //   (unless (or (= r 25000) (= r 25001)) (setq bad r))) (setq i (1+ i))) bad))
-    // `s31-mid` is cell 25000 of a 50000-cons list: before `nreverse` its length
-    // is 25000, after `nreverse` its length is 25001. Because `nmjit` and the
-    // interpreter share the single `admits_owner_local` predicate (no
-    // `CallClass::NmjitOnly` bypass), every `s31-listlen` call escapes cleanly
-    // to a serial ticket and observes strictly 25000 or 25001 (`bad = 0`).
+    // Bytecode helpers compiled by GNU Emacs 31.1:
+    // - `s31-vecsum`: `(lambda (v n) (let ((i 0) (acc 0)) (while (< i n) (setq acc (+ acc (aref v i))) (setq i (1+ i))) acc))`
+    //   Uses `Op::Aref` (72, `World(Escape)`): compiled by `nmjit` on Main,
+    //   REFUSED by `admits_owner_slot(..., AdmissionContext::Opcode)` on owners.
+    // - `s31-f2-vecscan`: `(lambda (v n k) (let ((i 0) (bad 0)) (while (< i k) (let ((r (s31-vecsum v n))) (unless (or (= r 0) (= r n)) (setq bad r))) (setq i (1+ i))) bad))`
+    //   Admitted into owner-local execution (`VmExec`/serial VM).
     assert_eq!(
         eval_printed(
             &mut ctx,
             r#"(progn
-                 (fset 's31-f2-scan
+                 (fset 's31-vecsum
                        (s31-bc 514
-                               '(192 137 1 3 87 131 34 0 193 4 33 137 194 85 132 26 0 137 195 85 132 26 0 137 178 2 136 1 84 178 2 130 2 0 135)
-                               [0 s31-listlen 25000 25001]
+                               '(192 137 1 3 87 131 22 0 137 4 3 72 92 178 1 1 84 178 2 130 2 0 135)
+                               [0]
                                7))
-                 ;; Decode `s31-f2-scan` bytecode ops once so `admits_owner_local` sees them.
-                 (s31-f2-scan nil 0)
+                 (fset 's31-f2-vecscan
+                       (s31-bc 771
+                               '(192 137 1 3 87 131 35 0 193 5 5 34 137 192 85 132 27 0 137 5 85 132 27 0 137 178 2 136 1 84 178 2 130 2 0 135)
+                               [0 s31-vecsum]
+                               8))
+                 ;; Pre-compile `s31-vecsum` on Main so it is active in `NmjitCodeRegistry`.
+                 (s31-vecsum (make-vector 2000 1) 2000)
+                 ;; Decode `s31-f2-vecscan` bytecode ops once so `admits_owner_local` sees them.
+                 (s31-f2-vecscan [0] 1 0)
                  t)"#,
         ),
         "t"
@@ -2297,34 +2365,70 @@ fn nmjit_f2_parallel_owner_listlen_racing_main_nreverse_matches_serial_outcomes(
     let out = eval_printed(
         &mut ctx,
         r#"(progn
-             (setq s31-race-xs (make-list 50000 'r))
-             (setq s31-race-mid (nthcdr 25000 s31-race-xs))
+             (setq s31-race-vec (make-vector 4000 1))
              (let* ((ths (mapcar (lambda (_)
                                    (neomacs-make-parallel-thread
-                                     (s31-thunk 's31-f2-scan s31-race-mid 80)
+                                     (s31-thunk 's31-f2-vecscan s31-race-vec 4000 80)
                                      "s31-f2-race"))
                                  '(1 2 3 4)))
                     (_ (progn
                          (sleep-for 0.002)
                          (let ((k 0))
                            (while (< k 400)
-                             (setq s31-race-xs (nreverse s31-race-xs))
+                             (fillarray s31-race-vec (% k 2))
                              (setq k (1+ k))))))
                     (vals (mapcar #'thread-join ths)))
                vals))"#,
     );
     assert_eq!(
         out, "(0 0 0 0)",
-        "F2 violation: parallel owner listlen observed a non-serial torn length while Main ran nreverse: {out}"
+        "F2 violation: parallel owner vecsum observed a non-serial torn sum while Main ran fillarray: {out}"
     );
     let after_stats = ctx.parallel_turn_stats_snapshot().unwrap();
     assert!(
         after_stats.escapes > before_stats.escapes,
-        "F2 admission invariant: Op::Cdr callee s31-listlen must escape under the same admits_owner_local predicate as the interpreter (before={before_stats:?}, after={after_stats:?})"
+        "F2 admission invariant: Op::Aref callee s31-vecsum must escape under the same admits_owner_slot predicate as the interpreter (before={before_stats:?}, after={after_stats:?})"
     );
     assert_eq!(
         after_stats.nmjit_dispatches, before_stats.nmjit_dispatches,
-        "F2 admission invariant: parallel owner must not bypass admits_owner_local via NmjitOnly for Op::Cdr callee s31-listlen"
+        "F2 admission invariant: parallel owner must not bypass admits_owner_slot via NmjitOnly for Op::Aref callee s31-vecsum"
+    );
+    ctx.green_teardown();
+}
+
+/// Phase 2 P1 A3/A4 parity row: `Op::Cdr` (`s31-listlen`) IS admitted under the
+/// unified `admits_owner_slot(..., AdmissionContext::Opcode)` predicate (backed
+/// by A1 atomic cons loads across serial VM, VmExec, and nmjit) and executes
+/// turn-free on parallel owners.
+#[test]
+fn nmjit_p1_a3_parallel_owner_admits_op_cdr_listlen_turn_free() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, R1_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+    // Warm owner-mode admission cell once before measuring zero-escape loop.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(thread-join (neomacs-make-parallel-thread (s31-thunk 's31-listlen '(1)) \"p1-a3-warm\"))",
+        ),
+        "1"
+    );
+    let before = ctx.parallel_turn_stats_snapshot().unwrap();
+    let out = eval_printed(
+        &mut ctx,
+        r#"(let* ((xs (make-list 2000 'x))
+                  (ths (mapcar (lambda (_)
+                                 (neomacs-make-parallel-thread
+                                   (s31-thunk 's31-listlen xs)
+                                   "p1-a3-cdr"))
+                               '(1 2 3 4))))
+             (mapcar #'thread-join ths))"#,
+    );
+    assert_eq!(out, "(2000 2000 2000 2000)");
+    let after = ctx.parallel_turn_stats_snapshot().unwrap();
+    assert_eq!(
+        after.escapes, before.escapes,
+        "A3: Op::Cdr loop s31-listlen must run turn-free under admits_owner_slot (before={before:?}, after={after:?})"
     );
     ctx.green_teardown();
 }
@@ -2378,6 +2482,8 @@ fn nmjit_poll_slow_rust_aborts_fail_closed_on_on_poll_panic() {
         };
         let mut poll_ctx = NmjitPollContext {
             on_poll: &mut on_poll,
+            on_call: None,
+            on_resume_callee_deopt: None,
             last_error: None,
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast();
@@ -2452,7 +2558,11 @@ fn nmjit_n5_n6_fmakunbound_defalias_hook_and_dispatch_handle_slot_reuse() {
         ),
         "4950"
     );
-    assert_eq!(registry.stats().unwrap().active, 1);
+    // With Slice 3.3b Main-side OSR (Sync mode under cfg(test)),
+    // `(s31-n6-hooked 40000)` compiles an OSR leaf and `(s31-n6-hooked 100)`
+    // compiles the function-entry leaf (deterministic 2 active leaves for one
+    // bytecode template); `defalias` must retire BOTH of them.
+    assert_eq!(registry.stats().unwrap().active, 2);
     assert_eq!(
         eval_printed(
             &mut ctx,
@@ -2464,7 +2574,7 @@ fn nmjit_n5_n6_fmakunbound_defalias_hook_and_dispatch_handle_slot_reuse() {
         "s31-n6-hooked"
     );
     assert_eq!(registry.stats().unwrap().active, 0);
-    assert_eq!(registry.stats().unwrap().retired, 1);
+    assert_eq!(registry.stats().unwrap().retired, 2);
     let _ = eval_printed(&mut ctx, "(garbage-collect)");
     assert_eq!(registry.stats().unwrap().retired, 0);
 

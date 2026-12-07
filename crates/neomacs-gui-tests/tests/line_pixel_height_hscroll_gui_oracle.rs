@@ -92,7 +92,7 @@ fn paired_case(case: &str) -> Vec<serde_json::Value> {
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/line-pixel-height-hscroll.el");
     let mut results = Vec::new();
     for (editor, program) in [("gnu", gnu), ("neomacs", neo)] {

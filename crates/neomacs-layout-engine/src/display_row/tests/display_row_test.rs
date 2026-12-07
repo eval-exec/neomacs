@@ -1710,7 +1710,7 @@ fn row_text_face_ids(row: &GlyphRow) -> Vec<FaceId> {
 #[test]
 fn display_row_geometry_builds_row_layout() {
     let tab_policy =
-        crate::display_row::builder::DisplayTabPolicy::from_tab_width_and_stops(8.0, 4, &[6]);
+        crate::display_row::builder::DisplayTabPolicy::from_origin_and_tab_width(8.0, 4);
     let geometry = DisplayRowGeometry {
         line_number_width: 0.0,
         y: 20.0,
@@ -2772,10 +2772,8 @@ fn render_display_item_source_row_uses_spec_tab_policy() {
             height: 16.0,
             char_width: 8.0,
             ascent: 12.0,
-            tab_policy: crate::display_row::builder::DisplayTabPolicy::from_tab_width_and_stops(
-                0.0,
-                4,
-                &[2],
+            tab_policy: crate::display_row::builder::DisplayTabPolicy::from_origin_and_tab_width(
+                0.0, 2,
             ),
         },
         FaceId::new(1),
@@ -2819,10 +2817,8 @@ fn render_lisp_string_row_uses_explicit_tab_policy() {
             height: 16.0,
             char_width: 8.0,
             ascent: 12.0,
-            tab_policy: crate::display_row::builder::DisplayTabPolicy::from_tab_width_and_stops(
-                0.0,
-                4,
-                &[2],
+            tab_policy: crate::display_row::builder::DisplayTabPolicy::from_origin_and_tab_width(
+                0.0, 2,
             ),
         },
         &mut face_ids,
@@ -4822,10 +4818,8 @@ fn render_buffer_text_row_with_display_at_content_x(
             height: 16.0,
             char_width: 8.0,
             ascent: 12.0,
-            tab_policy: crate::display_row::builder::DisplayTabPolicy::from_tab_width_and_stops(
-                content_x,
-                8,
-                &[],
+            tab_policy: crate::display_row::builder::DisplayTabPolicy::from_origin_and_tab_width(
+                content_x, 8,
             ),
         },
         FaceId::new(1),

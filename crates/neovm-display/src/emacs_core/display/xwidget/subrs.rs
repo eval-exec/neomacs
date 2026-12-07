@@ -1,7 +1,7 @@
 //! Native Lisp declarations for the xwidget runtime.
 
 use super::*;
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, FixedMin7, SubrSpec};
 
 // GNU declares every xwidget subr only inside `#ifdef HAVE_XWIDGETS`
 // (src/xwidget.c:4-10, `syms_of_xwidget` at :3598). With the feature off the
@@ -10,153 +10,153 @@ use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
 #[cfg(feature = "xwidgets")]
 neovm_eval::emacs_core::subr::define_subrs! {
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed7(
         "make-xwidget",
-        NativeFn::ContextVec(create),
-        SubrArity::new(4, Some(7)),
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4, fixed_arg_5, fixed_arg_6| create(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3, fixed_arg_4, fixed_arg_5, fixed_arg_6]),
+        FixedMin7::Four,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidgetp",
-        NativeFn::ContextVec(is_xwidget),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| is_xwidget(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-view-p",
-        NativeFn::ContextVec(is_view),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| is_view(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-live-p",
-        NativeFn::ContextVec(is_live),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| is_live(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-info",
-        NativeFn::ContextVec(info),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| info(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-view-info",
-        NativeFn::ContextVec(view_info),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| view_info(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-view-model",
-        NativeFn::ContextVec(view_model),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| view_model(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-view-window",
-        NativeFn::ContextVec(view_window),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| view_window(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "xwidget-view-lookup",
-        NativeFn::ContextVec(lookup_view),
-        SubrArity::new(1, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| lookup_view(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "delete-xwidget-view",
-        NativeFn::ContextVec(delete_view),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| delete_view(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-plist",
-        NativeFn::ContextVec(plist),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| plist(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-xwidget-plist",
-        NativeFn::ContextVec(set_plist),
-        SubrArity::new(2, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| set_plist(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-buffer",
-        NativeFn::ContextVec(buffer),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| buffer(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-xwidget-buffer",
-        NativeFn::ContextVec(set_buffer),
-        SubrArity::new(2, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| set_buffer(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-query-on-exit-flag",
-        NativeFn::ContextVec(query_on_exit),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| query_on_exit(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-xwidget-query-on-exit-flag",
-        NativeFn::ContextVec(set_query_on_exit),
-        SubrArity::new(2, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| set_query_on_exit(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "get-buffer-xwidgets",
-        NativeFn::ContextVec(buffer_xwidgets),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| buffer_xwidgets(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "kill-xwidget",
-        NativeFn::ContextVec(kill),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| kill(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "xwidget-resize",
-        NativeFn::ContextVec(resize),
-        SubrArity::new(3, Some(3)),
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| resize(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2]),
+        FixedMin3::Three,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-size-request",
-        NativeFn::ContextVec(size_request),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| size_request(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-webkit-uri",
-        NativeFn::ContextVec(webkit_uri),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| webkit_uri(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-webkit-title",
-        NativeFn::ContextVec(webkit_title),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| webkit_title(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "xwidget-webkit-goto-uri",
-        NativeFn::ContextVec(navigate_webkit),
-        SubrArity::new(2, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| navigate_webkit(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "xwidget-webkit-execute-script",
-        NativeFn::ContextVec(execute_script),
-        SubrArity::new(2, Some(3)),
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| execute_script(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2]),
+        FixedMin3::Two,
     )),
     #[cfg(feature = "xwidgets")]
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "xwidget-webkit-estimated-load-progress",
-        NativeFn::ContextVec(estimated_load_progress),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| estimated_load_progress(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
 }

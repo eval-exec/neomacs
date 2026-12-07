@@ -31,7 +31,7 @@ use num_enum::{IntoPrimitive, TryFromPrimitive};
 use strum::EnumString;
 
 use super::xfaces::{
-    FrameFaceInitial, FrameFaceView, clear_font_cache_state, derived_face_attrs_from_font_value,
+    FrameFaceInitial, FrameFaceView, derived_face_attrs_from_font_value,
     ensure_frame_lisp_face_vector, lookup_frame_lisp_face_vector,
     realize_default_lisp_face_for_frame, runtime_face_from_lisp_face_vector,
     set_lisp_face_vector_attr,
@@ -519,18 +519,19 @@ pub(crate) fn try_resolve_live_frame_font_request(
     frame_id: FrameId,
     requested: &Value,
 ) -> Result<Result<LiveFrameFontResolution, UnavailableFrameFont>, Flow> {
-    if eval.display_host.is_some() || !eval.has_frame_host_route() {
-        let (frames, display_host) = eval.frame_manager_read_and_display_host_mut();
-        return Ok(try_resolve_live_frame_font_request_in_state(
-            frames,
-            display_host,
-            frame_id,
-            requested,
-        ));
+    if !eval.host_route_tier().is_routed() {
+        return Ok(eval.with_local_display_host_opt(|eval, display_host| {
+            try_resolve_live_frame_font_request_in_state(
+                eval.frame_manager(),
+                display_host,
+                frame_id,
+                requested,
+            )
+        }));
     }
     let facts = LiveFrameFontFacts::read(&eval.frame_manager(), frame_id, requested);
     resolve_live_frame_font_with(facts, requested, |request, roots| {
-        eval.with_host_hop_roots(roots, |eval| {
+        eval.routed_host_hop(roots, |eval| {
             Ok(frame_font_for_request(eval, frame_id, request)?
                 .ok()
                 .flatten())
@@ -540,7 +541,7 @@ pub(crate) fn try_resolve_live_frame_font_request(
 
 fn resolve_live_frame_font_request_in_state(
     frames: &FrameManager,
-    display_host: &mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+    display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
     frame_id: FrameId,
     requested: &Value,
 ) -> LiveFrameFontResolution {
@@ -552,12 +553,12 @@ fn resolve_live_frame_font_request_in_state(
 
 fn try_resolve_live_frame_font_request_in_state(
     frames: &FrameManager,
-    display_host: &mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+    display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
     frame_id: FrameId,
     requested: &Value,
 ) -> Result<LiveFrameFontResolution, UnavailableFrameFont> {
     let facts = LiveFrameFontFacts::read(frames, frame_id, requested);
-    let Some(host) = display_host.as_mut() else {
+    let Some(host) = display_host else {
         return match facts.settled(requested) {
             Some(resolution) => Ok(resolution),
             None => Ok(LiveFrameFontResolution {
@@ -683,11 +684,15 @@ pub(crate) fn frame_font_for_request(
     use neovm_eval::emacs_core::eval::font_host::{
         FontHostReply, FontHostRequest, FrameFontRequestWire,
     };
-    if let Some(host) = eval.display_host.as_mut() {
-        return Ok(host.resolve_frame_font(frame_id, request));
-    }
-    if !eval.has_frame_host_route() {
-        return Ok(Ok(None));
+    match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            return Ok(eval
+                .with_local_display_host(|_eval, host| host.resolve_frame_font(frame_id, request))
+                .expect("LocalMain has host"));
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => return Ok(Ok(None)),
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {}
     }
     let query = neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, &request);
     let encoded = neovm_eval::host_effect::encoded::encode(&FrameFontRequestWire::new(&query))
@@ -862,16 +867,30 @@ fn sync_live_frame_font_state_rooted(
             )
         },
     );
-    let (frames, display_host) = eval.frame_manager_and_display_host_mut();
     // Install the opened metrics first, as GNU's native font hook does. Keep
     // a grown minibuffer until the final vertical policy is known.
-    sync_live_frame_font_state_in_state(
-        frames,
-        display_host,
+    if let Some(geometry_hints) = install_live_frame_font_in_state(
+        eval.frame_manager_mut(),
         frame_id,
         resolution,
         ResizePolicy::PreserveAllocation,
-    );
+    ) {
+        if let Err(flow) = eval.frame_host(
+            neovm_eval::emacs_core::eval::frame_host::geometry_hints_request(
+                frame_id,
+                geometry_hints,
+            ),
+        ) {
+            if flow_is_quit(&flow) {
+                return Err(flow);
+            }
+            tracing::warn!(
+                "failed to update live frame geometry hints after font change for frame 0x{:x}: {:?}",
+                frame_id.0,
+                flow
+            );
+        }
+    }
 
     let Some(frame) = eval.frame_manager().get(frame_id) else {
         return Ok(());
@@ -1019,14 +1038,14 @@ fn sync_live_frame_font_state_rooted(
 
 fn sync_live_frame_font_state_in_state(
     frames: &mut FrameManager,
-    display_host: &mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+    display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
     frame_id: FrameId,
     resolution: &LiveFrameFontResolution,
     geometry_policy: ResizePolicy,
 ) {
     if let Some(geometry_hints) =
         install_live_frame_font_in_state(frames, frame_id, resolution, geometry_policy)
-        && let Some(host) = display_host.as_mut()
+        && let Some(host) = display_host
         && let Err(err) = host.set_gui_frame_geometry_hints(frame_id, geometry_hints)
     {
         tracing::warn!(
@@ -1162,7 +1181,7 @@ pub(crate) fn resolve_new_frame_font_where_hosted(
     };
     Ok(
         resolve_live_frame_font_with(facts, requested, |request, roots| {
-            eval.with_host_hop_roots(roots, |eval| {
+            eval.routed_host_hop(roots, |eval| {
                 Ok(frame_font_for_request(eval, query_frame, request)?
                     .ok()
                     .flatten())
@@ -1176,12 +1195,16 @@ pub(crate) fn resolve_new_frame_font_where_hosted(
 
 pub(crate) fn sync_live_frame_font_parameter_in_state(
     frames: &mut FrameManager,
-    display_host: &mut Option<Box<dyn neovm_eval::emacs_core::eval::DisplayHost>>,
+    mut display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
     frame_id: FrameId,
     requested: Value,
 ) {
-    let resolution =
-        resolve_live_frame_font_request_in_state(frames, display_host, frame_id, &requested);
+    let resolution = resolve_live_frame_font_request_in_state(
+        frames,
+        display_host.as_deref_mut(),
+        frame_id,
+        &requested,
+    );
     // This entry point is used while constructing a new GUI frame, before
     // it has a live allocation to preserve (GNU's after_make_frame gate).
     sync_live_frame_font_state_in_state(
@@ -3002,10 +3025,11 @@ fn list_fonts_for_pattern(
     let patterns: Vec<_> = list_iter(ignored)
         .filter_map(|pattern| pattern.as_lisp_string().cloned())
         .collect();
-    let routed = eval.display_host.is_none() && eval.has_frame_host_route();
-    if eval.display_host.is_none() && !routed {
+    let tier = eval.host_route_tier();
+    if !tier.has_host() {
         return Ok(Value::NIL);
     }
+    let routed = tier.is_routed();
     let listed = if routed {
         Some(routed_font_listing(eval, &query, prefer.as_ref())?)
     } else {
@@ -3028,9 +3052,10 @@ fn list_fonts_for_pattern(
         Ok(true)
     };
     if let Some(listed) = listed {
-        // A hosted Green worker (S3b.1 class 1c) received every match in the
-        // host's sorted order: filter ignored fonts here, where the Lisp
-        // patterns live, then truncate to NUM, GNU's Flist_fonts order.
+        // A hosted Green worker or parallel owner (S3b.1 class 1c) received
+        // every match in the host's sorted order: filter ignored fonts here,
+        // where the Lisp patterns live, then truncate to NUM, GNU's Flist_fonts
+        // order.
         let mut fonts = Vec::new();
         for entity in &listed {
             if maximum.is_some_and(|maximum| fonts.len() >= maximum) {
@@ -3042,9 +3067,6 @@ fn list_fonts_for_pattern(
         }
         return Ok(Value::list(fonts));
     }
-    let Some(host) = eval.display_host.as_mut() else {
-        return Ok(Value::NIL);
-    };
     let filter: Option<&mut neovm_eval::emacs_core::eval::FontListFilter<'_>> =
         if patterns.is_empty() {
             None
@@ -3053,14 +3075,18 @@ fn list_fonts_for_pattern(
         };
     // GNU filters ignored names before truncation. The host applies this
     // metadata-only predicate before retaining an accepted candidate handle.
-    let fonts = host
-        .list_fonts_for_spec(query, prefer, maximum, filter)
-        .map_err(|error| match error {
-            neovm_eval::emacs_core::eval::FontListError::Backend(message) => {
-                signal("error", vec![Value::string(message)])
-            }
-            neovm_eval::emacs_core::eval::FontListError::Filter(flow) => flow,
-        })?;
+    let Some(fonts) = eval.with_local_display_host(|_eval, host| {
+        host.list_fonts_for_spec(query, prefer, maximum, filter)
+            .map_err(|error| match error {
+                neovm_eval::emacs_core::eval::FontListError::Backend(message) => {
+                    signal("error", vec![Value::string(message)])
+                }
+                neovm_eval::emacs_core::eval::FontListError::Filter(flow) => flow,
+            })
+    }) else {
+        return Ok(Value::NIL);
+    };
+    let fonts = fonts?;
     Ok(Value::list(
         fonts
             .iter()
@@ -3253,7 +3279,7 @@ pub(crate) fn x_list_fonts(
     }
     // SPEC is freshly parsed and read after the FACE's font opening and
     // the listing, which hop on a worker (S3b.1 hop-roots).
-    let entities = eval.with_host_hop_roots(&[spec], |eval| {
+    let entities = eval.routed_host_hop(&spec, |eval| {
         if !terminal_target && args.get(1).is_some_and(|face| !face.is_nil()) {
             let face_arg = args[1];
             let face_view = FrameFaceView::new(eval, frame_id, false);
@@ -3438,13 +3464,16 @@ fn match_font_spec_request(
     Ok(build_font_entity_for_spec_match(&matched))
 }
 
-/// `(clear-font-cache)` -- reset internal font/face caches and return nil.
+/// `(clear-font-cache)` -- clear per-frame font caches and return nil.
+///
+/// Mirrors GNU `Fclear_font_cache` (`src/font.c:4576-4586`): clears only
+/// cached opened-font / layout font caches via the font host and never wipes
+/// dynamic Lisp face definitions or face attributes (`FACE_ATTR_STATE`).
 pub(crate) fn clear_font_cache(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_max_args("clear-font-cache", &args, 0)?;
-    clear_font_cache_state();
     eval.font_host(neovm_eval::emacs_core::eval::font_host::FontHostRequest::ClearFontCache)?;
     Ok(Value::NIL)
 }
@@ -4343,8 +4372,9 @@ fn font_info_vector_for_entity(
     let mut roots: Vec<Value> = std::iter::once(*entity)
         .chain(elems.iter().copied())
         .collect();
-    let Some(opened) =
-        eval.with_host_hop_roots(&roots, |eval| routed_entity_metrics(eval, request))?
+    let Some(opened) = eval.routed_host_hop(roots.as_slice(), |eval| {
+        routed_entity_metrics(eval, request)
+    })?
     else {
         return Ok(None);
     };
@@ -4361,7 +4391,7 @@ fn font_info_vector_for_entity(
         None => match file_value.as_utf8_str().map(str::to_owned) {
             Some(file) => {
                 roots.push(file_value);
-                eval.with_host_hop_roots(&roots, |eval| otf_capability_lisp(eval, &file))?
+                eval.routed_host_hop(roots.as_slice(), |eval| otf_capability_lisp(eval, &file))?
             }
             None => Value::NIL,
         },
@@ -4609,9 +4639,18 @@ pub(crate) fn resolve_font_match(
         realized_face_id,
         realized_face_epoch,
     };
-    if let Some(host) = eval.display_host.as_mut() {
-        host.synchronize_symbol_font_policy(use_primary_font, char_script_table);
-        return Ok(host.resolve_font_for_char(request).ok().flatten());
+    match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            return Ok(eval
+                .with_local_display_host(|_eval, host| {
+                    host.synchronize_symbol_font_policy(use_primary_font, char_script_table);
+                    host.resolve_font_for_char(request).ok().flatten()
+                })
+                .flatten());
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => return Ok(None),
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {}
     }
     // A hosted worker (S3b.1 class 1b-iii): read the face's font attributes
     // and the symbol-font policy here, where the Lisp values live, and send
@@ -4842,7 +4881,7 @@ fn resolved_or_deferred_quit(
         Ok(matched) => matched,
         Err(flow) => {
             if flow_is_quit(&flow) {
-                eval.set_quit_flag_value(Value::T);
+                eval.overwrite_owned_quit_flag(Value::T);
             } else {
                 tracing::warn!(?flow, "composition font probe: host request failed");
             }
@@ -5294,27 +5333,159 @@ fn expect_font_character(value: Value) -> Result<char, Flow> {
     }
 }
 
-pub(crate) fn font_get_glyphs(args: Vec<Value>) -> EvalResult {
+pub(crate) fn font_get_glyphs(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    use neovm_eval::emacs_core::eval::font_host::{
+        FontHostReply, FontHostRequest, GlyphMetricsRequestWire,
+    };
+    use neovm_eval::emacs_core::eval::protocol::FontGlyphMetricsRequest;
+    use neovm_value::emacs_char::EmacsChar;
+
     expect_args_range("font-get-glyphs", &args, 3, 4)?;
-    if !is_font_object(&args[0]) {
+    let Some(opened) = OpenedFont::decode(&args[0]) else {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("font-object"), args[0]],
         ));
+    };
+    let identity = opened.data.identity.clone();
+    let opened_size = opened.data.metrics.pixel_size;
+    let object = args.get(3).copied().unwrap_or(Value::NIL);
+    // GNU validate_region for the current buffer; validate_subarray for the
+    // explicit string/vector. These existing primitives retain the original
+    // operands in errors and preserve unibyte/multibyte representation.
+    let selected = if object.is_nil() {
+        neovm_edit::emacs_core::editfns::builtin_buffer_substring_no_properties(
+            eval,
+            vec![args[1], args[2]],
+        )?
+    } else if object.is_string() || object.is_vector() {
+        // GNU validate_subarray checks both endpoint types before bounds.
+        // substring_impl checks bounds while normalizing each endpoint, so
+        // validate types first to retain GNU's error order for mixed errors.
+        for endpoint in [args[1], args[2]] {
+            if !endpoint.is_nil() && endpoint.as_fixnum().is_none() {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("integerp"), endpoint],
+                ));
+            }
+        }
+        // The substring core's array-capable operation accepts both strings
+        // and vectors; preserve_props=false avoids copying text properties.
+        neovm_value::strings_core::substring_impl("substring", &[object, args[1], args[2]], false)?
+    } else {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("arrayp"), object],
+        ));
+    };
+    let characters: Vec<EmacsChar> = if let Some(string) = selected.as_lisp_string() {
+        if string.is_multibyte() {
+            let mut bytes = string.as_bytes();
+            (0..string.schars())
+                .map(|_| {
+                    let (character, length) =
+                        neovm_value::heap_types::decode_declared_multibyte_char(bytes);
+                    bytes = &bytes[length..];
+                    character
+                })
+                .collect()
+        } else {
+            // GNU uses the unsigned byte value, not a multibyte raw-byte code.
+            string
+                .as_bytes()
+                .iter()
+                .map(|&byte| EmacsChar::from_char(char::from(byte)))
+                .collect()
+        }
+    } else if let Some(vector) = selected.as_vector_data() {
+        vector
+            .iter()
+            .map(|value| {
+                value
+                    .as_fixnum()
+                    .and_then(|code| u32::try_from(code).ok())
+                    .and_then(EmacsChar::from_code)
+                    .ok_or_else(|| {
+                        signal(
+                            LispCondition::WrongTypeArgument,
+                            vec![Value::symbol("characterp"), value],
+                        )
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("arrayp"), selected],
+        ));
+    };
+    if characters.is_empty() {
+        return Ok(Value::NIL);
     }
-    let _ = args[1].as_int().ok_or_else(|| {
-        signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("fixnump"), args[1]],
+    let pixel_size = u32::try_from(opened_size)
+        .ok()
+        .and_then(std::num::NonZeroU32::new)
+        .ok_or_else(|| {
+            signal(
+                "error",
+                vec![Value::string("Invalid opened font pixel size")],
+            )
+        })?;
+    let request = FontGlyphMetricsRequest {
+        identity,
+        pixel_size,
+        characters,
+    };
+    let mut roots = args;
+    roots.push(selected);
+    let metrics = eval.routed_host_hop(roots.as_slice(), |eval| {
+        let encoded = neovm_eval::host_effect::encoded::encode(
+            &GlyphMetricsRequestWire::from_request(&request),
         )
+        .map_err(|message| signal("error", vec![Value::string(message)]))?;
+        match eval.font_host_reply(FontHostRequest::GlyphMetrics(encoded))? {
+            Some(FontHostReply::GlyphMetrics(metrics)) => Ok(metrics),
+            Some(FontHostReply::HostError(message)) => {
+                Err(signal("error", vec![Value::string(message)]))
+            }
+            _ => Err(signal(
+                "error",
+                vec![Value::string("Opened-font glyph metrics are unavailable")],
+            )),
+        }
     })?;
-    let _ = args[2].as_int().ok_or_else(|| {
-        signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("fixnump"), args[2]],
-        )
-    })?;
-    Ok(Value::NIL)
+    if metrics.len() != request.characters.len() {
+        return Err(signal(
+            "error",
+            vec![Value::string("Invalid glyph metrics response length")],
+        ));
+    }
+    Ok(Value::vector(
+        metrics
+            .into_iter()
+            .zip(request.characters)
+            .enumerate()
+            .map(|(index, (metrics, character))| match metrics {
+                None => Value::NIL,
+                Some(metrics) => Value::vector(vec![
+                    Value::fixnum(index as i64),
+                    Value::fixnum(index as i64),
+                    Value::fixnum(i64::from(character.code())),
+                    Value::fixnum(i64::from(metrics.code)),
+                    Value::fixnum(metrics.width),
+                    Value::fixnum(metrics.lbearing),
+                    Value::fixnum(metrics.rbearing),
+                    Value::fixnum(metrics.ascent),
+                    Value::fixnum(metrics.descent),
+                    Value::NIL,
+                ]),
+            })
+            .collect(),
+    ))
 }
 
 pub(crate) fn font_has_char_p(
@@ -5703,7 +5874,7 @@ fn font_script_matches(
     }
     // ENTRY is read from `script-representative-chars` and walked across
     // one coverage hop per character: root it (S3b.1 hop-roots).
-    eval.with_host_hop_roots(&[entry], |eval| {
+    eval.routed_host_hop(&entry, |eval| {
         font_script_chars_supported(eval, chars, font)
     })
 }

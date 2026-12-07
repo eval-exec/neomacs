@@ -157,6 +157,31 @@ impl WindowPartitionSignature {
         self.regions.text_body
     }
 
+    /// Whether two window partitions share identical outer bounds, dividers,
+    /// margins, fringes, scrollbars, and horizontal text-body geometry,
+    /// ignoring vertical chrome height differences (header/tab/mode line).
+    /// Used by GNU's `needs_no_redisplay` window skip (`xdisp.c:14213-14231`).
+    pub(crate) fn outer_and_non_chrome_match(self, other: Self) -> bool {
+        let a = self.regions;
+        let b = other.regions;
+        let opt_x_w = |r: Option<Rect>| r.map(|r| (r.x.to_bits(), r.width.to_bits()));
+        let opt_h = |r: Option<Rect>| r.map(|r| r.height.to_bits());
+        a.outer == b.outer
+            && a.left_margin_columns == b.left_margin_columns
+            && a.right_margin_columns == b.right_margin_columns
+            && a.right_divider == b.right_divider
+            && a.bottom_divider == b.bottom_divider
+            && a.text_body.x.to_bits() == b.text_body.x.to_bits()
+            && a.text_body.width.to_bits() == b.text_body.width.to_bits()
+            && opt_x_w(a.left_margin) == opt_x_w(b.left_margin)
+            && opt_x_w(a.right_margin) == opt_x_w(b.right_margin)
+            && opt_x_w(a.left_fringe) == opt_x_w(b.left_fringe)
+            && opt_x_w(a.right_fringe) == opt_x_w(b.right_fringe)
+            && opt_x_w(a.left_scroll_bar) == opt_x_w(b.left_scroll_bar)
+            && opt_x_w(a.right_scroll_bar) == opt_x_w(b.right_scroll_bar)
+            && opt_h(a.horizontal_scroll_bar) == opt_h(b.horizontal_scroll_bar)
+    }
+
     #[cfg(test)]
     pub(crate) fn from_regions(regions: PresentedWindowRegions) -> Self {
         Self { regions }

@@ -10,6 +10,22 @@ use crate::tagged::gc::{
 };
 use crate::tagged::transport::SharedRoot;
 use crate::tagged::value::TaggedValue as Value;
+use neovm_eval::test_support::authority::WorldProofEra as ParallelHeapEra;
+use neovm_value::test_support::authority::poison_registry_for_test;
+
+/// Poison the era's rendezvous registry if the keeper thread unwinds while a
+/// scoped worker thread is alive, so a worker parked in `Mutator::poll` wakes
+/// immediately with `Poisoned` instead of deadlocking `std::thread::scope`'s
+/// join in `futex_wait`.
+struct PoisonOnUnwind<'a, 'heap>(&'a ParallelHeapEra<'heap>);
+
+impl Drop for PoisonOnUnwind<'_, '_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            poison_registry_for_test(self.0);
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 enum Limit {
@@ -306,6 +322,7 @@ fn e7p0_all_stopped_grace_receipt_reclaims_retired_symbol_tables_with_live_owner
 
             let inputs_ref = &inputs;
             let (keeper_report, second_report) = std::thread::scope(|scope| {
+                let _poison = PoisonOnUnwind(&era);
                 let worker = scope.spawn(move || {
                     let mut owner = permit.activate(heap, 1).unwrap();
                     let (old_name, after_growth) = {
@@ -550,6 +567,7 @@ fn e7p0_grace_receipt_unblocks_real_era_need_grace_with_live_owner() {
             let handles_ref = &handles;
 
             let reclaimed = std::thread::scope(|scope| {
+                let _poison = PoisonOnUnwind(&era);
                 let worker = scope.spawn(move || {
                     let mut owner = permit.activate(heap, 1).unwrap();
                     {

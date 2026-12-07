@@ -79,17 +79,17 @@ jobs:
       - name: Set up Rust tooling
         uses: ./.github/actions/setup-rust
         with:
-          # fresh-build uses the default release profile; share the
-          # host release cache, not the xwidget nix entry.
+          # fresh-build uses the explicit release-fast profile; share the
+          # host release-fast cache, not the xwidget nix entry.
           cache-key: window-oracle-nightly-ubuntu-24.04
-          cache-shared-key: linux-x86_64-release-2
+          cache-shared-key: linux-x86_64-release-fast-2
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           install-nextest: true
 
       # The oracle spawns the real neomacs binary per case, so it needs the
       # runtime tree (lisp/, etc.) in place, not just the test binary.
       - name: Build neomacs runtime
-        run: cargo xtask fresh-build --release
+        run: cargo xtask fresh-build --profile release-fast
 
       - name: Deep generative window-tree parity run
         # `shell: bash` is required, not cosmetic: the default Linux shell is
@@ -98,7 +98,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo nextest run --release -p neovm-oracle-tests \
+          cargo nextest run --cargo-profile release-fast -p neovm-oracle-tests \
             -E 'test(oracle_prop_window_tree_survives_random_operation_sequences)' \
             --no-capture 2>&1 | tee window-oracle-nightly.log
 

@@ -612,6 +612,7 @@ fn register_w32dwrite_symbols(obarray: &mut Obarray) {
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 fn register_w32console_symbols(obarray: &mut Obarray) {
     defvar_bool(obarray, "w32-use-full-screen-buffer", false);
+    defvar_bool(obarray, "w32--terminal-is-conhost", false);
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

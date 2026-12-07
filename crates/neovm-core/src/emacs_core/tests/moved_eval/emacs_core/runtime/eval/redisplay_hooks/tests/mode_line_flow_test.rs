@@ -27,7 +27,6 @@ fn context() -> Context {
 
 #[test]
 fn gnu_mode_line_exit_restores_callback_restrictions_and_reentry() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = context();
     let buffer_id = eval.edit.buffers.current_buffer_id().expect("buffer");
     eval.edit
@@ -99,7 +98,6 @@ fn gnu_mode_line_exit_restores_callback_restrictions_and_reentry() {
 
 #[test]
 fn gnu_mode_line_exit_prevents_signature_commit_after_callback_acceptance() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = context();
     eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
         crate::test_utils::mock_redisplay::accept_all_frames(eval);
@@ -124,7 +122,6 @@ fn gnu_mode_line_exit_prevents_signature_commit_after_callback_acceptance() {
 
 #[test]
 fn gnu_pending_mode_line_exit_precedes_inhibited_or_rendererless_skip() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     for renderer in [false, true] {
         let mut eval = context();
         let calls = Rc::new(Cell::new(0));
@@ -148,24 +145,4 @@ fn gnu_pending_mode_line_exit_precedes_inhibited_or_rendererless_skip() {
         assert!(!eval.has_mode_line_display_flow());
         assert!(!eval.gnu_redisplay_transaction_active());
     }
-}
-
-#[test]
-fn legacy_hook_policy_preserves_fallible_mode_line_callback_exit() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
-    let mut eval = context();
-    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
-        eval.defer_mode_line_display_flow(Flow::throw(
-            Value::symbol("legacy-mode-line-exit"),
-            Value::fixnum(31),
-        ));
-    }));
-
-    let flow = eval
-        .redisplay()
-        .expect_err("legacy hook policy retains main's mode-line flow handling");
-    assert_eq!(flow.as_throw().expect("throw").value, Value::fixnum(31));
-    assert!(!eval.has_mode_line_display_flow());
-    assert!(eval.redisplay_fn.is_some());
-    assert!(eval.last_redisplay_signature_is_none_for_test());
 }

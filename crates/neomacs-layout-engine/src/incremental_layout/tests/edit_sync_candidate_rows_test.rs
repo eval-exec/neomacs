@@ -468,13 +468,14 @@ fn fixture_key(window_start: i64, point: i64) -> RetainedWindowKey {
         glyph_matrix_row_scale: std::num::NonZeroU32::MIN,
         glyph_matrix_rows: None,
         font_pixel_size: 16.0,
-        tab_stop_list: Vec::new(),
         extra_line_spacing: 0.0,
         selective_display: 0,
         selected: true,
         scroll_margin: Default::default(),
         viewport_rows: 5,
         cursor_role: crate::types::WindowCursorRole::Active,
+        cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind::FilledBox,
+        cursor_bar_width: neomacs_display_protocol::cursor::CursorBarWidth::TWO,
         cursor_follow_glyph: false,
         show_trailing_whitespace: false,
         trailing_ws_bg: 0,
@@ -491,7 +492,8 @@ fn fixture_key(window_start: i64, point: i64) -> RetainedWindowKey {
         face_overlay_coverage: Default::default(),
         overlay_arrows: Vec::new(),
         face_change_count: 5,
-        display_var_change_count: 5,
+        display_vars: neovm_core::window::DisplayVarFingerprint::Cached(5),
+        window_display_table: neovm_core::window::DisplayVarFingerprint::Cached(0),
     }
 }
 
@@ -539,6 +541,7 @@ fn fixture_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
         chrome_uses_column: false,
         chrome_modified_flag: false,
         chrome_fingerprints: None,
+        start_at_line_beg: true,
     }
 }
 

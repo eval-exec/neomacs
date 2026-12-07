@@ -2,6 +2,23 @@ use super::*;
 use neovm_text::emacs_core::charset::{builtin_define_charset_internal, reset_charset_registry};
 use neovm_value::intern::intern;
 
+// GNU mule-conf.el:1013-1017 defines this during Lisp loadup, after the
+// five C charsets. Bare display fixtures must install that definition too;
+// the unit runtime does not provide the upper-layer Lisp define-charset.
+fn install_loadup_unicode_bmp() {
+    let mut args = vec![Value::NIL; 17];
+    args[0] = Value::symbol("unicode-bmp");
+    args[1] = Value::fixnum(2);
+    args[2] = Value::vector(vec![
+        Value::fixnum(0),
+        Value::fixnum(255),
+        Value::fixnum(0),
+        Value::fixnum(255),
+    ]);
+    args[11] = Value::fixnum(0);
+    builtin_define_charset_internal(args).expect("define loadup Unicode BMP charset");
+}
+
 fn registry_spec(name: &str) -> FontSpecEntry {
     FontSpecEntry::Font(StoredFontSpec {
         family: None,
@@ -74,6 +91,7 @@ fn unmatched_family_font_spec_defaults_to_ascii_repertory_like_gnu() {
 fn font_encoding_entry_distinguishes_nil_and_explicit_repertory() {
     crate::test_utils::init_test_tracing();
     reset_charset_registry();
+    install_loadup_unicode_bmp();
     let spec = StoredFontSpec {
         family: Some(intern("Fixture")),
         registry: None,
@@ -524,6 +542,8 @@ fn fallback_entries_append_after_specific_entries() {
 #[test]
 fn encoding_charset_filters_informational_patterns() {
     crate::test_utils::init_test_tracing();
+    reset_charset_registry();
+    install_loadup_unicode_bmp();
     let mut data = FontsetData::default();
     data.update_target(
         FontsetTarget::Range(0x80, 0x10FFFF),
@@ -576,6 +596,7 @@ fn encoding_charset_filters_informational_patterns() {
 fn encoding_subset_charset_filters_informational_patterns() {
     crate::test_utils::init_test_tracing();
     reset_charset_registry();
+    install_loadup_unicode_bmp();
 
     let mut parent_args = vec![Value::NIL; 17];
     parent_args[0] = Value::symbol("latin-iso8859-2-test");
@@ -1054,6 +1075,7 @@ fn rendering_tries_fontset_entries_in_charset_priority_order() {
     crate::test_utils::init_test_tracing();
     reset_fontset_registry();
     reset_charset_registry();
+    install_loadup_unicode_bmp();
     let encodings = Value::list(vec![
         Value::cons(Value::string("iso8859-1"), Value::symbol("iso-8859-1")),
         Value::cons(Value::string("iso10646-1"), Value::symbol("unicode-bmp")),
@@ -1106,6 +1128,7 @@ fn an_encoding_spelled_as_a_charset_alias_ranks_like_its_charset() {
     crate::test_utils::init_test_tracing();
     reset_fontset_registry();
     reset_charset_registry();
+    install_loadup_unicode_bmp();
     neovm_text::test_support::authority::define_charset_alias_for_test(vec![
         Value::symbol("neomacs-test-bmp"),
         Value::symbol("unicode-bmp"),
@@ -1164,6 +1187,7 @@ fn resetting_a_charset_registry_keeps_the_published_order() {
     crate::test_utils::init_test_tracing();
     reset_fontset_registry();
     reset_charset_registry();
+    install_loadup_unicode_bmp();
     let encodings = Value::list(vec![
         Value::cons(Value::string("iso8859-1"), Value::symbol("iso-8859-1")),
         Value::cons(Value::string("iso10646-1"), Value::symbol("unicode-bmp")),
@@ -1187,6 +1211,7 @@ fn resetting_a_charset_registry_keeps_the_published_order() {
     let generation = fontset_generation();
 
     reset_charset_registry();
+    install_loadup_unicode_bmp();
 
     assert_eq!(fontset_generation(), generation);
     assert_eq!(

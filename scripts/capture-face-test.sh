@@ -4,7 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EMACS_BIN_DEFAULT="/home/exec/Projects/github.com/emacs-mirror/emacs/src/emacs"
-NEOMACS_BIN_RELEASE="$ROOT_DIR/target/release/neomacs"
+NEOMACS_BIN_RELEASE="$ROOT_DIR/target/release-fast/neomacs"
 NEOMACS_BIN_DEBUG="$ROOT_DIR/target/debug/neomacs"
 TEST_FILE_DEFAULT="$ROOT_DIR/test/neomacs/neomacs-face-test.el"
 TEST_FILE="$TEST_FILE_DEFAULT"

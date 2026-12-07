@@ -129,7 +129,7 @@ impl TextMeasurement {
                     width: rewind_width,
                     height: None,
                 },
-            );
+            )?;
             let Some(prefix_snapshot) = query_geometry(prefix)? else {
                 return self.fallback(eval);
             };
@@ -190,7 +190,7 @@ impl TextMeasurement {
                             std::num::NonZeroUsize::new(limit.ceil().max(1.0) as usize)
                         }),
                     },
-                );
+                )?;
                 let Some(tail_snapshot) = query_geometry(tail_query)? else {
                     return self.fallback(eval);
                 };
@@ -312,7 +312,7 @@ impl TextMeasurement {
                         width: measure_width,
                         height: remaining_height,
                     },
-                );
+                )?;
                 let Some(tail_snapshot) = query_geometry(tail_query)? else {
                     return self.fallback(eval);
                 };
@@ -356,7 +356,7 @@ impl TextMeasurement {
                         std::num::NonZeroUsize::new(limit.ceil().max(1.0) as usize)
                     }),
                 },
-            );
+            )?;
             let Some(snapshot) = query_geometry(query)? else {
                 return self.fallback(eval);
             };
@@ -402,7 +402,7 @@ impl TextMeasurement {
                     width: measure_width,
                     height: None,
                 },
-            );
+            )?;
             let Some(snapshot) = query_geometry(prefix)? else {
                 return self.fallback(eval);
             };
@@ -427,7 +427,7 @@ impl TextMeasurement {
                     )
                 }),
             },
-        );
+        )?;
         let Some(snapshot) = query_geometry(query)? else {
             return self.fallback(eval);
         };

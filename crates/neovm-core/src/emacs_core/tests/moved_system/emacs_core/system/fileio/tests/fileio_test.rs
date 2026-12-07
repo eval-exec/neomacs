@@ -5647,6 +5647,7 @@ fn insert_file_contents_visit_decodes_text_enriched_formats() {
                  (delete-region (point-min) (point-max))
                  (insert "hello\n")
                  (setq buffer-file-format '(text/enriched))
+                 (goto-char (point-min))
                  6))
              (setq after-insert-file-functions
                    (list (lambda (len)
@@ -8780,7 +8781,7 @@ fn decoding_panic_cleans_dynamic_suffix_and_roots_but_keeps_inverse_state() {
     ));
     let original_count = eval.specpdl().len();
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = run_after_insert_file_pipeline(&mut eval, source, false, false, 3);
+        let _ = run_after_insert_file_pipeline(&mut eval, false, false, 3);
     }));
     assert!(panicked.is_err());
     assert_eq!(
@@ -9981,5 +9982,108 @@ fn do_auto_save_unwinds_saved_roots_on_nonlocal_exit() {
         format!("{:?}", eval.save_specpdl_roots()),
         format!("{roots_before:?}"),
         "do-auto-save must restore specpdl root watermark on nonlocal exit"
+    );
+}
+
+#[test]
+fn write_region_visiting_marks_all_mode_lines_only_on_native_visiting_write() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let f1 = dir.path().join("f1.txt");
+    let f2 = dir.path().join("f2.txt");
+    let f3 = dir.path().join("f3.txt");
+    let mut eval = crate::test_utils::new_context();
+    eval.eval_str("(insert \"hello\\n\")").expect("insert");
+
+    // 1. Native visit = t -> marks global mode_lines (GNU src/fileio.c:5844).
+    eval.settle_gnu_redisplay_marks_for_test();
+    builtin_write_region(
+        &mut eval,
+        vec![
+            Value::NIL,
+            Value::NIL,
+            Value::string(f1.to_string_lossy()),
+            Value::NIL,
+            Value::T,
+        ],
+    )
+    .expect("write-region visit=t");
+    assert!(
+        eval.gnu_redisplay_hooks_mode_lines_are_all(),
+        "native write-region with visit=t must raise global update_mode_lines"
+    );
+
+    // 2. Native visit = STRING -> marks global mode_lines (GNU src/fileio.c:5844).
+    eval.settle_gnu_redisplay_marks_for_test();
+    builtin_write_region(
+        &mut eval,
+        vec![
+            Value::NIL,
+            Value::NIL,
+            Value::string(f2.to_string_lossy()),
+            Value::NIL,
+            Value::string(f1.to_string_lossy()),
+        ],
+    )
+    .expect("write-region visit=string");
+    assert!(
+        eval.gnu_redisplay_hooks_mode_lines_are_all(),
+        "native write-region with visit=STRING must raise global update_mode_lines"
+    );
+
+    // 3. Native visit = nil or 'quiet -> does NOT mark global mode_lines.
+    for visit in [Value::NIL, Value::symbol("quiet")] {
+        eval.settle_gnu_redisplay_marks_for_test();
+        builtin_write_region(
+            &mut eval,
+            vec![
+                Value::NIL,
+                Value::NIL,
+                Value::string(f2.to_string_lossy()),
+                Value::NIL,
+                visit,
+            ],
+        )
+        .expect("write-region non-visiting");
+        assert!(
+            !eval.gnu_redisplay_hooks_mode_lines_are_all(),
+            "non-visiting write-region ({visit:?}) must not raise global update_mode_lines"
+        );
+    }
+
+    // 4. File-name-handler branch with visit = t -> GNU src/fileio.c:5572-5579
+    //    does NOT set update_mode_lines = 14.
+    eval.eval_str(&format!(
+        r#"(progn
+             (fset 'wr-ml-handler
+                   (lambda (op &rest args)
+                     (if (eq op 'write-region)
+                         nil
+                       (let ((inhibit-file-name-handlers
+                              (cons 'wr-ml-handler
+                                    (and (eq inhibit-file-name-operation op)
+                                         inhibit-file-name-handlers)))
+                             (inhibit-file-name-operation op))
+                         (apply op args)))))
+             (setq file-name-handler-alist
+                   (cons (cons (concat "\\`" (regexp-quote {f3:?}) "\\'") 'wr-ml-handler)
+                         file-name-handler-alist)))"#,
+        f3 = f3.to_str().expect("utf8"),
+    ))
+    .expect("install write-region handler");
+    eval.settle_gnu_redisplay_marks_for_test();
+    builtin_write_region(
+        &mut eval,
+        vec![
+            Value::NIL,
+            Value::NIL,
+            Value::string(f3.to_string_lossy()),
+            Value::NIL,
+            Value::T,
+        ],
+    )
+    .expect("handler write-region visit=t");
+    assert!(
+        !eval.gnu_redisplay_hooks_mode_lines_are_all(),
+        "file-name-handler write-region with visit=t must not raise global update_mode_lines (GNU src/fileio.c:5572-5579)"
     );
 }

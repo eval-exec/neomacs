@@ -1,22 +1,22 @@
 //! Native Lisp declarations owned by GNU `src/data.c`'s mirror.
 
 use super::*;
-use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use crate::emacs_core::subr::{FixedMin1, FixedMin2, SubrSpec};
 
 crate::emacs_core::subr::define_subrs! {
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "default-boundp",
-        NativeFn::ContextVec(default_boundp),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| default_boundp(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "default-value",
-        NativeFn::ContextVec(default_value),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| default_value(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "set-default",
-        NativeFn::ContextVec(set_default),
-        SubrArity::new(2, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| set_default(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
 }

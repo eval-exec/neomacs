@@ -196,6 +196,7 @@ pub(crate) struct OwnerBindingRecord {
     pub(crate) channel: Channel,
     pub(crate) undo: UndoTarget,
     generation: NonZeroU32,
+    pub(crate) display_dirty_on_unwind: bool,
 }
 
 /// A record's position on its owner's binding stack plus the generation it
@@ -294,6 +295,10 @@ pub struct OwnerSlab {
     /// any `&OwnerSlab` / `&mut OwnerSlab` through `OwnerSlot`, so aliasing UB
     /// is impossible even under synthetic test tickets or forgotten leases.
     parallel_lease_active: AtomicBool,
+    /// Suspension IDs registered in `Context::quit_suspensions` when this
+    /// owner entered ANY `let` of `quit-flag` (outermost or nested) while
+    /// holding owned `C-g` press(es) (#18052 r8 R1+N2).
+    let_quit_suspension_ids: Vec<(OwnerRecordId, super::QuitSuspensionId)>,
     _thread_confined: PhantomData<*const ()>,
 }
 
@@ -347,10 +352,60 @@ impl OwnerSlab {
             selection_activation: super::activation::SelectionActivation::dormant(),
             parallel_handle_issued: false,
             parallel_lease_active: AtomicBool::new(false),
+            let_quit_suspension_ids: Vec::new(),
             _thread_confined: PhantomData,
         }
     }
 
+    pub(crate) fn push_let_quit_suspension_id(
+        &mut self,
+        record: OwnerRecordId,
+        id: super::QuitSuspensionId,
+    ) {
+        self.let_quit_suspension_ids.push((record, id));
+    }
+
+    #[inline]
+    pub(crate) fn take_let_quit_suspension_id(
+        &mut self,
+        record: OwnerRecordId,
+    ) -> Option<super::QuitSuspensionId> {
+        if self.let_quit_suspension_ids.is_empty() {
+            return None;
+        }
+        let pos = self
+            .let_quit_suspension_ids
+            .iter()
+            .rposition(|(rid, _)| *rid == record)?;
+        Some(self.let_quit_suspension_ids.remove(pos).1)
+    }
+
+    /// Whether this owner currently holds any buffer-local channel bindings.
+    #[inline(always)]
+    pub(crate) fn has_locals(&self) -> bool {
+        !self.locals.is_empty()
+    }
+
+    /// Direct default-channel lookup without matching on [`Channel`].
+    #[inline(always)]
+    pub(crate) fn default_slot(&self, index: TlsIndex) -> SlotState {
+        let slot = index.slot();
+        self.pages
+            .get(slot / SLOT_PAGE)
+            .and_then(Option::as_deref)
+            .map_or(SlotState::NoBinding, |page| page[slot % SLOT_PAGE])
+    }
+
+    /// Direct buffer-local-channel lookup; short-circuits when `locals` is empty.
+    #[inline(always)]
+    pub(crate) fn local_slot(&self, index: TlsIndex, buffer: BufferId) -> SlotState {
+        if self.locals.is_empty() {
+            return SlotState::NoBinding;
+        }
+        self.locals
+            .get(&(index, buffer))
+            .map_or(SlotState::NoBinding, |value| SlotState::Bound(*value))
+    }
     /// The slot of the variable INDEX names on CHANNEL.
     #[inline]
     #[doc(hidden)]
@@ -630,6 +685,7 @@ impl OwnerSlab {
             channel,
             undo,
             generation,
+            display_dirty_on_unwind: false,
         }));
         let depth = u32::try_from(self.records.len())
             .ok()
@@ -664,6 +720,19 @@ impl OwnerSlab {
         let [value] = old.values();
         note_dropped(value);
         Some(old)
+    }
+
+    /// Mark the live record ID names so unwinding it publishes a deferred
+    /// permanent display-variable update even on watched restore arms.
+    pub(crate) fn mark_display_dirty_on_unwind(&mut self, id: OwnerRecordId) {
+        if let Some(record) = self
+            .records
+            .get_mut(id.position())
+            .and_then(Option::as_mut)
+            .filter(|record| record.generation == id.generation)
+        {
+            record.display_dirty_on_unwind = true;
+        }
     }
 
     /// Take the record ID names off the stack: `None` if it is already gone.
@@ -1446,6 +1515,7 @@ impl Context {
         if self.owner.slab().is_none() {
             let slab = self.register_owner_slab();
             self.owner.install(slab);
+            self.publish_owner_slab_to_live_quit_poll_view(slab);
         }
         self.owner
             .slab_mut()
@@ -1582,6 +1652,28 @@ impl Context {
         {
             return self.set_internal_after_watchers(resolved, value, SetInternalBind::Bind);
         }
+        if projection.is_quit_flag() {
+            // ONE unified save/restore mechanism (#18052 r8 R1+N2) shared by
+            // ALL `let` depths (outermost AND nested) and `UnwindQuitScope`:
+            // move any owned pending `C-g` press(es) into `Context::quit_suspensions`
+            // (so `ASYNC_ATTENTION` drops to 0 on the fast path while bound, and
+            // `unbind_owner_binding` restores them cleanly without stealing from
+            // or leaking to other owners).
+            let raw_was_nil = match undo {
+                UndoTarget::Inherited { .. } => self
+                    .obarray
+                    .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, resolved)
+                    .unwrap_or(Value::NIL)
+                    .is_nil(),
+                UndoTarget::Previous(outer) => outer.get().is_nil(),
+                _ => true,
+            };
+            if let Some(id) = self.suspend_quit_state(false, raw_was_nil)
+                && let Some(slab) = self.owner.slab_mut()
+            {
+                slab.push_let_quit_suspension_id(record, id);
+            }
+        }
         if let Some(slab) = self.owner.slab_mut() {
             slab.set_slot(index, channel, SlotState::Bound(SlotValue::new(stored)));
         }
@@ -1616,6 +1708,7 @@ impl Context {
             .get(buffer)
             .map_or(Value::NIL, |buf| buf.slots()[off]);
         self.push_specpdl_with(|| SpecBinding::LetLocal {
+            display_dirty_on_unwind: false,
             sym_id: resolved,
             old_value,
             buffer_id: buffer,
@@ -1626,7 +1719,7 @@ impl Context {
             Err(error) => return Err(super::forward_store_signal(error, value)),
         };
         if let Some(buf) = self.edit.buffers.get_mut(buffer) {
-            buf.slots_mut()[off] = stored;
+            buf.set_slot(slot, stored);
         }
         if self.runtime_binding_has_projection(resolved) {
             self.publish_projected_binding_write(resolved, stored);
@@ -1657,6 +1750,7 @@ impl Context {
                 self.edit.buffers.buffer_defaults[off]
             });
         self.push_specpdl_with(|| SpecBinding::LetDefault {
+            display_dirty_on_unwind: false,
             sym_id: resolved,
             old_value: super::SavedBindingValue::from_plain(old_default),
             buffer_id: super::SavedBufferId::from_option(where_buf),
@@ -1688,9 +1782,13 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn publish_owner_binding_mirrors(&mut self, resolved: SymId) {
-        let visible = match self.find_symbol_value_by_id(resolved) {
-            Ok(super::SymbolValueLookup::Bound(value)) => value,
-            _ => Value::NIL,
+        let visible = if resolved == self.quit_flag_symbol {
+            self.raw_owner_or_canonical_quit_flag()
+        } else {
+            match self.find_symbol_value_by_id(resolved) {
+                Ok(super::SymbolValueLookup::Bound(value)) => value,
+                _ => Value::NIL,
+            }
         };
         self.publish_runtime_binding_write_by_resolved_id(resolved, visible);
         self.sync_user_test_gc_binding_by_id(resolved);
@@ -1711,11 +1809,17 @@ impl Context {
         let restored = {
             let watchers = &self.watchers;
             self.owner.slab_mut().and_then(|slab| {
-                slab.pop_default_binding(binding.record, |sym| !watchers.has_watchers(sym))
+                let sym =
+                    slab.pop_default_binding(binding.record, |sym| !watchers.has_watchers(sym))?;
+                let quit_id = slab.take_let_quit_suspension_id(binding.record);
+                Some((sym, quit_id))
             })
         };
-        if let Some(sym) = restored {
+        if let Some((sym, quit_id)) = restored {
             self.publish_owner_binding(sym);
+            if let Some(id) = quit_id {
+                self.restore_let_quit_suspension(id);
+            }
             return Ok(());
         }
         self.unbind_owner_binding_slow(binding)
@@ -1729,13 +1833,23 @@ impl Context {
         &mut self,
         binding: OwnerBindingRef,
     ) -> Result<(), Flow> {
-        let Some(record) = self
-            .owner
-            .slab_mut()
-            .and_then(|slab| slab.take_record(binding.record))
-        else {
+        let Some((record, quit_id)) = self.owner.slab_mut().and_then(|slab| {
+            let record = slab.take_record(binding.record)?;
+            let quit_id = slab.take_let_quit_suspension_id(binding.record);
+            Some((record, quit_id))
+        }) else {
             return Ok(());
         };
+        let res = self.unbind_owner_binding_slow_inner(record);
+        if let Some(id) = quit_id {
+            self.restore_let_quit_suspension(id);
+        }
+        res
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn unbind_owner_binding_slow_inner(&mut self, record: OwnerBindingRecord) -> Result<(), Flow> {
         let watched = self.watchers.has_watchers(record.sym);
         // The entry wrapper already consumed every unwatched default
         // Previous/Inherited binding. Only full-record cases reach here.
@@ -1842,7 +1956,6 @@ impl Context {
                     &Value::make_buffer(buffer),
                 )?;
                 self.store_owner_channel(record, value);
-                Ok(())
             }
             (BindingKind::Let, _) if plain => {
                 let reported = if value.is_unbound() {
@@ -1851,14 +1964,25 @@ impl Context {
                     value
                 };
                 self.run_variable_watchers_by_id(record.sym, &reported, &Value::NIL, "unlet")?;
-                self.set_internal_after_watchers(record.sym, value, SetInternalBind::Unbind)
+                self.set_internal_after_watchers(record.sym, value, SetInternalBind::Unbind)?;
             }
-            _ => self.restore_default_binding_by_id(
-                record.sym,
-                SlotValue::new(value).bound(),
-                SetInternalBind::Unbind,
-            ),
+            _ => {
+                self.restore_default_binding_by_id(
+                    record.sym,
+                    SlotValue::new(value).bound(),
+                    SetInternalBind::Unbind,
+                )?;
+            }
         }
+        if record.display_dirty_on_unwind {
+            match record.channel {
+                Channel::Default => self.mark_redisplay_dirty_if_display_var_resolved(record.sym),
+                Channel::BufferLocal(buffer) => {
+                    self.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer, record.sym);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Store VALUE on RECORD's channel without watchers: the owner's slot
@@ -1946,19 +2070,25 @@ impl Context {
     #[cold]
     #[inline(never)]
     pub(crate) fn discard_owner_binding(&mut self, binding: OwnerBindingRef) {
-        let Some(record) = self
-            .owner
-            .slab_mut()
-            .and_then(|slab| slab.take_record(binding.record))
-        else {
+        let Some((record, quit_id)) = self.owner.slab_mut().and_then(|slab| {
+            let record = slab.take_record(binding.record)?;
+            let quit_id = slab.take_let_quit_suspension_id(binding.record);
+            Some((record, quit_id))
+        }) else {
             return;
         };
         let Some(projection) = self.obarray.thread_projection_of(record.sym) else {
+            if let Some(id) = quit_id {
+                self.restore_let_quit_suspension(id);
+            }
             return;
         };
         if !self.owner_channel_live(record.sym, projection, record.channel) {
             note_dropped(record.undo.values()[0]);
             self.clear_owner_slot(record.index, record.channel);
+            if let Some(id) = quit_id {
+                self.restore_let_quit_suspension(id);
+            }
             return;
         }
         match record.undo {
@@ -1975,6 +2105,9 @@ impl Context {
             }
         }
         self.publish_owner_binding(record.sym);
+        if let Some(id) = quit_id {
+            self.restore_let_quit_suspension(id);
+        }
     }
 
     /// GNU `specpdl_unrewind`'s exchange for an owner binding
@@ -2380,7 +2513,12 @@ impl Context {
     /// GNU `Fset_default_toplevel_value` for an owner binding
     /// (`src/eval.c:827-840`): set the value the outermost default binding of
     /// ID hides. `false` when this owner has no default binding of ID.
-    pub(crate) fn set_owner_default_toplevel_value(&mut self, id: SymId, value: Value) -> bool {
+    pub(crate) fn set_owner_default_toplevel_value(
+        &mut self,
+        id: SymId,
+        value: Value,
+        mark_display_dirty: bool,
+    ) -> bool {
         let Some(slab) = self.owner.slab() else {
             return false;
         };
@@ -2412,6 +2550,9 @@ impl Context {
             UndoTarget::Inherited { .. } | UndoTarget::Retired => {
                 self.owner_canonical_store(record.sym, record.channel, value);
             }
+        }
+        if mark_display_dirty && let Some(slab) = self.owner.slab_mut() {
+            slab.mark_display_dirty_on_unwind(outermost);
         }
         true
     }
@@ -2445,6 +2586,7 @@ impl Context {
         id: SymId,
         buffer: BufferId,
         value: Value,
+        mark_display_dirty: bool,
     ) -> bool {
         let Some(slab) = self.owner.slab() else {
             return false;
@@ -2471,6 +2613,9 @@ impl Context {
             UndoTarget::Inherited { .. } | UndoTarget::Retired => {
                 self.owner_canonical_store(id, record.channel, value);
             }
+        }
+        if mark_display_dirty && let Some(slab) = self.owner.slab_mut() {
+            slab.mark_display_dirty_on_unwind(outermost);
         }
         true
     }
@@ -2507,6 +2652,12 @@ impl Context {
         let Some(projection) = self.obarray.thread_projection_of(id) else {
             return;
         };
+        let prev_raw = self
+            .owner
+            .slab()
+            .and_then(|slab| slab.slot(projection.index(), Channel::Default).value())
+            .map_or(Value::NIL, SlotValue::get);
+        projection.consume_quit_flag_write(prev_raw);
         if let Some(slab) = self.owner.slab_mut() {
             slab.set_slot(
                 projection.index(),
@@ -2826,8 +2977,9 @@ impl Context {
         };
         let index = projection.index();
         if let Some(slab) = self.owner.slab_mut()
-            && slab.slot(index, Channel::Default).value().is_some()
+            && let Some(prev_raw) = slab.slot(index, Channel::Default).value()
         {
+            projection.consume_quit_flag_write(prev_raw.get());
             slab.set_slot(
                 index,
                 Channel::Default,

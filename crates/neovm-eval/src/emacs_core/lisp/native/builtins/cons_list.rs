@@ -243,6 +243,56 @@ pub fn builtin_cdr_safe_1(_eval: &mut super::eval::Context, arg: Value) -> EvalR
     Ok(cdr_safe_value(&arg))
 }
 
+/// Owner-path atomic (`Acquire`) counterparts of `car`/`cdr`/`car-safe`/`cdr-safe`
+/// (`#20299` Item 1): Main is the sole cons writer and keeps plain `ConsCellView`
+/// loads above; parallel owners use these Acquire accessors to pair with Main's
+/// `Release` `setcar`/`setcdr` stores.
+#[doc(hidden)]
+pub fn builtin_car_1_owner(_eval: &mut super::eval::Context, arg: Value) -> EvalResult {
+    if arg.is_cons() {
+        Ok(arg.cons_car_atomic())
+    } else if arg.is_nil() {
+        Ok(Value::NIL)
+    } else {
+        Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("listp"), arg],
+        ))
+    }
+}
+
+#[doc(hidden)]
+pub fn builtin_cdr_1_owner(_eval: &mut super::eval::Context, arg: Value) -> EvalResult {
+    if arg.is_cons() {
+        Ok(arg.cons_cdr_atomic())
+    } else if arg.is_nil() {
+        Ok(Value::NIL)
+    } else {
+        Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("listp"), arg],
+        ))
+    }
+}
+
+#[doc(hidden)]
+pub fn builtin_car_safe_1_owner(_eval: &mut super::eval::Context, arg: Value) -> EvalResult {
+    Ok(if arg.is_cons() {
+        arg.cons_car_atomic()
+    } else {
+        Value::NIL
+    })
+}
+
+#[doc(hidden)]
+pub fn builtin_cdr_safe_1_owner(_eval: &mut super::eval::Context, arg: Value) -> EvalResult {
+    Ok(if arg.is_cons() {
+        arg.cons_cdr_atomic()
+    } else {
+        Value::NIL
+    })
+}
+
 fn car_safe_value(val: &Value) -> Value {
     match ConsCellView::from(*val) {
         ConsCellView::Cell { car, .. } => car,

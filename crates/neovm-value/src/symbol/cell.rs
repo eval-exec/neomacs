@@ -1053,10 +1053,10 @@ impl LispSymbol {
 /// names one a `defvar_*` registered:
 ///
 /// ```compile_fail,E0451
-/// use neovm_value::forward::{LispFwd, LispFwdType};
+/// use neovm_value::forward::LispFwd;
 ///
 /// let _forged = LispFwd {
-///     ty: LispFwdType::Int,
+///     ty: todo!(),
 ///     _thread_confined: Default::default(),
 /// };
 /// ```

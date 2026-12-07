@@ -78,6 +78,9 @@ pub fn builtin_make_variable_buffer_local(
         })
     }?;
     eval.mark_user_test_gc_settings_volatile_if_gc_symbol(resolved);
+    if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
+        eval.invalidate_display_var_fingerprint_memo();
+    }
     Ok(result)
 }
 
@@ -472,6 +475,7 @@ fn local_toplevel_binding_value(
             sym_id: binding_sym,
             old_value,
             buffer_id: binding_buffer,
+            ..
         } if *binding_sym == sym_id && *binding_buffer == buffer_id => Some(*old_value),
         _ => None,
     })
@@ -482,9 +486,11 @@ fn set_local_toplevel_binding_value(
     sym_id: SymId,
     buffer_id: BufferId,
     value: Value,
+    mark_display_dirty: bool,
 ) -> bool {
     for binding in specpdl.iter_mut() {
         if let super::eval::SpecBinding::LetLocal {
+            display_dirty_on_unwind,
             sym_id: binding_sym,
             old_value,
             buffer_id: binding_buffer,
@@ -493,6 +499,9 @@ fn set_local_toplevel_binding_value(
             && *binding_buffer == buffer_id
         {
             *old_value = value;
+            if mark_display_dirty {
+                *display_dirty_on_unwind = true;
+            }
             return true;
         }
     }
@@ -550,8 +559,15 @@ pub fn builtin_set_buffer_local_toplevel_value(
     let resolved = super::builtins::resolve_variable_alias_id_in_obarray(&ctx.obarray, symbol)?;
     let buffer_id =
         buffer_arg_or_current(ctx, "set-buffer-local-toplevel-value", args.get(2).copied())?;
-    if set_local_toplevel_binding_value(ctx.specpdl.as_mut_slice(), resolved, buffer_id, args[1])
-        || ctx.set_owner_local_toplevel_value(resolved, buffer_id, args[1])
+    let mark_display_dirty =
+        neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved);
+    if set_local_toplevel_binding_value(
+        ctx.specpdl.as_mut_slice(),
+        resolved,
+        buffer_id,
+        args[1],
+        mark_display_dirty,
+    ) || ctx.set_owner_local_toplevel_value(resolved, buffer_id, args[1], mark_display_dirty)
     {
         return Ok(Value::NIL);
     }
@@ -658,7 +674,7 @@ pub(crate) fn builtin_kill_local_variable_impl(
             {
                 buf.set_slot_local_flag(slot, false);
                 if let Some(default_value) = default_value {
-                    buf.slots_mut()[offset] = default_value;
+                    buf.set_slot(slot, default_value);
                 }
                 ctx.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer_id, resolved);
             }

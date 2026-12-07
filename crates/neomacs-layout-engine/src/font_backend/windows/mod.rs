@@ -4,6 +4,10 @@
 //! fontset ordering and style scoring remain in the parent module.
 
 mod catalog;
+mod glyph_metrics;
+pub(crate) use glyph_metrics::DirectWriteFaceCache;
+#[cfg(test)]
+pub(crate) use glyph_metrics::exact_directwrite_face_opens;
 
 use super::native_asset_cache::NativeFontAssetCache;
 use super::{

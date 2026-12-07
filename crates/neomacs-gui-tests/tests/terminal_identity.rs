@@ -46,7 +46,7 @@ fn workspace_root() -> PathBuf {
 fn neomacs_binary() -> PathBuf {
     std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| workspace_root().join("target/release/neomacs"))
+        .unwrap_or_else(|| workspace_root().join("target/release-fast/neomacs"))
 }
 
 fn owned_artifacts(scenario: &str) -> PathBuf {

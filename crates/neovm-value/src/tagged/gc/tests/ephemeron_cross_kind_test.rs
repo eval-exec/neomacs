@@ -275,6 +275,57 @@ fn incremental_finish_reclaims_an_unreached_armed_chain() {
     assert_eq!(heap.cons_live_count_exact(), 0);
 }
 
+#[test]
+fn deleted_window_and_frame_ephemerons_reach_joint_fixpoint_and_reclaim_unrooted_cycles() {
+    let mut heap = TaggedHeap::new();
+    set_tagged_heap(&mut heap);
+
+    // Cycle 1 (rooted via window): W1 -> F1 -> W2 -> tail_live.
+    let tail_live = heap.alloc_cons(TaggedValue::fixnum(11), TaggedValue::NIL);
+    let f1_id = 9001_u64;
+    let w1_id = 9101_u64;
+    let w2_id = 9102_u64;
+    let f1 = heap.alloc_frame(f1_id);
+    let w1 = heap.alloc_window(w1_id);
+    let w2 = heap.alloc_window(w2_id);
+    heap.register_frame_value(f1_id, f1);
+    heap.register_window_value(w1_id, w1);
+    heap.register_window_value(w2_id, w2);
+
+    // Cycle 2 (unrooted): F2 <-> W3 -> tail_dead.
+    let tail_dead = heap.alloc_cons(TaggedValue::fixnum(22), TaggedValue::NIL);
+    let f2_id = 9002_u64;
+    let w3_id = 9103_u64;
+    let f2 = heap.alloc_frame(f2_id);
+    let w3 = heap.alloc_window(w3_id);
+    heap.register_frame_value(f2_id, f2);
+    heap.register_window_value(w3_id, w3);
+
+    heap.arm_deleted_frame_ephemerons(vec![(f1_id, vec![w2]), (f2_id, vec![w3])]);
+    heap.arm_deleted_window_ephemerons(vec![
+        (w1_id, vec![f1]),
+        (w2_id, vec![f1, tail_live]),
+        (w3_id, vec![f2, tail_dead]),
+    ]);
+    assert!(!heap.explicit_ephemeron_arm_is_clear());
+
+    heap.collect_rooted(std::iter::once(w1));
+
+    assert_eq!(heap.take_reclaimed_frame_ids(), vec![f2_id]);
+    assert_eq!(heap.take_reclaimed_window_ids(), vec![w3_id]);
+    assert!(heap.explicit_ephemeron_arm_is_clear());
+    assert_eq!(heap.frame_value(f1_id), Some(f1));
+    assert_eq!(heap.window_value(w1_id), Some(w1));
+    assert_eq!(heap.window_value(w2_id), Some(w2));
+    assert_eq!(heap.frame_value(f2_id), None);
+    assert_eq!(heap.window_value(w3_id), None);
+    assert_eq!(
+        heap.cons_live_count_exact(),
+        1,
+        "only tail_live should survive; unrooted F2<->W3 cycle must die"
+    );
+}
+
 /// The termination refresh must UNION the current fields into the arm-time
 /// snapshot, never replace it.
 ///

@@ -900,7 +900,11 @@ fn shared_operation(
         (
             site.sym,
             site.expected_bits,
-            &ctx.spec_slots[site.slot] as *const SpecSlot as i64,
+            lowering::baked_spec_slot_addr(
+                &ctx.spec_slots[site.slot] as *const SpecSlot as i64,
+                site.slot,
+                std::mem::size_of::<SpecSlot>(),
+            ),
             site.slot,
             site.kind,
         )

@@ -190,14 +190,31 @@ impl TestFontconfig {
         size: f32,
         weight: Option<f32>,
     ) -> Option<neomacs_font_materializer::fontconfig::FontRenderOptions> {
+        self.render_policy(file, selector, size, weight)
+            .into_options()
+    }
+
+    pub(crate) fn render_policy(
+        &self,
+        file: &str,
+        selector: u32,
+        size: f32,
+        weight: Option<f32>,
+    ) -> neomacs_font_materializer::fontconfig::PolicyLookup {
+        use neomacs_font_materializer::fontconfig::PolicyLookup;
         self.with_reference_config(|config| {
-            let pointer = NonNull::new(config.native_ptr().ok()?)?;
+            let Ok(raw) = config.native_ptr() else {
+                return PolicyLookup::Unavailable;
+            };
+            let Some(pointer) = NonNull::new(raw) else {
+                return PolicyLookup::Unavailable;
+            };
             // SAFETY: with_reference_config holds the fixture's native owner
             // lock until this borrowed context and all native queries finish.
             let context = unsafe {
                 neomacs_font_materializer::fontconfig::FontconfigContext::from_raw(pointer)
             };
-            context.options_for_file_with_weight(Path::new(file), selector, size, weight)
+            context.policy_for_file_with_weight(Path::new(file), selector, size, weight)
         })
     }
 

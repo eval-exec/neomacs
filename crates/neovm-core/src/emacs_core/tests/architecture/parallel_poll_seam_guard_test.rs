@@ -14,6 +14,11 @@
 //!    `interp_back_edge`) in `parallel_exec/{vm,engine}.rs` is explicitly
 //!    enumerated, so adding a new poll site without auditing its published
 //!    roots fails this guard.
+//! 3. Every owner-side wrapper call (`OWNER_POLL_FILES`) runs inside the
+//!    arguments of an `OwnerSerial::poll_running` call, which raises the
+//!    owner's park signal (`keeper_driver::ParkSignal`) for the span of a
+//!    park. A poll that parks without it can sit on a stop the keeper holds
+//!    for a Main `thread-yield` loop that never ends its interval.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -140,6 +145,20 @@ const ALLOWED_WRAPPER_SITES: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The owner-side files whose wrapper calls must sit inside `poll_running`.
+const OWNER_POLL_FILES: &[&str] = &[
+    "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
+    "emacs_core/runtime/eval/parallel_entry/owner_local.rs",
+];
+
+/// The `OwnerSerial` method that carries the park signal.
+const PARK_SIGNAL_POLL: &str = "poll_running";
+
+/// Helpers that hand their poll closure straight to `poll_running`
+/// (`OwnerPoll::poll_with`, shared by VmExec's back-edge, call and
+/// serial-request polls). The guard checks that each one calls it.
+const PARK_SIGNAL_FORWARDERS: &[&str] = &["poll_with"];
+
 fn cfg_is_test(meta: &syn::Meta) -> bool {
     match meta {
         syn::Meta::Path(path) => path.is_ident("test"),
@@ -211,6 +230,8 @@ struct PollHit {
     line: usize,
     name: String,
     enclosing: Option<String>,
+    /// Whether the call is lexically inside a `poll_running(...)` argument.
+    in_park_signal: bool,
 }
 
 #[derive(Default)]
@@ -219,6 +240,19 @@ struct PollScan {
     method_calls: Vec<PollHit>,
     mutator_poll_calls: Vec<PollHit>,
     functions: Vec<String>,
+    /// Depth of `poll_running(...)` (or forwarder) argument lists around
+    /// the cursor.
+    park_signal_depth: usize,
+    /// Functions whose bodies call `poll_running`.
+    calls_park_signal_poll: BTreeSet<String>,
+    /// Every production function defined in the file.
+    defined: BTreeSet<String>,
+}
+
+impl PollScan {
+    fn functions_named(&self, name: &str) -> bool {
+        self.defined.contains(name)
+    }
 }
 
 impl<'ast> Visit<'ast> for PollScan {
@@ -241,12 +275,14 @@ impl<'ast> Visit<'ast> for PollScan {
     }
 
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        self.defined.insert(function.sig.ident.to_string());
         self.functions.push(function.sig.ident.to_string());
         visit::visit_item_fn(self, function);
         self.functions.pop();
     }
 
     fn visit_impl_item_fn(&mut self, function: &'ast syn::ImplItemFn) {
+        self.defined.insert(function.sig.ident.to_string());
         self.functions.push(function.sig.ident.to_string());
         visit::visit_impl_item_fn(self, function);
         self.functions.pop();
@@ -269,6 +305,7 @@ impl<'ast> Visit<'ast> for PollScan {
                     line: call.span().start().line,
                     name: ident,
                     enclosing: self.functions.last().cloned(),
+                    in_park_signal: self.park_signal_depth > 0,
                 });
             }
         }
@@ -278,11 +315,26 @@ impl<'ast> Visit<'ast> for PollScan {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         use syn::spanned::Spanned;
         let method = call.method.to_string();
+        if method == PARK_SIGNAL_POLL {
+            if let Some(function) = self.functions.last() {
+                self.calls_park_signal_poll.insert(function.clone());
+            }
+        }
+        if method == PARK_SIGNAL_POLL || PARK_SIGNAL_FORWARDERS.contains(&method.as_str()) {
+            self.visit_expr(&call.receiver);
+            self.park_signal_depth += 1;
+            for argument in &call.args {
+                self.visit_expr(argument);
+            }
+            self.park_signal_depth -= 1;
+            return;
+        }
         if PARALLEL_POLL_METHODS.contains(&method.as_str()) {
             self.method_calls.push(PollHit {
                 line: call.span().start().line,
                 name: method,
                 enclosing: self.functions.last().cloned(),
+                in_park_signal: self.park_signal_depth > 0,
             });
         } else if method == "poll" && call.args.len() == 1 {
             // `Mutator::poll(&mut self, roots)` takes exactly 1 argument (the
@@ -292,6 +344,7 @@ impl<'ast> Visit<'ast> for PollScan {
                 line: call.span().start().line,
                 name: method,
                 enclosing: self.functions.last().cloned(),
+                in_park_signal: self.park_signal_depth > 0,
             });
         }
         visit::visit_expr_method_call(self, call);
@@ -420,6 +473,87 @@ fn c2_production_polls_stay_contained_in_world_poll_and_audited_sites() {
         stale.is_empty(),
         "C2 ratchet drift: stale poll-site allowlist entries {stale:?}"
     );
+}
+
+#[test]
+fn owner_polls_park_only_under_the_park_signal() {
+    let files = production_source_files();
+    let mut unsignalled = Vec::new();
+    let mut signalled = 0;
+    for relative in OWNER_POLL_FILES {
+        let file = files
+            .iter()
+            .find(|file| file.relative == *relative)
+            .unwrap_or_else(|| panic!("{relative} is a production source file"));
+        let scan = scan_file(&file.path);
+        for forwarder in PARK_SIGNAL_FORWARDERS {
+            assert!(
+                !scan.functions_named(forwarder)
+                    || scan.calls_park_signal_poll.contains(*forwarder),
+                "{relative}: `{forwarder}` must hand its poll to `{PARK_SIGNAL_POLL}`"
+            );
+        }
+        for hit in scan.wrapper_calls {
+            if hit.in_park_signal {
+                signalled += 1;
+            } else {
+                unsignalled.push(format!(
+                    "{relative}:{}: {} in {}",
+                    hit.line,
+                    hit.name,
+                    hit.enclosing.as_deref().unwrap_or("<top level>")
+                ));
+            }
+        }
+    }
+    assert!(
+        unsignalled.is_empty(),
+        "an owner poll can park without raising the keeper's ring waiter: call the \
+         wrapper inside `OwnerSerial::{PARK_SIGNAL_POLL}`: {unsignalled:?}"
+    );
+    // Every owner wrapper site in the C2 list is one of these.
+    let owner_sites = ALLOWED_WRAPPER_SITES
+        .iter()
+        .filter(|(file, _, _)| OWNER_POLL_FILES.contains(file))
+        .count();
+    assert_eq!(signalled, owner_sites, "the scan saw every owner poll site");
+}
+
+#[test]
+fn the_park_signal_scan_sees_a_poll_outside_poll_running() {
+    let planted = scan_source_str(
+        r#"
+        impl Port {
+            fn signalled(&mut self, section: &mut S) {
+                let _ = section.poll_running(|m, roots| poll_vm_call(m, roots), || Ok(Vec::new()));
+            }
+            fn bare(&mut self, section: &mut S) {
+                let _ = section.with_running_mutator(|m| poll_vm_back_edge(m, || Ok(Vec::new())));
+            }
+            fn forwarded(&mut self, arena: &FrameArena) {
+                let _ = self.poll_with(arena, |m, roots| poll_serial_request(m, roots));
+            }
+            fn poll_with(&mut self, arena: &FrameArena, poll: P) {
+                let _ = self.section.poll_running(&closed, poll, || Ok(Vec::new()));
+            }
+        }
+        "#,
+    );
+    let seen: Vec<_> = planted
+        .wrapper_calls
+        .iter()
+        .map(|hit| (hit.name.as_str(), hit.in_park_signal))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("poll_vm_call", true),
+            ("poll_vm_back_edge", false),
+            ("poll_serial_request", true)
+        ]
+    );
+    assert!(planted.functions_named("poll_with"));
+    assert!(planted.calls_park_signal_poll.contains("poll_with"));
 }
 
 #[test]

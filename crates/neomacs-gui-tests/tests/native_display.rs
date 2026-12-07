@@ -165,9 +165,9 @@ fn run_native_contract(name: &str, fixture: &str, resources: bool) -> GuiRunResu
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             root.join(if cfg!(windows) {
-                "target/release/neomacs.exe"
+                "target/release-fast/neomacs.exe"
             } else {
-                "target/release/neomacs"
+                "target/release-fast/neomacs"
             })
         });
     let mut plan = GuiTestPlan::new(

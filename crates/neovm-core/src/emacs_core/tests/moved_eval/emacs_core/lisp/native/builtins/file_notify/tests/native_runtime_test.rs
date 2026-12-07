@@ -1,9 +1,18 @@
 //! Host-OS tests for the complete native worker-to-Lisp delivery path.
+//!
+//! Re-homed from `neovm-eval`'s `file_notify/tests/native_runtime_test.rs`:
+//! `kqueue-add-watch` and `w32notify-add-watch` normalize paths through
+//! `FileNotifyHostQueries` (`expand-file-name`, `directory-file-name`,
+//! `file-exists-p`), and the rearm fixture invokes `set-file-times`, all of
+//! which belong to `neovm-core`'s canonical runtime rather than `neovm-eval`'s
+//! unit runtime.
 
-use super::*;
-use std::path::Path;
+use neovm_eval::test_support::authority::reset_file_notify_thread_locals_for_test;
+use neovm_value::error::EvalResult;
+use neovm_value::intern::intern;
+use neovm_value::value::Value;
 #[cfg(target_os = "windows")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn workspace_temp_dir() -> tempfile::TempDir {
     let parent = crate::test_utils::workspace_root()
@@ -17,7 +26,59 @@ fn workspace_temp_dir() -> tempfile::TempDir {
         .expect("create file notification fixture")
 }
 
-fn callback_events(eval: &mut crate::emacs_core::eval::Context, variable: &str) -> Vec<Vec<Value>> {
+fn subr_call(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    name: &str,
+    args: Vec<Value>,
+) -> EvalResult {
+    eval.funcall_general(Value::from_sym_id(intern(name)), args)
+}
+
+#[cfg(target_os = "macos")]
+fn kqueue_add_watch(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    subr_call(eval, "kqueue-add-watch", args)
+}
+
+#[cfg(target_os = "macos")]
+fn kqueue_rm_watch(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    subr_call(eval, "kqueue-rm-watch", args)
+}
+
+#[cfg(target_os = "windows")]
+fn w32notify_add_watch(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    subr_call(eval, "w32notify-add-watch", args)
+}
+
+#[cfg(target_os = "windows")]
+fn w32notify_rm_watch(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    subr_call(eval, "w32notify-rm-watch", args)
+}
+
+#[cfg(target_os = "windows")]
+fn native_watch_is_valid(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    descriptor: Value,
+) -> bool {
+    subr_call(eval, "w32notify-valid-p", vec![descriptor]).expect("query Windows watch validity")
+        == Value::T
+}
+
+fn callback_events(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    variable: &str,
+) -> Vec<Vec<Value>> {
     let events = eval.eval_str(variable).expect("read callback events");
     let mut events: Vec<_> = neovm_value::value::list_to_vec(&events)
         .expect("callback events list")
@@ -32,7 +93,7 @@ fn callback_events(eval: &mut crate::emacs_core::eval::Context, variable: &str) 
 }
 
 fn service_until(
-    eval: &mut crate::emacs_core::eval::Context,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     variable: &str,
     ready: impl Fn(&[Vec<Value>]) -> bool,
 ) -> Vec<Vec<Value>> {
@@ -61,108 +122,17 @@ fn service_until(
     panic!("timed out waiting for native file-notification events: {events:?}");
 }
 
-fn install_self_removing_callback(eval: &mut crate::emacs_core::eval::Context) -> Value {
-    #[cfg(target_os = "linux")]
-    let remove_watch = "inotify-rm-watch";
-    #[cfg(target_os = "macos")]
-    let remove_watch = "kqueue-rm-watch";
-    #[cfg(target_os = "windows")]
-    let remove_watch = "w32notify-rm-watch";
-
-    eval.eval_str(&format!(
-        r#"
-        (progn
-          (setq neovm-test-self-removing-events nil)
-          (lambda (event)
-            (setq neovm-test-self-removing-events
-                  (cons event neovm-test-self-removing-events))
-            ({remove_watch} (car event))))
-        "#,
-    ))
-    .expect("create self-removing callback")
-}
-
-#[cfg(target_os = "linux")]
-fn add_self_removing_watch(
-    eval: &mut crate::emacs_core::eval::Context,
-    directory: &Path,
-    callback: Value,
-) -> Value {
-    inotify_add_watch(
-        eval,
-        vec![
-            Value::string(directory.display().to_string()),
-            Value::list(vec![Value::symbol("create")]),
-            callback,
-        ],
-    )
-    .expect("add self-removing inotify watch")
-}
-
-#[cfg(target_os = "macos")]
-fn add_self_removing_watch(
-    eval: &mut crate::emacs_core::eval::Context,
-    directory: &Path,
-    callback: Value,
-) -> Value {
-    kqueue_add_watch(
-        eval,
-        vec![
-            Value::string(directory.display().to_string()),
-            Value::list(vec![Value::symbol("create"), Value::symbol("write")]),
-            callback,
-        ],
-    )
-    .expect("add self-removing kqueue watch")
-}
-
-#[cfg(target_os = "windows")]
-fn add_self_removing_watch(
-    eval: &mut crate::emacs_core::eval::Context,
-    directory: &Path,
-    callback: Value,
-) -> Value {
-    w32notify_add_watch(
-        eval,
-        vec![
-            Value::string(directory.display().to_string()),
-            Value::list(vec![Value::symbol("file-name")]),
-            callback,
-        ],
-    )
-    .expect("add self-removing Windows watch")
-}
-
-#[cfg(target_os = "linux")]
-fn native_watch_is_valid(descriptor: Value) -> bool {
-    inotify_valid_p(vec![descriptor]).expect("query inotify watch validity") == Value::T
-}
-
-#[cfg(target_os = "macos")]
-fn native_watch_is_valid(descriptor: Value) -> bool {
-    kqueue_valid_p(vec![descriptor]).expect("query kqueue watch validity") == Value::T
-}
-
-#[cfg(target_os = "windows")]
-fn native_watch_is_valid(descriptor: Value) -> bool {
-    w32notify_valid_p(vec![descriptor]).expect("query Windows watch validity") == Value::T
-}
-
-/// The Lisp callback may remove the descriptor currently being delivered.
-/// This catches worker-join deadlocks, stale registrations, and premature GC
-/// unrooting that request/codec-only tests cannot observe.
-
 #[test]
 #[cfg(target_os = "macos")]
 fn kqueue_directory_rename_reports_both_relative_names() {
     crate::test_utils::init_test_tracing();
-    reset_file_notify_thread_locals();
+    reset_file_notify_thread_locals_for_test();
     let directory = workspace_temp_dir();
     let from = directory.path().join("rename-from.txt");
     let to = directory.path().join("rename-to.txt");
     std::fs::write(&from, "contents").expect("seed renamed file");
 
-    let mut eval = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let mut eval = crate::test_utils::new_context();
     let callback = eval
         .eval_str(
             r#"
@@ -199,15 +169,15 @@ fn kqueue_directory_rename_reports_both_relative_names() {
     assert_eq!(rename[0], descriptor);
     assert_eq!(rename[2], Value::string("rename-from.txt"));
     assert_eq!(rename[3], Value::string("rename-to.txt"));
-    kqueue_rm_watch(vec![descriptor]).expect("remove kqueue rename watch");
-    reset_file_notify_thread_locals();
+    kqueue_rm_watch(&mut eval, vec![descriptor]).expect("remove kqueue rename watch");
+    reset_file_notify_thread_locals_for_test();
 }
 
 #[test]
 #[cfg(target_os = "windows")]
 fn windows_recursive_watch_delivers_an_ordered_rename_pair() {
     crate::test_utils::init_test_tracing();
-    reset_file_notify_thread_locals();
+    reset_file_notify_thread_locals_for_test();
     let directory = workspace_temp_dir();
     let nested = directory.path().join("nested");
     std::fs::create_dir(&nested).expect("create nested directory");
@@ -215,7 +185,7 @@ fn windows_recursive_watch_delivers_an_ordered_rename_pair() {
     let to = nested.join("rename-to.txt");
     std::fs::write(&from, "contents").expect("seed renamed file");
 
-    let mut eval = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let mut eval = crate::test_utils::new_context();
     let callback = eval
         .eval_str(
             r#"
@@ -235,7 +205,7 @@ fn windows_recursive_watch_delivers_an_ordered_rename_pair() {
             callback,
         ],
     )
-    .expect("add recursive Windows rename watch");
+    .expect("add Windows recursive watch");
 
     std::fs::rename(&from, &to).expect("rename nested watched child");
     let events = service_until(&mut eval, "neovm-test-w32-rename-events", |events| {
@@ -281,8 +251,8 @@ fn windows_recursive_watch_delivers_an_ordered_rename_pair() {
         ),
         PathBuf::from("nested").join("rename-to.txt")
     );
-    w32notify_rm_watch(vec![descriptor]).expect("remove Windows rename watch");
-    reset_file_notify_thread_locals();
+    w32notify_rm_watch(&mut eval, vec![descriptor]).expect("remove Windows rename watch");
+    reset_file_notify_thread_locals_for_test();
 }
 
 /// GNU's w32notify backend forwards the complete parent-directory stream even
@@ -294,13 +264,13 @@ fn windows_recursive_watch_delivers_an_ordered_rename_pair() {
 #[cfg(target_os = "windows")]
 fn windows_file_watch_preserves_a_rename_to_a_different_name() {
     crate::test_utils::init_test_tracing();
-    reset_file_notify_thread_locals();
+    reset_file_notify_thread_locals_for_test();
     let directory = workspace_temp_dir();
     let from = directory.path().join("visited.txt");
     let to = directory.path().join("visited.txt~");
     std::fs::write(&from, "contents").expect("seed watched file");
 
-    let mut eval = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let mut eval = crate::test_utils::new_context();
     let callback = eval
         .eval_str(
             r#"
@@ -350,8 +320,8 @@ fn windows_file_watch_preserves_a_rename_to_a_different_name() {
     assert_eq!(pair[1][1], Value::symbol("renamed-to"));
     assert_eq!(pair[0][2], Value::string("visited.txt"));
     assert_eq!(pair[1][2], Value::string("visited.txt~"));
-    w32notify_rm_watch(vec![descriptor]).expect("remove Windows file watch");
-    reset_file_notify_thread_locals();
+    w32notify_rm_watch(&mut eval, vec![descriptor]).expect("remove Windows file watch");
+    reset_file_notify_thread_locals_for_test();
 }
 
 /// GNU arms the next ReadDirectoryChangesW request before it wakes Lisp
@@ -361,12 +331,12 @@ fn windows_file_watch_preserves_a_rename_to_a_different_name() {
 #[cfg(target_os = "windows")]
 fn windows_callback_change_is_observed_by_an_already_rearmed_watch() {
     crate::test_utils::init_test_tracing();
-    reset_file_notify_thread_locals();
+    reset_file_notify_thread_locals_for_test();
     let directory = workspace_temp_dir();
     let file = directory.path().join("rearm-before-callback.txt");
     std::fs::write(&file, "first contents").expect("seed watched file");
 
-    let mut eval = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let mut eval = crate::test_utils::new_context();
     eval.set_variable(
         "neovm-test-w32-rearm-file",
         Value::string(file.display().to_string()),
@@ -414,13 +384,13 @@ fn windows_callback_change_is_observed_by_an_already_rearmed_watch() {
         "the callback's immediate timestamp change was not observed"
     );
 
-    w32notify_rm_watch(vec![descriptor]).expect("remove Windows rearm watch");
-    reset_file_notify_thread_locals();
+    w32notify_rm_watch(&mut eval, vec![descriptor]).expect("remove Windows rearm watch");
+    reset_file_notify_thread_locals_for_test();
 }
 
 #[cfg(target_os = "windows")]
 fn install_windows_event_recorder(
-    eval: &mut crate::emacs_core::eval::Context,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     variable: &str,
 ) -> Value {
     eval.eval_str(&format!(
@@ -436,7 +406,7 @@ fn install_windows_event_recorder(
 
 #[cfg(target_os = "windows")]
 fn add_windows_attribute_watch(
-    eval: &mut crate::emacs_core::eval::Context,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     file: &Path,
     callback: Value,
 ) -> Value {
@@ -479,12 +449,12 @@ fn set_windows_readonly(path: &Path, readonly: bool) {
 #[cfg(target_os = "windows")]
 fn windows_attribute_watch_observes_set_file_modes() {
     crate::test_utils::init_test_tracing();
-    reset_file_notify_thread_locals();
+    reset_file_notify_thread_locals_for_test();
     let directory = workspace_temp_dir();
     let file = directory.path().join("mode-attribute.txt");
     std::fs::write(&file, "contents").expect("seed mode fixture");
 
-    let mut eval = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let mut eval = crate::test_utils::new_context();
     let variable = "neovm-test-w32-mode-events";
     let callback = install_windows_event_recorder(&mut eval, variable);
     let descriptor = add_windows_attribute_watch(&mut eval, &file, callback);
@@ -496,9 +466,9 @@ fn windows_attribute_watch_observes_set_file_modes() {
         "changing the read-only attribute did not notify the watcher"
     );
 
-    w32notify_rm_watch(vec![descriptor]).expect("remove Windows attribute watch");
+    w32notify_rm_watch(&mut eval, vec![descriptor]).expect("remove Windows attribute watch");
     set_windows_readonly(&file, false);
-    reset_file_notify_thread_locals();
+    reset_file_notify_thread_locals_for_test();
 }
 
 /// GNU's w32notify worker treats deletion of the watched directory as normal
@@ -509,12 +479,12 @@ fn windows_attribute_watch_observes_set_file_modes() {
 #[cfg(target_os = "windows")]
 fn windows_deleted_directory_invalidates_watch_without_a_lisp_error() {
     crate::test_utils::init_test_tracing();
-    reset_file_notify_thread_locals();
+    reset_file_notify_thread_locals_for_test();
     let root = workspace_temp_dir();
     let watched = root.path().join("watched");
     std::fs::create_dir(&watched).expect("create watched directory");
 
-    let mut eval = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let mut eval = crate::test_utils::new_context();
     let callback = eval
         .eval_str("(lambda (_event))")
         .expect("create Windows watch callback");
@@ -527,7 +497,7 @@ fn windows_deleted_directory_invalidates_watch_without_a_lisp_error() {
         ],
     )
     .expect("add Windows directory watch");
-    assert!(native_watch_is_valid(descriptor));
+    assert!(native_watch_is_valid(&mut eval, descriptor));
 
     std::fs::remove_dir(&watched).expect("delete watched directory");
     let read = eval.eval_str("(read-event nil nil 5)");
@@ -536,8 +506,8 @@ fn windows_deleted_directory_invalidates_watch_without_a_lisp_error() {
         "watch invalidation must not escape as a Lisp error: {read:?}"
     );
     assert!(
-        !native_watch_is_valid(descriptor),
+        !native_watch_is_valid(&mut eval, descriptor),
         "the descriptor remained valid after its directory was deleted"
     );
-    reset_file_notify_thread_locals();
+    reset_file_notify_thread_locals_for_test();
 }

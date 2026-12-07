@@ -996,6 +996,38 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "QUIT_REDIRECT",
         TlsClass::SourceOnly,
     ),
+    // OwnerCarried: read-only `(Obarray, BufferStorage, current_buffer_id, OwnerSlab)`
+    // view for computing live `(inhibit-quit, raw quit-flag)` on demand in
+    // `neovm_value::quit::poll_quit_for_leaf`'s cold slow path (zero caching,
+    // installed by `Context::setup_thread_locals_inner`, cleared by
+    // `eval::park_carrier_tls`, retracted by identity in `Context::drop`, and
+    // fingerprinted by `eval::carrier_tls_fingerprint`, #18052 r9 Item 1).
+    (
+        "neovm-eval/src/emacs_core/runtime/eval/command_loop.rs",
+        "LIVE_QUIT_POLL_VIEW_TLS",
+        TlsClass::OwnerCarried,
+    ),
+    // test_utils.rs UNIT_TTY_ESCAPE_HOOK: test-support-only scoped
+    // emergency-escape hook under `unit_runtime()`, RAII-restored and holding
+    // no Lisp Values (#18052 r10).
+    (
+        "neovm-eval/src/test_utils.rs",
+        "UNIT_TTY_ESCAPE_HOOK",
+        TlsClass::SourceOnly,
+    ),
+    // test_utils.rs UNIT_OS_SIGNAL_POLL_HOOK / UNIT_DRAIN_OS_SIGNALS_HOOK:
+    // cfg(test)-only scoped OS-signal hooks under `unit_runtime()`,
+    // RAII-restored and holding no Lisp Values (#20882).
+    (
+        "neovm-eval/src/test_utils.rs",
+        "UNIT_OS_SIGNAL_POLL_HOOK",
+        TlsClass::SourceOnly,
+    ),
+    (
+        "neovm-eval/src/test_utils.rs",
+        "UNIT_DRAIN_OS_SIGNALS_HOOK",
+        TlsClass::SourceOnly,
+    ),
     (
         "neovm-value/src/quit.rs",
         "QUIT_REQUESTED_TLS",

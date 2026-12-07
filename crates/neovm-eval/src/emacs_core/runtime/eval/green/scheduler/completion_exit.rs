@@ -236,14 +236,10 @@ impl Control {
                         {
                             continue;
                         }
-                        drop(
-                            self.metadata_changed
-                                .wait_timeout(
-                                    state,
-                                    deadline.saturating_duration_since(std::time::Instant::now()),
-                                )
-                                .unwrap_or_else(std::sync::PoisonError::into_inner),
-                        );
+                        drop(self.wait_metadata_changed_timeout(
+                            state,
+                            deadline.saturating_duration_since(std::time::Instant::now()),
+                        ));
                     }
                     IdleAction::CheckDeadlock => {
                         // D8 (Q2a): BEFORE check under lock -> IdleQuery
@@ -297,11 +293,7 @@ impl Control {
                         {
                             continue;
                         }
-                        drop(
-                            self.metadata_changed
-                                .wait_timeout(state, DEADLOCK_POLL)
-                                .unwrap_or_else(std::sync::PoisonError::into_inner),
-                        );
+                        drop(self.wait_metadata_changed_timeout(state, DEADLOCK_POLL));
                     }
                 }
             }

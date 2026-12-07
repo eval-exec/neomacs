@@ -329,7 +329,7 @@ class RunCalibratedScrollGatesTests(unittest.TestCase):
             artifact = td_path / "remote-prov.json"
 
             # Even though fake_neomacs already exists, --on-remote-host MUST
-            # invoke `cargo xtask fresh-build --release` and trap its failure
+            # invoke `cargo xtask fresh-build --profile release` and trap its failure
             # into the provenance JSON artifact (B1 + B2).
             result = self.run_script(
                 ["--on-remote-host", "treeroot", "--artifact", str(artifact)],
@@ -344,7 +344,7 @@ class RunCalibratedScrollGatesTests(unittest.TestCase):
                 },
             )
             self.assertEqual(result.returncode, 17)
-            self.assertIn("xtask fresh-build --release", cargo_log.read_text(encoding="utf-8"))
+            self.assertIn("xtask fresh-build --profile release", cargo_log.read_text(encoding="utf-8"))
             self.assertTrue(artifact.is_file())
             doc = json.loads(artifact.read_text(encoding="utf-8"))
             self.assertEqual(doc["provenance"], "treeroot-calibrated")

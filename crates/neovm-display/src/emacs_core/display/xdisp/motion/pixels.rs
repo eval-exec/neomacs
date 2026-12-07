@@ -62,14 +62,16 @@ pub(crate) fn backward_extent(
         if let Some(anchor) = anchor {
             let goal = rows[anchor].y.saturating_add(offset);
             if goal >= rows[0].y || start == accessible.start_lisp() {
-                let target = rows[..=anchor]
+                let target = rows
+                    .slice(..=anchor)
                     .iter()
                     .rposition(|row| row.y <= goal)
                     .unwrap_or(0);
                 return Ok(Some(BackwardPixelExtent {
                     start: rows[target].start_buffer_pos.expect("source row"),
                     height: rows[anchor].y.saturating_sub(rows[target].y),
-                    width: rows[target..anchor]
+                    width: rows
+                        .slice(target..anchor)
                         .iter()
                         .map(|row| row.end_x.saturating_sub(row.start_x).max(0))
                         .max()

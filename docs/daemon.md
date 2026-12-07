@@ -98,7 +98,7 @@ it. The whole target runs serially (a `.config/nextest.toml` override), because
 every case carries wall-clock deadlines against real daemon and client
 processes. Failures are errors, not skipped tests. This is source/bootstrap
 verification, not the optimized, fully byte-compiled release runtime produced by
-`cargo xtask fresh-build --release`.
+`cargo xtask fresh-build --profile release-fast`.
 
 A *final* runtime image sitting beside the debug binaries wins over the
 bootstrap image at load time; if one is older than the editor binary the fixture

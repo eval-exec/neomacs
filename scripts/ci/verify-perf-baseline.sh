@@ -11,6 +11,10 @@
 set -euo pipefail
 
 manifest=""
+required_profile=""
+required_ref=""
+required_rustc=""
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 env_var="NEOMACS_PERF_V0021_BASELINE_EDITOR"
 
 require_opt_arg() {
@@ -22,6 +26,9 @@ require_opt_arg() {
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --require-profile) require_opt_arg "$1" "$#"; required_profile="$2"; shift 2 ;;
+    --require-rustc) require_opt_arg "$1" "$#"; required_rustc="$2"; shift 2 ;;
+    --require-ref) require_opt_arg "$1" "$#"; required_ref="$2"; shift 2 ;;
     --manifest)
       require_opt_arg "$1" "$#"
       manifest="$2"
@@ -73,13 +80,14 @@ if [ ! -f "$baseline_path" ] || [ ! -x "$baseline_path" ]; then
   exit 1
 fi
 
-python3 - "$manifest" "$baseline_path" "$env_var" <<'PY'
+python3 - "$manifest" "$baseline_path" "$env_var" "$required_profile" "$required_ref" "$script_dir" "$required_rustc" <<'PY'
 import hashlib
 import json
 import os
 import sys
+import tempfile
 
-manifest_path, baseline_path, env_var = sys.argv[1:4]
+manifest_path, baseline_path, env_var, required_profile, required_ref, script_dir, required_rustc = sys.argv[1:8]
 
 with open(manifest_path, "r", encoding="utf-8") as fh:
     data = json.load(fh)
@@ -122,6 +130,28 @@ for opt_field in ("build_profile", "rustc_version", "pgo_profile", "codegen_sett
             )
             sys.exit(1)
 
+if required_rustc and data.get("rustc_version") != required_rustc:
+    raise SystemExit("ERROR: baseline toolchain differs; rebuild the shipping baseline with the current controlled toolchain")
+if required_ref and data.get("git_commit") != required_ref:
+    raise SystemExit("ERROR: baseline source ref differs from the required pinned commit")
+if required_profile:
+    if required_profile not in ("release", "dist") or data.get("build_profile") != required_profile:
+        raise SystemExit(f"ERROR: shipping baseline requires an actual {required_profile} build; rebuild it rather than relabeling historical binaries")
+    import importlib.util
+    import subprocess
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("baseline_profile", os.path.join(script_dir, "perf-baseline-profile.py"))
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    try:
+        settings = json.loads(data["codegen_settings"])
+        if settings["command"] != ["cargo", "xtask", "fresh-build", "--profile", required_profile]:
+            raise ValueError(f"unexpected {required_profile} build command")
+        validator = policy.validate_release_receipt if required_profile == "release" else policy.validate_dist_receipt
+        validator(settings["build_source"], data["git_commit"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise SystemExit(f"ERROR: invalid {required_profile} build-source receipt: {error}")
+
 rel_pdump = pdump_spec.get("relative_to_binary")
 if not isinstance(rel_pdump, str) or not rel_pdump or os.path.isabs(rel_pdump):
     print(
@@ -162,6 +192,19 @@ if pdump_size != exp_pdump_size or pdump_sha != exp_pdump_sha:
         file=sys.stderr,
     )
     sys.exit(1)
+
+if required_profile:
+    # Check the binary itself as well as manifest metadata. This does not
+    # relabel old releases or historical dist compatibility builds.
+    # An instrumented binary writes counters even for --version. Its admission
+    # probe must not contaminate a training directory or the current checkout.
+    with tempfile.TemporaryDirectory(prefix="neomacs-baseline-version-") as probe_dir:
+        probe_env = dict(os.environ, LLVM_PROFILE_FILE=os.path.join(probe_dir, "version-%p.profraw"))
+        version = subprocess.run([bin_real, "--version"], env=probe_env, check=True, capture_output=True, text=True, timeout=30).stdout
+    try:
+        policy.validate_source_proved_build_identity(version, required_profile)
+    except ValueError as error:
+        raise SystemExit(f"ERROR: invalid source-proved Build identity: {error}")
 
 extra = []
 if data.get("build_profile"):

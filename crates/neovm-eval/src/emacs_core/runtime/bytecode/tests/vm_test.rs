@@ -2263,10 +2263,68 @@ fn vm_symbol_bytecode_call_resolves_live_function_cell_once() {
     };
 
     assert_eq!(result, Value::fixnum(42));
+    // The profiler observes the live cell once before dispatch. That read
+    // counts too; dispatch itself must still resolve exactly once.
     assert_eq!(
         neovm_value::symbol::function_cell_lookup_count(),
-        1,
-        "GNU Bcall reads the live symbol function cell once before dispatch"
+        1 + usize::from(cfg!(feature = "vm-profile")),
+        "one dispatch resolution plus the optional profiling observation"
+    );
+}
+
+#[cfg(feature = "vm-profile")]
+#[test]
+fn vm_profile_classification_does_not_prime_call_resolution_cache() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new_minimal_vm_harness(crate::test_utils::unit_runtime());
+    let symbol = intern("vm-profile-observation-cache-boundary");
+
+    let mut code = ByteCodeFunction::new(LambdaParams {
+        required: vec![],
+        optional: vec![],
+        rest: None,
+    });
+    let answer = code.add_constant(Value::fixnum(42));
+    code.set_ops(vec![Op::Constant(answer), Op::Return]);
+    code.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(1));
+    let installed = Value::make_bytecode(code);
+    eval.obarray.set_symbol_function_id(symbol, installed);
+
+    let mut vm = new_vm(&mut eval);
+    let designator = Value::from_sym_id(symbol);
+    let identity = |target| match target {
+        ResolvedStackCallTarget::ByteCode { callee } => callee.value(),
+        _ => panic!("the installed bytecode target must resolve"),
+    };
+
+    neovm_value::test_support::authority::reset_function_cell_lookup_count_for_test();
+    assert_eq!(
+        vm.vm_profile_classify_call(designator),
+        (
+            vm_profile::site_key_for_symbol(symbol),
+            vm_profile::CK_CLOSURE_SYM,
+        ),
+    );
+    assert_eq!(neovm_value::symbol::function_cell_lookup_count(), 1);
+
+    assert_eq!(
+        identity(vm.resolve_stack_call_target(designator)),
+        installed,
+    );
+    assert_eq!(
+        neovm_value::symbol::function_cell_lookup_count(),
+        2,
+        "classification must leave dispatch resolution cold",
+    );
+
+    assert_eq!(
+        identity(vm.resolve_stack_call_target(designator)),
+        installed,
+    );
+    assert_eq!(
+        neovm_value::symbol::function_cell_lookup_count(),
+        2,
+        "the resolved target must subsequently use the cache",
     );
 }
 
@@ -2763,10 +2821,12 @@ fn vm_repeated_symbol_bytecode_calls_reuse_epoch_validated_resolution() {
     };
 
     assert_eq!(result, Value::fixnum(42));
+    // Three calls cause three independent profiling observations. The
+    // dispatcher must still populate its epoch-validated cache only once.
     assert_eq!(
         neovm_value::symbol::function_cell_lookup_count(),
-        1,
-        "a stable function epoch should make repeated bytecode calls reuse one proven target"
+        1 + 3 * usize::from(cfg!(feature = "vm-profile")),
+        "one cached dispatch resolution plus three optional profiling observations"
     );
     // The load-bearing invariant is the ONE proven resolution above. The
     // code() projection now deliberately routes through the
@@ -5295,7 +5355,10 @@ fn vm_base64_json_ccl_and_runtime_clusters_use_direct_dispatch() {
                  ;; GNU's lisp/t-mouse.el:49 uses fboundp as the build test.
                  (null (fboundp 'gpm-mouse-start))
                  (null (fboundp 'gpm-mouse-stop))
-                 (null (handle-save-session nil))
+                 ;; GNU defines `handle-save-session' in src/xsmfns.c (XSM-only,
+                 ;; `canonical_subr_names.tsv` class `x11-only`) and excludes it
+                 ;; on NS/macOS and W32 builds.
+                 HANDLE-SAVE-SESSION-PROBE
                  (null (internal--track-mouse (lambda () nil)))
                  (stringp (internal-complete-buffer "" nil nil))
                  (equal (internal-describe-syntax-value 7) 7)
@@ -5307,6 +5370,14 @@ fn vm_base64_json_ccl_and_runtime_clusters_use_direct_dispatch() {
                 .replace(
                     "DBUS-BUILT",
                     if cfg!(neomacs_have_dbus) { "t" } else { "nil" }
+                )
+                .replace(
+                    "HANDLE-SAVE-SESSION-PROBE",
+                    if cfg!(any(target_os = "macos", target_os = "windows")) {
+                        "(null (fboundp 'handle-save-session))"
+                    } else {
+                        "(null (handle-save-session nil))"
+                    }
                 )
         ),
         r#"OK (t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t t)"#
@@ -7696,14 +7767,14 @@ fn vm_inline_opcode_builtins_dispatch_directly_like_gnu() {
     }
     assert_eq!(direct, 1);
 
-    // VM-owned specials need the interpreter itself and keep the framed path.
+    // GC uses the same ordinary native entry as other primitive opcodes.
     let (result, direct) = run(
         &mut eval,
         vec![],
         vec![Op::CallBuiltinSym(intern("garbage-collect"), 0), Op::Return],
     );
     result.expect("garbage-collect");
-    assert_eq!(direct, 0, "VM specials do not take the inline path");
+    assert_eq!(direct, 1, "GC takes the ordinary native inline path");
 }
 
 /// The stack-call cache lives in the Context, not the Vm: a Bcall to a builtin
@@ -7737,10 +7808,12 @@ fn second_bytecode_call_to_a_builtin_resolves_from_the_context_cache() {
     assert_eq!(run(&mut eval).as_utf8_str(), Some("neovm-cache-probe"));
     neovm_value::test_support::authority::reset_function_cell_lookup_count_for_test();
     assert_eq!(run(&mut eval).as_utf8_str(), Some("neovm-cache-probe"));
+    // A fresh Vm reuses the Context's proven target. Only the optional
+    // profiler is allowed to observe the function cell on this warm call.
     assert_eq!(
         neovm_value::symbol::function_cell_lookup_count(),
-        0,
-        "a fresh Vm must resolve the builtin from the Context's stack-call cache, not the function cell"
+        usize::from(cfg!(feature = "vm-profile")),
+        "no dispatch resolution on a warm cache, plus the optional profiling observation"
     );
 }
 
@@ -8387,3 +8460,9 @@ fn vm_signal_payload_survives_gc_in_signal_hook_function() {
         "OK (arith-error (\"xxx\" (1 . 2)))"
     );
 }
+
+#[path = "fixed_width_inline_route_test.rs"]
+mod fixed_width_inline_route_tests;
+
+#[path = "fixed_width_vm_special_test.rs"]
+mod fixed_width_vm_special_tests;

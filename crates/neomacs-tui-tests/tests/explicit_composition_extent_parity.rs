@@ -207,6 +207,20 @@ fn explicit_composition_extent_and_validity_match_gnu_tty() {
                  (redisplay t))"#,
         ),
         (
+            "f1-window-start-inside",
+            0,
+            r#"(progn
+                 (switch-to-buffer (get-buffer-create "*t-cmp-f1*"))
+                 (widen) (erase-buffer)
+                 (setq-local truncate-lines nil)
+                 (set-window-hscroll (selected-window) 0)
+                 (insert (make-string 75 ?a) "\\mathbb{E} tail\n")
+                 (compose-region 76 86 "@")
+                 (goto-char 87)
+                 (set-window-start (selected-window) 79)
+                 (redisplay t))"#,
+        ),
+        (
             "f2-hscroll-valid-visible",
             0,
             r#"(progn

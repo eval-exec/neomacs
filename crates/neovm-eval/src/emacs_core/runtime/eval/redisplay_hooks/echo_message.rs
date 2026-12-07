@@ -16,8 +16,7 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn gnu_display_message_geometry_flow(&mut self) -> EvalResult {
-        if !gnu_redisplay_hooks_enabled()
-            || self.noninteractive()
+        if self.noninteractive()
             || self.gnu_redisplay_hooks.active.is_active()
             || self
                 .special_variable_value_by_id(INHIBIT_REDISPLAY.id())
@@ -72,6 +71,9 @@ impl Context {
         // display_echo_area_1 passes false; exact command-boundary sizing
         // remains owned by the later complete redisplay transaction.
         request.exact = false;
+        self.gnu_redisplay_hooks
+            .echo_geometry_window
+            .clear_pure_stamp();
         let callback = self.redisplay_prepare_fn.take();
         if callback.is_none() && !mini_only {
             return Ok(Value::NIL);
@@ -91,8 +93,12 @@ impl Context {
             };
             source.finish(result)?;
         }
-        self.gnu_redisplay_hooks.echo_geometry_window =
-            self.has_current_message().then_some(request.window);
+        self.gnu_redisplay_hooks
+            .echo_geometry_window
+            .set_window(self.has_current_message().then_some(request.window));
+        self.gnu_redisplay_hooks
+            .echo_geometry_window
+            .clear_pure_stamp();
         let changed = self
             .frames
             .get(request.frame)

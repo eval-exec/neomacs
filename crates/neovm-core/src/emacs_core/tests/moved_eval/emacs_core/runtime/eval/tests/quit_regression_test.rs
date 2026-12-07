@@ -430,6 +430,7 @@ fn discard_specpdl_rejected_forwarded_value_keeps_valid_storage() {
         .expect("bind integer forwarder");
     // SAFETY: test-only owner-thread binding-stack writes; each push is matched by a recorded-depth discard/truncate on the same path (including the panic-recovery path under test), and the Vec is never replaced or moved.
     unsafe { ctx.specpdl_mut() }.push(SpecBinding::LetDefault {
+        display_dirty_on_unwind: false,
         sym_id: symbol,
         old_value: SavedBindingValue::from_plain(Value::string("invalid saved integer")),
         buffer_id: SavedBufferId::from_option(None),
@@ -516,6 +517,7 @@ fn discard_specpdl_noncurrent_local_restores_current_runtime_projection() {
     let depth = ctx.specpdl().len();
     // SAFETY: test-only owner-thread binding-stack writes; each push is matched by a recorded-depth discard/truncate on the same path (including the panic-recovery path under test), and the Vec is never replaced or moved.
     unsafe { ctx.specpdl_mut() }.push(SpecBinding::LetLocal {
+        display_dirty_on_unwind: false,
         sym_id: symbol,
         old_value: other_tag,
         buffer_id: other,
@@ -943,6 +945,7 @@ fn panic_recovery_unbound_forwarded_binding_keeps_builtin_storage() {
         for symbol in [boolean, object] {
             // SAFETY: test-only owner-thread binding-stack writes; each push is matched by a recorded-depth discard/truncate on the same path (including the panic-recovery path under test), and the Vec is never replaced or moved.
             unsafe { scope.context().specpdl_mut() }.push(SpecBinding::Let {
+                display_dirty_on_unwind: false,
                 sym_id: symbol,
                 old_value: SavedBindingValue::from_plain(Value::UNBOUND),
             });
@@ -1001,6 +1004,7 @@ fn panic_recovery_unbound_localized_builtin_keeps_cells_and_projection() {
         for symbol in [boolean, object] {
             // SAFETY: test-only owner-thread binding-stack writes; each push is matched by a recorded-depth discard/truncate on the same path (including the panic-recovery path under test), and the Vec is never replaced or moved.
             unsafe { scope.context().specpdl_mut() }.push(SpecBinding::LetDefault {
+                display_dirty_on_unwind: false,
                 sym_id: symbol,
                 old_value: SavedBindingValue::from_plain(Value::UNBOUND),
                 buffer_id: SavedBufferId::from_option(None),

@@ -59,6 +59,7 @@ pub struct PreparedPackageSet {
     activation: PackageActivation,
     prelude: String,
     load_suffixes: LoadSuffixes,
+    preload_compiled_bytecomp: bool,
 }
 
 /// Which of a package's files the startup form makes `load` prefer.
@@ -72,9 +73,14 @@ pub struct PreparedPackageSet {
 pub enum LoadSuffixes {
     /// `load-suffixes '(".el")`: read the source, ignoring any byte-code.
     ///
-    /// The startup form preloads `jka-compr` first: an installed GNU ships its
-    /// Lisp compressed, and the narrow suffix list would otherwise make GNU
-    /// decompress `jka-compr.el.gz` with itself ("Recursive load").
+    /// The startup form preloads `jka-compr` before narrowing `load-suffixes`:
+    /// an installed GNU ships its Lisp compressed, and the narrow suffix list
+    /// would otherwise make GNU decompress `jka-compr.el.gz` with itself
+    /// ("Recursive load").  Callers that run interactive TUI package scenarios
+    /// (such as Magit) may additionally opt into
+    /// [`PreparedPackageSet::with_preloaded_compiled_bytecomp`] to avoid
+    /// load-time self-compilation in `bytecomp.el` / `byte-opt.el` without
+    /// perturbing batch MELPA cases that observe whether `bytecomp` is loaded.
     Source,
     /// Emacs' own default, which prefers `.elc` over `.el`.
     EmacsDefault,
@@ -127,6 +133,7 @@ impl PreparedPackageSet {
             // The parity default: read the package's source, so neither
             // engine's byte-compiler is in the comparison.
             load_suffixes: LoadSuffixes::Source,
+            preload_compiled_bytecomp: false,
         })
     }
 
@@ -136,6 +143,28 @@ impl PreparedPackageSet {
     /// that is what a user's session does; the parity tests want the default.
     pub fn with_load_suffixes(mut self, load_suffixes: LoadSuffixes) -> Self {
         self.load_suffixes = load_suffixes;
+        self
+    }
+
+    /// Preload the editor's precompiled byte-compiler (`bytecomp`, `byte-opt`,
+    /// `cconv`) before narrowing `load-suffixes` to `'(".el")`.
+    ///
+    /// Interactive TUI package scenarios (e.g., Magit via `cl-generic`) trigger
+    /// `byte-compile` during package startup; without this preload under
+    /// `LoadSuffixes::Source`, GNU loads `bytecomp.el` / `byte-opt.el`
+    /// uncompiled and executes their bootstrap `(eval-when-compile ...)` blocks
+    /// (`bytecomp.el:6073-6090`, `byte-opt.el:2986-3001`), self-compiling 13
+    /// recursive compiler functions on the interpreted compiler and painting
+    /// `"compiling byte-optimize-lapcode...done"` into the echo area.
+    ///
+    /// Keep this opt-in rather than default for `LoadSuffixes::Source`: MELPA
+    /// batch parity suites include cases that explicitly test unloaded
+    /// `bytecomp` (`apiwrap`), `describe-function` output without `bytecomp`
+    /// symbol properties (`esh-help`), and packages relying on source
+    /// `bytecomp.el:127`'s `(eval-when-compile (require 'compile))` side effect
+    /// (`helm-git-grep`).
+    pub fn with_preloaded_compiled_bytecomp(mut self) -> Self {
+        self.preload_compiled_bytecomp = true;
         self
     }
 
@@ -248,6 +277,17 @@ impl PreparedPackageSet {
             // every message site is guarded by it (lisp/jka-compr.el:408,
             // :511; the option is defined in lisp/jka-cmpr-hook.el:42).
             // Silence it for the source-parity policy on both engines.
+            // Optionally preload the editor's own precompiled byte-compiler
+            // (`bytecomp`, `byte-opt`, `cconv`) before narrowing `load-suffixes`
+            // when the caller opted in via `with_preloaded_compiled_bytecomp`.
+            LoadSuffixes::Source if self.preload_compiled_bytecomp => (
+                "(require 'jka-compr)\n                   \
+                 (setq jka-compr-verbose nil)\n                   \
+                 (require 'bytecomp)\n                   \
+                 (require 'byte-opt)\n                   \
+                 (require 'cconv)\n                   ",
+                "\n                         load-suffixes '(\".el\")",
+            ),
             LoadSuffixes::Source => (
                 "(require 'jka-compr)\n                   \
                  (setq jka-compr-verbose nil)\n                   ",

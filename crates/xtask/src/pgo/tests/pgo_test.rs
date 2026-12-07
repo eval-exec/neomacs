@@ -1,6 +1,146 @@
 use super::*;
 
 #[test]
+fn version_command_uses_public_product_and_excludes_counters_from_training() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path();
+    let paths = RunPaths::new(target).unwrap();
+    for profile in ["release-pgo", "release-pgo-profiling"] {
+        let consumer = FreshBuildOptions::parse(
+            PathBuf::from("/repo"),
+            ["--profile", profile, "--bin-dir", "/published/product"].map(OsString::from),
+        )
+        .unwrap();
+        for role in BuildRole::iter() {
+            let stage = role.stage(&consumer, target, &paths);
+            let (program, args, environment) = stage.version_command(&paths);
+            assert_eq!(
+                program,
+                stage
+                    .options
+                    .bin_dir
+                    .join(crate::executable_name("neomacs"))
+            );
+            assert_eq!(args, [OsString::from("--version")]);
+            assert_ne!(
+                program,
+                stage
+                    .native_bin_dir(HOST)
+                    .join(crate::executable_name("neomacs"))
+            );
+            let mut command = Command::new("not-executed");
+            environment.apply(&mut command);
+            let effective = command.get_envs().collect::<BTreeMap<_, _>>();
+            assert_eq!(
+                effective[OsStr::new("NEOMACS_RUNTIME_ROOT")],
+                Some(stage.options.runtime_root.as_os_str())
+            );
+            match role {
+                BuildRole::Generation => {
+                    let preparation = RunPaths::profile_file(&paths.preparation_raw);
+                    assert_eq!(
+                        effective[OsStr::new("LLVM_PROFILE_FILE")],
+                        Some(preparation.as_os_str())
+                    );
+                    for mode in TrainingMode::iter() {
+                        assert_ne!(preparation, RunPaths::profile_file(&paths.raw(mode)));
+                    }
+                }
+                BuildRole::Consumer => {
+                    assert_eq!(effective[OsStr::new("LLVM_PROFILE_FILE")], None);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn version_evidence_requires_epoch_profile_host_and_actual_generation_marker() {
+    let generation = "Neomacs\nBuild: release-pgo (profile-epoch 2) [profile-generate] for x86_64-unknown-linux-gnu with rustc 1.96.1\n";
+    let consumer = "Neomacs\nBuild: release-pgo (profile-epoch 2) for x86_64-unknown-linux-gnu with rustc 1.96.1\n";
+    for (role, output) in [
+        (BuildRole::Generation, generation),
+        (BuildRole::Consumer, consumer),
+    ] {
+        assert!(
+            verified_version_line(Some(0), output, "", role, &BuildProfile::ReleasePgo, HOST)
+                .is_ok()
+        );
+        for returncode in [None, Some(1)] {
+            assert!(
+                verified_version_line(
+                    returncode,
+                    output,
+                    "",
+                    role,
+                    &BuildProfile::ReleasePgo,
+                    HOST
+                )
+                .is_err()
+            );
+        }
+        for bad in [
+            output.replace("profile-epoch 2", "profile-epoch 1"),
+            output.replace(" (profile-epoch 2)", ""),
+            output.replace("release-pgo", "release-fast"),
+            output.replace(HOST, "aarch64-unknown-linux-gnu"),
+            format!("{output}{output}"),
+            format!("{output}diagnostic {GENERATION_MARKER}\n"),
+        ] {
+            assert!(
+                verified_version_line(Some(0), &bad, "", role, &BuildProfile::ReleasePgo, HOST)
+                    .is_err()
+            );
+        }
+        assert!(
+            verified_version_line(
+                Some(0),
+                output,
+                GENERATION_MARKER,
+                role,
+                &BuildProfile::ReleasePgo,
+                HOST
+            )
+            .is_err()
+        );
+    }
+    assert!(
+        verified_version_line(
+            Some(0),
+            consumer,
+            "",
+            BuildRole::Generation,
+            &BuildProfile::ReleasePgo,
+            HOST
+        )
+        .is_err()
+    );
+    assert!(
+        verified_version_line(
+            Some(0),
+            generation,
+            "",
+            BuildRole::Consumer,
+            &BuildProfile::ReleasePgo,
+            HOST
+        )
+        .is_err()
+    );
+    let profiling = consumer.replace("release-pgo", "release-pgo-profiling");
+    assert!(
+        verified_version_line(
+            Some(0),
+            &profiling,
+            "",
+            BuildRole::Consumer,
+            &BuildProfile::ReleasePgoProfiling,
+            HOST
+        )
+        .is_ok()
+    );
+}
+
+#[test]
 fn skip_build_never_selects_training_even_for_a_consuming_profile() {
     for name in ["release-pgo", "release-pgo-profiling"] {
         let options = FreshBuildOptions::parse(
@@ -13,6 +153,33 @@ fn skip_build_never_selects_training_even_for_a_consuming_profile() {
             FreshBuildOperation::ExistingProduct
         );
     }
+}
+
+#[test]
+fn only_release_pgo_consumers_select_native_training() {
+    for (name, expected) in [
+        ("release", FreshBuildOperation::BuildProduct),
+        ("release-fast", FreshBuildOperation::BuildProduct),
+        ("profiling", FreshBuildOperation::BuildProduct),
+        ("release-pgo", FreshBuildOperation::NativePgo),
+        ("release-pgo-profiling", FreshBuildOperation::NativePgo),
+    ] {
+        let options = FreshBuildOptions::parse(
+            PathBuf::from("/repo"),
+            ["--profile", name].map(OsString::from),
+        )
+        .unwrap();
+        assert_eq!(FreshBuildOperation::for_options(&options), expected);
+    }
+    assert!(CodegenContract::for_consumer(&BuildProfile::Release).is_err());
+    assert!(matches!(
+        CodegenContract::for_consumer(&BuildProfile::ReleasePgo),
+        Ok(CodegenContract)
+    ));
+    assert!(matches!(
+        CodegenContract::for_consumer(&BuildProfile::ReleasePgoProfiling),
+        Ok(CodegenContract)
+    ));
 }
 
 #[test]
@@ -120,42 +287,86 @@ fn default_and_vm_children_have_distinct_jit_and_raw_ownership() {
 }
 
 #[test]
-fn generation_and_consumer_have_matched_shipping_codegen_and_honest_profile_labels() {
-    let generation = ChildEnvironment::cargo(
-        "generate".into(),
-        &BuildProfile::ReleasePgoGen,
-        CodegenContract::Shipping,
-    );
-    let consumer = ChildEnvironment::cargo(
-        "consume".into(),
-        &BuildProfile::ReleasePgo,
-        CodegenContract::Shipping,
-    );
-    assert_eq!(
-        generation.set[OsStr::new("CARGO_PROFILE_RELEASE_PGO_GEN_DEBUG")],
-        "0"
-    );
-    assert_eq!(
-        consumer.set[OsStr::new("CARGO_PROFILE_RELEASE_PGO_DEBUG")],
-        "0"
-    );
-    assert_eq!(
-        generation.set[OsStr::new("NEOMACS_BUILD_PROFILE")],
-        "release-pgo-gen"
-    );
-    assert_eq!(
-        consumer.set[OsStr::new("NEOMACS_BUILD_PROFILE")],
-        "release-pgo"
-    );
-    let diagnostic = ChildEnvironment::cargo(
-        "generate".into(),
-        &BuildProfile::ReleasePgoGen,
-        CodegenContract::Diagnostic,
-    );
-    assert_eq!(
-        diagnostic.set[OsStr::new("CARGO_PROFILE_RELEASE_PGO_GEN_DEBUG")],
-        "2"
-    );
+fn generation_and_consumers_have_matched_shipping_codegen_and_explicit_target_ownership() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path();
+    let paths = RunPaths::new(target).unwrap();
+    for profile in ["release-pgo", "release-pgo-profiling"] {
+        let consumer = FreshBuildOptions::parse(
+            PathBuf::from("/repo"),
+            ["--profile", profile].map(OsString::from),
+        )
+        .unwrap();
+        for role in BuildRole::iter() {
+            let stage = role.stage(&consumer, target, &paths);
+            let treatment = if matches!(role, BuildRole::Generation) {
+                "generate"
+            } else {
+                "consume"
+            };
+            let env = stage.environment(treatment.into(), CodegenContract);
+            for (key, value) in [
+                ("LTO", "fat"),
+                ("DEBUG", "0"),
+                ("CODEGEN_UNITS", "1"),
+                ("INCREMENTAL", "false"),
+                ("OPT_LEVEL", "3"),
+                ("STRIP", "none"),
+                ("PANIC", "unwind"),
+                ("DEBUG_ASSERTIONS", "false"),
+                ("OVERFLOW_CHECKS", "false"),
+                ("SPLIT_DEBUGINFO", "off"),
+            ] {
+                let name = stage
+                    .options
+                    .profile
+                    .as_name()
+                    .replace('-', "_")
+                    .to_uppercase();
+                assert_eq!(
+                    env.set[OsStr::new(&format!("CARGO_PROFILE_{name}_{key}"))],
+                    value
+                );
+            }
+            assert_eq!(
+                env.set[OsStr::new("NEOMACS_BUILD_PROFILE")],
+                stage.options.profile.as_name()
+            );
+            assert_eq!(
+                env.set[OsStr::new("CARGO_TARGET_DIR")],
+                stage.target.as_os_str()
+            );
+            let mut command = Command::new("not-executed");
+            env.apply(&mut command);
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(key, value)| key == "CARGO_TARGET_DIR"
+                        && value == Some(stage.target.as_os_str()))
+            );
+            let proof = stage.receipt(HOST, treatment);
+            assert_eq!(proof["role"], role.name());
+            assert_eq!(proof["cargo_target_dir"], json!(stage.target));
+            assert_eq!(proof["native_bin_dir"], json!(stage.native_bin_dir(HOST)));
+            match role {
+                BuildRole::Generation => {
+                    assert_eq!(stage.target, paths.generation_target());
+                    assert_eq!(stage.options.profile, BuildProfile::ReleasePgo);
+                    assert_eq!(stage.options.bin_dir, stage.target.join("release-pgo"));
+                    assert!(stage.options.skip_build);
+                    assert_eq!(
+                        FreshBuildOperation::for_options(&stage.options),
+                        FreshBuildOperation::ExistingProduct
+                    );
+                }
+                BuildRole::Consumer => {
+                    assert_eq!(stage.target, target);
+                    assert_eq!(stage.options.profile, consumer.profile);
+                    assert_eq!(stage.options.bin_dir, consumer.bin_dir);
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -165,6 +376,7 @@ fn each_run_has_fresh_persistent_profile_paths_without_deleting_earlier_data() {
     fs::write(first.preparation_raw.join("retained.profraw"), b"first").unwrap();
     let second = RunPaths::new(directory.path()).unwrap();
     assert_ne!(first.merged, second.merged);
+    assert_ne!(first.generation_target(), second.generation_target());
     assert!(first.preparation_raw.join("retained.profraw").is_file());
     assert!(!second.merged.exists());
 }
@@ -216,6 +428,109 @@ fn product_publication_keeps_native_outputs_and_includes_the_shipped_client() {
             fs::read(public.join(crate::executable_name(name))).unwrap()
         );
     }
+}
+
+#[test]
+fn generation_and_consumer_publish_from_their_own_native_targets() {
+    let directory = tempfile::tempdir().unwrap();
+    let paths = RunPaths::new(directory.path()).unwrap();
+    let mut options = FreshBuildOptions::parse(
+        PathBuf::from("/repo"),
+        ["--profile", "release-pgo"].map(OsString::from),
+    )
+    .unwrap();
+    options.bin_dir = directory.path().join("release-pgo");
+    for role in BuildRole::iter() {
+        let stage = role.stage(&options, directory.path(), &paths);
+        let native = stage.native_bin_dir(HOST);
+        fs::create_dir_all(&native).unwrap();
+        for name in ["neomacs", "neomacsclient"] {
+            fs::write(native.join(crate::executable_name(name)), role.name()).unwrap();
+        }
+        copy_products(&native, &stage.options.bin_dir, stage.products).unwrap();
+        assert_eq!(
+            fs::read(
+                stage
+                    .options
+                    .bin_dir
+                    .join(crate::executable_name("neomacs"))
+            )
+            .unwrap(),
+            role.name().as_bytes()
+        );
+        assert_eq!(
+            fs::read(native.join(crate::executable_name("neomacs"))).unwrap(),
+            role.name().as_bytes()
+        );
+        assert_eq!(
+            stage
+                .options
+                .bin_dir
+                .join(crate::executable_name("neomacsclient"))
+                .exists(),
+            matches!(role, BuildRole::Consumer)
+        );
+    }
+}
+
+#[test]
+fn generation_owner_rejects_consumer_publication_in_disposable_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = TargetOwnership::acquire(directory.path()).unwrap();
+    let paths = RunPaths::new(directory.path()).unwrap();
+    let mut options = FreshBuildOptions::parse(
+        PathBuf::from("/repo"),
+        ["--profile", "release-pgo"].map(OsString::from),
+    )
+    .unwrap();
+    options.bin_dir = directory.path().join("release-pgo");
+    owner.validate_generation(&paths, &options).unwrap();
+    options.bin_dir = paths.generation_target().join("release-pgo");
+    assert!(owner.validate_generation(&paths, &options).is_err());
+    assert!(!paths.generation_target().exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn generation_owner_rejects_consumer_publication_alias_and_dangling_alias() {
+    let directory = tempfile::tempdir().unwrap();
+    let owner = TargetOwnership::acquire(directory.path()).unwrap();
+    let paths = RunPaths::new(directory.path()).unwrap();
+    let mut options = FreshBuildOptions::parse(
+        PathBuf::from("/repo"),
+        ["--profile", "release-pgo"].map(OsString::from),
+    )
+    .unwrap();
+    let alias = directory.path().join("publication-alias");
+    std::os::unix::fs::symlink(paths.generation_target(), &alias).unwrap();
+    options.bin_dir = alias.join("release-pgo");
+    assert!(owner.validate_generation(&paths, &options).is_err());
+    fs::create_dir(paths.generation_target()).unwrap();
+    assert!(owner.validate_generation(&paths, &options).is_err());
+}
+
+#[test]
+fn changed_merge_preserves_the_generation_cargo_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let (owner, paths, passes, command) = cleanup_fixture(directory.path());
+    let proof = VerifiedMerge::seal(&paths, &passes, &command).unwrap();
+    fs::create_dir(paths.generation_target()).unwrap();
+    let sentinel = paths.generation_target().join("instrumented-object");
+    fs::write(&sentinel, b"keep failed generation").unwrap();
+    fs::write(&paths.merged, b"changed merged profile").unwrap();
+    let mut receipt = cleanup_receipt(&proof);
+    assert!(
+        proof
+            .prune(
+                &owner,
+                &paths,
+                &mut receipt,
+                &paths.root.join("manifest.json")
+            )
+            .is_err()
+    );
+    assert_eq!(fs::read(sentinel).unwrap(), b"keep failed generation");
+    assert!(paths.preparation_raw.join("prep.profraw").is_file());
 }
 
 #[cfg(unix)]
@@ -422,6 +737,15 @@ fn verified_merge_prunes_only_generation_intermediates_and_keeps_sealed_evidence
     for kind in DisposableArtifact::iter() {
         fs::create_dir_all(kind.path(&owner, &paths, &proof.training_fixture)).unwrap();
     }
+    for relative in [
+        "release-pgo/neomacs",
+        "debug/build/host-tool",
+        "x86_64-unknown-linux-gnu/release-pgo/neomacs",
+    ] {
+        let path = paths.generation_target().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"discard current instrumented target").unwrap();
+    }
     fs::write(
         proof.training_fixture.join("notes.txt"),
         b"discard scratch Git repository",
@@ -448,6 +772,15 @@ fn verified_merge_prunes_only_generation_intermediates_and_keeps_sealed_evidence
         .join("neomacs");
     fs::create_dir_all(consumer.parent().unwrap()).unwrap();
     fs::write(&consumer, b"keep optimized product").unwrap();
+    let mut protected = vec![earlier.generation_target().join("release-pgo/neomacs")];
+    for profile in ["release-pgo", "release-pgo-profiling"] {
+        protected.push(owner.target.join(profile).join("neomacs"));
+        protected.push(owner.target.join(HOST).join(profile).join("neomacs"));
+    }
+    for path in &protected {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"preserve consumer or earlier generation").unwrap();
+    }
     let mut receipt = cleanup_receipt(&proof);
     proof
         .prune(
@@ -460,7 +793,12 @@ fn verified_merge_prunes_only_generation_intermediates_and_keeps_sealed_evidence
     for kind in DisposableArtifact::iter() {
         assert!(!kind.path(&owner, &paths, &proof.training_fixture).exists());
     }
-    assert_eq!(fs::read(&consumer).unwrap(), b"keep optimized product");
+    for path in protected {
+        assert_eq!(
+            fs::read(path).unwrap(),
+            b"preserve consumer or earlier generation"
+        );
+    }
     assert!(earlier.preparation_raw.join("earlier.profraw").is_file());
     assert!(log.is_file());
     assert!(training.is_file());
@@ -591,18 +929,19 @@ fn cleanup_rejects_symlinked_generation_ancestor_before_any_removal() {
 
 #[cfg(unix)]
 #[test]
-fn cleanup_rejects_symlinked_profile_directory_before_any_removal() {
+fn cleanup_rejects_symlinked_generation_target_before_any_removal() {
     let directory = tempfile::tempdir().unwrap();
     let (owner, paths, passes, command) = cleanup_fixture(directory.path());
     let outside = tempfile::tempdir().unwrap();
     fs::write(outside.path().join("retained"), b"outside").unwrap();
-    std::os::unix::fs::symlink(
-        outside.path(),
-        directory
-            .path()
-            .join(BuildProfile::ReleasePgoGen.target_subdir()),
+    std::os::unix::fs::symlink(outside.path(), paths.generation_target()).unwrap();
+    let mut options = FreshBuildOptions::parse(
+        PathBuf::from("/repo"),
+        ["--profile", "release-pgo"].map(OsString::from),
     )
     .unwrap();
+    options.bin_dir = directory.path().join("release-pgo");
+    assert!(owner.validate_generation(&paths, &options).is_err());
     let proof = VerifiedMerge::seal(&paths, &passes, &command).unwrap();
     let mut receipt = cleanup_receipt(&proof);
     assert!(

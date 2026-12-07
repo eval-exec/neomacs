@@ -1,6 +1,6 @@
 The observation probes in this directory and `native_contract.py` serve different purposes. `probe.py` records external requests without asserting which native callback ran; its historical `menu` action injects Command-Q. `native_contract.py` asserts the installed native callbacks and the resulting Lisp query hook on both editors.
 
-Run the contract on a logged-in macOS desktop, after `cargo xtask fresh-build --release` in the same guarded remote job:
+Run the contract on a logged-in macOS desktop, after `cargo xtask fresh-build --profile release-fast` in the same guarded remote job:
 
 ```sh
 python3 scripts/macos-quit-parity/native_contract.py --gnu-prefix "$GNU_ORACLE_PREFIX"

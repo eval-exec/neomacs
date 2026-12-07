@@ -22,6 +22,9 @@ mod child_frame_sizing;
 #[path = "clatter_notification.rs"]
 mod clatter_notification;
 
+#[path = "clear_face_cache_font_survival.rs"]
+mod clear_face_cache_font_survival;
+
 #[path = "close_confirmation.rs"]
 mod close_confirmation;
 
@@ -56,6 +59,8 @@ mod bidi_paragraph_direction_785_r2_gui_oracle;
 mod composite_shaping_785_gui_oracle;
 #[path = "composition_gstring_metrics_n_orphan.rs"]
 mod composition_gstring_metrics_n_orphan;
+#[path = "composition_narrow_visible_cache.rs"]
+mod composition_narrow_visible_cache;
 #[path = "composition_retry_folded_buffer.rs"]
 mod composition_retry_folded_buffer;
 
@@ -86,9 +91,6 @@ mod desktop_font_updates;
 #[path = "wayland_font_raster.rs"]
 mod wayland_font_raster;
 
-#[path = "font_xwayland_parity.rs"]
-mod font_xwayland_parity;
-
 #[path = "cursor_geometry_telemetry.rs"]
 mod cursor_geometry_telemetry;
 
@@ -98,6 +100,10 @@ mod ctl_char_posn_gui_oracle;
 mod cursor_row_walk_gui_oracle;
 #[path = "issue_913_invisible_ellipsis_cursor_gui_oracle.rs"]
 mod issue_913_invisible_ellipsis_cursor_gui_oracle;
+#[path = "issue_941_folded_display_string_cursor_gui_oracle.rs"]
+mod issue_941_folded_display_string_cursor_gui_oracle;
+#[path = "issue_941_n4_bidi_cursor_gui_oracle.rs"]
+mod issue_941_n4_bidi_cursor_gui_oracle;
 #[path = "posn_at_point_gui_oracle.rs"]
 mod posn_at_point_gui_oracle;
 
@@ -107,6 +113,18 @@ mod header_line_recenter_gui_oracle;
 #[path = "tall_point_row_scroll_gui_oracle.rs"]
 mod tall_point_row_scroll_gui_oracle;
 
+#[path = "dead_frame_primitives_gui_oracle.rs"]
+mod dead_frame_primitives_gui_oracle;
+#[path = "gui_synchronous_bar_resize_oracle.rs"]
+mod gui_synchronous_bar_resize_oracle;
+#[path = "gui_window_resize_remainder_oracle.rs"]
+mod gui_window_resize_remainder_oracle;
+#[path = "macos_frame_geometry_oracle.rs"]
+mod macos_frame_geometry_oracle;
+#[path = "macos_move_frame_functions_oracle.rs"]
+mod macos_move_frame_functions_oracle;
+#[path = "monitor_workarea_x11_gui_oracle.rs"]
+mod monitor_workarea_x11_gui_oracle;
 #[path = "scroll_paging_914_gui_oracle.rs"]
 mod scroll_paging_914_gui_oracle;
 
@@ -118,6 +136,9 @@ mod desktop_font_pins;
 
 #[path = "display_line_numbers.rs"]
 mod display_line_numbers;
+
+#[path = "display_var_fingerprint_gui_oracle.rs"]
+mod display_var_fingerprint_gui_oracle;
 
 #[path = "display_var_let_cache_gui_oracle.rs"]
 mod display_var_let_cache_gui_oracle;
@@ -210,6 +231,9 @@ mod tab_bar_hide_gui_oracle;
 
 #[path = "tab_bar_height_gui_oracle.rs"]
 mod tab_bar_height_gui_oracle;
+
+#[path = "tab_stop_list_display_gui_oracle.rs"]
+mod tab_stop_list_display_gui_oracle;
 
 #[path = "gif_disposal_oracle.rs"]
 mod gif_disposal_oracle;
@@ -435,3 +459,19 @@ mod set_frame_size_sync_gui_oracle;
 
 #[path = "optional_scroll_bar_defaults_gui_oracle.rs"]
 mod optional_scroll_bar_defaults_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "font_get_glyphs_gui_oracle.rs"]
+mod font_get_glyphs_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "font_get_glyphs_hidpi_gui_oracle.rs"]
+mod font_get_glyphs_hidpi_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "image_first_property_gui_oracle.rs"]
+mod image_first_property_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "window_skip_needs_no_redisplay_gui_oracle.rs"]
+mod window_skip_needs_no_redisplay_gui_oracle;

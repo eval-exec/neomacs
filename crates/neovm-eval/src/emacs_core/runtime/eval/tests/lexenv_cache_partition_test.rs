@@ -101,6 +101,64 @@ fn crafted_lexenv_constant_binding_survives_dynamic_reads() {
 }
 
 #[test]
+fn omitted_fixed_subr_nil_padding_uses_constant_fast_path_and_honors_crafted_lexenv() {
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    // Dynamic binding (non-lexical): omitted optional slots evaluate to nil.
+    assert_eq!(
+        ev.eval_str("(eval '(substring \"abcdef\" 2) nil)").unwrap(),
+        Value::string("cdef")
+    );
+    // Normal lexical environment without `nil` binding: populates dedicated slot 14
+    // with a negative answer and pads omitted slots with nil.
+    assert_eq!(
+        ev.eval_str(
+            "(eval '(let ((x 2)) (list (substring \"abcdef\" x) (substring \"abcdef\" x))) t)"
+        )
+        .unwrap(),
+        Value::list(vec![Value::string("cdef"), Value::string("cdef")])
+    );
+    // Crafted lexical environment binding `nil`: omitted fixed-subr slots
+    // (both single-slot and multi-slot suffixes) and explicit `nil` arguments
+    // must observe the lexical binding AND live `setcdr` mutations to that
+    // binding cell (GNU eval.c:2686-2689).
+    let crafted = ev
+        .eval_str(
+            "(let ((env (list (cons nil 4) (cons 'x 1))))
+               (let ((single-omitted (eval '(substring \"abcdef\" x) env))
+                     (two-omitted (eval '(substring \"abcdef\") env)))
+                 (setcdr (car env) 5)
+                 (let ((after-setcdr (eval '(substring \"abcdef\" x) env))
+                       (explicit-nil (eval '(list x nil) env)))
+                   (setcdr (car env) 99)
+                   (let ((two-omitted-oob
+                          (condition-case err
+                              (eval '(substring \"abcdef\") env)
+                            (error err))))
+                     (list single-omitted
+                           two-omitted
+                           after-setcdr
+                           explicit-nil
+                           two-omitted-oob)))))",
+        )
+        .unwrap();
+    assert_eq!(
+        crafted,
+        Value::list(vec![
+            Value::string("bcd"),
+            Value::string(""),
+            Value::string("bcde"),
+            Value::list(vec![Value::fixnum(1), Value::fixnum(5)]),
+            Value::list(vec![
+                Value::symbol("args-out-of-range"),
+                Value::string("abcdef"),
+                Value::fixnum(99),
+                Value::fixnum(99),
+            ]),
+        ])
+    );
+}
+
+#[test]
 fn park_owner_and_resume_owner_clear_lexenv_caches() {
     use super::super::LexenvSpecialCacheEntry;
 

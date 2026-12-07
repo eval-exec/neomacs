@@ -65,6 +65,12 @@ fn decode_selection_settlement(
     _owner: &RestoredHostOwner<'_>,
     settlement: &NativeSettlement,
 ) -> Result<SelectionTerminal, Flow> {
+    decode_selection_settlement_raw(settlement)
+}
+
+fn decode_selection_settlement_raw(
+    settlement: &NativeSettlement,
+) -> Result<SelectionTerminal, Flow> {
     let outcome = match settlement {
         NativeSettlement::Completed(outcome) => outcome,
         NativeSettlement::CompletedAfterCancellation {
@@ -130,7 +136,13 @@ enum TypedHostTerminal {
 }
 
 fn decode_typed_host_settlement(
-    owner: &RestoredHostOwner<'_>,
+    _owner: &RestoredHostOwner<'_>,
+    settlement: &NativeSettlement,
+) -> Result<TypedHostTerminal, Flow> {
+    decode_typed_host_settlement_raw(settlement)
+}
+
+fn decode_typed_host_settlement_raw(
     settlement: &NativeSettlement,
 ) -> Result<TypedHostTerminal, Flow> {
     let (outcome, quit_after) = match settlement {
@@ -148,16 +160,13 @@ fn decode_typed_host_settlement(
             (outcome, quit_after)
         }
     };
-    Ok(match decode_typed_host_outcome(owner, outcome)? {
+    Ok(match decode_typed_host_outcome_raw(outcome)? {
         TypedHostTerminal::Reply(reply) if quit_after => TypedHostTerminal::ReplyThenQuit(reply),
         terminal => terminal,
     })
 }
 
-fn decode_typed_host_outcome(
-    _owner: &RestoredHostOwner<'_>,
-    outcome: &NativeOutcome,
-) -> Result<TypedHostTerminal, Flow> {
+fn decode_typed_host_outcome_raw(outcome: &NativeOutcome) -> Result<TypedHostTerminal, Flow> {
     match outcome {
         NativeOutcome::Reply(NativeReply::Returned(OwnedNativeData::DisplayEventReply(reply))) => {
             Ok(TypedHostTerminal::Reply(
@@ -596,9 +605,46 @@ impl Context {
         self.owner.slab_mut()?.green_seat_mut()
     }
 
+    /// Test helper: register a synthetic `ParallelActive` worker on this
+    /// context's Green `Control` so external integration tests (`neovm-core`)
+    /// can exercise parallel-peer `QuitRequest` invariants without exposing
+    /// `GreenSeat` (#18052 SF2).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn register_parallel_peer_for_test(&mut self, worker_id: u64) {
+        let key = ThreadKey::Worker(
+            std::num::NonZeroU64::new(worker_id).expect("worker_id must be non-zero"),
+        );
+        let control = self
+            .green_seat()
+            .expect("register_parallel_peer_for_test requires a Green seat")
+            .control()
+            .clone();
+        let _ = control.register_parallel(key);
+    }
+
+    /// Test helper: unregister a synthetic `ParallelActive` worker registered
+    /// by [`Self::register_parallel_peer_for_test`].
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unregister_parallel_peer_for_test(&mut self, worker_id: u64) {
+        let key = ThreadKey::Worker(
+            std::num::NonZeroU64::new(worker_id).expect("worker_id must be non-zero"),
+        );
+        let control = self
+            .green_seat()
+            .expect("unregister_parallel_peer_for_test requires a Green seat")
+            .control()
+            .clone();
+        control.unregister_parallel(key);
+    }
+
     /// The running thread's key, if this owner runs in a Green runtime.
-    pub(crate) fn green_key(&mut self) -> Option<ThreadKey> {
-        self.green_seat().map(|seat| seat.key)
+    pub(crate) fn green_key(&self) -> Option<ThreadKey> {
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .map(|seat| seat.key)
     }
 
     /// Whether this owner is a non-main Green worker. Read-only: no seat,
@@ -863,6 +909,11 @@ impl Context {
                 parked_jit_scratch: Default::default(),
                 active_main_job: None,
             }));
+        let is_non_main = key != ThreadKey::Main;
+        if self.quit_requested.is_non_main_owner() != is_non_main {
+            self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
+            neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
+        }
     }
 
     /// Seat a test worker during an open parallel era where the keeper holds
@@ -888,6 +939,11 @@ impl Context {
                 parked_jit_scratch: Default::default(),
                 active_main_job: None,
             }));
+        let is_non_main = key != ThreadKey::Main;
+        if self.quit_requested.is_non_main_owner() != is_non_main {
+            self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
+            neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
+        }
     }
 
     /// Install the hosted main's real native adapter on this owner's pump.
@@ -1165,6 +1221,9 @@ impl Context {
         &mut self,
         request: SelectionRequest,
     ) -> Result<SelectionReply, Flow> {
+        if self.in_active_serial_turn() {
+            return self.parallel_host_selection(request);
+        }
         // SAFETY: no Lisp value crosses; this original owner holds the Baton
         // and the sole mutator, and the extent publishes no roots (capacity
         // 0). No Lisp, collection or ownership handoff runs here.
@@ -1232,6 +1291,9 @@ impl Context {
         request: OwnedNativeData,
         host_closed: &'static str,
     ) -> Result<OwnedNativeData, Flow> {
+        if self.in_active_serial_turn() {
+            return self.parallel_host_typed(request, host_closed);
+        }
         // SAFETY: as `green_host_selection`: no Lisp value crosses, this
         // owner holds the Baton and the sole mutator, and the extent
         // publishes no roots.
@@ -1249,7 +1311,7 @@ impl Context {
         match turn {
             HostOwnerTurn::Final(TypedHostTerminal::Reply(reply)) => Ok(reply),
             HostOwnerTurn::Final(TypedHostTerminal::ReplyThenQuit(reply)) => {
-                self.set_quit_flag_value(Value::T);
+                self.set_quit_flag_raw_value(Value::T);
                 Ok(reply)
             }
             HostOwnerTurn::Final(TypedHostTerminal::HostClosed) => Err(signal(
@@ -1278,6 +1340,175 @@ impl Context {
                 tracing::error!("a typed host request produced an owner step");
                 std::process::abort()
             }
+        }
+    }
+
+    #[cold]
+    fn retire_parallel_host_leases(
+        &self,
+        leases: Vec<neovm_value::tagged::transport::RootBatchLease>,
+    ) {
+        for lease in leases {
+            if let Err(failure) = super::root_registry::finish(lease) {
+                let (lease, _) = failure.into_parts();
+                self.with_green_runtime(|runtime| {
+                    runtime.parked.borrow_mut().push_retained(lease);
+                });
+            }
+        }
+    }
+
+    /// Execute one routed host call from a hosted parallel owner (`SerialTurn`)
+    /// through `Control`'s `Send` `HostRootRecords` + `ParkWait::Host(key)`
+    /// (`PARALLEL-IN-HOSTED-r6` §2.4-2.5).
+    #[cold]
+    fn parallel_host_call_settlement(
+        &mut self,
+        request: OwnedNativeData,
+        host_closed: &'static str,
+    ) -> Result<(ThreadKey, super::host_service::NativeSettlement), Flow> {
+        let Some(owner_key) =
+            super::super::parallel_entry::thread_control::active_serial_park_key(self)
+        else {
+            return Err(signal(
+                LispCondition::Error,
+                vec![Value::string(host_closed)],
+            ));
+        };
+        // F8: pre-dispatch pending thread-signal suppresses cancellable calls
+        // before submitting to Main.
+        if !request.defers_cancellation() && self.threads.has_pending_thread_signal(owner_key.id())
+        {
+            self.green_raise_pending_signal(owner_key)?;
+        }
+        // `#20299` Item 4: validate switch_refusal, active park bridge + owner
+        // match, and Green lifecycle shutdown BEFORE submitting to Control so
+        // Main can never execute a side-effecting host call for a turn that
+        // will fail pre-park checks.
+        let owner_key = self.preflight_parallel_park_in_turn("host-service")?;
+        let control = self.green_control();
+        let (target, key) = {
+            let authority = super::host_service::HostOwnerAuthority::from_serial_context(self);
+            match control.submit_parallel_host_request(&authority, owner_key, request) {
+                Ok(submitted) => submitted,
+                Err(super::host_service::HostRootError::Closed) => {
+                    return Err(signal(
+                        LispCondition::Error,
+                        vec![Value::string(host_closed)],
+                    ));
+                }
+                Err(error) => {
+                    tracing::error!(?error, "parallel host request submission failed");
+                    return Err(signal(
+                        LispCondition::Error,
+                        vec![Value::string(error.to_string())],
+                    ));
+                }
+            }
+        };
+        if let Err(park_err) = self.parallel_park_in_turn(
+            "host-service",
+            super::super::parallel_entry::thread_control::ParkWait::Host(key),
+            &(),
+            None,
+        ) {
+            let leases = control.abort_unstarted_parallel_host_request(owner_key, key);
+            self.retire_parallel_host_leases(leases);
+            tracing::debug!(?park_err, ?key, "parallel host park ended with failure");
+            return Err(park_err);
+        }
+        // Step 3 + Step 4 of HostRootRecords lock order: acknowledge under
+        // Control's lock and retire returned RootBatchLeases AFTER unlocking.
+        let (settlement, leases) = {
+            let authority = super::host_service::HostOwnerAuthority::from_serial_context(self);
+            match control.take_parallel_host_settlement(&authority, target, key) {
+                Ok(parts) => parts,
+                Err(error) => {
+                    // `#20302` Item a: ensure no HostRootRecords entry or
+                    // RootBatchLease leaks on any settlement-take error.
+                    let leases = control.abort_unstarted_parallel_host_request(owner_key, key);
+                    self.retire_parallel_host_leases(leases);
+                    tracing::error!(?error, ?key, "parallel host settlement take failed");
+                    return Err(signal(
+                        LispCondition::Error,
+                        vec![Value::string(host_closed)],
+                    ));
+                }
+            }
+        };
+        self.retire_parallel_host_leases(leases);
+        Ok((owner_key, settlement))
+    }
+
+    #[cold]
+    fn parallel_host_selection(
+        &mut self,
+        request: SelectionRequest,
+    ) -> Result<SelectionReply, Flow> {
+        let (owner_key, settlement) = self.parallel_host_call_settlement(
+            OwnedNativeData::SelectionRequest(request),
+            "Display host is closed",
+        )?;
+        match decode_selection_settlement_raw(&settlement)? {
+            SelectionTerminal::Reply(reply) => Ok(reply),
+            SelectionTerminal::HostClosed => Err(signal(
+                LispCondition::Error,
+                vec![Value::string("Display host is closed")],
+            )),
+            SelectionTerminal::Interrupted(reason) => match reason {
+                CancelReason::TargetSignal => {
+                    self.green_raise_pending_signal(owner_key)?;
+                    Err(selection_internal_error(
+                        "target signal vanished before its delivery point",
+                    ))
+                }
+                CancelReason::TargetQuit => Err(signal(LispCondition::Quit, vec![])),
+                CancelReason::OwnerEnded => Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string("Host request interrupted: owner ended")],
+                )),
+                CancelReason::SessionClosing => Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string("Host request interrupted: session closing")],
+                )),
+            },
+        }
+    }
+
+    #[cold]
+    fn parallel_host_typed(
+        &mut self,
+        request: OwnedNativeData,
+        host_closed: &'static str,
+    ) -> Result<OwnedNativeData, Flow> {
+        let (owner_key, settlement) = self.parallel_host_call_settlement(request, host_closed)?;
+        match decode_typed_host_settlement_raw(&settlement)? {
+            TypedHostTerminal::Reply(reply) => Ok(reply),
+            TypedHostTerminal::ReplyThenQuit(reply) => {
+                self.set_quit_flag_raw_value(Value::T);
+                Ok(reply)
+            }
+            TypedHostTerminal::HostClosed => Err(signal(
+                LispCondition::Error,
+                vec![Value::string(host_closed)],
+            )),
+            TypedHostTerminal::Interrupted(reason) => match reason {
+                CancelReason::TargetSignal => {
+                    self.green_raise_pending_signal(owner_key)?;
+                    Err(selection_internal_error(
+                        "target signal vanished before its delivery point",
+                    ))
+                }
+                CancelReason::TargetQuit => Err(signal(LispCondition::Quit, vec![])),
+                CancelReason::OwnerEnded => Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string("Host request interrupted: owner ended")],
+                )),
+                CancelReason::SessionClosing => Err(signal(
+                    LispCondition::Error,
+                    vec![Value::string("Host request interrupted: session closing")],
+                )),
+            },
         }
     }
 
@@ -1496,13 +1727,13 @@ impl Context {
         match turn {
             HostOwnerTurn::Final(MainJobTerminal::Decoded { result, quit_after }) => {
                 if quit_after {
-                    self.set_quit_flag_value(Value::T);
+                    self.set_quit_flag_raw_value(Value::T);
                 }
                 result
             }
             HostOwnerTurn::Final(MainJobTerminal::HostClosed { quit_after }) => {
                 if quit_after {
-                    self.set_quit_flag_value(Value::T);
+                    self.set_quit_flag_raw_value(Value::T);
                 }
                 Err(signal(
                     LispCondition::Error,
@@ -1511,7 +1742,7 @@ impl Context {
             }
             HostOwnerTurn::Final(MainJobTerminal::Interrupted { reason, quit_after }) => {
                 if quit_after && reason != CancelReason::TargetQuit {
-                    self.set_quit_flag_value(Value::T);
+                    self.set_quit_flag_raw_value(Value::T);
                 }
                 match reason {
                     CancelReason::TargetSignal => {
@@ -1850,6 +2081,7 @@ impl Context {
                         Ok(ServiceReturn::ResumeOwnerStep { key: parent, baton }) => {
                             Wake::OwnerStep { key: parent, baton }
                         }
+                        Ok(ServiceReturn::WakeNext(wake)) => wake,
                         Ok(ServiceReturn::Sent) => match receiver.as_channel().recv() {
                             Ok(wake) => wake,
                             Err(_) => std::process::abort(),
@@ -2016,7 +2248,7 @@ impl Context {
                             .expect("restored owner holds the Baton")
                             .baton = Some(baton);
                     }
-                    self.shutdown_request = Some(request);
+                    self.set_shutdown_request(Some(request));
                     self.command_loop.running = false;
                     return Err(Flow::shutdown(request));
                 }
@@ -2081,7 +2313,7 @@ impl Context {
             if let Some(request) = exit {
                 // The process exits: like GNU's `exit`, no cleanup form of this
                 // thread runs on the way out.
-                self.shutdown_request = Some(request);
+                self.set_shutdown_request(Some(request));
                 self.command_loop.running = false;
                 return Err(Flow::shutdown(request));
             }
@@ -2465,7 +2697,7 @@ impl Context {
             return Err(signal("error", vec![Value::string(refusal)]));
         }
         if self.with_green_runtime(|runtime| runtime.exit.get().is_some())
-            || control.yield_peer_ready(key)
+            || control.yield_peer_ready_or_parked(key)
         {
             self.green_wait(Wait::Runnable)?;
             // If an idle `read_char` yielded a pending `C-g` turn back to this
@@ -3503,6 +3735,9 @@ fn receive_owner_turn(
                     Ok(wake) => wake,
                     Err(_) => std::process::abort(),
                 };
+            }
+            ServiceReturn::WakeNext(next_wake) => {
+                wake = next_wake;
             }
         }
     }

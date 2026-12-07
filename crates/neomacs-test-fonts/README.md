@@ -13,10 +13,19 @@ directory is only the last resort, when neither home nor XDG is set. No font
 binaries are stored in the Git repository. The cache is not per
 `CARGO_TARGET_DIR`.
 
-`cargo xtask font-fixtures` downloads and sha-verifies every pin once. Tests
-still download on a miss. A download or pin failure panics with the prefix
-`FIXTURE-FETCH:`, the URL, the pinned SHA-256, and the I/O error. Tests do
-not skip. Delete the cache directory to force a clean download.
+`cargo xtask font-fixtures` (or `python3 scripts/ci/prefetch-font-fixtures.py --workspace .`
+without compiling Rust) downloads and sha-verifies every pin once. Tests still
+download on a miss unless `NEOMACS_FONT_FIXTURE_OFFLINE` is set to a truthy
+value (`1`, `true`, `yes`, `on`). When offline mode is enabled, every accessor
+fails closed with `FIXTURE-MISSING:` instead of hitting upstream hosts at test
+runtime. A download or pin failure panics with the prefix `FIXTURE-FETCH:`, the
+URL, the pinned SHA-256, and the I/O error. Tests do not skip. Delete the cache
+directory to force a clean download.
+
+In CI, `.github/actions/setup-font-fixtures` restores the shared
+content-addressed cache, runs `scripts/ci/prefetch-font-fixtures.py` to
+re-verify every file (or materialize misses before tests start), and exports
+both `NEOMACS_FONT_FIXTURE_CACHE` and `NEOMACS_FONT_FIXTURE_OFFLINE=1`.
 
 ## Fixture licenses
 

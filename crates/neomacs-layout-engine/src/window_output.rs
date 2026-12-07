@@ -1409,6 +1409,41 @@ pub(crate) fn publish_text_window_cursor(
     publication.publish(output, output_emitter)
 }
 
+/// Re-install a GNU-skipped window's previously accepted presented cursor
+/// verbatim into the current frame's output builder (`GnuNoRedisplaySkip`).
+pub(crate) fn install_retained_window_cursor(
+    mut output: TextWindowOutputTarget<'_>,
+    cursor: PhysCursor,
+    role: crate::types::WindowCursorRole,
+) {
+    match TextWindowCursorRole::from_window_role(role) {
+        TextWindowCursorRole::Active => {
+            store_text_window_phys_cursor(output.builder(), cursor);
+        }
+        TextWindowCursorRole::Inactive => {
+            install_text_window_cursor_artifact(
+                output.builder(),
+                TextWindowCursorArtifact {
+                    window_id: cursor.window_id.get(),
+                    role: CursorItemRole::WindowCaret {
+                        charpos: cursor.charpos,
+                    },
+                    slot_id: cursor.slot_id,
+                    x: cursor.x,
+                    y: cursor.y,
+                    width: cursor.width,
+                    height: cursor.height,
+                    ascent: cursor.ascent,
+                    style: cursor.style,
+                    color: cursor.color,
+                    cursor_fg: cursor.cursor_fg,
+                    clip_window_id: None,
+                },
+            );
+        }
+    }
+}
+
 pub(crate) fn install_text_window_body_output(
     mut output: TextWindowOutputTarget<'_>,
     output_emitter: &WindowOutputEmitter,

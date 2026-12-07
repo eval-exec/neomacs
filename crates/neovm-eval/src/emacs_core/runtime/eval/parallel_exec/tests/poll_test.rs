@@ -999,3 +999,264 @@ fn e8p2_c2_poll_interp_back_edge_preserves_published_root_and_falsifies_omitted_
     run_c2_interp_poll_gc_check(C2InterpPollWrapper::BackEdge, true);
     run_c2_interp_poll_gc_check(C2InterpPollWrapper::BackEdge, false);
 }
+
+/// Real concurrent carve-vs-stop race row inside `parallel_exec::poll_tests`
+/// (matched by `scripts/ci/run-tsan-parallel-rows.sh`'s `DEFAULT_FILTER`):
+/// the worker thread continuously carves detached runs, initializes cons cells,
+/// closes detached runs, and verifies registration-bound `ClosedBook` tokens
+/// with NO channel serialization against the keeper's asynchronous stop,
+/// collection (`return_leased_owner_cons_reserves` + deferred pacing fold),
+/// and re-grant loop.
+/// Real un-serialized concurrency race row (matched by
+/// `scripts/ci/run-tsan-parallel-rows.sh` via `parallel_exec::poll_tests`):
+///
+/// The keeper's stop REQUEST (`rendezvous.request()`) races concurrently with
+/// the worker's detached carve/close loop with zero barrier or channel
+/// serialization. The worker parks at `poll_interp_back_edge` /
+/// `poll_region_refill` only AFTER `close_for_stop_detached` +
+/// `ClosedBook::verify(&owner, &reserve, &region)`, so `collect` and `grant`
+/// always observe a closed run by design. Every round asserts that at least
+/// one detached carve interleaved between successive stop epochs.
+#[test]
+fn poll_detached_carve_races_concurrent_keeper_stop_grant_and_collect() {
+    use neovm_value::tagged::gc::{ClosedBook, MemoryUseCountSlot, OwnerAllocRegion};
+    use std::sync::Mutex;
+
+    const ROUNDS: usize = 6;
+    const CELLS_PER_RUN: usize = 16;
+    const KEPT_ROOTS_CAP: usize = 64;
+
+    let cons_slot = MemoryUseCountSlot::ConsCells.index();
+    Context::with_test_collection_era_then(
+        |ctx| {
+            let heap_addr = quiet_setup(ctx);
+            let cons_before = ctx.tagged_heap.memory_use_counts_snapshot()[cons_slot];
+            (heap_addr, cons_before)
+        },
+        |era, (heap_addr, cons_before)| {
+            let permit = era.register(OWNER, 0).expect("register");
+            let owner_key = permit.key();
+            let heap_id = era.heap_identity();
+            let rendezvous = era.rendezvous();
+
+            // Grant initial detached reserve (4 blocks) before spawning worker.
+            let initial_stopped = retry("initial stop", || stop_for_test(&era));
+            let mut initial_ticket = lend(&era, initial_stopped);
+            collect(&mut initial_ticket);
+            let initial_grant = {
+                let heap = heap_mut(heap_addr);
+                heap.close_alloc_regions();
+                let mut book = OwnerEraReserve::for_registration(owner_key);
+                book.grant_at_stop_for_registration(
+                    initial_ticket.stopped_proof(),
+                    heap,
+                    true,
+                    MeasuredInterval { conses: 2048 },
+                    owner_key,
+                )
+                .expect("initial detached grant");
+                book.into_closed().expect("closed initial grant")
+            };
+            end_epoch(initial_ticket);
+
+            let keeper_done = Arc::new(AtomicBool::new(false));
+            let worker_carves = Arc::new(AtomicUsize::new(0));
+            let worker_handed = Arc::new(AtomicUsize::new(0));
+            let next_grant: Arc<Mutex<Option<ClosedConsReserve>>> = Arc::new(Mutex::new(None));
+
+            let keeper_done_w = Arc::clone(&keeper_done);
+            let worker_carves_w = Arc::clone(&worker_carves);
+            let worker_handed_w = Arc::clone(&worker_handed);
+            let next_grant_w = Arc::clone(&next_grant);
+
+            thread::scope(|scope| {
+                scope.spawn(move || {
+                    let mut owner = activate(permit, heap_id, OWNER);
+                    let mut reserve = initial_grant.into_active();
+                    let mut region = OwnerAllocRegion::new();
+                    let mut arena = FrameArena::new(1);
+                    let mut roots: Vec<(Value, i64)> = Vec::new();
+                    let mut seq: i64 = 1;
+
+                    while !keeper_done_w.load(Ordering::Acquire) {
+                        match reserve.carve_cons_detached(&mut region) {
+                            Ok(()) => {
+                                let mut handed_here = 0usize;
+                                for _ in 0..CELLS_PER_RUN {
+                                    let Some(addr) = region.take_cons_cell() else {
+                                        break;
+                                    };
+                                    // SAFETY: `addr` is an exclusive cell from this owner's
+                                    // carved detached block tail.
+                                    let cell = addr as *const ConsCell;
+                                    let val = unsafe {
+                                        (*cell).set_car(Value::fixnum(seq));
+                                        (*cell).set_cdr(Value::fixnum(seq + 1));
+                                        Value::from_cons_ptr(cell)
+                                    };
+                                    if roots.len() < KEPT_ROOTS_CAP {
+                                        arena
+                                            .roots_mut()
+                                            .push(RootGroup::Misc, val)
+                                            .expect("root detached cons");
+                                        roots.push((val, seq));
+                                    }
+                                    seq += 1;
+                                    handed_here += 1;
+                                }
+                                worker_handed_w.fetch_add(handed_here, Ordering::Release);
+                                worker_carves_w.fetch_add(1, Ordering::Release);
+
+                                let closed: ClosedBook = reserve
+                                    .close_for_stop_detached(&mut region)
+                                    .expect("close detached run");
+                                closed
+                                    .verify(&owner, &reserve, &region)
+                                    .expect("bound ClosedBook verifies");
+
+                                let outcome = poll_interp_back_edge(&mut owner, || {
+                                    let mut batch = Vec::new();
+                                    arena.publish_scan(heap_mut(heap_addr), &mut batch)?;
+                                    Ok(batch)
+                                })
+                                .expect("back-edge poll");
+                                if matches!(outcome, PollOutcome::Resumed { .. }) {
+                                    assert!(
+                                        !reserve.holds_reserve(),
+                                        "keeper collection must have returned previous lease"
+                                    );
+                                    if let Some(fresh) = next_grant_w.lock().unwrap().take() {
+                                        reserve = fresh.into_active();
+                                    }
+                                }
+                            }
+                            Err(ReserveError::ReserveMiss) => {
+                                let closed: ClosedBook = reserve
+                                    .close_for_stop_detached(&mut region)
+                                    .expect("close exhausted detached book");
+                                closed
+                                    .verify(&owner, &reserve, &region)
+                                    .expect("bound ClosedBook verifies on reserve miss");
+                                let outcome = poll_region_refill(&mut owner, rendezvous, || {
+                                    let mut batch = Vec::new();
+                                    arena.publish_scan(heap_mut(heap_addr), &mut batch)?;
+                                    Ok(batch)
+                                })
+                                .expect("refill poll on detached ReserveMiss");
+                                assert!(matches!(outcome, PollOutcome::Resumed { .. }));
+                                assert!(!reserve.holds_reserve());
+                                if let Some(fresh) = next_grant_w.lock().unwrap().take() {
+                                    reserve = fresh.into_active();
+                                }
+                            }
+                            Err(error) => panic!("unexpected detached carve error: {error:?}"),
+                        }
+                    }
+
+                    // Verify every retained rooted detached cons cell survived all
+                    // concurrent collections with intact (seq, seq + 1) payloads.
+                    for (val, expected) in &roots {
+                        assert_eq!(val.cons_car().as_fixnum(), Some(*expected));
+                        assert_eq!(val.cons_cdr().as_fixnum(), Some(*expected + 1));
+                    }
+                    let final_closed = reserve
+                        .close_for_stop_detached(&mut region)
+                        .expect("final detached close");
+                    final_closed
+                        .verify(&owner, &reserve, &region)
+                        .expect("final ClosedBook verifies");
+                    assert!(!reserve.holds_reserve());
+                    retire(owner);
+                });
+
+                // Wait until the worker is actively carving detached runs, with a
+                // bounded deadline so a dead worker fails instead of hanging, then
+                // race ROUNDS asynchronous stop requests with ZERO channels/barriers.
+                let start_deadline = std::time::Instant::now() + Duration::from_secs(5);
+                while worker_carves.load(Ordering::Acquire) == 0 {
+                    assert!(
+                        std::time::Instant::now() < start_deadline,
+                        "worker failed to carve its first detached run within 5s"
+                    );
+                    thread::yield_now();
+                }
+
+                let mut prev_stop_carves = 0usize;
+                let mut carves_per_round = Vec::with_capacity(ROUNDS);
+                for round in 0..ROUNDS {
+                    // Request a stop concurrently with the worker's carve loop; if
+                    // the worker already triggered a refill stop, `Queued` means a
+                    // stop is already active and `stop_for_test` will service it.
+                    let _ = rendezvous.request();
+                    let stopped = retry("race stop", || stop_for_test(&era));
+                    let carves_at_stop = worker_carves.load(Ordering::Acquire);
+                    let interleaved = carves_at_stop.saturating_sub(prev_stop_carves);
+                    assert!(
+                        interleaved >= 1,
+                        "round {round} MUST interleave >= 1 detached carve before stop (prev={prev_stop_carves}, now={carves_at_stop})"
+                    );
+                    carves_per_round.push(interleaved);
+                    prev_stop_carves = carves_at_stop;
+
+                    let mut ticket = lend(&era, stopped);
+                    collect(&mut ticket);
+                    if round + 1 < ROUNDS {
+                        let heap = heap_mut(heap_addr);
+                        heap.close_alloc_regions();
+                        let mut book = OwnerEraReserve::for_registration(owner_key);
+                        book.grant_at_stop_for_registration(
+                            ticket.stopped_proof(),
+                            heap,
+                            true,
+                            MeasuredInterval { conses: 2048 },
+                            owner_key,
+                        )
+                        .expect("round re-grant");
+                        *next_grant.lock().unwrap() =
+                            Some(book.into_closed().expect("closed re-grant"));
+                    } else {
+                        // Signal worker exit inside the final AllStopped so it exits
+                        // cleanly upon resuming without requesting another refill.
+                        keeper_done.store(true, Ordering::Release);
+                    }
+                    end_epoch(ticket);
+
+                    if round + 1 < ROUNDS {
+                        // Wait for at least one detached carve to interleave
+                        // before requesting the next stop; fail loudly instead
+                        // of silently passing on timeout.
+                        let deadline = Instant::now() + Duration::from_secs(5);
+                        while worker_carves.load(Ordering::Acquire) == prev_stop_carves {
+                            assert!(
+                                Instant::now() < deadline,
+                                "round {round} saw 0 worker carves within 5s after re-grant"
+                            );
+                            thread::yield_now();
+                        }
+                    }
+                }
+                assert_eq!(carves_per_round.len(), ROUNDS);
+                eprintln!(
+                    "poll_detached_carve_races: per_round_carves={carves_per_round:?} total_handed={}",
+                    worker_handed.load(Ordering::Acquire)
+                );
+            });
+
+            let total_handed = worker_handed.load(Ordering::Acquire);
+            assert!(
+                total_handed >= CELLS_PER_RUN,
+                "worker must have carved detached cons cells across racing rounds"
+            );
+            let (collector, keeper) = era.finish().expect("finish the era");
+            (collector, keeper, (cons_before, total_handed))
+        },
+        |ctx, (cons_before, total_handed)| {
+            let cons_after = ctx.tagged_heap.memory_use_counts_snapshot()[cons_slot];
+            assert_eq!(
+                cons_after - cons_before,
+                total_handed as u64,
+                "all {total_handed} detached cons cells must be folded into heap accounting exactly once (before={cons_before}, after={cons_after})"
+            );
+        },
+    );
+}

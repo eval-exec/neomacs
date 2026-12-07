@@ -94,6 +94,12 @@ pub fn make_registered_buffer_marker(
         .as_veclike_ptr()
         .map(|p| p as *mut neovm_value::tagged::header::MarkerObj)
     {
+        // Fresh allocation has neither a next link nor chain membership.
+        debug_assert!(
+            marker
+                .as_marker_data()
+                .is_some_and(|data| { !data.chained() && data.next_marker_ptr().is_null() })
+        );
         // SAFETY: `make_marker_value` just allocated this MarkerObj.
         let _ = unsafe {
             buffers.register_marker_at_emacs_byte_pos(
@@ -127,6 +133,12 @@ pub fn make_registered_point_marker(
     let anchor = buffers.get(buffer_id)?.point_anchor();
     let marker = make_marker_value(None, None, false);
     let marker_ptr = marker.as_veclike_ptr()? as *mut neovm_value::tagged::header::MarkerObj;
+    // Fresh allocation has neither a next link nor chain membership.
+    debug_assert!(
+        marker
+            .as_marker_data()
+            .is_some_and(|data| { !data.chained() && data.next_marker_ptr().is_null() })
+    );
     // SAFETY: `make_marker_value` just allocated this MarkerObj.
     unsafe {
         buffers.register_marker_at_anchor(marker_ptr, buffer_id, anchor, InsertionType::Before)
@@ -588,6 +600,7 @@ pub fn builtin_set_marker_in_buffers(buffers: &mut BufferManager, args: &[Value]
 /// re-chain", which is what it was: unlinking walks the chain to find the
 /// node, and the splice's precondition check walks it again, so `set-marker'
 /// cost O(markers in the buffer) for a marker that never moved buffers.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MarkerAttach {
     /// Already on the target buffer's chain: rewrite the position, nothing
@@ -598,6 +611,7 @@ enum MarkerAttach {
     Rechain,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl MarkerAttach {
     fn classify(marker: crate::buffer::MarkerRef, buffer_id: BufferId) -> Self {
         // `chained` is the O(1) answer to "is this marker on a chain?"; the
@@ -611,6 +625,7 @@ impl MarkerAttach {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn register_marker_in_buffers(
     buffers: &mut BufferManager,
@@ -671,11 +686,9 @@ pub fn builtin_point_marker_in_buffers(
     let buf = buffers
         .current_buffer()
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-    let pos = buf.point_lisp_char_pos();
     let buffer_id = buf.id;
-    let marker = make_marker_value(Some(buffer_id), Some(pos), false);
-    register_marker_in_buffers(buffers, &marker, Some(buffer_id), Some(pos));
-    Ok(marker)
+    make_registered_point_marker(buffers, buffer_id)
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))
 }
 
 /// (point-min-marker) -> marker at point-min
@@ -690,9 +703,9 @@ pub fn builtin_point_min_marker_in_buffers(
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     let pos = buf.point_min_lisp_char_pos();
     let buffer_id = buf.id;
-    let marker = make_marker_value(Some(buffer_id), Some(pos), false);
-    register_marker_in_buffers(buffers, &marker, Some(buffer_id), Some(pos));
-    Ok(marker)
+    Ok(make_registered_buffer_marker(
+        buffers, buffer_id, pos, false,
+    ))
 }
 
 /// (point-max-marker) -> marker at point-max
@@ -707,9 +720,9 @@ pub fn builtin_point_max_marker_in_buffers(
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     let pos = buf.point_max_lisp_char_pos();
     let buffer_id = buf.id;
-    let marker = make_marker_value(Some(buffer_id), Some(pos), false);
-    register_marker_in_buffers(buffers, &marker, Some(buffer_id), Some(pos));
-    Ok(marker)
+    Ok(make_registered_buffer_marker(
+        buffers, buffer_id, pos, false,
+    ))
 }
 
 /// (mark-marker) -> the buffer's mark, as a marker object

@@ -199,8 +199,8 @@ pkgs.mkShell {
 
     echo ""
     echo "Build commands:"
-    echo "  1. cargo xtask fresh-build --release"
-    echo "  2. ./target/release/neomacs"
+    echo "  1. cargo xtask fresh-build --profile release-fast"
+    echo "  2. ./target/release-fast/neomacs"
     echo ""
     echo "Logging (set before entering nix develop to override):"
     echo "  RUST_LOG=$RUST_LOG  (trace|debug|info|warn|error)"

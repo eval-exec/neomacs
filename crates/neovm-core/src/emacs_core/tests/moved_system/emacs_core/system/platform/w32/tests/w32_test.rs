@@ -29,6 +29,15 @@ fn windows_symbol_registration_matches_gnu_bootstrap_shape() {
     );
     assert!(obarray.is_special("w32-quote-process-args"));
     assert!(obarray.is_special("tree-sitter--library-abi"));
+    assert_eq!(
+        obarray.symbol_value_copied("w32-use-full-screen-buffer"),
+        Some(Value::NIL)
+    );
+    assert_eq!(
+        obarray.symbol_value_copied("w32--terminal-is-conhost"),
+        Some(Value::NIL)
+    );
+    assert!(obarray.is_special("w32--terminal-is-conhost"));
     assert!(obarray.intern_soft("w32-charset-shiftjis").is_some());
 }
 

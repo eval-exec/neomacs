@@ -1261,9 +1261,9 @@ impl LayoutBufferSnapshot {
         buffer_id: neovm_core::buffer::BufferId,
         resolve: std::ops::Range<usize>,
         seeded: &FxHashMap<(usize, usize), f32>,
-    ) {
+    ) -> usize {
         if self.automatic_composition_spans.is_empty() {
-            return;
+            return 0;
         }
         tracing::debug!(
             target: "neomacs_layout_engine::composition_resolver",
@@ -1275,6 +1275,7 @@ impl LayoutBufferSnapshot {
         use neovm_core::emacs_core::edit_host::EditHost;
         let spans = self.automatic_composition_spans.clone();
         let mut advances = FxHashMap::default();
+        let mut misses = 0usize;
         let _ = evaluator.with_current_buffer_scope(buffer_id, |eval| {
             for span in &spans {
                 let start = span.start().get();
@@ -1289,6 +1290,7 @@ impl LayoutBufferSnapshot {
                     advances.insert(start, *width);
                     continue;
                 }
+                misses += 1;
                 let pos = Value::fixnum(start as i64 + 1);
                 let Ok(result) = neovm_core::emacs_core::composite::find_composition_internal(
                     eval,
@@ -1323,5 +1325,6 @@ impl LayoutBufferSnapshot {
             Ok(Value::NIL)
         });
         self.automatic_composition_advances = advances;
+        misses
     }
 }

@@ -98,6 +98,42 @@ fn assert_subr_arity(name: &str, min: i64, max: Option<i64>) {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn assert_subr_absent(name: &str, reason: &str) {
+    let ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    assert!(
+        ctx.obarray().symbol_function(name).is_none(),
+        "{name} {reason}"
+    );
+}
+
+/// GNU X11-only DEFUN (`canonical_subr_names.tsv` class `x11-only`):
+/// registered on Unix/X11 builds and absent on NS/macOS and W32 builds.
+fn assert_subr_arity_x11_only(name: &str, min: i64, max: Option<i64>) {
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    assert_subr_arity(name, min, max);
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let _ = (min, max);
+        assert_subr_absent(
+            name,
+            "is an X11-only DEFUN and must be absent on NS/macOS and W32",
+        );
+    }
+}
+
+/// GNU X11+W32 DEFUN (`canonical_subr_names.tsv` class `not-macos`):
+/// registered on X11 and W32 (`w32fns.c`) and absent on NS/macOS builds.
+fn assert_subr_arity_not_macos(name: &str, min: i64, max: Option<i64>) {
+    #[cfg(not(target_os = "macos"))]
+    assert_subr_arity(name, min, max);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (min, max);
+        assert_subr_absent(name, "is excluded on NS/macOS builds");
+    }
+}
+
 /// Arity audit against GNU Emacs 31.0.90, commit 0ee48ac4df2.
 ///
 /// These rows cover registrations that were absent from the earlier oracle or
@@ -288,39 +324,39 @@ fn subr_arity_display_terminal_primitives_match_oracle() {
     assert_subr_arity("suspend-tty", 0, Some(1));
     assert_subr_arity("resume-tty", 0, Some(1));
     assert_subr_arity("terminal-coding-system", 0, Some(1));
-    assert_subr_arity("x-backspace-delete-keys-p", 0, Some(1));
-    assert_subr_arity("x-change-window-property", 2, Some(7));
-    assert_subr_arity("x-delete-window-property", 1, Some(3));
-    assert_subr_arity("x-disown-selection-internal", 1, Some(3));
-    assert_subr_arity("x-export-frames", 0, Some(2));
+    assert_subr_arity_x11_only("x-backspace-delete-keys-p", 0, Some(1));
+    assert_subr_arity_not_macos("x-change-window-property", 2, Some(7));
+    assert_subr_arity_not_macos("x-delete-window-property", 1, Some(3));
+    assert_subr_arity_x11_only("x-disown-selection-internal", 1, Some(3));
+    assert_subr_arity_x11_only("x-export-frames", 0, Some(2));
     assert_subr_arity("x-display-list", 0, Some(0));
     assert_subr_arity("x-family-fonts", 0, Some(2));
     assert_subr_arity("x-focus-frame", 1, Some(2));
-    assert_subr_arity("x-frame-edges", 0, Some(2));
-    assert_subr_arity("x-frame-geometry", 0, Some(1));
-    assert_subr_arity("x-frame-list-z-order", 0, Some(1));
-    assert_subr_arity("x-frame-restack", 2, Some(3));
-    assert_subr_arity("x-get-atom-name", 1, Some(2));
-    assert_subr_arity("x-get-local-selection", 0, Some(2));
-    assert_subr_arity("x-get-modifier-masks", 0, Some(1));
-    assert_subr_arity("x-get-selection-internal", 2, Some(4));
+    assert_subr_arity_x11_only("x-frame-edges", 0, Some(2));
+    assert_subr_arity_x11_only("x-frame-geometry", 0, Some(1));
+    assert_subr_arity_x11_only("x-frame-list-z-order", 0, Some(1));
+    assert_subr_arity_x11_only("x-frame-restack", 2, Some(3));
+    assert_subr_arity_x11_only("x-get-atom-name", 1, Some(2));
+    assert_subr_arity_x11_only("x-get-local-selection", 0, Some(2));
+    assert_subr_arity_x11_only("x-get-modifier-masks", 0, Some(1));
+    assert_subr_arity_x11_only("x-get-selection-internal", 2, Some(4));
     assert_subr_arity("x-hide-tip", 0, Some(0));
-    assert_subr_arity("x-internal-focus-input-context", 1, Some(1));
-    assert_subr_arity("x-mouse-absolute-pixel-position", 0, Some(0));
+    assert_subr_arity_x11_only("x-internal-focus-input-context", 1, Some(1));
+    assert_subr_arity_x11_only("x-mouse-absolute-pixel-position", 0, Some(0));
     assert_subr_arity("x-get-resource", 2, Some(4));
     assert_subr_arity("x-list-fonts", 1, Some(5));
     assert_subr_arity("x-open-connection", 1, Some(3));
-    assert_subr_arity("x-own-selection-internal", 2, Some(3));
+    assert_subr_arity_x11_only("x-own-selection-internal", 2, Some(3));
     assert_subr_arity("x-parse-geometry", 1, Some(1));
     assert_subr_arity("x-popup-dialog", 2, Some(3));
     assert_subr_arity("x-popup-menu", 2, Some(2));
-    assert_subr_arity("x-register-dnd-atom", 1, Some(2));
-    assert_subr_arity("x-selection-exists-p", 0, Some(2));
-    assert_subr_arity("x-selection-owner-p", 0, Some(2));
-    assert_subr_arity("x-send-client-message", 6, Some(6));
+    assert_subr_arity_x11_only("x-register-dnd-atom", 1, Some(2));
+    assert_subr_arity_x11_only("x-selection-exists-p", 0, Some(2));
+    assert_subr_arity_x11_only("x-selection-owner-p", 0, Some(2));
+    assert_subr_arity_x11_only("x-send-client-message", 6, Some(6));
     assert_subr_arity("x-close-connection", 1, Some(1));
     assert_subr_arity("x-server-version", 0, Some(1));
-    assert_subr_arity("x-server-input-extension-version", 0, Some(1));
+    assert_subr_arity_x11_only("x-server-input-extension-version", 0, Some(1));
     assert_subr_arity("x-server-max-request-size", 0, Some(1));
     assert_subr_arity("x-server-vendor", 0, Some(1));
     assert_subr_arity("x-show-tip", 1, Some(6));
@@ -329,21 +365,21 @@ fn subr_arity_display_terminal_primitives_match_oracle() {
     assert_subr_arity("x-display-color-cells", 0, Some(1));
     assert_subr_arity("x-display-mm-height", 0, Some(1));
     assert_subr_arity("x-display-mm-width", 0, Some(1));
-    assert_subr_arity("x-display-monitor-attributes-list", 0, Some(1));
+    assert_subr_arity_x11_only("x-display-monitor-attributes-list", 0, Some(1));
     assert_subr_arity("x-display-pixel-width", 0, Some(1));
     assert_subr_arity("x-display-pixel-height", 0, Some(1));
     assert_subr_arity("x-display-planes", 0, Some(1));
     assert_subr_arity("x-display-save-under", 0, Some(1));
     assert_subr_arity("x-display-screens", 0, Some(1));
-    assert_subr_arity("x-display-set-last-user-time", 1, Some(2));
+    assert_subr_arity_x11_only("x-display-set-last-user-time", 1, Some(2));
     assert_subr_arity("x-display-visual-class", 0, Some(1));
-    assert_subr_arity("x-set-mouse-absolute-pixel-position", 2, Some(2));
-    assert_subr_arity("x-synchronize", 1, Some(2));
-    assert_subr_arity("x-translate-coordinates", 1, Some(6));
-    assert_subr_arity("x-uses-old-gtk-dialog", 0, Some(0));
-    assert_subr_arity("x-window-property", 1, Some(6));
-    assert_subr_arity("x-window-property-attributes", 1, Some(3));
-    assert_subr_arity("x-wm-set-size-hint", 0, Some(1));
+    assert_subr_arity_x11_only("x-set-mouse-absolute-pixel-position", 2, Some(2));
+    assert_subr_arity_not_macos("x-synchronize", 1, Some(2));
+    assert_subr_arity_x11_only("x-translate-coordinates", 1, Some(6));
+    assert_subr_arity_x11_only("x-uses-old-gtk-dialog", 0, Some(0));
+    assert_subr_arity_not_macos("x-window-property", 1, Some(6));
+    assert_subr_arity_x11_only("x-window-property-attributes", 1, Some(3));
+    assert_subr_arity_x11_only("x-wm-set-size-hint", 0, Some(1));
 }
 
 #[test]

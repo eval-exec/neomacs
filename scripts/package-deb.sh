@@ -9,7 +9,7 @@ Build and package a .deb for NEO Emacs.
 
 Options:
   --target TRIPLE Rust target triple. Defaults to host.
-  --skip-build    Reuse existing target/release artifacts.
+  --skip-build    Reuse existing target/release artifacts (or NEOMACS_RELEASE_DIR).
   --no-smoke      Do not smoke-test the binary.
 
 Output:

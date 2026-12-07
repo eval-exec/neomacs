@@ -145,6 +145,11 @@ waits on the editor's own record of the pointer, not on a delay."
     (when drag-test-paint-request
       (set-face-attribute 'default nil :background "#ffffff")
       (set-face-attribute 'hl-line nil :background "#ffffff")
+      ;; Keep `show-paren-mode' running its overlay work without painting
+      ;; turquoise over `region_end' when `show-paren-delay' (0.125 s) fires
+      ;; before readback under CPU load (`show-paren-priority' 1000 > region).
+      (set-face-attribute 'show-paren-match nil
+                          :background 'unspecified :foreground 'unspecified)
       (set-face-attribute 'region nil :background "#3949ab" :foreground "#ffffff")
       (set-cursor-color "#e63946"))
     (add-hook 'pre-redisplay-functions

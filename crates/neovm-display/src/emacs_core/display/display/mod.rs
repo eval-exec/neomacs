@@ -131,15 +131,12 @@ fn frame_window_system_symbol_in_state(
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     frame: Option<&Value>,
 ) -> Result<Option<Value>, Flow> {
-    let frame_id = super::window_cmds::resolve_frame_id_in_state(
-        frames,
-        buffers,
-        frame,
-        crate::emacs_core::window_cmds::FrameDomain::Any,
-    )?;
-    Ok(frames
-        .get(frame_id)
-        .and_then(|frame| frame.effective_window_system()))
+    match super::window_cmds::resolve_any_frame_id_in_state(frames, buffers, frame)? {
+        super::window_cmds::ResolvedFrame::Live(frame_id) => Ok(frames
+            .get(frame_id)
+            .and_then(|frame| frame.effective_window_system())),
+        super::window_cmds::ResolvedFrame::Dead(tombstone) => Ok(tombstone.window_system_value()),
+    }
 }
 
 fn invalid_get_device_terminal_error(value: &Value) -> Flow {
@@ -914,16 +911,6 @@ pub(crate) fn builtin_frame_edges(
     ]))
 }
 
-/// Context-aware variant of `display-images-p`.
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_display_images_p(
-    eval: &mut neovm_eval::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    expect_optional_display_designator_eval(eval, "display-images-p", &args)?;
-    Ok(Value::bool_val(eval.display_host.is_some()))
-}
-
 /// GNU `tty_supports_face_attributes_p` (src/xfaces.c): can THIS terminal render
 /// the requested attributes, as a visible difference from the default face?
 ///
@@ -1263,6 +1250,22 @@ pub fn builtin_display_supports_face_attributes_p(
     let Some(attributes) = neovm_value::value::list_to_vec(&args[0]) else {
         return Ok(Value::NIL);
     };
+    if let Some(display) = args.get(1)
+        && display.is_frame()
+        && !eval
+            .builtin_var_value_by_name("noninteractive")
+            .is_some_and(|v| !v.is_nil())
+        && display
+            .as_frame_id()
+            .is_none_or(|id| eval.frame_manager().get(FrameId(id)).is_none())
+    {
+        // GNU `Fdisplay_supports_face_attributes_p` (src/xfaces.c:5750,5765):
+        // when DISPLAY is a frame, run CHECK_LIVE_FRAME.
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("frame-live-p"), *display],
+        ));
+    }
     let Some(frame_id) = args
         .get(1)
         .filter(|display| !display.is_nil())
@@ -1309,7 +1312,7 @@ pub fn builtin_display_supports_face_attributes_p(
     let mut face_roots = Vec::new();
     neovm_value::gc_trace::GcTrace::trace_roots(&default_face, &mut face_roots);
     neovm_value::gc_trace::GcTrace::trace_roots(&requested_face, &mut face_roots);
-    let opened = eval.with_host_hop_roots(&face_roots, |eval| {
+    let opened = eval.routed_host_hop(face_roots.as_slice(), |eval| {
         if !graphical_request.supported_where_hosted(eval)? {
             return Ok(None);
         }
@@ -2032,7 +2035,7 @@ pub fn builtin_x_popup_dialog(ctx: &mut Context, args: Vec<Value>) -> EvalResult
     hop_roots.push(args[0]);
     hop_roots.extend_from_slice(&values);
     let visible_rows = ctx
-        .with_host_hop_roots(&hop_roots, |ctx| {
+        .routed_host_hop(hop_roots.as_slice(), |ctx| {
             ctx.popup_menu_visible_rows_host(x, y, entries.len())
         })?
         .unwrap_or(entries.len())
@@ -2124,7 +2127,7 @@ fn x_popup_menu_interactive(ctx: &mut Context, position: Value, menu: Value) -> 
     // root `position` across the hop before `NativePopupSession::run` pushes it
     // onto `specpdl`.
     let visible_rows = ctx
-        .with_host_hop_roots(&[position], |ctx| {
+        .routed_host_hop(&position, |ctx| {
             ctx.popup_menu_visible_rows_host(x, y, entries.len())
         })?
         .unwrap_or(entries.len())
@@ -3708,10 +3711,12 @@ pub fn builtin_x_open_connection(
                 reason
             }
         })?;
-        if let Some(resources) = resources.as_deref()
-            && let Some(host) = eval.display_host.as_mut()
-        {
-            host.set_gui_resource_database(resources);
+        if let Some(resources) = resources {
+            eval.frame_host(
+                neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::SetResourceDatabase(
+                    resources,
+                ),
+            )?;
         }
         return Ok(Value::NIL);
     }
@@ -3788,11 +3793,11 @@ pub(crate) fn ensure_daemon_graphical_connection(
             )],
         )
     };
-    if eval.display_host.is_none() && eval.has_frame_host_route() {
-        // A hosted Green worker (S3b.1 class 3a) learns the admission over
-        // the frame hop. The connection's identity is shared native state
-        // that does not cross the hop, so only main initializes the
-        // graphical terminal; once it has, a worker needs nothing more.
+    if eval.host_route_tier().is_routed() {
+        // A hosted Green worker or parallel owner (S3b.1 class 3a) learns the
+        // admission over the frame hop. The connection's identity is shared
+        // native state that does not cross the hop, so only main initializes
+        // the graphical terminal; once it has, a worker needs nothing more.
         use neovm_eval::emacs_core::eval::frame_host::ConnectionAdmission;
         match eval.graphical_connection_admission(display.as_deref())? {
             ConnectionAdmission::Admitted { .. } => {}
@@ -3816,8 +3821,7 @@ pub(crate) fn ensure_daemon_graphical_connection(
         return Ok(());
     }
     let identity = eval
-        .display_host
-        .as_ref()
+        .local_display_host_ref()
         .map(|host| host.graphical_connection_identity(display.as_deref()))
         .transpose()
         .map_err(|message| signal("error", vec![Value::string(message)]))?

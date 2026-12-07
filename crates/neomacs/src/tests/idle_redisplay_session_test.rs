@@ -116,7 +116,8 @@ fn plain_next_line_reuses_retained_rows_after_noop_echo_clear() {
     for _ in 0..5 {
         // This is the same echo-clearing seam used by ordinary key ingestion,
         // before dispatching the command and redisplaying its new point.
-        eval.clear_current_message_for_keyboard_input();
+        eval.clear_current_message_for_keyboard_input()
+            .expect("clear current message");
         eval.eval_str("(next-line)").expect("move one display line");
         eval.eval_str("(redisplay t)")
             .expect("present the moved point");
@@ -137,7 +138,8 @@ fn plain_next_line_reuses_retained_rows_after_noop_echo_clear() {
     eval.eval_str("(setq clear-message-function (lambda () (setq tab-width 3)))")
         .expect("install a callback that changes display geometry");
     let before = row_queries.get();
-    eval.clear_current_message_for_keyboard_input();
+    eval.clear_current_message_for_keyboard_input()
+        .expect("clear current message");
     eval.eval_str("(next-line)")
         .expect("move after the callback mutation");
     assert!(

@@ -610,11 +610,18 @@ fn evaluate_recorded_display_when_visits(
     ) {
         Ok(evaluated) => evaluated,
         Err(flow) => {
-            tracing::warn!(
-                ?flow,
-                "display `when' forms met by the walk could not be evaluated; \
-                 its rows stay unverified"
-            );
+            if !matches!(
+                flow.kind(),
+                neovm_core::emacs_core::error::FlowRef::Signal(_)
+            ) {
+                evaluator.defer_redisplay_hook_flow(flow);
+            } else {
+                tracing::warn!(
+                    ?flow,
+                    "display `when' forms met by the walk could not be evaluated; \
+                     its rows stay unverified"
+                );
+            }
             return DisplayWhenSettlement::Settled(DisplayWhenRecord::Unknown);
         }
     };
@@ -734,11 +741,18 @@ pub(crate) fn evaluate_window_display_when_forms_at_end(
         // fall back to the structural rule for this attempt (declared).  The
         // same fallback covers a buffer that is not live any more.
         Err(flow) => {
-            tracing::warn!(
-                ?flow,
-                "display `when' forms could not be evaluated for this layout; \
-                 using the structural rule"
-            );
+            if !matches!(
+                flow.kind(),
+                neovm_core::emacs_core::error::FlowRef::Signal(_)
+            ) {
+                evaluator.defer_redisplay_hook_flow(flow);
+            } else {
+                tracing::warn!(
+                    ?flow,
+                    "display `when' forms could not be evaluated for this layout; \
+                     using the structural rule"
+                );
+            }
             DisplayWhenConditions::structural()
         }
     }

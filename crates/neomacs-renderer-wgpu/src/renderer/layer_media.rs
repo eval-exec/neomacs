@@ -1,6 +1,8 @@
 //! Inline media draw phases of `render_frame_glyphs` (z-order step 7):
 //! images, videos, and WebKit xwidget views.
 
+use std::ops::Range;
+
 use neomacs_display_protocol::frame_glyphs::FrameGlyph;
 use neomacs_display_protocol::types::Rect;
 #[cfg(feature = "video")]
@@ -14,6 +16,31 @@ use neomacs_display_protocol::{
 use super::super::vertex::{GlyphVertex, RectVertex};
 use super::WgpuRenderer;
 use super::frame_pass::FramePassCtx;
+
+/// Whether the current render pass submits inline video frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MediaVideoPolicy {
+    Include,
+    Skip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InlineMediaKind {
+    Image,
+    Video,
+    WebKit,
+    Surface,
+}
+
+fn inline_media_kind(glyph: &FrameGlyph) -> Option<InlineMediaKind> {
+    match glyph {
+        FrameGlyph::Image { .. } => Some(InlineMediaKind::Image),
+        FrameGlyph::Video { .. } => Some(InlineMediaKind::Video),
+        FrameGlyph::Xwidget { .. } => Some(InlineMediaKind::WebKit),
+        FrameGlyph::Surface { .. } => Some(InlineMediaKind::Surface),
+        _ => None,
+    }
+}
 
 /// A textured quad gathered for a batched arena draw: the cache id to bind
 /// plus its six vertices. All quads of a phase upload as one arena region;
@@ -290,15 +317,21 @@ pub(super) fn video_quad_vertices(
 /// immutable preparation. Root and child-frame paths share this operation so
 /// neither re-queries video state between vertex generation and binding.
 #[cfg(feature = "video")]
-pub(super) fn collect_prepared_video_quads(
+pub(super) fn collect_prepared_video_quads_for_overlay(
     glyphs: &[FrameGlyph],
     offset_x: f32,
     offset_y: f32,
+    want_overlay: Option<bool>,
     draws: &crate::video_cache::PreparedVideoDraws<'_>,
 ) -> Vec<MediaQuad<VideoId>> {
     glyphs
         .iter()
         .filter_map(|glyph| {
+            if let Some(expected_overlay) = want_overlay
+                && glyph.is_overlay() != expected_overlay
+            {
+                return None;
+            }
             let FrameGlyph::Video {
                 video_id,
                 x,
@@ -341,9 +374,44 @@ pub(super) fn collect_prepared_video_quads(
         .collect()
 }
 
+#[cfg(feature = "video")]
+pub(super) fn collect_prepared_video_quads(
+    glyphs: &[FrameGlyph],
+    offset_x: f32,
+    offset_y: f32,
+    draws: &crate::video_cache::PreparedVideoDraws<'_>,
+) -> Vec<MediaQuad<VideoId>> {
+    collect_prepared_video_quads_for_overlay(glyphs, offset_x, offset_y, None, draws)
+}
+
 /// One canonical preparation for root and child inline-video passes. It owns
 /// ID discovery, generation-checked frame preparation, clipping, and native
 /// sampling transforms so the two render targets cannot drift.
+#[cfg(feature = "video")]
+pub(super) fn prepare_inline_videos_for_overlay<'a>(
+    cache: &'a crate::video_cache::VideoCache,
+    glyphs: &[FrameGlyph],
+    offset_x: f32,
+    offset_y: f32,
+    want_overlay: Option<bool>,
+) -> Option<PreparedInlineVideos<'a>> {
+    let ids = glyphs.iter().filter_map(|glyph| {
+        if let Some(expected_overlay) = want_overlay
+            && glyph.is_overlay() != expected_overlay
+        {
+            return None;
+        }
+        match glyph {
+            FrameGlyph::Video { video_id, .. } => Some(*video_id),
+            _ => None,
+        }
+    });
+    let draws = cache.prepare_draws(ids)?;
+    let quads =
+        collect_prepared_video_quads_for_overlay(glyphs, offset_x, offset_y, want_overlay, &draws);
+    Some(PreparedInlineVideos { draws, quads })
+}
+
 #[cfg(feature = "video")]
 pub(super) fn prepare_inline_videos<'a>(
     cache: &'a crate::video_cache::VideoCache,
@@ -351,13 +419,7 @@ pub(super) fn prepare_inline_videos<'a>(
     offset_x: f32,
     offset_y: f32,
 ) -> Option<PreparedInlineVideos<'a>> {
-    let ids = glyphs.iter().filter_map(|glyph| match glyph {
-        FrameGlyph::Video { video_id, .. } => Some(*video_id),
-        _ => None,
-    });
-    let draws = cache.prepare_draws(ids)?;
-    let quads = collect_prepared_video_quads(glyphs, offset_x, offset_y, &draws);
-    Some(PreparedInlineVideos { draws, quads })
+    prepare_inline_videos_for_overlay(cache, glyphs, offset_x, offset_y, None)
 }
 
 /// Emit the 1px hollow outline GNU's `x_draw_image_foreground` / `x_draw_rectangle`
@@ -430,15 +492,85 @@ pub(super) fn append_clipped_hollow_box(
 }
 
 impl WgpuRenderer {
-    /// Draw inline images on top of text.
-    pub(super) fn draw_inline_images(&mut self, ctx: &mut FramePassCtx<'_, '_>) {
+    /// Draw inline media glyphs within `glyph_indices` matching `want_overlay`,
+    /// preserving exact left-to-right row order across images, videos, WebKit
+    /// xwidgets, and shader surfaces.
+    pub(super) fn draw_inline_media_range(
+        &mut self,
+        ctx: &mut FramePassCtx<'_, '_>,
+        glyph_indices: Range<usize>,
+        want_overlay: bool,
+        video_policy: MediaVideoPolicy,
+        #[cfg(feature = "video")] submitted_video_ids: &mut Vec<VideoId>,
+    ) {
+        let glyphs = &ctx.params.frame_glyphs.glyphs;
+        let mut cursor = glyph_indices.start;
+        while cursor < glyph_indices.end {
+            let Some(kind) = inline_media_kind(&glyphs[cursor])
+                .filter(|_| glyphs[cursor].is_overlay() == want_overlay)
+            else {
+                cursor += 1;
+                continue;
+            };
+            let run_start = cursor;
+            cursor += 1;
+            while cursor < glyph_indices.end {
+                let g = &glyphs[cursor];
+                if g.is_overlay() == want_overlay
+                    && let Some(next_kind) = inline_media_kind(g)
+                    && next_kind != kind
+                {
+                    break;
+                }
+                cursor += 1;
+            }
+            let run = run_start..cursor;
+            match kind {
+                InlineMediaKind::Image => self.draw_inline_images_in_range(ctx, run, want_overlay),
+                InlineMediaKind::Video => {
+                    #[cfg(feature = "video")]
+                    if video_policy == MediaVideoPolicy::Include {
+                        submitted_video_ids.extend(self.draw_inline_videos_in_range(
+                            ctx,
+                            run,
+                            want_overlay,
+                        ));
+                    }
+                    #[cfg(not(feature = "video"))]
+                    let _ = (run, video_policy);
+                }
+                InlineMediaKind::WebKit => {
+                    #[cfg(all(feature = "webview", target_os = "linux"))]
+                    self.draw_inline_webkit_views_in_range(ctx, run, want_overlay);
+                    #[cfg(not(all(feature = "webview", target_os = "linux")))]
+                    let _ = run;
+                }
+                InlineMediaKind::Surface => {
+                    self.draw_inline_surfaces_in_range(ctx, run, want_overlay)
+                }
+            }
+        }
+    }
+
+    /// Draw inline images (textured quads and failed-placeholder hollow boxes)
+    /// within `glyph_indices` for one overlay/non-overlay pass.
+    fn draw_inline_images_in_range(
+        &mut self,
+        ctx: &mut FramePassCtx<'_, '_>,
+        glyph_indices: Range<usize>,
+        want_overlay: bool,
+    ) {
         let frame_glyphs = ctx.params.frame_glyphs;
         // Gather quads for images with a ready texture (same skip logic the
         // per-quad draw used), then upload once and draw per-image ranges.
         let mut quads = Vec::new();
         let mut relief_vertices: Vec<RectVertex> = Vec::new();
 
-        for (glyph_index, glyph) in frame_glyphs.glyphs.iter().enumerate() {
+        for glyph_index in glyph_indices {
+            let glyph = &frame_glyphs.glyphs[glyph_index];
+            if glyph.is_overlay() != want_overlay {
+                continue;
+            }
             if let FrameGlyph::Image {
                 image_id,
                 source_rect,
@@ -559,11 +691,9 @@ impl WgpuRenderer {
             .image
             .upload(&self.device, &self.queue, &all_vertices);
 
-        // Pipeline + uniforms are set even with zero images: the inline-video
-        // phase that follows inherits this pipeline state.
-        let render_pass = &mut ctx.pass;
-        render_pass.set_pipeline(&self.pipelines.image);
         if let Some(upload) = upload {
+            let render_pass = &mut ctx.pass;
+            render_pass.set_pipeline(&self.pipelines.image);
             render_pass.set_vertex_buffer(0, upload.buffer_slice());
             for (i, quad) in quads.iter().enumerate() {
                 if let Some(cached) = self.caches.image.get(quad.id) {
@@ -574,20 +704,25 @@ impl WgpuRenderer {
         }
         if !relief_vertices.is_empty() {
             self.draw_rect_vertex_layer(&mut ctx.pass, &relief_vertices);
-            // Feature-gated video rendering intentionally inherits the image
-            // pipeline from this phase, so restore it after relief/box edges.
-            ctx.pass.set_pipeline(&self.pipelines.image);
         }
     }
 
-    /// Draw inline videos (inherits the image pipeline set by the inline
-    /// image phase).
+    /// Draw inline videos within `glyph_indices` for one overlay/non-overlay pass.
     #[cfg(feature = "video")]
-    pub(super) fn draw_inline_videos(&mut self, ctx: &mut FramePassCtx<'_, '_>) -> Vec<VideoId> {
+    fn draw_inline_videos_in_range(
+        &mut self,
+        ctx: &mut FramePassCtx<'_, '_>,
+        glyph_indices: Range<usize>,
+        want_overlay: bool,
+    ) -> Vec<VideoId> {
         let frame_glyphs = ctx.params.frame_glyphs;
-        let Some(prepared) =
-            prepare_inline_videos(&self.caches.video, &frame_glyphs.glyphs, 0.0, 0.0)
-        else {
+        let Some(prepared) = prepare_inline_videos_for_overlay(
+            &self.caches.video,
+            &frame_glyphs.glyphs[glyph_indices],
+            0.0,
+            0.0,
+            Some(want_overlay),
+        ) else {
             return Vec::new();
         };
         if prepared.quads.is_empty() {
@@ -613,12 +748,20 @@ impl WgpuRenderer {
 
     /// Draw inline WebKit views (opaque pipeline: DMA-BUF XRGB has alpha=0).
     #[cfg(all(feature = "webview", target_os = "linux"))]
-    pub(super) fn draw_inline_webkit_views(&mut self, ctx: &mut FramePassCtx<'_, '_>) {
+    fn draw_inline_webkit_views_in_range(
+        &mut self,
+        ctx: &mut FramePassCtx<'_, '_>,
+        glyph_indices: Range<usize>,
+        want_overlay: bool,
+    ) {
         let frame_glyphs = ctx.params.frame_glyphs;
         // Draw inline webkit views (use opaque pipeline — DMA-BUF XRGB has alpha=0)
         {
             let mut quads = Vec::new();
-            for glyph in &frame_glyphs.glyphs {
+            for glyph in &frame_glyphs.glyphs[glyph_indices] {
+                if glyph.is_overlay() != want_overlay {
+                    continue;
+                }
                 if let Some(quad) = inline_webview_quad(glyph, 0.0, 0.0) {
                     let view_id = quad.id;
                     // Check if webkit texture is ready
@@ -666,10 +809,18 @@ impl WgpuRenderer {
     /// this pass carries is in the surface's — the same place for a settled
     /// frame, a different pixel for every frame of a pane morph. The compositor
     /// resolves it against the projection and calls `surface_mouse_hover`.
-    pub(super) fn draw_inline_surfaces(&mut self, ctx: &mut FramePassCtx<'_, '_>) {
+    fn draw_inline_surfaces_in_range(
+        &mut self,
+        ctx: &mut FramePassCtx<'_, '_>,
+        glyph_indices: Range<usize>,
+        want_overlay: bool,
+    ) {
         let frame_glyphs = ctx.params.frame_glyphs;
         let mut quads = Vec::new();
-        for glyph in &frame_glyphs.glyphs {
+        for glyph in &frame_glyphs.glyphs[glyph_indices] {
+            if glyph.is_overlay() != want_overlay {
+                continue;
+            }
             if let FrameGlyph::Surface {
                 surface_id,
                 x,

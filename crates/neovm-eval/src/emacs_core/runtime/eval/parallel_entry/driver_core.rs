@@ -126,6 +126,11 @@ pub(crate) trait KeeperOps: Copy {
     fn should_collect(self, stopped: &mut Self::Stopped) -> Result<bool, Self::Error>;
     /// Run one stopped collection on `stopped`, consuming its single trace.
     fn collect_stopped(self, stopped: &mut Self::Stopped) -> Result<Self::Report, Self::Error>;
+    /// Optional hook before completing an empty stop (`bound == 0`). Default
+    /// is a zero-cost no-op; production uses a single relaxed atomic check to
+    /// service pending owner cons reserve work without waking idle stops.
+    #[inline(always)]
+    fn before_complete_empty(self, _stopped: &mut Self::Stopped) {}
     /// Complete a traced stop that has no queued serial turns (GC-only stop).
     fn complete_empty(stopped: Self::Stopped) -> Result<(), Self::Error>;
     /// Serial requests queued or granted under this stop.
@@ -439,6 +444,12 @@ struct RingWaiterHook {
 
 struct RingWaiterInner {
     bits: sync::atomic::AtomicU64,
+    /// Parallel owners parked on a stop (`RingWaiter::park_owner`). Kept out
+    /// of `bits`, so the attention hook never mirrors it and Main's ordinary
+    /// quit polls never yield for it: only an explicit `thread-yield` reads
+    /// it (Green `Control::yield_peer_ready_or_parked`, one hand-back per
+    /// yield), and so does the end of a group interval.
+    parked_owners: sync::atomic::AtomicUsize,
     hook_installed: sync::atomic::AtomicBool,
     hook: sync::Mutex<Option<RingWaiterHook>>,
 }
@@ -499,6 +510,7 @@ impl RingWaiter {
     fn new() -> Self {
         Self(sync::Arc::new(RingWaiterInner {
             bits: sync::atomic::AtomicU64::new(0),
+            parked_owners: sync::atomic::AtomicUsize::new(0),
             hook_installed: sync::atomic::AtomicBool::new(false),
             hook: sync::Mutex::new(None),
         }))
@@ -507,6 +519,28 @@ impl RingWaiter {
     /// Whether a client is waiting behind the group's interval.
     pub(crate) fn raised(&self) -> bool {
         self.0.bits.load(sync::atomic::Ordering::Acquire) & Self::RING_WAITER_BIT != 0
+    }
+
+    /// Whether a parallel owner is parked on a stop: an owner whose safepoint
+    /// poll published for a stop and now waits for it to end. While the
+    /// keeper holds a stop for a Baton group's interval, that owner can run
+    /// again only once the interval ends, so Main's explicit `thread-yield`
+    /// ends it once (GNU's `thread-yield` lets another thread run, thread.c
+    /// `thread_yield_callback`). Not a `bits` flag and not a standing waiter:
+    /// a busy owner parks on every stop the keeper takes for Main, so Main's
+    /// quit polls or blocking waits reading it would hand every turn back
+    /// (slice 3.1's condition-wait row took 266 s that way).
+    pub(crate) fn owner_parked(&self) -> bool {
+        self.0.parked_owners.load(sync::atomic::Ordering::SeqCst) != 0
+    }
+
+    /// Count one parallel owner as parked until the guard drops (on the
+    /// owner's return from its park, or on unwind).
+    pub(crate) fn park_owner(&self) -> ParkedOwner<'_> {
+        self.0
+            .parked_owners
+            .fetch_add(1, sync::atomic::Ordering::SeqCst);
+        ParkedOwner { waiter: self }
     }
 
     /// Acquire load of all bits (`RING_WAITER_BIT | CLOSING_BIT`).
@@ -584,6 +618,21 @@ impl RingWaiter {
     }
 }
 
+/// One parallel owner counted in [`RingWaiter::owner_parked`]; dropping it
+/// ends the count.
+pub(crate) struct ParkedOwner<'w> {
+    waiter: &'w RingWaiter,
+}
+
+impl Drop for ParkedOwner<'_> {
+    fn drop(&mut self) {
+        self.waiter
+            .0
+            .parked_owners
+            .fetch_sub(1, sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Called after each pending stop attempt, once the keeper has served its
 /// inbox, with what the attempt waited on and how many requests are queued.
 type PendingObserver<'o, P> = Box<dyn FnMut(&P, usize) + 'o>;
@@ -656,10 +705,40 @@ pub(crate) struct TurnStats {
     pub(crate) owner_local_dispatches: sync::atomic::AtomicU64,
     /// Native `nmjit` kernel entries executed turn-free on parallel owners or Main.
     pub(crate) nmjit_dispatches: sync::atomic::AtomicU64,
+    /// Main-side `nmjit` on-stack replacement (OSR) transfers executed (`Slice 3.3b`).
+    pub(crate) nmjit_osr_transfers: sync::atomic::AtomicU64,
     /// Safepoint `on_poll` invocations observed inside compiled `nmjit` loops (`F3`).
     pub(crate) nmjit_poll_hits: sync::atomic::AtomicU64,
+    /// Call transitions (`on_call`) observed from compiled `nmjit` frames.
+    pub(crate) nmjit_call_transitions: sync::atomic::AtomicU64,
     /// Opcodes and primitive calls an owner escaped to a ticket for.
+    /// Does not include routed `:host-route` hops or whole-body entry refusals
+    /// (which are attributed in `escape_class_count` below).
     pub(crate) escapes: sync::atomic::AtomicU64,
+    /// Attributed escape counts by [`TicketEscapeClass`]. Includes owner-local
+    /// VM escapes, routed `:host-route` hops, and whole-body entry refusals.
+    ///
+    /// Consistency: every per-class counter is updated with lock-free `Relaxed`
+    /// atomics (never blocking concurrent owners). Live mid-run snapshots may
+    /// observe slight cross-field skew; post-`thread-join` snapshots are exact.
+    pub(crate) escape_class_count: [sync::atomic::AtomicU64; TicketEscapeClass::COUNT],
+    /// Sum of attributed ticket wait-to-grant durations, in nanoseconds, by
+    /// [`TicketEscapeClass`] (`RequestToGrant` on ticketed escapes;
+    /// `request_turn_rootless` wait on `:host-route`; `0` on entry refusals).
+    pub(crate) escape_class_wait_ns_total: [sync::atomic::AtomicU64; TicketEscapeClass::COUNT],
+    /// Sum of attributed active escape durations excluding wait-to-grant and
+    /// any nested detached parks/host-routes, in nanoseconds, by
+    /// [`TicketEscapeClass`]. Includes book-close, root publication, receive,
+    /// reattach, serial body execution while attached, detach/give-back, and
+    /// enter-running; nested `ParkWait` (mutex/condvar/join/select/yield/
+    /// native/host-route) time is subtracted so it is never double-counted.
+    /// `TurnStatsSnapshot::escape_class_ns_total` is derived as `wait + hold`.
+    pub(crate) escape_class_hold_ns_total: [sync::atomic::AtomicU64; TicketEscapeClass::COUNT],
+    /// Escapes that serialized an entire unadmitted callee or entry function
+    /// (subset of `escape_class_count`).
+    pub(crate) unadmitted_callee_escapes: sync::atomic::AtomicU64,
+    /// Sum of parallel owner thread monotonic run durations, in nanoseconds.
+    pub(crate) owner_run_ns_total: sync::atomic::AtomicU64,
     /// Owner-side time in each phase of a ticket taken from owner-local code
     /// (phase 4 slice 2 item 1a), summed, in nanoseconds, indexed by
     /// [`EscapePhase`]: request to grant, receive, reattach, detach and give
@@ -673,6 +752,98 @@ pub(crate) struct TurnStats {
     pub(crate) stop_ns_total: sync::atomic::AtomicU64,
     /// The longest stop attempt, in nanoseconds.
     pub(crate) stop_ns_max: sync::atomic::AtomicU64,
+}
+
+/// Coarse semantic attribution for an owner-side escape or routed host call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum TicketEscapeClass {
+    /// Dynamic/special variable operations (`VarRef`, `VarSet`, `VarBind`,
+    /// `Unbind`, `symbol-value`, `set`, buffer-local variable primitives).
+    Specials = 0,
+    /// Buffer operations (`save-current-buffer`, `save-excursion`, inline
+    /// buffer opcodes, buffer primitives).
+    Buffer = 1,
+    /// Hash-table operations (`make-hash-table`, `gethash`, `puthash`, ...).
+    Hash = 2,
+    /// Cons/list allocation (`Op::Cons`, `Op::List`, `cons`, `list`, ...).
+    ConsAlloc = 3,
+    /// Vector/array operations (`Op::Aref`, `Op::Aset`, `make-vector`, ...).
+    Vector = 4,
+    /// Cons-cell mutation (`Op::Setcar`, `Op::Setcdr`, `setcar`, `setcdr`).
+    SetcarWrite = 5,
+    /// Other World operations (unadmitted subrs, generic arith, cold-admission
+    /// warm, unwind/error/closure/etc.).
+    OtherWorld = 6,
+    /// Routed host calls settled on Main (`ParkWait::Host`).
+    HostRoute = 7,
+}
+
+impl TicketEscapeClass {
+    pub(crate) const COUNT: usize = 8;
+
+    pub(crate) const ALL: [Self; Self::COUNT] = [
+        Self::Specials,
+        Self::Buffer,
+        Self::Hash,
+        Self::ConsAlloc,
+        Self::Vector,
+        Self::SetcarWrite,
+        Self::OtherWorld,
+        Self::HostRoute,
+    ];
+
+    pub(crate) const fn from_u8(tag: u8) -> Option<Self> {
+        match tag {
+            0 => Some(Self::Specials),
+            1 => Some(Self::Buffer),
+            2 => Some(Self::Hash),
+            3 => Some(Self::ConsAlloc),
+            4 => Some(Self::Vector),
+            5 => Some(Self::SetcarWrite),
+            6 => Some(Self::OtherWorld),
+            7 => Some(Self::HostRoute),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn keyword_name(self) -> &'static str {
+        match self {
+            Self::Specials => ":specials",
+            Self::Buffer => ":buffer",
+            Self::Hash => ":hash",
+            Self::ConsAlloc => ":cons-alloc",
+            Self::Vector => ":vector",
+            Self::SetcarWrite => ":setcar-write",
+            Self::OtherWorld => ":other-world",
+            Self::HostRoute => ":host-route",
+        }
+    }
+}
+
+/// Attribution tag for one owner-side escape event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EscapeAttribution {
+    pub(crate) class: TicketEscapeClass,
+    /// True when the escape serialized an entire unadmitted callee or entry
+    /// function rather than a single escaping opcode or subr call.
+    pub(crate) unadmitted_callee: bool,
+}
+
+impl EscapeAttribution {
+    pub(crate) const fn per_op(class: TicketEscapeClass) -> Self {
+        Self {
+            class,
+            unadmitted_callee: false,
+        }
+    }
+
+    pub(crate) const fn unadmitted_callee(class: TicketEscapeClass) -> Self {
+        Self {
+            class,
+            unadmitted_callee: true,
+        }
+    }
 }
 
 /// One phase of a ticket taken from owner-local code, as the owner sees it.
@@ -711,8 +882,16 @@ pub(crate) struct TurnStatsSnapshot {
     pub(crate) world_turns_lent: u64,
     pub(crate) owner_local_dispatches: u64,
     pub(crate) nmjit_dispatches: u64,
+    pub(crate) nmjit_osr_transfers: u64,
     pub(crate) nmjit_poll_hits: u64,
+    pub(crate) nmjit_call_transitions: u64,
     pub(crate) escapes: u64,
+    pub(crate) escape_class_count: [u64; TicketEscapeClass::COUNT],
+    pub(crate) escape_class_ns_total: [u64; TicketEscapeClass::COUNT],
+    pub(crate) escape_class_wait_ns_total: [u64; TicketEscapeClass::COUNT],
+    pub(crate) escape_class_hold_ns_total: [u64; TicketEscapeClass::COUNT],
+    pub(crate) unadmitted_callee_escapes: u64,
+    pub(crate) owner_run_ns_total: u64,
     pub(crate) escape_phase_ns_total: [u64; 5],
     pub(crate) escape_phase_ns_max: [u64; 5],
     pub(crate) stops_taken: u64,
@@ -759,6 +938,34 @@ impl TurnStats {
         self.escape_phase_ns_max[index].fetch_max(ns, Relaxed);
     }
 
+    /// Record one attributed escape event with separate ticket wait-to-grant
+    /// duration and active escape duration (excluding wait-to-grant and any
+    /// nested detached parks/host-routes).
+    pub(crate) fn record_escape_class(
+        &self,
+        attribution: EscapeAttribution,
+        wait: Duration,
+        hold: Duration,
+    ) {
+        use sync::atomic::Ordering::Relaxed;
+        let wait_ns = u64::try_from(wait.as_nanos()).unwrap_or(u64::MAX);
+        let hold_ns = u64::try_from(hold.as_nanos()).unwrap_or(u64::MAX);
+        let index = attribution.class as usize;
+        self.escape_class_count[index].fetch_add(1, Relaxed);
+        self.escape_class_wait_ns_total[index].fetch_add(wait_ns, Relaxed);
+        self.escape_class_hold_ns_total[index].fetch_add(hold_ns, Relaxed);
+        if attribution.unadmitted_callee {
+            self.unadmitted_callee_escapes.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// Record one parallel owner thread's total monotonic run duration.
+    pub(crate) fn record_owner_run(&self, took: Duration) {
+        use sync::atomic::Ordering::Relaxed;
+        let ns = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
+        self.owner_run_ns_total.fetch_add(ns, Relaxed);
+    }
+
     /// Record one keeper stop attempt that reached `Stopped`.
     pub(crate) fn record_stop(&self, took: Duration) {
         use sync::atomic::Ordering::Relaxed;
@@ -770,6 +977,14 @@ impl TurnStats {
 
     pub(crate) fn snapshot(&self) -> TurnStatsSnapshot {
         use sync::atomic::Ordering::Relaxed;
+        let escape_class_wait_ns_total = TicketEscapeClass::ALL
+            .map(|class| self.escape_class_wait_ns_total[class as usize].load(Relaxed));
+        let escape_class_hold_ns_total = TicketEscapeClass::ALL
+            .map(|class| self.escape_class_hold_ns_total[class as usize].load(Relaxed));
+        let escape_class_ns_total = TicketEscapeClass::ALL.map(|class| {
+            let i = class as usize;
+            escape_class_wait_ns_total[i].saturating_add(escape_class_hold_ns_total[i])
+        });
         TurnStatsSnapshot {
             tickets_granted: self.tickets_granted.load(Relaxed),
             ticket_hold_ns_total: self.ticket_hold_ns_total.load(Relaxed),
@@ -786,8 +1001,17 @@ impl TurnStats {
             world_turns_lent: self.world_turns_lent.load(Relaxed),
             owner_local_dispatches: self.owner_local_dispatches.load(Relaxed),
             nmjit_dispatches: self.nmjit_dispatches.load(Relaxed),
+            nmjit_osr_transfers: self.nmjit_osr_transfers.load(Relaxed),
             nmjit_poll_hits: self.nmjit_poll_hits.load(Relaxed),
+            nmjit_call_transitions: self.nmjit_call_transitions.load(Relaxed),
             escapes: self.escapes.load(Relaxed),
+            escape_class_count: TicketEscapeClass::ALL
+                .map(|class| self.escape_class_count[class as usize].load(Relaxed)),
+            escape_class_ns_total,
+            escape_class_wait_ns_total,
+            escape_class_hold_ns_total,
+            unadmitted_callee_escapes: self.unadmitted_callee_escapes.load(Relaxed),
+            owner_run_ns_total: self.owner_run_ns_total.load(Relaxed),
             escape_phase_ns_total: EscapePhase::ALL
                 .map(|phase| self.escape_phase_ns_total[phase as usize].load(Relaxed)),
             escape_phase_ns_max: EscapePhase::ALL
@@ -933,6 +1157,14 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         if let Some(group) = &self.group {
             group.waiter.set(raised);
         }
+    }
+
+    /// Whether a parallel owner is parked on the stop this group interval
+    /// holds ([`RingWaiter::owner_parked`]).
+    fn group_owner_parked(&self) -> bool {
+        self.group
+            .as_ref()
+            .is_some_and(|group| group.waiter.owner_parked())
     }
 
     /// Requests in the ring: queued owners, and the group's if it has one.
@@ -1266,6 +1498,8 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         self.collect_or_trace(&mut stopped, forced)?;
         let bound = O::ring_len(&stopped).map_err(Breach::Rendezvous)?;
         if bound == 0 {
+            let ops = self.ops;
+            ops.before_complete_empty(&mut stopped);
             return O::complete_empty(stopped).map_err(Breach::Rendezvous);
         }
         let ops = self.ops;
@@ -1437,7 +1671,14 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
             Settle::Retire(error) => Breach::Rendezvous(error),
         })?;
         match end {
-            IntervalEnd::Done if self.wake_pending || self.has_publishing_owners() => {
+            // An owner parked on this stop runs again only once the stop
+            // ends: a group that gave its turn back for it (an explicit
+            // `thread-yield`) must not be granted again inside the same stop.
+            IntervalEnd::Done
+                if self.wake_pending
+                    || self.has_publishing_owners()
+                    || self.group_owner_parked() =>
+            {
                 Ok(Step::End(batch))
             }
             IntervalEnd::Done => Ok(Step::Next(batch)),

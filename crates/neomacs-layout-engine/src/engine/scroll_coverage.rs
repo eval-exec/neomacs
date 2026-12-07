@@ -1076,7 +1076,6 @@ impl LayoutEngine {
             || !key.wrap_prefix.is_empty()
             || key.indicate_empty_lines != 0
             || key.display_table != Default::default()
-            || key.tab_stop_list.len() > 32
         {
             return Err(RowProgramError::Unsupported);
         }
@@ -1133,6 +1132,7 @@ impl LayoutEngine {
             chrome_uses_column: false,
             chrome_modified_flag: retained.chrome_modified_flag,
             chrome_fingerprints: None,
+            start_at_line_beg: retained.start_at_line_beg,
         };
         tracing::debug!(target: "neomacs_layout_engine::scroll_coverage",
             window = window.0, start = start.get(), row_count,
@@ -1425,7 +1425,8 @@ impl LayoutEngine {
             || buffer.point_max_char_pos().get() as i64 != key.buffer_size
             || buffer.point_min_char_pos().get() as i64 != key.buffer_begv
             || evaluator.face_change_count() != key.face_change_count
-            || evaluator.display_var_change_count() != key.display_var_change_count
+            || evaluator.buffer_display_var_fingerprint(buffer_id) != key.display_vars
+            || evaluator.window_display_table_fingerprint(frame, window) != key.window_display_table
             || evaluator.body_redisplay_revision(window, buffer_id) != key.body_redisplay
             || evaluator.media_generation() != key.media_generation
             || evaluator
@@ -1594,10 +1595,9 @@ impl LayoutEngine {
             )
             .map_err(|_| RowProgramError::Unsupported)?,
             metrics,
-            tabs: crate::display_row::builder::DisplayTabPolicy::from_tab_width_and_stops(
+            tabs: crate::display_row::builder::DisplayTabPolicy::from_origin_and_tab_width(
                 key.partition.text_body().x,
                 key.tab_width,
-                &key.tab_stop_list,
             ),
             base_face: base_id,
             background: Color::from_pixel(bootstrap.background),

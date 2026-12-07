@@ -1606,6 +1606,16 @@ pub(crate) fn configure_benchmark_environment_from(
     command.envs(sandbox.process_environment());
 }
 
+pub(crate) fn ensure_uninstrumented_editor_version(version: &str) -> Result<(), String> {
+    if version
+        .lines()
+        .any(|line| line.starts_with("Build: ") && line.contains("[profile-generate]"))
+    {
+        return Err("PGO profile-generation instrumentation cannot be measured; select a non-instrumented executable".to_owned());
+    }
+    Ok(())
+}
+
 pub(crate) fn collect_editor_provenance(
     editor: &Path,
     sandbox: &MelpaSandbox,
@@ -1631,6 +1641,7 @@ pub(crate) fn collect_editor_provenance_with_environment(
         )
     })?;
     let version = editor_identity_value(editor, "--version", sandbox, &environment)?;
+    ensure_uninstrumented_editor_version(&version)?;
     let capabilities = editor_capabilities(editor, sandbox, &environment)?;
     let lowercase_version = version.to_ascii_lowercase();
     let kind = if lowercase_version.contains("neomacs") {
@@ -1715,6 +1726,15 @@ fn editor_identity_value(
     let mut command = Command::new(editor);
     configure_benchmark_environment_from(&mut command, sandbox, environment.clone());
     command.arg(argument);
+    if argument == "--version" {
+        // Even an admission query flushes LLVM counters in a generation binary.
+        // Keep that probe output inside the existing owned sandbox, never an
+        // inherited training location or the checkout's working directory.
+        command.env(
+            "LLVM_PROFILE_FILE",
+            sandbox.tmp_dir().join("version-%p.profraw"),
+        );
+    }
     let output = command.output().map_err(|error| {
         format!(
             "failed to query editor {} with {argument}: {error}",

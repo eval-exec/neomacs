@@ -229,8 +229,6 @@ pub struct RetainedWindowKey {
     // are read fresh from buffer-locals / window state each frame but do NOT
     // bump any of the four ticks below; a change must still force a full rebuild,
     // so they live in the key and the derived PartialEq compares them.
-    /// Per-line tab stops (`tab-stop-list`); changes tab glyph widths/columns.
-    pub tab_stop_list: Vec<i32>,
     /// `line-spacing` extra pixels per row; changes row height + window_end.
     pub extra_line_spacing: f32,
     /// `selective-display`; hides/shows lines past a column.
@@ -251,6 +249,12 @@ pub struct RetainedWindowKey {
     /// Physical cursor ownership and active-vs-inactive cursor presentation.
     /// This can differ from `selected` while the cursor is in the echo area.
     pub cursor_role: crate::types::WindowCursorRole,
+    /// Resolved physical cursor shape and bar thickness (`set-window-cursor-type`,
+    /// `cursor-type`, `cursor-in-non-selected-windows`, frame `cursor-type`).
+    /// Must invalidate retained cursors and window skips when the effective
+    /// cursor appearance changes.
+    pub cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind,
+    pub cursor_bar_width: neomacs_display_protocol::cursor::CursorBarWidth,
     pub cursor_follow_glyph: bool,
     /// `show-trailing-whitespace` + the resolved background color.
     pub show_trailing_whitespace: bool,
@@ -294,12 +298,14 @@ pub struct RetainedWindowKey {
     /// `set-face-attribute` / theme load / face-remap that mutate pixels with
     /// no buffer tick.
     pub face_change_count: u64,
-    /// Global display-variable change counter (adversarial-review fix). Bumped
-    /// by `mark_redisplay_dirty_if_display_var` for the whole DISPLAY_AFFECTING
-    /// set (truncate-lines, bidi-*, ctl-arrow, buffer-display-table /
-    /// -invisibility-spec, fill-column-indicator, overlay-arrow,
-    /// display-line-numbers, …) — none of which move a buffer/face tick.
-    pub display_var_change_count: u64,
+    /// Per-buffer fail-closed structural fingerprint of body-affecting display
+    /// variables (`#18859`). Isolates windows on unrelated buffers from global
+    /// counter churn and catches in-place container mutations (`delete`,
+    /// `setcar`/`setcdr`, `aset`).
+    pub display_vars: neovm_core::window::DisplayVarFingerprint,
+    /// Per-window fail-closed structural fingerprint of `window.display_table`
+    /// (`set-window-display-table` + in-place `aset` / glyph-vector edits).
+    pub window_display_table: neovm_core::window::DisplayVarFingerprint,
 }
 
 impl RetainedWindowKey {
@@ -395,7 +401,6 @@ impl RetainedWindowKey {
             glyph_matrix_row_scale: p.glyph_matrix_row_scale,
             glyph_matrix_rows: p.glyph_matrix_rows,
             font_pixel_size: p.font_pixel_size,
-            tab_stop_list: p.tab_stop_list.clone(),
             extra_line_spacing: p.extra_line_spacing,
             selective_display: p.selective_display,
             selected: p.selected,
@@ -406,6 +411,8 @@ impl RetainedWindowKey {
                     &layout_box,
                 ),
             cursor_role: p.cursor_role,
+            cursor_kind: p.cursor_kind,
+            cursor_bar_width: p.cursor_bar_width,
             cursor_follow_glyph: p.cursor_follow_glyph,
             show_trailing_whitespace: p.show_trailing_whitespace,
             trailing_ws_bg: p.trailing_ws_bg,
@@ -431,7 +438,11 @@ impl RetainedWindowKey {
                 p.left_fringe_width,
             ),
             face_change_count: evaluator.face_change_count(),
-            display_var_change_count: evaluator.display_var_change_count(),
+            display_vars: evaluator
+                .buffer_display_var_fingerprint(neovm_core::buffer::BufferId(p.buffer_id)),
+            window_display_table: evaluator.window_display_table_fingerprint_by_window(
+                neovm_core::window::WindowId(p.window_id as u64),
+            ),
         }
     }
 
@@ -466,6 +477,47 @@ impl RetainedWindowKey {
     /// (xdisp.c:19880,21804); unchanged-point body reuse remains safe here.
     fn trailing_whitespace_unchanged_by_point_motion(prev: &Self, curr: &Self) -> bool {
         !curr.show_trailing_whitespace || prev.point == curr.point
+    }
+
+    /// Whether a window whose GNU redisplay hooks report
+    /// `gnu_window_needs_no_redisplay` (`src/xdisp.c:14213-14231`, `:20479`)
+    /// may keep its previously presented matrix and chrome untouched.
+    ///
+    /// Checks every structural, geometry (outer/dividers/margins/fringes/
+    /// scrollbars), buffer-content, face, font, and per-window/per-buffer
+    /// invalidator while intentionally tolerating global/default display-var
+    /// and chrome-height estimate differences that GNU does not apply to an
+    /// unmarked window until a subsequent force/edit/face-change/redraw.
+    pub(crate) fn gnu_no_redisplay_eligible(prev: &Self, curr: &Self) -> bool {
+        prev.buffer_id == curr.buffer_id
+            && prev.window_start == curr.window_start
+            && prev.point == curr.point
+            && prev.buffer_begv == curr.buffer_begv
+            && prev.buffer_size == curr.buffer_size
+            && prev.partition.outer_and_non_chrome_match(curr.partition)
+            && prev.hscroll == curr.hscroll
+            && prev.vscroll == curr.vscroll
+            && prev.selected == curr.selected
+            && prev.cursor_role == curr.cursor_role
+            && prev.cursor_kind == curr.cursor_kind
+            && prev.cursor_bar_width == curr.cursor_bar_width
+            && prev.cursor_follow_glyph == curr.cursor_follow_glyph
+            && prev.face_change_count == curr.face_change_count
+            && prev.fontset_generation == curr.fontset_generation
+            && prev.media_generation == curr.media_generation
+            && prev.body_redisplay == curr.body_redisplay
+            && prev.char_width.to_bits() == curr.char_width.to_bits()
+            && prev.char_height.to_bits() == curr.char_height.to_bits()
+            && prev.smallest_opened_font_height == curr.smallest_opened_font_height
+            && prev.glyph_matrix_row_scale == curr.glyph_matrix_row_scale
+            && prev.glyph_matrix_rows == curr.glyph_matrix_rows
+            && prev.font_pixel_size.to_bits() == curr.font_pixel_size.to_bits()
+            && prev.is_multibyte == curr.is_multibyte
+            && prev.chars_modified_tick == curr.chars_modified_tick
+            && prev.props_modified_tick == curr.props_modified_tick
+            && prev.overlay_modified_tick == curr.overlay_modified_tick
+            && prev.overlay_arrows == curr.overlay_arrows
+            && prev.window_display_table == curr.window_display_table
     }
 
     /// Whether a window may take the pure-scroll fast path: every layout input is
@@ -558,10 +610,12 @@ impl RetainedWindowKey {
             glyph_matrix_row_scale,
             glyph_matrix_rows,
             font_pixel_size,
-            tab_stop_list,
             extra_line_spacing,
             selective_display,
             selected,
+            cursor_role,
+            cursor_kind,
+            cursor_bar_width,
             cursor_follow_glyph,
             show_trailing_whitespace,
             trailing_ws_bg,
@@ -578,7 +632,8 @@ impl RetainedWindowKey {
             face_overlay_coverage,
             overlay_arrows,
             face_change_count,
-            display_var_change_count,
+            display_vars,
+            window_display_table,
         )
     }
 }
@@ -630,6 +685,9 @@ pub struct RetainedWindowMatrix {
     /// rendered from; `None` with the knob off or when no row could be
     /// fingerprinted.
     pub(crate) chrome_fingerprints: Option<std::sync::Arc<[chrome_memo::ChromeRowFingerprint]>>,
+    /// GNU `w->start_at_line_beg` (`src/xdisp.c:20993, 21421`): whether the
+    /// committed `window_start` began at `BEGV` or immediately after `\n`.
+    pub(crate) start_at_line_beg: bool,
 }
 
 /// Why a window could not take the cursor-only fast path.
@@ -939,6 +997,38 @@ pub struct RetainedChrome {
     pub row_snapshots: Vec<DisplayRowSnapshot>,
     pub chrome_strings: neovm_core::window::PresentedWindowChromeStrings,
     pub(crate) metrics: crate::window_layout::WindowChromeMetrics,
+}
+
+/// Complete retained window payload for a window skipped under GNU's
+/// `needs_no_redisplay` gate (`src/xdisp.c:14213-14231`, `:20479-20496`).
+///
+/// Re-emits the previous accepted frame's matrix rows (both body and chrome),
+/// cursor, and display snapshot verbatim without entering `layout_window_rust`
+/// or evaluating any Lisp (`jit-lock`, `display`, `:eval` chrome formats).
+#[derive(Debug)]
+pub(crate) struct GnuNoRedisplaySkip {
+    pub(crate) matrix_nrows: usize,
+    pub(crate) matrix_ncols: usize,
+    pub(crate) rows: Vec<(usize, MatrixRow)>,
+    pub(crate) display_snapshot: std::sync::Arc<neovm_core::window::WindowDisplaySnapshot>,
+    pub(crate) presented_cursor: Option<PhysCursor>,
+    pub(crate) retained_key: RetainedWindowKey,
+    pub(crate) retained_accuracy: neovm_core::window::GnuWindowAccuracy,
+    pub(crate) retained_chrome_metrics: crate::window_layout::WindowChromeMetrics,
+    pub(crate) chrome_modified_flag: bool,
+    pub(crate) face_generation: FrameFaceGeneration,
+}
+
+impl GnuNoRedisplaySkip {
+    pub(crate) fn extend_retained_face_ids(&self, ids: &mut std::collections::BTreeSet<FaceId>) {
+        extend_referenced_face_ids(self.rows.iter().map(|(_, row)| &**row), ids);
+    }
+
+    pub(crate) fn retained_face_ids(&self) -> Vec<FaceId> {
+        let mut ids = std::collections::BTreeSet::new();
+        self.extend_retained_face_ids(&mut ids);
+        ids.into_iter().collect()
+    }
 }
 
 /// One window's accumulated edit damage for a frame: the dirty char span in
@@ -1277,6 +1367,41 @@ impl RetainedWindowMatrix {
         })
     }
 
+    /// Harvest the complete retained window (every enabled body and chrome row,
+    /// presented cursor, snapshot, key, and GNU accuracy record) for verbatim
+    /// replay when GNU's `needs_no_redisplay` gate skips this window.
+    pub(crate) fn gnu_no_redisplay_skip(&self) -> Option<GnuNoRedisplaySkip> {
+        if self.validity != MatrixValidity::Valid || !self.display_snapshot.regions_materialized {
+            return None;
+        }
+        let retained_accuracy = self.gnu_accuracy.clone()?;
+        let rows: Vec<(usize, MatrixRow)> = self
+            .matrix
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.enabled)
+            .map(|(idx, row)| (idx, MatrixRow::clone(row)))
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        Some(GnuNoRedisplaySkip {
+            matrix_nrows: self.matrix.nrows.max(self.matrix.rows.len()),
+            matrix_ncols: self.matrix.ncols,
+            rows,
+            display_snapshot: self.display_snapshot.clone(),
+            presented_cursor: self.presented_cursor.clone(),
+            retained_key: self.key.clone(),
+            retained_accuracy,
+            retained_chrome_metrics: crate::window_layout::WindowChromeMetrics::from_snapshot(
+                &self.display_snapshot,
+            ),
+            chrome_modified_flag: self.chrome_modified_flag,
+            face_generation: self.face_generation,
+        })
+    }
+
     /// The memo a replay that evaluates this window's chrome may render
     /// from (`NEOMACS_CHROME_MEMO`): the retained chrome rows with the
     /// fingerprints they were rendered from.
@@ -1552,26 +1677,12 @@ impl RetainedWindowMatrix {
                 Default::default(),
             );
         let mut retained_cursor_row_index: Option<usize> = None;
-        let mut new_cursor: Option<(usize, &GlyphRow)> = None;
         for (idx, row) in self.matrix.rows.iter().enumerate() {
             if !row.enabled || Self::is_chrome_role(row.role) {
                 continue;
             }
             if row.cursor_type.is_some() {
                 retained_cursor_row_index = Some(idx);
-            }
-            let start = row.start_charpos as i64;
-            let end = row.end_charpos as i64;
-            if new_cursor.is_none()
-                && start <= new_point
-                && (new_point < end
-                    || (new_point == end
-                        && !row.continued
-                        && !self.display_snapshot.rows.iter().any(|snap| {
-                            snap.row == idx as i64 && snap.truncated_end_buffer_pos.is_some()
-                        })))
-            {
-                new_cursor = Some((idx, row.as_ref()));
             }
             body_indices.insert(idx);
             // Copy-on-write reuse: a refcount bump, not a per-glyph deep copy.
@@ -1580,9 +1691,64 @@ impl RetainedWindowMatrix {
         if body_rows.is_empty() {
             return Err(CursorOnlyDecline::NoBodyRows);
         }
-        let Some((new_cursor_row_index, cursor_row)) = new_cursor else {
+        let retained_cursor = (self.key.point == curr.point)
+            .then(|| {
+                self.presented_cursor
+                    .clone()
+                    .zip(self.display_snapshot.phys_cursor.clone())
+                    .and_then(|(presented, output)| {
+                        let output_slot_id = DisplaySlotId {
+                            window_id: presented.window_id,
+                            row: u32::try_from(output.row).ok()?,
+                            col: u16::try_from(output.col).ok()?,
+                        };
+                        RetainedTextWindowCursor::new(presented, output_slot_id, output)
+                    })
+            })
+            .flatten();
+        // Share the exact same cursor-row ownership resolver as the scroll/edit
+        // fast paths (`find_cursor_row_in_matrix`, GNU `row_containing_pos` /
+        // `row_for_charpos_p`). When point has not moved and an authoritative
+        // retained cursor exists on a body row (e.g. an overlay string with a
+        // `cursor` property), keep its captured row index.
+        let new_cursor_row_index = retained_cursor
+            .as_ref()
+            .map(|retained| retained.presented().row)
+            .filter(|row_idx| body_indices.contains(row_idx))
+            .or_else(|| {
+                usize::try_from(new_point).ok().and_then(|point| {
+                    // Precompute right-truncated row flags once per lookup (O(rows),
+                    // zero allocation when no row is right-truncated) instead of
+                    // scanning `display_snapshot.rows` inside `find_cursor_row_in_matrix`.
+                    let mut truncated_rows: Option<Vec<bool>> = None;
+                    for snap in &self.display_snapshot.rows {
+                        if snap.truncated_end_buffer_pos.is_some()
+                            && let Ok(row_idx) = usize::try_from(snap.row)
+                            && row_idx < self.matrix.rows.len()
+                        {
+                            let flags = truncated_rows
+                                .get_or_insert_with(|| vec![false; self.matrix.rows.len()]);
+                            flags[row_idx] = true;
+                        }
+                    }
+                    crate::output::window_state::find_cursor_row_in_matrix(
+                        &self.matrix.rows,
+                        point,
+                        crate::output::window_state::CursorRowBidiPolicy::from_paragraph_direction(
+                            self.key.bidi_paragraph_directions.text,
+                        ),
+                        |idx| {
+                            truncated_rows
+                                .as_deref()
+                                .is_some_and(|flags| flags.get(idx).copied().unwrap_or(false))
+                        },
+                    )
+                })
+            });
+        let Some(new_cursor_row_index) = new_cursor_row_index else {
             return Err(CursorOnlyDecline::PointOutsideEveryRetainedRow);
         };
+        let cursor_row = self.matrix.rows[new_cursor_row_index].as_ref();
         if point_moved
             && point_dependency == PointMotionBodyDependency::CurrentDisplayRow
             && retained_cursor_row_index != Some(new_cursor_row_index)
@@ -1600,21 +1766,6 @@ impl RetainedWindowMatrix {
                 return Err(CursorOnlyDecline::LineNumberedCursorRowChanged);
             }
         }
-        let retained_cursor = (self.key.point == curr.point)
-            .then(|| {
-                self.presented_cursor
-                    .clone()
-                    .zip(self.display_snapshot.phys_cursor.clone())
-                    .and_then(|(presented, output)| {
-                        let output_slot_id = DisplaySlotId {
-                            window_id: presented.window_id,
-                            row: u32::try_from(output.row).ok()?,
-                            col: u16::try_from(output.col).ok()?,
-                        };
-                        RetainedTextWindowCursor::new(presented, output_slot_id, output)
-                    })
-            })
-            .flatten();
         // Replay combines the point face's metrics with the retained row
         // through the canonical cursor rule. Unmeasured raised glyphs cannot
         // establish that geometry and still require a fresh walk.
@@ -1668,11 +1819,18 @@ impl RetainedWindowMatrix {
         // Ungated, this rejected every frame of a window nothing had touched --
         // 200 consecutive frames of the rust-lsp-typing fixture rebuilt a
         // 7-row window in full with `differing=[]`.
-        // A forced start may still move point out of a clipped boundary row.
-        // Only a completely visible cursor row can bypass the recenter guard.
+        // A forced start may still move point out of a clipped boundary row or
+        // scroll out of `scroll-margin` (`src/xdisp.c:20806-20856`). Only a
+        // completely visible cursor row outside `scroll-margin` can bypass the
+        // recenter guard.
         let body = curr.partition.text_body();
         let cursor_top = cursor_row.pixel_y + self.display_snapshot.regions.outer.y;
+        let in_scroll_margin = scroll_margin > 0
+            && cursor_body_row.is_some_and(|row| {
+                row > last_usable_row || (row < scroll_margin && !window_at_buffer_top)
+            });
         let forced_visible = force_start
+            && !in_scroll_margin
             && cursor_top >= body.y
             && cursor_top + cursor_row.height_px <= body.y + body.height;
         if point_moved && !forced_visible {

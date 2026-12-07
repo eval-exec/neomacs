@@ -14,7 +14,7 @@ use super::super::owned_source::era_fixture::{
 use super::super::serial_ticket::{LocalSerialOwner, ReceiveReason, StoppedSerialTicket};
 use super::super::serial_turn::OwnerSerialState;
 use super::{
-    Grant, KeeperPort, PortRefusal, SerialHome, begin_turn,
+    Grant, KeeperPort, PortRefusal, RootlessTurnWitness, SerialHome, begin_turn,
     drop_shared_owner_state_without_ticket_for_test, retire_dormant_state_under_ticket_for_test,
 };
 use crate::emacs_core::eval::Context;
@@ -236,7 +236,7 @@ fn driver_turn<'t>(
     form: &str,
 ) -> super::LiveSerial<'t, Context, ChannelLend> {
     let granted = port
-        .request_turn()
+        .request_turn_rootless(&RootlessTurnWitness::for_test())
         .ok()
         .expect("the driver grants the request");
     let mut turn = begin_turn(state, home, granted, port, standalone)
@@ -299,8 +299,11 @@ impl KeeperPort for EpochPort<'_, '_> {
         self.port.give_back_to_collect(returned, reply);
     }
 
-    fn request_turn(&mut self) -> Result<(Grant, ChannelLend), PortRefusal> {
-        let granted = self.port.request_turn()?;
+    fn request_turn_rootless(
+        &mut self,
+        witness: &RootlessTurnWitness,
+    ) -> Result<(Grant, ChannelLend), PortRefusal> {
+        let granted = self.port.request_turn_rootless(witness)?;
         self.calls.push(PortCall::Granted(granted.0.epoch));
         Ok(granted)
     }
@@ -368,7 +371,10 @@ fn l67a_driver_resumes_a_parked_turn_in_a_later_stop() {
             let owner = scope.spawn(move || {
                 o.run(|state, home, port| {
                     let mut port = EpochPort::new(port);
-                    let granted = port.request_turn().ok().expect("O is granted");
+                    let granted = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("O is granted");
                     let mut turn = begin_turn(state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("the grant begins");
@@ -448,7 +454,10 @@ fn l67a_c3_a_parked_turn_gives_its_stop_back_and_resumes_in_a_later_one() {
                         assert!(Instant::now() < deadline, "P is running");
                         std::thread::sleep(Duration::from_millis(1));
                     }
-                    let (grant, lend) = port.request_turn().ok().expect("O is granted");
+                    let (grant, lend) = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("O is granted");
                     let s1 = grant.epoch;
                     let mut turn = begin_turn(state, home, (grant, lend), &mut port, standalone)
                         .ok()
@@ -488,7 +497,10 @@ fn l67a_c3_a_parked_turn_gives_its_stop_back_and_resumes_in_a_later_one() {
                 b.run(|state, home, port| {
                     b_running_tx.send(()).expect("B runs");
                     b_go.recv_timeout(BOUND).expect("B may request");
-                    let (grant, lend) = port.request_turn().ok().expect("B is granted");
+                    let (grant, lend) = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("B is granted");
                     let epoch = grant.epoch;
                     let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                         .ok()
@@ -574,7 +586,10 @@ fn l67a_c3_a_stop_while_parked_needs_no_ack_from_the_parked_owner() {
             let owner = scope.spawn(move || {
                 o.run(|state, home, port| {
                     let mut port = EpochPort::new(port);
-                    let (grant, lend) = port.request_turn().ok().expect("O is granted");
+                    let (grant, lend) = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("O is granted");
                     let s1 = grant.epoch;
                     let mut turn = begin_turn(state, home, (grant, lend), &mut port, standalone)
                         .ok()
@@ -596,7 +611,7 @@ fn l67a_c3_a_stop_while_parked_needs_no_ack_from_the_parked_owner() {
                 let s1 = parked.recv_timeout(BOUND).expect("O parked");
                 b.run(|state, home, port| {
                     let (grant, lend) = port
-                        .request_turn()
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
                         .ok()
                         .expect("B is granted while O is parked");
                     let s2 = grant.epoch;
@@ -682,7 +697,10 @@ fn l67a_a_lisp_signal_ends_only_that_turn() {
             let _panic_guard = KeeperPanicGuard { keeper: era };
             let signalling = scope.spawn(move || {
                 o.run(|state, home, port| {
-                    let granted = port.request_turn().ok().expect("granted");
+                    let granted = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("granted");
                     let mut turn = begin_turn(state, home, granted, port, standalone)
                         .ok()
                         .expect("begins");
@@ -754,7 +772,9 @@ fn l67a_an_owner_unwinding_mid_turn_poisons_and_wakes_the_rest() {
                     port.publish_idle().expect("B publishes");
                     idle_tx.send(()).expect("tell O");
                     begun_rx.recv_timeout(BOUND).expect("O holds the ticket");
-                    let answer = port.request_turn().map(|_granted| ());
+                    let answer = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .map(|_granted| ());
                     drop(port.exit());
                     answer
                 });
@@ -851,7 +871,10 @@ fn l67a_a_slow_owner_delays_the_stop_and_poisons_nothing() {
                     // D runs before A's request starts the stop, so D is a
                     // running member of it.
                     d_running.recv_timeout(BOUND).expect("D is running");
-                    let (grant, lend) = port.request_turn().ok().expect("A is granted");
+                    let (grant, lend) = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("A is granted");
                     let epoch = grant.epoch;
                     let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                         .ok()
@@ -865,7 +888,10 @@ fn l67a_a_slow_owner_delays_the_stop_and_poisons_nothing() {
                 d.run(|state, home, port| {
                     d_running_tx.send(()).expect("D runs");
                     d_go.recv_timeout(BOUND).expect("D may request");
-                    let (grant, lend) = port.request_turn().ok().expect("D is granted");
+                    let (grant, lend) = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("D is granted");
                     let epoch = grant.epoch;
                     let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                         .ok()
@@ -1003,7 +1029,10 @@ impl KeeperPort for RawPort {
             .expect("the keeper takes the ticket back");
     }
 
-    fn request_turn(&mut self) -> Result<(Grant, ()), PortRefusal> {
+    fn request_turn_rootless(
+        &mut self,
+        _witness: &RootlessTurnWitness,
+    ) -> Result<(Grant, ()), PortRefusal> {
         panic!("a raw owner requests by hand")
     }
 
@@ -1056,7 +1085,10 @@ fn requester<'era>(
     kit.run(|state, home, port| {
         running.send(()).expect("the requester runs");
         go.recv_timeout(BOUND).expect("the requester may ask");
-        let (grant, lend) = port.request_turn().ok().expect("the request is granted");
+        let (grant, lend) = port
+            .request_turn_rootless(&RootlessTurnWitness::for_test())
+            .ok()
+            .expect("the request is granted");
         order.lock().expect("order").push((home.owner, grant.epoch));
         let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
             .ok()
@@ -1404,7 +1436,9 @@ fn l67a_a_keeper_panic_answers_the_waiting_owner_poisoned() {
         std::thread::scope(|scope| {
             let waiting = scope.spawn(move || {
                 let (_state, _home, mut port) = o.start();
-                let answer = port.request_turn().map(|_granted| ());
+                let answer = port
+                    .request_turn_rootless(&RootlessTurnWitness::for_test())
+                    .map(|_granted| ());
                 // The era is poisoned; the mutator is dropped, not retired.
                 drop(port.exit());
                 answer
@@ -1457,7 +1491,9 @@ fn l67a_a_keeper_waiting_on_itself_ends_as_a_self_wait() {
         std::thread::scope(|scope| {
             let queued = scope.spawn(move || {
                 let (_state, _home, mut port) = a.start();
-                let answer = port.request_turn().map(|_granted| ());
+                let answer = port
+                    .request_turn_rootless(&RootlessTurnWitness::for_test())
+                    .map(|_granted| ());
                 drop(port.exit());
                 answer
             });
@@ -1538,7 +1574,10 @@ fn l67b_the_group_and_an_owner_take_turns_in_ring_order() {
             let _panic_guard = KeeperPanicGuard { keeper: era };
             let owner = scope.spawn(move || {
                 o.run(|state, home, port| {
-                    let (grant, lend) = port.request_turn().ok().expect("O is granted");
+                    let (grant, lend) = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("O is granted");
                     let epoch = grant.epoch;
                     let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                         .ok()
@@ -1939,7 +1978,9 @@ fn l67b_a_panic_in_a_group_interval_poisons() {
                 holding_rx
                     .recv_timeout(BOUND)
                     .expect("the group holds the World");
-                let answer = port.request_turn().map(|_granted| ());
+                let answer = port
+                    .request_turn_rootless(&RootlessTurnWitness::for_test())
+                    .map(|_granted| ());
                 drop(port.exit());
                 answer
             });
@@ -2059,7 +2100,10 @@ fn l67a_collection_request_rides_batch_stop_once() {
             let owner = scope.spawn(move || {
                 running.recv_timeout(BOUND).expect("L runs");
                 a.run(|state, home, port| {
-                    let granted = port.request_turn().ok().expect("A is granted");
+                    let granted = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("A is granted");
                     let epoch = granted.0.epoch;
                     let mut turn = begin_turn(state, home, granted, port, standalone)
                         .ok()
@@ -2420,7 +2464,7 @@ fn l67a_real_serial_turn_allocation_drives_due_collection() {
                         // `should_collect_stopped` and collects BEFORE Turn 2
                         // evaluates any Lisp.
                         let granted2 = port
-                            .request_turn()
+                            .request_turn_rootless(&RootlessTurnWitness::for_test())
                             .ok()
                             .expect("the driver grants Turn 2");
                         let mut t2 = begin_turn(state, home, granted2, port, standalone)
@@ -2547,7 +2591,9 @@ fn l67a_collection_failure_in_stop_poisons_and_wakes_waiters() {
                     .send(KeeperMsg::Collect { reply: Some(c_tx) })
                     .expect("queue Collect");
                 drop(collect_inbox);
-                let res = port.request_turn().map(|_| ());
+                let res = port
+                    .request_turn_rootless(&RootlessTurnWitness::for_test())
+                    .map(|_| ());
                 drop(port.exit());
                 res
             });
@@ -2925,7 +2971,10 @@ fn l67c_an_owner_collection_runs_first_and_the_owner_resumes_next() {
                 idle.recv_timeout(BOUND).expect("B is idle");
                 o.run(|state, home, port| {
                     let mut port = EpochPort::new(port);
-                    let granted = port.request_turn().ok().expect("O is granted");
+                    let granted = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("O is granted");
                     let mut turn = begin_turn(state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("the grant begins");
@@ -3484,7 +3533,7 @@ fn run_l67c_a_serial_turn_make_list_row(pre_freeze_cons: bool) {
                     // then hit an eval safe point `(setq ...)`. Threshold GC must be
                     // inhibited for the whole SerialTurn (no direct minor/STW collection
                     // and no `take_pending_young` panic on duplicate pending id_0).
-                    let granted1 = port.request_turn().ok().expect("Turn 1 granted");
+                    let granted1 = port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("Turn 1 granted");
                     let mut t1 = begin_turn(&mut state, home, granted1, &mut port, standalone)
                         .ok()
                         .expect("Turn 1 begins");
@@ -3527,7 +3576,7 @@ fn run_l67c_a_serial_turn_make_list_row(pre_freeze_cons: bool) {
 
                     // Turn 2: Stop #2 observes the real Lisp allocation debt via
                     // `should_collect_stopped` and runs a coordinated major collection.
-                    let granted2 = port.request_turn().ok().expect("Turn 2 granted");
+                    let granted2 = port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("Turn 2 granted");
                     let mut t2 = begin_turn(&mut state, home, granted2, &mut port, standalone)
                         .ok()
                         .expect("Turn 2 begins");
@@ -3635,7 +3684,10 @@ fn l67c_b_serial_turn_cons_without_safepoint_closes_alloc_regions_on_detach() {
                     // Cons one cell without crossing gc_threshold or hitting a
                     // safe point (leaves cons bump region open unless
                     // detach_serial_owner closes alloc regions).
-                    let granted = port.request_turn().ok().expect("Turn 1 granted");
+                    let granted = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("Turn 1 granted");
                     let mut t1 = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("Turn 1 begins");
@@ -3919,7 +3971,7 @@ fn l67c_c_serial_turn_garbage_collect_subr_and_bytecode_run_first_and_resume_at_
                         o_kit.publishing_owners,
                     );
                     let mut port = EpochPort::new(&mut raw_port);
-                    let granted = port.request_turn().ok().expect("O granted");
+                    let granted = port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("O begins");
@@ -3973,7 +4025,7 @@ fn l67c_c_serial_turn_garbage_collect_subr_and_bytecode_run_first_and_resume_at_
                         assert_eq!(eval(ev, "l67c-peer-ran"), "nil");
                         log.lock().expect("log").push("O-after-subr");
 
-                        // 2. Bytecode `(garbage-collect)` (`builtin_garbage_collect_shared`).
+                        // 2. Bytecode GC uses the registered native entry.
                         let stats2 = ev
                             .eval_str(
                                 r#"(funcall (make-byte-code 0 "\300\040\207" [garbage-collect] 1))"#,
@@ -4072,7 +4124,10 @@ fn l67c_c_serial_turn_garbage_collect_preserves_parked_turn_only_roots_and_recla
                         o_kit.grants,
                         o_kit.publishing_owners,
                     );
-                    let granted = port.request_turn().ok().expect("O granted");
+                    let granted = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("O begins");
@@ -4156,7 +4211,7 @@ fn l67c_c_serial_turn_inner_inhibit_suppresses_explicit_garbage_collect() {
                         o_kit.publishing_owners,
                     );
                     let mut port = EpochPort::new(&mut raw_port);
-                    let granted = port.request_turn().ok().expect("O granted");
+                    let granted = port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("O begins");
@@ -4247,7 +4302,7 @@ fn l67c_c_q4b_outer_and_nested_inhibit_base_preservation() {
                         o_kit.publishing_owners,
                     );
                     let mut port = EpochPort::new(&mut raw_port);
-                    let granted = port.request_turn().ok().expect("O granted");
+                    let granted = port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("O begins");
@@ -4337,7 +4392,7 @@ fn l67c_c_serial_turn_garbage_collect_maybe_routes_through_keeper_when_threshold
                         o_kit.publishing_owners,
                     );
                     let mut port = EpochPort::new(&mut raw_port);
-                    let granted = port.request_turn().ok().expect("O granted");
+                    let granted = port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("O begins");
@@ -4450,7 +4505,7 @@ fn l67c_c_serial_turn_collect_poisoned_era_fails_closed_without_direct_gc() {
                         o_kit.grants,
                         o_kit.publishing_owners,
                     );
-                    let granted = port.request_turn().ok().expect("O Turn 1 granted");
+                    let granted = port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("O Turn 1 granted");
                     let mut gc_before_call = before;
                     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
@@ -4527,11 +4582,14 @@ impl KeeperPort for PanicDuringHeadHoldPort<'_, '_> {
         self.port.give_back_to_collect(returned, reply);
     }
 
-    fn request_turn(&mut self) -> Result<(Grant, ChannelLend), PortRefusal> {
+    fn request_turn_rootless(
+        &mut self,
+        witness: &RootlessTurnWitness,
+    ) -> Result<(Grant, ChannelLend), PortRefusal> {
         if self.saw_collect_give_back {
             panic!("intentional unwind during Driver::head_hold window (D1 Row 6)");
         }
-        self.port.request_turn()
+        self.port.request_turn_rootless(witness)
     }
 
     fn refuse(&mut self, ticket: StoppedSerialTicket, reason: ReceiveReason) {
@@ -4642,7 +4700,7 @@ fn l67c_c_serial_turn_collect_unwind_during_head_hold_releases_head_via_exit() {
                         saw_collect_give_back: false,
                         abandoned_head_hold: false,
                     };
-                    let granted = fault_port.request_turn().ok().expect("O Turn 1 granted");
+                    let granted = fault_port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("O Turn 1 granted");
                     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let mut turn =
                             begin_turn(&mut state, home, granted, &mut fault_port, standalone)
@@ -4761,7 +4819,7 @@ fn l67c_c_serial_turn_collect_preserves_jit_redefined_function_pin() {
                         o_kit.grants,
                         o_kit.publishing_owners,
                     );
-                    let granted = port.request_turn().ok().expect("O granted");
+                    let granted = port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("O begins");
@@ -4856,12 +4914,15 @@ impl KeeperPort for PermanentFailDuringHeadHoldPort<'_, '_> {
         self.port.give_back_to_collect(returned, reply);
     }
 
-    fn request_turn(&mut self) -> Result<(Grant, ChannelLend), PortRefusal> {
+    fn request_turn_rootless(
+        &mut self,
+        witness: &RootlessTurnWitness,
+    ) -> Result<(Grant, ChannelLend), PortRefusal> {
         if self.saw_collect_give_back {
             self.request_attempts_after_give_back += 1;
             return Err(PortRefusal::Failed);
         }
-        self.port.request_turn()
+        self.port.request_turn_rootless(witness)
     }
 
     fn refuse(&mut self, ticket: StoppedSerialTicket, reason: ReceiveReason) {
@@ -4974,7 +5035,7 @@ fn l67c_c_serial_turn_collect_permanent_port_failure_releases_head_via_exit() {
                         request_attempts_after_give_back: 0,
                         abandoned_head_hold: false,
                     };
-                    let granted = fault_port.request_turn().ok().expect("O Turn 1 granted");
+                    let granted = fault_port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("O Turn 1 granted");
                     let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let mut turn =
                             begin_turn(&mut state, home, granted, &mut fault_port, standalone)
@@ -5069,7 +5130,7 @@ fn l67c_c_raw_with_world_inhibits_explicit_gc_and_direct_collect() {
                         o_kit.grants,
                         o_kit.publishing_owners,
                     );
-                    let granted = port.request_turn().ok().expect("O granted");
+                    let granted = port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("O begins");
@@ -5152,7 +5213,7 @@ fn phase_0c_detach_serial_owner_for_collect_panics_inside_heap_mut_closure() {
                         o_kit.publishing_owners,
                     );
                     let mut port = EpochPort::new(&mut raw_port);
-                    let granted = port.request_turn().ok().expect("O granted");
+                    let granted = port.request_turn_rootless(&RootlessTurnWitness::for_test()).ok().expect("O granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("O begins");
@@ -5273,7 +5334,10 @@ fn held_release_ticket_and_retire_dormant_state_drop_shared_owners_under_ticket(
                         a_kit.grants,
                         a_kit.publishing_owners,
                     );
-                    let granted = port.request_turn().ok().expect("A granted");
+                    let granted = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("A granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("A begins");
@@ -5304,7 +5368,10 @@ fn held_release_ticket_and_retire_dormant_state_drop_shared_owners_under_ticket(
                         b_kit.grants,
                         b_kit.publishing_owners,
                     );
-                    let granted = port.request_turn().ok().expect("B granted");
+                    let granted = port
+                        .request_turn_rootless(&RootlessTurnWitness::for_test())
+                        .ok()
+                        .expect("B granted");
                     let mut turn = begin_turn(&mut state, home, granted, &mut port, standalone)
                         .ok()
                         .expect("B begins");

@@ -57,10 +57,12 @@ impl TextHost for Context {
         self.gstring_shape_cache.clear();
         // GNU `Fclear_composition_cache` returns `(clear-face-cache t)`
         // (src/composite.c:705).
-        self.eval_sub(Value::list(vec![
-            Value::symbol(neovm_value::intern::intern("clear-face-cache")),
-            Value::T,
-        ]))
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.eval_sub(Value::list(vec![
+                Value::symbol(neovm_value::intern::intern("clear-face-cache")),
+                Value::T,
+            ]))
+        })
     }
 
     fn composition_gstring_cache_clear_font(&mut self, font: Value) {
@@ -78,7 +80,7 @@ impl TextHost for Context {
     }
 
     fn eval_sub(&mut self, form: Value) -> EvalResult {
-        Context::eval_sub(self, form)
+        self.with_redisplay_lisp_reentry(|ctx| Context::eval_sub(ctx, form))
     }
 
     #[inline(always)]

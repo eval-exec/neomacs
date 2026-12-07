@@ -2,8 +2,12 @@
 //! glyph batches, and text decorations, run once for buffer text and once for
 //! overlay (mode-line/echo) text.
 
-use neomacs_display_protocol::types::{FaceId, Rect};
 use std::collections::HashSet;
+use std::ops::Range;
+
+#[cfg(feature = "video")]
+use neomacs_display_protocol::types::VideoId;
+use neomacs_display_protocol::types::{FaceId, Rect};
 
 use neomacs_display_protocol::face::{FaceAttributes, UnderlineStyle};
 use neomacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
@@ -19,25 +23,36 @@ use super::glyphs::{
     color_is_grayscale, coverage_background_color, coverage_foreground_color,
     log_cursor_glyph_alignment, log_rendered_char_overlaps, trace_face_debug_enabled,
 };
+use super::layer_media::MediaVideoPolicy;
 use super::row_reuse;
 use super::{GlyphRenderStats, WgpuRenderer};
 
-/// Per-pass glyph vertex batches keyed by atlas entry, split by pipeline.
+#[cfg(feature = "video")]
+type SubmittedVideoId = VideoId;
+#[cfg(not(feature = "video"))]
+type SubmittedVideoId = ();
+
+/// Per-pass glyph vertex batches keyed by atlas entry, split by pipeline,
+/// together with the ordered text/media draw segments for left-to-right row
+/// painting.
 pub(super) struct TextGlyphBatches {
     mask_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])>,
     subpixel_data: Vec<(AnyAtlasEntry, [CoverageGlyphVertex; 6])>,
     color_data: Vec<(AnyAtlasEntry, [GlyphVertex; 6])>,
+    segments: Vec<row_reuse::RowOrderDrawSegment>,
     rendered_char_bounds: Vec<RenderedCharBounds>,
 }
 
 impl WgpuRenderer {
-    /// Draw text and overlay in correct z-order.
+    /// Draw text, inline media, and overlay in correct z-order.
     ///
     /// For each overlay pass:
-    ///   Pass 0 (non-overlay): draw buffer text (with cursor fg swap for inverse video)
-    ///   Pass 1 (overlay): draw overlay backgrounds first, then overlay text
-    ///
-    /// This ensures: non-overlay bg -> cursor bg -> trail -> text -> overlay bg -> overlay text
+    ///   Pass 0 (non-overlay): draw buffer box borders, then interleaved buffer
+    ///     text + buffer inline media in left-to-right row order (GNU
+    ///     `draw_glyphs`, `src/xdisp.c:32117-32119`), then buffer decorations.
+    ///   Pass 1 (overlay): draw overlay backgrounds, then overlay box borders,
+    ///     interleaved overlay text + overlay inline media in row order, and
+    ///     overlay decorations.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_text_and_overlay_passes(
         &mut self,
@@ -48,7 +63,10 @@ impl WgpuRenderer {
         stats: &mut GlyphRenderStats,
         seen_single_keys: &mut HashSet<GlyphKey>,
         seen_composed_keys: &mut HashSet<ComposedGlyphKey>,
-    ) {
+        video_policy: MediaVideoPolicy,
+    ) -> Vec<SubmittedVideoId> {
+        #[cfg_attr(not(feature = "video"), allow(unused_mut))]
+        let mut submitted_video_ids = Vec::new();
         for overlay_pass in 0..2 {
             let want_overlay = overlay_pass == 1;
 
@@ -79,12 +97,22 @@ impl WgpuRenderer {
             );
 
             self.draw_box_borders(ctx, want_overlay, spans);
-            self.draw_text_glyph_batches(ctx, want_overlay, glyph_atlas, &batches, stats);
+            self.draw_text_and_media_segments(
+                ctx,
+                want_overlay,
+                glyph_atlas,
+                &batches,
+                stats,
+                video_policy,
+                #[cfg(feature = "video")]
+                &mut submitted_video_ids,
+            );
             self.draw_text_decorations(ctx, want_overlay);
         }
 
         // Both passes ran: promote this frame's captured rows to the cache.
         self.row_reuse.commit_frame();
+        submitted_video_ids
     }
 
     /// Build the glyph vertex batches for one text pass.
@@ -114,7 +142,7 @@ impl WgpuRenderer {
         }
 
         let frame_id = frame_glyphs.frame_placement.frame().get();
-        let chunks = row_reuse::chunk_text_rows(&frame_glyphs.glyphs, want_overlay, frame_id);
+        let plan = row_reuse::plan_row_order(&frame_glyphs.glyphs, want_overlay, frame_id);
         let window_origins = row_reuse::window_origin_bits(frame_glyphs);
         let cursor_row = frame_glyphs
             .active_cursor()
@@ -125,7 +153,8 @@ impl WgpuRenderer {
             || params.has_line_anims
             || !self.fx.text_fade.active.is_empty()
             || !self.fx.mode_line_fade.active.is_empty();
-        let pointer_invalidated_rows = chunks
+        let pointer_invalidated_rows = plan
+            .chunks
             .iter()
             .filter(|chunk| {
                 params
@@ -150,7 +179,7 @@ impl WgpuRenderer {
             allow_store: !want_overlay && params.row_damage.is_some(),
         };
 
-        let (out, captures, reuse_stats) = {
+        let (out, segments, captures, reuse_stats) = {
             let renderer: &WgpuRenderer = self;
             let cache = &renderer.row_reuse;
             let mut tessellator = LiveRowTessellator {
@@ -163,7 +192,7 @@ impl WgpuRenderer {
                 seen_composed_keys,
                 glyph_face_cache: None,
             };
-            row_reuse::assemble_rows_with_reuse(&chunks, &ctx, cache, &mut tessellator)
+            row_reuse::assemble_row_order_with_reuse(&plan, &ctx, cache, &mut tessellator)
         };
 
         self.row_reuse.stage(captures);
@@ -176,6 +205,7 @@ impl WgpuRenderer {
             mask_data: out.mask,
             subpixel_data: out.subpixel,
             color_data: out.color,
+            segments,
             rendered_char_bounds: out.bounds,
         }
     }
@@ -687,21 +717,25 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
 impl WgpuRenderer {
     /// Draw one pass's glyph batches: mask glyphs, subpixel glyphs, then
     /// color glyphs, batched by atlas page.
-    fn draw_text_glyph_batches(
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_and_media_segments(
         &mut self,
         ctx: &mut FramePassCtx<'_, '_>,
         want_overlay: bool,
         glyph_atlas: &mut WgpuGlyphAtlas,
         batches: &TextGlyphBatches,
         stats: &mut GlyphRenderStats,
+        video_policy: MediaVideoPolicy,
+        #[cfg(feature = "video")] submitted_video_ids: &mut Vec<VideoId>,
     ) {
-        let render_pass = &mut ctx.pass;
         let logical_w = ctx.params.logical_w;
         let face_debug_call_id = ctx.params.face_debug_call_id;
+        let background_alpha = ctx.params.frame_glyphs.background_alpha;
         let TextGlyphBatches {
             mask_data,
             subpixel_data,
             color_data,
+            segments,
             ..
         } = batches;
         tracing::trace!(
@@ -740,15 +774,10 @@ impl WgpuRenderer {
             }
         }
 
-        // Draw grayscale coverage with the same foreground/background contract as LCD masks.
-        // Batch consecutive glyphs sharing the same atlas page.
-        if !mask_data.is_empty() {
-            render_pass.set_pipeline(if ctx.params.frame_glyphs.background_alpha == 1.0 {
-                &self.pipelines.grayscale_glyph
-            } else {
-                &self.pipelines.transparent_glyph
-            });
-
+        // Upload each text pipeline's vertex stream once for the whole pass.
+        // Individual `Text` segments draw their exact sub-ranges from these
+        // uploads, interleaved with `Media` segments in left-to-right row order.
+        let mask_upload = if !mask_data.is_empty() {
             let all_vertices: Vec<CoverageGlyphVertex> = mask_data
                 .iter()
                 .flat_map(|(_, verts)| verts.iter().copied())
@@ -799,23 +828,120 @@ impl WgpuRenderer {
                 }
             }
 
-            let mask_upload = self
+            let upload = self
                 .arenas
                 .coverage
                 .upload(&self.device, &self.queue, &all_vertices);
             stats.glyph_vertex_buffer_creations += 1;
+            upload
+        } else {
+            None
+        };
 
-            if let Some(ref upload) = mask_upload {
+        let subpixel_upload = if !subpixel_data.is_empty() {
+            let all_vertices: Vec<CoverageGlyphVertex> = subpixel_data
+                .iter()
+                .flat_map(|(_, verts)| verts.iter().copied())
+                .collect();
+            let upload = self
+                .arenas
+                .coverage
+                .upload(&self.device, &self.queue, &all_vertices);
+            stats.glyph_vertex_buffer_creations += 1;
+            upload
+        } else {
+            None
+        };
+
+        let color_upload = if !color_data.is_empty() {
+            let all_vertices: Vec<GlyphVertex> = color_data
+                .iter()
+                .flat_map(|(_, verts)| verts.iter().copied())
+                .collect();
+            let upload = self
+                .arenas
+                .glyph
+                .upload(&self.device, &self.queue, &all_vertices);
+            stats.glyph_vertex_buffer_creations += 1;
+            upload
+        } else {
+            None
+        };
+
+        for segment in segments {
+            match segment {
+                row_reuse::RowOrderDrawSegment::Text {
+                    mask_range,
+                    subpixel_range,
+                    color_range,
+                } => {
+                    self.draw_text_segment(
+                        ctx,
+                        background_alpha,
+                        glyph_atlas,
+                        mask_data,
+                        mask_upload.as_ref(),
+                        mask_range.clone(),
+                        subpixel_data,
+                        subpixel_upload.as_ref(),
+                        subpixel_range.clone(),
+                        color_data,
+                        color_upload.as_ref(),
+                        color_range.clone(),
+                        stats,
+                    );
+                }
+                row_reuse::RowOrderDrawSegment::Media { glyph_indices } => {
+                    self.draw_inline_media_range(
+                        ctx,
+                        glyph_indices.clone(),
+                        want_overlay,
+                        video_policy,
+                        #[cfg(feature = "video")]
+                        submitted_video_ids,
+                    );
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_segment(
+        &self,
+        ctx: &mut FramePassCtx<'_, '_>,
+        background_alpha: f32,
+        glyph_atlas: &WgpuGlyphAtlas,
+        mask_data: &[(AnyAtlasEntry, [CoverageGlyphVertex; 6])],
+        mask_upload: Option<&super::dynamic_buffer::VertexUpload>,
+        mask_range: Range<usize>,
+        subpixel_data: &[(AnyAtlasEntry, [CoverageGlyphVertex; 6])],
+        subpixel_upload: Option<&super::dynamic_buffer::VertexUpload>,
+        subpixel_range: Range<usize>,
+        color_data: &[(AnyAtlasEntry, [GlyphVertex; 6])],
+        color_upload: Option<&super::dynamic_buffer::VertexUpload>,
+        color_range: Range<usize>,
+        stats: &mut GlyphRenderStats,
+    ) {
+        let render_pass = &mut ctx.pass;
+
+        // Draw grayscale coverage with the same foreground/background contract as LCD masks.
+        // Batch consecutive glyphs sharing the same atlas page.
+        if !mask_range.is_empty() {
+            render_pass.set_pipeline(if background_alpha == 1.0 {
+                &self.pipelines.grayscale_glyph
+            } else {
+                &self.pipelines.transparent_glyph
+            });
+            if let Some(upload) = mask_upload {
                 render_pass.set_vertex_buffer(0, self.arenas.coverage.slice(upload));
             }
-
-            let mut i = 0;
-            while i < mask_data.len() {
+            let mut i = mask_range.start;
+            while i < mask_range.end {
                 let (entry, _) = &mask_data[i];
                 let page_id = entry.binding_id_value();
                 let batch_start = i;
                 i += 1;
-                while i < mask_data.len() && mask_data[i].0.binding_id_value() == page_id {
+                while i < mask_range.end && mask_data[i].0.binding_id_value() == page_id {
                     i += 1;
                 }
                 let bg = match glyph_atlas.atlas_bind_group(*entry) {
@@ -834,31 +960,18 @@ impl WgpuRenderer {
             }
         }
 
-        if !subpixel_data.is_empty() {
+        if !subpixel_range.is_empty() {
             render_pass.set_pipeline(&self.pipelines.subpixel_glyph);
-
-            let all_vertices: Vec<CoverageGlyphVertex> = subpixel_data
-                .iter()
-                .flat_map(|(_, verts)| verts.iter().copied())
-                .collect();
-
-            let subpixel_upload =
-                self.arenas
-                    .coverage
-                    .upload(&self.device, &self.queue, &all_vertices);
-            stats.glyph_vertex_buffer_creations += 1;
-
-            if let Some(ref upload) = subpixel_upload {
+            if let Some(upload) = subpixel_upload {
                 render_pass.set_vertex_buffer(0, self.arenas.coverage.slice(upload));
             }
-
-            let mut i = 0;
-            while i < subpixel_data.len() {
+            let mut i = subpixel_range.start;
+            while i < subpixel_range.end {
                 let (entry, _) = &subpixel_data[i];
                 let page_id = entry.binding_id_value();
                 let batch_start = i;
                 i += 1;
-                while i < subpixel_data.len() && subpixel_data[i].0.binding_id_value() == page_id {
+                while i < subpixel_range.end && subpixel_data[i].0.binding_id_value() == page_id {
                     i += 1;
                 }
                 let bg = match glyph_atlas.atlas_bind_group(*entry) {
@@ -878,31 +991,18 @@ impl WgpuRenderer {
         }
 
         // Draw color glyphs with image pipeline (direct RGBA, e.g. color emoji)
-        if !color_data.is_empty() {
+        if !color_range.is_empty() {
             render_pass.set_pipeline(&self.pipelines.image);
-
-            let all_vertices: Vec<GlyphVertex> = color_data
-                .iter()
-                .flat_map(|(_, verts)| verts.iter().copied())
-                .collect();
-
-            let color_upload = self
-                .arenas
-                .glyph
-                .upload(&self.device, &self.queue, &all_vertices);
-            stats.glyph_vertex_buffer_creations += 1;
-
-            if let Some(ref upload) = color_upload {
+            if let Some(upload) = color_upload {
                 render_pass.set_vertex_buffer(0, self.arenas.glyph.slice(upload));
             }
-
-            let mut i = 0;
-            while i < color_data.len() {
+            let mut i = color_range.start;
+            while i < color_range.end {
                 let (entry, _) = &color_data[i];
                 let page_id = entry.binding_id_value();
                 let batch_start = i;
                 i += 1;
-                while i < color_data.len() && color_data[i].0.binding_id_value() == page_id {
+                while i < color_range.end && color_data[i].0.binding_id_value() == page_id {
                     i += 1;
                 }
                 let bg = match glyph_atlas.atlas_bind_group(*entry) {

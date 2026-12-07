@@ -1468,6 +1468,8 @@ struct LastKnownColumn {
     buffer_id: u64,
     point: EmacsBytePos,
     modiff: i64,
+    begv: EmacsBytePos,
+    zv: EmacsBytePos,
     column: usize,
 }
 
@@ -1475,27 +1477,61 @@ thread_local! {
     static LAST_KNOWN_COLUMN: Cell<Option<LastKnownColumn>> = const { Cell::new(None) };
 }
 
+/// Clear the cached column of point.
+///
+/// Mirrors GNU `invalidate_current_column ()` (`src/indent.c:323-326`), called
+/// on every actual buffer switch (`set_buffer_internal_2`, `src/buffer.c:2351`),
+/// narrowing/widening/`save-restriction` unwind (`src/editfns.c:2941,3001,3126`),
+/// and live frame redisplay passes that visit other windows/minibuffer.
+pub fn invalidate_current_column() {
+    LAST_KNOWN_COLUMN.with(|slot| slot.set(None));
+}
+
 /// Record the column of point after it has just been computed.
-fn set_last_known_column(buffer_id: u64, point: EmacsBytePos, modiff: i64, column: usize) {
+fn set_last_known_column(
+    buffer_id: u64,
+    point: EmacsBytePos,
+    modiff: i64,
+    begv: EmacsBytePos,
+    zv: EmacsBytePos,
+    column: usize,
+) {
     LAST_KNOWN_COLUMN.with(|slot| {
         slot.set(Some(LastKnownColumn {
             buffer_id,
             point,
             modiff,
+            begv,
+            zv,
             column,
         }))
     });
 }
 
-/// Return the cached column if it is still valid for (buffer, point, modiff).
+/// Return the cached column if it is still valid for
+/// `(buffer, point, modiff, begv, zv)`.
 ///
-/// Unlike GNU's explicit `invalidate_current_column`, the (buffer, point,
-/// modiff) key is self-invalidating: any point movement or buffer edit changes
-/// the key and forces a fresh scan, so no separate invalidation hook is needed.
-fn cached_current_column(buffer_id: u64, point: EmacsBytePos, modiff: i64) -> Option<usize> {
+/// Point movement, buffer edits, and restriction changes (including from
+/// another parallel thread narrowing/widening the same buffer without bumping
+/// `modiff`) self-invalidate via `(point, modiff, begv, zv)`, while buffer
+/// switches, same-bounds no-op `widen`/`save-restriction`, and active frame
+/// redisplay call [`invalidate_current_column`] explicitly, matching GNU
+/// `src/indent.c:323-342`, `src/buffer.c:2351`, and `src/editfns.c:2941,3001,3126`.
+fn cached_current_column(
+    buffer_id: u64,
+    point: EmacsBytePos,
+    modiff: i64,
+    begv: EmacsBytePos,
+    zv: EmacsBytePos,
+) -> Option<usize> {
     LAST_KNOWN_COLUMN.with(|slot| {
         slot.get().and_then(|c| {
-            (c.buffer_id == buffer_id && c.point == point && c.modiff == modiff).then_some(c.column)
+            (c.buffer_id == buffer_id
+                && c.point == point
+                && c.modiff == modiff
+                && c.begv == begv
+                && c.zv == zv)
+                .then_some(c.column)
         })
     })
 }
@@ -3284,20 +3320,26 @@ pub fn current_column<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(Value::fixnum(0));
     };
-    let (point, modiff) = {
+    let (point, modiff, begv, zv) = {
         let Some(buf) = host.edit_and_vars().0.buffers.get(current_id) else {
             return Ok(Value::fixnum(0));
         };
+        let accessible = buf.accessible_emacs_byte_region();
+        let range = accessible.range();
         (
-            buf.accessible_emacs_byte_region()
-                .clamp(buf.point_emacs_byte_pos()),
+            accessible.clamp(buf.point_emacs_byte_pos()),
             buf.modified_tick(),
+            range.start(),
+            range.end(),
         )
     };
     // GNU `Fcurrent_column`/`current_column' (src/indent.c:298-342) returns the
     // cached `last_known_column' when point and MODIFF are unchanged, so the
     // column reflects the `tab-width' in effect when it was last computed.
-    if let Some(column) = cached_current_column(current_id.0, point, modiff) {
+    // Keying on `(begv, zv)` additionally ensures a restriction change made by
+    // another parallel thread on the same buffer self-invalidates this thread's
+    // TLS entry without bumping `modiff`.
+    if let Some(column) = cached_current_column(current_id.0, point, modiff, begv, zv) {
         return Ok(Value::fixnum(column as i64));
     }
     // GNU `current_column` (src/indent.c:348-351): on a buffer whose
@@ -3320,7 +3362,7 @@ pub fn current_column<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult
         }
     };
     let scan = scan_for_column(host, current_id, ColumnTarget::Position(point), policy)?;
-    set_last_known_column(current_id.0, point, modiff, scan.column);
+    set_last_known_column(current_id.0, point, modiff, begv, zv, scan.column);
     Ok(Value::fixnum(scan.column as i64))
 }
 
@@ -3631,10 +3673,13 @@ pub fn indent_to<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalResult {
     // following `current-column' returns it without rescanning (src/indent.c:
     // 831-833).  Record it for the same reason here.
     if let Some(buf) = host.edit_and_vars().0.buffers.get(current_id) {
+        let range = buf.accessible_emacs_byte_region().range();
         set_last_known_column(
             current_id.0,
             buf.point_emacs_byte_pos(),
             buf.modified_tick(),
+            range.start(),
+            range.end(),
             mincol,
         );
     }

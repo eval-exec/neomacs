@@ -3669,12 +3669,12 @@ fn face_attr_value_name(attr: &Value) -> Result<SymId, Flow> {
     }
 }
 
-fn frame_defaults_flag(frame: Option<&Value>) -> Result<bool, Flow> {
+fn frame_defaults_flag(frames: &FrameManager, frame: Option<&Value>) -> Result<bool, Flow> {
     match frame {
         None => Ok(false),
         Some(v) if v.is_nil() => Ok(false),
         Some(v) if v.is_t() => Ok(true),
-        Some(v) if frame_device_designator_p(v) => Ok(false),
+        Some(v) if live_frame_designator_in_state(frames, v) => Ok(false),
         Some(v) => Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("frame-live-p"), *v],
@@ -4605,8 +4605,8 @@ fn lisp_value_to_face_attr_resolved(
     resolver: FaceColorResolver<'_>,
 ) -> Option<crate::face::FaceAttrValue> {
     use crate::face::{
-        BoxBorder, BoxStyle, FaceAttrValue, FontSlant, FontWeight, FontWidth, SpecifiedColor,
-        Underline, UnderlinePosition, UnderlineStyle,
+        FaceAttrValue, FontSlant, FontWeight, FontWidth, SpecifiedColor, Underline,
+        UnderlinePosition, UnderlineStyle,
     };
 
     // GNU `UNSPECIFIEDP` is EQ against Qunspecified. A same-named symbol
@@ -4751,99 +4751,17 @@ fn lisp_value_to_face_attr_resolved(
             Some(FaceAttrValue::Bool(value.is_truthy()))
         }
         LFaceAttr::Box => {
-            if value.is_nil() {
-                return Some(FaceAttrValue::Unspecified);
+            // Single canonical GNU `:box` parser (`xfaces.c:2894-2905, 6388-6478`).
+            // Box colors are not tty-mapped in GNU (`map_tty_color` covers only
+            // fg/bg/underline). Explicit `:box nil` maps to `Bool(false)` so
+            // `Face::set_attribute` records `FaceDecoration::Disabled` and
+            // overrides an inherited box; invalid values (`0`, floats, unknown
+            // symbols) return `None` instead of fabricating a box.
+            match crate::face::parse_box_value(&value) {
+                crate::face::FaceDecoration::Enabled(border) => Some(FaceAttrValue::Box(border)),
+                crate::face::FaceDecoration::Disabled => Some(FaceAttrValue::Bool(false)),
+                crate::face::FaceDecoration::Unspecified => None,
             }
-            if value.is_t() {
-                return Some(FaceAttrValue::Box(BoxBorder::uniform(
-                    None,
-                    1,
-                    BoxStyle::Simple,
-                )));
-            }
-            if let Some(n) = value.as_fixnum() {
-                return Some(FaceAttrValue::Box(BoxBorder::uniform(
-                    None,
-                    n as i32,
-                    BoxStyle::Simple,
-                )));
-            }
-            // Color string shorthand. Box colors are not tty-mapped in GNU
-            // (map_tty_color covers only fg/bg/underline).
-            if let Some(s) = value.as_utf8_str() {
-                let color = FaceColorResolver::Standard.realize(&SpecifiedColor::parse(s));
-                return Some(FaceAttrValue::Box(BoxBorder::uniform(
-                    color,
-                    1,
-                    BoxStyle::Simple,
-                )));
-            }
-            // Direct `(VWIDTH . HWIDTH)` pair (xfaces.c:6410-6418):
-            // `car` is `box_vertical_line_width` (left/right edges) and
-            // `cdr` is `box_horizontal_line_width` (top/bottom edges that
-            // drive `IT_APPLY_FACE_BOX` vertical row expansion).
-            if value.is_cons()
-                && let Some(v) = value.cons_car().as_fixnum()
-                && let Some(h) = value.cons_cdr().as_fixnum()
-            {
-                return Some(FaceAttrValue::Box(BoxBorder::pair(
-                    None,
-                    v as i32,
-                    h as i32,
-                    BoxStyle::Simple,
-                )));
-            }
-            // Plist form: (:line-width WIDTH :color COLOR :style STYLE)
-            if let Some(plist) = neovm_value::value::list_to_vec(&value) {
-                let mut border = BoxBorder::uniform(None, 1, BoxStyle::Simple);
-                let mut i = 0;
-                while i + 1 < plist.len() {
-                    let key = plist[i];
-                    let val = &plist[i + 1];
-                    // Keys are EQ (xfaces.c:3496-3516). GNU box :color is
-                    // STRINGP only (xfaces.c:6453-6461). A symbol is not a color.
-                    if face_id_eq_bare(key, line_width_kw_id()) {
-                        if let Some(n) = val.as_fixnum() {
-                            if n != 0 {
-                                let w = n as i32;
-                                border.width = w;
-                                border.vertical_width = w.saturating_abs();
-                            }
-                        } else if val.is_cons()
-                            && let Some(v) = val.cons_car().as_fixnum()
-                            && let Some(h) = val.cons_cdr().as_fixnum()
-                        {
-                            // GNU xfaces.c:6444-6446: `(VWIDTH . HWIDTH)` stores
-                            // `XCAR` as `box_vertical_line_width` and `XCDR` as
-                            // `box_horizontal_line_width`.
-                            border.vertical_width = v as i32;
-                            border.width = h as i32;
-                        }
-                    } else if face_id_eq_bare(key, color_kw_id()) {
-                        if classify_face_sentinel(*val, neovm_value::tagged::SymbolMode::Bare)
-                            .is_none()
-                            && let Some(s) = val.as_utf8_str()
-                        {
-                            border.color =
-                                FaceColorResolver::Standard.realize(&SpecifiedColor::parse(s));
-                        }
-                    } else if face_id_eq_bare(key, style_kw_id()) {
-                        if !val.is_nil()
-                            && let Some(style) =
-                                eq_box_style(*val, neovm_value::tagged::SymbolMode::Bare)
-                        {
-                            border.style = style;
-                        }
-                    }
-                    i += 2;
-                }
-                return Some(FaceAttrValue::Box(border));
-            }
-            Some(FaceAttrValue::Box(BoxBorder::uniform(
-                None,
-                1,
-                BoxStyle::Simple,
-            )))
         }
         LFaceAttr::InverseVideo | LFaceAttr::Extend => Some(FaceAttrValue::Bool(value.is_truthy())),
         LFaceAttr::Inherit => {
@@ -4997,7 +4915,7 @@ pub fn builtin_internal_lisp_face_equal_p(
 ) -> EvalResult {
     expect_min_args("internal-lisp-face-equal-p", &args, 2)?;
     expect_max_args("internal-lisp-face-equal-p", &args, 3)?;
-    let defaults_frame = frame_defaults_flag(args.get(2))?;
+    let defaults_frame = frame_defaults_flag(&eval.frame_manager(), args.get(2))?;
     let face1 = resolve_known_face_name_for_compare(eval, &args[0], defaults_frame)?;
     let face2 = resolve_known_face_name_for_compare(eval, &args[1], defaults_frame)?;
     for attr in LFACE_ATTRS {
@@ -5121,7 +5039,7 @@ pub fn builtin_internal_lisp_face_empty_p(
     let symbol_mode = eval.symbol_mode();
     expect_min_args("internal-lisp-face-empty-p", &args, 1)?;
     expect_max_args("internal-lisp-face-empty-p", &args, 2)?;
-    let defaults_frame = frame_defaults_flag(args.get(1))?;
+    let defaults_frame = frame_defaults_flag(&eval.frame_manager(), args.get(1))?;
     let face = resolve_known_face_name_for_compare(eval, &args[0], defaults_frame)?;
     for attr in LFACE_ATTRS {
         let v = lisp_face_attribute_value(&face, attr, defaults_frame);
@@ -5139,7 +5057,7 @@ pub fn builtin_internal_merge_in_global_face(
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
     expect_args("internal-merge-in-global-face", &args, 2)?;
-    if !frame_device_designator_p(&args[1]) {
+    if !live_frame_designator_in_state(&eval.frame_manager(), &args[1]) {
         return Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("frame-live-p"), args[1]],
@@ -5519,10 +5437,14 @@ pub fn builtin_color_supported_p(args: Vec<Value>) -> EvalResult {
     Ok(Value::bool_val(parse_color_16bit_any(&color).is_some()))
 }
 
-fn expect_optional_color_distance_frame_arg(args: &[Value], idx: usize) -> Result<(), Flow> {
+fn expect_optional_color_distance_frame_arg(
+    frames: &FrameManager,
+    args: &[Value],
+    idx: usize,
+) -> Result<(), Flow> {
     if let Some(frame) = args.get(idx)
         && !frame.is_nil()
-        && !frame.is_frame()
+        && !live_frame_designator_in_state(frames, frame)
     {
         return Err(signal(
             LispCondition::WrongTypeArgument,
@@ -5668,7 +5590,7 @@ pub fn builtin_color_distance(
 ) -> EvalResult {
     expect_min_args("color-distance", &args, 2)?;
     expect_max_args("color-distance", &args, 4)?;
-    expect_optional_color_distance_frame_arg(&args, 2)?;
+    expect_optional_color_distance_frame_arg(&ctx.frame_manager(), &args, 2)?;
     // GNU resolves the frame's terminal type (graphic vs TTY) to pick the
     // colour-definition hook. When no frame is available (e.g. a bare
     // headless context), default to the TTY path, which is also the
@@ -5922,10 +5844,14 @@ pub fn builtin_face_font(
         .unwrap_or(Value::NIL))
 }
 
-/// `(internal-face-x-get-resource RESOURCE CLASS FRAME)` -- validate arguments and
-/// return nil (font resource lookup is not implemented).
+/// `(internal-face-x-get-resource RESOURCE CLASS &optional FRAME)` -- validate
+/// arguments (including GNU `decode_live_frame` on FRAME, src/xfaces.c:3997)
+/// and return nil (X resource lookup is not implemented).
 #[doc(hidden)]
-pub fn builtin_internal_face_x_get_resource(args: Vec<Value>) -> EvalResult {
+pub fn builtin_internal_face_x_get_resource(
+    ctx: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_min_args("internal-face-x-get-resource", &args, 2)?;
     expect_max_args("internal-face-x-get-resource", &args, 3)?;
     for arg in args.iter().take(2) {
@@ -5935,6 +5861,15 @@ pub fn builtin_internal_face_x_get_resource(args: Vec<Value>) -> EvalResult {
                 vec![Value::symbol("stringp"), *arg],
             ));
         }
+    }
+    if let Some(frame) = args.get(2)
+        && !frame.is_nil()
+        && !live_frame_designator_in_state(&ctx.frame_manager(), frame)
+    {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("frame-live-p"), *frame],
+        ));
     }
     Ok(Value::NIL)
 }

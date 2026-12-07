@@ -31,7 +31,7 @@ fn fontconfig_hintstyle_preserves_scaled_noto_advances_against_attested_gnu() {
     fs::write(dir.join("oracle-stamp.txt"), oracle.stamp()).unwrap();
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let fonts = dir.join("fonts");
     fs::create_dir_all(&fonts).unwrap();
     // This accessor verifies NotoSans-variable.ttf SHA bfb7bb691513f12e...
@@ -217,7 +217,7 @@ fn fontconfig_frame_columns_follow_native_average_width_against_attested_gnu() {
     fs::write(dir.join("oracle-stamp.txt"), oracle.stamp()).unwrap();
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     for (editor, binary) in [("gnu", &gnu), ("neo", &neo)] {
         let version = Command::new(binary).arg("--version").output().unwrap();
         fs::write(

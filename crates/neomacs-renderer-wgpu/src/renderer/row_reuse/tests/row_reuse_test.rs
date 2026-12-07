@@ -1119,3 +1119,147 @@ fn cache_prunes_rows_no_frame_refreshes() {
     }
     assert_eq!(cache.len(), 0);
 }
+
+fn inline_image_glyph(
+    window_id: i64,
+    row: u32,
+    col: u16,
+    role: GlyphRowRole,
+    x: f32,
+    y: f32,
+) -> FrameGlyph {
+    FrameGlyph::Image {
+        window_id: DisplayWindowId::new(window_id),
+        row_role: role,
+        clip_rect: None,
+        slot_id: Some(DisplaySlotId {
+            window_id: DisplayWindowId::new(window_id),
+            row,
+            col,
+        }),
+        image_id: neomacs_display_protocol::types::ImageId::new(1),
+        source_rect: neomacs_display_protocol::ImageSourceRect::FULL,
+        slot_rect: Rect::new(x, y, 30.0, 30.0),
+        box_rect: Rect::new(x, y, 30.0, 30.0),
+        x,
+        y,
+        width: 30.0,
+        height: 30.0,
+        face_id: FaceId::new(0),
+        box_vertical_edges: Default::default(),
+        presentation: neomacs_display_protocol::ImageGlyphPresentation::FailedPlaceholder,
+    }
+}
+
+#[test]
+fn row_order_text_only_pass_emits_single_segment_and_keeps_all_rows_cacheable() {
+    let glyphs = two_window_glyphs(0.0);
+    let plan = plan_row_order(&glyphs, false, FRAME);
+    assert_eq!(plan.chunks.len(), 4);
+    assert!(plan.chunks.iter().all(|c| c.cacheable));
+    assert_eq!(
+        plan.segments,
+        vec![RowOrderPlanSegment::Text { chunk_range: 0..4 }]
+    );
+}
+
+#[test]
+fn row_order_splits_text_around_inline_media_preserving_neighbor_cacheability() {
+    let glyphs = vec![
+        // Row 0: pure text (stays cacheable)
+        ch(10, 0, 0, 'a', 0.0, 0.0),
+        ch(10, 0, 1, 'b', 8.0, 0.0),
+        // Row 1: text -> inline image -> text (split around media, non-cacheable)
+        ch(10, 1, 0, 'f', 0.0, 14.0),
+        inline_image_glyph(10, 1, 1, GlyphRowRole::Text, 8.0, 14.0),
+        ch(10, 1, 2, 'X', 38.0, 14.0),
+        // Row 2: pure text (stays cacheable)
+        ch(10, 2, 0, 'c', 0.0, 44.0),
+    ];
+    let plan = plan_row_order(&glyphs, false, FRAME);
+    assert_eq!(plan.chunks.len(), 4);
+    assert_eq!(
+        plan.segments,
+        vec![
+            RowOrderPlanSegment::Text { chunk_range: 0..2 },
+            RowOrderPlanSegment::Media {
+                glyph_indices: 3..4
+            },
+            RowOrderPlanSegment::Text { chunk_range: 2..4 },
+        ]
+    );
+    // Neighboring pure-text rows remain cacheable; the split row (10, 1) does not.
+    assert!(plan.chunks[0].cacheable, "row 0 remains cacheable");
+    assert!(!plan.chunks[1].cacheable, "pre-media half of row 1");
+    assert!(!plan.chunks[2].cacheable, "post-media half of row 1");
+    assert!(plan.chunks[3].cacheable, "row 2 remains cacheable");
+
+    // Verify assembled draw segments preserve exact mask stream slices around media.
+    let origins = origins();
+    let mut tess = FakeTessellator::new(&glyphs);
+    let (out, draw_segments, _, _) = assemble_row_order_with_reuse(
+        &plan,
+        &base_ctx(None, &origins),
+        &RowReuseCache::default(),
+        &mut tess,
+    );
+    assert_eq!(
+        out.mask.len() + out.subpixel.len() + out.color.len(),
+        5,
+        "5 total Char glyphs across mask/subpixel/color streams"
+    );
+    assert_eq!(
+        draw_segments,
+        vec![
+            RowOrderDrawSegment::Text {
+                mask_range: 0..1,     // f
+                subpixel_range: 0..1, // a
+                color_range: 0..1,    // b
+            },
+            RowOrderDrawSegment::Media {
+                glyph_indices: 3..4
+            },
+            RowOrderDrawSegment::Text {
+                mask_range: 1..2,     // c
+                subpixel_range: 1..2, // X
+                color_range: 1..1,
+            },
+        ]
+    );
+}
+
+#[test]
+fn row_order_isolates_buffer_and_chrome_inline_media_passes() {
+    let glyphs = vec![
+        ch(10, 0, 0, 'a', 0.0, 0.0),
+        inline_image_glyph(10, 0, 1, GlyphRowRole::Text, 8.0, 0.0),
+        ch(10, 0, 2, 'b', 38.0, 0.0),
+        chrome_ch(10, 5, 0, 'm', 0.0, 70.0),
+        inline_image_glyph(10, 5, 1, GlyphRowRole::ModeLine, 8.0, 70.0),
+        chrome_ch(10, 5, 2, 'n', 38.0, 70.0),
+    ];
+
+    let text_plan = plan_row_order(&glyphs, false, FRAME);
+    assert_eq!(
+        text_plan.segments,
+        vec![
+            RowOrderPlanSegment::Text { chunk_range: 0..1 },
+            RowOrderPlanSegment::Media {
+                glyph_indices: 1..2
+            },
+            RowOrderPlanSegment::Text { chunk_range: 1..2 },
+        ]
+    );
+
+    let chrome_plan = plan_row_order(&glyphs, true, FRAME);
+    assert_eq!(
+        chrome_plan.segments,
+        vec![
+            RowOrderPlanSegment::Text { chunk_range: 0..1 },
+            RowOrderPlanSegment::Media {
+                glyph_indices: 4..5
+            },
+            RowOrderPlanSegment::Text { chunk_range: 1..2 },
+        ]
+    );
+}

@@ -11,8 +11,8 @@ use neovm_edit::emacs_core::display_metrics::WindowId;
 use neovm_value::display_vocab::FrameId;
 use neovm_value::value::Value;
 
+use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::redisplay_hooks::HookWindowDimensions;
-use crate::emacs_core::eval::{Context, RedisplayHookPolicyGuard};
 
 fn accepted_body_fixture() -> (
     Context,
@@ -84,7 +84,6 @@ fn remove_accepted_mode_line(snapshot: &mut crate::window::WindowDisplaySnapshot
 
 #[test]
 fn accepted_chrome_body_size_change_marks_next_hook_epoch_without_overwriting_old_dimensions() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, window, mut snapshot, old) = accepted_body_fixture();
     // No output changed: a successful acceptance is not itself a size change.
     eval.note_gnu_frame_display_accepted(frame, [window]);
@@ -119,7 +118,6 @@ fn accepted_chrome_body_size_change_marks_next_hook_epoch_without_overwriting_ol
 
 #[test]
 fn failed_body_presentation_keeps_previous_dimensions_and_has_no_new_hook_epoch() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, window, mut snapshot, old) = accepted_body_fixture();
     remove_accepted_mode_line(&mut snapshot);
     let result = eval
@@ -139,32 +137,6 @@ fn failed_body_presentation_keeps_previous_dimensions_and_has_no_new_hook_epoch(
     // candidate's body dimensions.
     eval.note_gnu_frame_display_accepted(frame, [window]);
     eval.note_gnu_frame_display_accepted(frame, []);
-    assert!(
-        !eval
-            .gnu_redisplay_hooks()
-            .frame_window_change
-            .contains(&frame)
-    );
-    assert_eq!(
-        eval.gnu_redisplay_hooks().dimensions.get(&window),
-        Some(&old)
-    );
-}
-
-#[test]
-fn legacy_body_acceptance_preserves_window_change_ownership() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
-    let (mut eval, frame, window, mut snapshot, old) = accepted_body_fixture();
-    remove_accepted_mode_line(&mut snapshot);
-    eval.frame_manager_mut()
-        .get_mut(frame)
-        .expect("frame")
-        .prepare_live_window_presentation(
-            crate::window::geometry::PresentationId::new(2),
-            vec![snapshot],
-        )
-        .expect("prepare legacy mode-line removal");
-    eval.note_gnu_frame_display_accepted(frame, [window]);
     assert!(
         !eval
             .gnu_redisplay_hooks()
@@ -220,7 +192,6 @@ fn stage_direct_mini_commit(
 
 #[test]
 fn direct_mini_commit_on_dirty_tty_publishes_geometry_and_physical_redraw() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, root_height, mini_height) = direct_mini_commit_fixture();
     eval.gnu_mark_frame_redisplay(frame);
     stage_direct_mini_commit(&mut eval, frame, mini, root_height, mini_height, 1);
@@ -250,7 +221,6 @@ fn direct_mini_commit_on_dirty_tty_publishes_geometry_and_physical_redraw() {
 
 #[test]
 fn direct_mini_commit_on_clean_tty_publishes_without_forcing_physical_redraw() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, root_height, mini_height) = direct_mini_commit_fixture();
     stage_direct_mini_commit(&mut eval, frame, mini, root_height, mini_height, 1);
     crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(
@@ -269,7 +239,6 @@ fn direct_mini_commit_on_clean_tty_publishes_without_forcing_physical_redraw() {
 
 #[test]
 fn direct_mini_commit_on_gui_does_not_request_a_tty_repaint() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, root_height, mini_height) = direct_mini_commit_fixture();
     eval.frame_manager_mut()
         .get_mut(frame)
@@ -292,7 +261,6 @@ fn direct_mini_commit_on_gui_does_not_request_a_tty_repaint() {
 
 #[test]
 fn refused_direct_mini_commit_publishes_neither_geometry_nor_physical_redraw() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, root_height, mini_height) = direct_mini_commit_fixture();
     eval.gnu_mark_frame_redisplay(frame);
     stage_direct_mini_commit(&mut eval, frame, mini, root_height, mini_height, 1);
@@ -326,7 +294,6 @@ fn refused_direct_mini_commit_publishes_neither_geometry_nor_physical_redraw() {
 
 #[test]
 fn prepared_mini_noop_does_not_publish_a_commit_or_physical_redraw() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, _, mini_height) = direct_mini_commit_fixture();
     eval.gnu_mark_frame_redisplay(frame);
     assert_eq!(
@@ -349,7 +316,6 @@ fn prepared_mini_noop_does_not_publish_a_commit_or_physical_redraw() {
 
 #[test]
 fn prepared_mini_commit_uses_the_same_primitive_publication_once() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, _, mini_height) = direct_mini_commit_fixture();
     // Only the achievable root-size Lisp seam is a fixture; the public
     // commit primitive, its validation, publication and redraw are real.
@@ -375,93 +341,7 @@ fn prepared_mini_commit_uses_the_same_primitive_publication_once() {
 }
 
 #[test]
-fn legacy_direct_mini_commit_requests_physical_redraw_without_gnu_hook_flags() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
-    let (mut eval, frame, mini, root_height, mini_height) = direct_mini_commit_fixture();
-    stage_direct_mini_commit(&mut eval, frame, mini, root_height, mini_height, 1);
-    let generation_before = eval.redisplay_generation();
-    assert!(eval.gnu_redisplay_hooks_redisplay_frames_empty());
-    crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(
-        &mut eval,
-        vec![Value::make_window(mini.0)],
-    )
-    .expect("actual Legacy mini geometry commit");
-    assert_ne!(eval.redisplay_generation(), generation_before);
-    assert!(eval.gnu_redisplay_hooks_redisplay_frames_empty());
-    assert!(eval.gnu_redisplay_hooks().frame_window_change.is_empty());
-    assert!(
-        eval.gnu_take_tty_frame_redraw(frame),
-        "the default product policy must repaint the invalidated physical current matrix too"
-    );
-    assert!(!eval.gnu_take_tty_frame_redraw(frame));
-}
-
-#[test]
-fn legacy_direct_mini_noop_preserves_physical_matrix_and_hook_policy() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
-    let (mut eval, frame, mini, root_height, mini_height) = direct_mini_commit_fixture();
-    stage_direct_mini_commit(&mut eval, frame, mini, root_height, mini_height, 0);
-    let generation_before = eval.redisplay_generation();
-    assert_eq!(
-        crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(
-            &mut eval,
-            vec![Value::make_window(mini.0)],
-        )
-        .expect("conserving zero-delta primitive commit"),
-        Value::T
-    );
-    assert_eq!(eval.redisplay_generation(), generation_before);
-    assert!(!eval.gnu_take_tty_frame_redraw(frame));
-    assert!(eval.gnu_redisplay_hooks_redisplay_frames_empty());
-}
-
-#[test]
-fn legacy_gui_mini_commit_invalidates_layout_without_a_tty_redraw() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
-    let (mut eval, frame, mini, root_height, mini_height) = direct_mini_commit_fixture();
-    eval.frame_manager_mut()
-        .get_mut(frame)
-        .unwrap()
-        .set_window_system(Some(Value::symbol("neo")));
-    stage_direct_mini_commit(&mut eval, frame, mini, root_height, mini_height, 1);
-    let generation_before = eval.redisplay_generation();
-    crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(
-        &mut eval,
-        vec![Value::make_window(mini.0)],
-    )
-    .expect("GUI mini commit");
-    assert_ne!(eval.redisplay_generation(), generation_before);
-    assert!(!eval.gnu_take_tty_frame_redraw(frame));
-    assert!(eval.gnu_redisplay_hooks_redisplay_frames_empty());
-}
-
-#[test]
-fn legacy_refused_mini_commit_does_not_invalidate_or_queue_physical_redraw() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
-    let (mut eval, frame, mini, root_height, mini_height) = direct_mini_commit_fixture();
-    stage_direct_mini_commit(&mut eval, frame, mini, root_height, mini_height, 1);
-    eval.frame_manager_mut()
-        .get_mut(frame)
-        .unwrap()
-        .find_window_mut(mini)
-        .unwrap()
-        .set_new_pixel(Some(mini_height + 2));
-    let generation_before = eval.redisplay_generation();
-    assert!(
-        crate::emacs_core::window_cmds::builtin_resize_mini_window_internal(
-            &mut eval,
-            vec![Value::make_window(mini.0)],
-        )
-        .is_err()
-    );
-    assert_eq!(eval.redisplay_generation(), generation_before);
-    assert!(!eval.gnu_take_tty_frame_redraw(frame));
-    assert!(eval.gnu_redisplay_hooks_redisplay_frames_empty());
-}
-
-#[test]
 fn prepared_mini_resize_refuses_an_ordinary_window_before_lisp_staging() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, _, _) = direct_mini_commit_fixture();
     eval.eval_str("(progn (setq prepared-mini-invalid-target-calls 0) (fset 'window--resize-root-window-vertically '(lambda (&rest ignored) (setq prepared-mini-invalid-target-calls (1+ prepared-mini-invalid-target-calls)) 0)))")
         .expect("observable root-sizing policy");
@@ -497,4 +377,153 @@ fn prepared_mini_resize_refuses_an_ordinary_window_before_lisp_staging() {
     assert!(eval.gnu_redisplay_hooks_redisplay_frames_empty());
     assert!(eval.gnu_redisplay_hooks().frame_window_change.is_empty());
     assert!(!eval.gnu_take_tty_frame_redraw(frame));
+}
+
+#[test]
+fn hidden_pending_scope_some_allows_gnu_idle_skip_while_visible_buffer_runs_layout() {
+    use crate::window::FrameVisibility;
+    use neovm_edit::emacs_core::display_metrics::Rect;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let mut eval = crate::test_utils::new_context();
+    let b1 = eval.buffer_manager_mut().create_buffer("*vis-ml-b1*");
+    let hidden_buf = eval.buffer_manager_mut().create_buffer(" *hidden-ml-buf*");
+    let visible_frame = eval
+        .frame_manager_mut()
+        .create_frame("vis-ml-frame", 400, 300, b1);
+    let (w1, mini1) = {
+        let frame = eval.frame_manager_mut().get_mut(visible_frame).unwrap();
+        frame.initial = false;
+        frame.visibility = FrameVisibility::Visible;
+        frame.window_system = Some(Value::symbol("neomacs"));
+        frame.garbaged = false;
+        (frame.root_window().id(), frame.minibuffer_window.unwrap())
+    };
+    assert!(eval.frame_manager_mut().select_frame(visible_frame));
+
+    let paints = Rc::new(Cell::new(0usize));
+    let paints_cb = paints.clone();
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |ctx| {
+        paints_cb.set(paints_cb.get() + 1);
+        ctx.note_gnu_frame_display_accepted(visible_frame, [w1, mini1]);
+    }));
+
+    // Initial full redisplay settles signature and clears pending marks.
+    eval.redisplay_with_force(false).unwrap();
+    assert_eq!(paints.get(), 1);
+    assert!(!eval.gnu_redisplay_refuses_cursor_movement());
+
+    // A bare PendingScope::Some with no visible window/frame marks (e.g.
+    // NORECORD select-window that leaves selected_window unchanged) must take
+    // idle skip_layout and settle PendingScope::Some -> PendingScope::None.
+    eval.gnu_mark_selection(Some(w1), w1, false);
+    assert!(eval.gnu_redisplay_refuses_cursor_movement());
+    eval.redisplay_with_force(false).unwrap();
+    assert_eq!(
+        paints.get(),
+        1,
+        "ownerless PendingScope::Some must take idle skip_layout"
+    );
+    assert!(
+        !eval.gnu_redisplay_refuses_cursor_movement(),
+        "idle skip settles ownerless PendingScope::Some back to None"
+    );
+
+    // Marking a VISIBLE buffer's mode-line MUST still invoke layout via
+    // gnu_distribute_text_marks() before skip_layout.
+    eval.gnu_mark_buffer_mode_line(b1);
+    eval.redisplay_with_force(false).unwrap();
+    assert_eq!(
+        paints.get(),
+        2,
+        "visible-buffer PendingScope::Some must NOT be skipped"
+    );
+
+    // An invisible frame's window mark must NOT defeat visible idle fast-exit,
+    // AND must preserve PendingScope::Some for that invisible frame.
+    let hidden_fid = eval
+        .frame_manager_mut()
+        .create_frame("hidden-frame", 200, 100, hidden_buf);
+    let hidden_w = {
+        let hidden = eval.frame_manager_mut().get_mut(hidden_fid).unwrap();
+        hidden.initial = false;
+        hidden.window_system = Some(Value::symbol("neomacs"));
+        hidden.visibility = FrameVisibility::Invisible;
+        hidden.redisplay_requested = false;
+        hidden.garbaged = false;
+        hidden.root_window().id()
+    };
+    assert!(eval.frame_manager_mut().select_frame(visible_frame));
+    // Settle any creation-time marks from `create_frame` first.
+    eval.redisplay_with_force(false).unwrap();
+    let paints_before_hidden = paints.get();
+
+    eval.gnu_mark_window_redisplay(hidden_w);
+    assert!(eval.gnu_redisplay_refuses_cursor_movement());
+    eval.redisplay_with_force(false).unwrap();
+    assert_eq!(
+        paints.get(),
+        paints_before_hidden,
+        "invisible-frame window mark must not block visible idle fast-exit"
+    );
+    assert!(
+        eval.gnu_redisplay_refuses_cursor_movement(),
+        "invisible-frame PendingScope::Some must be preserved until that frame is acknowledged"
+    );
+}
+
+/// B1 regression: GNU `xdisp.c:17375-17378` skips redisplay (pre-redisplay-function,
+/// window-change hooks, and frontend painting) while `FRAME_INITIAL_P (SELECTED_FRAME ())`
+/// and `redisplay-skip-initial-frame` is non-nil — even when a frontend `redisplay_fn`
+/// is installed — and runs all three once `redisplay-skip-initial-frame` is bound to nil.
+#[test]
+fn redisplay_skip_initial_frame_skips_hooks_and_paint_even_with_frontend_installed() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let mut eval = crate::test_utils::new_context();
+    let b1 = eval.edit.buffers.create_buffer("*b1-init-skip*");
+    eval.edit.buffers.set_current(b1);
+    let initial_frame = eval
+        .frame_manager_mut()
+        .create_frame("initial-frame", 800, 480, b1);
+    eval.frame_manager_mut()
+        .get_mut(initial_frame)
+        .expect("initial frame")
+        .initial = true;
+
+    let paints = Rc::new(Cell::new(0usize));
+    let paints_cb = paints.clone();
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |ctx| {
+        paints_cb.set(paints_cb.get() + 1);
+        ctx.accept_all_frames_for_test();
+    }));
+
+    eval.eval_str(
+        "(progn
+           (setq b1-pre 0 b1-state 0)
+           (setq pre-redisplay-function (lambda (_w) (setq b1-pre (1+ b1-pre))))
+           (setq window-state-change-functions (list (lambda (_f) (setq b1-state (1+ b1-state)))))
+           (set-frame-window-state-change nil t))",
+    )
+    .expect("setup");
+
+    // Default `redisplay-skip-initial-frame` is t: skip everything.
+    eval.eval_str("(redisplay t)")
+        .expect("skipped initial redisplay");
+    assert_eq!(
+        paints.get(),
+        0,
+        "initial frame must not paint while skipped"
+    );
+    assert_eq!(eval.eval_symbol("b1-pre").unwrap(), Value::fixnum(0));
+    assert_eq!(eval.eval_symbol("b1-state").unwrap(), Value::fixnum(0));
+
+    // Binding `redisplay-skip-initial-frame` to nil allows hooks and paint.
+    eval.eval_str("(let ((redisplay-skip-initial-frame nil)) (redisplay t))")
+        .expect("unskipped initial redisplay");
+    assert_eq!(paints.get(), 1, "unskipped initial frame paints");
+    assert_eq!(eval.eval_symbol("b1-pre").unwrap(), Value::fixnum(1));
+    assert_eq!(eval.eval_symbol("b1-state").unwrap(), Value::fixnum(1));
 }

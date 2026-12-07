@@ -49,7 +49,7 @@
 ;;
 ;;   bash scripts/l205-audit-run.sh emacs scripts/l216-hscroll-origin-probe.el \
 ;;       L216_OUT ./tmp/l216/probe-gnu-cold.txt L216_REDISPLAY 0 80 24
-;;   bash scripts/l205-audit-run.sh ./target/release/neomacs scripts/l216-hscroll-origin-probe.el \
+;;   bash scripts/l205-audit-run.sh ./target/release-fast/neomacs scripts/l216-hscroll-origin-probe.el \
 ;;       L216_OUT ./tmp/l216/probe-neo-cold.txt L216_REDISPLAY 0 80 24
 ;;   diff ./tmp/l216/probe-gnu-cold.txt ./tmp/l216/probe-neo-cold.txt
 ;;

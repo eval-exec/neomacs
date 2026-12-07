@@ -130,7 +130,7 @@ Build the release runtime first:
 
 ```sh
 mkdir -p ./tmp
-TMPDIR="$PWD/tmp" cargo xtask fresh-build --release
+TMPDIR="$PWD/tmp" cargo xtask fresh-build --profile release-fast
 ```
 
 Run the default suite. The pinned Dash and `s` parity corpora prepare their
@@ -138,7 +138,7 @@ package caches below `./tmp` on the first run:
 
 ```sh
 TMPDIR="$PWD/tmp" \
-NEOMACS_BIN="$PWD/target/release/neomacs" \
+NEOMACS_BIN="$PWD/target/release-fast/neomacs" \
 NEOMACS_MELPA_ORACLE_EMACS="/home/exec/Projects/github.com/emacs-mirror/emacs/src/emacs" \
 cargo nextest run -p neomacs-melpa-tests --no-fail-fast
 ```
@@ -148,10 +148,10 @@ runtime (the corpus lives in the tui crate now):
 
 ```sh
 TMPDIR="$PWD/tmp" \
-NEOMACS_TUI_NEOMACS_BIN="$PWD/target/release/neomacs" \
-NEOMACS_BIN="$PWD/target/release/neomacs" \
+NEOMACS_TUI_NEOMACS_BIN="$PWD/target/release-fast/neomacs" \
+NEOMACS_BIN="$PWD/target/release-fast/neomacs" \
 NEOMACS_MELPA_ORACLE_EMACS="/home/exec/Projects/github.com/emacs-mirror/emacs/src/emacs" \
-cargo nextest run -p neomacs-tui-tests --release -E 'test(~package_tui::)' \
+cargo nextest run -p neomacs-tui-tests --cargo-profile release-fast -E 'test(~package_tui::)' \
   --no-fail-fast
 ```
 
@@ -159,7 +159,7 @@ Run every comprehensive Dash parity test:
 
 ```sh
 TMPDIR="$PWD/tmp" \
-NEOMACS_BIN="$PWD/target/release/neomacs" \
+NEOMACS_BIN="$PWD/target/release-fast/neomacs" \
 cargo nextest run -p neomacs-melpa-tests \
   -E 'test(~parity_tests::dash::)' \
   --no-fail-fast
@@ -169,7 +169,7 @@ Run every comprehensive `s` parity test:
 
 ```sh
 TMPDIR="$PWD/tmp" \
-NEOMACS_BIN="$PWD/target/release/neomacs" \
+NEOMACS_BIN="$PWD/target/release-fast/neomacs" \
 cargo nextest run -p neomacs-melpa-tests \
   -E 'test(~parity_tests::s::)' \
   --no-fail-fast
@@ -180,7 +180,7 @@ refresh inline snapshots through the same differential oracle:
 
 ```sh
 TMPDIR="$PWD/tmp" \
-NEOMACS_BIN="$PWD/target/release/neomacs" \
+NEOMACS_BIN="$PWD/target/release-fast/neomacs" \
 UPDATE_EXPECT=1 \
 cargo nextest run -p neomacs-melpa-tests \
   -E 'test(~parity_tests::dash::)' \

@@ -254,6 +254,262 @@ impl NativeResizeTracker {
     }
 }
 
+/// Platform policy for whether programmatic native geometry changes suppress
+/// GNU's `(move-frame (FRAME))` hook dispatch (`move-frame-functions`).
+///
+/// - On X11 (`src/xterm.c:21660-21684`), every `ConfigureNotify` changing
+///   `(left_pos, top_pos)` emits `MOVE_FRAME_EVENT`.
+/// - On macOS NS (`src/nsterm.m:8185-8213`, `8832-8839`), `updateFramePosition`
+///   and `adjustEmacsFrameRect` always update `left_pos`/`top_pos`, but only
+///   queue `MOVE_FRAME_EVENT` when `emacs_event != NULL` (inside `[NSApp run]`),
+///   so programmatic moves/maximizes/resizes never fire `move-frame-functions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NativeMovePolicy {
+    AlwaysDispatch,
+    SuppressProgrammatic,
+}
+
+impl NativeMovePolicy {
+    pub(super) const fn host_default() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self::SuppressProgrammatic
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::AlwaysDispatch
+        }
+    }
+}
+
+/// Bounded settle window for an in-flight programmatic macOS fullscreen or
+/// maximize transition. If AppKit refuses the transition silently (emitting no
+/// fullscreen state change or resize), the gate expires so subsequent user
+/// drags still dispatch `move-frame-functions`.
+const PROGRAMMATIC_FULLSCREEN_SETTLE_TIMEOUT: std::time::Duration =
+    std::time::Duration::from_secs(2);
+
+/// Where a native fullscreen state observation originates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FullscreenObservationContext {
+    /// Immediate synchronous check right after issuing `SetWindowFullscreen`
+    /// (before deferred AppKit `zoom:` / `toggleFullScreen:` closures run).
+    AfterCommand,
+    /// Native `WindowEvent::SurfaceResized` settled and re-queried window state.
+    AfterNativeResize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PendingFullscreenTransition {
+    from_mode: WindowFullscreenMode,
+    target: WindowFullscreenMode,
+    armed_at: std::time::Instant,
+}
+
+/// Tracks in-flight programmatic geometry transitions on a native window so
+/// macOS AppKit programmatic moves/maximizes/fullscreens sync `(left_pos,
+/// top_pos)` via [`WindowMoveNotify::PositionOnly`] without firing
+/// `move-frame-functions`, while real user/external moves still dispatch
+/// [`WindowMoveNotify::DispatchMoveFrame`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ProgrammaticMoveGate {
+    policy: NativeMovePolicy,
+    pending_fullscreen: Option<PendingFullscreenTransition>,
+}
+
+impl ProgrammaticMoveGate {
+    pub(super) const fn new(policy: NativeMovePolicy) -> Self {
+        Self {
+            policy,
+            pending_fullscreen: None,
+        }
+    }
+
+    pub(super) const fn host_default() -> Self {
+        Self::new(NativeMovePolicy::host_default())
+    }
+
+    pub(super) const fn suppresses_programmatic(&self) -> bool {
+        matches!(self.policy, NativeMovePolicy::SuppressProgrammatic)
+    }
+
+    pub(super) const fn initial_position_notify(&self) -> crate::thread_comm::WindowMoveNotify {
+        match self.policy {
+            NativeMovePolicy::AlwaysDispatch => {
+                crate::thread_comm::WindowMoveNotify::DispatchMoveFrame
+            }
+            NativeMovePolicy::SuppressProgrammatic => {
+                crate::thread_comm::WindowMoveNotify::PositionOnly
+            }
+        }
+    }
+
+    pub(super) const fn programmatic_sync_notify(&self) -> crate::thread_comm::WindowMoveNotify {
+        match self.policy {
+            NativeMovePolicy::AlwaysDispatch => {
+                crate::thread_comm::WindowMoveNotify::DispatchMoveFrame
+            }
+            NativeMovePolicy::SuppressProgrammatic => {
+                crate::thread_comm::WindowMoveNotify::PositionOnly
+            }
+        }
+    }
+
+    /// Normalize a requested fullscreen mode to what `observed_fullscreen_mode`
+    /// reports (`Fullscreen` and `Fullboth` both observe as `Fullboth`).
+    fn normalized_fullscreen_target(mode: WindowFullscreenMode) -> Option<WindowFullscreenMode> {
+        match mode {
+            WindowFullscreenMode::Fullscreen | WindowFullscreenMode::Fullboth => {
+                Some(WindowFullscreenMode::Fullboth)
+            }
+            WindowFullscreenMode::Maximized => Some(WindowFullscreenMode::Maximized),
+            WindowFullscreenMode::None => Some(WindowFullscreenMode::None),
+            WindowFullscreenMode::Fullwidth | WindowFullscreenMode::Fullheight => None,
+        }
+    }
+
+    fn expire_pending_if_stale(&mut self, now: std::time::Instant) {
+        if let Some(pending) = self.pending_fullscreen
+            && now.saturating_duration_since(pending.armed_at)
+                >= PROGRAMMATIC_FULLSCREEN_SETTLE_TIMEOUT
+        {
+            self.pending_fullscreen = None;
+        }
+    }
+
+    pub(super) fn on_programmatic_fullscreen_request(
+        &mut self,
+        requested: WindowFullscreenMode,
+        current_observed: WindowFullscreenMode,
+    ) {
+        self.on_programmatic_fullscreen_request_at(
+            requested,
+            current_observed,
+            neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
+        );
+    }
+
+    pub(super) fn on_programmatic_fullscreen_request_at(
+        &mut self,
+        requested: WindowFullscreenMode,
+        current_observed: WindowFullscreenMode,
+        now: std::time::Instant,
+    ) {
+        if !self.suppresses_programmatic() {
+            return;
+        }
+        let Some(target) = Self::normalized_fullscreen_target(requested) else {
+            self.pending_fullscreen = None;
+            return;
+        };
+        if target == current_observed {
+            self.pending_fullscreen = None;
+        } else {
+            self.pending_fullscreen = Some(PendingFullscreenTransition {
+                from_mode: current_observed,
+                target,
+                armed_at: now,
+            });
+        }
+    }
+
+    /// Record an observed native fullscreen state. Clears the pending gate
+    /// whenever native state settles away from the request-time state (whether
+    /// at the requested target or interrupted into another state), when a
+    /// non-fullscreen (`Maximized`/`None`) resize settles without changing
+    /// state, or when the settle timeout has elapsed. Returns `true` when the
+    /// transition settled in a new state so callers sync the final outer
+    /// position as `PositionOnly`.
+    pub(super) fn on_observed_fullscreen(
+        &mut self,
+        observed: WindowFullscreenMode,
+        context: FullscreenObservationContext,
+    ) -> bool {
+        self.on_observed_fullscreen_at(
+            observed,
+            context,
+            neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
+        )
+    }
+
+    pub(super) fn on_observed_fullscreen_at(
+        &mut self,
+        observed: WindowFullscreenMode,
+        context: FullscreenObservationContext,
+        now: std::time::Instant,
+    ) -> bool {
+        self.expire_pending_if_stale(now);
+        let Some(pending) = self.pending_fullscreen else {
+            return false;
+        };
+        if observed == pending.target || observed != pending.from_mode {
+            self.pending_fullscreen = None;
+            return true;
+        }
+        if context == FullscreenObservationContext::AfterNativeResize
+            && pending.target != WindowFullscreenMode::Fullboth
+        {
+            self.pending_fullscreen = None;
+        }
+        false
+    }
+
+    pub(super) fn notify_for_moved_event(&mut self) -> crate::thread_comm::WindowMoveNotify {
+        self.notify_for_moved_event_at(
+            neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
+        )
+    }
+
+    pub(super) fn notify_for_moved_event_at(
+        &mut self,
+        now: std::time::Instant,
+    ) -> crate::thread_comm::WindowMoveNotify {
+        match self.policy {
+            NativeMovePolicy::AlwaysDispatch => {
+                crate::thread_comm::WindowMoveNotify::DispatchMoveFrame
+            }
+            NativeMovePolicy::SuppressProgrammatic => {
+                self.expire_pending_if_stale(now);
+                if self.pending_fullscreen.is_some() {
+                    crate::thread_comm::WindowMoveNotify::PositionOnly
+                } else {
+                    crate::thread_comm::WindowMoveNotify::DispatchMoveFrame
+                }
+            }
+        }
+    }
+
+    pub(super) fn notify_for_surface_resize(
+        &mut self,
+        matched_programmatic_resize: bool,
+    ) -> crate::thread_comm::WindowMoveNotify {
+        self.notify_for_surface_resize_at(
+            matched_programmatic_resize,
+            neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
+        )
+    }
+
+    pub(super) fn notify_for_surface_resize_at(
+        &mut self,
+        matched_programmatic_resize: bool,
+        now: std::time::Instant,
+    ) -> crate::thread_comm::WindowMoveNotify {
+        match self.policy {
+            NativeMovePolicy::AlwaysDispatch => {
+                crate::thread_comm::WindowMoveNotify::DispatchMoveFrame
+            }
+            NativeMovePolicy::SuppressProgrammatic => {
+                self.expire_pending_if_stale(now);
+                if matched_programmatic_resize || self.pending_fullscreen.is_some() {
+                    crate::thread_comm::WindowMoveNotify::PositionOnly
+                } else {
+                    crate::thread_comm::WindowMoveNotify::DispatchMoveFrame
+                }
+            }
+        }
+    }
+}
+
 /// Native window/surface state for a top-level GUI frame.
 pub(crate) struct GuiFrameNativeWindowState {
     pub(super) window_chrome: crate::window_chrome::WindowChromeController,
@@ -274,8 +530,12 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub(super) last_reported_outer_position: Option<(i32, i32)>,
     /// Last native fullscreen/maximized state observed from the OS window.
     pub(super) last_reported_fullscreen: Option<WindowFullscreenMode>,
+    /// Last native decoration insets (logical Emacs pixels) reported to the evaluator.
+    pub(super) last_reported_frame_insets: Option<(u32, u32, u32, u32)>,
     /// Resize publication and async configure tracking for this native window.
     pub(super) resize_tracker: NativeResizeTracker,
+    /// Programmatic vs external move-frame notification gate.
+    pub(super) move_gate: ProgrammaticMoveGate,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -342,12 +602,13 @@ impl GuiFrameNativeWindowState {
         }
     }
 
-    pub(super) fn publish_moved_position(
+    pub(super) fn publish_moved_position_with_notify(
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
         physical_x: i32,
         physical_y: i32,
+        notify: crate::thread_comm::WindowMoveNotify,
     ) {
         let (x, y) = super::state::emacs_pixels_from_window_position(
             physical_x,
@@ -362,29 +623,74 @@ impl GuiFrameNativeWindowState {
             x,
             y,
             emacs_frame_id,
+            notify,
         });
     }
 
-    pub(super) fn observe_and_publish_outer_position(
+    pub(super) fn publish_moved_position(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+        physical_x: i32,
+        physical_y: i32,
+    ) {
+        let notify = self.move_gate.notify_for_moved_event();
+        self.publish_moved_position_with_notify(
+            comms,
+            emacs_frame_id,
+            physical_x,
+            physical_y,
+            notify,
+        );
+    }
+
+    pub(super) fn observe_and_publish_outer_position_with_notify(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+        notify: crate::thread_comm::WindowMoveNotify,
+    ) {
+        if let Ok(pos) = self.window.outer_position() {
+            self.publish_moved_position_with_notify(comms, emacs_frame_id, pos.x, pos.y, notify);
+        }
+    }
+
+    pub(super) fn observe_and_publish_initial_outer_position(
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
     ) {
-        if let Ok(pos) = self.window.outer_position() {
-            self.publish_moved_position(comms, emacs_frame_id, pos.x, pos.y);
-        }
+        let notify = self.move_gate.initial_position_notify();
+        self.observe_and_publish_outer_position_with_notify(comms, emacs_frame_id, notify);
+    }
+
+    pub(super) fn observe_and_publish_outer_position_for_resize(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+        matched_programmatic_resize: bool,
+    ) {
+        let notify = self
+            .move_gate
+            .notify_for_surface_resize(matched_programmatic_resize);
+        self.observe_and_publish_outer_position_with_notify(comms, emacs_frame_id, notify);
     }
 
     pub(super) fn observe_and_publish_fullscreen(
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
+        context: FullscreenObservationContext,
     ) {
         let observed = self.observed_fullscreen_mode();
         self.chrome.is_fullscreen = matches!(
             observed,
             WindowFullscreenMode::Fullboth | WindowFullscreenMode::Fullscreen
         );
+        if self.move_gate.on_observed_fullscreen(observed, context) {
+            let notify = self.move_gate.programmatic_sync_notify();
+            self.observe_and_publish_outer_position_with_notify(comms, emacs_frame_id, notify);
+        }
         if self.last_reported_fullscreen == Some(observed) {
             return;
         }
@@ -416,6 +722,46 @@ impl GuiFrameNativeWindowState {
                 emacs_frame_id,
             });
         }
+    }
+
+    pub(super) fn logical_frame_insets(&self) -> (u32, u32, u32, u32) {
+        let scale = if self.scale_factor.is_finite() && self.scale_factor > 0.0 {
+            self.scale_factor
+        } else {
+            1.0
+        };
+        let to_logical = |px: u32| -> u32 { ((px as f64) / scale).round().max(0.0) as u32 };
+        let insets = self.content_insets;
+        (
+            to_logical(insets.left),
+            to_logical(insets.top),
+            to_logical(insets.right),
+            to_logical(insets.bottom),
+        )
+    }
+
+    pub(super) fn observe_and_publish_frame_insets(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        let observed = self.logical_frame_insets();
+        if self.last_reported_frame_insets.is_none() && observed == (0, 0, 0, 0) {
+            self.last_reported_frame_insets = Some(observed);
+            return;
+        }
+        if self.last_reported_frame_insets == Some(observed) {
+            return;
+        }
+        self.last_reported_frame_insets = Some(observed);
+        let (left, top, right, bottom) = observed;
+        comms.send_input(crate::thread_comm::InputEvent::WindowFrameInsetsChanged {
+            left,
+            top,
+            right,
+            bottom,
+            emacs_frame_id,
+        });
     }
 
     pub(super) fn content_insets(&self) -> neomacs_display_protocol::ContentInsets {
@@ -2089,6 +2435,28 @@ impl GuiFrameWindowState {
         (size != previous_size).then_some(size)
     }
 
+    /// Re-apply native chrome policy, publish any resulting content-size change
+    /// to Lisp, and emit any changed native frame insets.
+    pub(super) fn synchronize_window_chrome_and_publish(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        if let Some((width, height)) = self.synchronize_window_chrome() {
+            let scale_factor = self.scale_factor();
+            let (width, height) =
+                super::state::emacs_pixels_from_window_size(width, height, scale_factor);
+            self.note_published_content_size(emacs_frame_id, width, height, scale_factor);
+            comms.send_input(crate::thread_comm::InputEvent::WindowResize {
+                emacs_frame_id,
+                width,
+                height,
+                scale_factor,
+            });
+        }
+        self.observe_and_publish_frame_insets(comms, emacs_frame_id);
+    }
+
     pub(super) fn content_size(&self) -> (u32, u32) {
         match &self.lifecycle {
             FrameLifecycle::Active { native, .. } => native.content_size(),
@@ -2200,6 +2568,10 @@ impl GuiFrameWindowState {
         let FrameLifecycle::Active { native, .. } = &mut self.lifecycle else {
             return;
         };
+        let current_observed = native.observed_fullscreen_mode();
+        native
+            .move_gate
+            .on_programmatic_fullscreen_request(mode, current_observed);
         match mode {
             WindowFullscreenMode::Fullscreen | WindowFullscreenMode::Fullboth => {
                 native
@@ -2238,13 +2610,31 @@ impl GuiFrameWindowState {
         }
     }
 
-    pub(super) fn observe_and_publish_outer_position(
+    pub(super) fn observe_and_publish_outer_position_for_resize(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+        matched_programmatic_resize: bool,
+    ) {
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            native.observe_and_publish_outer_position_for_resize(
+                comms,
+                emacs_frame_id,
+                matched_programmatic_resize,
+            );
+        }
+    }
+
+    pub(super) fn sync_programmatic_outer_position(
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
     ) {
-        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
-            native.observe_and_publish_outer_position(comms, emacs_frame_id);
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle
+            && native.move_gate.suppresses_programmatic()
+        {
+            let notify = native.move_gate.programmatic_sync_notify();
+            native.observe_and_publish_outer_position_with_notify(comms, emacs_frame_id, notify);
         }
     }
 
@@ -2252,9 +2642,20 @@ impl GuiFrameWindowState {
         &mut self,
         comms: &crate::thread_comm::RenderComms,
         emacs_frame_id: u64,
+        context: FullscreenObservationContext,
     ) {
         if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
-            native.observe_and_publish_fullscreen(comms, emacs_frame_id);
+            native.observe_and_publish_fullscreen(comms, emacs_frame_id, context);
+        }
+    }
+
+    pub(super) fn observe_and_publish_frame_insets(
+        &mut self,
+        comms: &crate::thread_comm::RenderComms,
+        emacs_frame_id: u64,
+    ) {
+        if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
+            native.observe_and_publish_frame_insets(comms, emacs_frame_id);
         }
     }
 
@@ -2264,12 +2665,14 @@ impl GuiFrameWindowState {
         emacs_frame_id: u64,
     ) {
         if let FrameLifecycle::Active { native, .. } = &mut self.lifecycle {
-            // Re-publish position on adoption even if an earlier pre-adoption
-            // observation ran while emacs_frame_id was still 0.
+            // Re-publish position and insets on adoption even if an earlier
+            // pre-adoption observation ran while emacs_frame_id was still 0.
             native.last_reported_outer_position = None;
+            native.last_reported_frame_insets = None;
             native.seed_published_content_size(emacs_frame_id);
-            native.observe_and_publish_outer_position(comms, emacs_frame_id);
+            native.observe_and_publish_initial_outer_position(comms, emacs_frame_id);
             native.seed_or_publish_initial_fullscreen(comms, emacs_frame_id);
+            native.observe_and_publish_frame_insets(comms, emacs_frame_id);
         }
     }
 
@@ -2411,6 +2814,7 @@ impl GuiFrameWindowState {
                 native.window_chrome.invalidate();
                 native.window.set_decorations(decorated);
                 self.render.compositor.dirty = true;
+                native.window.request_redraw();
             }
             FrameLifecycle::Pending { chrome, .. } => {
                 chrome.decorations_enabled = decorated;
@@ -2790,13 +3194,17 @@ impl GuiFrameWindowManager {
             let winit_id = native.window.id();
             let surface_state = native.surface_state();
             self.primary_winit_id = Some(winit_id);
+            let mouse_hidden = window_state.lifecycle.mouse_hidden_for_typing();
             window_state.lifecycle = FrameLifecycle::Active {
                 native,
-                mouse_hidden_for_typing: window_state.lifecycle.mouse_hidden_for_typing(),
+                mouse_hidden_for_typing: mouse_hidden,
                 ime_enabled: window_state.lifecycle.ime_enabled(),
                 last_ime_cursor_area: window_state.lifecycle.last_ime_cursor_area(),
                 applied_geometry_hints: pending_geometry_hints,
             };
+            if mouse_hidden && let Some(window) = window_state.window() {
+                window.set_cursor_visible(false);
+            }
             if let Some((x, y)) = pending_position {
                 window_state.set_outer_position(x, y);
             }
@@ -3149,7 +3557,9 @@ impl GuiFrameWindowManager {
                                     chrome: chrome.clone(),
                                     last_reported_outer_position: None,
                                     last_reported_fullscreen: None,
+                                    last_reported_frame_insets: None,
                                     resize_tracker: NativeResizeTracker::default(),
+                                    move_gate: ProgrammaticMoveGate::host_default(),
                                 },
                                 mouse_hidden_for_typing: false,
                                 ime_enabled: false,
@@ -3180,8 +3590,10 @@ impl GuiFrameWindowManager {
                                 emacs_frame_id: req.emacs_frame_id,
                             });
                         }
-                        native.observe_and_publish_outer_position(comms, req.emacs_frame_id);
+                        native
+                            .observe_and_publish_initial_outer_position(comms, req.emacs_frame_id);
                         native.seed_or_publish_initial_fullscreen(comms, req.emacs_frame_id);
+                        native.observe_and_publish_frame_insets(comms, req.emacs_frame_id);
                     }
                 }
                 Err(e) => {

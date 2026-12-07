@@ -1,8 +1,8 @@
 //! Complete GNU redisplay owns mini preparation; committed-start callbacks
 //! retain recursive-display protection without claiming that preparation.
 //! Field offsets of the ownership record are a production const assert.
+use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::redisplay_hooks::RedisplayHookOwnership;
-use crate::emacs_core::eval::{Context, RedisplayHookPolicyGuard};
 use crate::window::DisplayFrameManagerExt;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -14,7 +14,6 @@ fn actual_transaction_active(eval: &Context) -> bool {
 #[test]
 fn transaction_owner_excludes_standalone_scroll_and_restores_nested_and_unwound_passes() {
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::gnu();
     // Capture these before the semantic RED, then compare every numeric value
     // with the identical output from the repaired native binary. This includes
     // all Context fields baked into generated code or the AOT ABI hash.

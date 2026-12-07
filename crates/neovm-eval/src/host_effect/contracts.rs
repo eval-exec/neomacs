@@ -264,6 +264,10 @@ pub enum FrameHostRequest {
         frame: u64,
         undecorated: bool,
     },
+    PointerVisible {
+        frame: u64,
+        visible: bool,
+    },
     Fullscreen {
         frame: u64,
         fullscreen: FrameFullscreenMode,
@@ -321,6 +325,9 @@ pub enum FrameHostRequest {
     /// `x-create-frame`: realize a new top-level frame's native window
     /// (class 3b).
     Realize(GuiFrameResize),
+    /// `frame-after-make-frame` / `x-create-frame`: finish native GUI frame
+    /// creation on the display host (P1 M3/§2.3).
+    FinishGuiFrameCreation(GuiFrameResize),
     /// A frame's size hints after its font changed.
     GeometryHints {
         frame: u64,
@@ -365,6 +372,43 @@ pub enum FrameHostRequest {
 }
 
 impl FrameHostRequest {
+    /// Frame targeted by a mutation request, if any (excluding `Realize`,
+    /// `Destroy`, `RetireAlpha`, and `RemoveChild`, which either create or
+    /// tear down a frame). Used to detect frames deleted between mint and serve.
+    pub fn live_target_frame_id(&self) -> Option<u64> {
+        match self {
+            Self::Position { frame, .. }
+            | Self::Undecorated { frame, .. }
+            | Self::PointerVisible { frame, .. }
+            | Self::Fullscreen { frame, .. }
+            | Self::Visibility { frame, .. }
+            | Self::ShowChild { frame }
+            | Self::Focus { frame, .. }
+            | Self::Alpha { frame, .. }
+            | Self::SetTitle { frame, .. }
+            | Self::GeometryHints { frame, .. } => Some(*frame),
+            Self::Resize(resize) | Self::FinishGuiFrameCreation(resize) => Some(resize.frame),
+            Self::Realize(_)
+            | Self::Destroy { .. }
+            | Self::RetireAlpha { .. }
+            | Self::RemoveChild { .. }
+            | Self::FocusRedirects(_)
+            | Self::SetResourceDatabase(_)
+            | Self::SetWindowIdentity { .. }
+            | Self::ConnectionAdmitted { .. }
+            | Self::OpeningFramePending
+            | Self::WaitForInitialWindowReady
+            | Self::PrimaryWindowSize
+            | Self::SetVisualConfig(_)
+            | Self::SetScrollIndicators(_)
+            | Self::SetExtraSpacing { .. }
+            | Self::SetModifierPolicy(_)
+            | Self::CreateShaderSurface(_)
+            | Self::SetShaderSurfaceUniform { .. }
+            | Self::DestroyShaderSurface(_) => None,
+        }
+    }
+
     /// See [`OwnedNativeData::defers_cancellation`].
     pub fn defers_cancellation(&self) -> bool {
         matches!(
@@ -429,6 +473,9 @@ pub enum FrameHostReply {
     Size(Option<(u32, u32)>),
     /// The answer to `CreateShaderSurface`: allocated surface id.
     SurfaceId(u32),
+    /// The target frame was deleted between request mint and host service
+    /// (`PARALLEL-IN-HOSTED-r6` §2.5.2).
+    StaleFrame(u64),
     HostError(String),
 }
 
@@ -505,6 +552,10 @@ pub enum EntityMetricsPayload {}
 /// Marker: an `Encoded` character coverage request (one font).
 #[derive(Debug)]
 pub enum CoverageRequestPayload {}
+
+/// Marker: an exact opened font's unshaped glyph metrics request.
+#[derive(Debug)]
+pub enum GlyphMetricsRequestPayload {}
 
 /// Marker: an `Encoded` character font request (`font-at`,
 /// `internal-char-font`, `face-font`).
@@ -599,6 +650,17 @@ pub enum FontCoverageRepr {
     NeedsOpening,
 }
 
+/// One encoded glyph and its integer logical-pixel driver metrics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FontGlyphMetricsRepr {
+    pub code: u32,
+    pub width: i64,
+    pub lbearing: i64,
+    pub rbearing: i64,
+    pub ascent: i64,
+    pub descent: i64,
+}
+
 /// A font catalog query from a Green worker (S3b.1 class 1a): plain owned
 /// data; the host answers from its font catalog and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -619,6 +681,8 @@ pub enum FontHostRequest {
     OtfCapability { file: String, index: u32 },
     /// Whether one font covers one character.
     Coverage(Encoded<CoverageRequestPayload>),
+    /// `font-get-glyphs`: one batch on the exact opened font, without fallback.
+    GlyphMetrics(Encoded<GlyphMetricsRequestPayload>),
     /// The font for one character of one face (class 1b-iii).
     ResolveForChar(Encoded<CharFontRequestPayload>),
     /// The font a frame or face font request opens (class 1b-iv).
@@ -664,6 +728,8 @@ pub enum FontHostReply {
     /// GSUB and GPOS, if the file has an OpenType capability.
     Otf(Option<(OtfSideRepr, OtfSideRepr)>),
     Coverage(FontCoverageRepr),
+    /// A missing glyph is a nil entry, distinct from a present zero-width glyph.
+    GlyphMetrics(Vec<Option<FontGlyphMetricsRepr>>),
     /// The match for a `ResolveForChar` request, if any.
     CharMatch(Option<Encoded<CharFontMatchPayload>>),
     /// The font for a `ResolveFrameFont` request, if any.

@@ -726,6 +726,24 @@ impl MainNativePump {
         loop {
             let baton = match turn {
                 DriverTurn::Start { key, baton } => {
+                    if let Some(native_request) = control.take_parallel_host_request(key) {
+                        // Hosted parallel-owner request (`PARALLEL-IN-HOSTED-r6`
+                        // §2.4-2.5): serve directly on Main's DisplayHost without
+                        // borrowing `!Sync GreenRuntime::parked`, then publish
+                        // the settlement under `Control::state()` and wake the
+                        // parallel owner's `OwnerWake`.
+                        baton.enter();
+                        let route = self.route(control);
+                        let host = host.as_mut().map(|host| &mut **host);
+                        let outcome = match self.backend.start(key, native_request, route, host) {
+                            NativeAdapterStep::Complete(outcome) => outcome,
+                            NativeAdapterStep::Pending(_) | NativeAdapterStep::RequiresOwner(_) => {
+                                fatal_pump()
+                            }
+                        };
+                        return control
+                            .complete_parallel_host_service(key, outcome, baton, receiver);
+                    }
                     let service = MainServiceTurn::from_main_wake(key, baton, control, receiver);
                     let route = self.route(control);
                     let continuation = self.backend.continuation();

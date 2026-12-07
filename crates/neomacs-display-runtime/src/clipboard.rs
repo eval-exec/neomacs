@@ -242,7 +242,6 @@ pub(crate) fn reject_command(command: ClipboardCommand, error: String) {
 /// pasteboard, so Neomacs deliberately uses the process-local w32 model rather
 /// than aliasing PRIMARY to CLIPBOARD.  Consequently `OtherProcess` cannot
 /// arise for this state.  `ns-sent-selection-hooks` is also not run.
-#[cfg(not(target_os = "linux"))]
 #[derive(Debug, Default, PartialEq, Eq)]
 enum PrivateSelection {
     /// Nobody owns the selection: `ns-get-selection` returns nil.
@@ -252,7 +251,6 @@ enum PrivateSelection {
     Owned(String),
 }
 
-#[cfg(not(target_os = "linux"))]
 impl PrivateSelection {
     /// Own the selection with `text`, or disown it with `None`.
     fn store(&mut self, text: Option<&str>) {
@@ -385,9 +383,32 @@ impl ClipboardBackend for ArboardClipboard {
 }
 
 #[cfg(target_os = "linux")]
+enum WaylandPrimarySelection {
+    /// The compositor advertises `zwp_primary_selection_device_manager_v1`;
+    /// delegate PRIMARY to `smithay-clipboard`.
+    Protocol,
+    /// The compositor does not advertise a Wayland primary-selection protocol
+    /// (for example Weston); keep PRIMARY in process-local state, matching
+    /// GTK3 / GNU `pgtkselect.c` on the same compositor.
+    ProcessLocal(PrivateSelection),
+}
+
+#[cfg(target_os = "linux")]
+impl WaylandPrimarySelection {
+    fn from_protocol_support(supported: bool) -> Self {
+        if supported {
+            Self::Protocol
+        } else {
+            Self::ProcessLocal(PrivateSelection::default())
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 struct WaylandClipboard {
     // Field order is significant: drop the protocol objects before their display.
     clipboard: smithay_clipboard::Clipboard,
+    primary: WaylandPrimarySelection,
     data_control: DataControl,
     _display_owner: OwnedDisplayHandle,
 }
@@ -403,11 +424,41 @@ enum DataControl {
 #[cfg(target_os = "linux")]
 impl WaylandClipboard {
     fn new(clipboard: smithay_clipboard::Clipboard, display: OwnedDisplayHandle) -> Self {
+        let primary = match Self::probe_primary_selection_support(&display) {
+            Ok(true) => WaylandPrimarySelection::from_protocol_support(true),
+            Ok(false) => {
+                tracing::info!(
+                    "Wayland compositor does not advertise zwp_primary_selection_device_manager_v1; \
+                     using process-local PRIMARY selection"
+                );
+                WaylandPrimarySelection::from_protocol_support(false)
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "failed to probe Wayland primary-selection support ({err}); \
+                     defaulting to protocol PRIMARY selection"
+                );
+                WaylandPrimarySelection::from_protocol_support(true)
+            }
+        };
         Self {
             clipboard,
+            primary,
             data_control: DataControl::Unbound,
             _display_owner: display,
         }
+    }
+
+    fn probe_primary_selection_support(display: &OwnedDisplayHandle) -> Result<bool, String> {
+        let RawDisplayHandle::Wayland(raw_display) = display
+            .display_handle()
+            .map_err(|err| format!("failed to access the native display: {err}"))?
+            .as_raw()
+        else {
+            return Ok(true);
+        };
+        // SAFETY: `display` is alive for the duration of this call.
+        unsafe { wayland_data_control::compositor_supports_primary_selection(raw_display.display) }
     }
 
     /// The fallback's answer, or `None` when this compositor has no
@@ -452,6 +503,12 @@ impl ClipboardBackend for WaylandClipboard {
         selection: ClipboardSelection,
         text: Option<&str>,
     ) -> Result<(), String> {
+        if selection == ClipboardSelection::Primary
+            && let WaylandPrimarySelection::ProcessLocal(primary) = &mut self.primary
+        {
+            primary.store(text);
+            return Ok(());
+        }
         let Some(text) = text else {
             return Err(
                 "disowning a selection is not supported by the native Wayland clipboard backend"
@@ -468,6 +525,11 @@ impl ClipboardBackend for WaylandClipboard {
     }
 
     fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
+        if selection == ClipboardSelection::Primary
+            && let WaylandPrimarySelection::ProcessLocal(primary) = &self.primary
+        {
+            return Ok(primary.load());
+        }
         // Hyprland delivers the selection only to winit's data device, so
         // smithay's device can report an absence while the compositor holds a
         // selection.  Which selections may then consult the data-control
@@ -479,7 +541,12 @@ impl ClipboardBackend for WaylandClipboard {
         text_policy::wayland_read(selection, native, || self.data_control_text())
     }
 
-    fn owner(&mut self, _selection: ClipboardSelection) -> Result<SelectionOwner, String> {
+    fn owner(&mut self, selection: ClipboardSelection) -> Result<SelectionOwner, String> {
+        if selection == ClipboardSelection::Primary
+            && let WaylandPrimarySelection::ProcessLocal(primary) = &self.primary
+        {
+            return Ok(primary.owner());
+        }
         Ok(SelectionOwner::Unknown)
     }
 }

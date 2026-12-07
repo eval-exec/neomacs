@@ -330,7 +330,6 @@ impl<'era> Mutator<'era> {
             }
             // Refuse before transitioning mode if this registration still
             // holds an open owner-cons run.
-            #[cfg(any(test, feature = "test-support"))]
             self.registry
                 .check_owner_cons_closed(self.entry.key.registration)?;
             // Every Running/Resuming entry access shares the canonical gate.
@@ -354,7 +353,6 @@ impl<'era> Mutator<'era> {
             // The owner thread cannot borrow the collector. Refuse if a cons
             // run is still open, skip owners that hold no lease, and queue
             // closed leases for `reclaim_retired_owner_cons`.
-            #[cfg(any(test, feature = "test-support"))]
             self.registry
                 .note_retired_owner_cons(self.entry.key.registration)?;
             e.rendezvous.retiring = true;

@@ -126,11 +126,16 @@ fn display_host<'eval>(
     eval: &'eval Context,
     operation: &str,
 ) -> Result<&'eval dyn neovm_eval::emacs_core::eval::DisplayHost, Flow> {
-    eval.display_host.as_deref().ok_or_else(|| {
-        video_error(format!(
+    match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            Ok(eval.local_display_host_ref().expect("LocalMain has host"))
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::NoHost => Err(video_error(format!(
             "{operation}: no GUI video display host in this session"
-        ))
-    })
+        ))),
+    }
 }
 
 fn video_id(value: Value) -> Result<VideoId, Flow> {

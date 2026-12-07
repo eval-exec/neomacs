@@ -13,8 +13,8 @@ EMACS_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 cd "$EMACS_DIR"
 
-if [ ! -x "./target/release/neomacs" ]; then
-    echo "Error: ./target/release/neomacs not found. Run: cargo xtask fresh-build --release."
+if [ ! -x "./target/release-fast/neomacs" ]; then
+    echo "Error: ./target/release-fast/neomacs not found. Run: cargo xtask fresh-build --profile release-fast."
     exit 1
 fi
 
@@ -24,7 +24,7 @@ if [ -z "$DISPLAY" ]; then
 fi
 
 echo "=== Neomacs Inline WebKit Test ==="
-echo "Emacs: $EMACS_DIR/target/release/neomacs"
+echo "Emacs: $EMACS_DIR/target/release-fast/neomacs"
 echo "Display: $DISPLAY"
 echo ""
 
@@ -41,4 +41,4 @@ if ! command -v xdg-dbus-proxy &> /dev/null; then
 fi
 
 # Run the test
-exec ./target/release/neomacs -Q -l test/neomacs/neomacs-webkit-test.el "$@"
+exec ./target/release-fast/neomacs -Q -l test/neomacs/neomacs-webkit-test.el "$@"

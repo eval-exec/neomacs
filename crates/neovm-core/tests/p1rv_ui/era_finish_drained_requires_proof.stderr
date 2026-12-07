@@ -1,0 +1,17 @@
+error[E0308]: mismatched types
+ --> tests/p1rv_ui/era_finish_drained_requires_proof.rs:4:32
+  |
+4 |     let _ = era.finish_drained(());
+  |                 -------------- ^^ expected `OwnerReservesDrained`, found `()`
+  |                 |
+  |                 arguments to this method are incorrect
+  |
+note: method defined here
+ --> $WORKSPACE/crates/neovm-value/src/tagged/gc/mutator_registration/wrappers.rs
+  |
+  |             pub fn finish_drained(
+  |                    ^^^^^^^^^^^^^^
+...
+  | era_operations!(ParallelHeapEra, EraFinishFailure);
+  | -------------------------------------------------- in this macro invocation
+  = note: this error originates in the macro `era_operations` (in Nightly builds, run with -Z macro-backtrace for more info)

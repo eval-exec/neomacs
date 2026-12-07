@@ -133,61 +133,78 @@ impl Drop for UnwindVmRootsScope<'_> {
 static_assertions::assert_not_impl_any!(UnwindVmRootsScope<'static>: Send, Sync);
 
 /// GNU's pending-quit bracket, including Rust panic exits from a watcher.
-#[derive(Debug)]
+///
+/// When a cross-thread `QuitRequest` is pending while `raw_quit_flag_value()` is
+/// nil (e.g. under `inhibit-quit = t`), suspends that `QuitRequest` epoch on the
+/// current owner instead of draining `QuitRequest` into `self.quit_flag`, so
+/// ordinary `let` unbinds under `inhibit-quit = t` (including `mode-line-format`
+/// during `redisplay` or a worker polling `quit-flag`) never steal a shared
+/// `QuitRequest` out of the World while still giving `unwind-protect` cleanups
+/// exact GNU suspension semantics (including a brand-new `C-g` interrupting the
+/// cleanup).
 #[must_use = "finish the pending-quit bracket"]
 pub(super) struct UnwindQuitScope<'a> {
-    roots: UnwindVmRootsScope<'a>,
-    pending: Option<Value>,
+    context: &'a mut Context,
+    /// Single unified suspension entry id in `Context::quit_suspensions`
+    /// covering BOTH saved raw `quit-flag` AND any owned pending `C-g` presses
+    /// (#18052 r8 R1+N1+N2).
+    suspension_id: Option<super::QuitSuspensionId>,
+}
+impl std::fmt::Debug for UnwindQuitScope<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnwindQuitScope")
+            .field("suspension_id", &self.suspension_id)
+            .finish()
+    }
 }
 impl<'a> UnwindQuitScope<'a> {
     #[inline]
     #[doc(hidden)]
     pub fn enter(context: &'a mut Context) -> Self {
-        let pending = Some(context.quit_flag_value());
-        let roots = if pending.is_some_and(|value| !value.is_nil()) {
-            UnwindVmRootsScope::enter(context)
-        } else {
-            UnwindVmRootsScope::idle(context)
-        };
-        let mut guard = Self { roots, pending };
-        if let Some(quitf) = pending.filter(|value| !value.is_nil()) {
-            guard.roots.context().push_vm_frame_root(quitf);
-            guard.roots.context().set_quit_flag_value(Value::NIL);
+        let raw_was_nil = context.raw_quit_flag_value().is_nil();
+        let suspension_id = context.suspend_quit_state(true, raw_was_nil);
+        Self {
+            context,
+            suspension_id,
         }
-        guard
     }
     #[inline]
     #[doc(hidden)]
     pub fn context(&mut self) -> &mut Context {
-        self.roots.context()
+        self.context
     }
     #[inline]
-    #[doc(hidden)]
-    pub fn restore(&mut self) {
-        if let Some(quitf) = self.pending.take()
-            && !quitf.is_nil()
-            && self.roots.context().quit_flag_value().is_nil()
-        {
-            self.roots.context().set_quit_flag_value(quitf);
+    fn restore_with_outcome(&mut self, normal_cleanup: bool) {
+        if let Some(id) = self.suspension_id.take() {
+            self.context.restore_quit_suspension(id, normal_cleanup);
         }
     }
     #[inline]
     #[doc(hidden)]
-    pub fn finish(mut self, result: EvalResult) -> EvalResult {
-        self.restore();
+    pub fn restore(&mut self) {
+        self.restore_with_outcome(true);
+    }
+    #[inline]
+    #[doc(hidden)]
+    pub fn finish_with_outcome(mut self, result: EvalResult, normal_cleanup: bool) -> EvalResult {
+        self.restore_with_outcome(normal_cleanup);
         result
     }
     #[inline]
     #[doc(hidden)]
     pub fn finish_unbind(mut self, result: Result<(), Flow>) -> Result<(), Flow> {
-        self.restore();
+        self.restore_with_outcome(result.is_ok());
         result
     }
 }
 impl Drop for UnwindQuitScope<'_> {
     #[inline]
     fn drop(&mut self) {
-        self.restore();
+        // Lisp nonlocal exits go through `finish_with_outcome` / `finish_unbind`
+        // (which consume `pending_raw` / `suspended` with `normal_cleanup = false`).
+        // Reaching `Drop` with state still armed means a Rust panic unwound
+        // through cleanup; restore the saved quit state for panic containment.
+        self.restore_with_outcome(true);
     }
 }
 static_assertions::assert_not_impl_any!(UnwindQuitScope<'static>: Send, Sync);
@@ -358,13 +375,24 @@ impl Context {
                 break;
             };
             match binding {
-                SpecBinding::Let { sym_id, old_value }
+                SpecBinding::Let {
+                    display_dirty_on_unwind,
+                    sym_id,
+                    old_value,
+                }
                 | SpecBinding::LetDefault {
-                    sym_id, old_value, ..
+                    display_dirty_on_unwind,
+                    sym_id,
+                    old_value,
+                    ..
                 } => {
                     self.discard_restore_default_binding(sym_id, old_value.get());
+                    if display_dirty_on_unwind {
+                        self.mark_redisplay_dirty_if_display_var_resolved(sym_id);
+                    }
                 }
                 SpecBinding::LetLocal {
+                    display_dirty_on_unwind,
                     sym_id,
                     old_value,
                     buffer_id,
@@ -379,10 +407,20 @@ impl Context {
                         if self.runtime_binding_has_projection(sym_id) {
                             // Restoring another buffer's local value must not
                             // replace this mutator's current-buffer projections.
-                            let visible = self
-                                .visible_runtime_variable_value_by_id_resolved(sym_id)
-                                .unwrap_or(Value::NIL);
+                            let visible = if sym_id == self.quit_flag_symbol {
+                                self.obarray
+                                    .canonical_value_raw(CanonicalAccess::STORAGE, sym_id)
+                                    .unwrap_or(Value::NIL)
+                            } else {
+                                self.visible_runtime_variable_value_by_id_resolved(sym_id)
+                                    .unwrap_or(Value::NIL)
+                            };
                             self.publish_runtime_binding_write_by_resolved_id(sym_id, visible);
+                        }
+                        if display_dirty_on_unwind {
+                            self.mark_buffer_redisplay_dirty_if_display_var_resolved(
+                                buffer_id, sym_id,
+                            );
                         }
                     }
                 }
@@ -502,14 +540,14 @@ impl Context {
                     | ForwardSlot::Bool(_)
                     | ForwardSlot::Obj(_)
                     | ForwardSlot::KboardObj(_) => {
-                        forwarder.commit(store);
+                        forwarder.commit_raw(store);
                     }
                 }
             } else {
                 // This preserves LOCALIZED defcell/valcell identity. These
                 // storage setters do not evaluate watchers or Lisp forms.
                 self.obarray
-                    .set_canonical_value(CanonicalAccess::STORAGE, sym_id, value);
+                    .set_canonical_value_raw(CanonicalAccess::STORAGE, sym_id, value);
             }
         }
         if self.runtime_binding_has_projection(resolved) {
@@ -526,6 +564,10 @@ impl Context {
                     .and_then(|buffer| buffer.local_variable_binding_cell(resolved))
                     .unwrap_or(blv.defcell())
                     .cons_cdr()
+            } else if resolved == self.quit_flag_symbol {
+                self.obarray
+                    .canonical_value_raw(CanonicalAccess::STORAGE, resolved)
+                    .unwrap_or(Value::NIL)
             } else {
                 self.visible_runtime_variable_value_by_id_resolved(resolved)
                     .unwrap_or(Value::NIL)
@@ -667,7 +709,7 @@ impl Context {
                             resolved, stored, cur_val, alist, bindflag, false,
                         );
                         if let Some(buf) = self.edit.buffers.get_mut(buf_id) {
-                            buf.replace_local_var_alist(new_alist);
+                            buf.replace_local_var_alist(resolved, new_alist);
                         }
                         if self
                             .obarray
@@ -700,7 +742,7 @@ impl Context {
                     if let Some(buf_id) = self.edit.buffers.current_buffer_id()
                         && let Some(buf) = self.edit.buffers.get_mut(buf_id)
                     {
-                        buf.slots_mut()[slot.index()] = stored;
+                        buf.set_slot(slot, stored);
                         local_buffer = Some(buf_id);
                     }
                     stored
@@ -731,7 +773,9 @@ impl Context {
             }
         };
         let visible = if unbinding { Value::NIL } else { stored };
-        if let Some(buf_id) = local_buffer {
+        if bindflag != SetInternalBind::Set {
+            self.publish_let_binding_write_by_resolved_id(resolved, visible);
+        } else if let Some(buf_id) = local_buffer {
             self.publish_buffer_local_binding_write_by_resolved_id(buf_id, resolved, visible);
         } else {
             self.publish_runtime_binding_write_by_resolved_id(resolved, visible);
@@ -762,6 +806,7 @@ impl Context {
             return false;
         };
         self.push_specpdl_with(|| SpecBinding::Let {
+            display_dirty_on_unwind: false,
             sym_id,
             old_value: SavedBindingValue::from_plain(old),
         });
@@ -797,7 +842,7 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn publish_projected_binding_write(&mut self, resolved: SymId, value: Value) {
-        self.publish_runtime_binding_write_by_resolved_id(resolved, value);
+        self.publish_let_binding_write_by_resolved_id(resolved, value);
     }
 
     // A local restoration continues to display/runtime publication after the
@@ -807,7 +852,7 @@ impl Context {
     #[doc(hidden)]
     pub fn finish_local_binding_restoration(&mut self, sym_id: SymId, old_value: Value) {
         if self.runtime_binding_has_projection(sym_id) {
-            self.publish_runtime_binding_write_by_resolved_id(sym_id, old_value);
+            self.publish_let_binding_write_by_resolved_id(sym_id, old_value);
         }
         self.sync_user_test_gc_binding_by_id(sym_id);
     }
@@ -828,7 +873,11 @@ impl Context {
             // `SYMBOL_TRAPPED_WRITE`.  The flag sits on the slot in hand.
             let trapped = sym.trapped_write() == neovm_value::symbol::SymbolTrappedWrite::Trapped;
             debug_assert_eq!(trapped, self.watchers.has_watchers(sym_id));
-            self.push_specpdl_with(|| SpecBinding::Let { sym_id, old_value });
+            self.push_specpdl_with(|| SpecBinding::Let {
+                display_dirty_on_unwind: false,
+                sym_id,
+                old_value,
+            });
             if trapped {
                 self.run_specbind_watcher(sym_id, value, "let")?;
                 // `do_specbind` hands a trapped plain cell to `set_internal`,
@@ -870,6 +919,7 @@ impl Context {
                 .map(|buf| buf.get_undo_list())
                 .unwrap_or(Value::NIL);
             self.push_specpdl_with(|| SpecBinding::LetLocal {
+                display_dirty_on_unwind: false,
                 sym_id: resolved,
                 old_value,
                 buffer_id: buf_id,
@@ -907,6 +957,7 @@ impl Context {
             let owner = keyboard.binding_owner().expect("selected frame keyboard");
             let binding = KeyboardBinding {
                 sym_id: resolved,
+                display_dirty_on_unwind: false,
                 owner,
                 old_value: keyboard.get(),
             };
@@ -956,6 +1007,7 @@ impl Context {
                             .map(|b| b.slots()[off])
                             .unwrap_or(Value::NIL);
                         self.push_specpdl_with(|| SpecBinding::LetLocal {
+                            display_dirty_on_unwind: false,
                             sym_id: resolved,
                             old_value: old_val,
                             buffer_id: buf_id,
@@ -971,7 +1023,7 @@ impl Context {
                             Err(error) => return Err(forward_store_signal(error, value)),
                         };
                         if let Some(buf) = self.edit.buffers.get_mut(buf_id) {
-                            buf.slots_mut()[off] = stored;
+                            buf.set_slot(slot, stored);
                             // Always-local slots need no flag
                             // change; conditional slots already
                             // have the bit set (has_local check).
@@ -994,6 +1046,7 @@ impl Context {
                             Some(buf_fwd.default)
                         };
                         self.push_specpdl_with(|| SpecBinding::LetDefault {
+                            display_dirty_on_unwind: false,
                             sym_id: resolved,
                             old_value: SavedBindingValue::from_option(old_default),
                             buffer_id: SavedBufferId::from_option(buf_id_opt),
@@ -1052,12 +1105,14 @@ impl Context {
                 .has_per_buffer_binding(resolved, cur_val, alist);
             if has_local_binding {
                 self.push_specpdl_with(|| SpecBinding::LetLocal {
+                    display_dirty_on_unwind: false,
                     sym_id: resolved,
                     old_value: old_val,
                     buffer_id: buf_id,
                 });
             } else {
                 self.push_specpdl_with(|| SpecBinding::LetDefault {
+                    display_dirty_on_unwind: false,
                     sym_id: resolved,
                     old_value: SavedBindingValue::from_option(Some(old_val)),
                     buffer_id: SavedBufferId::from_option(Some(buf_id)),
@@ -1087,7 +1142,7 @@ impl Context {
                 false,
             );
             if let Some(buf) = self.edit.buffers.get_mut(buf_id) {
-                buf.replace_local_var_alist(new_alist);
+                buf.replace_local_var_alist(resolved, new_alist);
             }
             if self.runtime_binding_has_projection(resolved) {
                 self.publish_projected_binding_write(resolved, stored);
@@ -1105,6 +1160,7 @@ impl Context {
             .obarray
             .canonical_value(CanonicalAccess::STORAGE, resolved);
         self.push_specpdl_with(|| SpecBinding::Let {
+            display_dirty_on_unwind: false,
             sym_id: resolved,
             old_value: SavedBindingValue::from_option(old_value),
         });
@@ -1284,6 +1340,9 @@ impl Context {
                 binding.sym_id,
                 binding.old_value,
             );
+            if binding.display_dirty_on_unwind {
+                self.mark_redisplay_dirty_if_display_var_resolved(binding.sym_id);
+            }
         }
         Ok(())
     }
@@ -1325,7 +1384,9 @@ impl Context {
             return Ok(());
         }
         let (sym_id, old_value, originally_default_binding) = match self.specpdl.get(index) {
-            Some(SpecBinding::Let { sym_id, old_value }) => (*sym_id, old_value.get(), false),
+            Some(SpecBinding::Let {
+                sym_id, old_value, ..
+            }) => (*sym_id, old_value.get(), false),
             Some(SpecBinding::LetDefault {
                 sym_id, old_value, ..
             }) => (*sym_id, old_value.get(), true),
@@ -1398,6 +1459,7 @@ impl Context {
                 sym_id,
                 old_value,
                 buffer_id,
+                ..
             }) => (*sym_id, *old_value, *buffer_id),
             _ => return,
         };
@@ -1623,6 +1685,7 @@ impl Context {
             .enumerate()
             .filter_map(|(position, binding)| match binding {
                 SpecBinding::LetLocal {
+                    display_dirty_on_unwind,
                     sym_id,
                     old_value,
                     buffer_id,
@@ -1630,7 +1693,13 @@ impl Context {
                     .local_binding_value_for_thread_switch(*sym_id, *buffer_id)
                     .is_none() =>
                 {
-                    Some((position, *sym_id, *old_value, *buffer_id))
+                    Some((
+                        position,
+                        *display_dirty_on_unwind,
+                        *sym_id,
+                        *old_value,
+                        *buffer_id,
+                    ))
                 }
                 _ => None,
             })
@@ -1640,7 +1709,7 @@ impl Context {
         }
 
         let mut roots = UnwindVmRootsScope::enter(self);
-        for &(_, sym_id, old_value, _) in &preserved {
+        for &(_, _, sym_id, old_value, _) in &preserved {
             roots
                 .context()
                 .push_vm_frame_root(Value::from_sym_id(sym_id));
@@ -1650,11 +1719,12 @@ impl Context {
         // Entry can fail after earlier local entries were zapped. Restore
         // those copies on the error path too, without replacing any live
         // entry the simulated worker's own execution may have left behind.
-        for (position, sym_id, old_value, buffer_id) in preserved {
+        for (position, display_dirty_on_unwind, sym_id, old_value, buffer_id) in preserved {
             if let Some(binding) = roots.context().specpdl.get_mut(position)
                 && matches!(binding, SpecBinding::Nop)
             {
                 *binding = SpecBinding::LetLocal {
+                    display_dirty_on_unwind,
                     sym_id,
                     old_value,
                     buffer_id,
@@ -1935,7 +2005,11 @@ impl Context {
         policy: PoppedBindingPolicy,
     ) -> Result<(), Flow> {
         match binding {
-            SpecBinding::Let { sym_id, old_value } => {
+            SpecBinding::Let {
+                display_dirty_on_unwind,
+                sym_id,
+                old_value,
+            } => {
                 let old_value = old_value.get();
                 let still_plain = self
                     .obarray
@@ -1980,8 +2054,12 @@ impl Context {
                         neovm_value::symbol::SetInternalBind::Unbind,
                     )?;
                 }
+                if display_dirty_on_unwind {
+                    self.mark_redisplay_dirty_if_display_var_resolved(sym_id);
+                }
             }
             SpecBinding::LetLocal {
+                display_dirty_on_unwind,
                 sym_id,
                 old_value,
                 buffer_id,
@@ -2064,7 +2142,7 @@ impl Context {
                             false,
                         );
                         if let Some(buf) = self.edit.buffers.get_mut(buffer_id) {
-                            buf.replace_local_var_alist(new_alist);
+                            buf.replace_local_var_alist(sym_id, new_alist);
                         }
                     } else {
                         let _ = self
@@ -2075,10 +2153,16 @@ impl Context {
                     // The matching direct restoration must also repaint
                     // chrome within the current command, before later Lisp.
                     self.finish_local_binding_restoration(sym_id, old_value);
+                    if display_dirty_on_unwind {
+                        self.mark_buffer_redisplay_dirty_if_display_var_resolved(buffer_id, sym_id);
+                    }
                 }
             }
             SpecBinding::LetDefault {
-                sym_id, old_value, ..
+                display_dirty_on_unwind,
+                sym_id,
+                old_value,
+                ..
             } => {
                 let old_value = old_value.get();
                 self.restore_default_binding_by_id(
@@ -2086,6 +2170,9 @@ impl Context {
                     old_value,
                     neovm_value::symbol::SetInternalBind::Unbind,
                 )?;
+                if display_dirty_on_unwind {
+                    self.mark_redisplay_dirty_if_display_var_resolved(sym_id);
+                }
             }
             SpecBinding::LexicalEnv { old_lexenv } => {
                 // Mirrors GNU unbind_to for

@@ -339,18 +339,10 @@ impl FontMeasurementSnapshot {
             .with_fontset(frame, face, face_epoch);
             let _ = fonts.resolved_font_for_realized_face_char(ch, selection);
         }
-        let policy_requests: Vec<_> = requests
-            .iter()
-            .map(
-                |&(family, _foundry, ch, weight, slant, width, size, face)| {
-                    (family, ch, weight, slant, width, size, face)
-                },
-            )
-            .collect();
         let face_families: Vec<&str> = faces.iter().map(|face| face.font_family.as_ref()).collect();
         let policy = fonts.capture_worker_font_policy_for_faces_and_primary(
             &face_families,
-            &policy_requests,
+            &requests,
             budget.capture_bytes.saturating_sub(bytes),
         )?;
         bytes += policy.bytes();

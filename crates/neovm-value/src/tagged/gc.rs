@@ -1099,7 +1099,8 @@ pub struct TaggedHeap {
     /// is N-mutator ready. Appended after the frozen store ABI fields, so no
     /// pinned offset moves.
     overlay_serial: crate::heap_types::OverlaySerialCounter,
-    /// Retired-process and killed-buffer ephemeron records (memory_registry).
+    /// Retired-process, killed-buffer, deleted-frame, and deleted-window
+    /// ephemeron records (memory_registry).
     ephemeron_records: memory_registry::EphemeronRecords,
     /// Per-cycle collector-time bank. Trailing, so no pinned offset moves.
     cycle_time_bank: cycle_time_bank::GcCycleTimeBank,
@@ -1755,6 +1756,21 @@ impl TaggedHeap {
         addr >= self.dump_addr_lo
             && addr < self.dump_addr_hi
             && self.mapped_spans.contains_in_bounds(addr)
+    }
+
+    /// True if `value` is a mapped (pdump) cons cell covered by the active
+    /// dump barrier window (`partition_dump == true`).
+    ///
+    /// When this returns `true`, every `setcar`/`setcdr` store to `value` —
+    /// whether interpreted, bytecode, or JIT inline — is guaranteed to enter
+    /// `note_heap_write_slow` and trigger any registered mapped-cons watch.
+    #[inline(always)]
+    pub fn is_mapped_cons_value(&self, value: TaggedValue) -> bool {
+        if !self.partition_dump || !value.is_cons() {
+            return false;
+        }
+        let addr = value.bits() & !super::value::TAG_MASK;
+        self.is_mapped_addr(addr)
     }
 
     /// True if `value` is a mapped (pdump) object, checked exactly against
@@ -2683,8 +2699,8 @@ pub(crate) use mutator_registration::symbol_functions::boundary as function_boun
 pub use mutator_registration::{
     AllStopped, CollectionError, CollectionReport, FunctionActivation, FunctionError,
     FunctionSelection, KeeperSymbols, MinorCollectionError, Mode, Mutator, NumericAllocError,
-    NumericClass, OwnerRootSlot, ParallelExecutionAdmission, ParallelHeapEra, Phase,
-    PlainSymbolBacking, PollOutcome, RegistrationError, RendezvousError, Request, RunAccess,
+    NumericClass, OwnerReservesDrained, OwnerRootSlot, ParallelExecutionAdmission, ParallelHeapEra,
+    Phase, PlainSymbolBacking, PollOutcome, RegistrationError, RendezvousError, Request, RunAccess,
     RunSlice, Snapshot, SymbolHandle,
 };
 pub use mutator_registration::{
@@ -2749,7 +2765,7 @@ pub use jit_state::{
     HEAP_JIT_CONS_LIM, HEAP_JIT_FLOAT_CUR, HEAP_JIT_FLOAT_LIM, JitHeapState,
 };
 #[doc(hidden)]
-pub use owner_alloc_region::{ConsTailRefund, OwnerAllocRegion, OwnerRegionRefund};
+pub use owner_alloc_region::{ClosedBook, ConsTailRefund, OwnerAllocRegion, OwnerRegionRefund};
 /// Allocation regions: sources, give-back, exact counters, black across
 /// the phase flags, and the close at every collector entry.
 #[cfg(test)]

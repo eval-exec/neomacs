@@ -292,26 +292,80 @@ fn mutation_that_expires_behind_a_slow_read_is_never_executed() {
     );
 }
 
-#[cfg(not(target_os = "linux"))]
 #[test]
 fn private_selection_round_trips_owned_and_vacant_states() {
     let mut selection = PrivateSelection::default();
     assert_eq!(selection.load(), text_policy::TextRead::NoSelection);
+    assert_eq!(selection.owner(), SelectionOwner::None);
 
     selection.store(Some("selected"));
     assert_eq!(
         selection.load(),
         text_policy::TextRead::Text("selected".to_owned())
     );
+    assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
+
+    selection.store(Some(""));
+    assert_eq!(selection.load(), text_policy::TextRead::Text(String::new()));
+    assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
 
     selection.store(Some("reselected"));
     assert_eq!(
         selection.load(),
         text_policy::TextRead::Text("reselected".to_owned())
     );
+    assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
 
     selection.store(None);
     assert_eq!(selection.load(), text_policy::TextRead::NoSelection);
+    assert_eq!(selection.owner(), SelectionOwner::None);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wayland_primary_selection_falls_back_to_process_local_only_when_protocol_absent() {
+    let weston_globals = [
+        "wl_compositor",
+        "wl_data_device_manager",
+        "wl_seat",
+        "xdg_wm_base",
+    ];
+    let sway_globals = [
+        "wl_compositor",
+        "wl_data_device_manager",
+        "wl_seat",
+        "zwp_primary_selection_device_manager_v1",
+        "ext_data_control_manager_v1",
+    ];
+    assert!(!wayland_data_control::globals_advertise_primary_selection(
+        weston_globals
+    ));
+    assert!(wayland_data_control::globals_advertise_primary_selection(
+        sway_globals
+    ));
+
+    assert!(matches!(
+        WaylandPrimarySelection::from_protocol_support(
+            wayland_data_control::globals_advertise_primary_selection(sway_globals)
+        ),
+        WaylandPrimarySelection::Protocol
+    ));
+    let mut primary = WaylandPrimarySelection::from_protocol_support(
+        wayland_data_control::globals_advertise_primary_selection(weston_globals),
+    );
+    let WaylandPrimarySelection::ProcessLocal(selection) = &mut primary else {
+        panic!("expected process-local fallback when primary-selection protocol is absent");
+    };
+    assert_eq!(selection.owner(), SelectionOwner::None);
+    selection.store(Some("old"));
+    assert_eq!(
+        selection.load(),
+        text_policy::TextRead::Text("old".to_owned())
+    );
+    assert_eq!(selection.owner(), SelectionOwner::ThisProcess);
+    selection.store(None);
+    assert_eq!(selection.load(), text_policy::TextRead::NoSelection);
+    assert_eq!(selection.owner(), SelectionOwner::None);
 }
 
 /// GNU's NS port keeps PRIMARY in a private pasteboard instead of

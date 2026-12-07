@@ -43,7 +43,8 @@ const MMAP_MAGIC: [u8; 16] = *b"NEOMMAPDUMP\0\0\0\0\0";
 // (relocated value words, nil when never created), which moves every
 // bytecode extras region by 16 bytes.
 // v17: bytecode extras carry full-width depth and explicit parameter kind.
-const MMAP_FORMAT_VERSION: u32 = 17;
+// v18: sequential physical charset IDs invalidate old allocator snapshots.
+const MMAP_FORMAT_VERSION: u32 = 18;
 
 /// The address every production image plans to map at. Above the worst-case
 /// mmap_rnd_bits=32 PIE window top (0x6555_5555_4000) and the ASAN shadow
@@ -237,6 +238,16 @@ impl LoadedMmapImage {
             &self.mmap.bytes()
                 [section.offset as usize..section.offset as usize + section.len as usize],
         )
+    }
+
+    /// All validated section ranges, including duplicate kinds. The runtime
+    /// preflight must inspect every entry rather than the first-match view.
+    pub(crate) fn sections(&self) -> impl Iterator<Item = (u32, &[u8])> {
+        self.sections.iter().map(|section| {
+            let start = section.offset as usize;
+            let end = start + section.len as usize;
+            (section.kind, &self.mmap.bytes()[start..end])
+        })
     }
 
     /// Writable address of `kind`.

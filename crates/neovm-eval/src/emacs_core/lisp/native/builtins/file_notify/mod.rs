@@ -67,13 +67,6 @@ std::cfg_select! {
     _ => {}
 }
 
-#[cfg(all(
-    test,
-    any(target_os = "linux", target_os = "macos", target_os = "windows")
-))]
-#[path = "tests/native_runtime_test.rs"]
-mod native_runtime_test;
-
 thread_local! {
     static FILE_NOTIFY_STATE: HeapRegistrySlot<FileNotifyState> = HeapRegistrySlot::new(FileNotifyState::default());
 }

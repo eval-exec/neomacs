@@ -32,11 +32,22 @@ pub(super) fn eval_form(
     if !enabled() {
         return Ok(eval.eval_value(form).unwrap_or(Value::NIL));
     }
+    // GNU `dsafe__call` (`src/xdisp.c:3118-3119`): short-circuit to `nil`
+    // before binding when `inhibit-eval-during-redisplay` is non-nil.
+    static INHIBIT_EVAL_DURING_REDISPLAY: neovm_value::intern::WellKnown =
+        neovm_value::intern::WellKnown::InhibitEvalDuringRedisplay;
+    if eval
+        .visible_variable_value_or_nil_by_id(INHIBIT_EVAL_DURING_REDISPLAY.id())
+        .is_truthy()
+    {
+        return Ok(Value::NIL);
+    }
     // GNU xdisp.c dsafe__call binds these before installing its Qt condition
     // handler, even for Fformat_mode_line. Binding failures stay outside it.
     let count = eval.specpdl().len();
     eval.try_specbind_or_unwind_to(count, ModeLineSymbol::InhibitRedisplay.id(), Value::T)?;
     eval.try_specbind_or_unwind_to(count, ModeLineSymbol::InhibitQuit.id(), Value::T)?;
+    let redisplay_counter_before = eval.gnu_redisplay_counter();
     let condition_stack_base = eval.condition_stack_len();
     eval.push_condition_frame(ConditionFrame::ConditionCase {
         conditions: Value::T,
@@ -55,6 +66,17 @@ pub(super) fn eval_form(
     eval.truncate_condition_stack(condition_stack_base);
     let result = if result.is_err() {
         handle_error(eval, form, result)
+    } else {
+        result
+    };
+    // GNU `dsafe__call` (`src/xdisp.c:3132-3136`): abort to `top-level` if a
+    // nested redisplay advanced `redisplay_counter`, before unbinding.
+    let result = if result.is_ok() && eval.gnu_redisplay_counter() != redisplay_counter_before {
+        Err(Flow::throw_with_symbols(
+            Value::symbol("top-level"),
+            Value::NIL,
+            eval.symbol_mode(),
+        ))
     } else {
         result
     };

@@ -38,7 +38,9 @@ use super::buffer::{
 use super::edit_runtime::EditRuntime;
 use super::edit_transaction::TranspositionAnchorPolicy;
 use super::overlay::OverlayModificationHook;
-use super::position::{CharRange, EmacsBytePos, EmacsByteRange, LispCharPos1, TextPositionAnchor};
+use super::position::{
+    CharLen, CharPos0, CharRange, EmacsBytePos, EmacsByteRange, LispCharPos1, TextPositionAnchor,
+};
 use super::text::backend::ImplementedBufferTextBackendKind;
 use super::text_props::CasingPropertyMode;
 use super::undo::undo_list_boundary;
@@ -364,6 +366,30 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.record_undo_point_before_command(id)
     }
 
+    /// Record first-change before coding suppresses per-refill undo. The
+    /// final grouped insertion runs ordinary point recording afterward.
+    #[doc(hidden)]
+    pub fn prepare_coding_insert_undo(&mut self, id: BufferId) -> Option<()> {
+        self.manager.get_mut(id)?.undo_prepare_coding_insert();
+        Some(())
+    }
+
+    /// Record coding's grouped insertion after restoring its retained list.
+    #[doc(hidden)]
+    pub fn record_coding_insert_undo(
+        &mut self,
+        id: BufferId,
+        from: CharPos0,
+        produced: CharLen,
+    ) -> Option<()> {
+        let buffer = self.manager.get_mut(id)?;
+        buffer.undo_prepare_change(from);
+        let mut undo = buffer.get_undo_list();
+        super::undo::undo_list_record_insert(&mut undo, from, produced);
+        buffer.set_undo_list(undo);
+        Some(())
+    }
+
     #[inline]
     pub fn restore_buffer_emacs_byte_restriction(
         &mut self,
@@ -672,7 +698,7 @@ impl<'a> BufferManagerMut<'a> {
 
     #[inline]
     pub fn set_buffer_slot(&mut self, id: BufferId, slot: BufferSlot, value: Value) -> Option<()> {
-        self.manager.get_mut(id)?.slots_mut()[slot.index()] = value;
+        self.manager.get_mut(id)?.set_slot(slot, value);
         Some(())
     }
 
@@ -684,7 +710,7 @@ impl<'a> BufferManagerMut<'a> {
         value: Value,
     ) -> Option<()> {
         let buf = self.manager.get_mut(id)?;
-        buf.slots_mut()[slot.index()] = value;
+        buf.set_slot(slot, value);
         buf.set_slot_local_flag(slot, true);
         Some(())
     }

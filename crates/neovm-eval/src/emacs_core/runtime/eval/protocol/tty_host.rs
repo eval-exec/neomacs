@@ -87,6 +87,16 @@ pub trait TerminalHost {
         None
     }
 
+    /// Whether this host owns an interactive controlling TTY that supports
+    /// [`Self::run_emergency_escape`].
+    ///
+    /// Hosts that do not override [`Self::run_emergency_escape`] keep the
+    /// default `false`, so `decide_pending_quit` routes directly to GNU's
+    /// `force_quit_count` path (`src/keyboard.c:12712-12720`).
+    fn supports_emergency_escape(&self) -> bool {
+        false
+    }
+
     /// GNU `handle_interrupt` controlling-TTY emergency escape
     /// (`src/keyboard.c:12622-12711`): emit `reset_strings` and restore
     /// terminal modes, suspend with `SIGTSTP`, and on resume prompt for

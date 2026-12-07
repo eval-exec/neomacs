@@ -5,7 +5,7 @@
 //! display walk name the same boundary without reaching up into
 //! `crate::window`.
 
-use super::window_state::{SnapshotContentKind, WindowDisplaySnapshot};
+use super::window_state::{SnapshotContentKind, WindowDisplaySnapshot, WindowLayoutBackend};
 use neovm_edit::buffer::{BufferId, LispCharPos1};
 use neovm_edit::emacs_core::display_metrics::WindowId;
 use neovm_value::display_vocab::FrameId;
@@ -73,8 +73,8 @@ pub enum WindowLayoutQueryScope {
     /// Like [`Self::Rows`], but requests only row boundaries, heights,
     /// `line_number_cols`, and `eob_overlay_motion` (no per-character display
     /// points). On monospace TTY frames this enables
-    /// [`SnapshotContentKind::TtyRowGeometryOnly`]; GUI frames always produce
-    /// [`SnapshotContentKind::FullPresentation`].
+    /// [`SnapshotContentKind::TTY_ROW_GEOMETRY_ONLY`]; on GUI frames it stays
+    /// on [`SnapshotContentKind::FullPresentation`] (`vertical-motion`).
     RowGeometry {
         start: LispCharPos1,
         count: std::num::NonZeroUsize,
@@ -102,25 +102,57 @@ pub enum WindowLayoutQueryScope {
         height: std::num::NonZeroUsize,
         stop_after: LispCharPos1,
     },
+    /// Like [`Self::Pixels`], requesting only row boundaries, pixel `y`, pixel
+    /// `height`, `line_number_cols`, and `eob_overlay_motion` (no glyph rows or
+    /// per-character display points; GNU `it->glyph_row == NULL`).
+    PixelsGeometry {
+        start: LispCharPos1,
+        height: std::num::NonZeroUsize,
+    },
+    /// Like [`Self::PixelsUntil`], requesting only pixel row geometry without
+    /// glyph rows or per-character display points.
+    PixelsGeometryUntil {
+        start: LispCharPos1,
+        height: std::num::NonZeroUsize,
+        stop_after: LispCharPos1,
+    },
 }
 
 impl WindowLayoutQueryScope {
-    /// Snapshot content kind required to satisfy this query scope on a
-    /// monospace TTY frame (when `window_system` and font metrics are absent).
-    /// Graphical frames always require [`SnapshotContentKind::FullPresentation`].
-    pub const fn tty_content_kind(self) -> SnapshotContentKind {
-        match self {
-            Self::RowGeometry { .. } | Self::RowGeometryUntil { .. } => {
-                SnapshotContentKind::TtyRowGeometryOnly
-            }
-            Self::Rows { .. } | Self::RowsUntil { .. } => {
-                SnapshotContentKind::TtyGeometryWithPoints
-            }
-            Self::Viewport
-            | Self::Position { .. }
-            | Self::TextExtent { .. }
-            | Self::Pixels { .. }
-            | Self::PixelsUntil { .. } => SnapshotContentKind::FullPresentation,
+    /// Snapshot content kind required to satisfy this query scope for `backend`.
+    pub const fn content_kind(self, backend: WindowLayoutBackend) -> SnapshotContentKind {
+        match backend {
+            WindowLayoutBackend::GraphicalPixels => match self {
+                // Scope GUI geometry-only strictly to pixel-based scroll paging.
+                // Keep `RowGeometry` / `RowGeometryUntil` (`vertical-motion`) on
+                // `FullPresentation`.
+                Self::PixelsGeometry { .. } | Self::PixelsGeometryUntil { .. } => {
+                    SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY
+                }
+                Self::Viewport
+                | Self::Position { .. }
+                | Self::TextExtent { .. }
+                | Self::Rows { .. }
+                | Self::RowsUntil { .. }
+                | Self::RowGeometry { .. }
+                | Self::RowGeometryUntil { .. }
+                | Self::Pixels { .. }
+                | Self::PixelsUntil { .. } => SnapshotContentKind::FullPresentation,
+            },
+            WindowLayoutBackend::TerminalCells => match self {
+                Self::RowGeometry { .. }
+                | Self::RowGeometryUntil { .. }
+                | Self::PixelsGeometry { .. }
+                | Self::PixelsGeometryUntil { .. } => SnapshotContentKind::TTY_ROW_GEOMETRY_ONLY,
+                Self::Rows { .. } | Self::RowsUntil { .. } => {
+                    SnapshotContentKind::TTY_GEOMETRY_WITH_POINTS
+                }
+                Self::Viewport
+                | Self::Position { .. }
+                | Self::TextExtent { .. }
+                | Self::Pixels { .. }
+                | Self::PixelsUntil { .. } => SnapshotContentKind::FullPresentation,
+            },
         }
     }
 }

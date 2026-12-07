@@ -7,7 +7,6 @@ use std::{cell::Cell, rc::Rc};
 /// `(:case header-toggles-hscroll :ph-calls 3 :ph-inhibit (t t t) :hscroll 0 :win-end-cached 38)`
 #[test]
 fn class4_physical_hscroll_retry_publishes_with_last_header_and_quiesces() {
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, _, window) =
         incr_editing_frame("abcdefghij\nsecond complete body row\n", 800, 240);
     realize_test_gui_frame(&mut eval, frame);
@@ -107,7 +106,6 @@ fn class4_physical_hscroll_retry_publishes_with_last_header_and_quiesces() {
 /// the deleted frame's pending demand, and preserve the sibling live frame's.
 #[test]
 fn no_safe_deleted_frame_settles_without_accepting_and_preserves_other_frame() {
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let (mut eval, doomed_frame, buffer, _window) =
         incr_editing_frame("doomed frame body\n", 800, 240);
     realize_test_gui_frame(&mut eval, doomed_frame);

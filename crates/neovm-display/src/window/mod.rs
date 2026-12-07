@@ -82,7 +82,7 @@ pub use part::{
     PosnArea, TextAreaCoordinate, WindowChromeLine, WindowCoordinate, WindowPart,
     WindowPartGeometry,
 };
-use sibling_layout::{ChildExtent, sibling_bounds};
+use sibling_layout::{AxisStepPx, ChildExtent, sibling_bounds, sibling_bounds_with_step};
 pub(crate) use split::{CombinationLimit, DeleteOutcome, DeleteResize, SplitAttachment};
 
 mod display_ext;
@@ -122,8 +122,9 @@ pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
 };
 
 pub use neovm_eval::emacs_core::eval::data::window_state::{
-    DeletedWindowRecord, FrameDeletion, FrameDeletionSelectionPolicy, NavigationIntentToken,
-    SelectedFrameAfterDeletion, WindowPresentationSnapshot,
+    DeletedFrameGeometry, DeletedFrameTombstone, DeletedWindowRecord, FrameDeletion,
+    FrameDeletionSelectionPolicy, NavigationIntentToken, SelectedFrameAfterDeletion,
+    WindowPresentationSnapshot,
 };
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
     FramePresentationState, PendingContentTransitionIntents, PendingIntentLedger,
@@ -132,7 +133,9 @@ pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
 
 static_assertions::assert_eq_size!(WindowSequenceOrigin, WindowId);
 
-pub use neovm_value::display_vocab::{FrameId, GuiResizeRequestId};
+pub use neovm_value::display_vocab::{
+    FrameId, GuiResizeRequestId, NativeFrameInsets, WindowMoveNotify,
+};
 
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::GuiResizeDelivery;
 pub use neovm_eval::emacs_core::eval::data::window_state::{
@@ -328,7 +331,8 @@ pub use neovm_eval::emacs_core::eval::data::window_state::{
 };
 
 pub use neovm_eval::emacs_core::eval::data::layout_input::{
-    BufferLayoutInputState, LayoutPrefixInputs, WindowDisplaySnapshotFreshness,
+    BufferLayoutInputState, DisplayVarFingerprint, LayoutPrefixInputs, SkipDisplayVarFingerprint,
+    WindowDisplaySnapshotFreshness,
 };
 pub(crate) use neovm_eval::emacs_core::eval::data::layout_input::{
     FontificationHookIdentity, LayoutPrefixInput, WindowBufferLayoutInputState,
@@ -515,9 +519,10 @@ pub use neomacs_display_protocol::posn_object_extent::PosnPointRole as DisplayPo
 
 pub use neovm_eval::emacs_core::eval::data::window_state::{
     CompletedEobOverlayMotionExtent, DisplayPointSnapshot, DisplayRowEndSource, DisplayRowSnapshot,
-    EobOverlayMotionCoverage, FringeBitmapIndex, PresentedBodyRowSnapshot,
+    EobOverlayMotionCoverage, FringeBitmapIndex, GeometrySnapshotDetail, PresentedBodyRowSnapshot,
     PresentedDisplayStringGlyph, PresentedWindowChromeString, PresentedWindowChromeStrings,
     PresentedWindowDisplayStrings, RowFringeBitmaps, RowOverlayArrowBitmap, SnapshotContentKind,
+    WindowLayoutBackend,
 };
 
 pub use neovm_eval::emacs_core::eval::data::window_state::WindowSnapshotRowAtY;
@@ -666,6 +671,9 @@ impl WindowLayoutAttemptFreshness {
                 expected_after.source_buffer =
                     Self::late_chrome_source(&self.source_buffer, &after.source_buffer);
                 expected_after.source_layout_variables = after.source_layout_variables;
+                expected_after.body_redisplay = self
+                    .body_redisplay
+                    .with_late_chrome_display_var(after.body_redisplay);
                 // Late edits can move the existing start/point markers. Scroll
                 // settings, partitions and allocated capacity remain strict.
                 expected_after.window.window_start = after.window.window_start;
@@ -848,15 +856,13 @@ fn make_split_sibling(
         *history = WindowHistoryState::default();
         *position_markers = WindowPositionMarkerState::Detached;
         *window_end = WindowEndState::Unrecorded;
-        if neovm_eval::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-            // GNU make_window starts old_buffer NIL and change_stamp zero.
-            // A cloned decoration is not a recorded redisplay epoch: the new
-            // leaf must run its first buffer-change callback even when it
-            // shows the reference's buffer. Each frame's exclusive mutator
-            // owns these numeric IDs/stamps; no shared Lisp state is added.
-            *old_buffer = None;
-            *change_stamp = None;
-        }
+        // GNU make_window starts old_buffer NIL and change_stamp zero.
+        // A cloned decoration is not a recorded redisplay epoch: the new
+        // leaf must run its first buffer-change callback even when it
+        // shows the reference's buffer. Each frame's exclusive mutator
+        // owns these numeric IDs/stamps; no shared Lisp state is added.
+        *old_buffer = None;
+        *change_stamp = None;
         if !same_buffer {
             *window_start = LispCharPos1::ONE;
             *point = LispCharPos1::ONE;
@@ -1652,6 +1658,15 @@ pub(crate) fn window_resize_apply_total(
 }
 
 fn window_subtree_bounds_match(tree: &WindowTree, window: WindowId, bounds: Rect) -> bool {
+    window_subtree_bounds_match_with_step(tree, window, bounds, AxisStepPx::PIXELWISE)
+}
+
+fn window_subtree_bounds_match_with_step(
+    tree: &WindowTree,
+    window: WindowId,
+    bounds: Rect,
+    step: AxisStepPx,
+) -> bool {
     let Some(node) = tree.find(window) else {
         return true;
     };
@@ -1665,11 +1680,22 @@ fn window_subtree_bounds_match(tree: &WindowTree, window: WindowId, bounds: Rect
     children
         .iter()
         .copied()
-        .zip(tree.sibling_bounds_of(window, bounds))
-        .all(|(child, child_bounds)| window_subtree_bounds_match(tree, child, child_bounds))
+        .zip(tree.sibling_bounds_of_with_step(window, bounds, step))
+        .all(|(child, child_bounds)| {
+            window_subtree_bounds_match_with_step(tree, child, child_bounds, step)
+        })
 }
 
 fn resize_window_subtree(tree: &mut WindowTree, window: WindowId, bounds: Rect) {
+    resize_window_subtree_with_step(tree, window, bounds, AxisStepPx::PIXELWISE);
+}
+
+fn resize_window_subtree_with_step(
+    tree: &mut WindowTree,
+    window: WindowId,
+    bounds: Rect,
+    step: AxisStepPx,
+) {
     let Some(node) = tree.find_mut(window) else {
         return;
     };
@@ -1680,9 +1706,9 @@ fn resize_window_subtree(tree: &mut WindowTree, window: WindowId, bounds: Rect) 
     }
     for (child, child_bounds) in children
         .into_iter()
-        .zip(tree.sibling_bounds_of(window, bounds))
+        .zip(tree.sibling_bounds_of_with_step(window, bounds, step))
     {
-        resize_window_subtree(tree, child, child_bounds);
+        resize_window_subtree_with_step(tree, child, child_bounds, step);
     }
 }
 

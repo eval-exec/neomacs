@@ -150,8 +150,20 @@ impl SuffixLiteral {
             SparseAsciiFastmap::Two(b0, b1) => memchr::memchr2(b0, b1, chunk),
             SparseAsciiFastmap::Three(b0, b1, b2) => memchr::memchr3(b0, b1, b2, chunk),
         };
+        const QUIT_POLL_BYTES: usize = 65_536;
         let mut next = start;
+        let mut polled = 0usize;
         while next < stop {
+            if polled >= QUIT_POLL_BYTES {
+                polled = 0;
+                if !matches!(
+                    neovm_value::quit::poll_quit_for_leaf(),
+                    neovm_value::quit::LeafQuitPoll::Continue
+                ) {
+                    return SuffixSearch::Unavailable;
+                }
+            }
+            let iter_start = next;
             let (first, second) = text.chunks(next, stop);
             let found = find_suffix(first)
                 .or_else(|| find_suffix(second).map(|relative| first.len() + relative));
@@ -160,6 +172,7 @@ impl SuffixLiteral {
             };
             let suffix_at = next + relative;
             next = suffix_at + 1;
+            polled += next - iter_start;
             // The first canonical character is non-ASCII. Under AsciiOnly
             // its source must be non-ASCII too: suffix-dense ASCII stretches
             // can therefore reject each hit without decoding or translating.
@@ -168,7 +181,9 @@ impl SuffixLiteral {
                 // memchr calls for each q in q^N would cost more than the
                 // original first-character fastmap scan. The next possible
                 // non-ASCII prefix starts at the first high-bit byte.
+                let before_skip = next;
                 next = next_non_ascii(text, next, stop);
+                polled += next - before_skip;
                 continue;
             }
             let Some(candidate) = re_prev_char_start(text, suffix_at, true) else {

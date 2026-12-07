@@ -57,13 +57,17 @@ impl fmt::Display for InvalidPresentationTarget {
 
 impl std::error::Error for InvalidPresentationTarget {}
 
-/// Optimized build profiles accepted by the physical-GPU acceptance test.
+/// Build-profile identities retained in native-video artifacts.
+/// New physical-GPU acceptance runs require shipping release profiles at
+/// profile epoch 2 or later. Earlier release names had different codegen meanings.
 /// Unknown/custom profiles are rejected because their optimization settings
 /// cannot be inferred safely from a name.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum NativeVideoBuildProfile {
     Release,
+    Dist,
+    DistPgo,
     Profiling,
     ReleasePgo,
     ReleasePgoProfiling,
@@ -71,20 +75,45 @@ pub(crate) enum NativeVideoBuildProfile {
 
 impl NativeVideoBuildProfile {
     pub(crate) fn from_version(version: &str) -> Result<Self, String> {
-        let profile = version
+        crate::harness::ensure_uninstrumented_editor_version(version)?;
+        let build = version
             .lines()
             .find_map(|line| line.strip_prefix("Build: "))
-            .and_then(|line| line.split_whitespace().next())
             .ok_or_else(|| "Neomacs --version did not report a build profile".to_owned())?;
-        match profile {
-            "release" => Ok(Self::Release),
-            "profiling" => Ok(Self::Profiling),
-            "release-pgo" => Ok(Self::ReleasePgo),
-            "release-pgo-profiling" => Ok(Self::ReleasePgoProfiling),
-            profile => Err(format!(
-                "sustained native-video performance requires an optimized release profile, got {profile:?}"
-            )),
+        let (name, rest) = build.split_once(' ').unwrap_or((build, ""));
+        let profile = match name {
+            "release" => Self::Release,
+            "release-pgo" => Self::ReleasePgo,
+            name => {
+                return Err(format!(
+                    "sustained native-video performance requires a shipping release or release-pgo profile, got {name:?}"
+                ));
+            }
+        };
+        let old_profile_meaning = || {
+            "sustained native-video performance requires profile-epoch 2 or later: release used the fast development profile before epoch 2; rebuild the shipping executable".to_owned()
+        };
+        let epoch_and_target = rest
+            .strip_prefix("(profile-epoch ")
+            .ok_or_else(old_profile_meaning)?;
+        let (epoch, target) = epoch_and_target.split_once(") for ").ok_or_else(|| {
+            "Neomacs --version reported malformed profile-epoch metadata".to_owned()
+        })?;
+        if epoch.is_empty()
+            || !epoch.bytes().all(|byte| byte.is_ascii_digit())
+            || target.trim().is_empty()
+        {
+            return Err(
+                "Neomacs --version reported malformed numeric profile-epoch metadata".to_owned(),
+            );
         }
+        let epoch = epoch.parse::<u64>().map_err(|_| {
+            "Neomacs --version reported an out-of-range numeric profile-epoch".to_owned()
+        })?;
+        if epoch < 2 {
+            return Err(old_profile_meaning());
+        }
+        Ok(profile)
     }
 }
 

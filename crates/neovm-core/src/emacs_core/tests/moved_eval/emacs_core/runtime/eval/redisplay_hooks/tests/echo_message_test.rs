@@ -2,9 +2,9 @@
 //! geometry planning/commit, and display acceptance. Only glyph measurement is
 //! supplied by the typed frontend seam; the real renderer is covered by the
 //! existing live GNU echo-grow/clear oracle. State is exclusive to one Context.
+use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::data::window_state::Window;
 use crate::emacs_core::eval::redisplay_hooks::RedisplayMiniGeometrySource;
-use crate::emacs_core::eval::{Context, RedisplayHookPolicyGuard};
 use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
 use neovm_edit::emacs_core::display_metrics::WindowId;
 use neovm_value::display_vocab::FrameId;
@@ -108,7 +108,6 @@ fn assert_frame_targets(eval: &Context, frame: FrameId, mini: WindowId, targets:
 
 #[test]
 fn gnu_message_growth_prepares_before_pre_callback_and_rearms_next_pass() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, desired, paints) = fixture();
     desired.set(3.0);
     let value = eval
@@ -130,7 +129,6 @@ fn gnu_message_growth_prepares_before_pre_callback_and_rearms_next_pass() {
 
 #[test]
 fn gnu_message_clear_prepares_shrink_before_pre_and_rearms_next_pass() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, desired, paints) = fixture();
     desired.set(3.0);
     eval.eval_str(r#"(message "first\nsecond\nthird\nfourth")"#)
@@ -164,7 +162,6 @@ fn gnu_message_clear_prepares_shrink_before_pre_and_rearms_next_pass() {
 
 #[test]
 fn gnu_same_height_and_inhibited_messages_do_not_run_complete_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, _, _, desired, paints) = fixture();
     eval.eval_str(r#"(message "single line")"#)
         .expect("same height");
@@ -181,7 +178,6 @@ fn gnu_same_height_and_inhibited_messages_do_not_run_complete_redisplay() {
 
 #[test]
 fn gnu_message_sizing_throw_restores_source_callback_and_propagates_flow() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, _, paints) = fixture();
     let caller = eval.edit.buffers.current_buffer_id();
     let source = eval
@@ -215,16 +211,4 @@ fn gnu_message_sizing_throw_restores_source_callback_and_propagates_flow() {
     assert!(!eval.gnu_redisplay_hooks_active());
     assert_eq!(eval.gnu_redisplay_hooks_accepted_serial(), serial);
     assert_eq!(paints.get(), 0);
-}
-
-#[test]
-fn legacy_message_growth_preserves_deferred_redisplay_policy() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
-    let (mut eval, _, _, desired, paints) = fixture();
-    paints.set(0);
-    desired.set(3.0);
-    eval.eval_str(r#"(message "first\nsecond\nthird")"#)
-        .expect("legacy message");
-    assert_eq!(paints.get(), 0);
-    assert!(pre_targets(&eval).is_empty());
 }

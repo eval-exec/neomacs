@@ -81,7 +81,7 @@ fn colrv1_emoji_cells_are_painted_in_color() {
         .unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/colrv1-emoji/init.el");
     let mut plan = GuiTestPlan::new(
         backend,

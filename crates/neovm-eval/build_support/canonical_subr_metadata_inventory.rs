@@ -25,6 +25,8 @@ const CONSTRUCTORS: &[&str] = &[
     "fixed4(name: &'static str, function: SubrFn4, minimum: FixedMin4) -> Self",
     "fixed5(name: &'static str, function: SubrFn5, minimum: FixedMin5) -> Self",
     "fixed6(name: &'static str, function: SubrFn6, minimum: FixedMin6) -> Self",
+    "fixed7(name: &'static str, function: SubrFn7, minimum: FixedMin7) -> Self",
+    "fixed8(name: &'static str, function: SubrFn8, minimum: FixedMin8) -> Self",
     "native(name: &'static str, function: SubrFn, arity: SubrArity) -> Self",
     "evaluator(name: &'static str, arity: SubrArity, dispatch_kind: SubrDispatchKind) -> Self",
 ];
@@ -258,7 +260,7 @@ mod tests {
         validate_source(REAL).unwrap();
         assert_eq!(
             (BUILDERS.len(), CONSTRUCTORS.len(), OBSERVERS.len()),
-            (5, 10, 8)
+            (5, 12, 8)
         );
     }
 

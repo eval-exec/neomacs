@@ -145,6 +145,11 @@ const EXCEPTIONS: &[Exception] = &[
         argument: "&cargo_bin",
         reason: "cargo metadata query for the dependency ratchet, not an editor",
     },
+    Exception {
+        path_suffix: "divergence/gc_memory_modules.rs",
+        argument: "\"cargo\"",
+        reason: "cargo build of the neovm-test-module cdylib that both editors load, not an editor",
+    },
 ];
 
 /// A reviewed match that is fixture source text rather than a spawn.

@@ -29,3 +29,6 @@ mod selinux_strict_edge_semantics;
 mod size_human_readable_strict_edge_semantics;
 mod times_strict_edge_semantics;
 mod truename_equal_strict_edge_semantics;
+mod unibyte_read;
+
+mod visit_format_completion;

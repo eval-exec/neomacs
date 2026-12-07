@@ -2269,3 +2269,82 @@ mod prepared_mule;
 #[cfg(test)]
 #[path = "positioned_symbol_test.rs"]
 mod positioned_symbol_test;
+
+// Explicit bounded divergence for non-progressing translation tables; GNU is not run.
+#[test]
+fn empty_translation_from_signals_bounded_decode_error() {
+    crate::test_utils::init_test_tracing();
+    let result = crate::test_utils::runtime_startup_eval_one(
+        r#"
+(let ((table (make-char-table 'translation-table)))
+  (aset table ?a (list (cons [] ?Q)))
+  (let ((standard-translation-table-for-decode table)
+        (enable-character-translation t))
+    (mapcar
+     (lambda (coding)
+       (condition-case e
+           (string-to-list
+            (decode-coding-string
+             (concat (if (eq coding 'emacs-mule-unix)
+                         (unibyte-string #xff)
+                       (unibyte-string #xc3 #xa9))
+                     "abcd")
+             coding))
+         (error e)))
+     '(emacs-mule-unix utf-8-unix))))
+"#,
+    );
+    assert_eq!(
+        result,
+        "OK ((error \"Character translation made no progress (empty FROM vector)\") (error \"Character translation made no progress (empty FROM vector)\"))",
+    );
+}
+
+#[test]
+fn emacs_mule_translation_full_carry_signals_bounded_decode_error() {
+    crate::test_utils::init_test_tracing();
+    let result = crate::test_utils::runtime_startup_eval_one(
+        r#"
+(let ((table (make-char-table 'translation-table))
+      (long-from (make-vector 17000 ?a)))
+  (aset table ?a (list (cons long-from ?Q)))
+  (let ((standard-translation-table-for-decode table)
+        (enable-character-translation t))
+    (list
+     ;; Actual Mule carry blocks with encoded input still remaining. Before
+     ;; the error policy the U+0400 tail split into raw D0 and raw80 bytes.
+     (condition-case e
+         (length (decode-coding-string
+                  (concat (unibyte-string #xff) (make-string 17010 ?a)
+                          (string #x400) (unibyte-string #xfe))
+                  'emacs-mule-unix))
+       (error e))
+     ;; Whole-string UTF8 decoding remains finite and accepts the long rule.
+     (let ((s (decode-coding-string
+               (concat (unibyte-string #xc3 #xa9) (make-string 17010 ?a))
+               'utf-8-unix)))
+       (list (length s) (string-to-list (substring s 0 3))))
+     ;; No global length ban: an unused long rule changes neither path.
+     (progn
+       (aset table ?a nil)
+       (aset table ?z (list (cons long-from ?Q)))
+       (mapcar
+        (lambda (coding)
+          (string-to-list
+           (decode-coding-string
+            (concat (if (eq coding 'emacs-mule-unix)
+                        (unibyte-string #xff)
+                      (unibyte-string #xc3 #xa9))
+                    "abcd")
+            coding)))
+        '(emacs-mule-unix utf-8-unix))))))
+"#,
+    );
+    assert_eq!(
+        result,
+        "OK ((error \"Character translation made no progress (workspace carryover)\") (12 (233 81 97)) ((4194303 97 98 99 100) (233 97 98 99 100)))",
+    );
+}
+
+#[path = "postread_panic_cleanup.rs"]
+mod postread_panic_cleanup;

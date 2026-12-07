@@ -2,11 +2,14 @@
 pub(crate) mod between_commands;
 pub(crate) mod capability;
 pub(crate) mod driver_core;
+pub(crate) mod escape_class;
 pub(crate) mod keeper_custody;
 pub(crate) mod keeper_driver;
 pub(crate) mod live_admission;
 pub(crate) mod owned_source;
+pub(crate) mod owner_book;
 pub(crate) mod owner_local;
+pub(crate) mod owner_reserve_hub;
 mod quit_requester;
 pub(crate) mod serial_detach;
 pub(crate) mod serial_park;
@@ -52,6 +55,9 @@ mod owner_local_tests;
 #[cfg(test)]
 #[path = "../tests/owner_slab_lease_test.rs"]
 mod owner_slab_lease_tests;
+#[cfg(test)]
+#[path = "tests/p1_atomicity_test.rs"]
+mod p1_atomicity_tests;
 #[cfg(test)]
 #[path = "tests/parallel_select_wait_test.rs"]
 mod parallel_select_wait_tests;

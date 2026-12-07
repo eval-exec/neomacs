@@ -248,6 +248,14 @@ impl Control {
     fn queued_native_work(_: &SchedulerState) -> NativeWork {
         unreachable!("compile-only queued native work check")
     }
+
+    fn wait_metadata_changed_timeout<'a>(
+        &'a self,
+        _: MutexGuard<'a, SchedulerState>,
+        _: std::time::Duration,
+    ) -> MutexGuard<'a, SchedulerState> {
+        unreachable!("compile-only metadata condvar wait")
+    }
 }
 
 #[path = "../../../neovm-eval/src/emacs_core/runtime/eval/green/scheduler/completion_exit.rs"]

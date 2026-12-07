@@ -125,6 +125,10 @@ pub(crate) use self::lexenv_cache::LexenvAssqCache;
 pub(crate) use callback::{CheckedNativeCallback, native_callback_cache_enabled};
 pub(crate) mod parallel_entry;
 #[doc(hidden)]
+pub use frame_host::{HostFrameError, HostRouteTier};
+#[doc(hidden)]
+pub use green::{ParallelTarget, SerialTurnId, ThreadKey};
+#[doc(hidden)]
 pub use parallel_entry::source_entry::{
     SourceModuleObservation, install_source_module_scope_probe, source_module_observation,
 };
@@ -458,17 +462,31 @@ struct RedisplaySignature {
     fontset_generation: u64,
     compositor_scrolling_enabled: bool,
     compositor_pixel_scroll: bool,
+    /// Presence tag for `active_minibuffer_window` (packed into the bool
+    /// padding alongside `compositor_pixel_scroll` so `other_visible_frames`
+    /// keeps `Option<RedisplaySignature>` at its exact 288-byte footprint and
+    /// shifts zero `Context` offsets).
+    has_active_minibuffer_window: bool,
     input_checkpoint: Vec<neomacs_display_protocol::input_progress::InputCheckpoint>,
     selected_frame: Option<u64>,
     selected_window: Option<u64>,
     current_buffer: Option<u64>,
     current_message: Option<neovm_value::heap_types::LispString>,
-    active_minibuffer_window: Option<u64>,
+    /// `0` when `has_active_minibuffer_window == false`.
+    active_minibuffer_window: u64,
     minibuffer_selected_window: Option<u64>,
     face_change_count: u64,
     redisplay_generation: u64,
     frame: Option<RedisplayFrameSignature>,
+    /// All other redisplayable visible frames (`frame_redisplay_p`), in
+    /// deterministic `frame_list()` order (`None` without allocation in the
+    /// single-frame common case). Ensures non-chrome `let`-bound display-var
+    /// changes in a non-selected visible frame's buffer still trigger redisplay.
+    other_visible_frames: Option<Box<Vec<RedisplayFrameSignature>>>,
 }
+
+#[cfg(target_pointer_width = "64")]
+static_assertions::const_assert_eq!(std::mem::size_of::<Option<RedisplaySignature>>(), 288);
 
 /// Revision of GNU's frame menu-bar rebuild boundary.
 ///
@@ -526,7 +544,15 @@ impl RedisplaySignature {
         field!(selected_window);
         field!(current_buffer);
         field!(current_message);
-        field!(active_minibuffer_window);
+        if (
+            self.has_active_minibuffer_window,
+            self.active_minibuffer_window,
+        ) != (
+            other.has_active_minibuffer_window,
+            other.active_minibuffer_window,
+        ) {
+            moved.push("active_minibuffer_window".to_string());
+        }
         field!(minibuffer_selected_window);
         field!(face_change_count);
         field!(redisplay_generation);
@@ -554,10 +580,16 @@ impl RedisplaySignature {
                     if wa.old_point != wb.old_point {
                         moved.push(format!("window[{index}].old_point"));
                     }
+                    if wa.window_display_table != wb.window_display_table {
+                        moved.push(format!("window[{index}].window_display_table"));
+                    }
                     match (&wa.buffer, &wb.buffer) {
                         (Some(ba), Some(bb)) => {
                             if ba.layout != bb.layout {
                                 moved.push(format!("window[{index}].buffer.layout"));
+                            }
+                            if ba.display_vars != bb.display_vars {
+                                moved.push(format!("window[{index}].buffer.display_vars"));
                             }
                             if ba.save_modified_tick != bb.save_modified_tick
                                 || ba.autosave_modified_tick != bb.autosave_modified_tick
@@ -583,6 +615,9 @@ impl RedisplaySignature {
             (a, b) if a.is_some() != b.is_some() => moved.push("frame".to_string()),
             _ => {}
         }
+        if self.other_visible_frames != other.other_visible_frames {
+            moved.push("other_visible_frames".to_string());
+        }
         moved
     }
 }
@@ -601,6 +636,7 @@ struct RedisplayWindowSignature {
     layout: crate::emacs_core::eval::data::window_state::WindowLayoutInputState,
     window_end: crate::emacs_core::eval::data::window_state::WindowEndState,
     old_point: LispCharPos1,
+    window_display_table: crate::emacs_core::eval::data::layout_input::SkipDisplayVarFingerprint,
     buffer: Option<RedisplayBufferSignature>,
 }
 
@@ -608,6 +644,7 @@ struct RedisplayWindowSignature {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 struct RedisplayBufferSignature {
     layout: crate::emacs_core::eval::data::layout_input::BufferLayoutInputState,
+    display_vars: crate::emacs_core::eval::data::layout_input::SkipDisplayVarFingerprint,
     save_modified_tick: i64,
     autosave_modified_tick: i64,
     point: CharPos0,
@@ -786,33 +823,19 @@ pub(crate) fn register_global_subr_entry(sym_id: SymId, entry: SubrEntry) {
     callback::publish_native_registration();
 }
 
-/// Look up a subr entry by SymId.
-/// The builtins `Vm::dispatch_vm_builtin_unrooted` implements at VM level
-/// (they need `&mut Vm`); every other registered `Builtin` subr may be
-/// called straight off the bytecode stack. Single source for both the
-/// registration-time projection and the VM's by-id check.
-pub(crate) const VM_SPECIAL_BUILTIN_NAMES: [&str; 13] = [
-    "call-interactively",
-    "start-kbd-macro",
-    "end-kbd-macro",
-    "call-last-kbd-macro",
-    "execute-kbd-macro",
-    "garbage-collect",
-    "mapatoms",
-    "maphash",
-    "store-kbd-macro-event",
-    "cancel-kbd-macro-events",
-    "%%defvar",
-    "%%defconst",
-    "%%unimplemented-elc-bytecode",
-];
+/// VM-internal operations with exact operands rather than registered native
+/// calling conventions. Ordinary builtins, including callback drivers, use
+/// their registered function and physical width. Single source for both the
+/// registration-time exclusion and the VM's internal by-id check.
+pub(crate) const VM_SPECIAL_BUILTIN_NAMES: [&str; 3] =
+    ["%%defvar", "%%defconst", "%%unimplemented-elc-bytecode"];
 
 /// How the bytecode interpreter runs a `CallBuiltinSym` for one symbol —
 /// the analogue of GNU `exec_byte_code`'s dedicated `CASE`s for the inline
 /// opcodes (`Bpoint`, `Bcurrent_buffer`, ...), decided once at registration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum InlineSubrKind {
-    /// Not a plain builtin (VM-special, Lisp-only, or unregistered).
+    /// General native signature, VM-internal operation, Lisp-only or unregistered.
     #[default]
     Generic,
     /// A fixed-arity subr of at most three arguments: the VM calls its
@@ -932,13 +955,6 @@ pub(crate) fn inline_subr(sym_id: SymId) -> InlineSubr {
             .copied()
             .unwrap_or_default()
     })
-}
-
-/// The function pointer to call straight off the stack for `sym_id`, or
-/// `None` when the symbol is not a registered plain builtin.
-#[inline]
-pub(crate) fn inline_subr_function(sym_id: SymId) -> Option<SubrFn> {
-    inline_subr(sym_id).function
 }
 
 /// The registration-time reentry answer for `sym_id`; unregistered symbols
@@ -1257,14 +1273,26 @@ specbinding_layout::define! {
 #[doc(hidden)]
 pub enum SpecBinding {
     /// Plain dynamic let-binding: saves old obarray (global/default) value.
+    ///
+    /// `display_dirty_on_unwind` sits at byte 1 (in the existing alignment
+    /// padding between `tag` and `sym_id`, adding 0 bytes to the record) and
+    /// is armed only when `set-default-toplevel-value` rewrites the saved
+    /// value of a display-affecting variable so unwinding publishes the
+    /// deferred permanent default change.
     Let {
+        display_dirty_on_unwind: bool,
         sym_id: SymId,
         old_value: SavedBindingValue,
     },
     /// Buffer-local let-binding: saves old buffer-local value and which buffer.
     /// On unbind, restores the value in that specific buffer (if still live).
     /// Matches GNU's SPECPDL_LET_LOCAL.
+    ///
+    /// `display_dirty_on_unwind` sits at byte 1 (0 bytes record growth) and is
+    /// armed only when `set-buffer-local-toplevel-value` rewrites the saved
+    /// value of a display-affecting variable.
     LetLocal {
+        display_dirty_on_unwind: bool,
         sym_id: SymId,
         old_value: Value,
         buffer_id: neovm_edit::buffer::BufferId,
@@ -1272,7 +1300,12 @@ pub enum SpecBinding {
     /// Default-value let-binding for buffer-local variables without a local
     /// binding in the current buffer. Saves/restores the obarray default value.
     /// Matches GNU's SPECPDL_LET_DEFAULT.
+    ///
+    /// `display_dirty_on_unwind` sits at byte 1 (0 bytes record growth) and is
+    /// armed only when `set-default-toplevel-value` rewrites the saved value
+    /// of a display-affecting variable.
     LetDefault {
+        display_dirty_on_unwind: bool,
         sym_id: SymId,
         old_value: SavedBindingValue,
         buffer_id: SavedBufferId,
@@ -1476,6 +1509,7 @@ impl SpecBinding {
 #[derive(Clone, Copy, Debug)]
 pub struct KeyboardBinding {
     sym_id: SymId,
+    display_dirty_on_unwind: bool,
     owner: neovm_value::forward::KeyboardBindingOwner,
     old_value: Value,
 }
@@ -3815,8 +3849,12 @@ pub struct Context {
             ) -> Result<String, String>,
         >,
     >,
-    /// Host-display bridge for GUI frame realization.
-    pub display_host: Option<Box<dyn DisplayHost>>,
+    /// Host-display bridge for GUI frame realization. Private to `eval`'s
+    /// host-routing facade (`PARALLEL-IN-HOSTED-r6` §2.3): callers outside
+    /// `eval` MUST route through [`Context::host_route_tier`],
+    /// [`Context::with_local_display_host`], [`Context::local_display_host_ref`],
+    /// or [`Context::has_hosted_display_session`].
+    display_host: Option<Box<dyn DisplayHost>>,
     /// Frontend-owned opener for additional text terminals requested by
     /// `make-terminal-frame`. The VM owns identities; platform code owns the
     /// device, raw-mode, input, renderer, and lifecycle resources.
@@ -4118,6 +4156,79 @@ pub struct Context {
     /// so every pinned offset in `context_layout_test` stays put.
     #[cfg(feature = "jit")]
     pub(crate) cached_nmjit_era: Option<Box<NmjitMainEraCache>>,
+    /// Per-redisplay-pass direct-mapped memo for `buffer_display_var_fingerprint`.
+    /// Boxed (8 bytes, `Send + Sync`) and appended last so no pinned offset shifts.
+    pub(crate) display_var_fingerprint_memo:
+        Box<crate::emacs_core::eval::data::layout_input::DisplayVarFingerprintMemo>,
+    /// Inline fast-path mirror of `display_var_fingerprint_memo.is_active()`
+    /// (1 byte + 7 tail pad, `Send + Sync`) so central Lisp re-entry doors check
+    /// memo activation with a single relaxed load and zero pointer indirection.
+    pub(crate) display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool,
+    /// Unified owner-local quit-suspension stack shared by BOTH outermost
+    /// `let` (`specbind_owner`) and `UnwindQuitScope` (#18052 r7 R1). Boxed
+    /// (8 bytes, niche-optimized) and appended last so every pinned offset in
+    /// `context_layout_test` stays put.
+    pub(crate) quit_suspensions: Option<Box<QuitSuspensionStack>>,
+}
+
+/// Token identifying one active suspension entry in [`QuitSuspensionStack`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct QuitSuspensionId(u64);
+
+/// ONE unified owner-local quit-suspension entry shared by BOTH `let`
+/// (`specbind_owner`, all nesting depths) and `UnwindQuitScope` (#18052 r8 R1+N1+N2).
+///
+/// Covers BOTH raw `quit-flag` (`saved_raw`) AND pending `C-g` presses
+/// (`saved_presses`, moved out of `QuitPendingProtocol` into this entry so
+/// `ASYNC_ATTENTION` and `QuitPendingProtocol.pending` stay zero while
+/// suspended, keeping `maybe_quit` and `quit_pending` on the fast path).
+/// `saved_raw` is traced by `Context::trace_root_groups` for both GC and parking.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct QuitSuspensionEntry {
+    pub(crate) id: QuitSuspensionId,
+    pub(crate) saved_raw: Value,
+    pub(crate) saved_presses: u32,
+    pub(crate) raw_was_nil: bool,
+}
+
+/// ONE unified owner-local quit-suspension stack shared by BOTH `let`
+/// (`specbind_owner`) and `UnwindQuitScope` (#18052 r8 R1+N1+N2).
+#[derive(Default)]
+pub(crate) struct QuitSuspensionStack {
+    next_id: u64,
+    entries: Vec<QuitSuspensionEntry>,
+}
+
+impl QuitSuspensionStack {
+    pub(crate) fn push(
+        &mut self,
+        saved_raw: Value,
+        saved_presses: u32,
+        raw_was_nil: bool,
+    ) -> QuitSuspensionId {
+        self.next_id = self.next_id.wrapping_add(1);
+        let id = QuitSuspensionId(self.next_id);
+        self.entries.push(QuitSuspensionEntry {
+            id,
+            saved_raw,
+            saved_presses,
+            raw_was_nil,
+        });
+        id
+    }
+
+    pub(crate) fn remove(&mut self, id: QuitSuspensionId) -> Option<QuitSuspensionEntry> {
+        let pos = self.entries.iter().rposition(|entry| entry.id == id)?;
+        Some(self.entries.remove(pos))
+    }
+
+    pub(crate) fn trace_roots(&self, visit: &mut dyn FnMut(Value)) {
+        for entry in &self.entries {
+            if entry.saved_raw.is_heap_object() {
+                visit(entry.saved_raw);
+            }
+        }
+    }
 }
 
 /// Open-era `nmjit` handles cached on Main's `Context` so `probe_nmjit_on_main`
@@ -5216,8 +5327,10 @@ impl Context {
             // AppKit cannot read evaluator-owned Lisp. Publish only the
             // completed store's scalar truth value, including let/unlet;
             // pre-store watcher failures never reach this boundary.
-            if let Some(host) = self.display_host.as_mut() {
-                host.set_ns_confirm_quit(value.is_truthy());
+            if self.host_route_tier().is_local() {
+                let _ = self.with_local_display_host(|_ctx, host| {
+                    host.set_ns_confirm_quit(value.is_truthy());
+                });
             }
         } else if sym_id == max_lisp_eval_depth_symbol()
             && let Some(depth) = value.as_fixnum()
@@ -5265,6 +5378,20 @@ impl Context {
         self.sync_keyboard_runtime_binding_by_id(resolved, value);
         self.refresh_gc_runtime_settings_after_change_by_id(resolved);
         self.mark_redisplay_dirty_if_display_var_resolved(resolved);
+    }
+
+    /// Dynamic `let` bind/unwind/thread-switch counterpart of
+    /// [`Self::publish_runtime_binding_write_by_resolved_id`].
+    ///
+    /// Keeps `display_var_change_count` as a dirty hint and invalidates
+    /// redisplay only for chrome/frame-bar variables whose full values are not
+    /// covered by per-buffer [`DisplayVarFingerprint`].
+    #[doc(hidden)]
+    pub fn publish_let_binding_write_by_resolved_id(&mut self, resolved: SymId, value: Value) {
+        self.sync_cached_runtime_binding_by_id(resolved, value);
+        self.sync_keyboard_runtime_binding_by_id(resolved, value);
+        self.refresh_gc_runtime_settings_after_change_by_id(resolved);
+        self.mark_display_var_let_transition_resolved(resolved);
     }
 
     /// Buffer-local counterpart of [`Self::publish_runtime_binding_write_by_resolved_id`]
@@ -5751,6 +5878,10 @@ impl Context {
     }
 
     pub fn eval_str(&mut self, source: &str) -> Result<Value, EvalError> {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.eval_str_inner(source))
+    }
+
+    fn eval_str_inner(&mut self, source: &str) -> Result<Value, EvalError> {
         self.debug_assert_outer_door_heap();
         self.setup_thread_locals();
         let forms = super::value_reader::read_all(source, self.variables()).map_err(|e| {
@@ -5801,13 +5932,15 @@ impl Context {
     /// Evaluate a single Value form and return a public EvalError on failure.
     /// Evaluate a single Value form, mapping Flow errors to EvalError.
     pub fn eval_form(&mut self, form: Value) -> Result<Value, EvalError> {
-        self.debug_assert_outer_door_heap();
-        self.setup_thread_locals();
-        let eval_result = {
-            let mut boundary = special_forms::EvalBoundaryRoots::enter(self);
-            boundary.context().eval_sub(form)
-        };
-        self.finalize_public_eval_result(eval_result)
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.debug_assert_outer_door_heap();
+            ctx.setup_thread_locals();
+            let eval_result = {
+                let mut boundary = special_forms::EvalBoundaryRoots::enter(ctx);
+                boundary.context().eval_sub(form)
+            };
+            ctx.finalize_public_eval_result(eval_result)
+        })
     }
 
     #[doc(hidden)]
@@ -5825,17 +5958,24 @@ impl Context {
     /// Legacy eval_value: delegates to eval_sub inside one evaluation
     /// boundary (GNU `Feval`: the frame's temp roots die when it returns).
     pub fn eval_value(&mut self, value: &Value) -> EvalResult {
-        self.debug_assert_outer_door_heap();
-        if !neovm_value::tagged::gc::tagged_heap_is_current(&self.tagged_heap) {
-            self.setup_thread_locals();
-        }
-        let mut boundary = special_forms::EvalBoundaryRoots::enter(self);
-        boundary.context().eval_sub(*value)
+        let form = *value;
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.debug_assert_outer_door_heap();
+            if !neovm_value::tagged::gc::tagged_heap_is_current(&ctx.tagged_heap) {
+                ctx.setup_thread_locals();
+            }
+            let mut boundary = special_forms::EvalBoundaryRoots::enter(ctx);
+            boundary.context().eval_sub(form)
+        })
     }
 
     /// Evaluate all forms in a source string and return per-form results.
     /// Uses the Value-native reader.
     pub fn eval_str_each(&mut self, source: &str) -> Vec<Result<Value, EvalError>> {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.eval_str_each_inner(source))
+    }
+
+    fn eval_str_each_inner(&mut self, source: &str) -> Vec<Result<Value, EvalError>> {
         self.debug_assert_outer_door_heap();
         self.setup_thread_locals();
         let forms = match super::value_reader::read_all(source, self.variables()) {
@@ -5895,11 +6035,10 @@ impl Context {
             .and_then(|fwd| fwd.as_buffer_obj_fwd())
             && let Some(buf_id) = self.edit.buffers.current_buffer_id()
         {
-            let offset = buf_fwd.slot_index();
-            if let Some(buf) = self.edit.buffers.get_mut(buf_id)
-                && let Some(offset) = offset.below(buf.slots().len())
+            if let Some(slot) = buf_fwd.buffer_slot()
+                && let Some(buf) = self.edit.buffers.get_mut(buf_id)
             {
-                buf.slots_mut()[offset] = value;
+                buf.set_slot(slot, value);
                 self.refresh_gc_runtime_settings_after_change_by_id(sym_id);
                 let resolved =
                     builtins::resolve_variable_alias_id_in_obarray(&self.obarray, sym_id)
@@ -5988,13 +6127,22 @@ impl Context {
         let fwd = sym.forwarded_descriptor()?;
         let buf_fwd = fwd.as_buffer_obj_fwd()?;
         let Some(slot) = buf_fwd.buffer_slot() else {
-            return fwd
-                .thread_projection()
-                .map(|projection| self.projected_value(sym_id, projection));
+            return self.forwarded_thread_projection_value_cold(sym_id, fwd);
         };
         Some(SymbolValueLookup::Bound(
             self.per_buffer_value(buf_fwd, slot),
         ))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn forwarded_thread_projection_value_cold(
+        &self,
+        sym_id: SymId,
+        fwd: neovm_value::forward::FwdRef,
+    ) -> Option<SymbolValueLookup> {
+        fwd.thread_projection()
+            .map(|projection| self.read_projected_value_fast(sym_id, projection))
     }
 
     /// A real per-buffer forwarder's value in the current buffer, falling
@@ -6152,13 +6300,20 @@ impl Context {
                         if value.is_unbound() {
                             return Ok(SymbolValueLookup::Unbound);
                         }
-                        return Ok(SymbolValueLookup::Bound(value));
+                        return Ok(SymbolValueLookup::Bound(
+                            self.project_quit_flag_read(sym_id, value),
+                        ));
                     }
                 }
-                neovm_value::symbol::ValueCell::Forwarded(_) => {
+                neovm_value::symbol::ValueCell::Forwarded(fwd) => {
                     // GNU's `*-consed` DEFVAR_INTs live in the allocation
-                    // accounting; derive them before the generic cell load.
-                    if let Some(value) = self.derived_memory_use_read(sym_id) {
+                    // accounting; only an `Int` forwarder can be one, so
+                    // thread-projected (`BufferObj`) and other forwarders skip
+                    // the 7-symbol scan (projected `Int` forwarders check it
+                    // inside `read_projected_value_fast`).
+                    if fwd.ty() == neovm_value::forward::LispFwdType::Int
+                        && let Some(value) = self.derived_memory_use_read(sym_id)
+                    {
                         return Ok(SymbolValueLookup::Bound(value));
                     }
                     if let Some(lookup) = self.forwarded_buffer_obj_value(sym_id, sym) {
@@ -6207,7 +6362,9 @@ impl Context {
                         if value.is_unbound() {
                             return Ok(SymbolValueLookup::Unbound);
                         }
-                        return Ok(SymbolValueLookup::Bound(value));
+                        return Ok(SymbolValueLookup::Bound(
+                            self.project_quit_flag_read(resolved, value),
+                        ));
                     }
                 }
                 SymbolRedirect::Forwarded => {
@@ -6666,11 +6823,23 @@ pub(crate) fn set_default_toplevel_value(ctx: &mut Context, args: Vec<Value>) ->
     let symbol = SymId::from_value(ctx, args[0])?;
     let value = args[1];
 
-    if set_default_toplevel_value_in_state(ctx.specpdl.as_mut_slice(), symbol, value)
-        || ctx.set_owner_default_toplevel_value(symbol, value)
+    let resolved =
+        builtins::resolve_variable_alias_id_in_obarray(&ctx.obarray, symbol).unwrap_or(symbol);
+    let mark_display_dirty =
+        neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved);
+
+    if set_default_toplevel_value_in_state(
+        ctx.specpdl.as_mut_slice(),
+        symbol,
+        value,
+        mark_display_dirty,
+    ) || ctx.set_owner_default_toplevel_value(symbol, value, mark_display_dirty)
     {
         // The visible binding has not changed yet, so GNU neither notifies
         // watchers nor publishes a runtime-variable update at this point.
+        // For display-affecting variables, `display_dirty_on_unwind` on the
+        // rewritten binding itself publishes the deferred permanent change
+        // when that binding actually unwinds.
         ctx.note_macro_expansion_mutation();
     } else {
         super::data::set_default_internal(
@@ -6688,19 +6857,25 @@ pub(crate) fn set_default_toplevel_value_in_state(
     specpdl: &mut [SpecBinding],
     sym_id: SymId,
     value: Value,
+    mark_display_dirty: bool,
 ) -> bool {
     for binding in specpdl.iter_mut() {
         match binding {
             SpecBinding::Let {
+                display_dirty_on_unwind,
                 sym_id: binding_sym,
                 old_value,
             }
             | SpecBinding::LetDefault {
+                display_dirty_on_unwind,
                 sym_id: binding_sym,
                 old_value,
                 ..
             } if *binding_sym == sym_id => {
                 old_value.set(Some(value));
+                if mark_display_dirty {
+                    *display_dirty_on_unwind = true;
+                }
                 return true;
             }
             SpecBinding::NativeUnwind {
@@ -6708,6 +6883,9 @@ pub(crate) fn set_default_toplevel_value_in_state(
             } if binding.sym_id == sym_id => {
                 neovm_value::tagged::gc::note_root_overwrite(binding.old_value);
                 binding.old_value = value;
+                if mark_display_dirty {
+                    binding.display_dirty_on_unwind = true;
+                }
                 return true;
             }
             SpecBinding::Let { .. }
@@ -6841,7 +7019,7 @@ pub(super) fn store_runtime_binding(
             || let_shadows_buffer_binding_p_in_state(specpdl, buffers, sym_id),
         );
         if let Some(buf) = buffers.get_mut(buf_id) {
-            buf.replace_local_var_alist(new_alist);
+            buf.replace_local_var_alist(sym_id, new_alist);
         }
         return Some(buf_id);
     }
@@ -7550,7 +7728,11 @@ impl Context {
                     }
                 }
                 SymbolRedirect::Forwarded => {
-                    if let Some(value) = self.derived_memory_use_read(resolved) {
+                    if sym
+                        .forwarded_descriptor()
+                        .is_some_and(|fwd| fwd.ty() == neovm_value::forward::LispFwdType::Int)
+                        && let Some(value) = self.derived_memory_use_read(resolved)
+                    {
                         return Some(value);
                     }
                     if let Some(lookup) = self.forwarded_buffer_obj_value(resolved, sym) {
@@ -7941,6 +8123,8 @@ pub(crate) use var_fast::var_cache_carrier_reset_probe_for_test;
 mod special_forms;
 
 mod apply;
+#[cfg(feature = "jit")]
+pub(crate) use apply::NmjitOsrMainRun;
 pub(crate) mod assoc_predicate;
 mod sort_predicate;
 
@@ -7961,10 +8145,6 @@ mod gc_rows_tests;
 
 #[doc(hidden)]
 pub mod redisplay_hooks;
-#[cfg(any(test, feature = "redisplay-test-policy", feature = "test-support"))]
-pub use neovm_edit::emacs_core::redisplay_policy::RedisplayHookPolicyGuard;
-#[doc(hidden)]
-pub use neovm_edit::emacs_core::redisplay_policy::gnu_redisplay_hooks_enabled;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use redisplay_hooks::RedisplayMiniGeometrySource;
 pub use redisplay_hooks::{
@@ -8062,6 +8242,9 @@ mod cconv_memo_tests;
 #[path = "tests/owner_bindings_test.rs"]
 mod owner_bindings_tests;
 #[cfg(test)]
+#[path = "tests/projected_var_fast_read_test.rs"]
+mod projected_var_fast_read_tests;
+#[cfg(test)]
 #[path = "tests/thread_projection_readers_test.rs"]
 mod thread_projection_reader_tests;
 #[cfg(test)]
@@ -8103,6 +8286,10 @@ mod green_no_thread_census_tls_tests;
 #[cfg(test)]
 #[path = "tests/dormant_context_eval_test.rs"]
 mod dormant_context_eval_tests;
+
+#[cfg(test)]
+#[path = "tests/file_gap_constructor_test.rs"]
+mod file_gap_constructor_tests;
 
 pub mod parked_context;
 pub use parked_context::{ParkResumeError, ParkedContext};
@@ -8211,6 +8398,7 @@ pub use rows_observation::{RowsDependencyMetadata, RowsObservationEpoch, RowsObs
 /// leaving it would leak a request raised against the retired owner.
 pub(crate) fn park_carrier_tls() {
     neovm_value::quit::clear_quit_requested_tls();
+    command_loop::clear_live_quit_poll_view();
 }
 
 /// Deferred carrier reset: clear the owner-installed subr tables, scratch GC
@@ -8244,6 +8432,7 @@ pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
     neovm_value::tls_fingerprint::mix(h, GLOBAL_SUBR_TABLE.with(|slot| slot.borrow().len() as u64));
     neovm_value::tls_fingerprint::mix(h, INLINE_SUBR_TABLE.with(|slot| slot.borrow().len() as u64));
     neovm_value::quit::mix_quit_requested_tls_fingerprint(h);
+    command_loop::mix_live_quit_poll_view_fingerprint(h);
     neovm_value::tls_fingerprint::mix(h, SCRATCH_GC_ROOTS.with(|slot| slot.borrow().len() as u64));
 }
 

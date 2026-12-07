@@ -5,6 +5,11 @@ arm64 runner. NixOS is useful for reviewing scripts and auditing an existing
 Mach-O bundle, but it cannot perform Apple's code-signing, notarization,
 stapling, Gatekeeper, or final-container launch checks.
 
+Local shipping builds use `cargo xtask fresh-build --release` and
+`target/release/neomacs`. The package script uses that profile by default;
+`--profile release-fast` is for faster optimized development builds. Keep the initial Cargo
+build and the matching `fresh-build --skip-build` on the same profile.
+
 ## Release invariant
 
 Every public macOS binary artifact must have one workflow run proving these

@@ -27,7 +27,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
   # taskset bounds parallelism on a loaded shared box (avoids OOM); drop it if
   # you have the machine to yourself. fresh-build threads the feature via
   # `--features vm-profile` (see initial_cargo_build_args).
-  taskset -c 0-7 cargo xtask fresh-build --release --features vm-profile
+  taskset -c 0-7 cargo xtask fresh-build --profile release --features vm-profile
 fi
 
 BIN="${NEOMACS_BIN:-target/release/neomacs}"

@@ -1659,6 +1659,83 @@ fn builder_reorders_status_line_rtl_row() {
     assert_eq!(glyphs[1].bidi_level, 1);
 }
 
+/// N4 (#20714): GNU `set_cursor_from_row` (`src/xdisp.c:18813-18844`,
+/// `:18922-18930`): on a `reversed_p` (RTL) row ending in a split ellipsis,
+/// visual glyphs sit left-to-right as `[leading-decorations..., dot2, dot1, text...]`,
+/// so both Step 1 (`point <= ellipsis_pos`) and Step 2 (`point > ellipsis_pos`,
+/// `ends_in_ellipsis`) must place the cursor on the rightmost (first logical)
+/// ellipsis dot rather than the leftmost dot.
+#[test]
+fn reversed_p_ends_in_ellipsis_cursor_lands_on_first_logical_dot_like_gnu() {
+    let mut builder = DisplayOutputBuilder::new();
+    builder.begin_window(1, 1, 80, Rect::new(0.0, 0.0, 640.0, 16.0), true);
+    builder.begin_row(0, GlyphRowRole::Text);
+    // Construct an already bidi-finalized RTL row with a 1-col leading mark
+    // at col 0, two ellipsis dots at cols 1..=2 sharing `charpos = 43`, and
+    // two Hebrew letters at cols 3..=4 (`charpos = 37, 36`).
+    builder
+        .edit_current_row_for_test(|row| {
+            row.reversed_p = true;
+            row.ends_in_ellipsis = true;
+            row.start_charpos = 0;
+            row.end_charpos = 45;
+            row.displays_text = true;
+            row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+                '\\',
+                FaceId::new(0),
+                GlyphProvenance::mark(),
+            ));
+            row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+                '.',
+                FaceId::new(0),
+                GlyphProvenance::buffer(43),
+            ));
+            row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+                '.',
+                FaceId::new(0),
+                GlyphProvenance::buffer(43),
+            ));
+            row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+                'א',
+                FaceId::new(0),
+                GlyphProvenance::buffer(37),
+            ));
+            row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+                'ב',
+                FaceId::new(0),
+                GlyphProvenance::buffer(36),
+            ));
+        })
+        .expect("current row");
+    // Do NOT call `end_row()` (which would run `reorder_row_bidi` a second time
+    // on this pre-finalized row); resolve directly against the finalized row.
+
+    // Step 1 (`point < ellipsis_pos`, e.g. start/interior of invisible span):
+    // must pick col 2 (rightmost ellipsis dot), not col 1 (leftmost dot).
+    assert_eq!(
+        CursorVisualColumnResolutionRequest::new(1, 0, 38)
+            .resolve(builder.cursor_visual_column_context()),
+        Some(2),
+        "RTL split ellipsis with point < ellipsis_pos must land on rightmost dot"
+    );
+    // Step 1 exact match (`point == ellipsis_pos`): must pick col 2 (rightmost dot).
+    assert_eq!(
+        CursorVisualColumnResolutionRequest::new(1, 0, 43)
+            .resolve(builder.cursor_visual_column_context()),
+        Some(2),
+        "RTL split ellipsis with point == ellipsis_pos must land on rightmost dot"
+    );
+    // Step 2 (`point > ellipsis_pos`, `ends_in_ellipsis && !ends_at_zv`):
+    // skips leading Mark at col 0, scans right across cols 1..=2, lands on col 2.
+    assert_eq!(
+        CursorVisualColumnResolutionRequest::new(1, 0, 44)
+            .resolve(builder.cursor_visual_column_context()),
+        Some(2),
+        "RTL ends_in_ellipsis scan-right must land on rightmost dot"
+    );
+    builder.end_window();
+}
+
 /// Cross-row-kind RTL bidi parity (Slice 4 characterization; guards Slice 5).
 ///
 /// A buffer `Text` row (incremental path — reorders at `end_current_row`) and a

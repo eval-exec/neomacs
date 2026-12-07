@@ -166,7 +166,7 @@ fn perform_test_probe(
             // under `run_within_main_job_guard`'s `inhibit-quit = t` binding,
             // `maybe_quit()` must return Ok without consuming `quit-flag`, so
             // main observes the quit at its own next QUIT check after the job.
-            ctx.set_quit_flag_value(Value::T);
+            ctx.overwrite_owned_quit_flag(Value::T);
             let maybe_quit_ok = ctx.maybe_quit().is_ok();
             let quit_flag_still_t = ctx
                 .eval_symbol("quit-flag")

@@ -38800,3 +38800,40 @@ fn oracle_prop_clear_font_cache_return_and_arity() {
         expect,
     );
 }
+
+#[test]
+fn oracle_prop_clear_font_cache_preserves_dynamic_faces_and_attributes() {
+    // GNU 31.1 `Fclear_font_cache` (`src/font.c:4576-4586`) clears only
+    // per-frame font caches and never wipes dynamic Lisp faces (`face-list`,
+    // `face-id`) or face attribute overrides (`set-face-attribute`).
+    let expect =
+        expect_test::expect![[r#""OK (nil t t t t \"red\" \"red\" bold bold italic italic t t)""#]];
+    crate::common::assert_oracle_parity_expect(
+        r##"(progn
+  (make-face 'neomacs-cfc-oracle-face)
+  (set-face-attribute 'neomacs-cfc-oracle-face nil :foreground "red" :weight 'bold)
+  (set-face-attribute 'neomacs-cfc-oracle-face t :slant 'italic)
+  (require 'ansi-color)
+  (let ((before-id (face-id 'neomacs-cfc-oracle-face))
+        (before-fg (face-attribute 'neomacs-cfc-oracle-face :foreground))
+        (before-wt (face-attribute 'neomacs-cfc-oracle-face :weight))
+        (before-sl (face-attribute 'neomacs-cfc-oracle-face :slant t))
+        (before-member (not (null (memq 'neomacs-cfc-oracle-face (face-list)))))
+        (before-ansi-id (face-id 'ansi-color-red))
+        (ret (clear-font-cache)))
+    (list ret
+          before-member
+          (not (null (memq 'neomacs-cfc-oracle-face (face-list))))
+          (equal before-id (face-id 'neomacs-cfc-oracle-face))
+          (integerp (face-id 'neomacs-cfc-oracle-face))
+          before-fg
+          (face-attribute 'neomacs-cfc-oracle-face :foreground)
+          before-wt
+          (face-attribute 'neomacs-cfc-oracle-face :weight)
+          before-sl
+          (face-attribute 'neomacs-cfc-oracle-face :slant t)
+          (integerp before-ansi-id)
+          (equal before-ansi-id (face-id 'ansi-color-red)))))"##,
+        expect,
+    );
+}

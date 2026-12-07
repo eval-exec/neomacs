@@ -137,13 +137,42 @@ struct CellAssertionPin {
 /// After adding `tty_mode_strings.rs::secondary_tty_frame_height_and_bars_match_gnu`
 /// (`LispOracleOrProperty`):
 /// `min_total = 1182, min_text_and_cells = 1004, text_and_face = 2, text_only = 176, blocked_chrome_divergence = 0`.
+/// After adding `tty_emergency_escape.rs::controlling_tty_ctrl_g_during_unwind_cleanup_counts_as_one_like_gnu`
+/// (`PtyStreamOrLifecycle`):
+/// `min_total = 1183, min_text_and_cells = 1004, text_and_face = 2, text_only = 177, blocked_chrome_divergence = 0`.
+/// After adding `tty_emergency_escape.rs::controlling_tty_cg_then_rejected_menu_under_inhibit_quit_does_not_escape_like_gnu`
+/// (`PtyStreamOrLifecycle`):
+/// `min_total = 1184, min_text_and_cells = 1004, text_and_face = 2, text_only = 178, blocked_chrome_divergence = 0`.
+/// After adding `tty_emergency_escape.rs::controlling_tty_cg_under_inhibit_quit_does_not_abort_regex_or_timer_search_like_gnu`
+/// and `controlling_tty_cg_then_unwind_cleanup_read_event_waits_like_gnu` (`PtyStreamOrLifecycle`):
+/// `min_total = 1186, min_text_and_cells = 1004, text_and_face = 2, text_only = 180, blocked_chrome_divergence = 0`.
+/// After adding `tty_emergency_escape.rs::controlling_tty_cg_outer_let_plus_inner_cg_normal_throw_signal_like_gnu`,
+/// `controlling_tty_cg_emergency_escape_during_regex_under_inhibit_quit_completes_match_like_gnu`,
+/// `controlling_tty_cg_emergency_escape_escapes_runaway_regex_under_inhibit_quit_like_gnu`,
+/// and `controlling_tty_cg_live_inhibit_quit_buffer_local_kill_local_makunbound_like_gnu` (`PtyStreamOrLifecycle`):
+/// `min_total = 1190, min_text_and_cells = 1004, text_and_face = 2, text_only = 184, blocked_chrome_divergence = 0`.
+/// After adding `tty_emergency_escape.rs::controlling_tty_buffer_local_non_current_letlocal_unbind_matches_gnu`
+/// (`PtyStreamOrLifecycle`):
+/// `min_total = 1191, min_text_and_cells = 1004, text_and_face = 2, text_only = 185, blocked_chrome_divergence = 0`.
+/// After adding `tty_deferred_bar_resize_oracle.rs::tty_menu_bar_and_tab_bar_resizes_defer_until_redisplay_like_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1192, min_text_and_cells = 1004, text_and_face = 2, text_only = 186, blocked_chrome_divergence = 0`.
+/// After adding `tty_window_resize_remainder_oracle.rs::tty_vertical_split_odd_remainder_matches_gnu_for_2_and_3_windows`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1193, min_text_and_cells = 1004, text_and_face = 2, text_only = 187, blocked_chrome_divergence = 0`.
+/// After adding `gnu_redisplay_mutation_oracle.rs::write_region_visiting_and_siblings_mode_line_updates_match_gnu` and
+/// `gnu_redisplay_mutation_oracle.rs::identical_overlay_rebuild_and_default_header_line_match_gnu` (`LispOracleOrProperty`):
+/// `min_total = 1195, min_text_and_cells = 1004, text_and_face = 2, text_only = 189, blocked_chrome_divergence = 0`.
+/// After adding `continuation_window_start_oracle.rs::compute_window_start_on_continuation_line_matches_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1196, min_text_and_cells = 1004, text_and_face = 2, text_only = 190, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1182,
+        min_total: 1196,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 176,
+        text_only: 190,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -240,6 +269,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "shift_jis_save_matches_gnu_after_keyboard_edit_and_save",
         kind: NonCellAssertionKind::BufferTextOrWorkflow,
         reason: "Shift-JIS edited file round-trip byte parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/continuation_window_start_oracle.rs",
+        test: "compute_window_start_on_continuation_line_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 continuation-line window-start snap trace oracle",
     },
     NonCellAllowance {
         file: "tests/dual_width_fixed_pitch.rs",
@@ -351,6 +386,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
     },
     NonCellAllowance {
         file: "tests/gnu_redisplay_mutation_oracle.rs",
+        test: "identical_overlay_rebuild_and_default_header_line_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/gnu_redisplay_mutation_oracle.rs",
         test: "kill_all_local_variables_preserves_other_mode_line_eval_counts_like_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
@@ -376,6 +417,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
     NonCellAllowance {
         file: "tests/gnu_redisplay_mutation_oracle.rs",
         test: "tty_width_preserves_height_and_same_size_hook_counts_match_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/gnu_redisplay_mutation_oracle.rs",
+        test: "write_region_visiting_and_siblings_mode_line_updates_match_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "Lisp redisplay mutation/hook-count trace oracle against GNU",
     },
@@ -1100,6 +1147,18 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         reason: "Lisp tty-color-approximate 5,832-sample RGB sweep against GNU",
     },
     NonCellAllowance {
+        file: "tests/tty_deferred_bar_resize_oracle.rs",
+        test: "tty_menu_bar_and_tab_bar_resizes_defer_until_redisplay_like_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY deferred menu-bar/tab-bar resize geometry oracle against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_window_resize_remainder_oracle.rs",
+        test: "tty_vertical_split_odd_remainder_matches_gnu_for_2_and_3_windows",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "Lisp TTY 2/3-window split odd-remainder resize geometry oracle against GNU",
+    },
+    NonCellAllowance {
         file: "tests/tty_emergency_escape.rs",
         test: "controlling_tty_second_ctrl_g_abort_terminates_with_sigabrt",
         kind: NonCellAssertionKind::PtyStreamOrLifecycle,
@@ -1110,6 +1169,60 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "controlling_tty_second_ctrl_g_emits_tty_mode_reset_and_set_strings",
         kind: NonCellAssertionKind::PtyStreamOrLifecycle,
         reason: "controlling-TTY double C-g SIGTSTP/SIGABRT/reset-strings lifecycle",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_ctrl_g_during_unwind_cleanup_counts_as_one_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY unwind-cleanup C-g counting and SIGTSTP lifecycle",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_then_rejected_menu_under_inhibit_quit_does_not_escape_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY C-g + rejected menu overwrite under inhibit-quit and SIGTSTP lifecycle",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_under_inhibit_quit_does_not_abort_regex_or_timer_search_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY C-g under inhibit-quit regex and timer search parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_then_unwind_cleanup_read_event_waits_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY C-g unwind-cleanup read-event wait and quit-flag restore parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_outer_let_plus_inner_cg_normal_throw_signal_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY outer-let plus inner C-g normal/throw/signal preservation parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_emergency_escape_during_regex_under_inhibit_quit_completes_match_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY 2nd-C-g emergency escape during backtracking regex match parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_emergency_escape_escapes_runaway_regex_under_inhibit_quit_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY 2nd-C-g emergency escape during non-terminating regex parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_cg_live_inhibit_quit_buffer_local_kill_local_makunbound_like_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY live inhibit-quit buffer-local/kill-local/makunbound parity against GNU",
+    },
+    NonCellAllowance {
+        file: "tests/tty_emergency_escape.rs",
+        test: "controlling_tty_buffer_local_non_current_letlocal_unbind_matches_gnu",
+        kind: NonCellAssertionKind::PtyStreamOrLifecycle,
+        reason: "controlling-TTY buffer-local non-current LetLocal unbind live quit-poll parity against GNU",
     },
     NonCellAllowance {
         file: "tests/tty_emergency_escape.rs",

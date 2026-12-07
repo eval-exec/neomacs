@@ -243,6 +243,8 @@ fn complete_row(mixed: bool) -> GlyphRow {
     row.reversed_p = true;
     row.displays_text = true;
     row.ends_at_zv = true;
+    row.ends_in_newline_from_string = true;
+    row.ends_in_ellipsis = true;
     row.mode_line = true;
     row.pixel_x = -3.5;
     row.start_col = 2;

@@ -80,8 +80,6 @@ jobs:
       # 7a2607a224) were killed (exit 143) during the final links, 13-19
       # minutes in, with no compiler error.
       CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_RELEASE_LTO: "false"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
       TMPDIR: ${{ github.workspace }}/tmp
     steps:
@@ -99,7 +97,7 @@ jobs:
           # mold; keep this dependency cache separate from the normal
           # release cache.
           cache-key: ci-workspace-archive-linux-x86_64
-          cache-shared-key: linux-x86_64-archive-release
+          cache-shared-key: linux-x86_64-archive-release-fast
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           install-nextest: true
 
@@ -132,7 +130,7 @@ jobs:
               echo "resources $(date -u +%T) mem_avail_kB=$(awk '/MemAvailable/ {print $2}' /proc/meminfo) swap_free_kB=$(awk '/SwapFree/ {print $2}' /proc/meminfo) disk_avail_kB=$(df --output=avail -k / | tail -1 | tr -d ' ')"
             done ) &
           cargo nextest archive \
-            --release \
+            --cargo-profile release-fast \
             --workspace \
             --exclude neomacs \
             --exclude neomacs-allocator \
@@ -284,8 +282,6 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: "1"
-      CARGO_PROFILE_RELEASE_LTO: "false"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
       TMPDIR: ${{ github.workspace }}/tmp
     steps:
       - *checkout
@@ -302,7 +298,7 @@ jobs:
           # key is already up to date.  Without a new key, a pre-existing
           # `macos-aarch64-release` entry (saved without workspace crates)
           # would be restored and the improved save silently skipped.
-          cache-shared-key: macos-aarch64-release-ws
+          cache-shared-key: macos-aarch64-release-fast-ws
           # fresh-build and the test targets recompile the workspace's own
           # crates on every commit, which was ~33 min of a job on a 3-core
           # runner.  The release-profile inputs are stable enough to cache
@@ -316,7 +312,7 @@ jobs:
           target: aarch64-apple-darwin
 
       - name: Build the runtime under test
-        run: cargo xtask fresh-build --release
+        run: cargo xtask fresh-build --profile release-fast
 
       # One archive for every macOS consumer.  Cargo's target-selection flags
       # apply to every selected package, so `--lib --test oracle` here would
@@ -337,21 +333,21 @@ jobs:
 
       - name: Package the macOS test runtime
         run: |
-          test -x target/release/neomacs
-          test -x target/release/neomacsclient
-          test -f target/release/neomacs.pdump
+          test -x target/release-fast/neomacs
+          test -x target/release-fast/neomacsclient
+          test -f target/release-fast/neomacs.pdump
           test -f lisp/international/charscript.el
           test -f lisp/international/charprop.el
           test -d etc/charsets
           # The fresh-build stamp attests the binary to the Lisp tree; the
           # oracle harnesses refuse a runtime without it.  Package it with the
           # pair it belongs to.
-          test -f target/release/neomacs.fresh-build-stamp
+          test -f target/release-fast/neomacs.fresh-build-stamp
           tar czf neomacs-test-runtime-macos-aarch64.tar.gz \
-            target/release/neomacs \
-            target/release/neomacsclient \
-            target/release/neomacs.pdump \
-            target/release/neomacs.fresh-build-stamp \
+            target/release-fast/neomacs \
+            target/release-fast/neomacsclient \
+            target/release-fast/neomacs.pdump \
+            target/release-fast/neomacs.fresh-build-stamp \
             lisp \
             etc
 
@@ -401,8 +397,8 @@ jobs:
       # The archived binaries find the unpacked runtime the way the Linux
       # core shards do (nextest-shards.yml).  thread_soak resolves its editor
       # from NEOVM_BINARY_PATH / NEOMACS_BIN.
-      NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release/neomacs
-      NEOMACS_BIN: ${{ github.workspace }}/target/release/neomacs
+      NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release-fast/neomacs
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
       TMPDIR: ${{ github.workspace }}/tmp
     steps:
@@ -447,10 +443,10 @@ jobs:
         name: Unpack the macOS test runtime
         run: |
           tar xzf neomacs-test-runtime-macos-aarch64.tar.gz
-          chmod +x target/release/neomacs target/release/neomacsclient
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
           test -f lisp/international/charscript.el
           test -f lisp/international/charprop.el
-          test -f target/release/neomacs.fresh-build-stamp
+          test -f target/release-fast/neomacs.fresh-build-stamp
 
       - &macos_download_archive
         name: Download the macOS test archive
@@ -478,7 +474,7 @@ jobs:
       - name: Check the text-quoting-style locale cases
         run: |
           scripts/ci/check-text-quoting-locale.sh \
-            "$GITHUB_WORKSPACE/target/release/neomacs" \
+            "$GITHUB_WORKSPACE/target/release-fast/neomacs" \
             "${{ steps.oracle.outputs.emacs }}"
 
       # Oracle families resolve GNU through the attested resolver
@@ -580,8 +576,8 @@ jobs:
           EMAIL: exec@oracle-host
           NEOVM_FORCE_ORACLE_PATH: ${{ steps.oracle.outputs.emacs }}
           NEOVM_ORACLE_MODE: verify
-          NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release/neomacs
-          NEOMACS_BIN: ${{ github.workspace }}/target/release/neomacs
+          NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release-fast/neomacs
+          NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
           NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
           NEOVM_LIBFAKETIME_SO: ${{ steps.oracle.outputs.libfaketime }}
         # Pool sizing, not a reservation: every test still runs concurrently,
@@ -877,8 +873,9 @@ jobs:
           cache-key: ci-shared-runtime-linux-x86_64
           # Host compilers only. linux-x86_64-release was written by the
           # xwidget nix shell, whose PKG_CONFIG poisons a restored target.
-          cache-shared-key: linux-x86_64-release-2
+          cache-shared-key: linux-x86_64-release-fast-2
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
 
       - name: Build fresh release runtime
         run: |
@@ -888,7 +885,7 @@ jobs:
           # packages, and the staged-release assertion below, are
           # deterministic across runner images.
           umask 022
-          cargo xtask fresh-build --release
+          cargo xtask fresh-build --profile release-fast
 
       - name: Smoke the pdump relocating fallback (NEOVM_PDUMP_NO_FIXED_MAP)
         run: |
@@ -896,18 +893,18 @@ jobs:
           # this keeps the delta-apply fallback (and its bounds checks) green
           # forever. A green lane on purpose — the standing-red display jobs
           # would hide a fallback regression.
-          NEOVM_PDUMP_NO_FIXED_MAP=1 target/release/neomacs --batch -Q --eval '(kill-emacs 0)'
+          NEOVM_PDUMP_NO_FIXED_MAP=1 target/release-fast/neomacs --batch -Q --eval '(kill-emacs 0)'
 
       - name: Run upstream GNU SQLite ERT suite
         run: >-
-          target/release/neomacs
+          target/release-fast/neomacs
           --batch -Q
           -l test/src/sqlite-tests.el
           -f ert-run-tests-batch-and-exit
 
       - name: Run process output and timer fairness ERT suite
         run: >-
-          target/release/neomacs
+          target/release-fast/neomacs
           --batch -Q
           -l test/neomacs/process-timer-fairness-test.el
           -f ert-run-tests-batch-and-exit
@@ -918,7 +915,7 @@ jobs:
         run: |
           mkdir -p "$PWD/target/file-notify-ert-tmp"
           TMPDIR="$PWD/target/file-notify-ert-tmp" \
-            target/release/neomacs --batch -Q \
+            target/release-fast/neomacs --batch -Q \
               -l test/lisp/filenotify-tests.el \
               -f ert-run-tests-batch-and-exit
 
@@ -930,7 +927,7 @@ jobs:
       # use-after-free. NEOVM_GC_STRESS=1 collects at every allocation-bearing
       # safe point, which turns "sometimes" into "always".
       - name: GC-stress the shipped runtime
-        run: cargo xtask gc-stress
+        run: cargo xtask gc-stress --editor "$GITHUB_WORKSPACE/target/release-fast/neomacs"
 
       # Exercise install.sh end-to-end against a release-shaped tree built
       # from THIS commit (file:// download base), so the curl|bash path --
@@ -968,12 +965,12 @@ jobs:
             local pkg="$pkg_parent/neomacs-$version-$triple"
             rm -rf "$stage_root"
             mkdir -p "$staged" "$pkg/bin" "$pkg/share/neomacs"
-            cp target/release/neomacs target/release/neomacsclient "$pkg/bin/"
+            cp target/release-fast/neomacs target/release-fast/neomacsclient "$pkg/bin/"
             if [ "$layout" = archlib ]; then
               mkdir -p "$pkg/$archlib"
-              cp target/release/neomacs.pdump "$pkg/$archlib/neomacs.pdump"
+              cp target/release-fast/neomacs.pdump "$pkg/$archlib/neomacs.pdump"
             else
-              cp target/release/neomacs.pdump "$pkg/bin/neomacs.pdump"
+              cp target/release-fast/neomacs.pdump "$pkg/bin/neomacs.pdump"
             fi
             cp -r lisp etc "$pkg/share/neomacs/"
             # Members owned by uid/gid 1001, what the v0.0.20 release tarball
@@ -1078,16 +1075,16 @@ jobs:
 
       - name: Package shared test runtime
         run: |
-          test -x target/release/neomacs
-          test -x target/release/neomacsclient
-          test -f target/release/neomacs.pdump
+          test -x target/release-fast/neomacs
+          test -x target/release-fast/neomacsclient
+          test -f target/release-fast/neomacs.pdump
           test -f lisp/international/charscript.el
           test -f lisp/international/charprop.el
           test -d etc/charsets
           # The fresh-build stamp attests the binary to the Lisp tree; the
           # oracle harnesses refuse a runtime without it.  Package it with the
           # pair it belongs to.
-          test -f target/release/neomacs.fresh-build-stamp
+          test -f target/release-fast/neomacs.fresh-build-stamp
           # The grammar cache travels with the runtime for the same reason:
           # the treesit rows refuse a runtime without it.  Its cache reader
           # verifies the ready marker, the built library, and the parser.c
@@ -1098,10 +1095,10 @@ jobs:
           test -f target/melpa/tree-sitter-grammar-cache/go/*/ready
           tar czf neomacs-test-runtime-linux-x86_64.tar.gz \
             --exclude '*/source/.git' \
-            target/release/neomacs \
-            target/release/neomacsclient \
-            target/release/neomacs.pdump \
-            target/release/neomacs.fresh-build-stamp \
+            target/release-fast/neomacs \
+            target/release-fast/neomacsclient \
+            target/release-fast/neomacs.pdump \
+            target/release-fast/neomacs.fresh-build-stamp \
             target/melpa/tree-sitter-grammar-cache \
             lisp \
             etc
@@ -1113,6 +1110,17 @@ jobs:
           path: neomacs-test-runtime-linux-x86_64.tar.gz
           if-no-files-found: error
           retention-days: 1
+
+      # The shared test archive covers default features. Build and run this
+      # feature separately so profiler observations cannot silently break the
+      # call-cache counter tests again. Reuse this job's fresh Lisp tree and
+      # pinned GNU oracle; the packaged runtime above keeps its default build.
+      - name: Run evaluator tests with VM profiling
+        env:
+          NEOVM_ORACLE_MODE: snapshot
+          NEOVM_FORCE_ORACLE_PATH: /opt/gnu-emacs-oracle/bin/emacs
+          NEOVM_BINARY_PATH: ${{ github.workspace }}/target/release-fast/neomacs
+        run: cargo nextest run --cargo-profile release-fast -p neovm-eval --locked --features vm-profile --no-fail-fast
 
   neovm-oracle-tests:
     if: ${{ !cancelled() && github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.job == 'all') && ((needs.neomacs-test-runtime.result == 'success' && needs.neomacs-workspace-test-archive.result == 'success' && needs.gnu-emacs-oracle.result == 'success')) }}
@@ -1181,11 +1189,11 @@ jobs:
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
       NEXTEST_FILTER: ${{ matrix.filter }}
-      NEOMACS_BIN: ${{ github.workspace }}/target/release/neomacs
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
       NEOMACS_MELPA_ORACLE_EMACS: /opt/gnu-emacs-oracle/bin/emacs
       NEOMACS_GUI_TEST_BACKEND: x11
-      NEOMACS_GUI_TEST_BINARY: ${{ github.workspace }}/target/release/neomacs
+      NEOMACS_GUI_TEST_BINARY: ${{ github.workspace }}/target/release-fast/neomacs
     steps:
       - *checkout
       - *prepare_workspace_tmp
@@ -1228,10 +1236,10 @@ jobs:
         name: Unpack shared test runtime
         run: |
           tar xzf neomacs-test-runtime-linux-x86_64.tar.gz
-          chmod +x target/release/neomacs target/release/neomacsclient
+          chmod +x target/release-fast/neomacs target/release-fast/neomacsclient
           test -f lisp/international/charscript.el
           test -f lisp/international/charprop.el
-          test -f target/release/neomacs.fresh-build-stamp
+          test -f target/release-fast/neomacs.fresh-build-stamp
 
       - &download_workspace_test_archive
         name: Download workspace test archive
@@ -1247,6 +1255,10 @@ jobs:
       # provisioning its own.
       - name: Set up GNU Emacs oracle
         uses: ./.github/actions/setup-gnu-emacs
+
+      - name: Set up pinned font fixtures
+        if: ${{ matrix.suite == 'gui' }}
+        uses: ./.github/actions/setup-font-fixtures
 
       - name: Run deterministic package ecosystem compatibility tests
         run: |
@@ -1275,7 +1287,7 @@ jobs:
     # The layout-engine tests bootstrap GNU Lisp through neovm-core, which
     # reads the workspace's lisp/ tree.  The checkout has the tracked sources
     # but not the generated ones (lisp/international/charscript.el,
-    # charprop.el) -- those come from `cargo xtask fresh-build --release` in
+    # charprop.el) -- those come from `cargo xtask fresh-build --profile release-fast` in
     # the shared-runtime job, exactly as they do for every nextest shard.
     # Without this artifact 24 display tests die in bootstrap with a
     # `file-missing` signal.
@@ -1286,9 +1298,8 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
-      NEOMACS_BINARY_PATH: ${{ github.workspace }}/target/release/neomacs
+      NEOMACS_BINARY_PATH: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
-      NEOMACS_FONT_FIXTURE_CACHE: ${{ github.workspace }}/tmp/font-fixtures
       NEXTEST_FILTER: "package(neomacs-display-protocol)|package(neomacs-display-runtime)|package(neomacs-layout-engine)|package(neomacs-renderer-wgpu)"
     steps:
       - *checkout
@@ -1336,25 +1347,13 @@ jobs:
       - name: Prepare pinned image fixtures
         run: python3 scripts/ci/prefetch-image-fixtures.py --workspace "$GITHUB_WORKSPACE"
 
-      # Nine files only: eight desktop faces plus Noto Sans Arabic. The
-      # cache key is the hash of those pins, not the full font-fixtures set.
-      # A restored directory is re-hashed by the provisioner; a partial
-      # desktop-fonts directory is not treated as a hit.
-      - name: Hash pinned display font fixtures
-        id: display-font-pins
-        run: |
-          set -euo pipefail
-          key=$(python3 scripts/ci/prefetch-display-font-fixtures.py --workspace "$GITHUB_WORKSPACE" --print-cache-key)
-          echo "key=${key}" >> "$GITHUB_OUTPUT"
+      # Restore, verify, and (on miss) materialize every pinned neomacs-test-fonts
+      # asset without compiling Rust, then lock tests to CacheOnly offline mode.
+      - name: Self-test font fixture provisioner
+        run: python3 -I -m unittest discover -s scripts/ci/tests -p 'test_prefetch_font_fixtures.py' -v
 
-      - name: Restore pinned display font fixtures
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: tmp/font-fixtures
-          key: display-font-fixtures-${{ steps.display-font-pins.outputs.key }}
-
-      - name: Prepare pinned display font fixtures
-        run: python3 scripts/ci/prefetch-display-font-fixtures.py --workspace "$GITHUB_WORKSPACE"
+      - name: Set up pinned font fixtures
+        uses: ./.github/actions/setup-font-fixtures
 
       - name: Install software OpenGL runtime
         run: sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri
@@ -1378,7 +1377,7 @@ jobs:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
-      NEOMACS_TUI_NEOMACS_BIN: ${{ github.workspace }}/target/release/neomacs
+      NEOMACS_TUI_NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
     steps:
       - *checkout
       - *prepare_workspace_tmp
@@ -1431,7 +1430,7 @@ jobs:
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
       NEOMACS_GUI_TEST_BACKEND: x11
-      NEOMACS_GUI_TEST_BINARY: ${{ github.workspace }}/target/release/neomacs
+      NEOMACS_GUI_TEST_BINARY: ${{ github.workspace }}/target/release-fast/neomacs
       # display_line_numbers::native_line_number_gui_matrix_capacity_matches_attested_gnu
       # compares live X11 getters with the attested GNU GUI oracle and states
       # that requirement as NEOVM_ORACLE_MODE=verify + NEOVM_FORCE_ORACLE_PATH
@@ -1478,6 +1477,9 @@ jobs:
       - name: Prepare pinned GUI package fixtures
         run: bash scripts/ci/setup-gui-test-packages.sh
 
+      - name: Set up pinned font fixtures
+        uses: ./.github/actions/setup-font-fixtures
+
       # Single parallel pass over the GUI test archive.  Every Linux GUI row
       # in this pass owns a private Xvfb/Sway compositor and asserts state
       # transitions with generous hang-avoidance caps (including stalled
@@ -1498,7 +1500,7 @@ jobs:
       # Xeon 8370C runner measured 3.7 ms), so no frozen tier can hold. Run
       # them on a calibrated host instead:
       #
-      #   NEOMACS_GUI_TEST_BACKEND=x11 NEOMACS_GUI_TEST_BINARY=target/release/neomacs \
+      #   NEOMACS_GUI_TEST_BACKEND=x11 NEOMACS_GUI_TEST_BINARY=target/release-fast/neomacs \
       #     cargo nextest run -p neomacs-gui-tests -E 'test(continuous_120hz_)'
       #
       # Both scenarios passed there (2026-11-18, i9-14900K, llvmpipe median
@@ -1514,7 +1516,7 @@ jobs:
       # as GPU-only Phase 2 cursor-motion verification. Run GPU-only rows on a
       # hardware GPU host instead:
       #
-      #   NEOMACS_GUI_TEST_BINARY=target/release/neomacs \
+      #   NEOMACS_GUI_TEST_BINARY=target/release-fast/neomacs \
       #     cargo nextest run -p neomacs-gui-tests -E 'test(gpu_only_)'
       - name: Run real GUI tests
         if: ${{ !cancelled() }}
@@ -1633,7 +1635,7 @@ jobs:
       RUST_BACKTRACE: 1
       TMPDIR: ${{ github.workspace }}/tmp
       NEOMACS_GUI_TEST_BACKEND: x11
-      NEOMACS_GUI_TEST_BINARY: ${{ github.workspace }}/target/release/neomacs
+      NEOMACS_GUI_TEST_BINARY: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_GUI_TEST_WEBVIEW: "1"
     steps:
       - *checkout
@@ -1648,7 +1650,7 @@ jobs:
           cache-key: ci-xwidget-webview-gui
           # Nix WPE shell. A shared key with the host release jobs restored
           # this PKG_CONFIG into their target and broke the packaged runtime.
-          cache-shared-key: linux-x86_64-release-nix-wpe
+          cache-shared-key: linux-x86_64-release-fast-nix-wpe
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           install-nextest: true
       - name: Set up Nix for the pinned WPE WebKit toolchain
@@ -1658,7 +1660,7 @@ jobs:
           nix develop --accept-flake-config --command bash -c "
             set -euo pipefail
             cd \"${GITHUB_WORKSPACE:-$PWD}\"
-            CC=gcc CXX=g++ cargo xtask fresh-build --release --features webview
+            CC=gcc CXX=g++ cargo xtask fresh-build --profile release-fast --features webview
           "
       - name: Run the xwidget page-composition regression
         run: |
@@ -1697,7 +1699,7 @@ jobs:
     timeout-minutes: 60
     env:
       TMPDIR: ${{ github.workspace }}/tmp
-      NEOMACS_BIN: ${{ github.workspace }}/target/release/neomacs
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
     steps:
       - *checkout
@@ -1724,7 +1726,7 @@ jobs:
     timeout-minutes: 120
     env:
       TMPDIR: ${{ github.workspace }}/tmp
-      NEOMACS_BIN: ${{ github.workspace }}/target/release/neomacs
+      NEOMACS_BIN: ${{ github.workspace }}/target/release-fast/neomacs
       NEOMACS_RUNTIME_ROOT: ${{ github.workspace }}
     steps:
       - *checkout
@@ -1732,24 +1734,24 @@ jobs:
       - uses: ./.github/actions/install-build-deps
 
       # Restore the macOS release cache neomacs-macos-test-build saves: same
-      # workspace, release profile and target, both running fresh-build.
+      # workspace, release-fast profile and target, both running fresh-build.
       - name: Set up Rust tooling
         uses: ./.github/actions/setup-rust
         with:
           cache-key: doom-install-macos
           # Restore-only.  neomacs-macos-test-build is the ONE saver of the
-          # `macos-aarch64-release-ws` entry, so two jobs never race different
+          # `macos-aarch64-release-fast-ws` entry, so two jobs never race different
           # contents under the key.  This job builds the shipping profile (LTO
           # on), whose artifacts the saver's LTO-off build does not share; a
           # second saver would only let whichever job finished first decide
           # what the entry holds.
-          cache-shared-key: macos-aarch64-release-ws
+          cache-shared-key: macos-aarch64-release-fast-ws
           cache-workspace-crates: "true"
           cache-save-if: "false"
           target: aarch64-apple-darwin
 
       - name: Build the runtime this job installs Doom into
-        run: cargo xtask fresh-build --release
+        run: cargo xtask fresh-build --profile release-fast
 
       - name: Install unmodified Doom with Neomacs
         run: ./scripts/test-doom-install.sh

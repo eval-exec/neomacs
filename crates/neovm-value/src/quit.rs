@@ -15,8 +15,9 @@
 //! `tls_quit_pending`).
 
 use std::cell::RefCell;
+use std::ptr::NonNull;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
 // All shipped Neomacs targets (`x86_64` and `aarch64` on Linux/macOS/Windows)
 // are 64-bit little-endian; this compile-time check guards the low32 alias.
@@ -31,7 +32,10 @@ mod sync {
 
 mod main_poll_protocol;
 
-use main_poll_protocol::{AsyncAttentionWord, QuitPendingProtocol, count_of, epoch_of};
+use main_poll_protocol::{
+    AsyncAttentionWord, LEAF_QUIT_ATTENTION_MASK, QUIT_REQUEST_MASK, QuitPendingProtocol, count_of,
+    drain_epoch_of, epoch_of, owned_pending_of, pack_pending_with_drain,
+};
 
 /// A process-wide asynchronous poll source: GNU's `pending_signals`
 /// (src/keyboard.c:105) generalized to the things that arrive from other
@@ -45,7 +49,20 @@ pub enum AsyncSource {
     /// A handled OS signal is pending (`os_signal::drain_pending_os_signals`
     /// consumes it).
     OsSignal = 1 << 1,
+    /// A fatal termination signal (`SIGTERM`, `SIGHUP`, `SIGINT`) is pending
+    /// (`os_signal::take_termination_signal` consumes it). Never inhibited by
+    /// `inhibit-quit`, matching GNU `terminate_due_to_signal` (`src/emacs.c:453`).
+    TerminationSignal = 1 << 2,
 }
+
+const _: () = {
+    assert!(
+        LEAF_QUIT_ATTENTION_MASK
+            == QUIT_REQUEST_MASK
+                | (AsyncSource::OsSignal as u32)
+                | (AsyncSource::TerminationSignal as u32)
+    );
+};
 
 /// The word behind [`ASYNC_ATTENTION`], on a cache line of its own: other
 /// threads and signal handlers write it, the evaluator reads it at every
@@ -171,20 +188,64 @@ impl AsyncAttention {
 /// The flag itself is private: [`QuitRequest::request`] is the only way
 /// another thread can raise it, and it also counts the raise in
 /// [`ASYNC_ATTENTION`], which is the word every safe point tests.
-#[derive(Clone, Debug)]
-pub struct QuitRequest(Arc<QuitRequestCell>);
+///
+/// Representation: one 8-byte tagged `NonNull<u8>` pointer (alignment >= 8)
+/// owning one strong `Arc<QuitRequestCell>` reference plus 2 tag bits:
+/// - bit 0 (`NON_MAIN_OWNER_BIT`): true only on a non-Main Green worker or
+///   parallel owner.
+/// - bit 1 (`IDLE_IN_READ_CHAR_BIT`): true only while Main sits inside a
+///   non-Lisp idle wait in `read_char` (asserted false on Lisp entry in debug
+///   builds).
+/// Keeping `size_of::<QuitRequest>() == 8` and `size_of::<Option<QuitRequest>>() == 8`
+/// preserves both `Context`'s pinned JIT field layout and `PT_TLS` size.
+pub struct QuitRequest {
+    tagged: NonNull<u8>,
+}
+
+// SAFETY: `QuitRequest` owns an `Arc<QuitRequestCell>` plus 2 low tag bits;
+// `QuitRequestCell` is immutable/atomic and `Send + Sync`.
+unsafe impl Send for QuitRequest {}
+unsafe impl Sync for QuitRequest {}
+
+impl Clone for QuitRequest {
+    #[inline]
+    fn clone(&self) -> Self {
+        let ptr = self.untagged_ptr() as *const QuitRequestCell;
+        // SAFETY: `self` owns a live strong `Arc<QuitRequestCell>` refcount for `ptr`.
+        unsafe { Arc::increment_strong_count(ptr) };
+        Self {
+            tagged: self.tagged,
+        }
+    }
+}
+
+impl Drop for QuitRequest {
+    #[inline]
+    fn drop(&mut self) {
+        let ptr = self.untagged_ptr() as *const QuitRequestCell;
+        // SAFETY: `self` transfers its single strong `Arc<QuitRequestCell>` refcount for `ptr`.
+        unsafe { Arc::decrement_strong_count(ptr) };
+    }
+}
+
+impl std::fmt::Debug for QuitRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuitRequest")
+            .field("cell", self.cell())
+            .field("non_main_owner", &self.is_non_main_owner())
+            .field("idle_in_read_char", &self.is_idle_in_read_char())
+            .finish()
+    }
+}
 
 #[derive(Debug)]
 struct QuitRequestCell {
-    /// One word: the request epoch in the high half and the count of unread
-    /// cross-thread quit-char interrupts since the evaluator last drained them
-    /// in the low half. The count is nonzero iff this cell holds one
-    /// `QUIT_REQUEST_UNIT` in [`ASYNC_ATTENTION`]. The epoch moves on every
-    /// raise, so a reader that decided who owns the pending presses against
-    /// one [`QuitObservation`] can take them only if no press landed since
-    /// ([`QuitRequest::take_if_epoch`]). GNU has one global `Vquit_flag`; the
-    /// epoch is what lets several threads share it without a window between
-    /// observing it and consuming it.
+    /// One word: `[24-bit raise_epoch | 24-bit drain_epoch | 16-bit pending_count]`.
+    /// The pending count is nonzero iff this cell holds one `QUIT_REQUEST_UNIT`
+    /// in [`ASYNC_ATTENTION`]. `raise_epoch` moves on every raise (`request_n`),
+    /// and `drain_epoch` moves atomically inside the same CAS whenever `pending`
+    /// transitions to zero, eliminating any two-atomic window between `epoch`,
+    /// `drain_epoch`, and `pending` (#18052 NIT 1).
     protocol: QuitPendingProtocol,
     /// GNU `force_quit_count` (`src/keyboard.c:12601,12715-12719`): consecutive
     /// quit interrupts while `quit-flag` stayed non-nil; reaching 3 clears
@@ -194,28 +255,232 @@ struct QuitRequestCell {
     /// producers so every GUI/TTY producer intercepts the active quit
     /// character instead of hardcoded `C-g` (`7`).
     quit_char: AtomicI64,
+    /// Lock-free mirror of `Control::main_owns_keyboard_quit()` (true while
+    /// Main actively executes Lisp rather than sitting idle in `read_char`,
+    /// blocked in a wait primitive, or yielded on the Baton).
+    main_owns_keyboard_quit: AtomicBool,
+    /// `(drain_epoch, pending)` baseline captured while Main runs a Lisp
+    /// callback inside `read_char` when a `ParallelActive` peer already owns
+    /// preexisting `QuitRequest` press(es), so neither `maybe_quit_slow` nor
+    /// `run_main_lisp_in_read_char` drains those peer presses (#18052 SF2).
+    /// Stored on `QuitRequestCell` (heap-allocated) so `CommandLoop` and
+    /// `Context`'s pinned ABI layout never shift.
+    main_callback_peer_quit_baseline: AtomicU64,
 }
 
+const _: () = {
+    assert!(std::mem::align_of::<QuitRequestCell>() >= 8);
+    assert!(std::mem::size_of::<QuitRequest>() == std::mem::size_of::<*const ()>());
+    assert!(std::mem::size_of::<Option<QuitRequest>>() == std::mem::size_of::<*const ()>());
+};
+
+const NON_MAIN_OWNER_BIT: usize = 1 << 0;
+const IDLE_IN_READ_CHAR_BIT: usize = 1 << 1;
+const QUIT_REQUEST_TAG_MASK: usize = NON_MAIN_OWNER_BIT | IDLE_IN_READ_CHAR_BIT;
+
 impl QuitRequest {
+    #[inline(always)]
+    fn untagged_ptr(&self) -> *const u8 {
+        self.tagged
+            .as_ptr()
+            .map_addr(|addr| addr & !QUIT_REQUEST_TAG_MASK)
+            .cast_const()
+    }
+
+    #[inline(always)]
+    fn cell(&self) -> &QuitRequestCell {
+        // SAFETY: `untagged_ptr()` is always a live `Arc<QuitRequestCell>` for `&self`.
+        unsafe { &*(self.untagged_ptr() as *const QuitRequestCell) }
+    }
+
+    fn clone_cell_arc(&self) -> Arc<QuitRequestCell> {
+        let ptr = self.untagged_ptr() as *const QuitRequestCell;
+        // SAFETY: `self` owns a live strong `Arc<QuitRequestCell>` refcount;
+        // incrementing first yields an independent `Arc<QuitRequestCell>` without
+        // consuming `self`.
+        unsafe {
+            Arc::increment_strong_count(ptr);
+            Arc::from_raw(ptr)
+        }
+    }
+
     /// A lowered request with GNU's default quit character (`C-g` = 7).
     pub fn new() -> Self {
-        Self(Arc::new(QuitRequestCell {
+        let raw = Arc::into_raw(Arc::new(QuitRequestCell {
             protocol: QuitPendingProtocol::new(),
             force_quit_count: AtomicU32::new(0),
             quit_char: AtomicI64::new(7),
-        }))
+            main_owns_keyboard_quit: AtomicBool::new(false),
+            main_callback_peer_quit_baseline: AtomicU64::new(0),
+        })) as *mut u8;
+        debug_assert_eq!(raw.addr() & QUIT_REQUEST_TAG_MASK, 0);
+        // SAFETY: `Arc::into_raw` always returns a non-null aligned pointer.
+        Self {
+            tagged: unsafe { NonNull::new_unchecked(raw) },
+        }
+    }
+
+    #[inline(always)]
+    fn with_tag_bit(&self, bit: usize, set: bool) -> Self {
+        let cloned = self.clone();
+        let raw = cloned.tagged.as_ptr();
+        std::mem::forget(cloned);
+        let tagged = raw.map_addr(|addr| (addr & !bit) | if set { bit } else { 0 });
+        // SAFETY: `raw` is non-null with alignment >= 8, so toggling a tag bit
+        // in `0..2` never yields a null address.
+        Self {
+            tagged: unsafe { NonNull::new_unchecked(tagged) },
+        }
+    }
+
+    /// Return a handle to the same shared quit cell tagged with whether this
+    /// owner is a non-Main owner (Green worker or parallel owner).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn with_non_main_owner(&self, non_main_owner: bool) -> Self {
+        self.with_tag_bit(NON_MAIN_OWNER_BIT, non_main_owner)
+    }
+
+    /// Return a handle to the same shared quit cell tagged with whether Main
+    /// is currently sitting inside a non-Lisp idle wait in `read_char`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn with_idle_in_read_char(&self, idle: bool) -> Self {
+        self.with_tag_bit(IDLE_IN_READ_CHAR_BIT, idle)
+    }
+
+    /// Whether this handle belongs to a non-Main owner.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn is_non_main_owner(&self) -> bool {
+        (self.tagged.as_ptr().addr() & NON_MAIN_OWNER_BIT) != 0
+    }
+
+    /// Whether Main is currently sitting inside a non-Lisp idle wait in
+    /// `read_char`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn is_idle_in_read_char(&self) -> bool {
+        (self.tagged.as_ptr().addr() & IDLE_IN_READ_CHAR_BIT) != 0
+    }
+
+    /// Return a handle to the underlying `QuitRequestCell` with all owner/view
+    /// tag bits cleared (#18052 NIT 5).
+    #[doc(hidden)]
+    pub fn untagged_cell_clone(&self) -> Self {
+        let raw = Arc::into_raw(self.clone_cell_arc()) as *mut u8;
+        debug_assert_eq!(raw.addr() & QUIT_REQUEST_TAG_MASK, 0);
+        // SAFETY: `Arc::into_raw` is non-null and >= 8-byte aligned.
+        Self {
+            tagged: unsafe { NonNull::new_unchecked(raw) },
+        }
+    }
+
+    /// Current drain epoch of the shared cell (moves atomically inside
+    /// `pending` whenever the pending count transitions to zero).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn drain_epoch(&self) -> u32 {
+        drain_epoch_of(self.cell().protocol.pending.load(Ordering::Acquire))
+    }
+
+    #[inline(always)]
+    fn owner_baseline(&self) -> Option<(u32, u32)> {
+        if self.is_non_main_owner() {
+            None
+        } else {
+            self.main_callback_peer_quit_baseline()
+        }
+    }
+
+    /// Number of unsuspended pending `C-g` presses owned by THIS owner (#18052 r8).
+    ///
+    /// Single source of truth for EVERY reader (`quit_flag_value`,
+    /// `project_quit_flag_read`, `quit_flag_projected_for_current_owner`,
+    /// `quit_pending`, `maybe_quit_slow`): honours non-Main deferral to Main
+    /// and Main's `read_char` callback peer baseline. Unwind/`let` suspensions
+    /// move owned presses into `Context::quit_suspensions` so `pending` drops
+    /// to zero while suspended (keeping both `maybe_quit` and `quit_pending`
+    /// on the fast path).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn owned_pending(&self) -> u32 {
+        let word = self.cell().protocol.pending.load(Ordering::Acquire);
+        if count_of(word) == 0 {
+            return 0;
+        }
+        self.owned_pending_slow(word)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn owned_pending_slow(&self, word: u64) -> u32 {
+        if self.keyboard_quit_deferred_to_main() {
+            return 0;
+        }
+        owned_pending_of(word, self.owner_baseline())
+    }
+
+    /// Single atomic load returning `Some((observation, owned))` iff this
+    /// owner owns at least one pending press in that same word (#18052 r8).
+    #[doc(hidden)]
+    #[inline]
+    pub fn observe_owned(&self) -> Option<(QuitObservation, u32)> {
+        let word = self.cell().protocol.pending.load(Ordering::Acquire);
+        if count_of(word) == 0 {
+            return None;
+        }
+        if self.keyboard_quit_deferred_to_main() {
+            return None;
+        }
+        let owned = owned_pending_of(word, self.owner_baseline());
+        if owned == 0 {
+            return None;
+        }
+        Some((
+            QuitObservation {
+                epoch: epoch_of(word),
+                drain_epoch: drain_epoch_of(word),
+                pending: count_of(word),
+            },
+            owned,
+        ))
+    }
+
+    /// Lock-free read of whether Main currently owns keyboard `C-g`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn main_owns_keyboard_quit(&self) -> bool {
+        self.cell().main_owns_keyboard_quit.load(Ordering::Acquire)
+    }
+
+    /// Publish Main's keyboard-quit ownership state from `Control`.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn set_main_owns_keyboard_quit(&self, owns: bool) {
+        self.cell()
+            .main_owns_keyboard_quit
+            .store(owns, Ordering::Release);
+    }
+
+    /// True when this handle belongs to a non-Main owner AND Main currently
+    /// owns keyboard `C-g` (one atomic load, zero Control mutex).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn keyboard_quit_deferred_to_main(&self) -> bool {
+        self.is_non_main_owner() && self.main_owns_keyboard_quit()
     }
 
     /// The active GNU `quit_char` (`0..=0o377`) observed by input producers.
     #[inline(always)]
     pub fn quit_char(&self) -> i64 {
-        self.0.quit_char.load(Ordering::Relaxed)
+        self.cell().quit_char.load(Ordering::Relaxed)
     }
 
     /// Mirror a `set-quit-char` / `set-input-mode` update to all producers.
     #[inline(always)]
     pub fn set_quit_char(&self, quit: i64) {
-        self.0.quit_char.store(quit & 0o377, Ordering::Relaxed);
+        self.cell().quit_char.store(quit & 0o377, Ordering::Relaxed);
     }
 
     /// Raise the request `count` times (the input-bridge threads, on one or
@@ -229,7 +494,7 @@ impl QuitRequest {
     /// `force_quit_count == 3` rule, while adding at most one
     /// `QUIT_REQUEST_UNIT` per raised cell in [`ASYNC_ATTENTION`].
     pub fn request_n(&self, count: u32) {
-        self.0.protocol.request_n(count, &ASYNC_ATTENTION.word);
+        self.cell().protocol.request_n(count, &ASYNC_ATTENTION.word);
     }
 
     /// Raise the request once (the input-bridge threads, on a C-g).
@@ -237,78 +502,211 @@ impl QuitRequest {
         self.request_n(1);
     }
 
-    /// Whether the request is raised, without consuming it.
-    ///
-    /// Signed exact-caller rows besides the poll reader: the evaluator's
-    /// quit-request tests.
+    /// Whether the request is raised, without consuming it (tests only;
+    /// production code must read `owned_pending()` so deferral, baselines,
+    /// and unwind suspension are always honoured, #18052 r6 F2/F3).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline(always)]
     pub fn is_requested(&self) -> bool {
-        count_of(self.0.protocol.pending.load(Ordering::Relaxed)) != 0
+        count_of(self.cell().protocol.pending.load(Ordering::Relaxed)) != 0
     }
 
     /// One load of the epoch and the pending count together.
     ///
     /// A reader that must decide who owns the pending presses (the idle
     /// `read_char` reader against the scheduler's runnable set) decides on
-    /// this observation and then consumes with [`Self::take_if_epoch`], so a
-    /// press that lands after the decision is never taken under it.
+    /// this observation and then consumes with [`Self::take_owned_if_epoch`],
+    /// so a press that lands after the decision is never taken under it.
     #[doc(hidden)]
     #[inline]
     pub fn observe(&self) -> QuitObservation {
-        let word = self.0.protocol.pending.load(Ordering::Acquire);
+        let word = self.cell().protocol.pending.load(Ordering::Acquire);
         QuitObservation {
             epoch: epoch_of(word),
+            drain_epoch: drain_epoch_of(word),
             pending: count_of(word),
         }
     }
 
-    /// Consume every pending press, but only if no raise happened since
-    /// `epoch` was observed. `None` means the epoch moved: nothing was taken
-    /// and the caller must observe and decide again. `Some(n)` is the number
-    /// taken (possibly 0).
+    /// Raw test-only epoch consume (production code uses
+    /// [`Self::take_owned_if_epoch`], #18052 r6 F2/F3).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn take_if_epoch(&self, epoch: u32) -> Option<u32> {
-        self.0.protocol.take_if_epoch(epoch, &ASYNC_ATTENTION.word)
+        self.cell()
+            .protocol
+            .take_if_epoch(epoch, &ASYNC_ATTENTION.word)
     }
 
-    /// Consume one pending cross-thread quit press when `read_char` reads the
-    /// corresponding queued input event, releasing the [`ASYNC_ATTENTION`]
-    /// unit if the pending count drops to zero. Returns `true` if a bridge
-    /// press was pending and consumed.
-    ///
-    /// Signed exact-caller row: `Context::request_quit_from_keyboard_input`.
+    /// Consume ALL presses owned by THIS owner ([`Self::owned_pending`]) ONLY
+    /// if no raise happened since `epoch` was observed (single atomic CAS,
+    /// honouring non-Main deferral and Main's callback baseline, #18052 r6 F2a / r8).
     #[doc(hidden)]
     #[inline]
+    pub fn take_owned_if_epoch(&self, epoch: u32) -> Option<u32> {
+        if self.keyboard_quit_deferred_to_main() {
+            return Some(0);
+        }
+        self.cell().protocol.take_owned_if_epoch(
+            epoch,
+            self.owner_baseline(),
+            &ASYNC_ATTENTION.word,
+        )
+    }
+
+    /// Raw test-only bounded consume (production code uses `take_owned_pending`,
+    /// #18052 r6 F2/F3).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn consume_n(&self, limit: u32) -> u32 {
+        self.cell().protocol.consume_n(limit, &ASYNC_ATTENTION.word)
+    }
+
+    /// Raw test-only drain-epoch consume (#18052 r7 R5).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn consume_n_if_drain_epoch(&self, limit: u32, expected_drain_epoch: u32) -> u32 {
+        self.cell().protocol.consume_n_if_drain_epoch(
+            limit,
+            expected_drain_epoch,
+            &ASYNC_ATTENTION.word,
+        )
+    }
+
+    /// Raw test-only single-press consume (production code uses
+    /// [`Self::consume_one_owned`], #18052 r6 F2/F3).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
     pub fn consume_one(&self) -> bool {
-        self.0.protocol.consume_one(&ASYNC_ATTENTION.word)
+        self.cell().protocol.consume_one(&ASYNC_ATTENTION.word)
+    }
+
+    /// Consume ALL pending presses owned by THIS owner ([`Self::owned_pending`])
+    /// in ONE atomic CAS on `pending` (#18052 r5 / r8). Honours non-Main deferral
+    /// to Main and Main's `read_char` callback peer baseline, so it never takes
+    /// a `ParallelActive` peer's press.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn take_owned_pending(&self) -> u32 {
+        if count_of(self.cell().protocol.pending.load(Ordering::Acquire)) == 0 {
+            return 0;
+        }
+        self.take_owned_pending_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn take_owned_pending_slow(&self) -> u32 {
+        if self.keyboard_quit_deferred_to_main() {
+            return 0;
+        }
+        self.cell()
+            .protocol
+            .take_owned(self.owner_baseline(), &ASYNC_ATTENTION.word)
+    }
+
+    /// Consume at most one pending press strictly within [`Self::owned_pending`]
+    /// (for controlling-TTY 2nd-`C-g` emergency escape under `inhibit-quit`,
+    /// spending the escape press without ever touching a peer's baseline press).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn consume_one_owned(&self) -> bool {
+        if count_of(self.cell().protocol.pending.load(Ordering::Acquire)) == 0 {
+            return false;
+        }
+        self.consume_one_owned_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn consume_one_owned_slow(&self) -> bool {
+        if self.keyboard_quit_deferred_to_main() {
+            return false;
+        }
+        self.cell()
+            .protocol
+            .take_owned_up_to(1, self.owner_baseline(), &ASYNC_ATTENTION.word)
+            != 0
+    }
+
+    /// Single canonical owned overwrite rule (#18052 r6 F2/F4): consume ALL
+    /// presses owned by THIS owner (`take_owned_pending`) and account for
+    /// EVERY consumed press in `force_quit_count` using GNU's press-time rule
+    /// (`keyboard.c:12715-12719`) regardless of whether the new value is nil
+    /// or non-nil. Returns the number of owned presses consumed.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn overwrite_owned(&self, raw_was_nil: bool) -> u32 {
+        let consumed = self.take_owned_pending();
+        if consumed != 0 {
+            self.advance_force_quit_for_presses(raw_was_nil, consumed);
+        }
+        consumed
+    }
+
+    /// Current GNU `force_quit_count` value (`src/keyboard.c:12601`).
+    #[doc(hidden)]
+    #[inline]
+    pub fn force_quit_count(&self) -> u32 {
+        self.cell().force_quit_count.load(Ordering::Acquire)
     }
 
     /// Current GNU `force_quit_count` value for tests.
     #[doc(hidden)]
     #[cfg(any(test, feature = "test-support"))]
     pub fn force_quit_count_for_test(&self) -> u32 {
-        self.0.force_quit_count.load(Ordering::Relaxed)
+        self.force_quit_count()
     }
 
-    /// Consume all pending cross-thread quit presses on the evaluator thread,
-    /// returning how many C-g presses were queued since the last drain.
-    ///
-    /// Signed exact-caller row: `Context::maybe_quit_slow`.
+    /// Raw test-only full drain (production code uses `take_owned_pending`,
+    /// #18052 r6 F2/F3).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn take_count(&self) -> u32 {
-        self.0.protocol.take_count(&ASYNC_ATTENTION.word)
+        self.cell().protocol.take_count(&ASYNC_ATTENTION.word)
     }
 
-    /// Consume the request on the evaluator thread: true when it was raised.
-    ///
-    /// Signed exact-caller row: `Context::maybe_quit_slow` and quit tests.
+    /// Raw test-only full drain returning bool (production code uses
+    /// `take_owned_pending`, #18052 r6 F2/F3).
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn take(&self) -> bool {
         self.take_count() != 0
+    }
+
+    /// Advance GNU's `force_quit_count` (`src/keyboard.c:12715-12719`) at press
+    /// time for `presses` quit-character interrupts arriving when raw
+    /// `Vquit_flag` was `raw_quit_flag_was_nil` via ONE atomic `fetch_update`
+    /// RMW (zero load-then-store race, #18052 r6 F4):
+    /// press 1 computes `raw_quit_flag_was_nil ? 1 : force_quit_count + 1`, and
+    /// each additional press in the burst increments by 1. Nothing resets
+    /// `force_quit_count` on `quit-flag = nil`, matching GNU.
+    #[doc(hidden)]
+    #[inline]
+    pub fn advance_force_quit_for_presses(&self, raw_quit_flag_was_nil: bool, presses: u32) -> u32 {
+        if presses == 0 {
+            return self.force_quit_count();
+        }
+        let mut next = 0u32;
+        let _ =
+            self.cell()
+                .force_quit_count
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
+                    next = if raw_quit_flag_was_nil {
+                        presses
+                    } else {
+                        cur.saturating_add(presses)
+                    };
+                    Some(next)
+                });
+        next
     }
 
     /// Advance GNU's `force_quit_count` (`src/keyboard.c:12715-12716`) for one
@@ -317,39 +715,65 @@ impl QuitRequest {
     #[doc(hidden)]
     #[inline]
     pub fn record_force_quit_press(&self, quit_flag_is_nil: bool) -> u32 {
-        let count = if quit_flag_is_nil {
-            1
-        } else {
-            self.0
-                .force_quit_count
-                .load(Ordering::Relaxed)
-                .saturating_add(1)
-        };
-        self.0.force_quit_count.store(count, Ordering::Relaxed);
-        count
+        self.advance_force_quit_for_presses(quit_flag_is_nil, 1)
     }
 
-    /// Lower the request without looking at it.
-    ///
-    /// Signed exact-caller row: `Context::maybe_quit_slow`'s clear path.
+    /// Read Main's active `(drain_epoch, pending)` peer-quit baseline while
+    /// Main is inside a `read_char` Lisp callback (#18052 SF2).
     #[doc(hidden)]
+    #[inline(always)]
+    pub fn main_callback_peer_quit_baseline(&self) -> Option<(u32, u32)> {
+        let word = self
+            .cell()
+            .main_callback_peer_quit_baseline
+            .load(Ordering::Relaxed);
+        if word & MAIN_CALLBACK_BASELINE_PRESENT == 0 {
+            None
+        } else {
+            Some((drain_epoch_of(word), count_of(word)))
+        }
+    }
+
+    /// Set or clear Main's `(drain_epoch, pending)` peer-quit baseline while
+    /// Main is inside a `read_char` Lisp callback (#18052 SF2).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn set_main_callback_peer_quit_baseline(&self, baseline: Option<(u32, u32)>) {
+        let word = match baseline {
+            None => 0,
+            Some((drain_epoch, pending)) => {
+                MAIN_CALLBACK_BASELINE_PRESENT | pack_pending_with_drain(0, drain_epoch, pending)
+            }
+        };
+        self.cell()
+            .main_callback_peer_quit_baseline
+            .store(word, Ordering::Relaxed);
+    }
+
+    /// Lower the request and reset `force_quit_count` (test harnesses only,
+    /// #18052 r6 F2/F3).
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn clear(&self) {
         let _ = self.take_count();
-        self.0.force_quit_count.store(0, Ordering::Relaxed);
+        self.cell().force_quit_count.store(0, Ordering::Release);
     }
 }
 
-/// One observation of a [`QuitRequest`]: the raise epoch and the pending
-/// count, read together.
+/// One observation of a [`QuitRequest`]: the raise epoch, drain epoch, and
+/// pending count, read together from one atomic word (#18052 NIT 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QuitObservation {
-    /// Moves on every raise. Equal epochs mean no press landed in between.
+    /// Moves on every raise (24-bit wrapping). Equal epochs mean no press landed in between.
     pub epoch: u32,
-    /// Unread presses at the observation.
+    /// Moves on every drain-to-zero (24-bit wrapping).
+    pub drain_epoch: u32,
+    /// Unread presses at the observation (saturates at `u16::MAX`).
     pub pending: u32,
 }
 
+const MAIN_CALLBACK_BASELINE_PRESENT: u64 = 1 << 63;
 impl Default for QuitRequest {
     fn default() -> Self {
         Self::new()
@@ -366,6 +790,190 @@ impl Drop for QuitRequestCell {
     }
 }
 
+/// Single unified decision returned by [`decide_pending_quit`] and shared by
+/// BOTH `maybe_quit_slow` AND `quit_pending()` / `Context::quit_pending()` so
+/// leaf polls and `maybe_quit()` can never diverge (#18052 r7 R2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum QuitPollDecision {
+    /// Do not abort or quit (`pending == 0`, or `inhibit-quit` is non-nil
+    /// below both the TTY 2nd-`C-g` emergency escape and non-TTY 3rd-`C-g`
+    /// force-quit threshold).
+    Continue,
+    /// Controlling-TTY 2nd-`C-g` emergency escape (`keyboard.c:12650ff`):
+    /// `maybe_quit_slow` invokes the TTY emergency escape and consumes 1 press
+    /// without signaling `quit` if the user continues; leaf pollers
+    /// (`quit_pending()`) return `false` so regex/search finishes the match
+    /// like GNU instead of falsely aborting to `nil`.
+    ControllingTtyEmergencyEscape,
+    /// Drain owned presses and signal `quit` (either `inhibit-quit` is nil,
+    /// or non-TTY 3rd-`C-g` break `count == 3` clears `inhibit-quit`).
+    DrainAndSignal,
+}
+
+/// ONE decision function shared by `maybe_quit_slow`, `Context::quit_pending`,
+/// and `quit::quit_pending()` (#18052 r7 R2).
+#[doc(hidden)]
+#[inline]
+pub fn decide_pending_quit(
+    effective_pending: u32,
+    inhibit_quit: bool,
+    raw_quit_flag_non_nil: bool,
+    force_quit_count: u32,
+    has_controlling_tty_escape: bool,
+) -> QuitPollDecision {
+    if effective_pending == 0 {
+        return QuitPollDecision::Continue;
+    }
+    if !inhibit_quit {
+        return QuitPollDecision::DrainAndSignal;
+    }
+    let has_second_press =
+        (raw_quit_flag_non_nil && effective_pending >= 1) || effective_pending >= 2;
+    if !has_second_press {
+        return QuitPollDecision::Continue;
+    }
+    if has_controlling_tty_escape {
+        return QuitPollDecision::ControllingTtyEmergencyEscape;
+    }
+    let hits_three = if !raw_quit_flag_non_nil {
+        effective_pending >= 3
+    } else {
+        force_quit_count < 3 && force_quit_count.saturating_add(effective_pending) >= 3
+    };
+    if hits_three {
+        QuitPollDecision::DrainAndSignal
+    } else {
+        QuitPollDecision::Continue
+    }
+}
+
+/// Live `(inhibit_quit, raw_quit_flag_non_nil)` snapshot computed on demand by
+/// `neovm-eval`'s live hook when [`poll_quit_for_leaf`] takes its cold slow path
+/// (`owned_pending != 0`, #18052 r9 Item 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct QuitPollState {
+    pub inhibit_quit: bool,
+    pub raw_quit_flag_non_nil: bool,
+}
+
+/// Process-wide wait-free hook installed by `neovm-eval` computing the active
+/// `Context`'s live `(inhibit_quit, raw_quit_flag_non_nil)` directly from
+/// `Obarray` + `BufferStorage` + `OwnerSlab` at decision time (zero caching,
+/// cold slow path only when `owned_pending != 0`, #18052 r9 Item 1).
+static LIVE_QUIT_POLL_STATE_HOOK: std::sync::OnceLock<fn() -> Option<QuitPollState>> =
+    std::sync::OnceLock::new();
+
+/// Install the process-wide live quit-poll state reader used by
+/// [`poll_quit_for_leaf`]'s cold slow path.
+#[doc(hidden)]
+pub fn install_live_quit_poll_state_hook(hook: fn() -> Option<QuitPollState>) {
+    let _ = LIVE_QUIT_POLL_STATE_HOOK.set(hook);
+}
+
+/// Live OS-signal classification inputs read without allocation from the
+/// active Lisp carrier (`Obarray` + `BufferStorage` + `OwnerSlab` + shutdown
+/// latch) when a pure-Rust leaf takes its cold signal-poll path.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct LeafOsSignalContext<'a> {
+    /// Printed name of `debug-on-event` when it holds a symbol, matching GNU
+    /// `handle_user_signal` (`src/keyboard.c:8492-8493`).
+    pub debug_on_event_name: Option<&'a str>,
+    /// Whether `throw-on-input` is currently non-nil.
+    pub throw_on_input_non_nil: bool,
+    /// Whether `Context::shutdown_request` has already been published (so
+    /// `maybe_quit()` would ignore any further `TerminationSignal`).
+    pub shutdown_requested: bool,
+}
+
+/// Outcome of polling a pending non-fatal `OsSignal` or `TerminationSignal`
+/// inside a pure-Rust leaf (`regex`, `dfa`, `short_literal`, `suffix_literal`,
+/// `ccl`).
+///
+/// Mirrors GNU `probably_quit -> process_pending_signals`: benign user signals
+/// (`SIGUSR1`, or `SIGUSR2` when `debug-on-event` does not name it and
+/// `throw-on-input` is nil) clear `AsyncSource::OsSignal` in place while
+/// leaving the delivery queued in `PENDING[sig]` for `read_char`, so a burst
+/// of benign signals never aborts or livelocks a long match. Stale or already-
+/// ignored `TerminationSignal` bits (when `TERMINATION_SIGNAL <= 0` or
+/// `shutdown_requested`) are likewise cleared in place so non-retryable leaves
+/// never return a bogus no-match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum LeafOsSignalPoll {
+    /// Benign user signal, stale/ignored termination bit, or already drained;
+    /// the leaf may continue without restarting.
+    Continue,
+    /// An actionable fatal termination signal (`SIGTERM`/`SIGHUP`/`SIGINT`)
+    /// was observed (`TERMINATION_SIGNAL > 0` and `!shutdown_requested`);
+    /// abort the leaf unconditionally so `maybe_quit()` runs `kill-emacs`.
+    AbortForQuit,
+    /// A handled OS signal needs Lisp-side action (`debug-on-event` debugger
+    /// arm or `throw-on-input` wakeup); retryable leaves unwind to
+    /// `maybe_quit()?` while `AsyncSource::OsSignal` remains raised, and
+    /// non-retryable leaves latch past it for the remainder of the match.
+    AbortForPendingSignal,
+}
+
+/// Process-wide hook installed by `neovm-eval`/`neovm-core` classifying
+/// pending `AsyncSource::TerminationSignal` / `AsyncSource::OsSignal` in place
+/// for pure-Rust leaves.
+static LIVE_OS_SIGNAL_POLL_HOOK: std::sync::OnceLock<fn() -> LeafOsSignalPoll> =
+    std::sync::OnceLock::new();
+
+/// Install the process-wide in-place OS-signal classifier used by
+/// [`poll_quit_for_leaf`] and [`RegexQuitControl`]'s cold slow path.
+#[doc(hidden)]
+pub fn install_live_os_signal_poll_hook(hook: fn() -> LeafOsSignalPoll) {
+    let _ = LIVE_OS_SIGNAL_POLL_HOOK.set(hook);
+}
+
+/// Classify a raised [`AsyncSource::TerminationSignal`] bit in place for a
+/// pure-Rust leaf. Standalone lower-crate unit tests that never register the
+/// hook fall back to [`LeafOsSignalPoll::AbortForQuit`].
+#[doc(hidden)]
+#[cold]
+#[inline(never)]
+pub fn poll_termination_for_leaf() -> LeafOsSignalPoll {
+    match LIVE_OS_SIGNAL_POLL_HOOK.get() {
+        Some(hook) => hook(),
+        None => LeafOsSignalPoll::AbortForQuit,
+    }
+}
+
+/// Classify a raised [`AsyncSource::OsSignal`] bit in place for a pure-Rust
+/// leaf. Standalone lower-crate unit tests that never register the hook fall
+/// back to [`LeafOsSignalPoll::AbortForPendingSignal`].
+#[doc(hidden)]
+#[cold]
+#[inline(never)]
+pub fn poll_os_signal_for_leaf() -> LeafOsSignalPoll {
+    match LIVE_OS_SIGNAL_POLL_HOOK.get() {
+        Some(hook) => hook(),
+        None => LeafOsSignalPoll::AbortForPendingSignal,
+    }
+}
+
+/// Process-wide wait-free hook installed by `neovm-eval`/`neovm-core` reporting
+/// whether an active controlling TTY currently handles 2nd-`C-g` emergency
+/// escape (`has_controlling_tty_emergency_escape`, #18052 r8 R4).
+static CONTROLLING_TTY_ESCAPE_HOOK: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+
+/// Install the process-wide controlling-TTY emergency-escape predicate used by
+/// [`poll_quit_for_leaf`]'s cold slow path (wait-free, zero per-call guard
+/// overhead, zero `unsafe`).
+#[doc(hidden)]
+pub fn install_controlling_tty_escape_hook(hook: fn() -> bool) {
+    let _ = CONTROLLING_TTY_ESCAPE_HOOK.set(hook);
+}
+
+#[inline]
+fn has_controlling_tty_escape_live() -> bool {
+    CONTROLLING_TTY_ESCAPE_HOOK.get().is_some_and(|hook| hook())
+}
+
 thread_local! {
     /// Thread-local handle to the active `Context::quit_requested`
     /// atomic. Installed by `Context::setup_thread_locals`, read by
@@ -379,18 +987,239 @@ thread_local! {
     static QUIT_REQUESTED_TLS: RefCell<Option<QuitRequest>> = const { RefCell::new(None) };
 }
 
-/// Check whether a quit is pending without needing `&mut Context`.
-/// The regex matcher calls this at jump/fail sites, mirroring GNU's
-/// `regex-emacs.c:4901,5236`. When it returns `true`, the caller
-/// should unwind its work so the next `maybe_quit()` poll can promote
-/// the pending flag to a `quit` signal.
+/// Outcome of polling pending quit inside a pure-Rust leaf (`regex` / `ccl`)
+/// without any TLS retry latch (#18052 r9 Item 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum LeafQuitPoll {
+    /// Continue execution (`owned_pending == 0` and no OS/termination signal
+    /// pending, or `inhibit-quit` is non-nil below both the controlling-TTY
+    /// 2nd-`C-g` escape and non-TTY 3rd-`C-g` force-quit threshold).
+    Continue,
+    /// Abort the leaf so the caller's `maybe_quit()` drains and signals `quit`
+    /// or runs `kill-emacs` for a fatal termination signal (`SIGTERM`/`SIGHUP`/`SIGINT`).
+    AbortForQuit,
+    /// Controlling-TTY 2nd-`C-g` emergency escape (`keyboard.c:12650ff`):
+    /// non-retryable leaves (`quit_pending()`) treat this as `false` (continue),
+    /// while retryable matcher leaves (`RegexQuitControl::retryable_tty_escape`)
+    /// unwind to `maybe_quit()?` and restart if the user continues.
+    AbortForTtyEmergencyEscape,
+    /// A non-fatal handled OS signal (`SIGUSR1`/`SIGUSR2`) is pending:
+    /// non-retryable leaves (`quit_pending()`) treat this as `false` (continue),
+    /// while retryable matcher leaves unwind to `maybe_quit()?` so
+    /// `debug-on-event` / `throw-on-input` fire promptly and benign signals
+    /// drain and restart the search cleanly.
+    AbortForPendingSignal,
+}
+
+/// Low-half mask covering raised `QuitRequest` counter bits (`8..32`),
+/// re-exported for pure-Rust leaves that inspect [`leaf_quit_attention_bits`].
+#[doc(hidden)]
+pub const LEAF_QUIT_REQUEST_MASK: u32 = QUIT_REQUEST_MASK;
+
+/// Single-load global fast path: true only when at least one `QuitRequest`
+/// in this process currently holds a `QUIT_REQUEST_UNIT` in
+/// [`ASYNC_ATTENTION`] (bits `8..32`).
+///
+/// Mirrors GNU's `QUIT` macro (`src/lisp.h:3897-3901`): one relaxed global
+/// load, zero TLS lookup and zero `RefCell` borrow when no `C-g` is pending.
+/// Immune to `ProfilerTick` (bit 0), `OsSignal` (bit 1), `TerminationSignal`
+/// (bit 2), and open-era `RingWaiter` units (bits `32..64`).
+#[doc(hidden)]
+#[inline(always)]
+pub fn any_quit_request_raised() -> bool {
+    (ASYNC_ATTENTION.load() & QUIT_REQUEST_MASK) != 0
+}
+
+/// Single-load global fast path for pure-Rust leaf safe points (`regex`,
+/// `dfa`, `ccl`): returns the non-zero subset of [`LEAF_QUIT_ATTENTION_MASK`]
+/// (`QuitRequest` units, `OsSignal`, `TerminationSignal`) in ONE relaxed load
+/// of [`ASYNC_ATTENTION`], immune to `ProfilerTick` and `RingWaiter`.
+#[doc(hidden)]
+#[inline(always)]
+pub fn leaf_quit_attention_bits() -> u32 {
+    ASYNC_ATTENTION.load() & LEAF_QUIT_ATTENTION_MASK
+}
+
+/// Boolean single-load global fast path for pure-Rust leaf safe points:
+/// returns `true` iff any `QuitRequest`, `OsSignal`, or `TerminationSignal`
+/// attention bit is raised. Unlike returning `bits` into the caller, a bool
+/// lets LLVM emit a 3-instruction fall-through (`mov; test $mask, %eax; jne`)
+/// without keeping a masked value live in a second register across hot loops.
+#[doc(hidden)]
+#[inline(always)]
+pub fn any_leaf_quit_attention_raised() -> bool {
+    (ASYNC_ATTENTION.load() & LEAF_QUIT_ATTENTION_MASK) != 0
+}
+
+/// Poll GNU `maybe_quit()`'s live decision for a pure-Rust leaf without needing
+/// `&mut Context` (#18052 r9 Items 1+3, #20153).
+///
+/// Fast path: ONE relaxed load of [`ASYNC_ATTENTION`] masked by
+/// [`LEAF_QUIT_ATTENTION_MASK`] (`0` -> `Continue` with zero TLS/RefCell
+/// overhead).
+/// Cold slow path:
+/// - `TerminationSignal` -> delegates to `poll_termination_for_leaf()`.
+/// - `QuitRequest` -> checks this thread's `owned_pending()` and the live
+///   `(inhibit-quit, raw quit-flag)` hook.
+/// - `OsSignal` -> delegates to `poll_os_signal_for_leaf()`.
+#[doc(hidden)]
+#[inline(always)]
+pub fn poll_quit_for_leaf() -> LeafQuitPoll {
+    if !any_leaf_quit_attention_raised() {
+        return LeafQuitPoll::Continue;
+    }
+    poll_quit_for_leaf_cold()
+}
+
+#[cold]
+#[inline(never)]
+fn poll_quit_for_leaf_cold() -> LeafQuitPoll {
+    let bits = leaf_quit_attention_bits();
+    if bits == 0 {
+        return LeafQuitPoll::Continue;
+    }
+    let mut os_signal_checked = false;
+    if (bits & (AsyncSource::TerminationSignal as u32)) != 0 {
+        os_signal_checked = true;
+        match poll_termination_for_leaf() {
+            LeafOsSignalPoll::AbortForQuit => return LeafQuitPoll::AbortForQuit,
+            LeafOsSignalPoll::AbortForPendingSignal => return LeafQuitPoll::AbortForPendingSignal,
+            LeafOsSignalPoll::Continue => {}
+        }
+    }
+    if (bits & QUIT_REQUEST_MASK) != 0 {
+        let poll = poll_quit_for_leaf_from_tls();
+        if !matches!(poll, LeafQuitPoll::Continue) {
+            return poll;
+        }
+    }
+    if !os_signal_checked && (bits & (AsyncSource::OsSignal as u32)) != 0 {
+        return match poll_os_signal_for_leaf() {
+            LeafOsSignalPoll::Continue => LeafQuitPoll::Continue,
+            LeafOsSignalPoll::AbortForQuit => LeafQuitPoll::AbortForQuit,
+            LeafOsSignalPoll::AbortForPendingSignal => LeafQuitPoll::AbortForPendingSignal,
+        };
+    }
+    LeafQuitPoll::Continue
+}
+
+#[cold]
+#[inline(never)]
+fn poll_quit_for_leaf_from_tls() -> LeafQuitPoll {
+    QUIT_REQUESTED_TLS.with(|cell| {
+        let borrow = cell.borrow();
+        let Some(req) = borrow.as_ref() else {
+            return LeafQuitPoll::Continue;
+        };
+        let pending = req.owned_pending();
+        if pending == 0 {
+            return LeafQuitPoll::Continue;
+        }
+        poll_quit_for_leaf_slow(req, pending)
+    })
+}
+
+#[cold]
+#[inline(never)]
+fn poll_quit_for_leaf_slow(req: &QuitRequest, effective_pending: u32) -> LeafQuitPoll {
+    let Some(hook) = LIVE_QUIT_POLL_STATE_HOOK.get() else {
+        // Standalone lower-crate unit tests (`neovm-value`, `neovm-text`) do
+        // not link `neovm-eval` and never register the live hook; in those
+        // tests `QUIT_REQUESTED_TLS` is the sole quit indicator.
+        return LeafQuitPoll::AbortForQuit;
+    };
+    // When `neovm-eval` registered the hook but no live view is installed on
+    // this thread (e.g. carrier TLS parked or retracted), fail toward
+    // `Continue` instead of ignoring `inhibit-quit`; `maybe_quit()` decides on
+    // resume (#18052 r10 Item 3).
+    let Some(state) = hook() else {
+        return LeafQuitPoll::Continue;
+    };
+    match decide_pending_quit(
+        effective_pending,
+        state.inhibit_quit,
+        state.raw_quit_flag_non_nil,
+        req.force_quit_count(),
+        has_controlling_tty_escape_live(),
+    ) {
+        QuitPollDecision::Continue => LeafQuitPoll::Continue,
+        QuitPollDecision::DrainAndSignal => LeafQuitPoll::AbortForQuit,
+        QuitPollDecision::ControllingTtyEmergencyEscape => LeafQuitPoll::AbortForTtyEmergencyEscape,
+    }
+}
+
+/// Check whether GNU `maybe_quit()` would abort a non-retryable leaf right now
+/// without needing `&mut Context` (#18052 r9 Items 1+3).
+///
+/// Returns `true` ONLY for [`LeafQuitPoll::AbortForQuit`]; controlling-TTY
+/// 2nd-`C-g` emergency escape returns `false` here so non-retryable leaves
+/// (CCL, font, fontset, treesit) never falsely abort on 2nd `C-g`.
 #[inline]
 pub fn quit_pending() -> bool {
-    QUIT_REQUESTED_TLS.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .is_some_and(QuitRequest::is_requested)
-    })
+    matches!(poll_quit_for_leaf(), LeafQuitPoll::AbortForQuit)
+}
+
+/// Fast-path atomic read of this owner's pending `C-g` count for a pure-Rust
+/// leaf that runs zero Lisp (`RegexQuitControl::poll_abort`).
+///
+/// Guarded by [`any_quit_request_raised`] (one relaxed load of
+/// [`ASYNC_ATTENTION`] bits `8..32`), so when no `C-g` is pending in the
+/// process it returns `0` without touching `QUIT_REQUESTED_TLS` or `RefCell`
+/// (#20153). Inside one pure-Rust matcher call, `(inhibit-quit, raw quit-flag)`
+/// cannot change; only `owned_pending` can advance asynchronously when a new
+/// `C-g` lands from the input bridge. Remembering the last `Continue` count on
+/// the stack-scoped `RegexQuitControl` keeps backtracking under
+/// `inhibit-quit = t` with 1 pending `C-g` off the live hook while still
+/// invoking it once per call and on every newly arrived `C-g`.
+#[doc(hidden)]
+#[inline(always)]
+pub fn owned_pending_for_leaf() -> u32 {
+    if !any_quit_request_raised() {
+        return 0;
+    }
+    owned_pending_for_leaf_slow()
+}
+
+#[cold]
+#[inline(never)]
+fn owned_pending_for_leaf_slow() -> u32 {
+    QUIT_REQUESTED_TLS.with(|cell| cell.borrow().as_ref().map_or(0, QuitRequest::owned_pending))
+}
+
+/// Used by `quit-flag`'s forwarding descriptor (`LispObjFwd::get` and
+/// `ThreadProjectionDescriptor::project_quit_flag_read`): returns `true` iff
+/// the active owner owns at least one pending `C-g` press (`owned_pending != 0`).
+#[inline(always)]
+pub(crate) fn quit_flag_projected_for_current_owner() -> bool {
+    if !any_quit_request_raised() {
+        return false;
+    }
+    quit_flag_projected_for_current_owner_slow()
+}
+
+#[cold]
+#[inline(never)]
+fn quit_flag_projected_for_current_owner_slow() -> bool {
+    QUIT_REQUESTED_TLS
+        .try_with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|req| req.owned_pending() != 0)
+        })
+        .unwrap_or(false)
+}
+
+/// Used by `quit-flag`'s forwarding descriptor (`LispObjFwd::set` and
+/// `ThreadProjectionDescriptor::consume_quit_flag_write`): delegates directly to
+/// [`QuitRequest::overwrite_owned`] (one rule, one place, #18052 r6 F2/F4).
+#[inline]
+pub(crate) fn consume_quit_request_on_quit_flag_write(raw_was_nil: bool) {
+    let _ = QUIT_REQUESTED_TLS.try_with(|cell| {
+        if let Some(req) = cell.borrow().as_ref() {
+            let _ = req.overwrite_owned(raw_was_nil);
+        }
+    });
 }
 
 /// Install the active quit-request flag on this thread.
@@ -485,6 +1314,7 @@ mod epoch_tests {
             request.observe(),
             QuitObservation {
                 epoch: again.epoch,
+                drain_epoch: again.drain_epoch.wrapping_add(1),
                 pending: 0
             }
         );
@@ -575,5 +1405,65 @@ mod epoch_tests {
             ASYNC_ATTENTION.addr(),
             ASYNC_ATTENTION.main_poll_word_ptr() as usize
         );
+    }
+
+    #[test]
+    fn ring_waiter_unit_keeps_leaf_quit_fast_path_off_cold_tls() {
+        struct AttentionCleanupGuard;
+        impl Drop for AttentionCleanupGuard {
+            fn drop(&mut self) {
+                ASYNC_ATTENTION.clear_ring_waiter();
+                let _ = ASYNC_ATTENTION.take(AsyncSource::ProfilerTick);
+                let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+                let _ = ASYNC_ATTENTION.take(AsyncSource::TerminationSignal);
+            }
+        }
+
+        ASYNC_ATTENTION.raise_ring_waiter();
+        ASYNC_ATTENTION.raise(AsyncSource::ProfilerTick);
+        let _guard = AttentionCleanupGuard;
+
+        assert!(ASYNC_ATTENTION.load_main_poll() >= main_poll_protocol::MAIN_RING_WAITER_UNIT);
+        assert_eq!(
+            ASYNC_ATTENTION.load() & !QUIT_REQUEST_MASK,
+            AsyncSource::ProfilerTick as u32
+        );
+        assert!(!any_quit_request_raised());
+
+        // Hold an active mutable borrow on `QUIT_REQUESTED_TLS` so any cold
+        // fallback into `QUIT_REQUESTED_TLS.with(|c| c.borrow())` panics.
+        QUIT_REQUESTED_TLS.with(|cell| {
+            let _mut_borrow = cell.borrow_mut();
+            assert!(!any_quit_request_raised());
+            assert_eq!(poll_quit_for_leaf(), LeafQuitPoll::Continue);
+            assert_eq!(owned_pending_for_leaf(), 0);
+            assert!(!quit_flag_projected_for_current_owner());
+
+            // Non-fatal OsSignal (SIGUSR1/SIGUSR2) must stay off cold TLS and
+            // surface `AbortForPendingSignal` for retryable leaves while
+            // keeping non-retryable `quit_pending()` false.
+            ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
+            assert!(!any_quit_request_raised());
+            assert_eq!(poll_quit_for_leaf(), LeafQuitPoll::AbortForPendingSignal);
+            assert!(!quit_pending());
+
+            // Fatal TerminationSignal (SIGTERM/SIGHUP/SIGINT) must stay off
+            // cold TLS and abort every leaf unconditionally.
+            ASYNC_ATTENTION.raise(AsyncSource::TerminationSignal);
+            assert!(!any_quit_request_raised());
+            assert_eq!(poll_quit_for_leaf(), LeafQuitPoll::AbortForQuit);
+            assert!(quit_pending());
+
+            let _ = ASYNC_ATTENTION.take(AsyncSource::TerminationSignal);
+            let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+            assert_eq!(poll_quit_for_leaf(), LeafQuitPoll::Continue);
+        });
+
+        // Raising an actual QuitRequest flips the masked fast path to true.
+        let req = QuitRequest::new();
+        req.request();
+        assert!(any_quit_request_raised());
+        assert_eq!(req.take_count(), 1);
+        assert!(!any_quit_request_raised());
     }
 }

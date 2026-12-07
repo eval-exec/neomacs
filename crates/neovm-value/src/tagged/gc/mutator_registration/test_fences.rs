@@ -85,6 +85,27 @@ pub(crate) fn take_owner_moment_hook_for_test() -> Option<Box<dyn FnOnce()>> {
     OWNER_MOMENT_HOOK.with(|slot| slot.borrow_mut().take())
 }
 
+#[cfg(any(test, feature = "test-support"))]
+std::thread_local! {
+    /// One-shot hook fired in `EraCore::stop_by` immediately after publishing
+    /// the stop request and before entering the wait loop, so a test can prove
+    /// `stop_by` keeps the registry gate held continuously across request
+    /// publication and wait entry (preventing a self-inflicted `Busy` refusal
+    /// after `Phase::Stopping` and `POLL_STOP_REQUESTED` are already live).
+    static STOP_AFTER_REQUEST_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn install_stop_after_request_hook_for_test(hook: Box<dyn FnOnce()>) {
+    STOP_AFTER_REQUEST_HOOK.with(|slot| *slot.borrow_mut() = Some(hook));
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn take_stop_after_request_hook_for_test() -> Option<Box<dyn FnOnce()>> {
+    STOP_AFTER_REQUEST_HOOK.with(|slot| slot.borrow_mut().take())
+}
+
 /// One-shot hook for the instant `prepare_restore` holds the registry gate,
 /// before the condvar wait. The `Mutator` field stays cfg(test) inside this
 /// crate so a test-support build does not put `dyn FnOnce` on `Mutator`.

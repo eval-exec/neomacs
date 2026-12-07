@@ -540,12 +540,9 @@ struct LayoutFontHandle {
     selector_slant: FontSlant,
     source: LayoutFontSource,
     px_metrics: Option<ObservedFontPxMetrics>,
-    /// GNU-compatible per-glyph advances observed at the frame's physical
-    /// device size.  Stored separately from logical aggregate metrics so the
-    /// coordinate domains cannot be mixed accidentally.
-    device_ascii_advances: Option<std::sync::Arc<crate::font::probe::DeviceAsciiAdvances>>,
-    #[cfg(target_os = "linux")]
-    render_options: Option<neomacs_font_materializer::fontconfig::FontRenderOptions>,
+    /// Advances measured in the opened font's identity-CTM pixel grid.
+    /// Raster surface scale does not change these logical layout distances.
+    opened_ascii_advances: Option<std::sync::Arc<crate::font::probe::DeviceAsciiAdvances>>,
 }
 
 /// Aggregate metrics retain their origin through materialization: table
@@ -1003,6 +1000,10 @@ impl FontSelectionUpdate {
 pub struct FontMetricsService {
     #[cfg(target_os = "linux")]
     device_faces: std::cell::RefCell<crate::font::probe::DeviceFaceCache>,
+    #[cfg(target_os = "macos")]
+    coretext_faces: crate::font_backend::CoreTextFaceCache,
+    #[cfg(windows)]
+    directwrite_faces: crate::font_backend::DirectWriteFaceCache,
     /// Connection-wide opened-font metrics. Unbound workers and isolated
     /// services measure fonts without changing any graphical display.
     display_identity: Option<GraphicalDisplayIdentity>,
@@ -1060,9 +1061,15 @@ pub struct FontMetricsService {
     /// Entry cap for `shaped_run_cache` before clear-on-overflow. Defaults to
     /// `SHAPED_RUN_CACHE_CAP`; lowered by tests to exercise the overflow path.
     shaped_run_cache_cap: usize,
+    /// Count of `(clear-face-cache)` calls since the last threshold check,
+    /// mirroring GNU `static int clear_font_table_count` (`src/xfaces.c:344, 761`).
+    clear_face_cache_count: usize,
     /// Number of actual cosmic-text shaping invocations (`shaped_run_cache`
     /// misses). Lets tests prove the measure/render double-shape is deduped.
     n_shape_calls: usize,
+    /// Number of times `open_face_font` resolved/opened a face font on cache miss.
+    #[cfg(test)]
+    n_open_face_font_misses: usize,
     /// Shared GNU-compatible fontset policy and scoring over the active
     /// platform candidate backend (design §7).
     font_resolver: crate::font::resolver::FontResolver,
@@ -1071,6 +1078,11 @@ pub struct FontMetricsService {
     /// Cache: face attrs → the face's resolved primary font. Same generation
     /// contract as the other caches: cleared by `clear_caches`.
     resolved_face_font_cache: HashMap<MetricsCacheKey, Option<LayoutFontHandle>>,
+    /// Cache: face attrs + pixel size → opened `SelectedFontInfo` for
+    /// `open_face_font` (used by `window-body-width nil 'remap` and face-font
+    /// host queries). Cleared by `clear_caches` and keyed by fontset/alternative-
+    /// family generation + device scale.
+    opened_face_font_cache: HashMap<MetricsCacheKey, Option<SelectedFontInfo>>,
     /// Owns lifetime-stable IDs and catalog-local canonical records together.
     /// Ordinary request/cache invalidation leaves these instances untouched.
     font_instances: FontInstanceInterner,
@@ -1389,16 +1401,24 @@ impl FontMetricsService {
             ascii_cache: HashMap::default(),
             #[cfg(target_os = "linux")]
             device_faces: Default::default(),
+            #[cfg(target_os = "macos")]
+            coretext_faces: Default::default(),
+            #[cfg(windows)]
+            directwrite_faces: Default::default(),
             face_metrics_mru: Vec::with_capacity(FACE_METRICS_MRU_CAP),
             char_cache: HashMap::default(),
             metrics_cache: HashMap::default(),
             font_file_cache: FontFileCache::new(),
             shaped_run_cache: HashMap::default(),
             shaped_run_cache_cap: SHAPED_RUN_CACHE_CAP,
+            clear_face_cache_count: 0,
             n_shape_calls: 0,
+            #[cfg(test)]
+            n_open_face_font_misses: 0,
             font_resolver,
             shaper: crate::text_shaper::default_text_shaper(),
             resolved_face_font_cache: HashMap::default(),
+            opened_face_font_cache: HashMap::default(),
             font_instances: FontInstanceInterner::default(),
             coverage_bitmap_fonts: HashMap::default(),
             resolved_char_font_cache: HashMap::default(),
@@ -1545,7 +1565,16 @@ impl FontMetricsService {
                 } else {
                     FontSlant::Normal
                 };
-                (family, ch, weight, slant, FontWidth::Normal, size, face)
+                (
+                    family,
+                    None,
+                    ch,
+                    weight,
+                    slant,
+                    FontWidth::Normal,
+                    size,
+                    face,
+                )
             })
             .collect();
         self.capture_worker_font_policy_for_faces_and_primary(&[], &styled, max_bytes)
@@ -1554,7 +1583,16 @@ impl FontMetricsService {
     pub(crate) fn capture_worker_font_policy_for_faces_and_primary(
         &self,
         face_families: &[&str],
-        requests: &[(&str, char, u16, FontSlant, FontWidth, f32, u32)],
+        requests: &[(
+            &str,
+            Option<&str>,
+            char,
+            u16,
+            FontSlant,
+            FontWidth,
+            f32,
+            u32,
+        )],
         max_bytes: usize,
     ) -> Result<DetachedFontPolicy, crate::font::resolver::FontPolicyCaptureError> {
         use crate::font::resolver::FontPolicyCaptureError;
@@ -1575,9 +1613,10 @@ impl FontMetricsService {
         let (frame, face_epoch) = self.realized_fontset_context();
         let requests: Vec<_> = requests
             .iter()
-            .map(|&(family, ch, weight, slant, width, size, face)| {
+            .map(|&(family, foundry, ch, weight, slant, width, size, face)| {
                 (
                     family,
+                    foundry,
                     ch,
                     weight,
                     slant,
@@ -1976,6 +2015,51 @@ impl FontMetricsService {
         self.font_has_char_in_asset(&asset, ch)
     }
 
+    /// Unshaped metrics of the exact opened font, without fontset fallback.
+    /// The provided font's pixel size uses an identity CTM, independently of
+    /// the layout service's current device scale. Sized native faces are retained
+    /// across batches until cache invalidation or eviction. Rendering options
+    /// currently follow the service: the opened object does not retain them.
+    pub fn font_glyph_metrics_in_identity(
+        &mut self,
+        identity: &ResolvedFontIdentity,
+        font_size: f32,
+        characters: &[u32],
+    ) -> Result<Vec<Option<neomacs_font_materializer::GlyphTextMetrics>>, String> {
+        #[cfg(target_os = "linux")]
+        {
+            if !font_size.is_finite() || font_size <= 0.0 {
+                return Err("opened font pixel size must be finite and positive".to_owned());
+            }
+            let scale = neomacs_display_protocol::geometry::DeviceScale::ONE;
+            let size = Self::opened_font_metric_size(font_size);
+            let request = crate::font::probe::ExactDeviceFontRequest::new(identity, size)
+                .map_err(|error| error.to_string())?;
+            let options = self
+                .exact_metric_render_options(identity, size, &request)
+                .map_err(|error| error.to_string())?;
+            self.device_faces
+                .get_mut()
+                .glyph_text_metrics(&request.with_render_options(options), characters, scale)
+                .map_err(|error| error.to_string())
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.coretext_faces
+                .glyph_text_metrics(identity, font_size, characters)
+        }
+        #[cfg(windows)]
+        {
+            self.directwrite_faces
+                .glyph_text_metrics(identity, font_size, characters)
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        {
+            let _ = (identity, font_size, characters);
+            Err("this target has no exact opened-font glyph metric backend".to_owned())
+        }
+    }
+
     pub fn open_font_entity(
         &self,
         query: &crate::font::resolver::FontEntityQuery,
@@ -2023,15 +2107,37 @@ impl FontMetricsService {
         width: FontWidth,
         pixel_size: u32,
     ) -> Option<SelectedFontInfo> {
-        let matched = self.font_resolver.resolve_face_font(
+        let (families, generation) = self.font_resolver.capture_face_family_policy(family)?;
+        let font_size = pixel_size.max(1) as f32;
+        let key = MetricsCacheKey::new_at_fontset_generation(
             family,
-            foundry,
             weight,
-            slant,
-            width,
-            self.selection_size(pixel_size.max(1) as f32),
-        )?;
-        self.open_platform_match_font(&matched, pixel_size)
+            slant.is_italic(),
+            font_size,
+            self.device_scale,
+            generation,
+        )
+        .with_face_style(foundry, slant, width);
+        if let Some(cached) = self.opened_face_font_cache.get(&key) {
+            return cached.clone();
+        }
+        #[cfg(test)]
+        {
+            self.n_open_face_font_misses += 1;
+        }
+        let result = self
+            .font_resolver
+            .resolve_face_policy(
+                &families,
+                foundry,
+                weight,
+                slant,
+                width,
+                self.selection_size(font_size),
+            )
+            .and_then(|matched| self.open_platform_match_font(&matched, pixel_size));
+        self.opened_face_font_cache.insert(key, result.clone());
+        result
     }
 
     /// Open one exact listed/matched platform face, as `open-font` on a font
@@ -2114,6 +2220,15 @@ impl FontMetricsService {
 
     pub fn selection_size(&self, font_size: f32) -> crate::font_backend::FontSelectionSize {
         crate::font_backend::FontSelectionSize::new(font_size, self.device_scale)
+    }
+
+    /// GNU measures advances using the opened font's identity CTM, even when
+    /// the surface needs a higher-resolution raster of those positioned glyphs.
+    fn opened_font_metric_size(font_size: f32) -> crate::font_backend::FontSelectionSize {
+        crate::font_backend::FontSelectionSize::new(
+            font_size,
+            neomacs_display_protocol::geometry::DeviceScale::ONE,
+        )
     }
 
     /// Turn a fontdb face into the same durable identity vocabulary used by
@@ -2365,44 +2480,91 @@ impl FontMetricsService {
         )
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(test, target_os = "linux"))]
     fn native_render_options(
         &self,
         identity: &ResolvedFontIdentity,
-        font_size: f32,
+        size: crate::font_backend::FontSelectionSize,
     ) -> Option<neomacs_font_materializer::fontconfig::FontRenderOptions> {
-        self.font_resolver
-            .render_options(
-                identity.file_path.as_deref()?,
-                identity.freetype_selector()?,
-                self.selection_size(font_size).rounded_device_px() as f32,
-                identity
-                    .variation_coords
-                    .iter()
-                    .find(|coord| coord.tag() == u32::from_be_bytes(*b"wght"))
-                    .map(|coord| coord.value()),
-            )
+        self.native_render_policy(identity, size)
+            .ok()?
+            .into_options()
             .map(|options| self.apply_desktop_font_render_options(options))
     }
 
-    fn probe_resolved_font_device_ascii_advances(
+    #[cfg(target_os = "linux")]
+    fn native_render_policy(
+        &self,
+        identity: &ResolvedFontIdentity,
+        size: crate::font_backend::FontSelectionSize,
+    ) -> Result<
+        neomacs_font_materializer::fontconfig::PolicyLookup,
+        crate::font::probe::DeviceFontProbeError,
+    > {
+        use crate::font::probe::DeviceFontProbeError;
+        Ok(self.font_resolver.render_policy(
+            identity
+                .file_path
+                .as_deref()
+                .ok_or(DeviceFontProbeError::MissingFile)?,
+            identity
+                .freetype_selector()
+                .ok_or(DeviceFontProbeError::UnsupportedBackend(identity.backend))?,
+            size.rounded_device_px() as f32,
+            identity
+                .variation_coords
+                .iter()
+                .find(|coord| coord.tag() == u32::from_be_bytes(*b"wght"))
+                .map(|coord| coord.value()),
+        ))
+    }
+
+    /// The same exact realization and policy drive public glyph metrics and
+    /// ordinary layout advances. Only unavailable policy permits a system
+    /// retry; a native refusal remains final before desktop overrides.
+    #[cfg(target_os = "linux")]
+    fn exact_metric_render_options(
+        &self,
+        identity: &ResolvedFontIdentity,
+        size: crate::font_backend::FontSelectionSize,
+        request: &crate::font::probe::ExactDeviceFontRequest<'_>,
+    ) -> Result<
+        neomacs_font_materializer::fontconfig::FontRenderOptions,
+        crate::font::probe::DeviceFontProbeError,
+    > {
+        use crate::font::probe::DeviceFontProbeError;
+        use neomacs_font_materializer::fontconfig::PolicyLookup;
+        let raw = match self.native_render_policy(identity, size)? {
+            PolicyLookup::Provided(options) => options,
+            PolicyLookup::Unavailable => match request.system_render_policy() {
+                PolicyLookup::Provided(options) => options,
+                PolicyLookup::Unavailable | PolicyLookup::Refused(_) => {
+                    return Err(DeviceFontProbeError::RenderOptionsUnavailable);
+                }
+            },
+            PolicyLookup::Refused(_) => return Err(DeviceFontProbeError::RenderOptionsUnavailable),
+        };
+        Ok(self.apply_desktop_font_render_options(raw))
+    }
+
+    fn probe_opened_font_ascii_advances(
         &self,
         identity: &ResolvedFontIdentity,
         font_size: f32,
     ) -> Option<std::sync::Arc<crate::font::probe::DeviceAsciiAdvances>> {
-        let request = crate::font::probe::ExactDeviceFontRequest::for_ascii(
-            identity,
-            self.selection_size(font_size),
-        )
-        .ok()?;
+        let size = Self::opened_font_metric_size(font_size);
+        let request = crate::font::probe::ExactDeviceFontRequest::for_ascii(identity, size).ok()?;
         #[cfg(target_os = "linux")]
-        let request = request.with_render_options(self.native_render_options(identity, font_size)?);
+        let request = request.with_render_options(
+            self.exact_metric_render_options(identity, size, &request)
+                .ok()?,
+        );
         crate::font::probe::probe_device_ascii_advances_for_request(&request)
             .ok()
             .map(std::sync::Arc::new)
     }
 
-    /// GNU ftcrfont_glyph_extents uses the opened device-size metric for
+    /// GNU ftcrfont_glyph_extents uses the opened identity-CTM metric for
     /// ordinary non-ASCII glyphs too. The existing character/cluster caches
     /// own the final answer. This service retains the sized native faces.
     #[cfg(target_os = "linux")]
@@ -2416,21 +2578,18 @@ impl FontMetricsService {
                 return None;
             }
         }
-        let measured = ExactDeviceFontRequest::new(
-            &materialized.font.identity,
-            self.selection_size(materialized.font.pixel_size),
-        )
-        .and_then(|request| {
-            let options = materialized
-                .render_options
-                .ok_or(crate::font::probe::DeviceFontProbeError::RenderOptionsUnavailable)?;
-            self.device_faces
-                .borrow_mut()
-                .glyph_advance(&request.with_render_options(options), ch)
-        });
+        let size = Self::opened_font_metric_size(materialized.font.pixel_size);
+        let measured =
+            ExactDeviceFontRequest::new(&materialized.font.identity, size).and_then(|request| {
+                let options =
+                    self.exact_metric_render_options(&materialized.font.identity, size, &request)?;
+                self.device_faces
+                    .borrow_mut()
+                    .glyph_advance(&request.with_render_options(options), ch)
+            });
         match measured {
             Ok(DeviceGlyphProbe::Present(advance)) => {
-                Some(advance.logical_advance(self.device_scale))
+                Some(advance.logical_advance(neomacs_display_protocol::geometry::DeviceScale::ONE))
             }
             Ok(DeviceGlyphProbe::MissingGlyph) => None,
             Err(error) => {
@@ -3483,8 +3642,7 @@ impl FontMetricsService {
                 line_height: metrics.height.max(1) as f32,
             })
             .or_else(|| self.font_metrics_from_selected_face(font_id, font_size));
-        let device_ascii_advances =
-            self.probe_resolved_font_device_ascii_advances(&identity, font_size);
+        let opened_ascii_advances = self.probe_opened_font_ascii_advances(&identity, font_size);
         let replay = FontReplay::Swash { asset };
         let glyph_advance = resolved_font_advance(spacing, px_metrics, &replay);
         self.observe_opened_font_vertical_metrics(vertical);
@@ -3507,17 +3665,13 @@ impl FontMetricsService {
                 spacing: entity_spacing,
             }
         });
-        #[cfg(target_os = "linux")]
-        let render_options = self.native_render_options(&font.identity, font.pixel_size);
         Some(LayoutFontHandle {
             font,
             resolution: FontResolutionSource::FacePrimary,
             selector_slant,
             source: LayoutFontSource::Swash(font_id),
             px_metrics: observed_px_metrics,
-            device_ascii_advances,
-            #[cfg(target_os = "linux")]
-            render_options,
+            opened_ascii_advances,
         })
     }
 
@@ -3585,9 +3739,7 @@ impl FontMetricsService {
             selector_slant,
             source: LayoutFontSource::FreeTypeBitmap(opened),
             px_metrics: Some(ObservedFontPxMetrics::Native(px_metrics)),
-            device_ascii_advances: None,
-            #[cfg(target_os = "linux")]
-            render_options: None,
+            opened_ascii_advances: None,
         })
     }
 
@@ -4110,17 +4262,13 @@ impl FontMetricsService {
                         .and_then(|matched| matched.metadata.spacing),
                 }
             });
-        #[cfg(target_os = "linux")]
-        let render_options = self.native_render_options(&font.identity, font.pixel_size);
         Some(LayoutFontHandle {
             font,
             resolution: FontResolutionSource::FontsetFallback,
             selector_slant,
             source: LayoutFontSource::Swash(font_id),
             px_metrics: observed_px_metrics,
-            device_ascii_advances: None,
-            #[cfg(target_os = "linux")]
-            render_options,
+            opened_ascii_advances: None,
         })
     }
 
@@ -4583,6 +4731,7 @@ impl FontMetricsService {
 
         let resolution = self.font_resolver.resolve_character(
             selection.family,
+            selection.foundry,
             ch,
             selection.weight,
             requested_slant,
@@ -4763,21 +4912,24 @@ impl FontMetricsService {
         }
         if let Some(device_advances) = materialized
             .as_ref()
-            .and_then(|font| font.device_ascii_advances.as_deref())
+            .and_then(|font| font.opened_ascii_advances.as_deref())
         {
             debug_assert_eq!(
                 device_advances.device_pixel_size(),
-                self.selection_size(font_size).rounded_device_px(),
-                "cached device advances must belong to this realized size"
+                Self::opened_font_metric_size(font_size).rounded_device_px(),
+                "cached advances must belong to the opened font's identity-CTM size"
             );
             let space_width = device_advances
-                .logical_advance(' ', self.device_scale)
+                .logical_advance(' ', neomacs_display_protocol::geometry::DeviceScale::ONE)
                 .unwrap_or(font_size * 0.6);
             widths[..32].fill(space_width);
             widths[127] = space_width;
             for byte in 32u8..127 {
                 widths[usize::from(byte)] = device_advances
-                    .logical_advance(char::from(byte), self.device_scale)
+                    .logical_advance(
+                        char::from(byte),
+                        neomacs_display_protocol::geometry::DeviceScale::ONE,
+                    )
                     .unwrap_or(space_width);
             }
             return widths;
@@ -5150,6 +5302,68 @@ impl FontMetricsService {
         }
     }
 
+    /// Handle `(clear-face-cache &optional THOROUGHLY)` using GNU's
+    /// `CLEAR_FONT_TABLE_COUNT` (100) / `CLEAR_FONT_TABLE_NFONTS` (10)
+    /// cadence (`src/xfaces.c:337-342, 754-792`).
+    ///
+    /// Note on GNU comparison: GNU's `clear_font_cache` (`src/font.c:4554`)
+    /// only frees driver caches whose `NUM-FRAMES == 0` (so nothing for live
+    /// frames even when `thoroughly` is non-nil), and GNU also advances its
+    /// `clear_font_table_count` counter from `recompute_basic_faces`, periodic
+    /// redisplay clears, `set-fontset-font`, and `clear-composition-cache`.
+    /// Neomacs is intentionally stricter on memory reclamation (perf-only, no
+    /// observable Elisp difference): ordinary `(clear-face-cache)` calls bump
+    /// `face_change_count` and retry any previously failed exact font loads
+    /// without unloading opened fonts, while `thoroughly` or every 100th call
+    /// with `> 10` cached fonts purges service-local opened-font and
+    /// measurement caches. Process-global fallback orders and platform
+    /// fontconfig catalog caches stay intact (explicit `(clear-font-cache)`
+    /// still refreshes everything).
+    pub fn clear_face_cache(&mut self, thoroughly: bool) -> bool {
+        const CLEAR_FONT_TABLE_COUNT: usize = 100;
+        const CLEAR_FONT_TABLE_NFONTS: usize = 10;
+
+        // Cheap map retain: let a previously unreadable font file be retried
+        // on the next clear without waiting for thorough/100th/catalog change.
+        self.font_file_cache.retry_failed_exact_faces();
+
+        let should_check_unload = if thoroughly {
+            self.clear_face_cache_count = 0;
+            true
+        } else {
+            self.clear_face_cache_count += 1;
+            if self.clear_face_cache_count >= CLEAR_FONT_TABLE_COUNT {
+                self.clear_face_cache_count = 0;
+                true
+            } else {
+                false
+            }
+        };
+
+        if should_check_unload && self.loaded_font_cache_count() > CLEAR_FONT_TABLE_NFONTS {
+            self.clear_measurement_caches();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn loaded_font_cache_count(&mut self) -> usize {
+        #[cfg(target_os = "linux")]
+        let platform_faces = self.device_faces.get_mut().len();
+        #[cfg(target_os = "macos")]
+        let platform_faces = self.coretext_faces.len();
+        #[cfg(windows)]
+        let platform_faces = self.directwrite_faces.len();
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        let platform_faces = 0;
+
+        self.opened_face_font_cache
+            .len()
+            .max(self.resolved_face_font_cache.len())
+            .max(platform_faces)
+    }
+
     /// Clear all caches. Call when fonts change (e.g., text-scale-adjust).
     /// Canonical font instances intentionally survive: IDs are durable and
     /// records are dropped only by a catalog advance, not request changes.
@@ -5164,6 +5378,7 @@ impl FontMetricsService {
     /// instances), reload system fontdb state, and drop all measurement,
     /// resolver, and fallback caches.
     pub fn clear_font_cache_and_refresh_catalog(&mut self) {
+        self.clear_face_cache_count = 0;
         let change = self.font_resolver.force_refresh_catalog();
         #[cfg(not(test))]
         {
@@ -5192,6 +5407,10 @@ impl FontMetricsService {
     fn clear_measurement_caches(&mut self) {
         #[cfg(target_os = "linux")]
         self.device_faces.get_mut().clear();
+        #[cfg(target_os = "macos")]
+        self.coretext_faces.clear();
+        #[cfg(windows)]
+        self.directwrite_faces.clear();
         self.coverage_bitmap_fonts.clear();
         self.ascii_cache.clear();
         self.face_metrics_mru.clear();
@@ -5199,6 +5418,7 @@ impl FontMetricsService {
         self.metrics_cache.clear();
         self.shaped_run_cache.clear();
         self.resolved_face_font_cache.clear();
+        self.opened_face_font_cache.clear();
         self.resolved_char_font_cache.clear();
         self.text_extents_cache.clear();
         self.resolved_cluster_cache.clear();
@@ -5216,6 +5436,11 @@ impl FontMetricsService {
     #[cfg(test)]
     pub(crate) fn shape_calls(&self) -> usize {
         self.n_shape_calls
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_face_font_misses(&self) -> usize {
+        self.n_open_face_font_misses
     }
 
     /// Lower the `shaped_run_cache` entry cap so tests can exercise the
@@ -5368,53 +5593,74 @@ fn realize_frame_char_fonts(
     // screen. Bounded by the number of distinct non-ASCII chars/clusters
     // visible, not by grid size.
     let mut wanted: Vec<(FaceId, char)> = Vec::new();
-    let mut seen: std::collections::HashSet<(FaceId, char)> = std::collections::HashSet::new();
     let mut wanted_clusters: Vec<(FaceId, Box<str>)> = Vec::new();
-    let mut seen_clusters: std::collections::HashSet<(FaceId, Box<str>)> =
-        std::collections::HashSet::new();
-    let mut collect_row = |row: &GlyphRow| {
-        if !row.enabled {
-            return;
-        }
-        for area in &row.glyphs {
-            for glyph in area {
-                if glyph.padding {
-                    continue;
-                }
-                let repr = match &glyph.glyph_type {
-                    GlyphType::Char { ch } => {
-                        if crate::composition::is_composition_joiner(*ch) {
-                            continue;
-                        }
-                        *ch
+    {
+        let mut seen: rustc_hash::FxHashSet<(FaceId, char)> = rustc_hash::FxHashSet::default();
+        let mut seen_clusters: rustc_hash::FxHashSet<(FaceId, &str)> =
+            rustc_hash::FxHashSet::default();
+        fn collect_row<'a>(
+            row: &'a GlyphRow,
+            seen: &mut rustc_hash::FxHashSet<(FaceId, char)>,
+            wanted: &mut Vec<(FaceId, char)>,
+            seen_clusters: &mut rustc_hash::FxHashSet<(FaceId, &'a str)>,
+            wanted_clusters: &mut Vec<(FaceId, Box<str>)>,
+        ) {
+            if !row.enabled {
+                return;
+            }
+            for area in &row.glyphs {
+                for glyph in area {
+                    if glyph.padding {
+                        continue;
                     }
-                    GlyphType::Composite { text } | GlyphType::AutomaticComposite { text, .. } => {
-                        if seen_clusters.insert((glyph.face_id, text.clone())) {
-                            wanted_clusters.push((glyph.face_id, text.clone()));
+                    let repr = match &glyph.glyph_type {
+                        GlyphType::Char { ch } => {
+                            if crate::composition::is_composition_joiner(*ch) {
+                                continue;
+                            }
+                            *ch
                         }
-                        match crate::composition::representative_char_for_cluster(text) {
-                            Some(ch) => ch,
-                            None => continue,
+                        GlyphType::Composite { text }
+                        | GlyphType::AutomaticComposite { text, .. } => {
+                            if seen_clusters.insert((glyph.face_id, text.as_ref())) {
+                                wanted_clusters.push((glyph.face_id, text.clone()));
+                            }
+                            match crate::composition::representative_char_for_cluster(text) {
+                                Some(ch) => ch,
+                                None => continue,
+                            }
                         }
+                        _ => continue,
+                    };
+                    if seen.insert((glyph.face_id, repr)) {
+                        wanted.push((glyph.face_id, repr));
                     }
-                    _ => continue,
-                };
-                if seen.insert((glyph.face_id, repr)) {
-                    wanted.push((glyph.face_id, repr));
                 }
             }
         }
-    };
-    for entry in &state.window_matrices {
-        for row in &entry.matrix.rows {
-            collect_row(row);
+        for entry in &state.window_matrices {
+            for row in &entry.matrix.rows {
+                collect_row(
+                    row,
+                    &mut seen,
+                    &mut wanted,
+                    &mut seen_clusters,
+                    &mut wanted_clusters,
+                );
+            }
         }
-    }
-    for band in state.frame_chrome.bands() {
-        if let neomacs_display_protocol::frame_chrome::FrameChromeContent::DisplayRow(content) =
-            band.content()
-        {
-            collect_row(content.row());
+        for band in state.frame_chrome.bands() {
+            if let neomacs_display_protocol::frame_chrome::FrameChromeContent::DisplayRow(content) =
+                band.content()
+            {
+                collect_row(
+                    content.row(),
+                    &mut seen,
+                    &mut wanted,
+                    &mut seen_clusters,
+                    &mut wanted_clusters,
+                );
+            }
         }
     }
 
@@ -5536,6 +5782,14 @@ mod tests;
 #[path = "metrics/tests/device_glyph_advance_test.rs"]
 mod device_glyph_advance_tests;
 
+#[cfg(all(test, target_os = "macos"))]
+#[path = "metrics/tests/coretext_glyph_metrics_test.rs"]
+mod coretext_glyph_metrics_tests;
+
+#[cfg(all(test, windows))]
+#[path = "metrics/tests/directwrite_glyph_metrics_test.rs"]
+mod directwrite_glyph_metrics_tests;
+
 #[cfg(test)]
 #[path = "metrics/tests/opened_font_display_test.rs"]
 mod opened_font_display_tests;
@@ -5551,3 +5805,7 @@ mod text_extents_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "metrics/tests/opened_fallback_line_test.rs"]
 mod opened_fallback_line_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "metrics/tests/opened_policy_fallback_test.rs"]
+mod opened_policy_fallback_tests;

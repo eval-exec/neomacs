@@ -406,3 +406,184 @@ fn split_gap_org_heading_scan_borrows_chunks_once() {
         }
     }
 }
+
+/// The regex matcher's backtracking and jump loops must poll quit/pending-signal
+/// state at a bounded interval and abort immediately when either `QuitRequest`
+/// (`C-g`) or a pending OS signal (`SIGTERM`/`SIGUSR1`) arrives.
+#[test]
+fn regex_matcher_polls_quit_at_bounded_interval() {
+    use neovm_value::quit::{ASYNC_ATTENTION, AsyncSource, QuitRequest};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct HookGuard;
+    impl Drop for HookGuard {
+        fn drop(&mut self) {
+            set_test_quit_poll_hook(None);
+            let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+            let _ = ASYNC_ATTENTION.take(AsyncSource::TerminationSignal);
+            neovm_value::quit::clear_quit_requested_tls();
+        }
+    }
+    let _guard = HookGuard;
+
+    let pattern = regex_compile(r"\(\(?:a\|a\)*\)\1x", false, false).unwrap();
+    let syntax = DefaultSyntaxLookup;
+
+    // 1. QuitRequest (C-g) raised at poll #64 aborts on that exact poll.
+    static TRIGGER_AT: AtomicU64 = AtomicU64::new(0);
+    let text_huge = "a".repeat(60);
+    let req = QuitRequest::new();
+    neovm_value::quit::install_quit_requested_tls(req.clone());
+    // Use a thread-local QuitRequest mirror for the fn(u64) hook.
+    thread_local! {
+        static HOOK_REQ: std::cell::RefCell<Option<QuitRequest>> = const { std::cell::RefCell::new(None) };
+    }
+    HOOK_REQ.with(|slot| *slot.borrow_mut() = Some(req.clone()));
+    let before = quit_poll_count();
+    TRIGGER_AT.store(before + 64, Ordering::Release);
+    set_test_quit_poll_hook(Some(|count| {
+        if count == TRIGGER_AT.load(Ordering::Acquire) {
+            HOOK_REQ.with(|slot| {
+                if let Some(r) = slot.borrow().as_ref() {
+                    r.request();
+                }
+            });
+        }
+    }));
+    let mut ctrl = RegexQuitControl::retryable_tty_escape();
+    assert!(
+        re_match_with_quit(
+            &pattern,
+            text_huge.as_bytes(),
+            0,
+            text_huge.len(),
+            &syntax,
+            0,
+            &mut ctrl,
+        )
+        .is_none()
+    );
+    let polls_cg = quit_poll_count() - before;
+    set_test_quit_poll_hook(None);
+    HOOK_REQ.with(|slot| *slot.borrow_mut() = None);
+    let _ = req.take_count();
+    neovm_value::quit::clear_quit_requested_tls();
+    assert_eq!(
+        polls_cg, 64,
+        "matcher must abort immediately on the poll where C-g is raised, got {polls_cg} polls"
+    );
+
+    // 2. AsyncSource::OsSignal raised at poll #64 must abort a retryable
+    // matcher on that exact poll (rather than ignoring OS signals until
+    // backtracking finishes).
+    let text_bounded = "a".repeat(18);
+    let before = quit_poll_count();
+    TRIGGER_AT.store(before + 64, Ordering::Release);
+    set_test_quit_poll_hook(Some(|count| {
+        if count == TRIGGER_AT.load(Ordering::Acquire) {
+            ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
+        }
+    }));
+    let mut ctrl = RegexQuitControl::retryable_tty_escape();
+    assert!(
+        re_match_with_quit(
+            &pattern,
+            text_bounded.as_bytes(),
+            0,
+            text_bounded.len(),
+            &syntax,
+            0,
+            &mut ctrl,
+        )
+        .is_none()
+    );
+    let polls_sig = quit_poll_count() - before;
+    set_test_quit_poll_hook(None);
+    let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+    assert_eq!(
+        polls_sig, 64,
+        "matcher must abort immediately on the poll where OsSignal is raised, got {polls_sig} polls"
+    );
+    assert!(ctrl.pending_signal_escaped());
+
+    // 3. AsyncSource::TerminationSignal (SIGTERM/SIGHUP/SIGINT) must abort
+    // BOTH retryable and non-retryable matchers on the exact trigger poll.
+    for (label, mut ctrl) in [
+        ("retryable", RegexQuitControl::retryable_tty_escape()),
+        ("default", RegexQuitControl::default()),
+    ] {
+        let before = quit_poll_count();
+        TRIGGER_AT.store(before + 64, Ordering::Release);
+        set_test_quit_poll_hook(Some(|count| {
+            if count == TRIGGER_AT.load(Ordering::Acquire) {
+                ASYNC_ATTENTION.raise(AsyncSource::TerminationSignal);
+            }
+        }));
+        assert!(
+            re_match_with_quit(
+                &pattern,
+                text_huge.as_bytes(),
+                0,
+                text_huge.len(),
+                &syntax,
+                0,
+                &mut ctrl,
+            )
+            .is_none()
+        );
+        let polls_term = quit_poll_count() - before;
+        set_test_quit_poll_hook(None);
+        let _ = ASYNC_ATTENTION.take(AsyncSource::TerminationSignal);
+        assert_eq!(
+            polls_term, 64,
+            "{label} matcher must abort immediately on TerminationSignal, got {polls_term} polls"
+        );
+        assert!(ctrl.aborted());
+        assert!(!ctrl.needs_retry_after_maybe_quit());
+    }
+
+    // 4. Non-retryable matcher must NOT falsely abort on benign OsSignal alone.
+    let simple = regex_compile(r"a+b", false, false).unwrap();
+    let sample = b"aaaaab";
+    ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
+    let mut non_retry = RegexQuitControl::default();
+    let matched = re_match_with_quit(&simple, sample, 0, sample.len(), &syntax, 0, &mut non_retry);
+    let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
+    assert!(
+        matched.is_some(),
+        "non-retryable matcher must not return false None on benign OsSignal"
+    );
+
+    // 5. Outer re_search candidate scan must also poll quit at a bounded
+    // interval even when every candidate fails on opcode 0 without jumping.
+    let pat_fail0 = regex_compile(r"a[0-9]", false, false).unwrap();
+    let hay = "a".repeat(20_000);
+    let before = quit_poll_count();
+    TRIGGER_AT.store(before + 3, Ordering::Release);
+    set_test_quit_poll_hook(Some(|count| {
+        if count == TRIGGER_AT.load(Ordering::Acquire) {
+            ASYNC_ATTENTION.raise(AsyncSource::TerminationSignal);
+        }
+    }));
+    let mut ctrl = RegexQuitControl::retryable_tty_escape();
+    assert!(
+        re_search_with_quit(
+            &pat_fail0,
+            hay.as_bytes(),
+            0,
+            hay.len() as isize,
+            &syntax,
+            0,
+            &mut ctrl,
+        )
+        .is_none()
+    );
+    let polls_scan = quit_poll_count() - before;
+    set_test_quit_poll_hook(None);
+    let _ = ASYNC_ATTENTION.take(AsyncSource::TerminationSignal);
+    assert!(
+        ctrl.aborted() && polls_scan <= 4,
+        "outer candidate scan must poll quit at bounded interval and abort promptly: aborted={} polls={polls_scan}",
+        ctrl.aborted()
+    );
+}

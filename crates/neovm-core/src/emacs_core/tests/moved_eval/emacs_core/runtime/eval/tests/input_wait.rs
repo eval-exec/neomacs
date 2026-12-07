@@ -22,7 +22,6 @@ enum WakeOutcome {
 /// A separate rescue wake makes a missing notification fail without hanging.
 fn input_after_idle_timer_wakes_wait(read: InputRead) {
     crate::test_utils::init_test_tracing();
-    let _policy = legacy_redisplay_fixture_policy();
     let mut ev = runtime_startup_context();
     let scratch = ev.edit.buffers.create_buffer("*input-wakeup*");
     ev.edit.buffers.set_current(scratch);
@@ -123,7 +122,6 @@ fn input_after_idle_timer_wakes_wait(read: InputRead) {
 /// Callback-driven display changes must affect the very first command key.
 #[test]
 fn command_loop_uses_selected_buffers_map_after_async_switch() {
-    let _policy = legacy_redisplay_fixture_policy();
     let mut ev = runtime_startup_context();
     let scratch = ev.edit.buffers.create_buffer("*async-old*");
     ev.edit.buffers.set_current(scratch);
@@ -176,7 +174,6 @@ fn command_loop_uses_selected_buffers_map_after_async_switch() {
 #[test]
 fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() {
     crate::test_utils::init_test_tracing();
-    let _policy = legacy_redisplay_fixture_policy();
     let mut ev = crate::test_utils::new_green_context();
     ev.setup_thread_locals();
     ev.set_variable("noninteractive", Value::NIL);
@@ -358,7 +355,6 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
 /// Lisp key readers retain their caller's buffer despite asynchronous display.
 #[test]
 fn lisp_key_reader_preserves_current_buffer_after_async_display() {
-    let _policy = legacy_redisplay_fixture_policy();
     let mut ev = runtime_startup_context();
     let old = ev.edit.buffers.create_buffer("*reader-old*");
     ev.edit.buffers.set_current(old);

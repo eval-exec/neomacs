@@ -431,7 +431,7 @@ fn create(eval: &mut Context, args: Vec<Value>) -> EvalResult {
         xwidget_id.get(),
         webview_id,
     );
-    eval.with_host_hop_roots(&[xwidget], |eval| {
+    eval.routed_host_hop(&xwidget, |eval| {
         eval.xwidget_host(
             neovm_eval::emacs_core::eval::xwidget_host::XwidgetHostRequest::CreateWebkit {
                 id: webview_id.get(),
@@ -638,7 +638,7 @@ fn kill(eval: &mut Context, args: Vec<Value>) -> EvalResult {
             xwidgets.publish(&mut vars)
         });
     }
-    eval.with_host_hop_roots(&[value], |eval| {
+    eval.routed_host_hop(&value, |eval| {
         eval.xwidget_host(
             neovm_eval::emacs_core::eval::xwidget_host::XwidgetHostRequest::DestroyWebkit {
                 id: id.get(),
@@ -658,7 +658,7 @@ fn resize(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     let width = expect_i32_wholenump(args[1])?;
     let height = expect_i32_wholenump(args[2])?;
     let id = value.as_xwidget().unwrap().webview_id;
-    eval.with_host_hop_roots(&[value], |eval| {
+    eval.routed_host_hop(&value, |eval| {
         eval.xwidget_host(
             neovm_eval::emacs_core::eval::xwidget_host::XwidgetHostRequest::ResizeWebkit {
                 id: id.get(),

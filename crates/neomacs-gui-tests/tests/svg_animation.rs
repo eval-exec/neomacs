@@ -29,7 +29,7 @@ fn run_svg_scenario(scenario: &str, fixture: &str, introduction: bool) {
     let root = neomacs_infra::workspace_root();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     assert!(binary.exists(), "fresh GUI binary required: {binary:?}");
     let run_id = neomacs_gui_tests::unique_nonce();
     let artifacts = neomacs_gui_tests::fresh_artifact_dir(root.join(format!(

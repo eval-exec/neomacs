@@ -146,7 +146,7 @@ fn check_text_scale(name: &str, factor: &str, dpi: u32, point_pixels: u32) {
     .unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut native_plan = GuiTestPlan::new(
         GuiBackend::LinuxWayland,
         &root,

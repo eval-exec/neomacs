@@ -40,7 +40,7 @@ fn run_fixture_probe(probe: &str, fixture: &str) {
         .unwrap();
     let program = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let missing_telemetry = probe == "rtl-missing-telemetry";
     // Per-backend, per-process files: a repeat run or a concurrent run on
     // the other backend must never see this run's telemetry or results.

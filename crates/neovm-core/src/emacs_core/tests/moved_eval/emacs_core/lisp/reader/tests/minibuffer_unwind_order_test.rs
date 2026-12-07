@@ -7,7 +7,7 @@
 //! is the route. Assertions are unchanged.
 
 use crate::emacs_core::eval::keyboard::{InputEvent, KeyEvent};
-use crate::emacs_core::eval::{ConditionFrame, Context, RedisplayHookPolicyGuard, ResumeTarget};
+use crate::emacs_core::eval::{ConditionFrame, Context, ResumeTarget};
 use crate::emacs_core::host_input::HostInputPublisher;
 use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
 use neovm_edit::emacs_core::display_metrics::WindowId;
@@ -75,7 +75,6 @@ fn fixture() -> (Context, FrameId, WindowId, neovm_edit::buffer::BufferId) {
 }
 
 fn exercise_reader(restore_windows: bool, throw_inactive: bool, record_active: bool) {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, mini, inactive) = fixture();
     let caller = eval
         .edit
@@ -244,17 +243,13 @@ fn gnu_reader_same_epoch_setup_abort_keeps_mini_buffer_callbacks_silent() {
     exercise_reader(true, false, false);
 }
 
-/// The default unwind (GNU redisplay hooks off) must let
-/// `minibuffer-inactive-mode` kill a buffer and make a frame. That hook used
-/// to run while frame and buffer field borrows of the same context were live.
+/// Minibuffer unwind must let `minibuffer-inactive-mode` kill a buffer and make
+/// a frame. That hook used to run while frame and buffer field borrows of the
+/// same context were live.
 #[test]
 fn default_path_inactive_mode_may_kill_a_buffer_and_make_a_frame() {
     let (mut eval, frame, _, _) = fixture();
     crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(&eval);
-    assert!(
-        !crate::emacs_core::eval::gnu_redisplay_hooks_enabled(),
-        "this row is the default path"
-    );
     eval.obarray_mut()
         .set_symbol_value("read-minibuffer-restore-windows", Value::bool(true));
     eval.eval_str(

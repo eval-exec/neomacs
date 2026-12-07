@@ -754,6 +754,28 @@ fn run_xtask(repo_root: PathBuf, args: impl IntoIterator<Item = OsString>) -> Re
             std::iter::empty::<OsString>(),
         );
     }
+    // #359 backend-boundary diagnostic: attested GNU GTK3/XWayland versus
+    // native Neo Wayland font rasterization. Not a pass/fail test row because
+    // it requires real gsd-xsettings, complete GNOME schemas, and a product
+    // reference decision on divergence.
+    if matches!(
+        args.peek().and_then(|arg| arg.to_str()),
+        Some("font-xwayland-parity")
+    ) {
+        args.next();
+        if let Some(unexpected) = args.next() {
+            return Err(format!(
+                "font-xwayland-parity does not accept arguments; found `{}`",
+                unexpected.to_string_lossy()
+            )
+            .into());
+        }
+        return run_workspace_cli(
+            "neomacs-gui-tests",
+            &["--bin", "neomacs-font-xwayland-parity"],
+            std::iter::empty::<OsString>(),
+        );
+    }
     // Tree-sitter grammar tests consume the sha-verified grammar cache.
     // With no arguments, prefetch all 35 pins (used by CI); with language
     // names, prefetch only those pins.
@@ -1102,21 +1124,20 @@ fn resolve_cli_path(repo_root: &Path, raw: OsString) -> PathBuf {
 /// set: `Custom` carries anything defined in Cargo.toml that xtask has no
 /// opinion about. What the enum buys is that the profiles xtask *does* reason
 /// about are named values rather than string comparisons -- in particular the
-/// PGO classification below, where getting `ReleasePgoGen` on the wrong side of
-/// the test would make the instrumented pass recurse into itself.
+/// PGO classification below. Instrumentation is a build role, not a profile;
+/// that role enters the lower pipeline directly after building its editor.
 #[derive(Clone, Debug, PartialEq, Eq, strum::IntoStaticStr, strum::EnumString)]
 #[strum(serialize_all = "kebab-case")]
 enum BuildProfile {
+    /// Fat-LTO, single-codegen-unit shipping build.
     Release,
-    /// Fast incremental optimized build (no fat LTO, parallel codegen, line tables).
+    /// Fast incremental optimized build (no fat LTO, parallel codegen, no debug info).
     ReleaseFast,
     Profiling,
     /// Profile-guided shipping build.
     ReleasePgo,
-    /// Profile-guided build that keeps symbols, for profiling what is shipped.
+    /// Profile-guided profiling build with shipping codegen in its own directory.
     ReleasePgoProfiling,
-    /// The instrumented pass that PRODUCES a profile. Never a PGO consumer.
-    ReleasePgoGen,
     /// Debug build (outputs to target/debug): workspace crates at opt-level 2,
     /// dependencies at 3. Byte-compiling with it works but is slower than an
     /// optimized build.
@@ -1144,8 +1165,7 @@ impl BuildProfile {
     /// Whether this profile CONSUMES a PGO profile, so `fresh-build` must run
     /// the instrument-train-merge passes first.
     ///
-    /// `ReleasePgoGen` is excluded by being a distinct variant rather than by a
-    /// string inequality, so the recursion is impossible rather than guarded.
+    /// Generation uses an explicit build role and never re-enters this dispatcher.
     fn consumes_pgo(&self) -> bool {
         matches!(self, Self::ReleasePgo | Self::ReleasePgoProfiling)
     }
@@ -5392,6 +5412,7 @@ Usage: cargo xtask [fresh-build] (--release | --profile NAME | --check) [--bin-d
        cargo xtask check-dependency-coherence
        cargo xtask font-fixtures
        cargo xtask image-fixtures
+       cargo xtask font-xwayland-parity
        cargo xtask treesit-grammars [LANGUAGE...]
        cargo xtask render-window-icon --out-dir DIR [--source PATH]
        cargo xtask perf list
@@ -5401,7 +5422,7 @@ Usage: cargo xtask [fresh-build] (--release | --profile NAME | --check) [--bin-d
        cargo xtask gc-stress [--editor PATH] [--probe-dir DIR] [--filter SUBSTR]
                              [--address-limit-kb N] [--list]
 
-gc-stress runs crates/xtask/gc-stress/*.el against the shipped release binary with
+gc-stress runs crates/xtask/gc-stress/*.el against the release-fast test runtime with
 NEOVM_GC_STRESS=1 (collect at every allocation-bearing safe point) and a
 `ulimit -v` cap, and requires exit 0 plus each probe's `;;; expect:` line. It
 is the standing detector for the missing-GC-root class: this collector is
@@ -5436,27 +5457,27 @@ Options:
                       lands in its own target dir instead of replacing the
                       release binary (whose pdump would then stop matching).
   --runtime-root DIR  Runtime root containing lisp/ and etc/
-  --release           Build with the release profile, using target/release
-                      (equivalent to --profile release)
+  --release           Build with the shipping release profile (target/release;
+                      equivalent to --profile release)
   --profile NAME      Build with Cargo profile NAME (outputs to target/<dir>).
-                      Built-in profiles:
-                        release               Fat-LTO release build (target/release)
-                        release-fast          Fast incremental optimized dev build:
-                                              no fat LTO, codegen-units=16, line tables
-                                              (target/release-fast)
-                        profiling             Release-identical codegen with function
-                                              symbols (strip=none, debug=false;
-                                              target/profiling). Does not disturb
-                                              target/release or its pdump.
+                      Known profiles:
+                        release               Shipping fat-LTO build: codegen-units=1,
+                                              opt-level=3, non-incremental, no debug info
+                                              (target/release)
+                        release-fast          Fast optimized development/test runtime:
+                                              no fat LTO, codegen-units=16, incremental,
+                                              no debug info (target/release-fast)
+                        profiling             Release-identical measurement codegen with
+                                              function symbols (strip=none, debug=false;
+                                              target/profiling). Source-line debug builds
+                                              are separate diagnostic arms, not A/B gates.
                         release-pgo           Two-pass PGO shipping build
-                                              (target/release-pgo; needs llvm-tools;
-                                              runs release-pgo-gen + pgo-train.el +
-                                              llvm-profdata merge). Speeds up startup
-                                              (-17%) and batch/byte-compile (-17..-27%);
-                                              does not speed up interactive redisplay.
-                        release-pgo-profiling Two-pass PGO build with function symbols
-                                              (strip=none, debug=false;
-                                              target/release-pgo-profiling).
+                                              (target/release-pgo; needs llvm-tools).
+                                              Generation uses release-pgo in a run-owned
+                                              target directory, then training and merge.
+                        release-pgo-profiling PGO measurement build in its own directory
+                                              (target/release-pgo-profiling), with shipping
+                                              codegen and default debug=false, strip=none.
                         dev                   Debug build (target/debug; workspace crates
                                               at opt-level=2, deps at opt-level=3).
                                               Byte-compiling the Lisp tree is slower;

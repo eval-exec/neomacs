@@ -309,6 +309,9 @@ impl Context {
             }
         }
         group("specpdl");
+        if let Some(suspensions) = self.quit_suspensions.as_deref() {
+            suspensions.trace_roots(visit);
+        }
         for state in &self.suspended_thread_bindings {
             visit(state.lexenv);
         }
@@ -915,7 +918,11 @@ impl Context {
     pub fn setup_thread_locals_inner<const SNAPSHOT_TERMINAL_IDS: bool>(&mut self) {
         // Root-based install (see `AliasableBox`): the slot must survive
         // every later `&mut` reborrow this Context takes through its view.
+        let already_current = neovm_value::tagged::gc::tagged_heap_is_current(&self.tagged_heap);
         self.tagged_heap.install_tagged_heap();
+        if !already_current {
+            self.invalidate_display_var_fingerprint_memo();
+        }
         neovm_text::emacs_core::ccl::install_ccl_registry_handle(&self.ccl_registry);
         neovm_text::emacs_core::charset::install_charset_registry_handle(&self.charset_registry);
         crate::emacs_core::eval::lifecycle::install_font_registry_handle(&self.font_registry);
@@ -973,10 +980,20 @@ impl Context {
         neovm_text::emacs_core::category::restore_standard_category_table_object(
             self.standard_category_table,
         );
-        // Install this Context's quit-request flag so leaf functions
-        // (regex matcher, other long-running scans) can poll it
-        // without `&mut Context` access.
+        // Install this Context's quit-request flag (tagged with whether this
+        // owner is non-Main) so leaf functions and `quit-flag`'s forwarding
+        // descriptor can check pending/deferred quit without `&mut Context` or
+        // the `Control` mutex.
+        let is_non_main = self
+            .owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(|seat| seat.key != crate::emacs_core::eval::green::ThreadKey::Main);
+        if self.quit_requested.is_non_main_owner() != is_non_main {
+            self.quit_requested = self.quit_requested.with_non_main_owner(is_non_main);
+        }
         neovm_value::quit::install_quit_requested_tls(self.quit_requested.clone());
+        self.install_live_quit_poll_view();
         // Compiled leaves guard this thread's stack from now on.
         self.refresh_jit_stack_limit();
     }
@@ -1144,7 +1161,25 @@ impl Context {
     /// host route.
     #[inline]
     pub(crate) fn hosts_native_session(&self) -> bool {
-        self.display_host.is_some() || self.has_host_input() || self.in_hosted_green_session()
+        self.has_hosted_display_session() || self.has_host_input() || self.in_hosted_green_session()
+    }
+
+    /// Phase 2 opt-in flag allowing a live parallel era in a hosted display/input
+    /// session (`PARALLEL-IN-HOSTED-r6` §6). Default is `false` unless
+    /// `NEOVM_PARALLEL_HOSTED=1` or toggled via [`Self::set_allow_hosted_parallel_era`].
+    #[inline]
+    pub(crate) fn hosted_parallel_era_allowed(&self) -> bool {
+        self.green_runtime_ref()
+            .as_ref()
+            .is_some_and(|rt| rt.allow_hosted_parallel_era.get())
+    }
+
+    /// Opt this session into (or out of) Phase 2 hosted parallel-era admission.
+    #[doc(hidden)]
+    pub fn set_allow_hosted_parallel_era(&self, allow: bool) {
+        if let Some(rt) = self.green_runtime_ref().as_ref() {
+            rt.allow_hosted_parallel_era.set(allow);
+        }
     }
 
     pub fn set_display_host(&mut self, mut host: Box<dyn DisplayHost>) {

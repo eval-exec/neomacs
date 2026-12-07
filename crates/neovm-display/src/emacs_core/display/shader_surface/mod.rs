@@ -175,9 +175,18 @@ fn resolve_channel_value(
             let id = match reference {
                 VideoDisplayReference::Session(id) => id,
                 VideoDisplayReference::Resolve(request) => {
-                    let host = eval.display_host.as_ref().ok_or_else(|| {
-                        surface_error("neomacs-surface-create: no display host for :channel0")
-                    })?;
+                    let host = match eval.host_route_tier() {
+                        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+                            eval.local_display_host_ref().expect("LocalMain has host")
+                        }
+                        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+                        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_)
+                        | neovm_eval::emacs_core::eval::HostRouteTier::NoHost => {
+                            return Err(surface_error(
+                                "neomacs-surface-create: no display host for :channel0",
+                            ));
+                        }
+                    };
                     host.request_video(request)
                         .map_err(surface_error)?
                         .ok_or_else(|| {
@@ -408,9 +417,18 @@ fn set_frame_shader(eval: &mut Context, args: Vec<Value>) -> EvalResult {
         }
         Some((text, language, uniforms))
     };
-    let host = eval.display_host.as_ref().ok_or_else(|| {
-        surface_error("neomacs-frame-shader: no GUI display host in this session")
-    })?;
+    let host = match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            eval.local_display_host_ref().expect("LocalMain has host")
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::NoHost => {
+            return Err(surface_error(
+                "neomacs-frame-shader: no GUI display host in this session",
+            ));
+        }
+    };
     host.set_frame_shader(source).map_err(surface_error)?;
     Ok(Value::NIL)
 }
@@ -423,9 +441,18 @@ fn set_frame_shader(eval: &mut Context, args: Vec<Value>) -> EvalResult {
 /// recompile. Signals an error when no frame shader is installed.
 fn set_frame_shader_uniform(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     let entry = parse_uniform_entry(Value::cons(args[0], args[1]))?;
-    let host = eval.display_host.as_ref().ok_or_else(|| {
-        surface_error("neomacs-frame-shader-set-uniform: no GUI display host in this session")
-    })?;
+    let host = match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            eval.local_display_host_ref().expect("LocalMain has host")
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::NoHost => {
+            return Err(surface_error(
+                "neomacs-frame-shader-set-uniform: no GUI display host in this session",
+            ));
+        }
+    };
     host.set_frame_shader_uniform(&entry.name, entry.value)
         .map_err(|err| surface_error(format!("neomacs-frame-shader-set-uniform: {err}")))?;
     Ok(Value::NIL)

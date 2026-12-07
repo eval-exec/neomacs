@@ -56,6 +56,75 @@ fn outline_replay_always_carries_an_exact_asset() {
 }
 
 #[test]
+fn diagnostic_json_summarizes_memory_font_bytes_without_breaking_wire_roundtrip() {
+    let payload = Arc::new(vec![0xAB; 4096]);
+    let memory =
+        FontMemoryAsset::new("coretext:AppleColorEmoji#0", payload, 0).expect("valid memory asset");
+    let replay = FontReplay::Swash {
+        asset: FontOutlineAsset::Memory(memory),
+    };
+
+    let diagnostic = serialize_diagnostic_json(&replay).expect("diagnostic json");
+    let parsed: serde_json::Value = serde_json::from_str(&diagnostic).expect("valid json");
+    let mem = &parsed["Swash"]["asset"]["Memory"];
+    assert_eq!(mem["key"], "coretext:AppleColorEmoji#0");
+    assert_eq!(mem["byte_len"], 4096);
+    assert_eq!(mem["face_index"], 0);
+    assert!(
+        mem.get("bytes").is_none(),
+        "diagnostic JSON must omit raw font byte array: {diagnostic}"
+    );
+    assert!(
+        diagnostic.len() < 256,
+        "diagnostic JSON stayed compact: {} bytes",
+        diagnostic.len()
+    );
+
+    // Normal protocol serialization still roundtrips exact bytes.
+    let wire = serde_json::to_string(&replay).expect("wire json");
+    let decoded: FontReplay = serde_json::from_str(&wire).expect("decode wire json");
+    assert_eq!(decoded, replay);
+}
+
+#[test]
+fn diagnostic_json_summarizes_nested_font_assets_without_touching_other_bytes_fields() {
+    #[derive(serde::Serialize)]
+    struct OtherBytes {
+        bytes: Vec<u8>,
+    }
+    #[derive(serde::Serialize)]
+    struct Container {
+        fonts: std::collections::BTreeMap<String, Option<FontOutlineAsset>>,
+        other: OtherBytes,
+    }
+
+    let payload = Arc::new(vec![0xCD; 250_000]);
+    let memory =
+        FontMemoryAsset::new("coretext:BigEmoji#2", payload, 2).expect("valid memory asset");
+    let mut fonts = std::collections::BTreeMap::new();
+    fonts.insert("emoji".to_string(), Some(FontOutlineAsset::Memory(memory)));
+    fonts.insert("none".to_string(), None);
+
+    let container = Container {
+        fonts,
+        other: OtherBytes {
+            bytes: vec![1, 2, 3],
+        },
+    };
+    let diagnostic = serialize_diagnostic_json(&container).expect("diagnostic json");
+    let parsed: serde_json::Value = serde_json::from_str(&diagnostic).expect("valid json");
+    let mem = &parsed["fonts"]["emoji"]["Memory"];
+    assert_eq!(mem["key"], "coretext:BigEmoji#2");
+    assert_eq!(mem["byte_len"], 250_000);
+    assert_eq!(mem["face_index"], 2);
+    assert!(mem.get("bytes").is_none());
+    assert!(parsed["fonts"]["none"].is_null());
+    // Non-FontMemoryAsset structs keep their `bytes` field intact.
+    assert_eq!(parsed["other"]["bytes"], serde_json::json!([1, 2, 3]));
+    assert!(diagnostic.len() < 256);
+}
+
+#[test]
 fn font_assets_reject_missing_identity_or_bytes() {
     assert!(FontFileAsset::new("", 0).is_none());
     assert!(FontMemoryAsset::new("", Arc::new(vec![1]), 0).is_none());

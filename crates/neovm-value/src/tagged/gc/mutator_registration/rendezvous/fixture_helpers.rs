@@ -11,7 +11,9 @@ pub(crate) use crate::tagged::value::TaggedValue;
 pub(crate) use std::sync::mpsc;
 pub(crate) use std::sync::mpsc::Receiver;
 pub(crate) use std::thread;
-pub(crate) use std::time::Duration;
+pub(crate) use std::time::{Duration, Instant};
+
+const RETRY_DEADLINE: Duration = Duration::from_secs(60);
 
 /// Opener slots are plain fn pointers: the self-wait rows move them into a
 /// spawned keeper actor, which a `&mut dyn` opener could not cross.
@@ -73,10 +75,12 @@ pub enum RootedRendezvousCase {
     KeeperReenteringAnEntryItHoldsRefusesAtOnce,
     KeeperGrantsTheSerialHeadOnlyInsideItsTracedStop,
     KeeperBoundedStopPendsAndKeepsItsEpoch,
+    KeeperStopReturnsBusyWhileGateHeldAndSucceedsAfterRelease,
     KeeperRoutesABatonGroupHeadAndGrantsItAlone,
     RequestConcurrentEntryContentionNeverPartiallyActivates,
     PollWordStopResumePoisonAndRawPtrContract,
     PollWordBehaviorDeltasAndVerifyStoppedFailClosed,
+    KeeperStopHoldsGateAcrossRequestAndWaitWithoutSelfBusy,
 }
 
 impl RootedRendezvousCase {
@@ -129,10 +133,12 @@ impl RootedRendezvousCase {
         Self::KeeperReenteringAnEntryItHoldsRefusesAtOnce,
         Self::KeeperGrantsTheSerialHeadOnlyInsideItsTracedStop,
         Self::KeeperBoundedStopPendsAndKeepsItsEpoch,
+        Self::KeeperStopReturnsBusyWhileGateHeldAndSucceedsAfterRelease,
         Self::KeeperRoutesABatonGroupHeadAndGrantsItAlone,
         Self::RequestConcurrentEntryContentionNeverPartiallyActivates,
         Self::PollWordStopResumePoisonAndRawPtrContract,
         Self::PollWordBehaviorDeltasAndVerifyStoppedFailClosed,
+        Self::KeeperStopHoldsGateAcrossRequestAndWaitWithoutSelfBusy,
     ];
 }
 
@@ -142,6 +148,19 @@ pub(crate) fn receive<T>(receiver: &Receiver<T>) -> T {
         .expect("fixture actor must reach the requested protocol boundary")
 }
 
+/// Poison the rendezvous registry if the keeper thread unwinds inside a
+/// `thread::scope` block, waking any parked peer immediately with `Poisoned`
+/// instead of deadlocking the scope join in `futex_wait`.
+pub(super) struct PoisonOnUnwind<'a>(pub(super) &'a Registry);
+
+impl Drop for PoisonOnUnwind<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.poison();
+        }
+    }
+}
+
 pub(crate) fn active(request: Request) -> NonZeroU64 {
     match request {
         Request::Active(epoch) => epoch,
@@ -149,29 +168,48 @@ pub(crate) fn active(request: Request) -> NonZeroU64 {
     }
 }
 
+#[track_caller]
 pub(crate) fn retry<T>(mut operation: impl FnMut() -> Result<T, RendezvousError>) -> T {
+    let caller = std::panic::Location::caller();
+    let deadline = Instant::now() + RETRY_DEADLINE;
     loop {
         match operation() {
             Ok(value) => return value,
-            Err(RendezvousError::Busy) => thread::yield_now(),
-            Err(error) => panic!("unexpected rendezvous refusal: {error:?}"),
+            Err(RendezvousError::Busy) if Instant::now() < deadline => thread::yield_now(),
+            Err(RendezvousError::Busy) => {
+                panic!("rendezvous retry timed out on Busy after {RETRY_DEADLINE:?} at {caller}")
+            }
+            Err(error) => panic!("unexpected rendezvous refusal at {caller}: {error:?}"),
         }
     }
 }
 
+#[track_caller]
 pub(crate) fn activate<'era>(
     mut permit: MutatorPermit<'era>,
     heap: HeapIdentity,
     id: u64,
 ) -> Mutator<'era> {
+    let caller = std::panic::Location::caller();
+    let deadline = Instant::now() + RETRY_DEADLINE;
     loop {
         match permit.activate(heap, id) {
             Ok(owner) => return owner,
-            Err(failure) if failure.reason == RegistrationError::Busy => {
+            Err(failure)
+                if failure.reason == RegistrationError::Busy && Instant::now() < deadline =>
+            {
                 permit = failure.into_permit();
                 thread::yield_now();
             }
-            Err(failure) => panic!("unexpected activation refusal: {:?}", failure.reason),
+            Err(failure) if failure.reason == RegistrationError::Busy => {
+                panic!("activation retry timed out on Busy after {RETRY_DEADLINE:?} at {caller}")
+            }
+            Err(failure) => {
+                panic!(
+                    "unexpected activation refusal at {caller}: {:?}",
+                    failure.reason
+                )
+            }
         }
     }
 }

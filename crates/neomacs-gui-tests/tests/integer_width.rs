@@ -16,7 +16,7 @@ fn integer_width_overflow_returns_to_interactive_evaluation() {
     let root = neomacs_infra::crate_root!().join("../..");
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let artifacts = root.join("target/neomacs-gui-tests");
     let session = DisplayHarness::for_backend(backend)
         .start_session(&artifacts)

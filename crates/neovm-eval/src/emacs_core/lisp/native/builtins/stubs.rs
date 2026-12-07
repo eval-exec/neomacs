@@ -111,6 +111,7 @@ struct NeomacsGuiFrameGeometry {
     height: i64,
     left: i64,
     top: i64,
+    native_insets: neovm_value::display_vocab::NativeFrameInsets,
     /// Menu, tool and compact band excluding the tab bar: the external bars.
     external_bar_height: i64,
     menu_bar_height: i64,
@@ -167,6 +168,7 @@ fn neomacs_gui_frame_geometry(
         height: i64::from(frame.height),
         left: frame.left_pos,
         top: frame.top_pos,
+        native_insets: frame.native_frame_insets,
         external_bar_height,
         menu_bar_height: i64::from(frame.menu_bar_height),
         tool_bar_height: i64::from(frame.reserved_tool_bar_height()),
@@ -224,13 +226,23 @@ pub fn neomacs_frame_geometry_value(
     };
     let pair = |car: i64, cdr: i64| Value::cons(Value::fixnum(car), Value::fixnum(cdr));
     let entry = |name: &'static str, value: Value| Value::cons(Value::symbol(name), value);
+    let outer_width = geometry
+        .width
+        .saturating_add(i64::from(geometry.native_insets.horizontal()));
+    let outer_height = geometry
+        .height
+        .saturating_add(i64::from(geometry.native_insets.vertical()));
+    let (ext_border_w, ext_border_h) = geometry.native_insets.external_border_size();
+    let title_bar_h = geometry.native_insets.title_bar_height();
     Ok(Value::list(vec![
         entry("outer-position", pair(geometry.left, geometry.top)),
-        entry("outer-size", pair(geometry.width, geometry.height)),
-        // Neomacs reports no window-manager decorations or title bar.
-        entry("external-border-size", pair(0, 0)),
+        entry("outer-size", pair(outer_width, outer_height)),
+        entry(
+            "external-border-size",
+            pair(i64::from(ext_border_w), i64::from(ext_border_h)),
+        ),
         entry("outer-border-width", Value::fixnum(0)),
-        entry("title-bar-size", pair(0, 0)),
+        entry("title-bar-size", pair(0, i64::from(title_bar_h))),
         // Both bars are outside the native frame in the Gtk+/NS reference.
         entry("menu-bar-external", Value::T),
         entry("menu-bar-size", pair(menu_width, geometry.menu_bar_height)),
@@ -277,9 +289,11 @@ fn direct_neomacs_clipboard_set(
             .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
         _ => Some(format!("{}", args[0])),
     };
-    if let Some(host) = ctx.display_host.as_mut() {
+    if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
         host.set_clipboard_text(text.as_deref())
-            .map_err(|err| signal("error", vec![Value::string(err)]))?;
+            .map_err(|err| signal("error", vec![Value::string(err)]))
+    }) {
+        res?;
     } else {
         set_cached_clipboard_text(text);
     }
@@ -299,9 +313,11 @@ fn direct_neomacs_clipboard_get(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("neomacs-clipboard-get", &args, 0)?;
-    let text = if let Some(host) = ctx.display_host.as_mut() {
+    let text = if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
         host.clipboard_text()
-            .map_err(|err| signal("error", vec![Value::string(err)]))?
+            .map_err(|err| signal("error", vec![Value::string(err)]))
+    }) {
+        res?
     } else {
         cached_clipboard_text()
     };
@@ -328,9 +344,11 @@ fn direct_neomacs_primary_selection_set(
             .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
         _ => Some(format!("{}", args[0])),
     };
-    if let Some(host) = ctx.display_host.as_mut() {
+    if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
         host.set_primary_selection_text(text.as_deref())
-            .map_err(|err| signal("error", vec![Value::string(err)]))?;
+            .map_err(|err| signal("error", vec![Value::string(err)]))
+    }) {
+        res?;
     } else {
         set_cached_primary_selection_text(text);
     }
@@ -350,9 +368,11 @@ fn direct_neomacs_primary_selection_get(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("neomacs-primary-selection-get", &args, 0)?;
-    let text = if let Some(host) = ctx.display_host.as_mut() {
+    let text = if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
         host.primary_selection_text()
-            .map_err(|err| signal("error", vec![Value::string(err)]))?
+            .map_err(|err| signal("error", vec![Value::string(err)]))
+    }) {
+        res?
     } else {
         cached_primary_selection_text()
     };
@@ -372,9 +392,11 @@ fn direct_neomacs_primary_selection_owner(
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("neomacs-primary-selection-owner", &args, 0)?;
-    let owner = if let Some(host) = ctx.display_host.as_mut() {
+    let owner = if let Some(res) = ctx.with_local_display_host(|_ctx, host| {
         host.primary_selection_owner()
-            .map_err(|err| signal("error", vec![Value::string(err)]))?
+            .map_err(|err| signal("error", vec![Value::string(err)]))
+    }) {
+        res?
     } else if cached_primary_selection_text().is_some() {
         SelectionOwner::ThisProcess
     } else {
@@ -1078,13 +1100,41 @@ pub(crate) fn builtin_frame_child_frame_border_width(args: Vec<Value>) -> EvalRe
     Ok(Value::fixnum(0))
 }
 
+/// GNU `Ffringe_width` (`src/frame.c:4503-4508`):
+/// `FRAME_TOTAL_FRINGE_WIDTH (decode_any_frame (frame))`.
 #[doc(hidden)]
-pub fn builtin_frame_fringe_width(args: Vec<Value>) -> EvalResult {
+pub fn builtin_frame_fringe_width(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args_range("frame-fringe-width", &args, 0, 1)?;
-    if let Some(frame) = args.first() {
-        expect_frame_in_domain(frame, FrameDomain::Any)?;
+    match args.first() {
+        None => Ok(Value::fixnum(
+            ctx.frames
+                .selected_frame()
+                .map_or(0, |f| f.total_fringe_width()),
+        )),
+        Some(v) if v.is_nil() => Ok(Value::fixnum(
+            ctx.frames
+                .selected_frame()
+                .map_or(0, |f| f.total_fringe_width()),
+        )),
+        Some(v) => {
+            if let Some(raw_id) = v.as_frame_id() {
+                let fid = neovm_value::display_vocab::FrameId(raw_id);
+                if let Some(frame) = ctx.frames.get(fid) {
+                    return Ok(Value::fixnum(frame.total_fringe_width()));
+                }
+                if let Some(tombstone) = ctx.frames.deleted_frame(fid) {
+                    return Ok(Value::fixnum(tombstone.geometry().fringe_width));
+                }
+            }
+            Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol(FrameDomain::Any.predicate()), *v],
+            ))
+        }
     }
-    Ok(Value::fixnum(0))
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -1096,13 +1146,46 @@ pub(crate) fn builtin_frame_internal_border_width(args: &[Value]) -> EvalResult 
     Ok(Value::fixnum(0))
 }
 
+/// GNU `Fframe_pointer_visible_p` (`src/frame.c:7000-7008`):
+/// `decode_any_frame (frame)->pointer_invisible ? Qnil : Qt`.
+///
+/// On GUI frame destruction, GNU's backends (`xterm.c:29612`, `w32term.c:7761`,
+/// `pgtkterm.c:5761`) restore a visible pointer before tearing down the window,
+/// so dead frames report `t`.
 #[doc(hidden)]
-pub fn builtin_frame_pointer_visible_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_frame_pointer_visible_p(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args_range("frame-pointer-visible-p", &args, 0, 1)?;
-    if let Some(frame) = args.first() {
-        expect_frame_in_domain(frame, FrameDomain::Any)?;
+    use crate::emacs_core::eval::data::window_state::FramePointerVisibility;
+    match args.first() {
+        None => Ok(Value::bool_val(ctx.frames.selected_frame().is_none_or(
+            |f| f.pointer_visibility == FramePointerVisibility::Visible,
+        ))),
+        Some(v) if v.is_nil() => {
+            Ok(Value::bool_val(ctx.frames.selected_frame().is_none_or(
+                |f| f.pointer_visibility == FramePointerVisibility::Visible,
+            )))
+        }
+        Some(v) => {
+            if let Some(raw_id) = v.as_frame_id() {
+                let fid = neovm_value::display_vocab::FrameId(raw_id);
+                if let Some(frame) = ctx.frames.get(fid) {
+                    return Ok(Value::bool_val(
+                        frame.pointer_visibility == FramePointerVisibility::Visible,
+                    ));
+                }
+                if ctx.frames.deleted_frame(fid).is_some() {
+                    return Ok(Value::T);
+                }
+            }
+            Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol(FrameDomain::Any.predicate()), *v],
+            ))
+        }
     }
-    Ok(Value::T)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

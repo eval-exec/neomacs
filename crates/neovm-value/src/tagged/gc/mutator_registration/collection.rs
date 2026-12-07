@@ -511,81 +511,259 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         Ok(super::HeapWord::new(cons.bits()))
     }
 
+    /// Grant closed cons reserves for a batch of registered owners during a
+    /// single [`AllStopped`] stop.
+    ///
+    /// Restores the legacy GC image once (folding any live serial-turn /
+    /// `WorldTurn` GC facts and resident young-log blocks accrued directly on
+    /// `heap` while entry 0 was frozen, via
+    /// [`PublishedGcImage::restore_legacy_for_collection`]), attempts a
+    /// registration-bound grant for each `(owner, interval)` in input order,
+    /// closes serial allocation regions, and refreezes the legacy image before
+    /// returning.
+    ///
+    /// Why folding instead of `restore_legacy`: `restore_legacy` refuses with
+    /// `ImageError::DestinationOccupied` (`RegistrationError::Publication`)
+    /// whenever `heap` carries non-empty live serial facts or resident young
+    /// blocks, because overwriting them would drop accrued GC accounting /
+    /// barrier state and orphan the resident shell's `pending_mutators` slot.
+    /// Using `restore_legacy_for_collection` preserves that invariant on both
+    /// post-GC stops (empty-destination fast path -> `restore_legacy`) and
+    /// non-collecting stops (exact same preflight + young-shell merge +
+    /// `Facts::take`/`merge_into_heap` fold as `collect_stopped_kind`).
+    ///
+    /// Refusals for individual owners (e.g. `ForeignOwner`, `NotOwnersBook`,
+    /// `CollectorBusy`, `Capacity`) are returned per-entry as
+    /// `Err(ReserveError)` without aborting remaining owners or breaching the
+    /// stop; only era-level infrastructure failures (wrong stop, collector
+    /// borrow/publication failure, legacy image restore/refreeze failure)
+    /// return `Err(CollectionError)`.
+    #[cold]
+    pub(super) fn grant_owner_cons_reserves_stopped(
+        &self,
+        stopped: &AllStopped<'_>,
+        requests: &[(MutatorKey, super::super::MeasuredInterval)],
+    ) -> Result<
+        Vec<(
+            MutatorKey,
+            Result<super::super::ClosedConsReserve, super::super::ReserveError>,
+        )>,
+        CollectionError,
+    > {
+        self.check_collection(stopped)?;
+        if requests.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Check collector quiescence BEFORE taking or folding the frozen
+        // legacy image (matching `owner_era_reserve::grant_cons_at_stop` and
+        // `CollectorQuiescence::check`, while still permitting other owners'
+        // stopped reserves). If an incremental/concurrent major mark or sweep
+        // is live, refusing here with `Busy` guarantees no serial facts
+        // (`black_born`, `major_cons_writes`, `satb_snapshotted_owners`,
+        // `string_preimage_addrs`, pacing) are moved into entry 0 before the
+        // grant is refused.
+        {
+            let mut collector = self
+                .collector
+                .try_borrow_mut()
+                .map_err(|_| RendezvousError::Busy)?;
+            let heap = collector
+                .as_mut()
+                .ok_or(RendezvousError::Publication)?
+                .registration_heap_mut();
+            if heap.has_unfinished_concurrent_mark()
+                || heap.mark_in_progress
+                || heap.sweep_in_progress
+                || heap.generational.major_in_progress
+                || !heap.gray_queue.is_empty()
+                || heap.pending_obarray_scan.is_some()
+                || heap.staged_mapped_cons_scan.is_some()
+                || heap.staged_mapped_veclikes.is_some()
+                || heap.cons_allocator.is_poisoned()
+            {
+                return Err(RendezvousError::Busy);
+            }
+        }
+        let all_entries: Vec<_> = {
+            let gate = self.registry().lock_for_keeper()?;
+            gate.entries.iter().map(Arc::clone).collect()
+        };
+        let legacy_entry = all_entries
+            .iter()
+            .find(|entry| entry.key.owner == 0)
+            .cloned()
+            .ok_or(RendezvousError::Publication)?;
+        let legacy = entry_state(&legacy_entry)?
+            .image
+            .take_for(legacy_entry.key.heap, legacy_entry.young)
+            .map_err(|_| RendezvousError::Identity)?
+            .ok_or(RendezvousError::Publication)?;
+        let mut collector = match self.collector.try_borrow_mut() {
+            Ok(guard) => guard,
+            Err(_) => {
+                reinstall_legacy_or_poison(self.registry(), &legacy_entry, legacy);
+                return Err(RendezvousError::Busy);
+            }
+        };
+        let Some(active_collector) = collector.as_mut() else {
+            drop(collector);
+            reinstall_legacy_or_poison(self.registry(), &legacy_entry, legacy);
+            return Err(RendezvousError::Publication);
+        };
+        let heap = active_collector.registration_heap_mut();
+        let young_shell_empty = heap
+            .current_mutator_satb()
+            .young
+            .resident()
+            .is_ok_and(|shell| shell.blocks().is_empty() && shell.pending_index().is_none());
+        let restore_result = if young_shell_empty {
+            // Fast path: resident young shell is empty, so
+            // `merge_legacy_young_shell` will not run or move any peer entry
+            // in `pending_mutators`. `restore_legacy_for_collection` still
+            // folds any accrued scalar/barrier serial facts (or takes the
+            // empty-destination `restore_legacy` path).
+            //
+            // SAFETY: world-stopped keeper holds `AllStopped` and exclusive
+            // `&mut TaggedHeap` on the collector thread; `legacy` belongs to this era.
+            unsafe { legacy.restore_legacy_for_collection(heap, |_moved_id| None) }
+        } else {
+            // Lock non-legacy peer entries in `gate.entries` order (matching
+            // `ImageSession::take`) solely for narrow `young_mut_for` repair
+            // when `merge_legacy_young_shell` swap-removes a peer in
+            // `pending_mutators`. All peer locks are dropped before
+            // `book.grant_at_stop_for_registration`, which re-acquires
+            // `registry.gate` during owner-book binding.
+            let mut peer_guards = Vec::with_capacity(all_entries.len().saturating_sub(1));
+            let mut lock_error = None;
+            for entry in &all_entries {
+                if entry.key.owner == 0 {
+                    continue;
+                }
+                match entry_state(entry) {
+                    Ok(guard) => peer_guards.push((entry, guard)),
+                    Err(err) => {
+                        lock_error = Some(err);
+                        break;
+                    }
+                }
+            }
+            if let Some(err) = lock_error {
+                drop(peer_guards);
+                reinstall_legacy_or_poison(self.registry(), &legacy_entry, legacy);
+                return Err(err.into());
+            }
+            let peer_slice = &mut peer_guards[..];
+            // SAFETY: world-stopped keeper holds `AllStopped` and exclusive
+            // `&mut TaggedHeap` on the collector thread; `legacy` belongs to this era.
+            let result = unsafe {
+                legacy.restore_legacy_for_collection(heap, move |moved_id| {
+                    peer_slice
+                        .iter_mut()
+                        .find(|(entry, _)| entry.young == moved_id)
+                        .and_then(|(entry, state)| {
+                            state
+                                .image
+                                .young_mut_for(entry.key.heap, entry.young)
+                                .ok()
+                                .flatten()
+                        })
+                })
+            };
+            drop(peer_guards);
+            result
+        };
+        if let Err(failure) = restore_result {
+            reinstall_legacy_or_poison(self.registry(), &legacy_entry, failure.image);
+            return Err(RegistrationError::from(failure.error).into());
+        }
+        let mut outcomes = Vec::with_capacity(requests.len());
+        for &(key, interval) in requests {
+            let mut book = super::super::OwnerEraReserve::for_registration(key);
+            let outcome =
+                match book.grant_at_stop_for_registration(stopped, heap, true, interval, key) {
+                    Ok(_) => match book.into_closed() {
+                        Ok(closed) => Ok(closed),
+                        Err((err, mut active)) => {
+                            let _ = active.return_unused_before_sweep(stopped, heap);
+                            Err(err)
+                        }
+                    },
+                    Err(err) => Err(err),
+                };
+            outcomes.push((key, outcome));
+        }
+        heap.close_alloc_regions();
+        // SAFETY: world-stopped keeper holds exclusive `&mut TaggedHeap`
+        // authority with closed allocation regions on this live era's heap.
+        let refrozen = match unsafe { PublishedGcImage::from_legacy(heap) } {
+            Ok(image) => image,
+            Err(err) => {
+                for (_, outcome) in outcomes {
+                    if let Ok(closed) = outcome {
+                        let mut active = closed.into_active();
+                        let _ = active.return_unused_before_sweep(stopped, heap);
+                    }
+                }
+                self.registry().poison();
+                return Err(RegistrationError::from(err).into());
+            }
+        };
+        let mut state = match legacy_entry.state.lock() {
+            Ok(state) => state,
+            Err(_) => {
+                self.registry().poison();
+                // Poison-only: era is permanently unusable, so retaining any
+                // debug/test-support `TrackedRememberedSet` counts is benign.
+                std::mem::forget(refrozen);
+                for (_, outcome) in outcomes {
+                    if let Ok(closed) = outcome {
+                        let mut active = closed.into_active();
+                        let _ = active.return_unused_before_sweep(stopped, heap);
+                    }
+                }
+                return Err(RendezvousError::Poisoned);
+            }
+        };
+        debug_assert!(state.image.is_none());
+        // SAFETY: `refrozen` was just produced by `PublishedGcImage::from_legacy(heap)`
+        // for `legacy_entry`'s `(heap, young)` identity during this stop.
+        if let Err(failure) = unsafe {
+            state
+                .image
+                .install(legacy_entry.key.heap, legacy_entry.young, refrozen)
+        } {
+            self.registry().poison();
+            // Poison-only: era is permanently unusable, so retaining any
+            // debug/test-support `TrackedRememberedSet` counts is benign.
+            std::mem::forget(failure.image);
+            drop(state);
+            for (_, outcome) in outcomes {
+                if let Ok(closed) = outcome {
+                    let mut active = closed.into_active();
+                    let _ = active.return_unused_before_sweep(stopped, heap);
+                }
+            }
+            return Err(RegistrationError::from(failure.error).into());
+        }
+        Ok(outcomes)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn grant_closed_owner_cons_lease_for_test(
         &self,
         stopped: &AllStopped<'_>,
         key: MutatorKey,
     ) -> Result<(), CollectionError> {
-        self.check_collection(stopped)?;
-        let legacy_entry = {
-            let gate = self.registry().lock_for_keeper()?;
-            Arc::clone(
-                gate.entries
-                    .iter()
-                    .find(|entry| entry.key.owner == 0)
-                    .ok_or(RendezvousError::Publication)?,
-            )
-        };
-        let legacy = entry_state(&legacy_entry)?
-            .image
-            .take_for(legacy_entry.key.heap, legacy_entry.young)
-            .map_err(|_| RendezvousError::Identity)?
-            .ok_or(RendezvousError::Publication)?;
-        let mut collector = self
-            .collector
-            .try_borrow_mut()
-            .map_err(|_| RendezvousError::Busy)?;
-        let heap = collector
-            .as_mut()
-            .ok_or(RendezvousError::Publication)?
-            .registration_heap_mut();
-        // SAFETY: world-stopped keeper holds `AllStopped` and exclusive
-        // `&mut TaggedHeap` on the collector thread; `legacy` belongs to this era.
-        if let Err(failure) = unsafe { legacy.restore_legacy(heap) } {
-            if let Ok(mut s) = entry_state(&legacy_entry) {
-                // SAFETY: returning the untouched legacy image just taken from `legacy_entry`.
-                if let Err(reinstall) = unsafe {
-                    s.image
-                        .install(legacy_entry.key.heap, legacy_entry.young, failure.image)
-                } {
-                    std::mem::forget(reinstall.image);
-                }
-            }
-            return Err(RegistrationError::from(failure.error).into());
-        }
-        let mut book = super::super::OwnerEraReserve::new();
-        let granted = book.grant_at_stop_for_registration(
+        let outcomes = self.grant_owner_cons_reserves_stopped(
             stopped,
-            heap,
-            true,
-            super::super::MeasuredInterval::zero(),
-            key.registration,
-        );
-        heap.close_alloc_regions();
-        // SAFETY: world-stopped keeper holds exclusive `&mut TaggedHeap`
-        // authority with closed allocation regions on this live era's heap.
-        let refrozen =
-            unsafe { PublishedGcImage::from_legacy(heap) }.map_err(RegistrationError::from)?;
-        let mut state = entry_state(&legacy_entry)?;
-        debug_assert!(state.image.is_none());
-        // SAFETY: `refrozen` was just produced by `PublishedGcImage::from_legacy(heap)`
-        // for `legacy_entry`'s `(heap, young)` identity during this stop.
-        unsafe {
-            state
-                .image
-                .install(legacy_entry.key.heap, legacy_entry.young, refrozen)
-        }
-        .map_err(|failure| {
-            std::mem::forget(failure.image);
-            RegistrationError::from(failure.error)
-        })?;
-        drop(state);
-        granted.map_err(|_| RendezvousError::Publication)?;
-        std::mem::forget(
-            book.into_closed()
-                .map_err(|_| RendezvousError::Publication)?,
-        );
+            &[(key, super::super::MeasuredInterval::zero())],
+        )?;
+        let (_, outcome) = outcomes
+            .into_iter()
+            .next()
+            .ok_or(RendezvousError::Publication)?;
+        let closed = outcome.map_err(|_| RendezvousError::Publication)?;
+        std::mem::forget(closed);
         Ok(())
     }
 
@@ -638,10 +816,13 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
     ///
     /// Reads the stopped census through `AllStopped::summaries` (F1
     /// `lock_for_keeper`, never transient gate `Busy`), drops that gate guard
-    /// before borrowing `self.collector`, and adds the keeper heap's own
-    /// `bytes_since_gc()` so serial-turn allocation debt also triggers
-    /// collection. Does not call `stopped.trace`, so the caller can follow a
-    /// `true` result with `collect_requested` on the same `AllStopped`.
+    /// before borrowing `self.collector`, and adds both the keeper heap's own
+    /// `bytes_since_gc()` (serial-turn allocation debt) and
+    /// `heap.pending_owner_cons_pacing_bytes()` (un-folded detached owner-cons
+    /// debt, `O(active_leases)` walk read only at this collect decision, never
+    /// per allocation; folded exactly once on lease return). Does not call
+    /// `stopped.trace`, so the caller can follow a `true` result with
+    /// `collect_requested` on the same `AllStopped`.
     #[cold]
     pub(super) fn should_collect_stopped(
         &self,
@@ -660,7 +841,9 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             .as_mut()
             .ok_or(RendezvousError::Publication)?
             .registration_heap_mut();
-        let bytes_since_gc = published_bytes.saturating_add(heap.bytes_since_gc());
+        let bytes_since_gc = published_bytes
+            .saturating_add(heap.bytes_since_gc())
+            .saturating_add(heap.pending_owner_cons_pacing_bytes());
         Ok(bytes_since_gc >= heap.gc_threshold())
     }
 
@@ -672,10 +855,10 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
     /// until a collection or an explicit return. That error is not `Busy`.
     ///
     /// `gc_safe_point` does not call this. It collects the serial `Context`
-    /// heap through `begin_stw_collection` and has no `AllStopped`.
-    /// `grant_at_stop` is test-gated, and nothing else inserts an owner-cons
-    /// lease, so that heap's reserve count stays zero until a production
-    /// grant exists. Wiring the safe point waits for that grant.
+    /// heap through `begin_stw_collection` and has no `AllStopped`. Production
+    /// owner-cons grants enter only through `grant_owner_cons_reserves_stopped`
+    /// while a parallel era is open; an active era excludes direct serial
+    /// `gc_safe_point` collection until the era finishes and returns all leases.
     ///
     /// The body enters the stop session, which returns every leased book
     /// before any collector entry. A direct `TaggedHeap::collect` still hits
@@ -770,12 +953,13 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             return Err(RendezvousError::Publication);
         }
         // Return every leased book before root readers, World callbacks, or
-        // image transfer. A leftover count is permanent. Poison skips the
-        // return. A non-poison leftover is the mid-return unwind wedge: the
-        // lease table was taken and the count was not fully discharged, and
-        // the next stop walks an empty table, so the count never clears.
-        // Both are Publication. The retryable Busy is only the collector
-        // lock miss above.
+        // image transfer. A poisoned allocator or a mid-return unwind leaves
+        // `has_owner_cons_reserves()` permanently true (both report
+        // `Publication`). An owner reaching a stop with an open detached run
+        // (`any_owner_cons_lease_open_run()`) also reports `Publication`, but
+        // leaves the lease table and block tails untouched so it is
+        // recoverable once that owner closes its run. The retryable `Busy` is
+        // only the collector lock miss above.
         {
             let mut collector = self
                 .collector
@@ -789,7 +973,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             if heap.has_owner_cons_reserves() {
                 return Err(RendezvousError::Publication);
             }
-            #[cfg(any(test, feature = "test-support"))]
+            stopped.clear_all_owner_cons_books()?;
             self.registry().drain_retired_owner_cons_after_full_walk();
         }
         let registry = self.registry();
@@ -894,6 +1078,41 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             .ok_or(RendezvousError::Publication)?
             .registration_heap_mut();
         Ok(heap.drain_pending_native_destroys())
+    }
+}
+
+/// Reinstall the frozen legacy image into `legacy_entry`, never silently
+/// dropping it on lock contention/poison or `install` refusal.
+///
+/// Called only after all peer entry guards have been dropped (so no other
+/// entry mutex or `registry.gate` is held). On mutex poison or install
+/// failure, poisons `registry` and forgets the image so frozen remset /
+/// young-log data is never dropped while the era remains usable.
+#[cold]
+fn reinstall_legacy_or_poison(
+    registry: &Registry,
+    legacy_entry: &MutatorEntry,
+    image: PublishedGcImage,
+) {
+    let mut state = match legacy_entry.state.lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            registry.poison();
+            // Poison-only: retaining `TrackedRememberedSet` counts is benign.
+            std::mem::forget(image);
+            return;
+        }
+    };
+    // SAFETY: returning the frozen legacy image belonging to `legacy_entry`'s
+    // `(heap, young)` identity during this stop.
+    if let Err(reinstall) = unsafe {
+        state
+            .image
+            .install(legacy_entry.key.heap, legacy_entry.young, image)
+    } {
+        registry.poison();
+        // Poison-only: retaining `TrackedRememberedSet` counts is benign.
+        std::mem::forget(reinstall.image);
     }
 }
 
@@ -1016,8 +1235,10 @@ impl<'heap, 'stop, 'era> StoppedCollectorJob<'heap, 'stop, 'era> {
                     });
                     frozen_root_words += 1;
                 }
-                for item in &images.work {
+                for item in &mut images.work {
                     heap.trace_collection_work_world_stopped(stopped_proof, item);
+                    #[cfg(any(test, feature = "test-support", debug_assertions))]
+                    item.clear_tracked_remset();
                 }
                 // E3.2: the stopped job must not run a native finalizer or SQLite
                 // teardown while it holds the stopped heap loan. The sweep detaches
@@ -1220,6 +1441,9 @@ impl Drop for ImageSession<'_> {
     fn drop(&mut self) {
         if !self.restored {
             self.registry.poison();
+            // Poison-only: era is permanently unusable, so retaining any
+            // debug/test-support `TrackedRememberedSet` counts inside these
+            // forgotten images and work batches is benign.
             for (_, image) in &mut self.images {
                 if let Some(image) = image.take() {
                     std::mem::forget(image);
@@ -1393,6 +1617,7 @@ mod post_swap_tests {
             admission: AtomicU64::new(AdmissionWord::OUT),
             poll_word: PollWordLine::new(),
             keeper_held: AtomicBool::new(false),
+            active_cons_book_id: AtomicU64::new(0),
             state: Mutex::new(EntryState {
                 phase: EntryPhase::Published,
                 owner_thread: Some(std::thread::current().id()),
@@ -1429,7 +1654,13 @@ mod post_swap_tests {
         let entry_a = synthetic_entry(id_a, peer_young_a, 1);
 
         // 1. Cross-heap image placed under `entry_a` (wrong heap & wrong log ID).
-        let mut foreign_owner = OwnerGcState::new(id_b, foreign_young_b, 0).unwrap();
+        let mut foreign_owner = OwnerGcState::new(
+            id_b,
+            foreign_young_b,
+            0,
+            heap_b._satb_layout_reserve.parallel_remembered_tracker(),
+        )
+        .unwrap();
         // SAFETY: fresh empty owner in unit test.
         let foreign_image = unsafe { foreign_owner.publish() }.unwrap();
         let mut peers = vec![(Arc::clone(&entry_a), Some(foreign_image))];
@@ -1444,7 +1675,13 @@ mod post_swap_tests {
         assert_eq!(err, RendezvousError::Loan);
 
         // 2. Same-heap image from a different registration placed under `entry_a`.
-        let mut other_owner = OwnerGcState::new(id_a, other_young_a, 0).unwrap();
+        let mut other_owner = OwnerGcState::new(
+            id_a,
+            other_young_a,
+            0,
+            heap_a._satb_layout_reserve.parallel_remembered_tracker(),
+        )
+        .unwrap();
         // SAFETY: fresh empty owner in unit test.
         let other_image = unsafe { other_owner.publish() }.unwrap();
         let mut peers = vec![(Arc::clone(&entry_a), Some(other_image))];
@@ -1459,7 +1696,13 @@ mod post_swap_tests {
         assert_eq!(err, RendezvousError::Loan);
 
         // 3. Matching registration ID succeeds on the same heap.
-        let mut matching_owner = OwnerGcState::new(id_a, peer_young_a, 0).unwrap();
+        let mut matching_owner = OwnerGcState::new(
+            id_a,
+            peer_young_a,
+            0,
+            heap_a._satb_layout_reserve.parallel_remembered_tracker(),
+        )
+        .unwrap();
         // SAFETY: fresh empty owner in unit test.
         let matching_image = unsafe { matching_owner.publish() }.unwrap();
         let mut peers = vec![(entry_a, Some(matching_image))];

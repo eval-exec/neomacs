@@ -617,7 +617,7 @@ fn redisplay_retry_matches_gnu_on_x11() {
     let gnu_bin = oracle.executable_path();
     let neo_bin = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     assert!(
         neo_bin.exists(),
         "neomacs GUI binary not found at {}; set NEOMACS_GUI_TEST_BINARY or build release",
@@ -637,24 +637,16 @@ fn redisplay_retry_matches_gnu_on_x11() {
             &[],
             case,
         );
-        for (policy_label, extra_env) in [
-            ("legacy", &[][..]),
-            ("gnu-hooks", &[("NEOMACS_REDISPLAY_GNU_HOOKS", "1")][..]),
-        ] {
-            let neo = run_case(
-                &root,
-                &artifacts.join(format!("neo-{policy_label}-{}", case.name)),
-                &neo_bin,
-                &session.env(),
-                extra_env,
-                case,
-            );
-            if gnu != neo {
-                mismatches.push(format!(
-                    "  {} ({policy_label}):\n    gnu: {gnu}\n    neo: {neo}",
-                    case.name
-                ));
-            }
+        let neo = run_case(
+            &root,
+            &artifacts.join(format!("neo-{}", case.name)),
+            &neo_bin,
+            &session.env(),
+            &[],
+            case,
+        );
+        if gnu != neo {
+            mismatches.push(format!("  {}:\n    gnu: {gnu}\n    neo: {neo}", case.name));
         }
     }
     assert!(

@@ -73,7 +73,7 @@ passthrough = ["CARGO_INCREMENTAL"]
 image = "ghcr.io/cross-rs/x86_64-pc-windows-gnu:edge"
 
 [workspace.package]
-version = "0.0.21"
+version = "0.0.22"
 edition = "2024"
 authors = ["Eval Exec <execvy@gmail.com>"]
 license = "GPL-3.0-or-later"
@@ -206,6 +206,7 @@ tree-sitter-language = "0.1.7"
 fontconfig = "0.11.0"
 yeslogic-fontconfig-sys = "6.0.0"
 x11-dl = "2.21"
+x11rb = { version = "0.13.2", default-features = false, features = ["randr"] }
 core-foundation = "0.10.1"
 core-text = "22.0.0"
 dwrote = { version = "0.11.5", default-features = false }
@@ -408,8 +409,11 @@ colored = "3"
 wait-timeout = "0.2"
 
 [profile.release]
-lto = true
+# Shipping and performance code generation. Use release-fast for development.
+lto = "fat"
 codegen-units = 1
+incremental = false
+opt-level = 3
 debug = false
 # macOS 27's linker emits malformed proc-macro dylibs when Cargo strips their
 # debuginfo, which surfaces later as E0463 while loading crates such as strum.
@@ -491,16 +495,17 @@ inherits = "release"
 # on a plain release build do not necessarily hold for release-pgo. Symbols
 # come from strip = "none". Debug info stays off because rustc's codegen depends
 # on it: on one commit, debug = true changed 15 of the 195 protected functions
-# against release, and line-tables-only changed Vm::run_loop. For source-line or
-# inline attribution, build a separate arm with
-# CARGO_PROFILE_RELEASE_PGO_PROFILING_DEBUG=line-tables-only and never gate
-# with it.
+# against the shipping build, and line-tables-only changed Vm::run_loop.
+# xtask pins matching debug=0 for generation and consumption. Source-line or
+# inline attribution requires an explicitly separate diagnostic build outside
+# that pinned contract; never use it as a shipping codegen acceptance arm.
 [profile.release-pgo-profiling]
 inherits = "release-pgo"
 debug = false
 strip = "none"
 
-# Internal instrumented stage of native Linux x86_64 release PGO. xtask uses
+# The instrumented stage uses release-pgo under a run-owned CARGO_TARGET_DIR,
+# never a separate generator Cargo profile. xtask uses
 # matching fat-LTO/codegen settings for generation and consumption. Raw profiles
 # use bounded LLVM merge pools. After a verified merge, xtask removes raw
 # profiles and the instrumented product, retaining the merged profile and
@@ -513,8 +518,6 @@ strip = "none"
 # 9.74/4.51 GiB, full pipeline 47m19s, target growth 50.18 GiB
 # (45.10 GiB preparation profiles). Recheck memory, time, and disk
 # budgets before changing this recipe; Linux jobs currently allow 2h.
-[profile.release-pgo-gen]
-inherits = "release"
 
 # Measurement profile for benchmark and census arms. Its codegen matches
 # release exactly. The census on one commit found 0 of 195 protected functions
@@ -531,40 +534,46 @@ inherits = "release"
 debug = false
 strip = "none"
 
-# Fast incremental optimized build for day-to-day editor/GUI development.
-# Skips fat LTO and uses parallel codegen + incremental compilation so Rust
-# relinks take seconds while keeping release-level runtime speed for pdump and
-# interactive editing. Lives in target/release-fast so it never disturbs
-# target/release or target/debug.
+# Fast incremental optimized build for everyday development and test runtimes.
+# Its own directory preserves the shipping release binary and matching dump.
 [profile.release-fast]
 inherits = "release"
 lto = false
 codegen-units = 16
 incremental = true
-debug = "line-tables-only"
+debug = false
+strip = "none"
 
 [patch.crates-io]
-# Never vendor dependencies into this repository. Always fork the crate on
-# GitHub and make changes on the fork's `patch` branch. Reference an exact Git
-# revision here and document the branch beside each dependency.
-# Fork branch: patch (includes Wayland/X11 fixes, continuous XI2 units,
+# Never vendor dependencies into this repository. Every patched crate is forked
+# into the `neomacs-deps` organization (https://github.com/neomacs-deps), and
+# Neomacs's changes live on that fork's `neomacs` branch. Reference an exact Git
+# revision here and say what the branch changes beside each dependency. The
+# branch may run ahead of the revision pinned here.
+# `neomacs` branch (includes Wayland/X11 fixes, continuous XI2 units,
 # Windows precision touchpad panning, Windows Ctrl+Alt command-chord key
-# values, native input event timestamps, X11 connection-loss routing, and
-# X11 XDND drag-state reset/flush).
-winit = { git = "https://github.com/eval-exec/winit", rev = "356431cd70e627442b435d4071baf4fe47efb515" }
-# Fork branch: patch (based on the 0.12.0 release, 1bddc226).
+# values, native input event timestamps, X11 connection-loss routing, X11
+# XDND drag-state reset/flush, the focused seat's Wayland clipboard offer
+# exposed through `ActiveEventLoopExtWayland::clipboard_offer`, macOS
+# `MainRunLoop::queue_closure` calling `CFRunLoopWakeUp` after
+# `CFRunLoopPerformBlock` so closures queued from `BeforeWaiting` /
+# `AboutToWait` wake `ControlFlow::Wait` without an extra event, and macOS
+# `WindowDelegate::is_zoomed`/`set_maximized` checking/updating borderless
+# frames without mutating `NSWindow.styleMask` inside `is_maximized()`).
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "5a3420e71a9efda74e46b40cfd98e884b6c21a83" }
+# `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).
-sctk-adwaita = { git = "https://github.com/eval-exec/sctk-adwaita", rev = "2cf76b09b5c2044305baa493d9929fe8d5a8856c" }
-# Fork branch: neomacs-present-timing.
+sctk-adwaita = { git = "https://github.com/neomacs-deps/sctk-adwaita", rev = "2cf76b09b5c2044305baa493d9929fe8d5a8856c" }
+# `neomacs` branch (based on the upstream v30 line).
 # Native presentation IDs/timestamps; see the Vulkan timing seam in this fork.
-wgpu-hal = { git = "https://github.com/eval-exec/wgpu", rev = "9717f9fe277beec2c98df550662a626f8fc0248c" }
-# Fork branch: patch (based on neomacs-variable-weight-match).
+wgpu-hal = { git = "https://github.com/neomacs-deps/wgpu", rev = "9717f9fe277beec2c98df550662a626f8fc0248c" }
+# `neomacs` branch (based on neomacs-variable-weight-match).
 # Scoped font-cache insertion is maintained in the cosmic-text fork.
-cosmic-text = { git = "https://github.com/eval-exec/cosmic-text", rev = "5951ae9b0a4c794e594c56f596ba04e5f57416a1" }
-# Fork branch: fix/bundled-zlib-include.
-freetype-sys = { git = "https://github.com/eval-exec/freetype-sys", rev = "a4eb0a7cf08d9b503bda7d7261c97f8973d34bf1" }
-# Fork branch: patch (based on the 0.5.15 release revision, 31d81fed).
+cosmic-text = { git = "https://github.com/neomacs-deps/cosmic-text", rev = "5951ae9b0a4c794e594c56f596ba04e5f57416a1" }
+# `neomacs` branch (bundled zlib/libpng build fixes on Windows).
+freetype-sys = { git = "https://github.com/neomacs-deps/freetype-sys", rev = "a4eb0a7cf08d9b503bda7d7261c97f8973d34bf1" }
+# `neomacs` branch (based on the 0.5.15 release revision, 31d81fed).
 # Row-wise baseline JPEG: `McuRowReader` hands back one MCU row at a time, and
 # `is_progressive` is public so a progressive image can be routed to the
 # whole-image path instead. See `image_bands`'s JPEG arm. Both crates are
@@ -573,5 +582,5 @@ freetype-sys = { git = "https://github.com/eval-exec/freetype-sys", rev = "a4eb0
 # itself -- holding a second copy whose `ZCursor` is a different type. That
 # revision's `crates/zune-jpeg` and `crates/zune-core` are otherwise identical
 # to the registry's `zune-jpeg` 0.5.15 and `zune-core` 0.5.1.
-zune-jpeg = { git = "https://github.com/eval-exec/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }
-zune-core = { git = "https://github.com/eval-exec/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }
+zune-jpeg = { git = "https://github.com/neomacs-deps/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }
+zune-core = { git = "https://github.com/neomacs-deps/zune-image", rev = "39dd805e32d74b2092405b5da0bec86747f04e34" }

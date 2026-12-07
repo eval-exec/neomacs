@@ -1382,12 +1382,28 @@ mod unit_runtime {
     /// The exact empty fold of production's `process_pending_signals` for a
     /// runtime with no signal source: clear the pending flag first, then no
     /// delivery can exist.
+    fn display_unit_take_termination_signal() -> Option<i32> {
+        neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+            .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
+        s::input_take_termination_signal()
+    }
+
     fn display_unit_drain_pending_os_signals(
         _ctx: &mut Context,
     ) -> Result<(), neovm_value::error::Flow> {
         neovm_eval::emacs_core::eval::ASYNC_ATTENTION
             .take(neovm_eval::emacs_core::eval::AsyncSource::OsSignal);
         Ok(())
+    }
+
+    fn display_unit_poll_os_signal_for_leaf(
+        _ctx: neovm_value::quit::LeafOsSignalContext<'_>,
+    ) -> neovm_value::quit::LeafOsSignalPoll {
+        neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+            .take(neovm_eval::emacs_core::eval::AsyncSource::TerminationSignal);
+        neovm_eval::emacs_core::eval::ASYNC_ATTENTION
+            .take(neovm_eval::emacs_core::eval::AsyncSource::OsSignal);
+        neovm_value::quit::LeafOsSignalPoll::Continue
     }
 
     static PROCESS: ProcessHooks = ProcessHooks::new(
@@ -1407,12 +1423,14 @@ mod unit_runtime {
     static INPUT: InputHooks = InputHooks::new(
         s::input_interrupt_for_input_event_if_requested,
         display_unit_os_signal_pending,
-        s::input_take_termination_signal,
+        display_unit_take_termination_signal,
         display_unit_drain_pending_os_signals,
+        display_unit_poll_os_signal_for_leaf,
         SignalWakeSource::SelfPipe {
             read_fd: s::input_signal_wake_pipe_read_fd,
             drain: s::input_drain_signal_wake_pipe,
         },
+        crate::emacs_core::terminal::pure::has_active_controlling_tty_emergency_escape,
         crate::emacs_core::terminal::pure::try_run_controlling_tty_emergency_escape,
         display_unit_write_fatal_abort_diagnostic,
         display_unit_terminate_with_abort,

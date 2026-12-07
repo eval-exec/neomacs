@@ -157,7 +157,7 @@ fn run_ink_matrix(family: FamilyCase, cases: &[(&str, DisplayResources)]) {
     let fonts = pinned_fonts(&artifacts, family);
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut matrix = Vec::new();
     for (index, &(policy, resources)) in cases.iter().enumerate() {
         let dir = create_dir(artifacts.join(format!("{index}-{policy}")));

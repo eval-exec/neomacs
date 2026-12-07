@@ -1124,14 +1124,12 @@ fn retirement_before_pointer_rejects_stale_hit_without_reordering_key() {
 
 #[test]
 fn layout_invalidation_forces_redisplay_when_evaluator_signature_is_unchanged() {
-    // This callback-count spy publishes no GNU accepted frame. Keep its
-    // legacy signature contract; live frontend tests cover accepted ownership.
-    let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let redisplays = std::rc::Rc::new(std::cell::Cell::new(0));
     let observed = std::rc::Rc::clone(&redisplays);
     let mut eval = crate::test_utils::new_context();
-    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |_| {
-        observed.set(observed.get() + 1)
+    eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
+        observed.set(observed.get() + 1);
+        eval.accept_all_frames_for_test();
     }));
 
     eval.redisplay().expect("redisplay");
@@ -2714,7 +2712,6 @@ fn timed_read_does_not_resume_previous_idle_epoch_for_ignored_mouse_motion() {
 
 #[test]
 fn timed_read_preserves_idle_epoch_while_servicing_async_special_input() {
-    let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     eval.eval_str(
         r#"(setq vm-test-surface-error nil
@@ -2771,7 +2768,6 @@ fn timed_read_preserves_idle_epoch_while_servicing_async_special_input() {
 
 #[test]
 fn timed_read_expired_deadline_still_runs_preliminary_redisplay() {
-    let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     let calls = std::rc::Rc::new(std::cell::Cell::new(0));
     let observed = std::rc::Rc::clone(&calls);
@@ -2791,7 +2787,6 @@ fn timed_read_expired_deadline_still_runs_preliminary_redisplay() {
 
 #[test]
 fn timed_read_expired_deadline_services_preliminary_redisplay_input() {
-    let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     eval.eval_str(
         r#"(setq vm-test-surface-error nil
@@ -2832,7 +2827,6 @@ fn timed_read_expired_deadline_pending_input_skips_preliminary_redisplay() {
     // redisplay on the first read while `input_was_pending` is false, then
     // skips preliminary redisplay on subsequent reads while input stays
     // pending (`input_pending && input_was_pending`).
-    let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     let calls = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let observed = std::rc::Rc::clone(&calls);
@@ -2871,7 +2865,6 @@ fn timed_read_expired_deadline_pending_input_skips_preliminary_redisplay() {
 
 #[test]
 fn timed_read_expired_deadline_respects_inhibit_redisplay() {
-    let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     eval.eval_str("(setq inhibit-redisplay t)").unwrap();
     eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {
@@ -2886,7 +2879,6 @@ fn timed_read_expired_deadline_respects_inhibit_redisplay() {
 
 #[test]
 fn timed_read_preserves_idle_epoch_during_preliminary_redisplay_service() {
-    let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::new_context();
     let queued = std::rc::Rc::new(std::cell::Cell::new(false));
     let observed = std::rc::Rc::clone(&queued);

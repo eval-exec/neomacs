@@ -159,7 +159,6 @@ fn assert_gnu_oracle(form: &str, fixture_name: &str, fixture: &str) {
     );
     assert_eq!(gnu.trim_end(), expected.trim_end(), "GNU oracle fixture");
 
-    let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::runtime_startup_context();
     eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {}));
     let neovm = eval.eval_str(form).expect("evaluate read-timer Lisp");

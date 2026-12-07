@@ -2758,7 +2758,10 @@ impl ExistenceDfa {
             polled += d - start;
             if polled >= QUIT_POLL_BYTES {
                 polled = 0;
-                if neovm_value::quit::quit_pending() {
+                if !matches!(
+                    neovm_value::quit::poll_quit_for_leaf(),
+                    neovm_value::quit::LeafQuitPoll::Continue
+                ) {
                     return Exists::Unknown;
                 }
             }

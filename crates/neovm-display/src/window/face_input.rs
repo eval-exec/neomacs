@@ -145,8 +145,50 @@ fn capture_decoration(attribute: LFaceAttr, value: Value, tokens: &mut Vec<Token
         tokens.push(atom(value.cons_cdr()));
         return;
     }
+    if attribute == LFaceAttr::Box {
+        // Mirror `parse_box_value` / GNU `realize_gui_face` (`xfaces.c:6430-6478`),
+        // walking improper plist prefixes until a non-cons tail or cycle so
+        // in-place mutation of an improper `:box` plist invalidates retained rows.
+        tokens.push(Token::Decoration);
+        let mut cur = value;
+        let mut slow = cur;
+        let mut step = 0usize;
+        while cur.is_cons() {
+            let key = cur.cons_car();
+            cur = cur.cons_cdr();
+            if !cur.is_cons() {
+                break;
+            }
+            let val = cur.cons_car();
+            cur = cur.cons_cdr();
+            if let Some(property) = DecorationProperty::from_value(key)
+                && property.applies_to(attribute)
+            {
+                tokens.push(Token::DecorationProperty(property));
+                if property == DecorationProperty::LineWidth && val.is_cons() {
+                    tokens.push(Token::WidthPair);
+                    tokens.push(atom(val.cons_car()));
+                    tokens.push(atom(val.cons_cdr()));
+                } else {
+                    tokens.push(atom(val));
+                }
+            }
+            step += 1;
+            if step % 2 == 0 && slow.is_cons() {
+                slow = slow.cons_cdr();
+                if slow.is_cons() {
+                    slow = slow.cons_cdr();
+                }
+            }
+            if cur.is_cons() && neovm_value::value::eq_value(&cur, &slow) {
+                break;
+            }
+        }
+        tokens.push(Token::End);
+        return;
+    }
     let Some(items) = list_to_vec(&value) else {
-        // The parser rejects improper/cyclic decoration plists.
+        // Non-box decoration parsers reject improper/cyclic plists.
         tokens.push(atom(value));
         return;
     };
@@ -185,5 +227,27 @@ fn capture_stipple(value: Value, tokens: &mut Vec<Token>) {
         // File/builtin names use string contents; unsupported compound forms
         // retain identity. External file changes need resource invalidation.
         tokens.push(atom(value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn improper_box_plist_in_place_mutation_changes_face_input_tokens() {
+        crate::test_utils::init_test_tracing();
+        let improper = Value::cons(
+            Value::keyword(":line-width"),
+            Value::cons(Value::fixnum(2), Value::symbol("bogus")),
+        );
+        let spec = Value::list(vec![Value::keyword(":box"), improper]);
+        let before = capture_face(spec);
+        improper.cons_cdr().set_car(Value::fixnum(6));
+        let after = capture_face(spec);
+        assert_ne!(
+            before, after,
+            "in-place mutation of improper :box plist must invalidate captured face input"
+        );
     }
 }

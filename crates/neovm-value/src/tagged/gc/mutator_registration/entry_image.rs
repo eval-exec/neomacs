@@ -133,6 +133,7 @@ impl EntryImageSlot {
 mod tests {
     use super::EntryImageSlot;
     use crate::tagged::gc::HeapIdentity;
+    use crate::tagged::gc::mutator_gc::ParallelRememberedTracker;
     use crate::tagged::gc::mutator_registration::image::{ImageError, OwnerGcState};
     use crate::tagged::gc::young_registry::{YoungRegistrationId, YoungRegistryError};
 
@@ -140,7 +141,8 @@ mod tests {
         heap: HeapIdentity,
     ) -> (YoungRegistrationId, super::super::PublishedGcImage) {
         let young = YoungRegistrationId::issue_parallel(heap).unwrap();
-        let mut owner = OwnerGcState::new(heap, young, 0).unwrap();
+        let mut owner =
+            OwnerGcState::new(heap, young, 0, ParallelRememberedTracker::new()).unwrap();
         // SAFETY: empty owner state on a fresh synthetic HeapIdentity for unit testing.
         let image = unsafe { owner.publish() }.unwrap();
         (young, image)
@@ -194,7 +196,9 @@ mod tests {
         // 4. Second install into occupied slot fails closed with DestinationOccupied
         //    without replacing the resident image.
         let dup_image = {
-            let mut dup_owner = OwnerGcState::new(heap_a, young_a_actual, 0).unwrap();
+            let mut dup_owner =
+                OwnerGcState::new(heap_a, young_a_actual, 0, ParallelRememberedTracker::new())
+                    .unwrap();
             unsafe { dup_owner.publish() }.unwrap()
         };
         let err_occ = unsafe { slot.install(heap_a, young_a_actual, dup_image) }.unwrap_err();

@@ -147,7 +147,10 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
   (setq d5-hook-order-log nil d5-mutation-counts nil
         d5-hook-order-recording t)
   (funcall action)
-  (redisplay t)
+  ;; Isolate recorded redisplay from GNU `Fredisplay' -> `swallow_events (true)'
+  ;; background timers (`src/dispnew.c:7028`, `src/keyboard.c:4675-4686').
+  (let ((timer-list nil) (timer-idle-list nil))
+    (redisplay t))
   (setq d5-hook-order-recording nil)
   (list label (nreverse d5-hook-order-log) (d5-mutation-snapshot)))
 
@@ -155,13 +158,21 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
   (let ((output (getenv "D5_HOOK_ORDER_OUT"))
         (scenario (getenv "D5_HOOK_ORDER_CASE")))
     (condition-case error-data
-        (let* ((buffer-a (d5-hook-order-buffer "hook-order-a"))
+        (let* ((_ (dolist (tm (copy-sequence timer-idle-list)) (cancel-timer tm)))
+               (buffer-a (d5-hook-order-buffer "hook-order-a"))
                (buffer-b (d5-hook-order-buffer "hook-order-b"))
                (buffer-hidden (d5-hook-order-buffer "hook-order-hidden"))
                (result nil))
           (set-default 'mode-line-format nil)
           (delete-other-windows)
           (switch-to-buffer buffer-a)
+          ;; GNU `set_menu_bar_lines' (`src/frame.c:244-246') delays TTY
+          ;; root-window expansion via `change_frame_size(..., delay=true)'.
+          ;; Under load, the 0.1s startup timer can expire before the first
+          ;; idle redisplay runs `do_pending_window_change', leaving root at 38
+          ;; lines so `split-window-below' splits 19/19 -> 19/20 instead of
+          ;; 20/19. Flush the pending menu-bar resize before splitting.
+          (redisplay t)
           (setq d5-hook-order-main (selected-window)
                 d5-hook-order-lower (split-window-below)
                 d5-hook-order-windows
@@ -181,9 +192,8 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
                    (height-p (equal scenario "tty-height"))
                    (setter (if height-p #'set-frame-height #'set-frame-width))
                    (original (if height-p (frame-height frame) (frame-width frame)))
-                   ;; Even root heights avoid the existing odd-remainder
-                   ;; redistribution difference. Width grows beyond native
-                   ;; terminal width to keep minibuffer separator geometry stable.
+                   ;; Width grows beyond native terminal width to keep
+                   ;; minibuffer separator geometry stable.
                    (changed (if height-p (- original 4) (+ original 7))))
               (push (d5-mutation-stage 'changed
                        (lambda () (funcall setter frame changed t))) result)
@@ -224,6 +234,9 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
       redisplay-dont-pause t)
 (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
 (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+(when (fboundp 'show-paren-mode) (show-paren-mode -1))
+(when (fboundp 'global-eldoc-mode) (global-eldoc-mode -1))
+(when (fboundp 'blink-cursor-mode) (blink-cursor-mode -1))
 (run-with-timer 0.1 nil #'d5-hook-order-main)
 "##;
 
@@ -245,7 +258,6 @@ fn run_probe(name: &str, program: PathBuf, scenario: Scenario, extra: &[&str]) -
         .env("D5_HOOK_ORDER_OUT", &out);
     if name == "Neomacs" {
         launch = launch
-            .env("NEOMACS_REDISPLAY_GNU_HOOKS", "on")
             .env("NEOMACS_POSN_OBJECT_EXTENT", "on")
             .env("NEOMACS_MODE_LINE_GATE", "gnu");
     }
@@ -334,4 +346,581 @@ fn hidden_buffer_rename_preserves_other_mode_line_eval_counts_like_gnu() {
 #[test]
 fn kill_all_local_variables_preserves_other_mode_line_eval_counts_like_gnu() {
     assert_order_matches_gnu(Scenario::KillLocal);
+}
+
+const SAVE_AND_SIBLINGS_ML_PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
+(require 'cl-lib)
+
+(defvar d5-save-ml-b1 nil)
+(defvar d5-save-ml-b2 nil)
+(defvar d5-save-ml-c1 0)
+(defvar d5-save-ml-c2 0)
+
+(defun d5-save-ml-write-handler (op &rest args)
+  (if (eq op 'write-region)
+      nil
+    (let ((inhibit-file-name-handlers
+           (cons 'd5-save-ml-write-handler
+                 (and (eq inhibit-file-name-operation op)
+                      inhibit-file-name-handlers)))
+          (inhibit-file-name-operation op))
+      (apply op args))))
+
+(defun d5-save-ml-main ()
+  (let ((output (getenv "D5_SAVE_ML_OUT"))
+        (dir (getenv "D5_SAVE_ML_DIR")))
+    (condition-case err
+        (let* ((f1 (expand-file-name "f1.txt" dir))
+               (f2 (expand-file-name "f2.txt" dir))
+               (f3 (expand-file-name "f3.txt" dir))
+               (f4 (expand-file-name "f4.txt" dir))
+               (f5 (expand-file-name "f5.txt" dir))
+               (b1 (progn
+                     (with-temp-file f1 (insert "hello\n"))
+                     (find-file-noselect f1)))
+               (b2 (get-buffer-create "*d5-save-ml-other*"))
+               (b-hidden (get-buffer-create "*d5-save-ml-hidden*"))
+               (results nil))
+          (setq d5-save-ml-b1 b1 d5-save-ml-b2 b2)
+          (delete-other-windows)
+          (redisplay t)
+          (let* ((w1 (selected-window))
+                 (w2 (split-window-below)))
+            (set-window-buffer w1 b1)
+            (set-window-buffer w2 b2)
+            (setq-default mode-line-format
+                          '((:eval (cond ((eq (current-buffer) d5-save-ml-b1)
+                                          (setq d5-save-ml-c1 (1+ d5-save-ml-c1)) "M1")
+                                         ((eq (current-buffer) d5-save-ml-b2)
+                                          (setq d5-save-ml-c2 (1+ d5-save-ml-c2)) "M2")
+                                         (t "MX")))))
+            (with-current-buffer b1 (kill-local-variable 'mode-line-format))
+            (with-current-buffer b2 (kill-local-variable 'mode-line-format))
+            (with-current-buffer b-hidden (insert "hidden\n"))
+            (cl-labels ((measure (label fn)
+                          (select-window w1)
+                          (set-buffer b1)
+                          (redisplay t)
+                          (redisplay)
+                          (setq d5-save-ml-c1 0 d5-save-ml-c2 0)
+                          (funcall fn)
+                          (redisplay)
+                          (push (list label d5-save-ml-c1 d5-save-ml-c2) results)))
+              (measure 'save-buffer
+                       (lambda ()
+                         (insert "a")
+                         (redisplay)
+                         (setq d5-save-ml-c1 0 d5-save-ml-c2 0)
+                         (save-buffer)))
+              (measure 'write-region-visit-t
+                       (lambda ()
+                         (write-region (point-min) (point-max) f1 nil t)))
+              (measure 'write-region-visit-str
+                       (lambda ()
+                         (write-region (point-min) (point-max) f2 nil f1)))
+              (measure 'write-region-hidden-visit-t
+                       (lambda ()
+                         (with-current-buffer b-hidden
+                           (write-region (point-min) (point-max) f5 nil t))))
+              (measure 'write-region-visit-nil
+                       (lambda ()
+                         (write-region (point-min) (point-max) f2 nil nil)))
+              (measure 'write-region-visit-quiet
+                       (lambda ()
+                         (write-region (point-min) (point-max) f2 nil 'quiet)))
+              (measure 'write-region-handler-visit-t
+                       (lambda ()
+                         (let ((file-name-handler-alist
+                                (cons (cons (concat "\\`" (regexp-quote f4) "\\'")
+                                            'd5-save-ml-write-handler)
+                                      file-name-handler-alist)))
+                           (write-region (point-min) (point-max) f4 nil t))
+                         (setq buffer-file-name f1)))
+              (measure 'set-modified-t
+                       (lambda () (set-buffer-modified-p t)))
+              (measure 'set-modified-nil
+                       (lambda () (set-buffer-modified-p nil)))
+              (measure 'set-visited-new
+                       (lambda () (set-visited-file-name f3 t nil)))
+              (measure 'set-visited-along
+                       (lambda () (set-visited-file-name f1 t t)))
+              (measure 'set-visited-nil
+                       (lambda () (set-visited-file-name nil t nil)))
+              (with-current-buffer b1
+                (set-visited-file-name f1 t t)
+                (set-buffer-modified-p nil))
+              (measure 'revert-modified
+                       (lambda ()
+                         (insert "x")
+                         (redisplay)
+                         (setq d5-save-ml-c1 0 d5-save-ml-c2 0)
+                         (revert-buffer t t)))
+              (measure 'revert-unmodified
+                       (lambda () (revert-buffer t t)))
+              (measure 'do-auto-save-normal
+                       (lambda ()
+                         (setq buffer-auto-save-file-name (concat f1 ".autosave"))
+                         (insert "z")
+                         (redisplay)
+                         (setq d5-save-ml-c1 0 d5-save-ml-c2 0)
+                         (let ((auto-save-visited-file-name nil))
+                           (do-auto-save t t))))
+              (measure 'do-auto-save-visited
+                       (lambda ()
+                         (setq buffer-auto-save-file-name f1)
+                         (insert "q")
+                         (redisplay)
+                         (setq d5-save-ml-c1 0 d5-save-ml-c2 0)
+                         (let ((auto-save-visited-file-name t))
+                           (do-auto-save t t))))))
+          (with-temp-file output
+            (prin1 (nreverse results) (current-buffer))
+            (terpri (current-buffer))))
+      (error
+       (with-temp-file output
+         (insert "ERROR: " (prin1-to-string err) "\n"))))
+    (kill-emacs 0)))
+
+(setq inhibit-startup-screen t initial-scratch-message nil
+      native-comp-jit-compilation nil native-comp-async-report-warnings-errors 'silent
+      redisplay-dont-pause t)
+(when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
+(when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+(run-with-timer 0.1 nil #'d5-save-ml-main)
+"##;
+
+fn run_save_ml_probe(name: &str, program: PathBuf, extra: &[&str]) -> String {
+    let home = neomacs_tui_tests::TuiTempDirectory::new("neomacs-save-ml-oracle-");
+    let script = home.path().join("save-ml-oracle.el");
+    std::fs::write(&script, SAVE_AND_SIBLINGS_ML_PROBE_EL).expect("write save-ml probe");
+    let out = home.path().join("save-ml-oracle.out");
+    let mut launch = TuiLaunch::new(program.as_os_str()).arg("-nw").arg("-Q");
+    for arg in extra {
+        launch = launch.arg(*arg);
+    }
+    launch = launch
+        .arg("--load")
+        .arg(&script)
+        .env("HOME", home.path())
+        .env("TMPDIR", home.path())
+        .env("D5_SAVE_ML_DIR", home.path())
+        .env("D5_SAVE_ML_OUT", &out);
+    let mut session = TuiSession::spawn_launch_on_terminal(
+        launch,
+        name,
+        TuiTerminalConfig::new("xterm-256color", 40, 120),
+    );
+    assert_eq!(
+        session.run_to_completion(Duration::from_secs(60)),
+        TuiProcessOutcome::Exited,
+        "{name} save-ml probe did not finish; grid:\n{}",
+        session.text_grid().join("\n")
+    );
+    let result = std::fs::read_to_string(&out)
+        .unwrap_or_else(|error| panic!("{name} save-ml probe wrote no trace: {error}"));
+    assert!(
+        !result.starts_with("ERROR:"),
+        "{name} save-ml probe errored: {result}"
+    );
+    result
+}
+
+#[test]
+fn write_region_visiting_and_siblings_mode_line_updates_match_gnu() {
+    let gnu = run_save_ml_probe(
+        "GNU",
+        neomacs_melpa_test_support::EmacsRuntime::gnu_emacs().executable,
+        &[
+            "-no-comp-spawn",
+            "--eval=(progn(set'native-comp-jit-compilation())(set'native-comp-async-report-warnings-errors'silent))",
+        ],
+    );
+    let program = neomacs_tui_tests::neomacs_binary();
+    assert!(
+        program.exists(),
+        "neomacs binary missing: {}",
+        program.display()
+    );
+    let neo = run_save_ml_probe("Neomacs", program, &[]);
+    assert_eq!(
+        neo, gnu,
+        "write-region visiting / save-buffer / siblings mode-line updates diverge from GNU 31.1\nGNU:\n{gnu}\nNeomacs:\n{neo}"
+    );
+}
+
+const IDENTICAL_OVERLAY_AND_DEFAULT_HL_PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
+(defvar d5-ov-b1 nil)
+(defvar d5-ov-b2 nil)
+(defvar d5-ov-w1 nil)
+(defvar d5-ov-w2 nil)
+(defvar d5-ov-ml1 0)
+(defvar d5-ov-ml2 0)
+(defvar d5-ov-hl1 0)
+(defvar d5-ov-hl2 0)
+(defvar d5-ov-wh1 0)
+(defvar d5-ov-wh2 0)
+(defvar d5-ov-ml3 0)
+(defvar d5-ov-toggle nil)
+
+(defun d5-ov-main ()
+  (let ((output (getenv "D5_OV_OUT")))
+    (condition-case err
+        (let* ((b1 (get-buffer-create "*d5-ov-b1*"))
+               (b2 (get-buffer-create "*d5-ov-b2*"))
+               (results nil))
+          (setq d5-ov-b1 b1 d5-ov-b2 b2)
+          (with-current-buffer b1
+            (erase-buffer)
+            (insert "alpha one two\nalpha line2\n")
+            (goto-char (point-min)))
+          (with-current-buffer b2
+            (erase-buffer)
+            (insert "beta one two\nbeta line2\n")
+            (goto-char (point-min)))
+          (delete-other-windows)
+          (redisplay t)
+          (let* ((w1 (selected-window))
+                 (w2 (split-window-below)))
+            (setq d5-ov-w1 w1 d5-ov-w2 w2)
+            (set-window-buffer w1 b1)
+            (set-window-buffer w2 b2)
+            (setq-default header-line-format nil)
+            (with-current-buffer b1
+              (kill-local-variable 'header-line-format)
+              (setq-local mode-line-format
+                          '((:eval (progn (setq d5-ov-ml1 (1+ d5-ov-ml1)) "M1")))))
+            (with-current-buffer b2
+              (kill-local-variable 'header-line-format)
+              (setq-local mode-line-format
+                          '((:eval (progn (setq d5-ov-ml2 (1+ d5-ov-ml2)) "M2")))))
+            (redisplay t)
+
+            ;; 1. TUI setq-default header-line-format from b1 marks only b1.
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-hl1 0 d5-ov-hl2 0)
+            (with-current-buffer b1
+              (setq-default header-line-format
+                            '((:eval (if (eq (current-buffer) d5-ov-b1)
+                                         (progn (setq d5-ov-hl1 (1+ d5-ov-hl1)) "H1")
+                                       (progn (setq d5-ov-hl2 (1+ d5-ov-hl2)) "H2"))))))
+            (redisplay)
+            (push (list 'tui-setq-default-hl
+                        :hl (list d5-ov-hl1 d5-ov-hl2)
+                        :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+            (setq-default header-line-format nil)
+            (force-mode-line-update t)
+            (redisplay t)
+
+            ;; 2. Identical overlay rebuild in selected window w1 (b1 only in w1).
+            (with-current-buffer b1
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0)
+            (with-current-buffer b1
+              (remove-overlays 1 6)
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'ident-ov-w1-ml :ml (list d5-ov-ml1 d5-ov-ml2)) results)
+
+            ;; 3. Identical overlay rebuild in non-selected window w2 (b2).
+            (with-current-buffer b2
+              (let ((ov (make-overlay 1 5)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0)
+            (with-current-buffer b2
+              (remove-overlays 1 5)
+              (let ((ov (make-overlay 1 5)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'ident-ov-b2-ml :ml (list d5-ov-ml1 d5-ov-ml2)) results)
+
+            ;; 4. Identical overlay rebuild when b1 is shared in both w1 and w2.
+            (set-window-buffer w2 b1)
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0)
+            (with-current-buffer b1
+              (remove-overlays 1 6)
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'ident-ov-shared-buf-ml :ml-total d5-ov-ml1) results)
+            (set-window-buffer w2 b2)
+            (redisplay t)
+
+            ;; 5. Identical overlay rebuild in w1 with display (when ...) text prop.
+            (with-current-buffer b1
+              (put-text-property 7 10 'display
+                                 '(when (progn (setq d5-ov-wh1 (1+ d5-ov-wh1)) t) "XYZ")))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0)
+            (with-current-buffer b1
+              (remove-overlays 1 6)
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'ident-ov-w1-text-when
+                        :wh-ran (> d5-ov-wh1 0)
+                        :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+
+            ;; 6. Identical overlay rebuild where the overlay itself carries display (when ...).
+            (with-current-buffer b1
+              (remove-overlays 1 6)
+              (remove-text-properties 7 10 '(display nil))
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'display
+                             '(when (progn (setq d5-ov-wh1 (1+ d5-ov-wh1)) t) "OV"))))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0)
+            (with-current-buffer b1
+              (remove-overlays 1 6)
+              (let ((ov (make-overlay 1 6)))
+                (overlay-put ov 'display
+                             '(when (progn (setq d5-ov-wh1 (1+ d5-ov-wh1)) t) "OV"))))
+            (redisplay)
+            (push (list 'ident-ov-w1-ov-when
+                        :wh-ran (> d5-ov-wh1 0)
+                        :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+
+            ;; 7. Identical overlay rebuild in w2 while untouched w1 has a display (when ...) overlay.
+            (with-current-buffer b2
+              (put-text-property 6 9 'display
+                                 '(when (progn (setq d5-ov-wh2 (1+ d5-ov-wh2)) t) "B2X")))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0 d5-ov-wh2 0)
+            (with-current-buffer b2
+              (remove-overlays 1 5)
+              (let ((ov (make-overlay 1 5)))
+                (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'ident-ov-w2-skips-w1-when
+                        :w1-wh-ran (> d5-ov-wh1 0)
+                        :w2-wh-ran (> d5-ov-wh2 0)
+                        :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+
+            ;; 8. Same-row point move in selected w1 while non-selected b2 changes:
+            ;;    GNU `update_mode_lines != 0` refreshes every non-skipped window,
+            ;;    including w1 whose point moved (xdisp.c:20479-20496).
+            (with-current-buffer b1
+              (remove-overlays (point-min) (point-max))
+              (remove-text-properties (point-min) (point-max) '(display nil))
+              (erase-buffer)
+              (dotimes (i 40) (insert (format "line-%02d alpha\n" i)))
+              (goto-char (point-min)))
+            (with-current-buffer b2
+              (remove-overlays (point-min) (point-max))
+              (remove-text-properties (point-min) (point-max) '(display nil))
+              (erase-buffer)
+              (insert "beta-01\nbeta-02\n")
+              (goto-char (point-min)))
+            (select-window w1)
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0)
+            (with-current-buffer b1 (forward-char 1))
+            (with-current-buffer b2
+              (let ((ov (make-overlay 1 5))) (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'same-row-pt-move-plus-b2 :ml (list d5-ov-ml1 d5-ov-ml2)) results)
+
+            ;; 9. Untouched window w1 with display (when ...) + display-line-numbers +
+            ;;    show-trailing-whitespace under BOTH windows=Some and windows=None
+            ;;    (frame_other_windows_changed=false).
+            (with-current-buffer b1
+              (goto-char (point-min))
+              (setq-local display-line-numbers t)
+              (setq-local show-trailing-whitespace t)
+              (put-text-property 1 6 'display
+                                 '(when (progn (setq d5-ov-wh1 (1+ d5-ov-wh1)) nil) . "X")))
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0)
+            (with-current-buffer b2
+              (remove-overlays 1 5)
+              (let ((ov (make-overlay 1 5))) (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'untouched-lnum-stw-b2-ov :wh1 d5-ov-wh1 :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+            (select-window w2)
+            (redisplay t)
+            (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0)
+            (with-current-buffer b2
+              (remove-overlays 1 5)
+              (let ((ov (make-overlay 1 5))) (overlay-put ov 'face 'bold)))
+            (redisplay)
+            (push (list 'untouched-w1-lnum-stw-sel-w2-ov
+                        :wh1 d5-ov-wh1
+                        :ml (list d5-ov-ml1 d5-ov-ml2))
+                  results)
+
+            ;; 10. window_end changes (display-when expands 1 line into 12 lines)
+            ;;     while window_start stays the same: GNU keeps mode-line (xdisp.c:21424-21441).
+            (select-window w1)
+            (with-current-buffer b1
+              (setq-local display-line-numbers nil)
+              (setq-local show-trailing-whitespace nil)
+              (remove-text-properties (point-min) (point-max) '(display nil))
+              (remove-overlays (point-min) (point-max))
+              (goto-char (point-min))
+              (setq d5-ov-toggle nil)
+              (put-text-property
+               1 6 'display
+               '(when (progn (setq d5-ov-wh1 (1+ d5-ov-wh1)) d5-ov-toggle)
+                  . "E1\nE2\nE3\nE4\nE5\nE6\nE7\nE8\nE9\nE10\nE11\nE12"))
+              (let ((ov (make-overlay 8 12))) (overlay-put ov 'face 'bold)))
+            (redisplay t)
+            (let ((ws-before (window-start w1))
+                  (we-before (window-end w1 t)))
+              (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-wh1 0 d5-ov-toggle t)
+              (with-current-buffer b1
+                (remove-overlays 8 12)
+                (let ((ov (make-overlay 8 12))) (overlay-put ov 'face 'bold)))
+              (redisplay)
+              (push (list 'wend-changes-wstart-same
+                          :ws-same (= ws-before (window-start w1))
+                          :we-changed (/= we-before (window-end w1 t))
+                          :wh1 (> d5-ov-wh1 0)
+                          :ml (list d5-ov-ml1 d5-ov-ml2))
+                    results))
+
+            ;; 11. window_start changes while window_end stays at EOB:
+            ;;     GNU `try_to_scroll` forces update_mode_line (xdisp.c:21080-21083).
+            (with-current-buffer b1
+              (erase-buffer)
+              (dotimes (i 15) (insert (format "s4-%02d\n" i)))
+              (goto-char (point-min))
+              (setq d5-ov-toggle nil)
+              (put-text-property
+               1 5 'display
+               '(when d5-ov-toggle . "X1\nX2\nX3\nX4\nX5\nX6"))
+              (let ((ov (make-overlay 8 12))) (overlay-put ov 'face 'bold))
+              (set-window-start w1 (point-min))
+              (goto-char (point-max)))
+            (redisplay t)
+            (let ((ws-before (window-start w1))
+                  (we-before (window-end w1 t)))
+              (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-toggle t)
+              (with-current-buffer b1
+                (remove-overlays 8 12)
+                (let ((ov (make-overlay 8 12))) (overlay-put ov 'face 'bold)))
+              (redisplay)
+              (push (list 'wstart-changes-wend-same
+                          :ws-changed (/= ws-before (window-start w1))
+                          :we-same (= we-before (window-end w1 t))
+                          :ml (list d5-ov-ml1 d5-ov-ml2))
+                    results))
+
+            ;; 12. Two frames: shared buffer across frames raises windows=Some,
+            ;;     disjoint buffer on selected frame keeps ml (0 0 0).
+            (let* ((f1 (selected-frame))
+                   (f2 (make-frame))
+                   (b3 (get-buffer-create "*d5-ov-b3*")))
+              (with-current-buffer b1
+                (remove-text-properties (point-min) (point-max) '(display nil))
+                (remove-overlays (point-min) (point-max))
+                (goto-char (point-min))
+                (let ((ov (make-overlay 1 4))) (overlay-put ov 'face 'bold)))
+              (set-window-buffer (frame-selected-window f2) b1)
+              (select-frame f1)
+              (select-window w1)
+              (redisplay t)
+              (setq d5-ov-ml1 0 d5-ov-ml2 0)
+              (with-current-buffer b1
+                (remove-overlays 1 4)
+                (let ((ov (make-overlay 1 4))) (overlay-put ov 'face 'bold)))
+              (redisplay)
+              (push (list 'two-frames-shared-b1 :ml (list d5-ov-ml1 d5-ov-ml2)) results)
+              (with-current-buffer b3
+                (erase-buffer)
+                (insert "frame2-line1\nframe2-line2\n")
+                (setq-local mode-line-format
+                            '((:eval (progn (setq d5-ov-ml3 (1+ d5-ov-ml3)) "M3")))))
+              (set-window-buffer (frame-selected-window f2) b3)
+              (select-frame f1)
+              (select-window w1)
+              (redisplay t)
+              (setq d5-ov-ml1 0 d5-ov-ml2 0 d5-ov-ml3 0)
+              (with-current-buffer b1
+                (remove-overlays 1 4)
+                (let ((ov (make-overlay 1 4))) (overlay-put ov 'face 'bold)))
+              (redisplay)
+              (push (list 'two-frames-disjoint-b1 :ml (list d5-ov-ml1 d5-ov-ml2 d5-ov-ml3))
+                    results)
+              (delete-frame f2)))
+          (with-temp-file output
+            (prin1 (nreverse results) (current-buffer))
+            (terpri (current-buffer))))
+      (error
+       (with-temp-file output
+         (insert "ERROR: " (prin1-to-string err) "\n"))))
+    (kill-emacs 0)))
+
+(setq inhibit-startup-screen t initial-scratch-message nil
+      native-comp-jit-compilation nil native-comp-async-report-warnings-errors 'silent
+      redisplay-dont-pause t)
+(when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
+(when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+(run-with-timer 0.1 nil #'d5-ov-main)
+"##;
+
+fn run_identical_overlay_probe(name: &str, program: PathBuf, extra: &[&str]) -> String {
+    let home = neomacs_tui_tests::TuiTempDirectory::new("neomacs-ident-ov-oracle-");
+    let script = home.path().join("ident-ov-oracle.el");
+    std::fs::write(&script, IDENTICAL_OVERLAY_AND_DEFAULT_HL_PROBE_EL)
+        .expect("write ident-ov probe");
+    let out = home.path().join("ident-ov-oracle.out");
+    let mut launch = TuiLaunch::new(program.as_os_str()).arg("-nw").arg("-Q");
+    for arg in extra {
+        launch = launch.arg(*arg);
+    }
+    launch = launch
+        .arg("--load")
+        .arg(&script)
+        .env("HOME", home.path())
+        .env("TMPDIR", home.path())
+        .env("D5_OV_OUT", &out);
+    let mut session = TuiSession::spawn_launch_on_terminal(
+        launch,
+        name,
+        TuiTerminalConfig::new("xterm-256color", 40, 120),
+    );
+    assert_eq!(
+        session.run_to_completion(Duration::from_secs(60)),
+        TuiProcessOutcome::Exited,
+        "{name} ident-ov probe did not finish; grid:\n{}",
+        session.text_grid().join("\n")
+    );
+    let result = std::fs::read_to_string(&out)
+        .unwrap_or_else(|error| panic!("{name} ident-ov probe wrote no trace: {error}"));
+    assert!(
+        !result.starts_with("ERROR:"),
+        "{name} ident-ov probe errored: {result}"
+    );
+    result
+}
+
+#[test]
+fn identical_overlay_rebuild_and_default_header_line_match_gnu() {
+    let gnu = run_identical_overlay_probe(
+        "GNU",
+        neomacs_melpa_test_support::EmacsRuntime::gnu_emacs().executable,
+        &[
+            "-no-comp-spawn",
+            "--eval=(progn(set'native-comp-jit-compilation())(set'native-comp-async-report-warnings-errors'silent))",
+        ],
+    );
+    let program = neomacs_tui_tests::neomacs_binary();
+    assert!(
+        program.exists(),
+        "neomacs binary missing: {}",
+        program.display()
+    );
+    let neo = run_identical_overlay_probe("Neomacs", program, &[]);
+    assert_eq!(
+        neo, gnu,
+        "identical overlay rebuild / setq-default header-line behavior diverges from GNU 31.1\nGNU:\n{gnu}\nNeomacs:\n{neo}"
+    );
 }

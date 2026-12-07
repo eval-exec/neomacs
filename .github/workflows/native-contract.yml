@@ -209,10 +209,10 @@ jobs:
         include:
           - runner: macos-latest
             label: macos-aarch64
-            binary: target/release/neomacs
+            binary: target/release-fast/neomacs
           - runner: windows-latest
             label: windows-msvc-x86_64
-            binary: target/release/neomacs.exe
+            binary: target/release-fast/neomacs.exe
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: 1
@@ -226,12 +226,12 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           cache-key: ci-file-notify-ert-${{ matrix.label }}
-          cache-shared-key: ${{ matrix.label }}-release
+          cache-shared-key: ${{ matrix.label }}-release-fast
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build fresh release runtime
         shell: bash
-        run: cargo xtask fresh-build --release
+        run: cargo xtask fresh-build --profile release-fast
 
       - name: Test Windows -nw startup in owned console and ConPTY (#935)
         if: runner.os == 'Windows'
@@ -244,7 +244,7 @@ jobs:
           import tempfile
           import threading
 
-          binary = os.path.abspath("target/release/neomacs.exe")
+          binary = os.path.abspath("target/release-fast/neomacs.exe")
           base_env = {k: v for k, v in os.environ.items() if k.upper() != "TERM"}
 
           def write_probe(td: str, name: str) -> tuple[str, str]:
@@ -257,15 +257,34 @@ jobs:
                       f'    (progn\n'
                       f'      (let* ((f1 (selected-frame))\n'
                       f'             (f2 (make-terminal-frame nil))\n'
+                      f'             (vtp (w32-use-virtual-terminal-p))\n'
+                      f'             (orig-legacy (get-screen-color nil))\n'
+                      f'             (orig-vtp (get-screen-color t))\n'
+                      f'             (set-leg-ok (and (eq (set-screen-color 14 1 nil) t)\n'
+                      f'                              (equal (get-screen-color nil) \'(14 1))\n'
+                      f'                              (equal (get-screen-color t) orig-vtp)))\n'
+                      f'             (set-vtp-ok (and (eq (set-screen-color 123456 654321 t) t)\n'
+                      f'                              (equal (get-screen-color t) \'(123456 654321))\n'
+                      f'                              (equal (get-screen-color nil) \'(14 1))))\n'
                       f'             (res (list (frame-total-cols f1)\n'
                       f'                        (frame-total-lines f1)\n'
                       f'                        (frame-height f1)\n'
                       f'                        (terminal-name f1)\n'
+                      f'                        (tty-type f1)\n'
+                      f'                        (terminal-parameter f1 \'terminal-initted)\n'
+                      f'                        (featurep \'term/w32console)\n'
+                      f'                        vtp\n'
+                      f'                        (boundp \'w32--terminal-is-conhost)\n'
+                      f'                        (consp (tty-color-alist f1))\n'
+                      f'                        set-leg-ok\n'
+                      f'                        set-vtp-ok\n'
                       f'                        baud-rate\n'
                       f'                        (display-color-cells f1)\n'
                       f'                        (frame-live-p f2)\n'
                       f'                        (= (frame-total-cols f2) (frame-total-cols f1))\n'
                       f'                        (= (frame-total-lines f2) (frame-total-lines f1)))))\n'
+                      f'        (set-screen-color (car orig-legacy) (cadr orig-legacy) nil)\n'
+                      f'        (set-screen-color (car orig-vtp) (cadr orig-vtp) t)\n'
                       f'        (delete-frame f2)\n'
                       f'        (with-temp-file "{escaped}"\n'
                       f'          (insert (prin1-to-string res))))\n'
@@ -296,6 +315,9 @@ jobs:
               result = probe_out
               print(f"CREATE_NEW_CONSOLE -nw result: {result}", flush=True)
               assert '"CONOUT$"' in result, f"expected CONOUT$ terminal-name, got {result}"
+              assert '"w32console" terminal-init-w32console t t t t t t ' in result, (
+                  f"expected w32console init + primitives to pass, got {result}"
+              )
               assert " 19200 " in result, f"expected 19200 baud-rate, got {result}"
               assert result.endswith(" t t t)"), f"expected live secondary frame with matching size, got {result}"
 
@@ -430,6 +452,9 @@ jobs:
               print(f"ConPTY 92x27 -nw result: {result}", flush=True)
               assert result.startswith("(92 27 "), f"expected exact 92x27 ConPTY dimensions, got {result}"
               assert '"CONOUT$"' in result, f"expected CONOUT$ terminal-name, got {result}"
+              assert '"w32console" terminal-init-w32console t t t t t t ' in result, (
+                  f"expected w32console init + primitives to pass, got {result}"
+              )
               assert " 19200 " in result, f"expected 19200 baud-rate, got {result}"
               assert result.endswith(" t t t)"), f"expected live secondary frame with matching 92x27 size, got {result}"
 

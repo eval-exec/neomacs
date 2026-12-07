@@ -157,17 +157,86 @@ pub(super) struct RowChunk {
     pub(super) cacheable: bool,
 }
 
-/// Group the pass's Char glyphs into per-row chunks, in encounter order.
-pub(super) fn chunk_text_rows(
+/// Whether a glyph is an inline media glyph (`Image`, `Video`, `Xwidget`,
+/// `Surface`) that must paint in left-to-right row order alongside adjacent
+/// text (GNU `draw_glyphs`, `src/xdisp.c:32117-32119`).
+pub(super) fn is_inline_media_glyph(glyph: &FrameGlyph) -> bool {
+    matches!(
+        glyph,
+        FrameGlyph::Image { .. }
+            | FrameGlyph::Video { .. }
+            | FrameGlyph::Xwidget { .. }
+            | FrameGlyph::Surface { .. }
+    )
+}
+
+/// One ordered paint segment produced by [`plan_row_order`] for a single
+/// overlay/non-overlay pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum RowOrderPlanSegment {
+    /// A contiguous slice of [`RowChunk`]s to tessellate/splice and draw.
+    Text { chunk_range: Range<usize> },
+    /// A slice of `frame_glyphs.glyphs` containing inline media glyphs for
+    /// this pass, painted in left-to-right order between surrounding text runs.
+    Media { glyph_indices: Range<usize> },
+}
+
+/// Text row chunks plus alternating text/media paint segments for one pass.
+pub(super) struct RowOrderPlan {
+    pub(super) chunks: Vec<RowChunk>,
+    pub(super) segments: Vec<RowOrderPlanSegment>,
+}
+
+/// Resolved draw segments after assembling [`RowOrderPlan`] into a pass's
+/// vertex streams. Every [`RowOrderDrawSegment::Text`] indexes directly into
+/// the single per-pass vertex buffer uploads without extra uploads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum RowOrderDrawSegment {
+    Text {
+        mask_range: Range<usize>,
+        subpixel_range: Range<usize>,
+        color_range: Range<usize>,
+    },
+    Media {
+        glyph_indices: Range<usize>,
+    },
+}
+
+/// Group the pass's Char glyphs into per-row chunks while partitioning around
+/// inline media glyphs (`Image`, `Video`, `Xwidget`, `Surface`) of the same
+/// pass so text before a media glyph paints before it and text after it paints
+/// over it, matching GNU `draw_glyphs` (`src/xdisp.c:32117-32119`).
+///
+/// When a pass contains no inline media glyphs, this produces the exact same
+/// single-segment chunk list as [`chunk_text_rows`] with zero overhead.
+pub(super) fn plan_row_order(
     glyphs: &[FrameGlyph],
     want_overlay: bool,
     frame_id: u64,
-) -> Vec<RowChunk> {
+) -> RowOrderPlan {
     let mut chunks: Vec<RowChunk> = Vec::new();
+    let mut segments: Vec<RowOrderPlanSegment> = Vec::new();
     let mut seen: HashSet<RowKey> = HashSet::new();
     let mut duplicated: HashSet<RowKey> = HashSet::new();
+    let mut open_text_start: Option<usize> = None;
+    let mut open_media: Option<Range<usize>> = None;
 
     for (i, glyph) in glyphs.iter().enumerate() {
+        if is_inline_media_glyph(glyph) && glyph.is_overlay() == want_overlay {
+            if let Some(chunk_start) = open_text_start.take()
+                && chunk_start < chunks.len()
+            {
+                segments.push(RowOrderPlanSegment::Text {
+                    chunk_range: chunk_start..chunks.len(),
+                });
+            }
+            match open_media {
+                Some(ref mut range) => range.end = i + 1,
+                None => open_media = Some(i..i + 1),
+            }
+            continue;
+        }
+
         let FrameGlyph::Char {
             window_id,
             slot_id,
@@ -181,14 +250,27 @@ pub(super) fn chunk_text_rows(
         if row_role.is_chrome() != want_overlay {
             continue;
         }
+
+        let had_media_barrier = if let Some(media_range) = open_media.take() {
+            segments.push(RowOrderPlanSegment::Media {
+                glyph_indices: media_range,
+            });
+            true
+        } else {
+            false
+        };
+
         let key = RowKey {
             frame_id,
             window_id: window_id.get(),
             row: slot_id.row,
             overlay: want_overlay,
         };
+        if open_text_start.is_none() {
+            open_text_start = Some(chunks.len());
+        }
         match chunks.last_mut() {
-            Some(last) if last.key == key => {
+            Some(last) if !had_media_barrier && last.key == key => {
                 last.glyphs.end = i + 1;
             }
             _ => {
@@ -205,6 +287,19 @@ pub(super) fn chunk_text_rows(
         }
     }
 
+    if let Some(chunk_start) = open_text_start.take()
+        && chunk_start < chunks.len()
+    {
+        segments.push(RowOrderPlanSegment::Text {
+            chunk_range: chunk_start..chunks.len(),
+        });
+    }
+    if let Some(media_range) = open_media.take() {
+        segments.push(RowOrderPlanSegment::Media {
+            glyph_indices: media_range,
+        });
+    }
+
     if !duplicated.is_empty() {
         for chunk in &mut chunks {
             if duplicated.contains(&chunk.key) {
@@ -212,7 +307,18 @@ pub(super) fn chunk_text_rows(
             }
         }
     }
-    chunks
+
+    RowOrderPlan { chunks, segments }
+}
+
+/// Group the pass's Char glyphs into per-row chunks, in encounter order.
+#[cfg(test)]
+pub(super) fn chunk_text_rows(
+    glyphs: &[FrameGlyph],
+    want_overlay: bool,
+    frame_id: u64,
+) -> Vec<RowChunk> {
+    plan_row_order(glyphs, want_overlay, frame_id).chunks
 }
 
 // ---------------------------------------------------------------------------
@@ -494,6 +600,7 @@ fn classify(chunk: &RowChunk, ctx: &ReusePassCtx<'_>, cache: &RowReuseCache) -> 
 /// full tessellation of the same frame.
 ///
 /// Returns the streams, the rows to stage for next frame, and the counters.
+#[cfg(test)]
 pub(super) fn assemble_rows_with_reuse(
     chunks: &[RowChunk],
     ctx: &ReusePassCtx<'_>,
@@ -503,7 +610,82 @@ pub(super) fn assemble_rows_with_reuse(
     let mut out = RowStreams::default();
     let mut captures: Vec<(RowKey, CachedRow)> = Vec::new();
     let mut stats = RowReuseStats::default();
+    assemble_chunk_slice(
+        chunks,
+        ctx,
+        cache,
+        tessellator,
+        &mut out,
+        &mut captures,
+        &mut stats,
+    );
+    (out, captures, stats)
+}
 
+/// Assemble a [`RowOrderPlan`] into flat text vertex streams plus exact
+/// per-segment draw ranges interleaved with inline media ranges.
+pub(super) fn assemble_row_order_with_reuse(
+    plan: &RowOrderPlan,
+    ctx: &ReusePassCtx<'_>,
+    cache: &RowReuseCache,
+    tessellator: &mut dyn RowTessellator,
+) -> (
+    RowStreams,
+    Vec<RowOrderDrawSegment>,
+    Vec<(RowKey, CachedRow)>,
+    RowReuseStats,
+) {
+    let mut out = RowStreams::default();
+    let mut draw_segments = Vec::with_capacity(plan.segments.len());
+    let mut captures: Vec<(RowKey, CachedRow)> = Vec::new();
+    let mut stats = RowReuseStats::default();
+
+    for segment in &plan.segments {
+        match segment {
+            RowOrderPlanSegment::Text { chunk_range } => {
+                let mask_start = out.mask.len();
+                let subpixel_start = out.subpixel.len();
+                let color_start = out.color.len();
+                assemble_chunk_slice(
+                    &plan.chunks[chunk_range.clone()],
+                    ctx,
+                    cache,
+                    tessellator,
+                    &mut out,
+                    &mut captures,
+                    &mut stats,
+                );
+                let mask_range = mask_start..out.mask.len();
+                let subpixel_range = subpixel_start..out.subpixel.len();
+                let color_range = color_start..out.color.len();
+                if !mask_range.is_empty() || !subpixel_range.is_empty() || !color_range.is_empty() {
+                    draw_segments.push(RowOrderDrawSegment::Text {
+                        mask_range,
+                        subpixel_range,
+                        color_range,
+                    });
+                }
+            }
+            RowOrderPlanSegment::Media { glyph_indices } => {
+                draw_segments.push(RowOrderDrawSegment::Media {
+                    glyph_indices: glyph_indices.clone(),
+                });
+            }
+        }
+    }
+
+    (out, draw_segments, captures, stats)
+}
+
+fn assemble_chunk_slice(
+    chunks: &[RowChunk],
+    ctx: &ReusePassCtx<'_>,
+    cache: &RowReuseCache,
+    tessellator: &mut dyn RowTessellator,
+    out: &mut RowStreams,
+    captures: &mut Vec<(RowKey, CachedRow)>,
+    stats: &mut RowReuseStats,
+) {
     for chunk in chunks {
         let plan = classify(chunk, ctx, cache);
         let plan = match plan {
@@ -555,21 +737,19 @@ pub(super) fn assemble_rows_with_reuse(
             }
             RowPlan::Tessellate { bailed } => {
                 let marks = out.lens();
-                let tessellation = tessellator.tessellate(chunk, &mut out);
+                let tessellation = tessellator.tessellate(chunk, out);
                 stats.rows_tessellated += 1;
                 if bailed {
                     stats.reuse_bails += 1;
                 }
                 if let Some(capture) =
-                    capture_after_tessellation(chunk, ctx, tessellation, &out, marks)
+                    capture_after_tessellation(chunk, ctx, tessellation, out, marks)
                 {
                     captures.push(capture);
                 }
             }
         }
     }
-
-    (out, captures, stats)
 }
 
 fn capture_after_tessellation(

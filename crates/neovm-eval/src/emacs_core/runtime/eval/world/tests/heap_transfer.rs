@@ -934,7 +934,10 @@ fn pentry_e2b_heap_transfer_production_era_roundtrip() {
         return;
     };
     let (transfer, identity) = transfer
-        .with_production_era(|era| era.heap_identity())
+        .with_production_era(|era| {
+            let drained = era.drain_owner_cons_reserves_for_finish(std::iter::empty())?;
+            Ok((era.heap_identity(), drained))
+        })
         .expect("scoped production era");
     assert_eq!(identity, transfer.heap_identity());
     assert!(!neovm_value::tagged::gc::tagged_heap_is_installed());
@@ -959,7 +962,8 @@ fn pentry_e2b_heap_transfer_production_era_thread_gc_roundtrip() {
                     era.collect_stopped(&mut stopped)
                         .expect("actual rooted collection");
                     stopped.complete().expect("actual collection completion");
-                    era.heap_identity()
+                    let drained = era.drain_owner_cons_reserves_for_finish(std::iter::empty())?;
+                    Ok((era.heap_identity(), drained))
                 })
                 .expect("scoped production era");
             assert_eq!(identity, returned.heap_identity());
@@ -1004,6 +1008,8 @@ fn pentry_e2b_heap_transfer_production_era_forgotten_permit_refuses_send() {
     let failure = match transfer.with_production_era(|era| {
         let permit = era.register(1, 4).expect("actual permit");
         std::mem::forget(permit);
+        let drained = era.drain_owner_cons_reserves_for_finish(std::iter::empty())?;
+        Ok(((), drained))
     }) {
         Err(failure) => failure,
         Ok(_) => panic!("unfinished participant must prevent re-export"),
@@ -1025,7 +1031,11 @@ fn pentry_e2b_heap_transfer_production_era_source_drop_prevents_reexport() {
     let Some((pending, transfer)) = prepare_closed_fixture() else {
         return;
     };
-    let failure = match transfer.with_production_era(|_| drop(pending)) {
+    let failure = match transfer.with_production_era(|era| {
+        drop(pending);
+        let drained = era.drain_owner_cons_reserves_for_finish(std::iter::empty())?;
+        Ok(((), drained))
+    }) {
         Err(failure) => failure,
         Ok(_) => panic!("abandoned actual source cannot return to Prepared"),
     };
