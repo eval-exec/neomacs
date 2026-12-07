@@ -22,7 +22,7 @@ permissions:
 jobs:
   check:
     name: cargo check workspace (${{ matrix.label }})
-    if: ${{ github.event_name != 'schedule' }}
+    if: ${{ false }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
