@@ -21,8 +21,6 @@ fn observe(
     session_env: &[(String, String)],
 ) -> Vec<String> {
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/scroll-paging-914-oracle.el");
-    let _ = fs::remove_dir_all(artifacts);
-    fs::create_dir_all(artifacts).unwrap();
     let result_path = artifacts.join("probe-result.txt");
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
@@ -302,14 +300,12 @@ fn scroll_burst_914_redisplay_count_matches_gnu_on_x11() {
 
 fn observe_preserve_x(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: PathBuf,
     session_env: &[(String, String)],
 ) -> Vec<String> {
     const PRESERVE_CASES: usize = 5;
     let fixture = root.join("crates/neomacs-gui-tests/fixtures/scroll-preserve-x-914-oracle.el");
-    let _ = fs::remove_dir_all(artifacts);
-    fs::create_dir_all(artifacts).unwrap();
     let result_path = artifacts.join("probe-result.txt");
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
@@ -363,6 +359,10 @@ fn scroll_preserve_x_914_wrapped_cjk_tabs_match_gnu_on_x11() {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-scroll-preserve-x-914")
         .expect("create owned GUI scratch");
+    let gnu_artifacts = neomacs_test_env::TestScratchDir::new_in(&artifacts, "gnu")
+        .expect("create owned GNU scroll-preserve run directory");
+    let neo_artifacts = neomacs_test_env::TestScratchDir::new_in(&artifacts, "neo")
+        .expect("create owned Neomacs scroll-preserve run directory");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -376,11 +376,11 @@ fn scroll_preserve_x_914_wrapped_cjk_tabs_match_gnu_on_x11() {
         .unwrap();
     let gnu = observe_preserve_x(
         &root,
-        &artifacts.join("gnu"),
+        &gnu_artifacts,
         oracle.executable_path(),
         &session.env(),
     );
-    let actual = observe_preserve_x(&root, &artifacts.join("neo"), neo, &session.env());
+    let actual = observe_preserve_x(&root, &neo_artifacts, neo, &session.env());
     let diverging: Vec<String> = gnu
         .iter()
         .zip(&actual)
