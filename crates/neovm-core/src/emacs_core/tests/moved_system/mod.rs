@@ -94,6 +94,9 @@ mod process_tests_pipe_exit_rs;
 #[path = "emacs_core/system/process/tests/process_test.rs"]
 mod process_tests_process_test_rs;
 
+#[path = "emacs_core/system/process/tests/network_server_test.rs"]
+mod process_tests_network_server_test_rs;
+
 #[cfg(unix)]
 #[path = "emacs_core/system/process/tests/pty_exit.rs"]
 mod process_tests_pty_exit_rs;
@@ -109,6 +112,9 @@ mod process_tests_timeout_rs;
 
 #[path = "emacs_core/system/process/tests/w32_serial_test.rs"]
 mod process_tests_w32_serial_test_rs;
+
+#[path = "emacs_core/system/process/tests/w32_network_test.rs"]
+mod process_tests_w32_network_test_rs;
 
 #[path = "emacs_core/system/process/tests/w32_signal_test.rs"]
 mod process_tests_w32_signal_test_rs;
