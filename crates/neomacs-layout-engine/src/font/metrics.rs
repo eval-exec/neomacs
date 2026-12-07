@@ -1061,6 +1061,9 @@ pub struct FontMetricsService {
     /// Entry cap for `shaped_run_cache` before clear-on-overflow. Defaults to
     /// `SHAPED_RUN_CACHE_CAP`; lowered by tests to exercise the overflow path.
     shaped_run_cache_cap: usize,
+    /// Count of `(clear-face-cache)` calls since the last threshold check,
+    /// mirroring GNU `static int clear_font_table_count` (`src/xfaces.c:344, 761`).
+    clear_face_cache_count: usize,
     /// Number of actual cosmic-text shaping invocations (`shaped_run_cache`
     /// misses). Lets tests prove the measure/render double-shape is deduped.
     n_shape_calls: usize,
@@ -1408,6 +1411,7 @@ impl FontMetricsService {
             font_file_cache: FontFileCache::new(),
             shaped_run_cache: HashMap::default(),
             shaped_run_cache_cap: SHAPED_RUN_CACHE_CAP,
+            clear_face_cache_count: 0,
             n_shape_calls: 0,
             #[cfg(test)]
             n_open_face_font_misses: 0,
@@ -5278,6 +5282,57 @@ impl FontMetricsService {
         }
     }
 
+    /// Mirror GNU `clear_face_cache` (`src/xfaces.c:337-342, 754-792`).
+    ///
+    /// Ordinary `(clear-face-cache)` calls invalidate realized faces (via
+    /// `face_change_count`) without unloading opened fonts or dropping
+    /// process-global fallback orders. Only when `thoroughly` is true or on
+    /// every `CLEAR_FONT_TABLE_COUNT`th (100th) call — and only when more than
+    /// `CLEAR_FONT_TABLE_NFONTS` (10) fonts are cached — are service-local
+    /// opened-font and measurement caches purged. Process-global fallback
+    /// orders and platform fontconfig catalog caches remain intact (unlike
+    /// explicit `(clear-font-cache)`).
+    pub fn clear_face_cache(&mut self, thoroughly: bool) -> bool {
+        const CLEAR_FONT_TABLE_COUNT: usize = 100;
+        const CLEAR_FONT_TABLE_NFONTS: usize = 10;
+
+        let should_check_unload = if thoroughly {
+            self.clear_face_cache_count = 0;
+            true
+        } else {
+            self.clear_face_cache_count += 1;
+            if self.clear_face_cache_count >= CLEAR_FONT_TABLE_COUNT {
+                self.clear_face_cache_count = 0;
+                true
+            } else {
+                false
+            }
+        };
+
+        if should_check_unload && self.loaded_font_cache_count() > CLEAR_FONT_TABLE_NFONTS {
+            self.clear_measurement_caches();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn loaded_font_cache_count(&mut self) -> usize {
+        #[cfg(target_os = "linux")]
+        let platform_faces = self.device_faces.get_mut().len();
+        #[cfg(target_os = "macos")]
+        let platform_faces = self.coretext_faces.len();
+        #[cfg(windows)]
+        let platform_faces = self.directwrite_faces.len();
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+        let platform_faces = 0;
+
+        self.opened_face_font_cache
+            .len()
+            .max(self.resolved_face_font_cache.len())
+            .max(platform_faces)
+    }
+
     /// Clear all caches. Call when fonts change (e.g., text-scale-adjust).
     /// Canonical font instances intentionally survive: IDs are durable and
     /// records are dropped only by a catalog advance, not request changes.
@@ -5292,6 +5347,7 @@ impl FontMetricsService {
     /// instances), reload system fontdb state, and drop all measurement,
     /// resolver, and fallback caches.
     pub fn clear_font_cache_and_refresh_catalog(&mut self) {
+        self.clear_face_cache_count = 0;
         let change = self.font_resolver.force_refresh_catalog();
         #[cfg(not(test))]
         {

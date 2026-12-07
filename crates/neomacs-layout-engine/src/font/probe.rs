@@ -528,6 +528,10 @@ std::cfg_select! {
                 self.faces.clear();
             }
 
+            pub(crate) fn len(&self) -> usize {
+                self.faces.len()
+            }
+
             #[cfg(test)]
             pub(crate) fn total_cached_sizes(&self) -> usize {
                 self.faces.iter().map(|face| face.sizes.len()).sum()

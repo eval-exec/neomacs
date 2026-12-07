@@ -2941,9 +2941,9 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         }))
     }
 
-    fn clear_face_cache(&mut self, _thoroughly: bool) {
+    fn clear_face_cache(&mut self, thoroughly: bool) {
         if let Some(metrics) = self.font_metrics.as_mut() {
-            metrics.clear_caches();
+            metrics.clear_face_cache(thoroughly);
         }
     }
 

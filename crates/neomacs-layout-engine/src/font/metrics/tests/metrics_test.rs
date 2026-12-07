@@ -6950,3 +6950,148 @@ fn open_face_font_caches_steady_state_queries_and_invalidates_on_clear() {
     );
     assert_eq!(svc.open_face_font_misses(), 8);
 }
+
+/// GH #840 Wave 2 (W2-1): `clear_face_cache` mirrors GNU `clear_face_cache`
+/// (`src/xfaces.c:337-342, 754-792`): ordinary calls retain opened fonts until
+/// the 100th call (or `thoroughly == true`) when > 10 fonts are cached, never
+/// unload when <= 10 fonts are cached, and never drop process-global fallback
+/// orders.
+#[test]
+fn clear_face_cache_retains_opened_fonts_and_global_fallback_orders_like_gnu() {
+    let mut svc = make_svc();
+    // Prime > 10 distinct opened fonts (pixel sizes 12..=22 -> 11 entries).
+    for px in 12..=22u32 {
+        svc.open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            px,
+        )
+        .expect("open Monospace font");
+    }
+    assert_eq!(svc.open_face_font_misses(), 11);
+
+    // Seed a process-global fallback order entry so we can verify
+    // `clear_face_cache` does not drop global fallback orders.
+    let fallback_key = crate::font::fallback_order::FallbackOrderKey {
+        fontset: crate::font::fallback_order::FaceFontsetId {
+            frame: 99_840,
+            face: 0,
+            face_epoch: 1,
+        },
+        family: "Monospace".to_owned(),
+        weight: 400,
+        slant: 0,
+        width: 5,
+        size: None,
+        fontset_generation: 0,
+    };
+    let dummy_entry = neovm_core::emacs_core::fontset::FontSpecEntry::ExplicitNone;
+    let _ = crate::font::fallback_order::promote_fallback(&fallback_key, &dummy_entry);
+    assert!(
+        crate::font::fallback_order::fallback_order_groups_for_frame(99_840) >= 1,
+        "precondition: fallback order group must be present"
+    );
+
+    // Calls 1..=99 without `thoroughly` must retain all 11 opened fonts.
+    for call in 1..=99 {
+        assert!(
+            !svc.clear_face_cache(false),
+            "non-thorough clear_face_cache call {call} must retain opened fonts"
+        );
+    }
+    for px in 12..=22u32 {
+        svc.open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            px,
+        )
+        .expect("retained Monospace font");
+    }
+    assert_eq!(
+        svc.open_face_font_misses(),
+        11,
+        "99 non-thorough clear_face_cache calls must not force re-opening cached fonts"
+    );
+
+    // Call 100 with 11 (> 10) cached fonts purges local font caches, but keeps
+    // process-global fallback orders intact.
+    assert!(
+        svc.clear_face_cache(false),
+        "100th non-thorough clear_face_cache call with > 10 fonts must purge local caches"
+    );
+    assert!(
+        crate::font::fallback_order::fallback_order_groups_for_frame(99_840) >= 1,
+        "clear_face_cache must not drop process-global fallback orders"
+    );
+    // Re-opening 11 fonts after purge misses 11 times.
+    for px in 12..=22u32 {
+        svc.open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            px,
+        )
+        .expect("reopen Monospace font after 100th call");
+    }
+    assert_eq!(svc.open_face_font_misses(), 22);
+
+    // `thoroughly == true` with 11 (> 10) cached fonts purges local caches
+    // immediately and still keeps global fallback orders intact.
+    assert!(
+        svc.clear_face_cache(true),
+        "thorough clear_face_cache with > 10 fonts must purge local caches"
+    );
+    assert!(
+        crate::font::fallback_order::fallback_order_groups_for_frame(99_840) >= 1,
+        "thorough clear_face_cache must not drop process-global fallback orders"
+    );
+
+    // With <= 10 cached fonts (5 fonts), neither `thoroughly == true` nor 100
+    // non-thorough calls purge opened fonts (matching GNU `n_fonts > 10`).
+    for px in 12..=16u32 {
+        svc.open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            px,
+        )
+        .expect("open 5 Monospace fonts");
+    }
+    assert_eq!(svc.open_face_font_misses(), 27);
+    assert!(
+        !svc.clear_face_cache(true),
+        "thorough clear_face_cache with <= 10 fonts must retain opened fonts"
+    );
+    for _ in 0..100 {
+        assert!(
+            !svc.clear_face_cache(false),
+            "clear_face_cache with <= 10 fonts must retain opened fonts"
+        );
+    }
+    for px in 12..=16u32 {
+        svc.open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            px,
+        )
+        .expect("retained 5 Monospace fonts");
+    }
+    assert_eq!(
+        svc.open_face_font_misses(),
+        27,
+        "<= 10 cached fonts must stay retained across clear_face_cache calls"
+    );
+}

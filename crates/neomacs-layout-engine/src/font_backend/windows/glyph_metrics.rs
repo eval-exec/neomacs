@@ -92,6 +92,10 @@ impl DirectWriteFaceCache {
         self.faces.clear();
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.faces.len()
+    }
+
     /// Unshaped glyph codes and ink extents from one exact DirectWrite face at
     /// `font_size` with an identity transform (`pixelsPerDip = 1.0`).
     /// Missing coverage returns `None`; present zero-advance glyphs return `Some(...)`.

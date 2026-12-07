@@ -574,6 +574,10 @@ impl CoreTextFaceCache {
         self.faces.clear();
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.faces.len()
+    }
+
     /// Unshaped glyph codes and ink extents from one exact sized CoreText font
     /// at an identity CTM (`src/macfont.m:macfont_encode_char` and
     /// `macfont_glyph_extents`). Missing coverage returns `None`; present
