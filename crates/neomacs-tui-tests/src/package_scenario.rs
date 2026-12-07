@@ -130,7 +130,12 @@ impl PackageTuiScenario {
     pub fn new(label: impl Into<String>, packages: &PreparedPackageSet) -> Self {
         Self {
             label: label.into(),
-            packages: packages.clone(),
+            // Interactive TUI package scenarios (such as Magit) load packages
+            // from `.el` source while invoking `byte-compile` via `cl-generic`;
+            // preload the editor's compiled byte-compiler before restricting
+            // `load-suffixes` to avoid GNU's load-time self-compilation noise
+            // without changing batch MELPA parity harnesses.
+            packages: packages.clone().with_preloaded_compiled_bytecomp(),
             terminal_profile: TerminalProfile::default(),
             git_fixture: None,
         }
