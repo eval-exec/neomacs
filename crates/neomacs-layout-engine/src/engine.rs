@@ -8727,6 +8727,32 @@ impl LayoutEngine {
         ) {
             return LeafLayoutAttempt::Effect(effect);
         }
+        // When `resolve_leaf_window_start` discovers a new `window_start`
+        // before walking (for example, point stepping off the bottom of a
+        // window whose last row fit without clipping), route through the
+        // `Commit` continuation seam so the outer loop can classify a
+        // `ScrollReplay` against the Phase-A-admitted retained matrix instead
+        // of walking every body row from scratch.
+        if matches!(viewport_resolution, ViewportResolutionPhase::Resolve)
+            && resolved_window_start.get() != orig_params.window_start
+            && scroll_replay.is_none()
+            && cursor_only_replay.is_none()
+            && remaining_visibility_retries > 0
+            && self
+                .retained_window_matrices
+                .contains_key(&DisplayWindowId::new(orig_params.window_id))
+        {
+            let mut retry_params = orig_params.clone();
+            retry_params.window_start = resolved_window_start.get();
+            retry_params.force_start = false;
+            retry_params.previous_visible_end = None;
+            return LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
+                params: retry_params,
+                remaining_visibility_retries: remaining_visibility_retries.saturating_sub(1),
+                viewport_resolution: ViewportResolutionPhase::Commit(resolved_window_start),
+                tall_point_row_settled,
+            }));
+        }
         let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
 
         // GNU reaches `handle_fontified_prop` from this leaf's display

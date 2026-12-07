@@ -1926,14 +1926,18 @@ impl RetainedWindowMatrix {
                     }
                 }
             } else {
+                let cursor_row_partially_visible =
+                    cursor_top < body.y || cursor_top + cursor_row.height_px > body.y + body.height;
                 if !cursor_row_exact_body_height
                     && Some(new_cursor_row_index) == last_body_index
                     && !cursor_row.ends_at_zv
+                    && (cursor_row_partially_visible || cursor_row.continued)
                 {
-                    // The body's boundary rows keep their original, more
-                    // conservative treatment: a move onto the last row may expose a
-                    // clipped cursor row that a full pass would scroll into view even
-                    // with no margin at all.
+                    // A point move onto a clipped or continued last row may
+                    // scroll into view even with no scroll-margin (GNU
+                    // `try_cursor_movement`, `src/xdisp.c:20099-20125`). An
+                    // unclipped, non-continued last row with `scroll-margin == 0`
+                    // never triggers a scroll in a full pass.
                     return Err(CursorOnlyDecline::PointMoveMayScrollDown);
                 }
                 if Some(new_cursor_row_index) == first_body_index && !window_at_buffer_top {

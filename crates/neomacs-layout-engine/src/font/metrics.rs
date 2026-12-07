@@ -86,11 +86,22 @@ pub(crate) struct FontVerticalMetrics {
 }
 
 impl FontVerticalMetrics {
-    fn from_resolved_font(font: &ResolvedFont) -> Self {
+    /// Derive vertical line-box metrics from a materialized font handle,
+    /// preserving any platform line-gap included in `px_metrics.height`
+    /// (matching `observe_font_metrics_for_selection` so `FullPresentation`
+    /// and `GuiRowGeometryOnly` agree on fonts with positive leading).
+    fn from_layout_font_handle(handle: &LayoutFontHandle) -> Self {
+        let ascent = handle.font.ascent_px;
+        let descent = handle.font.descent_px;
+        let line_height = handle
+            .px_metrics
+            .map(|observed| observed.metrics().height.max(1) as f32)
+            .unwrap_or(ascent + descent)
+            .max(ascent + descent);
         Self {
-            ascent: font.ascent_px,
-            descent: font.descent_px,
-            line_height: font.ascent_px + font.descent_px,
+            ascent,
+            descent,
+            line_height,
         }
     }
 }
@@ -3675,7 +3686,7 @@ impl FontMetricsService {
             let result = cached.clone();
             let vertical = result
                 .as_ref()
-                .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+                .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle));
             let widths = self.ascii_cache.get(&key).copied();
             let observation = self.metrics_cache.get(&key).copied();
             self.insert_face_metrics_mru(CachedFaceMetricsSlot {
@@ -3699,7 +3710,7 @@ impl FontMetricsService {
             .insert(key.clone(), materialized.clone());
         let vertical = materialized
             .as_ref()
-            .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+            .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle));
         if let Some(slot) = self
             .face_metrics_mru
             .iter_mut()
@@ -4111,7 +4122,7 @@ impl FontMetricsService {
             {
                 let vertical = cached
                     .as_ref()
-                    .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+                    .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle));
                 self.face_metrics_mru[idx].ascii_vertical = Some(vertical);
                 Some(vertical)
             } else {
@@ -4141,7 +4152,7 @@ impl FontMetricsService {
         let vertical = self.resolved_face_font_cache.get(&key).map(|cached| {
             cached
                 .as_ref()
-                .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font))
+                .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle))
         });
         let observation = self.metrics_cache.get(&key).copied();
         self.insert_face_metrics_mru(CachedFaceMetricsSlot {
@@ -4173,7 +4184,7 @@ impl FontMetricsService {
                 {
                     let vertical = cached
                         .as_ref()
-                        .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+                        .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle));
                     self.face_metrics_mru[idx].ascii_vertical = Some(vertical);
                     return vertical;
                 }
@@ -4189,7 +4200,7 @@ impl FontMetricsService {
                 if let Some(cached) = self.resolved_face_font_cache.get(&key) {
                     let vertical = cached
                         .as_ref()
-                        .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font));
+                        .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle));
                     let widths = self.ascii_cache.get(&key).copied();
                     let observation = self.metrics_cache.get(&key).copied();
                     self.insert_face_metrics_mru(CachedFaceMetricsSlot {
@@ -4204,7 +4215,7 @@ impl FontMetricsService {
         }
         self.materialized_font_for_realized_face_char(ch, selection)
             .as_ref()
-            .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font))
+            .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle))
     }
 
     /// Line box for the window-start face probe. Out of line so the hot
@@ -5482,7 +5493,7 @@ impl FontMetricsService {
             let vertical = self.resolved_face_font_cache.get(&key).map(|cached| {
                 cached
                     .as_ref()
-                    .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font))
+                    .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle))
             });
             self.insert_face_metrics_mru(CachedFaceMetricsSlot {
                 key,
@@ -5572,7 +5583,7 @@ impl FontMetricsService {
         let vertical = self.resolved_face_font_cache.get(&key).map(|cached| {
             cached
                 .as_ref()
-                .map(|handle| FontVerticalMetrics::from_resolved_font(&handle.font))
+                .map(|handle| FontVerticalMetrics::from_layout_font_handle(handle))
         });
         self.insert_face_metrics_mru(CachedFaceMetricsSlot {
             key,

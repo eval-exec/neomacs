@@ -7320,6 +7320,14 @@ fn gui_scroll_down_and_burst_use_gui_row_geometry_only_and_bound_work() {
     use std::rc::Rc;
 
     let (mut eval, frame, window) = position_query_fixture("", 640, 578);
+    // Real GUI frames resolve `default` to a concrete monospace family;
+    // `position_query_fixture` starts from `new_context()`'s TTY `"default"`
+    // sentinel, which falls back to a proportional font on macOS where bold
+    // lines are wider than regular lines so pixel-preserving scroll changes col.
+    eval.eval_str(
+        "(internal-set-lisp-face-attribute 'default :family \"monospace\" (selected-frame))",
+    )
+    .expect("set monospace default family");
     eval.eval_str(
         r##"(progn
              (erase-buffer)

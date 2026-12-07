@@ -127,7 +127,16 @@ fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
 /// in full every time for a window nothing had touched.
 #[test]
 fn cursor_only_reuses_an_untouched_window_whose_point_sits_on_the_last_row() {
-    let mut m = synthetic_matrix(0, 5); // rows span 0-9, 10-19, ... 40-49
+    let mut m = synthetic_matrix(0, 5); // rows span 0-9, 10-19, ... 40-49 (y=0..80)
+    // Make row 4 (y=64..80) partially clipped at the bottom of the text body
+    // (height 72) with more buffer below it.
+    m.key.partition =
+        WindowPartitionSignature::from_regions(neovm_core::window::PresentedWindowRegions {
+            outer: Rect::new(0.0, 0.0, 800.0, 88.0),
+            text_body: Rect::new(0.0, 0.0, 800.0, 72.0),
+            mode_line: Some(Rect::new(0.0, 72.0, 800.0, 16.0)),
+            ..Default::default()
+        });
     // Point on the last body row, and the buffer does NOT end there.
     m.key.point = 45;
     for row in m.matrix.rows.iter_mut() {
@@ -141,17 +150,40 @@ fn cursor_only_reuses_an_untouched_window_whose_point_sits_on_the_last_row() {
     );
     assert!(
         m.cursor_only_replay(&unchanged).is_ok(),
-        "an untouched window must reuse its body verbatim"
+        "an untouched window must reuse its body verbatim even when the last row is clipped"
     );
 
-    // The same geometry with point MOVED onto that row keeps declining:
-    // a full pass might answer the move by scrolling.
+    // The same clipped geometry with point MOVED onto that row keeps declining:
+    // a full pass answers the move by scrolling the clipped row into view.
     let mut moved = m.key.clone();
     moved.point = 46;
     assert_eq!(
         m.cursor_only_replay(&moved).err(),
         Some(CursorOnlyDecline::PointMoveMayScrollDown),
-        "a point move onto the last row with buffer below still declines"
+        "a point move onto a clipped last row with buffer below still declines"
+    );
+
+    // When the last row fits completely inside the text body (y=64..80 <= 80)
+    // and is not continued, GNU `try_cursor_movement` (`src/xdisp.c:20099`)
+    // never scrolls on a move onto it with `scroll-margin == 0`, so cursor-only
+    // reuses the body instead of forcing a full layout.
+    let mut exact_fit = synthetic_matrix(0, 5);
+    exact_fit.key.partition =
+        WindowPartitionSignature::from_regions(neovm_core::window::PresentedWindowRegions {
+            outer: Rect::new(0.0, 0.0, 800.0, 96.0),
+            text_body: Rect::new(0.0, 0.0, 800.0, 80.0),
+            mode_line: Some(Rect::new(0.0, 80.0, 800.0, 16.0)),
+            ..Default::default()
+        });
+    exact_fit.key.point = 35;
+    for row in exact_fit.matrix.rows.iter_mut() {
+        MatrixRow::make_mut(row).ends_at_zv = false;
+    }
+    let mut moved_exact = exact_fit.key.clone();
+    moved_exact.point = 45;
+    assert!(
+        exact_fit.cursor_only_replay(&moved_exact).is_ok(),
+        "a point move onto a fully visible, non-continued last row with scroll-margin 0 must reuse"
     );
 }
 
