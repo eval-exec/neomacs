@@ -464,3 +464,30 @@ fn write_form_file(case_root: &Path, form: &str) -> Result<PathBuf, String> {
         .map_err(|error| format!("failed to flush oracle form file: {error}"))?;
     Ok(form_path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn case_directory_and_ancestor_barrier_share_a_lifetime() {
+        let project = tempfile::tempdir().unwrap();
+        let case = create_case_tempdir_in(project.path()).unwrap();
+        let case_path = case.path().to_path_buf();
+        assert_eq!(fs::read_dir(&case_path).unwrap().count(), 0);
+        let previous_path_budget = project.path().join("tmp/oracle/case-XXXXXX");
+        assert!(case_path.as_os_str().len() <= previous_path_budget.as_os_str().len());
+        let barrier = case_path.parent().unwrap().join(".dir-locals.el");
+        assert_eq!(fs::read(&barrier).unwrap(), b"((nil . nil))\n");
+
+        drop(case);
+
+        assert!(!case_path.exists());
+        assert!(
+            !barrier.exists(),
+            "oracle dir-locals barrier outlived its case: {}",
+            barrier.display()
+        );
+        assert_eq!(fs::read_dir(project.path().join("tmp")).unwrap().count(), 0);
+    }
+}
