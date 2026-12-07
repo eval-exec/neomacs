@@ -2704,12 +2704,17 @@ pub(crate) struct AutomaticCompositionKey {
     syntax_table: usize,
     category_table: usize,
     char_table_tick: u64,
+    begv: usize,
+    zv: usize,
 }
 
 /// Everything the visible-range composition scan reads: the text and its
 /// properties (ticks), the rule table (identity, plus the global char-table
 /// write tick for edits of it or of the syntax and category tables), the
-/// buffer's syntax and category tables, and the scanned range.
+/// buffer's syntax and category tables, the accessible narrowing bounds
+/// (`BEGV`/`ZV`, which bound anchored patterns like `\'`, `` \` ``, `\>`,
+/// `\b`, `$` as in GNU `autocmp_chars` `src/composite.c:947`), and the
+/// scanned range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AutomaticCompositionVisibleKey {
     chars_tick: i64,
@@ -2718,6 +2723,8 @@ pub(crate) struct AutomaticCompositionVisibleKey {
     syntax_table: usize,
     category_table: usize,
     char_table_tick: u64,
+    begv: usize,
+    zv: usize,
     start: usize,
     end: usize,
 }
@@ -2731,6 +2738,8 @@ impl AutomaticCompositionVisibleKey {
             && self.syntax_table == other.syntax_table
             && self.category_table == other.category_table
             && self.char_table_tick == other.char_table_tick
+            && self.begv == other.begv
+            && self.zv == other.zv
     }
 }
 
@@ -5429,6 +5438,8 @@ impl Buffer {
             syntax_table: self.slots[BUFFER_SLOT_SYNTAX_TABLE.index()].bits(),
             category_table: self.slots[BUFFER_SLOT_CATEGORY_TABLE.index()].bits(),
             char_table_tick: neovm_value::value::char_table_write_tick(),
+            begv: self.point_min_char_pos().get(),
+            zv: self.point_max_char_pos().get(),
         };
         if let Some((cached_key, spans)) = self.automatic_composition_cache.borrow().as_ref()
             && *cached_key == key
@@ -5530,6 +5541,8 @@ impl Buffer {
                 syntax_table: self.slots[BUFFER_SLOT_SYNTAX_TABLE.index()].bits(),
                 category_table: self.slots[BUFFER_SLOT_CATEGORY_TABLE.index()].bits(),
                 char_table_tick: neovm_value::value::char_table_write_tick(),
+                begv: accessible_start,
+                zv: accessible_end,
                 start,
                 end,
             }
@@ -5588,6 +5601,10 @@ impl Buffer {
         ));
         if let Some(key) = key {
             let mut cache = self.automatic_composition_visible_cache.borrow_mut();
+            // Intentionally keep a valid wider viewport entry rather than
+            // replacing it with a narrow straddling slice: a rare straddling
+            // narrow query will rescan, while the common full-viewport
+            // redisplay keeps hitting the wider cache with 0 bytes scanned.
             let keep_wider = cache.as_ref().is_some_and(|(existing, _)| {
                 existing.same_invalidation_inputs(&key)
                     && existing.start <= start

@@ -8660,11 +8660,15 @@ impl LayoutEngine {
                 "composition resolve timing"
             );
             let resolved_advances = layout_buffer.resolved_automatic_composition_advances();
-            let window_buffer_id = evaluator
+            let displayed_window = evaluator
                 .frame_manager()
                 .get(frame_id)
-                .and_then(|frame| frame.find_window(window_id))
-                .and_then(|window| window.buffer_id());
+                .and_then(|frame| frame.find_window(window_id));
+            let window_buffer_id = displayed_window.and_then(|window| window.buffer_id());
+            let eviction_viewport_anchor = displayed_window
+                .and_then(|window| window.window_start())
+                .map(|pos| crate::coords::lisp_char_pos_to_layout_i64(pos).max(0) as usize)
+                .unwrap_or_else(|| params.window_start.max(0) as usize);
             let preserve_foreign_buffer_cache = position_publication
                 == WindowPositionPublication::SynchronousQueryTextExtent
                 && window_buffer_id != Some(buf_id);
@@ -8679,7 +8683,7 @@ impl LayoutEngine {
                         &mut existing.advances,
                         layout_buffer.automatic_composition_span_ranges(),
                         &resolved_advances,
-                        params.window_start.max(0) as usize,
+                        eviction_viewport_anchor,
                     );
                     self.retained_composition_advances
                         .insert(composition_window, existing);

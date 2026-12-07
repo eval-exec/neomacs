@@ -5282,19 +5282,30 @@ impl FontMetricsService {
         }
     }
 
-    /// Mirror GNU `clear_face_cache` (`src/xfaces.c:337-342, 754-792`).
+    /// Handle `(clear-face-cache &optional THOROUGHLY)` using GNU's
+    /// `CLEAR_FONT_TABLE_COUNT` (100) / `CLEAR_FONT_TABLE_NFONTS` (10)
+    /// cadence (`src/xfaces.c:337-342, 754-792`).
     ///
-    /// Ordinary `(clear-face-cache)` calls invalidate realized faces (via
-    /// `face_change_count`) without unloading opened fonts or dropping
-    /// process-global fallback orders. Only when `thoroughly` is true or on
-    /// every `CLEAR_FONT_TABLE_COUNT`th (100th) call — and only when more than
-    /// `CLEAR_FONT_TABLE_NFONTS` (10) fonts are cached — are service-local
-    /// opened-font and measurement caches purged. Process-global fallback
-    /// orders and platform fontconfig catalog caches remain intact (unlike
-    /// explicit `(clear-font-cache)`).
+    /// Note on GNU comparison: GNU's `clear_font_cache` (`src/font.c:4554`)
+    /// only frees driver caches whose `NUM-FRAMES == 0` (so nothing for live
+    /// frames even when `thoroughly` is non-nil), and GNU also advances its
+    /// `clear_font_table_count` counter from `recompute_basic_faces`, periodic
+    /// redisplay clears, `set-fontset-font`, and `clear-composition-cache`.
+    /// Neomacs is intentionally stricter on memory reclamation (perf-only, no
+    /// observable Elisp difference): ordinary `(clear-face-cache)` calls bump
+    /// `face_change_count` and retry any previously failed exact font loads
+    /// without unloading opened fonts, while `thoroughly` or every 100th call
+    /// with `> 10` cached fonts purges service-local opened-font and
+    /// measurement caches. Process-global fallback orders and platform
+    /// fontconfig catalog caches stay intact (explicit `(clear-font-cache)`
+    /// still refreshes everything).
     pub fn clear_face_cache(&mut self, thoroughly: bool) -> bool {
         const CLEAR_FONT_TABLE_COUNT: usize = 100;
         const CLEAR_FONT_TABLE_NFONTS: usize = 10;
+
+        // Cheap map retain: let a previously unreadable font file be retried
+        // on the next clear without waiting for thorough/100th/catalog change.
+        self.font_file_cache.retry_failed_exact_faces();
 
         let should_check_unload = if thoroughly {
             self.clear_face_cache_count = 0;
