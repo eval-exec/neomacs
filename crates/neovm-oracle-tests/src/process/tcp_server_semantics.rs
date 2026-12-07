@@ -28,8 +28,11 @@ fn oracle_network_connection_type_error_precedes_invalid_name() {
     );
 }
 
+// Linux accepts SO_BROADCAST on a TCP socket; native WinSock rejects it.
+// Keep this full seven-option transcript on the platform it was attested on.
+#[cfg(target_os = "linux")]
 #[test]
-fn oracle_tcp_server_default_reuseaddr_and_portable_options() {
+fn oracle_linux_tcp_server_default_reuseaddr_and_options() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
         r#"(let ((p (make-network-process :name "issue944-options" :server t
