@@ -170,6 +170,22 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
                                'stopped-before-cap (< count 300)
                                'depth-error (and (string-match-p "max-lisp-eval-depth" msgs) t)
                                'timer-error (and (string-match-p "Error running timer" msgs) t))))))
+           ((equal case-name "delete-frame-noelisp")
+            (setq se-recording nil)
+            (let* ((f (make-frame))
+                   (hook-log nil)
+                   (delete-frame-functions
+                    (list (lambda (dead)
+                            (push (list (eq dead f) (frame-live-p dead)) hook-log)))))
+              (dolist (tm (copy-sequence timer-list)) (cancel-timer tm))
+              (dolist (tm (copy-sequence timer-idle-list)) (cancel-timer tm))
+              (redisplay t)
+              (setq se-log nil se-recording t)
+              (delete-frame f 'noelisp)
+              (se-note (list 'before-redisplay hook-log))
+              (let ((ret (redisplay)))
+                (se-note (list 'after-redisplay hook-log))
+                (se-note (list 'ret ret)))))
            ((equal case-name "idle-not-idle-command")
             (local-set-key
              (kbd "z")
@@ -353,4 +369,9 @@ fn timer_callback_throw_propagates_out_of_redisplay_like_gnu() {
 #[test]
 fn self_rearming_zero_delay_timer_hits_lisp_depth_not_rust_stack_like_gnu() {
     assert_swallow_events_matches_gnu("self-rearming-timer", None);
+}
+
+#[test]
+fn delete_frame_noelisp_runs_delete_frame_functions_on_redisplay_like_gnu() {
+    assert_swallow_events_matches_gnu("delete-frame-noelisp", None);
 }

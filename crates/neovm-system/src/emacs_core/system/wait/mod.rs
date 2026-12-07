@@ -1443,9 +1443,10 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
     /// `idle_start_time`) and `HostInputReceiver`, and route host-affine events
     /// through `Context::host_route_tier()`.
     fn swallow_events(&mut self, do_display: bool) -> Result<(), Flow> {
-        if !self.keyboard_terminal_owner_matches_selected_frame() {
-            self.sync_keyboard_terminal_owner();
-        }
+        // GNU `swallow_events` (`src/keyboard.c:4675-4686`) never re-syncs
+        // `current_kboard`; frame/terminal switches already own kboard sync,
+        // keeping the fast and slow paths identical after `select_input_terminal_kboard`.
+        //
         // GNU `process_special_events ()` (`src/keyboard.c:4679`):
         // stage ready transport events and service leading internal frontend
         // events without discarding readable command input. While a redisplay

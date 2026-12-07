@@ -37,6 +37,10 @@ pub(crate) use neovm_value::system_vocab::input::{
 };
 pub(crate) use unread::UnreadCommandEvent;
 
+#[cfg(any(test, feature = "test-support"))]
+static SWALLOW_EVENTS_FAST_PATH_HITS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
 /// GNU fatal signals that `terminate_due_to_signal` passes to
 /// `Fkill_emacs(make_fixnum(sig))` (`emacs.c:441-462`). The exit code is
 /// the signal number. SIGHUP is 1, SIGINT is 2, SIGTERM is 15.
@@ -6308,16 +6312,17 @@ impl crate::emacs_core::eval::Context {
         }
     }
 
-    /// Whether the active kboard already matches the selected frame's terminal.
-    #[inline(always)]
+    /// Test-only counter proving `builtin_redisplay` took the O(1) idle
+    /// `swallow_events` fast path (compiled out in production builds).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn record_swallow_events_fast_path_hit(&self) {
+        SWALLOW_EVENTS_FAST_PATH_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn keyboard_terminal_owner_matches_selected_frame(&self) -> bool {
-        let terminal_id = self
-            .frames
-            .selected_frame()
-            .map(|frame| frame.terminal_id)
-            .unwrap_or(crate::emacs_core::eval::protocol::tty_host::TERMINAL_ID);
-        self.command_loop.keyboard.active_terminal_id() == terminal_id
+    pub fn swallow_events_fast_path_hits(&self) -> u64 {
+        SWALLOW_EVENTS_FAST_PATH_HITS.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// O(1) idle fast-path check for `swallow_events(do_display)` in `Fredisplay`.

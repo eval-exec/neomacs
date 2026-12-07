@@ -913,3 +913,254 @@ fn swallow_events_idle_fast_path_guards_all_observable_inputs() {
         "staged pending_input_events must bypass the idle fast path"
     );
 }
+
+#[test]
+fn swallow_events_fast_path_runs_pending_safe_funcall_on_redisplay() {
+    let mut eval = fixture(|_| ());
+    eval.install_frontend_redisplay(|eval| {
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    eval.eval_str(
+        "(progn
+           (defvar se-safe-ran nil)
+           (fset 'se-safe-cb (lambda (arg) (setq se-safe-ran arg)))
+           (setq timer-list nil timer-idle-list nil quit-flag nil))",
+    )
+    .expect("setup safe funcall");
+    assert!(
+        eval.swallow_events_is_idle_noop(),
+        "idle state before pending_safe_funcall must qualify for fast path"
+    );
+
+    eval.queue_pending_safe_funcall(Value::symbol("se-safe-cb"), vec![Value::symbol("ok")]);
+    assert!(
+        !eval.swallow_events_is_idle_noop(),
+        "pending_safe_funcall must disable swallow_events fast path"
+    );
+
+    let hits_before = eval.swallow_events_fast_path_hits();
+    let ret = eval
+        .eval_str("(redisplay)")
+        .expect("redisplay drains pending_safe_funcall");
+    assert_eq!(ret, Value::T);
+    assert_eq!(
+        eval.swallow_events_fast_path_hits(),
+        hits_before,
+        "redisplay with pending_safe_funcall must take the slow path"
+    );
+    assert_eq!(
+        print_value(&eval.eval_str("se-safe-ran").expect("read se-safe-ran")),
+        "ok",
+        "redisplay must execute queued pending_safe_funcall via timer_check"
+    );
+    assert!(
+        eval.swallow_events_is_idle_noop(),
+        "draining pending_safe_funcall restores the swallow_events fast path"
+    );
+}
+
+#[test]
+fn swallow_events_fast_path_yields_to_main_thread_mailbox_event() {
+    let mut eval = fixture(|_| ());
+    eval.install_frontend_redisplay(|eval| {
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    eval.eval_str("(setq timer-list nil timer-idle-list nil quit-flag nil)")
+        .expect("clear state");
+    assert!(eval.swallow_events_is_idle_noop());
+
+    eval.eval_str(
+        "(progn
+           (defvar se-main-thread (current-thread))
+           (thread-join (make-thread (lambda () (thread-signal se-main-thread 'error '(\"ping\"))))))",
+    )
+    .expect("queue main thread event from worker thread");
+    assert!(
+        eval.command_loop_mut()
+            .keyboard
+            .pending_input_events
+            .is_empty(),
+        "thread-signal starts in the main thread mailbox before staging"
+    );
+    assert!(
+        !eval.swallow_events_is_idle_noop(),
+        "pending main-thread mailbox event must disable the swallow_events fast path"
+    );
+
+    let hits_before = eval.swallow_events_fast_path_hits();
+    let ret = eval
+        .eval_str("(redisplay)")
+        .expect("redisplay stages pending thread event");
+    assert_eq!(ret, Value::T);
+    assert_eq!(
+        eval.swallow_events_fast_path_hits(),
+        hits_before,
+        "redisplay with pending main-thread mailbox event must take the slow path"
+    );
+    assert!(
+        !eval
+            .command_loop_mut()
+            .keyboard
+            .pending_input_events
+            .is_empty(),
+        "swallow_events slow path must stage the thread event into pending_input_events"
+    );
+}
+
+#[test]
+fn swallow_events_fast_path_yields_to_idle_timers_only_when_idle() {
+    let mut eval = fixture(|_| ());
+    eval.install_frontend_redisplay(|eval| {
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    eval.eval_str("(setq timer-list nil timer-idle-list nil quit-flag nil)")
+        .expect("clear state");
+
+    eval.timer_start_idle();
+    assert!(
+        eval.swallow_events_is_idle_noop(),
+        "idle Emacs with empty timer-idle-list stays on the swallow_events fast path"
+    );
+
+    eval.eval_str("(setq timer-idle-list (list (vector nil 999999 0 0 nil #'ignore nil t 0 nil)))")
+        .expect("arm idle timer");
+    assert!(
+        !eval.swallow_events_is_idle_noop(),
+        "idle Emacs with non-nil timer-idle-list must bypass the swallow_events fast path"
+    );
+
+    let hits_before = eval.swallow_events_fast_path_hits();
+    let ret = eval.eval_str("(redisplay)").expect("redisplay while idle");
+    assert_eq!(ret, Value::T);
+    assert_eq!(
+        eval.swallow_events_fast_path_hits(),
+        hits_before,
+        "redisplay while idle with timer-idle-list must take the slow path"
+    );
+
+    eval.timer_stop_idle();
+    assert!(
+        eval.swallow_events_is_idle_noop(),
+        "stopping idle restores the swallow_events fast path even with timer-idle-list set"
+    );
+}
+
+#[test]
+fn swallow_events_timer_list_triggered_head_still_fires_following_ripe_timer() {
+    let mut eval = fixture(|_| ());
+    eval.install_frontend_redisplay(|eval| {
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    eval.eval_str(
+        "(progn
+           (defvar se-trace nil)
+           (setq timer-idle-list nil quit-flag nil)
+           (fset 'timer-event-handler
+                 (lambda (timer)
+                   (setq timer-list (delq timer timer-list))
+                   (funcall (aref timer 5)))))",
+    )
+    .expect("setup timer handler");
+
+    // Triggered head (slot 0 = t, far-future timestamp) followed by ripe pending
+    // timer (slot 0 = nil, timestamp 0): `list_has_due_timer` must skip the
+    // triggered head and fire the ripe follower on `(redisplay)`.
+    eval.eval_str(
+        "(setq timer-list
+               (list (vector t 999999 0 0 nil
+                             (lambda () (setq se-trace (cons 'head se-trace)))
+                             nil nil 0 nil)
+                     (vector nil 0 0 0 nil
+                             (lambda () (setq se-trace (cons 'ripe se-trace)))
+                             nil nil 0 nil)))",
+    )
+    .expect("arm triggered head + ripe follower");
+    let ret = eval
+        .eval_str("(redisplay)")
+        .expect("redisplay fires ripe follower behind triggered head");
+    assert_eq!(ret, Value::T);
+    assert_eq!(
+        print_value(&eval.eval_str("(reverse se-trace)").expect("read se-trace")),
+        "(ripe)",
+        "ripe timer behind a triggered head must still fire on redisplay"
+    );
+    assert_eq!(
+        print_value(
+            &eval
+                .eval_str("(length timer-list)")
+                .expect("remaining timer-list length")
+        ),
+        "1",
+        "only the ripe pending timer should be consumed by timer-event-handler"
+    );
+
+    // Triggered head followed by only a far-future pending timer: neither fires.
+    eval.eval_str(
+        "(progn
+           (setq se-trace nil)
+           (setq timer-list
+                 (list (vector t 0 0 0 nil
+                               (lambda () (setq se-trace (cons 'head se-trace)))
+                               nil nil 0 nil)
+                       (vector nil 999999 0 0 nil
+                               (lambda () (setq se-trace (cons 'future se-trace)))
+                               nil nil 0 nil))))",
+    )
+    .expect("arm triggered head + future follower");
+    eval.eval_str("(redisplay)")
+        .expect("redisplay with only future follower");
+    assert_eq!(
+        print_value(&eval.eval_str("se-trace").expect("read se-trace 2")),
+        "nil",
+        "triggered head + far-future follower must not fire any timer"
+    );
+}
+
+#[test]
+fn redisplay_takes_swallow_events_fast_path_when_idle_and_slow_path_otherwise() {
+    let mut eval = fixture(|_| ());
+    eval.install_frontend_redisplay(|eval| {
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    eval.eval_str("(setq timer-list nil timer-idle-list nil quit-flag nil)")
+        .expect("clear state");
+
+    let hits0 = eval.swallow_events_fast_path_hits();
+    eval.eval_str("(redisplay)").expect("idle redisplay 1");
+    assert_eq!(
+        eval.swallow_events_fast_path_hits(),
+        hits0 + 1,
+        "first idle (redisplay) must hit the swallow_events fast path"
+    );
+
+    eval.eval_str("(redisplay)").expect("idle redisplay 2");
+    assert_eq!(
+        eval.swallow_events_fast_path_hits(),
+        hits0 + 2,
+        "second idle (redisplay) must hit the swallow_events fast path"
+    );
+
+    // Non-nil timer-list forces the slow path.
+    eval.eval_str("(setq timer-list (list (vector nil 999999 0 0 nil #'ignore nil nil 0 nil)))")
+        .expect("arm future timer");
+    eval.eval_str("(redisplay)").expect("slow-path redisplay");
+    assert_eq!(
+        eval.swallow_events_fast_path_hits(),
+        hits0 + 2,
+        "(redisplay) with non-nil timer-list must not increment fast-path counter"
+    );
+
+    // Clearing timer-list resumes the fast path.
+    eval.eval_str("(setq timer-list nil)").expect("clear timer");
+    eval.eval_str("(redisplay)").expect("idle redisplay 3");
+    assert_eq!(
+        eval.swallow_events_fast_path_hits(),
+        hits0 + 3,
+        "clearing timer-list must resume the swallow_events fast path"
+    );
+}

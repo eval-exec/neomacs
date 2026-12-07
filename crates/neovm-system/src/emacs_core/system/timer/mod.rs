@@ -102,22 +102,14 @@ fn list_has_due_timer(
     now: GnuTimerTimestamp,
     parse: fn(Value) -> Option<PendingGnuTimer>,
 ) -> bool {
-    let mut found_pending = None;
     for _ in 0..64 {
-        if list.is_nil() {
-            return found_pending.is_some_and(|when| when <= now);
-        }
         if !list.is_cons() {
             return false;
         }
-        let car = list.cons_car();
-        let cdr = list.cons_cdr();
-        if found_pending.is_none()
-            && let Some(timer) = parse(car)
-        {
-            found_pending = Some(timer.when);
+        if let Some(timer) = parse(list.cons_car()) {
+            return timer.when <= now;
         }
-        list = cdr;
+        list = list.cons_cdr();
     }
     // Long or cyclic list: fall back to the full batch capture path.
     true

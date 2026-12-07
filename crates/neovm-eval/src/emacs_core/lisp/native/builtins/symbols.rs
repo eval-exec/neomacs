@@ -2586,7 +2586,10 @@ pub fn builtin_redisplay(
     // 3. Run `redisplay_preserve_echo_area (2)` and return t.
     //    GNU ignores FORCE; default `NEOMACS_REDISPLAY_IDLE_SKIP=on` ignores
     //    FORCE as well (explicit `off` is retained as a diagnostic knob).
-    if !eval.swallow_events_is_idle_noop() {
+    if eval.swallow_events_is_idle_noop() {
+        #[cfg(any(test, feature = "test-support"))]
+        eval.record_swallow_events_fast_path_hit();
+    } else {
         crate::emacs_core::eval::hooks_proof::wait::swallow_events(eval, true)?;
     }
     if eval
