@@ -66,48 +66,241 @@ pub enum PropertyKind {
 /// The kind a property has by virtue of its Rust type.
 ///
 /// A trait rather than a match inside the macro, so adding a property type
-/// fails to compile until its kind is stated rather than silently degrading to
-/// something vague.
-pub trait EffectProperty {
+/// fails to compile until its kind, typed getter, and typed setter are stated.
+pub trait EffectProperty: Sized {
     const KIND: PropertyKind;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue;
+
+    fn apply_effect_value(
+        &mut self,
+        property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError>;
 }
 
 impl EffectProperty for bool {
     const KIND: PropertyKind = PropertyKind::Boolean;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::EffectValue::Bool(*self)
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        _property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        match value {
+            crate::effect_command::EffectValue::Bool(v) => {
+                *self = *v;
+                Ok(())
+            }
+            _ => Err(crate::effect_command::ApplyValueError::Expected(
+                "a boolean",
+            )),
+        }
+    }
 }
+
 impl EffectProperty for f32 {
     const KIND: PropertyKind = PropertyKind::Number;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::EffectValue::Number(f64::from(*self))
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        *self = crate::effect_command::validate_f32_property(property_key, value)?;
+        Ok(())
+    }
 }
+
 impl EffectProperty for u32 {
     const KIND: PropertyKind = PropertyKind::Integer;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::EffectValue::Integer(i64::from(*self))
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        *self =
+            crate::effect_command::validate_u64_property(property_key, value, u64::from(u32::MAX))?
+                as u32;
+        Ok(())
+    }
 }
+
 impl EffectProperty for i32 {
     const KIND: PropertyKind = PropertyKind::Integer;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::EffectValue::Integer(i64::from(*self))
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        *self = crate::effect_command::validate_i64_property(
+            property_key,
+            value,
+            i64::from(i32::MIN),
+            i64::from(i32::MAX),
+        )? as i32;
+        Ok(())
+    }
 }
+
 impl EffectProperty for usize {
     const KIND: PropertyKind = PropertyKind::Integer;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::EffectValue::Integer(*self as i64)
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        *self =
+            crate::effect_command::validate_u64_property(property_key, value, usize::MAX as u64)?
+                as usize;
+        Ok(())
+    }
 }
+
 impl EffectProperty for std::time::Duration {
     const KIND: PropertyKind = PropertyKind::Seconds;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::duration_to_effect_value(*self)
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        _property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        *self = crate::effect_command::validate_duration_property(value)?;
+        Ok(())
+    }
 }
+
 impl EffectProperty for (f32, f32, f32) {
     const KIND: PropertyKind = PropertyKind::Color;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::format_linear_color_rgb(*self)
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        _property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        *self = crate::effect_command::parse_color_rgb(value)?;
+        Ok(())
+    }
 }
+
 impl EffectProperty for (f32, f32, f32, f32) {
     const KIND: PropertyKind = PropertyKind::Color;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::format_linear_color_rgba(*self)
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        _property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        *self = crate::effect_command::parse_color_rgba(value)?;
+        Ok(())
+    }
 }
+
 impl EffectProperty for Vec<(f32, f32, f32, f32)> {
     const KIND: PropertyKind = PropertyKind::ColorList;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::EffectValue::List(
+            self.iter()
+                .copied()
+                .map(crate::effect_command::format_linear_color_rgba)
+                .collect(),
+        )
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        _property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        *self = crate::effect_command::parse_color_list_rgba(value)?;
+        Ok(())
+    }
 }
+
 impl EffectProperty for FrameRate {
     /// Frames per second, and strictly positive — the registry refuses zero,
     /// which is why this is not merely an integer.
     const KIND: PropertyKind = PropertyKind::Integer;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::EffectValue::Integer(i64::from(self.get()))
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        let integer =
+            crate::effect_command::validate_u64_property(property_key, value, u64::from(u32::MAX))?
+                as u32;
+        let Some(rate) = Self::new(integer) else {
+            return Err(crate::effect_command::ApplyValueError::Expected(
+                "a positive integer",
+            ));
+        };
+        *self = rate;
+        Ok(())
+    }
 }
+
 impl EffectProperty for crate::types::FaceId {
     /// A face identifier, not a quantity. It is an integer only incidentally.
     const KIND: PropertyKind = PropertyKind::Integer;
+
+    fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+        crate::effect_command::EffectValue::Integer(i64::from(self.get()))
+    }
+
+    fn apply_effect_value(
+        &mut self,
+        property_key: &str,
+        value: &crate::effect_command::EffectValue,
+    ) -> Result<(), crate::effect_command::ApplyValueError> {
+        let integer =
+            crate::effect_command::validate_u64_property(property_key, value, u64::from(u32::MAX))?
+                as u32;
+        *self = Self::new(integer);
+        Ok(())
+    }
 }
+
 /// The legal names of a symbol-valued property, straight from the enum.
 ///
 /// `strum::VariantNames` rather than a hand-written list: a new variant then
@@ -117,6 +310,21 @@ macro_rules! symbol_property {
     ($ty:ty) => {
         impl EffectProperty for $ty {
             const KIND: PropertyKind = PropertyKind::Symbol(<$ty as strum::VariantNames>::VARIANTS);
+
+            fn to_effect_value(&self) -> crate::effect_command::EffectValue {
+                crate::effect_command::EffectValue::Symbol(
+                    crate::effect_command::serialize_symbol_enum(self),
+                )
+            }
+
+            fn apply_effect_value(
+                &mut self,
+                _property_key: &str,
+                value: &crate::effect_command::EffectValue,
+            ) -> Result<(), crate::effect_command::ApplyValueError> {
+                *self = crate::effect_command::deserialize_symbol_enum(value)?;
+                Ok(())
+            }
         }
     };
 }
@@ -174,6 +382,47 @@ macro_rules! effect_schema {
                 }),*
             ];
         }
+        impl $crate::effect_command::EffectRecord for $name {
+            fn set_effect_property(
+                &mut self,
+                effect_public: &str,
+                property_public: &str,
+                property_key: &str,
+                value: &$crate::effect_command::EffectValue,
+            ) -> Result<(), $crate::effect_command::EffectConfigError> {
+                match property_key {
+                    $(stringify!($field) => {
+                        <$ty as $crate::effect_config::EffectProperty>::apply_effect_value(
+                            &mut self.$field,
+                            property_key,
+                            value,
+                        )
+                        .map_err(|error| {
+                            $crate::effect_command::EffectConfigError::from_apply_error(
+                                effect_public,
+                                property_public,
+                                error,
+                            )
+                        })
+                    })*
+                    _ => Err($crate::effect_command::EffectConfigError::unknown_property(
+                        effect_public,
+                        property_public,
+                    )),
+                }
+            }
+
+            fn get_effect_values(&self) -> Vec<(String, $crate::effect_command::EffectValue)> {
+                vec![
+                    $(
+                        (
+                            $crate::effect_command::lisp_name(stringify!($field)),
+                            <$ty as $crate::effect_config::EffectProperty>::to_effect_value(&self.$field),
+                        )
+                    ),*
+                ]
+            }
+        }
     };
 }
 
@@ -223,6 +472,47 @@ macro_rules! effect_config {
                     kind: <$ty as $crate::effect_config::EffectProperty>::KIND,
                 }),*
             ];
+        }
+        impl $crate::effect_command::EffectRecord for $name {
+            fn set_effect_property(
+                &mut self,
+                effect_public: &str,
+                property_public: &str,
+                property_key: &str,
+                value: &$crate::effect_command::EffectValue,
+            ) -> Result<(), $crate::effect_command::EffectConfigError> {
+                match property_key {
+                    $(stringify!($field) => {
+                        <$ty as $crate::effect_config::EffectProperty>::apply_effect_value(
+                            &mut self.$field,
+                            property_key,
+                            value,
+                        )
+                        .map_err(|error| {
+                            $crate::effect_command::EffectConfigError::from_apply_error(
+                                effect_public,
+                                property_public,
+                                error,
+                            )
+                        })
+                    })*
+                    _ => Err($crate::effect_command::EffectConfigError::unknown_property(
+                        effect_public,
+                        property_public,
+                    )),
+                }
+            }
+
+            fn get_effect_values(&self) -> Vec<(String, $crate::effect_command::EffectValue)> {
+                vec![
+                    $(
+                        (
+                            $crate::effect_command::lisp_name(stringify!($field)),
+                            <$ty as $crate::effect_config::EffectProperty>::to_effect_value(&self.$field),
+                        )
+                    ),*
+                ]
+            }
         }
     };
 }
@@ -1957,6 +2247,58 @@ macro_rules! effect_schema_table {
             pub fn has_enabled_effects_other_than_cursor_color_cycle(&self) -> bool {
                 false $(|| (stringify!($field) != "cursor_color_cycle"
                     && self.$field.enabled_flag()))*
+            }
+
+            pub(crate) fn registered_effect_names() -> Vec<String> {
+                vec![$($crate::effect_command::lisp_name(stringify!($field))),*]
+            }
+
+            pub(crate) fn apply_effect_operation_in_place(
+                &mut self,
+                operation: &$crate::effect_command::EffectOperation,
+            ) -> Result<(), $crate::effect_command::EffectConfigError> {
+                match operation {
+                    $crate::effect_command::EffectOperation::Set { effect, properties } => {
+                        let effect_key = $crate::effect_command::rust_name(effect.as_str());
+                        match effect_key.as_str() {
+                            $(stringify!($field) => {
+                                $crate::effect_command::apply_record_properties(
+                                    &mut self.$field,
+                                    effect.as_str(),
+                                    properties,
+                                )
+                            })*
+                            _ => Err($crate::effect_command::EffectConfigError::unknown_effect(
+                                effect.as_str(),
+                            )),
+                        }
+                    }
+                    $crate::effect_command::EffectOperation::Reset { effect } => {
+                        let effect_key = $crate::effect_command::rust_name(effect.as_str());
+                        match effect_key.as_str() {
+                            $(stringify!($field) => {
+                                self.$field = <$ty>::default();
+                                Ok(())
+                            })*
+                            _ => Err($crate::effect_command::EffectConfigError::unknown_effect(
+                                effect.as_str(),
+                            )),
+                        }
+                    }
+                }
+            }
+
+            pub(crate) fn effect_values_typed(
+                &self,
+                effect: &str,
+            ) -> Result<Vec<(String, $crate::effect_command::EffectValue)>, $crate::effect_command::EffectConfigError>
+            {
+                use $crate::effect_command::EffectRecord;
+                let effect_key = $crate::effect_command::rust_name(effect);
+                match effect_key.as_str() {
+                    $(stringify!($field) => Ok(self.$field.get_effect_values()),)*
+                    _ => Err($crate::effect_command::EffectConfigError::unknown_effect(effect)),
+                }
             }
         }
 

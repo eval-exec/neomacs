@@ -385,6 +385,31 @@ lengthen by hand."
 
 ;;;; Cursor
 
+(defvar neomacs--last-cursor-blink-sync)
+(declare-function neomacs--cursor-blink-mirror-state "term/neo-win" ())
+
+(defun neomacs--record-cursor-blink-override ()
+  "Record the current `blink-cursor-mode' state so non-forced syncs preserve a
+direct defcustom override until `blink-cursor-mode' (or `blink-cursor-interval')
+next changes."
+  (setq neomacs--last-cursor-blink-sync
+        (if (fboundp 'neomacs--cursor-blink-mirror-state)
+            (neomacs--cursor-blink-mirror-state)
+          (cons (and (boundp 'blink-cursor-mode) blink-cursor-mode t)
+                (if (boundp 'blink-cursor-interval) blink-cursor-interval 0.5)))))
+
+(defun neomacs--initialize-cursor-blink-custom (symbol value)
+  "Initialize cursor-blink custom SYMBOL without recording a spurious override.
+When SYMBOL already has a `saved-value' or `theme-value', apply it through
+`custom-initialize-reset' so the user's override is recorded and survives
+`neomacs--setup-cursor-blink'.  Otherwise bind only the default value so
+`neomacs--last-cursor-blink-sync' stays nil and `window-setup-hook' still
+mirrors `blink-cursor-mode' (including a pre-setup `(blink-cursor-mode -1)')."
+  (if (or (get symbol 'saved-value)
+          (get symbol 'theme-value))
+      (custom-initialize-reset symbol value)
+    (custom-initialize-default symbol value)))
+
 (defcustom neomacs-cursor-blink-enabled t
   "Whether the cursor blinks.
 
@@ -393,8 +418,10 @@ into the renderer, so this follows it.  Setting this directly overrides the
 mirror until `blink-cursor-mode' next changes."
   :type 'boolean
   :group 'neomacs-cursor
+  :initialize #'neomacs--initialize-cursor-blink-custom
   :set (lambda (symbol value)
          (set-default symbol value)
+         (neomacs--record-cursor-blink-override)
          (neomacs-effects--set 'cursor-blink :enabled value)))
 
 (defcustom neomacs-cursor-blink-interval 0.5
@@ -402,8 +429,10 @@ mirror until `blink-cursor-mode' next changes."
 Mirrors `blink-cursor-interval'; see `neomacs-cursor-blink-enabled'."
   :type 'number
   :group 'neomacs-cursor
+  :initialize #'neomacs--initialize-cursor-blink-custom
   :set (lambda (symbol value)
          (set-default symbol value)
+         (neomacs--record-cursor-blink-override)
          (neomacs-effects--set 'cursor-blink :interval value)))
 
 (defcustom neomacs-cursor-motion-enabled t

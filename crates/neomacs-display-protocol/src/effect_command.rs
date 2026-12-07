@@ -2,14 +2,12 @@
 //!
 //! `VisualConfig` is the complete control-plane snapshot while
 //! `EffectsConfig` remains the renderer's strongly typed shader storage.
-//! This module derives both registries from their Serde shapes, so a new
-//! config or property does not require a second match table or positional
-//! argument decoder.
+//! Both registries mutate and inspect their strongly typed Rust structs
+//! directly without round-tripping through JSON.
 
 use crate::{EffectsConfig, VisualConfig, types::Color};
-use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Map, Number, Value as JsonValue};
 use std::fmt;
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EffectValue {
@@ -115,9 +113,28 @@ pub struct EffectConfigError {
 }
 
 impl EffectConfigError {
-    fn new(message: impl Into<String>) -> Self {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+        }
+    }
+
+    pub(crate) fn unknown_effect(public_name: &str) -> Self {
+        Self::new(format!("unknown effect `{public_name}`"))
+    }
+
+    pub(crate) fn unknown_property(effect: &str, property: &str) -> Self {
+        Self::new(format!("effect `{effect}` has no property `{property}`"))
+    }
+
+    pub(crate) fn from_apply_error(effect: &str, property: &str, error: ApplyValueError) -> Self {
+        match error {
+            ApplyValueError::Expected(expected) => Self::new(format!(
+                "effect `{effect}` property `{property}` expects {expected}"
+            )),
+            ApplyValueError::InvalidConfig(detail) => {
+                Self::new(format!("invalid effect configuration: {detail}"))
+            }
         }
     }
 }
@@ -130,39 +147,65 @@ impl fmt::Display for EffectConfigError {
 
 impl std::error::Error for EffectConfigError {}
 
-macro_rules! impl_effect_registry {
-    ($config:ty) => {
-        impl $config {
-            /// Apply all operations to a new snapshot.  The receiver is never
-            /// mutated, so callers publish only after every operation validates.
-            pub fn apply_effects(
-                &self,
-                operations: &[EffectOperation],
-            ) -> Result<Self, EffectConfigError> {
-                apply_effects(self, operations)
-            }
-
-            pub fn effect_names(&self) -> Vec<String> {
-                effect_names(self)
-            }
-
-            pub fn effect_values(
-                &self,
-                effect: &str,
-            ) -> Result<Vec<(String, EffectValue)>, EffectConfigError> {
-                effect_values(self, effect)
-            }
-        }
-    };
+/// Typed validation failure produced when assigning an [`EffectValue`] into
+/// a strongly typed effect property field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ApplyValueError {
+    Expected(&'static str),
+    InvalidConfig(String),
 }
 
-impl_effect_registry!(EffectsConfig);
-impl_effect_registry!(VisualConfig);
+/// Typed property-level read/write interface implemented by every effect
+/// config struct via `effect_config!` or `effect_schema!`.
+pub(crate) trait EffectRecord {
+    fn set_effect_property(
+        &mut self,
+        effect_public: &str,
+        property_public: &str,
+        property_key: &str,
+        value: &EffectValue,
+    ) -> Result<(), EffectConfigError>;
+
+    fn get_effect_values(&self) -> Vec<(String, EffectValue)>;
+}
+
+pub(crate) fn apply_record_properties(
+    record: &mut dyn EffectRecord,
+    effect_public: &str,
+    properties: &[(EffectPropertyName, EffectValue)],
+) -> Result<(), EffectConfigError> {
+    for (property, value) in properties {
+        let property_key = rust_name(property.as_str());
+        record.set_effect_property(effect_public, property.as_str(), &property_key, value)?;
+    }
+    Ok(())
+}
 
 impl EffectsConfig {
+    /// Apply all operations to a new snapshot. The receiver is never mutated,
+    /// so callers publish only after every operation validates.
+    pub fn apply_effects(&self, operations: &[EffectOperation]) -> Result<Self, EffectConfigError> {
+        let mut updated = self.clone();
+        for operation in operations {
+            updated.apply_effect_operation_in_place(operation)?;
+        }
+        Ok(updated)
+    }
+
+    pub fn effect_names(&self) -> Vec<String> {
+        Self::registered_effect_names()
+    }
+
+    pub fn effect_values(
+        &self,
+        effect: &str,
+    ) -> Result<Vec<(String, EffectValue)>, EffectConfigError> {
+        self.effect_values_typed(effect)
+    }
+
     /// Baseline for a buffer/window-local cursor profile: every cursor effect
     /// with an `enabled` property starts disabled, independent of its global
-    /// Rust default.  The selected profile then enables only named entries.
+    /// Rust default. The selected profile then enables only named entries.
     pub fn cursor_profile_baseline() -> Self {
         let defaults = Self::default();
         let disable = defaults
@@ -182,223 +225,417 @@ impl EffectsConfig {
     }
 }
 
-fn apply_effects<T>(config: &T, operations: &[EffectOperation]) -> Result<T, EffectConfigError>
-where
-    T: Clone + Default + Serialize + DeserializeOwned,
-{
-    let mut current = config_json(config)?;
-    let defaults = config_json(&T::default())?;
-
-    for operation in operations {
-        match operation {
-            EffectOperation::Set { effect, properties } => {
-                let effect_key = rust_name(effect.as_str());
-                let config = effect_object_mut(&mut current, effect.as_str(), &effect_key)?;
-                for (property, value) in properties {
-                    let property_key = rust_name(property.as_str());
-                    let Some(target) = config.get_mut(&property_key) else {
-                        return Err(EffectConfigError::new(format!(
-                            "effect `{effect}` has no property `{property}`"
-                        )));
-                    };
-                    *target =
-                        value_for_target(&property_key, value, target).map_err(|expected| {
-                            EffectConfigError::new(format!(
-                                "effect `{effect}` property `{property}` expects {expected}"
-                            ))
-                        })?;
-                }
-            }
-            EffectOperation::Reset { effect } => {
-                let effect_key = rust_name(effect.as_str());
-                let default = effect_object(&defaults, effect.as_str(), &effect_key)?.clone();
-                let current_map = current.as_object_mut().expect("visual config is an object");
-                current_map.insert(effect_key, JsonValue::Object(default));
-            }
+impl VisualConfig {
+    /// Apply all operations to a new snapshot. The receiver is never mutated,
+    /// so callers publish only after every operation validates.
+    pub fn apply_effects(&self, operations: &[EffectOperation]) -> Result<Self, EffectConfigError> {
+        let mut updated = self.clone();
+        for operation in operations {
+            updated.apply_effect_operation_in_place(operation)?;
         }
+        Ok(updated)
     }
 
-    serde_json::from_value(current)
-        .map_err(|error| EffectConfigError::new(format!("invalid effect configuration: {error}")))
+    pub fn effect_names(&self) -> Vec<String> {
+        Self::registered_effect_names()
+    }
+
+    pub fn effect_values(
+        &self,
+        effect: &str,
+    ) -> Result<Vec<(String, EffectValue)>, EffectConfigError> {
+        self.effect_values_typed(effect)
+    }
 }
 
-fn effect_names(config: &impl Serialize) -> Vec<String> {
-    config_json(config)
-        .ok()
-        .and_then(|value| value.as_object().cloned())
-        .map(|effects| effects.keys().map(|name| lisp_name(name)).collect())
-        .unwrap_or_default()
-}
-
-fn effect_values(
-    config: &impl Serialize,
-    effect: &str,
-) -> Result<Vec<(String, EffectValue)>, EffectConfigError> {
-    let effects = config_json(config)?;
-    let effect_key = rust_name(effect);
-    let values = effect_object(&effects, effect, &effect_key)?;
-    values
-        .iter()
-        .map(|(name, value)| {
-            Ok((
-                lisp_name(name),
-                effect_value_from_json(value).map_err(|kind| {
-                    EffectConfigError::new(format!(
-                        "effect `{effect}` property `{}` has unsupported {kind} storage",
-                        lisp_name(name)
-                    ))
-                })?,
-            ))
-        })
-        .collect()
-}
-
-fn config_json(config: &impl Serialize) -> Result<JsonValue, EffectConfigError> {
-    serde_json::to_value(config).map_err(|error| {
-        EffectConfigError::new(format!("cannot encode effect configuration: {error}"))
-    })
-}
-
-fn effect_object<'a>(
-    effects: &'a JsonValue,
-    public_name: &str,
-    storage_name: &str,
-) -> Result<&'a Map<String, JsonValue>, EffectConfigError> {
-    effects
-        .as_object()
-        .and_then(|all| all.get(storage_name))
-        .and_then(JsonValue::as_object)
-        .ok_or_else(|| EffectConfigError::new(format!("unknown effect `{public_name}`")))
-}
-
-fn effect_object_mut<'a>(
-    effects: &'a mut JsonValue,
-    public_name: &str,
-    storage_name: &str,
-) -> Result<&'a mut Map<String, JsonValue>, EffectConfigError> {
-    effects
-        .as_object_mut()
-        .and_then(|all| all.get_mut(storage_name))
-        .and_then(JsonValue::as_object_mut)
-        .ok_or_else(|| EffectConfigError::new(format!("unknown effect `{public_name}`")))
-}
-
-fn rust_name(name: &str) -> String {
+pub(crate) fn rust_name(name: &str) -> String {
     name.replace('-', "_")
 }
 
-fn lisp_name(name: &str) -> String {
+pub(crate) fn lisp_name(name: &str) -> String {
     name.replace('_', "-")
 }
 
-fn value_for_target(
+pub(crate) fn validate_f32_property(
     property: &str,
     value: &EffectValue,
-    target: &JsonValue,
-) -> Result<JsonValue, &'static str> {
-    match target {
-        JsonValue::Bool(_) => match value {
-            EffectValue::Bool(value) => Ok(JsonValue::Bool(*value)),
-            _ => Err("a boolean"),
-        },
-        JsonValue::Number(number) => number_for_target(property, value, number),
-        JsonValue::String(_) => match value {
-            EffectValue::Symbol(value) => Ok(JsonValue::String(value.clone())),
-            _ => Err("a symbol"),
-        },
-        JsonValue::Array(items) if is_color(items) => match value {
-            EffectValue::String(value) => parse_color(value, items.len())
-                .map(JsonValue::Array)
-                .ok_or("a #RRGGBB or #RRGGBBAA color"),
-            _ => Err("a color"),
-        },
-        JsonValue::Array(_) if property == "rainbow_colors" => match value {
-            EffectValue::List(values) => values
-                .iter()
-                .map(|value| match value {
-                    EffectValue::String(color) => parse_color(color, 4)
-                        .map(JsonValue::Array)
-                        .ok_or("a list of #RRGGBB or #RRGGBBAA colors"),
-                    _ => Err("a list of #RRGGBB or #RRGGBBAA colors"),
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map(JsonValue::Array),
-            _ => Err("a list of colors"),
-        },
-        JsonValue::Array(items) => match value {
-            EffectValue::List(values) => {
-                list_for_target(property, values, items).map(JsonValue::Array)
-            }
-            _ => Err("a list"),
-        },
-        JsonValue::Object(object) if is_duration(object) => match value {
-            EffectValue::Number(seconds) if seconds.is_finite() && *seconds >= 0.0 => {
-                let whole = seconds.trunc() as u64;
-                let nanos = ((seconds.fract()) * 1_000_000_000.0).round() as u64;
-                Ok(
-                    serde_json::json!({ "secs": whole + nanos / 1_000_000_000, "nanos": nanos % 1_000_000_000 }),
-                )
-            }
-            EffectValue::Integer(seconds) if *seconds >= 0 => Ok(serde_json::json!({
-                "secs": *seconds as u64,
-                "nanos": 0
-            })),
-            _ => Err("a non-negative number of seconds"),
-        },
-        JsonValue::Object(_) => Err("an object"),
-        JsonValue::Null => Err("a non-null value"),
+) -> Result<f32, ApplyValueError> {
+    let number = match value {
+        EffectValue::Number(v) => *v,
+        EffectValue::Integer(v) => *v as f64,
+        _ => return Err(ApplyValueError::Expected("a number")),
+    };
+    if !number.is_finite() {
+        return Err(ApplyValueError::Expected("a finite number"));
+    }
+    if number.abs() > f64::from(f32::MAX) {
+        return Err(ApplyValueError::Expected(
+            "a number representable by the renderer",
+        ));
+    }
+    if is_unit_interval(property) && !(0.0..=1.0).contains(&number) {
+        return Err(ApplyValueError::Expected("a number between 0 and 1"));
+    }
+    if property == "fps" && (number <= 0.0 || number.fract() != 0.0) {
+        return Err(ApplyValueError::Expected("a positive integer"));
+    }
+    if number < 0.0 && !allows_negative(property) {
+        return Err(ApplyValueError::Expected("a non-negative number"));
+    }
+    if property.ends_with("_pct") && number > 100.0 {
+        return Err(ApplyValueError::Expected("a percentage between 0 and 100"));
+    }
+    Ok(number as f32)
+}
+
+pub(crate) fn validate_u64_property(
+    property: &str,
+    value: &EffectValue,
+    max_value: u64,
+) -> Result<u64, ApplyValueError> {
+    let number = match value {
+        EffectValue::Number(v) => *v,
+        EffectValue::Integer(v) => *v as f64,
+        _ => return Err(ApplyValueError::Expected("an integer")),
+    };
+    if !number.is_finite() {
+        return Err(ApplyValueError::Expected("a finite number"));
+    }
+    if is_unit_interval(property) && !(0.0..=1.0).contains(&number) {
+        return Err(ApplyValueError::Expected("a number between 0 and 1"));
+    }
+    if property == "fps" && (number <= 0.0 || number.fract() != 0.0) {
+        return Err(ApplyValueError::Expected("a positive integer"));
+    }
+    if number < 0.0 && !allows_negative(property) {
+        return Err(ApplyValueError::Expected("a non-negative number"));
+    }
+    if property.ends_with("_pct") && number > 100.0 {
+        return Err(ApplyValueError::Expected("a percentage between 0 and 100"));
+    }
+    if number.fract() != 0.0 || number < 0.0 || number > u64::MAX as f64 {
+        return Err(ApplyValueError::Expected("a non-negative integer"));
+    }
+    let integer = number as u64;
+    if integer > max_value {
+        return Err(ApplyValueError::InvalidConfig(format!(
+            "invalid value: integer `{integer}`, expected u32/usize in range"
+        )));
+    }
+    Ok(integer)
+}
+
+pub(crate) fn validate_i64_property(
+    property: &str,
+    value: &EffectValue,
+    min_value: i64,
+    max_value: i64,
+) -> Result<i64, ApplyValueError> {
+    let number = match value {
+        EffectValue::Number(v) => *v,
+        EffectValue::Integer(v) => *v as f64,
+        _ => return Err(ApplyValueError::Expected("an integer")),
+    };
+    if !number.is_finite() {
+        return Err(ApplyValueError::Expected("a finite number"));
+    }
+    if is_unit_interval(property) && !(0.0..=1.0).contains(&number) {
+        return Err(ApplyValueError::Expected("a number between 0 and 1"));
+    }
+    if property == "fps" && (number <= 0.0 || number.fract() != 0.0) {
+        return Err(ApplyValueError::Expected("a positive integer"));
+    }
+    if number < 0.0 && !allows_negative(property) {
+        return Err(ApplyValueError::Expected("a non-negative number"));
+    }
+    if property.ends_with("_pct") && number > 100.0 {
+        return Err(ApplyValueError::Expected("a percentage between 0 and 100"));
+    }
+    if number.fract() != 0.0 || number < i64::MIN as f64 || number > i64::MAX as f64 {
+        return Err(ApplyValueError::Expected("an integer"));
+    }
+    let integer = number as i64;
+    if integer < min_value || integer > max_value {
+        return Err(ApplyValueError::InvalidConfig(format!(
+            "invalid value: integer `{integer}`, expected i32 in range"
+        )));
+    }
+    Ok(integer)
+}
+
+pub(crate) fn validate_duration_property(value: &EffectValue) -> Result<Duration, ApplyValueError> {
+    match value {
+        EffectValue::Number(seconds) if seconds.is_finite() && *seconds >= 0.0 => {
+            let whole = seconds.trunc() as u64;
+            let nanos = (seconds.fract() * 1_000_000_000.0).round() as u64;
+            Ok(Duration::new(
+                whole + nanos / 1_000_000_000,
+                (nanos % 1_000_000_000) as u32,
+            ))
+        }
+        EffectValue::Integer(seconds) if *seconds >= 0 => Ok(Duration::from_secs(*seconds as u64)),
+        _ => Err(ApplyValueError::Expected(
+            "a non-negative number of seconds",
+        )),
     }
 }
 
-fn number_for_target(
-    property: &str,
+pub(crate) fn duration_to_effect_value(duration: Duration) -> EffectValue {
+    EffectValue::Number(
+        duration.as_secs() as f64 + f64::from(duration.subsec_nanos()) / 1_000_000_000.0,
+    )
+}
+
+pub(crate) fn parse_color_rgb(value: &EffectValue) -> Result<(f32, f32, f32), ApplyValueError> {
+    match value {
+        EffectValue::String(text) => parse_linear_color(text, 3)
+            .map(|(r, g, b, _)| (r, g, b))
+            .ok_or(ApplyValueError::Expected("a #RRGGBB or #RRGGBBAA color")),
+        _ => Err(ApplyValueError::Expected("a color")),
+    }
+}
+
+pub(crate) fn parse_color_rgba(
     value: &EffectValue,
-    target: &Number,
-) -> Result<JsonValue, &'static str> {
-    let value = match value {
-        EffectValue::Number(value) => *value,
-        EffectValue::Integer(value) => *value as f64,
-        _ => {
-            return Err(if target.is_f64() {
-                "a number"
-            } else {
-                "an integer"
-            });
-        }
+) -> Result<(f32, f32, f32, f32), ApplyValueError> {
+    match value {
+        EffectValue::String(text) => parse_linear_color(text, 4)
+            .ok_or(ApplyValueError::Expected("a #RRGGBB or #RRGGBBAA color")),
+        _ => Err(ApplyValueError::Expected("a color")),
+    }
+}
+
+pub(crate) fn parse_color_list_rgba(
+    value: &EffectValue,
+) -> Result<Vec<(f32, f32, f32, f32)>, ApplyValueError> {
+    match value {
+        EffectValue::List(values) => values
+            .iter()
+            .map(|item| match item {
+                EffectValue::String(text) => parse_linear_color(text, 4).ok_or(
+                    ApplyValueError::Expected("a list of #RRGGBB or #RRGGBBAA colors"),
+                ),
+                _ => Err(ApplyValueError::Expected(
+                    "a list of #RRGGBB or #RRGGBBAA colors",
+                )),
+            })
+            .collect(),
+        _ => Err(ApplyValueError::Expected("a list of colors")),
+    }
+}
+
+fn parse_linear_color(text: &str, max_components: usize) -> Option<(f32, f32, f32, f32)> {
+    let hex = text.strip_prefix('#')?;
+    let requested_components = match hex.len() {
+        6 => 3,
+        8 => 4,
+        _ => return None,
     };
-    if !value.is_finite() {
-        return Err("a finite number");
+    if requested_components > max_components {
+        return None;
     }
-    if target.is_f64() && value.abs() > f64::from(f32::MAX) {
-        return Err("a number representable by the renderer");
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    let a = if requested_components == 4 {
+        u8::from_str_radix(&hex[6..8], 16).ok()?
+    } else {
+        u8::MAX
+    };
+    let linear = Color::from_u8(r, g, b, a).srgb_to_linear();
+    Some((linear.r, linear.g, linear.b, linear.a))
+}
+
+pub(crate) fn format_linear_color_rgb((r, g, b): (f32, f32, f32)) -> EffectValue {
+    let srgb = Color::new(r, g, b, 1.0).linear_to_srgb();
+    EffectValue::String(format!(
+        "#{:02X}{:02X}{:02X}",
+        (srgb.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (srgb.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (srgb.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+    ))
+}
+
+pub(crate) fn format_linear_color_rgba((r, g, b, a): (f32, f32, f32, f32)) -> EffectValue {
+    let srgb = Color::new(r, g, b, a).linear_to_srgb();
+    EffectValue::String(format!(
+        "#{:02X}{:02X}{:02X}{:02X}",
+        (srgb.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (srgb.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (srgb.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (srgb.a.clamp(0.0, 1.0) * 255.0).round() as u8,
+    ))
+}
+
+/// Zero-JSON serde serializer extracting the canonical variant name of a unit enum.
+pub(crate) fn serialize_symbol_enum<T: serde::Serialize>(value: &T) -> String {
+    value
+        .serialize(SymbolEnumSerializer)
+        .expect("symbol effect enum serializes as a unit variant or string")
+}
+
+/// Zero-JSON serde deserializer parsing a symbol string into a unit enum.
+pub(crate) fn deserialize_symbol_enum<T: serde::de::DeserializeOwned>(
+    value: &EffectValue,
+) -> Result<T, ApplyValueError> {
+    let EffectValue::Symbol(name) = value else {
+        return Err(ApplyValueError::Expected("a symbol"));
+    };
+    let deserializer = serde::de::value::StrDeserializer::<serde::de::value::Error>::new(name);
+    T::deserialize(deserializer).map_err(|error| ApplyValueError::InvalidConfig(error.to_string()))
+}
+
+struct SymbolEnumSerializer;
+
+#[derive(Debug)]
+struct SymbolSerError;
+
+impl fmt::Display for SymbolSerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("unsupported symbol enum serialization")
     }
-    if is_unit_interval(property) && !(0.0..=1.0).contains(&value) {
-        return Err("a number between 0 and 1");
+}
+
+impl std::error::Error for SymbolSerError {}
+
+impl serde::ser::Error for SymbolSerError {
+    fn custom<T: fmt::Display>(_msg: T) -> Self {
+        Self
     }
-    if property == "fps" && (value <= 0.0 || value.fract() != 0.0) {
-        return Err("a positive integer");
+}
+
+impl serde::Serializer for SymbolEnumSerializer {
+    type Ok = String;
+    type Error = SymbolSerError;
+    type SerializeSeq = serde::ser::Impossible<String, SymbolSerError>;
+    type SerializeTuple = serde::ser::Impossible<String, SymbolSerError>;
+    type SerializeTupleStruct = serde::ser::Impossible<String, SymbolSerError>;
+    type SerializeTupleVariant = serde::ser::Impossible<String, SymbolSerError>;
+    type SerializeMap = serde::ser::Impossible<String, SymbolSerError>;
+    type SerializeStruct = serde::ser::Impossible<String, SymbolSerError>;
+    type SerializeStructVariant = serde::ser::Impossible<String, SymbolSerError>;
+
+    fn serialize_str(self, v: &str) -> Result<Self::Ok, Self::Error> {
+        Ok(v.to_owned())
     }
-    if value < 0.0 && !allows_negative(property) {
-        return Err("a non-negative number");
+
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        variant: &'static str,
+    ) -> Result<Self::Ok, Self::Error> {
+        Ok(variant.to_owned())
     }
-    if property.ends_with("_pct") && value > 100.0 {
-        return Err("a percentage between 0 and 100");
+
+    fn serialize_bool(self, _: bool) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
     }
-    if target.is_u64() {
-        if value.fract() != 0.0 || value < 0.0 || value > u64::MAX as f64 {
-            return Err("a non-negative integer");
-        }
-        return Ok(JsonValue::Number(Number::from(value as u64)));
+    fn serialize_i8(self, _: i8) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
     }
-    if target.is_i64() {
-        if value.fract() != 0.0 || value < i64::MIN as f64 || value > i64::MAX as f64 {
-            return Err("an integer");
-        }
-        return Ok(JsonValue::Number(Number::from(value as i64)));
+    fn serialize_i16(self, _: i16) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
     }
-    Number::from_f64(value)
-        .map(JsonValue::Number)
-        .ok_or("a finite number")
+    fn serialize_i32(self, _: i32) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_i64(self, _: i64) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_u8(self, _: u8) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_u16(self, _: u16) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_u32(self, _: u32) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_u64(self, _: u64) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_f32(self, _: f32) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_f64(self, _: f64) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_char(self, _: char) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_bytes(self, _: &[u8]) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_some<T: ?Sized + serde::Serialize>(self, _: &T) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_unit_struct(self, _: &'static str) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_newtype_struct<T: ?Sized + serde::Serialize>(
+        self,
+        _: &'static str,
+        v: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        v.serialize(self)
+    }
+    fn serialize_newtype_variant<T: ?Sized + serde::Serialize>(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_tuple_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_tuple_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_struct(
+        self,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeStruct, Self::Error> {
+        Err(SymbolSerError)
+    }
+    fn serialize_struct_variant(
+        self,
+        _: &'static str,
+        _: u32,
+        _: &'static str,
+        _: usize,
+    ) -> Result<Self::SerializeStructVariant, Self::Error> {
+        Err(SymbolSerError)
+    }
 }
 
 fn allows_negative(property: &str) -> bool {
@@ -411,17 +648,13 @@ fn allows_negative(property: &str) -> bool {
 /// What a numeric property's own name says about it.
 ///
 /// The single place the registry's name-keyed number rules are *published*
-/// rather than merely enforced. `value_for_target` applies the same predicates
-/// when a value arrives; this states them ahead of time so a customization
-/// widget can be built with the right bounds instead of discovering them by
-/// having a value clamped underneath it.
+/// rather than merely enforced. The typed numeric validators apply the same
+/// predicates when a value arrives; this states them ahead of time so a
+/// customization widget can be built with the right bounds instead of
+/// discovering them by having a value rejected underneath it.
 #[must_use]
 pub const fn kind_for_number_property(property: &str) -> crate::effect_config::PropertyKind {
     use crate::effect_config::PropertyKind;
-    // `const fn` cannot call the predicates below (they use `matches!` on a
-    // `&str`, which is fine, but `contains` is not const), so the two are kept
-    // in step by `number_property_kinds_match_the_rules_that_enforce_them`
-    // rather than by sharing code.
     if konst_contains(property, b"opacity") {
         PropertyKind::UnitInterval
     } else if konst_ends_with(property, b"_pct") {
@@ -477,112 +710,4 @@ fn is_unit_interval(property: &str) -> bool {
             property,
             "flicker" | "lightness" | "saturation" | "thumb_radius" | "trail_size"
         )
-}
-
-fn list_for_target(
-    property: &str,
-    values: &[EffectValue],
-    targets: &[JsonValue],
-) -> Result<Vec<JsonValue>, &'static str> {
-    if values.len() != targets.len() {
-        return Err("a list with the configured number of elements");
-    }
-    values
-        .iter()
-        .zip(targets)
-        .map(|(value, target)| value_for_target(property, value, target))
-        .collect()
-}
-
-fn is_color(items: &[JsonValue]) -> bool {
-    matches!(items.len(), 3 | 4) && items.iter().all(JsonValue::is_number)
-}
-
-fn is_duration(object: &Map<String, JsonValue>) -> bool {
-    object.len() == 2 && object.contains_key("secs") && object.contains_key("nanos")
-}
-
-fn parse_color(text: &str, components: usize) -> Option<Vec<JsonValue>> {
-    let hex = text.strip_prefix('#')?;
-    let requested_components = match hex.len() {
-        6 => 3,
-        8 => 4,
-        _ => return None,
-    };
-    if requested_components > components {
-        return None;
-    }
-    let bytes = (0..requested_components)
-        .map(|index| u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok())
-        .collect::<Option<Vec<_>>>()?;
-    let linear = Color::from_u8(
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes.get(3).copied().unwrap_or(u8::MAX),
-    )
-    .srgb_to_linear();
-    [linear.r, linear.g, linear.b, linear.a]
-        .into_iter()
-        .take(components)
-        .map(|component| Number::from_f64(f64::from(component)).map(JsonValue::Number))
-        .collect()
-}
-
-fn effect_value_from_json(value: &JsonValue) -> Result<EffectValue, &'static str> {
-    match value {
-        JsonValue::Bool(value) => Ok(EffectValue::Bool(*value)),
-        JsonValue::Number(value) if value.is_i64() => {
-            value.as_i64().map(EffectValue::Integer).ok_or("integer")
-        }
-        JsonValue::Number(value) if value.is_u64() => value
-            .as_u64()
-            .and_then(|value| i64::try_from(value).ok())
-            .map(EffectValue::Integer)
-            .ok_or("integer"),
-        JsonValue::Number(value) => value.as_f64().map(EffectValue::Number).ok_or("number"),
-        JsonValue::String(value) => Ok(EffectValue::Symbol(value.clone())),
-        JsonValue::Array(items) if is_color(items) => {
-            let components = items
-                .iter()
-                .map(|item| item.as_f64().map(|value| value as f32).ok_or("color"))
-                .collect::<Result<Vec<_>, _>>()?;
-            let srgb = Color::new(
-                components[0],
-                components[1],
-                components[2],
-                components.get(3).copied().unwrap_or(1.0),
-            )
-            .linear_to_srgb();
-            let mut text = String::from("#");
-            for component in [srgb.r, srgb.g, srgb.b, srgb.a]
-                .into_iter()
-                .take(items.len())
-            {
-                text.push_str(&format!(
-                    "{:02X}",
-                    (component.clamp(0.0, 1.0) * 255.0).round() as u8
-                ));
-            }
-            Ok(EffectValue::String(text))
-        }
-        JsonValue::Array(items) => items
-            .iter()
-            .map(effect_value_from_json)
-            .collect::<Result<Vec<_>, _>>()
-            .map(EffectValue::List),
-        JsonValue::Object(object) if is_duration(object) => {
-            let secs = object
-                .get("secs")
-                .and_then(JsonValue::as_f64)
-                .ok_or("duration")?;
-            let nanos = object
-                .get("nanos")
-                .and_then(JsonValue::as_f64)
-                .ok_or("duration")?;
-            Ok(EffectValue::Number(secs + nanos / 1_000_000_000.0))
-        }
-        JsonValue::Object(_) => Err("object"),
-        JsonValue::Null => Err("null"),
-    }
 }

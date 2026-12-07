@@ -235,3 +235,206 @@ crate::effect_schema!(ScrollTransitionConfig {
     effect: TransitionEffect,
     easing: TransitionEasing,
 });
+
+impl VisualConfig {
+    pub(crate) fn registered_effect_names() -> Vec<String> {
+        let mut names = EffectsConfig::registered_effect_names();
+        names.extend([
+            "cursor-blink".to_owned(),
+            "cursor-motion".to_owned(),
+            "cursor-size-transition".to_owned(),
+            "buffer-transition".to_owned(),
+            "scroll-transition".to_owned(),
+            "window-animations".to_owned(),
+            "window-open".to_owned(),
+            "window-close".to_owned(),
+            "window-resize".to_owned(),
+            "window-movement".to_owned(),
+            "child-frame-animations".to_owned(),
+            "child-frame-open".to_owned(),
+            "child-frame-close".to_owned(),
+            "child-frame-movement".to_owned(),
+            "child-frame-resize".to_owned(),
+        ]);
+        names
+    }
+
+    pub(crate) fn apply_effect_operation_in_place(
+        &mut self,
+        operation: &crate::effect_command::EffectOperation,
+    ) -> Result<(), crate::effect_command::EffectConfigError> {
+        use crate::effect_command::{EffectOperation, apply_record_properties, rust_name};
+        match operation {
+            EffectOperation::Set { effect, properties } => {
+                let effect_key = rust_name(effect.as_str());
+                match effect_key.as_str() {
+                    "cursor_blink" => {
+                        apply_record_properties(&mut self.cursor_blink, effect.as_str(), properties)
+                    }
+                    "cursor_motion" => apply_record_properties(
+                        &mut self.cursor_motion,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "cursor_size_transition" => apply_record_properties(
+                        &mut self.cursor_size_transition,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "buffer_transition" => apply_record_properties(
+                        &mut self.buffer_transition,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "scroll_transition" => apply_record_properties(
+                        &mut self.scroll_transition,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "window_animations" => apply_record_properties(
+                        &mut self.window_animations,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "window_open" => {
+                        apply_record_properties(&mut self.window_open, effect.as_str(), properties)
+                    }
+                    "window_close" => {
+                        apply_record_properties(&mut self.window_close, effect.as_str(), properties)
+                    }
+                    "window_resize" => apply_record_properties(
+                        &mut self.window_resize,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "window_movement" => apply_record_properties(
+                        &mut self.window_movement,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "child_frame_animations" => apply_record_properties(
+                        &mut self.child_frame_animations,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "child_frame_open" => apply_record_properties(
+                        &mut self.child_frame_open,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "child_frame_close" => apply_record_properties(
+                        &mut self.child_frame_close,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "child_frame_movement" => apply_record_properties(
+                        &mut self.child_frame_movement,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    "child_frame_resize" => apply_record_properties(
+                        &mut self.child_frame_resize,
+                        effect.as_str(),
+                        properties,
+                    ),
+                    _ => self.effects.apply_effect_operation_in_place(operation),
+                }
+            }
+            EffectOperation::Reset { effect } => {
+                let effect_key = rust_name(effect.as_str());
+                match effect_key.as_str() {
+                    "cursor_blink" => {
+                        self.cursor_blink = CursorBlinkConfig::default();
+                        Ok(())
+                    }
+                    "cursor_motion" => {
+                        self.cursor_motion = CursorMotionConfig::default();
+                        Ok(())
+                    }
+                    "cursor_size_transition" => {
+                        self.cursor_size_transition = CursorSizeTransitionConfig::default();
+                        Ok(())
+                    }
+                    "buffer_transition" => {
+                        self.buffer_transition = BufferTransitionConfig::default();
+                        Ok(())
+                    }
+                    "scroll_transition" => {
+                        self.scroll_transition = ScrollTransitionConfig::default();
+                        Ok(())
+                    }
+                    "window_animations" => {
+                        self.window_animations = WindowAnimationsConfig::default();
+                        Ok(())
+                    }
+                    "window_open" => {
+                        self.window_open = default_window_open();
+                        Ok(())
+                    }
+                    "window_close" => {
+                        self.window_close = default_window_close();
+                        Ok(())
+                    }
+                    "window_resize" => {
+                        self.window_resize = default_window_resize();
+                        Ok(())
+                    }
+                    "window_movement" => {
+                        self.window_movement = default_window_movement();
+                        Ok(())
+                    }
+                    "child_frame_animations" => {
+                        self.child_frame_animations = ChildFrameAnimationsConfig::default();
+                        Ok(())
+                    }
+                    "child_frame_open" => {
+                        self.child_frame_open = default_child_frame_open();
+                        Ok(())
+                    }
+                    "child_frame_close" => {
+                        self.child_frame_close = default_child_frame_close();
+                        Ok(())
+                    }
+                    "child_frame_movement" => {
+                        self.child_frame_movement = default_child_frame_movement();
+                        Ok(())
+                    }
+                    "child_frame_resize" => {
+                        self.child_frame_resize = default_child_frame_resize();
+                        Ok(())
+                    }
+                    _ => self.effects.apply_effect_operation_in_place(operation),
+                }
+            }
+        }
+    }
+
+    pub(crate) fn effect_values_typed(
+        &self,
+        effect: &str,
+    ) -> Result<
+        Vec<(String, crate::effect_command::EffectValue)>,
+        crate::effect_command::EffectConfigError,
+    > {
+        use crate::effect_command::{EffectRecord, rust_name};
+        let effect_key = rust_name(effect);
+        match effect_key.as_str() {
+            "cursor_blink" => Ok(self.cursor_blink.get_effect_values()),
+            "cursor_motion" => Ok(self.cursor_motion.get_effect_values()),
+            "cursor_size_transition" => Ok(self.cursor_size_transition.get_effect_values()),
+            "buffer_transition" => Ok(self.buffer_transition.get_effect_values()),
+            "scroll_transition" => Ok(self.scroll_transition.get_effect_values()),
+            "window_animations" => Ok(self.window_animations.get_effect_values()),
+            "window_open" => Ok(self.window_open.get_effect_values()),
+            "window_close" => Ok(self.window_close.get_effect_values()),
+            "window_resize" => Ok(self.window_resize.get_effect_values()),
+            "window_movement" => Ok(self.window_movement.get_effect_values()),
+            "child_frame_animations" => Ok(self.child_frame_animations.get_effect_values()),
+            "child_frame_open" => Ok(self.child_frame_open.get_effect_values()),
+            "child_frame_close" => Ok(self.child_frame_close.get_effect_values()),
+            "child_frame_movement" => Ok(self.child_frame_movement.get_effect_values()),
+            "child_frame_resize" => Ok(self.child_frame_resize.get_effect_values()),
+            _ => self.effects.effect_values_typed(effect),
+        }
+    }
+}
