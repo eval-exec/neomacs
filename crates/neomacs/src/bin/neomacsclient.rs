@@ -531,7 +531,7 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
         // GNU emacsclient.c:1115-1118 sends the authentication prefix raw;
         // server.el compares it before decoding quoted command arguments.
         push_command(&mut request, "-auth");
-        request.extend_from_slice(config.auth_key.as_bytes());
+        request.extend_from_slice(&config.auth_key);
         request.push(b' ');
         request.extend_from_slice(&plan.request);
         #[cfg(unix)]
@@ -572,20 +572,25 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
     }
 }
 
+const AUTH_KEY_LENGTH: usize = 64;
+
 struct TcpServerConfig {
     host: String,
     port: u16,
-    auth_key: String,
+    auth_key: [u8; AUTH_KEY_LENGTH],
 }
 
 fn read_tcp_server_config(server_file: &str) -> Result<TcpServerConfig, String> {
     let path = resolve_tcp_server_file(server_file)
         .ok_or_else(|| format!("can't find server file: {server_file}"))?;
-    let contents = fs::read_to_string(&path)
+    let contents = fs::read(&path)
         .map_err(|err| format!("cannot read server file {}: {err}", path.display()))?;
-    let mut lines = contents.lines();
-    let endpoint = lines
-        .next()
+    let (header, authentication) = match contents.iter().position(|byte| *byte == b'\n') {
+        Some(newline) => (&contents[..newline], &contents[newline + 1..]),
+        None => (contents.as_slice(), &[][..]),
+    };
+    let endpoint = std::str::from_utf8(header)
+        .ok()
         .and_then(|line| line.split_whitespace().next())
         .ok_or_else(|| format!("invalid server file: {}", path.display()))?;
     let (host, port) = endpoint
@@ -594,17 +599,12 @@ fn read_tcp_server_config(server_file: &str) -> Result<TcpServerConfig, String> 
     let port = port
         .parse::<u16>()
         .map_err(|_| format!("invalid server port in {}", path.display()))?;
-    let auth_key = lines
-        .next()
-        .ok_or_else(|| format!("cannot read authentication info from {}", path.display()))?
-        .trim_end_matches(['\r', '\n'])
-        .to_string();
-    if auth_key.is_empty() {
-        return Err(format!(
-            "empty authentication info in server file {}",
-            path.display()
-        ));
-    }
+    // GNU get_server_config uses fread(AUTH_KEY_LENGTH) after the header:
+    // authentication is exactly 64 bytes, regardless of later file contents.
+    let auth_key = authentication
+        .get(..AUTH_KEY_LENGTH)
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| format!("cannot read authentication info from {}", path.display()))?;
 
     Ok(TcpServerConfig {
         host: host.to_string(),
