@@ -193,6 +193,523 @@ impl FontFileAsset {
     }
 }
 
+/// Serialize a diagnostic JSON snapshot while summarizing `FontMemoryAsset`
+/// payloads as `{ key, byte_len, face_index }` instead of writing megabytes of
+/// raw SFNT bytes (for example macOS `Apple Color Emoji`, ~192 MB) as JSON
+/// integer arrays.
+///
+/// Uses a pure stateless `serde::Serializer` wrapper (no thread-local state) so
+/// normal wire `serde_json::to_string` stays untouched while any nested
+/// `FontMemoryAsset` anywhere in `value` is summarized in O(1) without walking
+/// its byte buffer.
+pub fn serialize_diagnostic_json<T: serde::Serialize>(
+    value: &T,
+) -> Result<String, serde_json::Error> {
+    serde_json::to_string(&DiagnosticValue(value))
+}
+
+struct DiagnosticValue<'a, T: ?Sized>(&'a T);
+
+impl<T: serde::Serialize + ?Sized> serde::Serialize for DiagnosticValue<'_, T> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.0.serialize(DiagnosticSerializer(serializer))
+    }
+}
+
+struct DiagnosticSerializer<S>(S);
+
+impl<S: serde::Serializer> serde::Serializer for DiagnosticSerializer<S> {
+    type Ok = S::Ok;
+    type Error = S::Error;
+    type SerializeSeq = DiagnosticCompound<S::SerializeSeq>;
+    type SerializeTuple = DiagnosticCompound<S::SerializeTuple>;
+    type SerializeTupleStruct = DiagnosticCompound<S::SerializeTupleStruct>;
+    type SerializeTupleVariant = DiagnosticCompound<S::SerializeTupleVariant>;
+    type SerializeMap = DiagnosticCompound<S::SerializeMap>;
+    type SerializeStruct = DiagnosticStruct<S::SerializeStruct>;
+    type SerializeStructVariant = DiagnosticCompound<S::SerializeStructVariant>;
+
+    fn serialize_bool(self, v: bool) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_bool(v)
+    }
+
+    fn serialize_i8(self, v: i8) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_i8(v)
+    }
+
+    fn serialize_i16(self, v: i16) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_i16(v)
+    }
+
+    fn serialize_i32(self, v: i32) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_i32(v)
+    }
+
+    fn serialize_i64(self, v: i64) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_i64(v)
+    }
+
+    fn serialize_i128(self, v: i128) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_i128(v)
+    }
+
+    fn serialize_u8(self, v: u8) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_u8(v)
+    }
+
+    fn serialize_u16(self, v: u16) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_u16(v)
+    }
+
+    fn serialize_u32(self, v: u32) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_u32(v)
+    }
+
+    fn serialize_u64(self, v: u64) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_u64(v)
+    }
+
+    fn serialize_u128(self, v: u128) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_u128(v)
+    }
+
+    fn serialize_f32(self, v: f32) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_f32(v)
+    }
+
+    fn serialize_f64(self, v: f64) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_f64(v)
+    }
+
+    fn serialize_char(self, v: char) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_char(v)
+    }
+
+    fn serialize_str(self, v: &str) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_str(v)
+    }
+
+    fn serialize_bytes(self, v: &[u8]) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_bytes(v)
+    }
+
+    fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_none()
+    }
+
+    fn serialize_some<T: serde::Serialize + ?Sized>(
+        self,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_some(&DiagnosticValue(value))
+    }
+
+    fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_unit()
+    }
+
+    fn serialize_unit_struct(self, name: &'static str) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_unit_struct(name)
+    }
+
+    fn serialize_unit_variant(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.0.serialize_unit_variant(name, variant_index, variant)
+    }
+
+    fn serialize_newtype_struct<T: serde::Serialize + ?Sized>(
+        self,
+        name: &'static str,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.0
+            .serialize_newtype_struct(name, &DiagnosticValue(value))
+    }
+
+    fn serialize_newtype_variant<T: serde::Serialize + ?Sized>(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        value: &T,
+    ) -> Result<Self::Ok, Self::Error> {
+        self.0
+            .serialize_newtype_variant(name, variant_index, variant, &DiagnosticValue(value))
+    }
+
+    fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
+        self.0.serialize_seq(len).map(DiagnosticCompound)
+    }
+
+    fn serialize_tuple(self, len: usize) -> Result<Self::SerializeTuple, Self::Error> {
+        self.0.serialize_tuple(len).map(DiagnosticCompound)
+    }
+
+    fn serialize_tuple_struct(
+        self,
+        name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeTupleStruct, Self::Error> {
+        self.0
+            .serialize_tuple_struct(name, len)
+            .map(DiagnosticCompound)
+    }
+
+    fn serialize_tuple_variant(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeTupleVariant, Self::Error> {
+        self.0
+            .serialize_tuple_variant(name, variant_index, variant, len)
+            .map(DiagnosticCompound)
+    }
+
+    fn serialize_map(self, len: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
+        self.0.serialize_map(len).map(DiagnosticCompound)
+    }
+
+    fn serialize_struct(
+        self,
+        name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeStruct, Self::Error> {
+        let summarize_font_memory_bytes = name == "FontMemoryAsset";
+        self.0
+            .serialize_struct(name, len)
+            .map(|inner| DiagnosticStruct {
+                inner,
+                summarize_font_memory_bytes,
+            })
+    }
+
+    fn serialize_struct_variant(
+        self,
+        name: &'static str,
+        variant_index: u32,
+        variant: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeStructVariant, Self::Error> {
+        self.0
+            .serialize_struct_variant(name, variant_index, variant, len)
+            .map(DiagnosticCompound)
+    }
+}
+
+struct DiagnosticCompound<S>(S);
+
+impl<S: serde::ser::SerializeSeq> serde::ser::SerializeSeq for DiagnosticCompound<S> {
+    type Ok = S::Ok;
+    type Error = S::Error;
+
+    fn serialize_element<T: serde::Serialize + ?Sized>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.0.serialize_element(&DiagnosticValue(value))
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.0.end()
+    }
+}
+
+impl<S: serde::ser::SerializeTuple> serde::ser::SerializeTuple for DiagnosticCompound<S> {
+    type Ok = S::Ok;
+    type Error = S::Error;
+
+    fn serialize_element<T: serde::Serialize + ?Sized>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.0.serialize_element(&DiagnosticValue(value))
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.0.end()
+    }
+}
+
+impl<S: serde::ser::SerializeTupleStruct> serde::ser::SerializeTupleStruct
+    for DiagnosticCompound<S>
+{
+    type Ok = S::Ok;
+    type Error = S::Error;
+
+    fn serialize_field<T: serde::Serialize + ?Sized>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.0.serialize_field(&DiagnosticValue(value))
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.0.end()
+    }
+}
+
+impl<S: serde::ser::SerializeTupleVariant> serde::ser::SerializeTupleVariant
+    for DiagnosticCompound<S>
+{
+    type Ok = S::Ok;
+    type Error = S::Error;
+
+    fn serialize_field<T: serde::Serialize + ?Sized>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.0.serialize_field(&DiagnosticValue(value))
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.0.end()
+    }
+}
+
+impl<S: serde::ser::SerializeMap> serde::ser::SerializeMap for DiagnosticCompound<S> {
+    type Ok = S::Ok;
+    type Error = S::Error;
+
+    fn serialize_key<T: serde::Serialize + ?Sized>(&mut self, key: &T) -> Result<(), Self::Error> {
+        self.0.serialize_key(&DiagnosticValue(key))
+    }
+
+    fn serialize_value<T: serde::Serialize + ?Sized>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.0.serialize_value(&DiagnosticValue(value))
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.0.end()
+    }
+}
+
+impl<S: serde::ser::SerializeStructVariant> serde::ser::SerializeStructVariant
+    for DiagnosticCompound<S>
+{
+    type Ok = S::Ok;
+    type Error = S::Error;
+
+    fn serialize_field<T: serde::Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        self.0.serialize_field(key, &DiagnosticValue(value))
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.0.end()
+    }
+}
+
+struct DiagnosticStruct<S> {
+    inner: S,
+    summarize_font_memory_bytes: bool,
+}
+
+impl<S: serde::ser::SerializeStruct> serde::ser::SerializeStruct for DiagnosticStruct<S> {
+    type Ok = S::Ok;
+    type Error = S::Error;
+
+    fn serialize_field<T: serde::Serialize + ?Sized>(
+        &mut self,
+        key: &'static str,
+        value: &T,
+    ) -> Result<(), Self::Error> {
+        if self.summarize_font_memory_bytes
+            && key == "bytes"
+            && let Some(byte_len) = probe_byte_seq_len(value)
+        {
+            return self.inner.serialize_field("byte_len", &byte_len);
+        }
+        self.inner.serialize_field(key, &DiagnosticValue(value))
+    }
+
+    fn end(self) -> Result<Self::Ok, Self::Error> {
+        self.inner.end()
+    }
+}
+
+/// Extract the exact byte length of a `Vec<u8>` / `&[u8]` field in O(1)
+/// without iterating its elements: `Vec::serialize` reports `Some(self.len())`
+/// to `serialize_seq` before touching any element, and aborting there skips
+/// the loop entirely.
+fn probe_byte_seq_len<T: serde::Serialize + ?Sized>(value: &T) -> Option<usize> {
+    #[derive(Debug)]
+    enum ProbeError {
+        Found(usize),
+        Other,
+    }
+
+    impl fmt::Display for ProbeError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("byte sequence length probe")
+        }
+    }
+
+    impl std::error::Error for ProbeError {}
+
+    impl serde::ser::Error for ProbeError {
+        fn custom<M: fmt::Display>(_msg: M) -> Self {
+            Self::Other
+        }
+    }
+
+    struct ByteSeqLenProbe;
+
+    impl serde::Serializer for ByteSeqLenProbe {
+        type Ok = ();
+        type Error = ProbeError;
+        type SerializeSeq = serde::ser::Impossible<(), ProbeError>;
+        type SerializeTuple = serde::ser::Impossible<(), ProbeError>;
+        type SerializeTupleStruct = serde::ser::Impossible<(), ProbeError>;
+        type SerializeTupleVariant = serde::ser::Impossible<(), ProbeError>;
+        type SerializeMap = serde::ser::Impossible<(), ProbeError>;
+        type SerializeStruct = serde::ser::Impossible<(), ProbeError>;
+        type SerializeStructVariant = serde::ser::Impossible<(), ProbeError>;
+
+        fn serialize_bool(self, _: bool) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_i8(self, _: i8) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_i16(self, _: i16) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_i32(self, _: i32) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_i64(self, _: i64) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_u8(self, _: u8) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_u16(self, _: u16) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_u32(self, _: u32) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_u64(self, _: u64) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_f32(self, _: f32) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_f64(self, _: f64) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_char(self, _: char) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_str(self, _: &str) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_bytes(self, v: &[u8]) -> Result<(), ProbeError> {
+            Err(ProbeError::Found(v.len()))
+        }
+        fn serialize_none(self) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_some<U: serde::Serialize + ?Sized>(self, _: &U) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_unit(self) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_unit_struct(self, _: &'static str) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_unit_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+        ) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_newtype_struct<U: serde::Serialize + ?Sized>(
+            self,
+            _: &'static str,
+            _: &U,
+        ) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_newtype_variant<U: serde::Serialize + ?Sized>(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: &U,
+        ) -> Result<(), ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_seq(self, len: Option<usize>) -> Result<Self::SerializeSeq, ProbeError> {
+            match len {
+                Some(len) => Err(ProbeError::Found(len)),
+                None => Err(ProbeError::Other),
+            }
+        }
+        fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_tuple_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeTupleStruct, ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_tuple_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeTupleVariant, ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_struct(
+            self,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeStruct, ProbeError> {
+            Err(ProbeError::Other)
+        }
+        fn serialize_struct_variant(
+            self,
+            _: &'static str,
+            _: u32,
+            _: &'static str,
+            _: usize,
+        ) -> Result<Self::SerializeStructVariant, ProbeError> {
+            Err(ProbeError::Other)
+        }
+    }
+
+    match value.serialize(ByteSeqLenProbe) {
+        Err(ProbeError::Found(len)) => Some(len),
+        _ => None,
+    }
+}
+
 /// Immutable font bytes shared by layout, frame snapshots, and rendering.
 ///
 /// The key names the native catalog entity and participates in renderer-cache

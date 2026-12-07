@@ -220,7 +220,7 @@ fn x11_xdnd_file_and_directory_drop_matches_gnu() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
 
     let gnu = observe(
         "gnu",

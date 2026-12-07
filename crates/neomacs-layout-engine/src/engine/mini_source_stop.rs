@@ -18,7 +18,6 @@ pub(super) fn condition_end_boundary(
 ) -> DisplayWhenEndBoundary {
     let inclusive = DisplayWhenEndBoundary::InclusiveAnchor;
     if params.source_extent != WindowSourceExtent::AccessibleEnd
-        || !eval.gnu_redisplay_hooks_policy_enabled()
         || params.selective_display != 0
         || fontify_end != params.accessible_end_charpos().get()
         || fontify_end <= params.accessible_start_charpos().get()

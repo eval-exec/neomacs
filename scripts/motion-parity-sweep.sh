@@ -3,7 +3,7 @@
 # (ledger 210): in BOTH editors, at EVERY width in the documented set, under
 # BOTH protocols, with each count carrying the frame it was measured in.
 #
-#   bash scripts/motion-parity-sweep.sh ./target/release/neomacs [GNU-EMACS]
+#   bash scripts/motion-parity-sweep.sh ./target/release-fast/neomacs [GNU-EMACS]
 #
 # WHY A SET AND NOT A DEFAULT (ledger 210).  Every probe in this sweep is a
 # question about a window of a particular width, and which divergences it can
@@ -34,7 +34,7 @@
 WIDTH_SET="80x24 160x50"
 
 set -u
-neo="${1:-./target/release/neomacs}"
+neo="${1:-./target/release-fast/neomacs}"
 gnu="${2:-emacs}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root" || exit 1

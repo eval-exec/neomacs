@@ -9458,13 +9458,26 @@ fn make_byte_code_preserves_gnu_closure_slot_count() {
 #[test]
 fn make_char_matches_common_gnu_charset_mappings() {
     crate::test_utils::init_test_tracing();
-    neovm_text::emacs_core::charset::reset_charset_registry();
     assert_eq!(
         dispatch_builtin_pure("make-char", vec![Value::symbol("ascii"), Value::fixnum(65)])
             .expect("builtin make-char should resolve")
             .expect("ascii make-char should evaluate"),
         Value::fixnum(65)
     );
+    // Prime pure dispatch first so its Context-owned CharsetRegistryHandle is
+    // installed in TLS; do not call reset_charset_registry() afterward because
+    // that detaches TLS from the parked Context's handle.
+    // Latin is defined by mule-conf.el:118, after the five C charsets.
+    // This bare-context fixture installs its real shape explicitly.
+    let mut latin_args = vec![Value::NIL; 17];
+    latin_args[0] = Value::symbol("latin-iso8859-1");
+    latin_args[1] = Value::fixnum(1);
+    latin_args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
+    latin_args[5] = Value::fixnum(65);
+    latin_args[7] = Value::fixnum(129);
+    latin_args[11] = Value::fixnum(160);
+    neovm_text::emacs_core::charset::builtin_define_charset_internal(latin_args)
+        .expect("test Latin charset should register");
     assert_eq!(
         dispatch_builtin_pure(
             "make-char",

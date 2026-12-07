@@ -1,9 +1,15 @@
 error[E0451]: fields `ty` and `_thread_confined` of struct `LispFwd` are private
- --> tests/thread_safety_ui/forward_header_construct.rs:5:9
+  --> tests/thread_safety_ui/forward_header_construct.rs:9:9
+   |
+ 8 |     let _header = LispFwd {
+   |                   ------- in this type
+ 9 |         ty: forge(),
+   |         ^^ private field
+10 |         _thread_confined: Default::default(),
+   |         ^^^^^^^^^^^^^^^^ private field
+
+error: type `forward::FwdHeaderKind` is private
+ --> tests/thread_safety_ui/forward_header_construct.rs:9:13
   |
-4 |     let _header = LispFwd {
-  |                   ------- in this type
-5 |         ty: LispFwdType::Int,
-  |         ^^ private field
-6 |         _thread_confined: Default::default(),
-  |         ^^^^^^^^^^^^^^^^ private field
+9 |         ty: forge(),
+  |             ^^^^^^^ private type

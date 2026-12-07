@@ -1096,7 +1096,7 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.18.2"
-source = "git+https://github.com/eval-exec/cosmic-text?rev=5951ae9b0a4c794e594c56f596ba04e5f57416a1#5951ae9b0a4c794e594c56f596ba04e5f57416a1"
+source = "git+https://github.com/neomacs-deps/cosmic-text?rev=5951ae9b0a4c794e594c56f596ba04e5f57416a1#5951ae9b0a4c794e594c56f596ba04e5f57416a1"
 dependencies = [
  "bitflags 2.13.1",
  "fontdb",
@@ -1727,7 +1727,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.2"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 
 [[package]]
 name = "dwrote"
@@ -2071,7 +2071,7 @@ dependencies = [
 [[package]]
 name = "freetype-sys"
 version = "0.23.0"
-source = "git+https://github.com/eval-exec/freetype-sys?rev=a4eb0a7cf08d9b503bda7d7261c97f8973d34bf1#a4eb0a7cf08d9b503bda7d7261c97f8973d34bf1"
+source = "git+https://github.com/neomacs-deps/freetype-sys?rev=a4eb0a7cf08d9b503bda7d7261c97f8973d34bf1#a4eb0a7cf08d9b503bda7d7261c97f8973d34bf1"
 dependencies = [
  "cc",
  "libz-sys",
@@ -3815,7 +3815,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "crossbeam-channel",
  "crossterm",
@@ -3832,6 +3832,7 @@ dependencies = [
  "neomacs-layout-engine",
  "neomacs-terminfo",
  "neomacs-test-env",
+ "neomacs-test-fonts",
  "neomacs-test-oracle",
  "neomacs-video-model",
  "neomacs-webview",
@@ -3856,7 +3857,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-allocator"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "mimalloc",
  "tikv-jemallocator",
@@ -3864,7 +3865,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-diagnostics"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "axum",
  "http-body-util",
@@ -3880,7 +3881,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-display-protocol"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "bitflags 2.13.1",
  "neomacs-infra",
@@ -3898,7 +3899,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-display-runtime"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "arboard",
  "ash",
@@ -3955,11 +3956,12 @@ dependencies = [
  "winit",
  "winreg 0.56.0",
  "x11-dl",
+ "x11rb",
 ]
 
 [[package]]
 name = "neomacs-font-materializer"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "allsorts",
  "cosmic-text",
@@ -3980,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-gui-tests"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
@@ -4006,11 +4008,12 @@ dependencies = [
  "wgpu",
  "windows-sys 0.61.2",
  "winit",
+ "x11-dl",
 ]
 
 [[package]]
 name = "neomacs-infra"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "fs4",
  "getrandom 0.4.3",
@@ -4024,7 +4027,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-layout-engine"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "cosmic-text",
  "dwrote",
@@ -4061,7 +4064,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-melpa-test-support"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "command-group",
  "fs4",
@@ -4076,7 +4079,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-melpa-tests"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "base64 0.22.1",
  "expect-test",
@@ -4096,7 +4099,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-parity-reference"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "neomacs-infra",
  "sha2",
@@ -4105,7 +4108,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-perf"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "clap",
  "gstreamer",
@@ -4125,7 +4128,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-renderer-wgpu"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "ash",
  "bytemuck",
@@ -4168,7 +4171,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-terminfo"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "libc",
  "neomacs-infra",
@@ -4181,7 +4184,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-test-env"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "libc",
  "sha2",
@@ -4190,7 +4193,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-test-fonts"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "flate2",
  "fs4",
@@ -4204,7 +4207,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-test-oracle"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "neomacs-parity-reference",
  "neomacs-test-env",
@@ -4212,7 +4215,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-tui-tests"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "expect-test",
  "libc",
@@ -4235,7 +4238,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-video"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "ash",
  "bytemuck",
@@ -4265,7 +4268,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-video-model"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "neomacs-display-protocol",
  "thiserror 2.0.20",
@@ -4273,7 +4276,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-webview"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "bindgen",
  "bitflags 2.13.1",
@@ -4302,7 +4305,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-core"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -4406,7 +4409,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-display"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "enum-map",
  "libc",
@@ -4432,14 +4435,14 @@ dependencies = [
 
 [[package]]
 name = "neovm-display-identity"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "neovm-edit"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "libc",
  "malachite",
@@ -4460,7 +4463,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-eval"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "bitflags 2.13.1",
  "bytemuck",
@@ -4533,15 +4536,15 @@ dependencies = [
 
 [[package]]
 name = "neovm-gnu-ledgers"
-version = "0.0.21"
+version = "0.0.22"
 
 [[package]]
 name = "neovm-host-abi"
-version = "0.0.21"
+version = "0.0.22"
 
 [[package]]
 name = "neovm-oracle-tests"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "colored",
  "expect-test",
@@ -4561,7 +4564,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-system"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -4602,7 +4605,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-text"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "bitflags 2.13.1",
  "encoding_rs",
@@ -4632,7 +4635,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-value"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "bitflags 2.13.1",
  "bytemuck",
@@ -4663,7 +4666,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-worker"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "neovm-core",
  "neovm-host-abi",
@@ -6629,7 +6632,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "sctk-adwaita"
 version = "0.12.0"
-source = "git+https://github.com/eval-exec/sctk-adwaita?rev=2cf76b09b5c2044305baa493d9929fe8d5a8856c#2cf76b09b5c2044305baa493d9929fe8d5a8856c"
+source = "git+https://github.com/neomacs-deps/sctk-adwaita?rev=2cf76b09b5c2044305baa493d9929fe8d5a8856c#2cf76b09b5c2044305baa493d9929fe8d5a8856c"
 dependencies = [
  "ab_glyph",
  "log",
@@ -8623,7 +8626,7 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "30.0.1"
-source = "git+https://github.com/eval-exec/wgpu?rev=9717f9fe277beec2c98df550662a626f8fc0248c#9717f9fe277beec2c98df550662a626f8fc0248c"
+source = "git+https://github.com/neomacs-deps/wgpu?rev=9717f9fe277beec2c98df550662a626f8fc0248c#9717f9fe277beec2c98df550662a626f8fc0248c"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -9156,7 +9159,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "bitflags 2.13.1",
  "cfg_aliases 0.2.2",
@@ -9182,7 +9185,7 @@ dependencies = [
 [[package]]
 name = "winit-android"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "android-activity",
  "bitflags 2.13.1",
@@ -9197,7 +9200,7 @@ dependencies = [
 [[package]]
 name = "winit-appkit"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "bitflags 2.13.1",
  "block2",
@@ -9219,7 +9222,7 @@ dependencies = [
 [[package]]
 name = "winit-common"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "block2",
  "dpi",
@@ -9237,7 +9240,7 @@ dependencies = [
 [[package]]
 name = "winit-core"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "bitflags 2.13.1",
  "cursor-icon",
@@ -9252,7 +9255,7 @@ dependencies = [
 [[package]]
 name = "winit-orbital"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "bitflags 2.13.1",
  "dpi",
@@ -9268,7 +9271,7 @@ dependencies = [
 [[package]]
 name = "winit-uikit"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "bitflags 2.13.1",
  "block2",
@@ -9288,7 +9291,7 @@ dependencies = [
 [[package]]
 name = "winit-wayland"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "bitflags 2.13.1",
  "calloop",
@@ -9315,7 +9318,7 @@ dependencies = [
 [[package]]
 name = "winit-web"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "atomic-waker",
  "bitflags 2.13.1",
@@ -9337,7 +9340,7 @@ dependencies = [
 [[package]]
 name = "winit-win32"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "bitflags 2.13.1",
  "cursor-icon",
@@ -9357,7 +9360,7 @@ dependencies = [
 [[package]]
 name = "winit-x11"
 version = "0.31.0-beta.3"
-source = "git+https://github.com/eval-exec/winit?rev=356431cd70e627442b435d4071baf4fe47efb515#356431cd70e627442b435d4071baf4fe47efb515"
+source = "git+https://github.com/neomacs-deps/winit?rev=5a3420e71a9efda74e46b40cfd98e884b6c21a83#5a3420e71a9efda74e46b40cfd98e884b6c21a83"
 dependencies = [
  "bitflags 2.13.1",
  "bytemuck",
@@ -9525,7 +9528,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.0.21"
+version = "0.0.22"
 dependencies = [
  "flate2",
  "neomacs-test-env",
@@ -9724,7 +9727,7 @@ dependencies = [
 [[package]]
 name = "zune-core"
 version = "0.5.1"
-source = "git+https://github.com/eval-exec/zune-image?rev=39dd805e32d74b2092405b5da0bec86747f04e34#39dd805e32d74b2092405b5da0bec86747f04e34"
+source = "git+https://github.com/neomacs-deps/zune-image?rev=39dd805e32d74b2092405b5da0bec86747f04e34#39dd805e32d74b2092405b5da0bec86747f04e34"
 
 [[package]]
 name = "zune-inflate"
@@ -9738,7 +9741,7 @@ dependencies = [
 [[package]]
 name = "zune-jpeg"
 version = "0.5.15"
-source = "git+https://github.com/eval-exec/zune-image?rev=39dd805e32d74b2092405b5da0bec86747f04e34#39dd805e32d74b2092405b5da0bec86747f04e34"
+source = "git+https://github.com/neomacs-deps/zune-image?rev=39dd805e32d74b2092405b5da0bec86747f04e34#39dd805e32d74b2092405b5da0bec86747f04e34"
 dependencies = [
  "zune-core",
 ]

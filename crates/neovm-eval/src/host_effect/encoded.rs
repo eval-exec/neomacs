@@ -11,10 +11,10 @@ use super::contracts::{
     CharFontMatchPayload, CharFontRequestPayload, CoverageRequestPayload, Encoded,
     EntityMetricsPayload, EntityMetricsRequestPayload, FontListRequestPayload,
     FontSpecMatchPayload, FontSpecRequestPayload, FrameFontMatchPayload, FrameFontRequestPayload,
-    ImageInvalidationRequestPayload, ImageLookupPayload, ImageResolveRequestPayload,
-    ImageSyncResolutionPayload, ListedFontsPayload, ModifierPolicyPayload, OpenedEntityPayload,
-    PopupMenuRequestPayload, ResolvedFontPayload, ShaderSurfaceCreatePayload,
-    ShowTooltipRequestPayload, VisualConfigPayload,
+    GlyphMetricsRequestPayload, ImageInvalidationRequestPayload, ImageLookupPayload,
+    ImageResolveRequestPayload, ImageSyncResolutionPayload, ListedFontsPayload,
+    ModifierPolicyPayload, OpenedEntityPayload, PopupMenuRequestPayload, ResolvedFontPayload,
+    ShaderSurfaceCreatePayload, ShowTooltipRequestPayload, VisualConfigPayload,
 };
 
 /// The value type behind a contract marker. `PartialEq` lets the encoder
@@ -45,6 +45,10 @@ impl EncodedPayload for EntityMetricsPayload {
 
 impl EncodedPayload for CoverageRequestPayload {
     type Value = crate::emacs_core::eval::font_host::CoverageRequestWire;
+}
+
+impl EncodedPayload for GlyphMetricsRequestPayload {
+    type Value = crate::emacs_core::eval::font_host::GlyphMetricsRequestWire;
 }
 
 impl EncodedPayload for CharFontRequestPayload {

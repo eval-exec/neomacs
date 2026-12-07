@@ -22,9 +22,6 @@ use crate::emacs_core::builtins::hooks::{
     WindowConfigurationSnapshot, make_window_configuration_value, next_window_configuration_serial,
     window_configuration_frame_from_value, window_configuration_parts_from_value,
 };
-use crate::emacs_core::eval::redisplay_hooks::window_buffer_id_in_state;
-use crate::emacs_core::hook_runtime;
-use crate::emacs_core::intern::WellKnown;
 use crate::emacs_core::value::equal_value;
 use crate::tagged::SymbolMode;
 use neovm_edit::emacs_core::edit_host::EditHost;
@@ -63,67 +60,6 @@ pub(crate) fn expect_optional_live_frame_designator_in_state(
         LispCondition::WrongTypeArgument,
         vec![Value::symbol("frame-live-p"), *value],
     ))
-}
-
-fn save_hook_caller_context(eval: &crate::emacs_core::eval::Context) -> HookCallerContextState {
-    let selected_frame_id = eval.frame_manager().selected_frame().map(|frame| frame.id);
-    let selected_window_id = selected_frame_id.and_then(|frame_id| {
-        eval.frame_manager()
-            .get(frame_id)
-            .map(|frame| frame.selected_window)
-    });
-    HookCallerContextState {
-        selected_frame_id,
-        selected_window_id,
-        current_buffer_id: eval.edit.buffers.current_buffer_id(),
-    }
-}
-
-fn select_frame_window_for_hook_context(
-    eval: &mut crate::emacs_core::eval::Context,
-    frame_id: neovm_value::display_vocab::FrameId,
-    window_id: neovm_edit::emacs_core::display_metrics::WindowId,
-) -> EvalResult {
-    let _ = eval.frame_manager_mut().select_frame(frame_id);
-    eval.sync_keyboard_terminal_owner();
-    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
-        let _ = frame.select_window(window_id);
-    }
-    if let Some(buffer_id) = window_buffer_id_in_state(eval, frame_id, window_id) {
-        let _ = eval.switch_current_buffer(buffer_id);
-    }
-    crate::emacs_core::frame::sync_gui_frame_focus_redirects(eval)
-}
-
-fn restore_hook_caller_context(
-    eval: &mut crate::emacs_core::eval::Context,
-    saved: HookCallerContextState,
-) -> EvalResult {
-    if let Some(frame_id) = saved
-        .selected_frame_id
-        .filter(|frame_id| eval.frame_manager().get(*frame_id).is_some())
-    {
-        let _ = eval.frame_manager_mut().select_frame(frame_id);
-        eval.sync_keyboard_terminal_owner();
-        if let Some(window_id) = saved.selected_window_id
-            && let Some(frame) = eval.frame_manager_mut().get_mut(frame_id)
-        {
-            let _ = frame.select_window(window_id);
-        }
-    }
-    if let Some(buffer_id) = saved.current_buffer_id {
-        eval.restore_current_buffer_if_live(buffer_id);
-    }
-    crate::emacs_core::frame::sync_gui_frame_focus_redirects(eval)
-}
-
-fn push_unique_window(
-    windows: &mut Vec<neovm_edit::emacs_core::display_metrics::WindowId>,
-    window_id: neovm_edit::emacs_core::display_metrics::WindowId,
-) {
-    if !windows.contains(&window_id) {
-        windows.push(window_id);
-    }
 }
 
 fn live_windows_for_hook_plan(frame: &crate::window::Frame) -> Vec<LiveWindowHookState> {
@@ -177,327 +113,10 @@ fn frame_window_hook_record_from_live_state(
     }
 }
 
-fn run_window_local_hook_values(
-    eval: &mut crate::emacs_core::eval::Context,
-    frame_id: neovm_value::display_vocab::FrameId,
-    window_ids: &[neovm_edit::emacs_core::display_metrics::WindowId],
-    hook_name: &str,
-    hook_sym: crate::emacs_core::intern::SymId,
-) -> EvalResult {
-    if window_ids.is_empty() {
-        return Ok(Value::NIL);
-    }
-
-    let saved = save_hook_caller_context(eval);
-    let result = (|| -> EvalResult {
-        for window_id in window_ids {
-            let Some(buffer_id) = window_buffer_id_in_state(eval, frame_id, *window_id) else {
-                continue;
-            };
-            let has_local_hook = eval
-                .edit
-                .buffers
-                .get(buffer_id)
-                .and_then(|buffer| buffer.get_buffer_local_binding(hook_name))
-                .is_some();
-            if !has_local_hook {
-                continue;
-            }
-            select_frame_window_for_hook_context(eval, frame_id, *window_id)?;
-            let Some(local_hook_value) = eval
-                .edit
-                .buffers
-                .current_buffer()
-                .and_then(|buffer| buffer.buffer_local_value(hook_name))
-            else {
-                continue;
-            };
-            let _ = hook_runtime::safe_run_hook_value(
-                eval,
-                hook_sym,
-                local_hook_value,
-                &[Value::make_window(window_id.0)],
-                false,
-            )?;
-        }
-        Ok(Value::NIL)
-    })();
-    let restore_result = restore_hook_caller_context(eval, saved);
-    result?;
-    restore_result
-}
-
-fn run_window_default_hook_value(
-    eval: &mut crate::emacs_core::eval::Context,
-    frame_id: neovm_value::display_vocab::FrameId,
-    run_hook: bool,
-    hook_sym: crate::emacs_core::intern::SymId,
-) -> EvalResult {
-    if !run_hook {
-        return Ok(Value::NIL);
-    }
-    let global_hook_value = eval
-        .variables()
-        .default_value(hook_sym)
-        .unwrap_or(Value::NIL);
-    if global_hook_value.is_nil() {
-        return Ok(Value::NIL);
-    }
-
-    // The plan stored this id while the frame was live. A later hook can
-    // delete it. The window object passed to a local hook keeps the frame
-    // registered; a reclaimed id must not reach `make_frame`.
-    let Some(frame_value) = Value::registered_frame(frame_id.0) else {
-        return Ok(Value::NIL);
-    };
-    let saved = save_hook_caller_context(eval);
-    let result = (|| -> EvalResult {
-        let selected_window = eval
-            .frame_manager()
-            .get(frame_id)
-            .map(|frame| frame.selected_window);
-        if let Some(selected_window) = selected_window {
-            select_frame_window_for_hook_context(eval, frame_id, selected_window)?;
-        } else {
-            let _ = eval.frame_manager_mut().select_frame(frame_id);
-            eval.sync_keyboard_terminal_owner();
-            crate::emacs_core::frame::sync_gui_frame_focus_redirects(eval)?;
-        }
-        let _ = hook_runtime::safe_run_hook_value(
-            eval,
-            hook_sym,
-            global_hook_value,
-            &[frame_value],
-            false,
-        )?;
-        Ok(Value::NIL)
-    })();
-    let restore_result = restore_hook_caller_context(eval, saved);
-    result?;
-    restore_result
-}
-
 pub(crate) fn run_redisplay_window_change_hooks(
     eval: &mut crate::emacs_core::eval::Context,
 ) -> EvalResult {
-    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        return redisplay_gnu::run(eval);
-    }
-    // Mirrors GNU `run_window_change_functions` (window.c:4116):
-    //   specbind (Qinhibit_redisplay, Qt);
-    // Any hook function that calls `redisplay` (directly or indirectly)
-    // would otherwise re-enter here and infinitely recurse. The specpdl
-    // entry is popped when we return, restoring the previous value.
-    let specpdl_count = eval.specpdl().len();
-    eval.try_specbind_or_unwind_to(specpdl_count, INHIBIT_REDISPLAY.id(), Value::T)?;
-
-    let result = run_redisplay_window_change_hooks_inner(eval);
-
-    eval.unbind_to_with_result(specpdl_count, result)
-}
-
-fn run_redisplay_window_change_hooks_inner(
-    eval: &mut crate::emacs_core::eval::Context,
-) -> EvalResult {
-    let frame_ids = eval.frame_manager().frame_list();
-    let selected_frame_id = eval.frame_manager().selected_frame().map(|frame| frame.id);
-    let mut plans = Vec::new();
-
-    for frame_id in &frame_ids {
-        let Some(frame) = eval.frame_manager().get(*frame_id) else {
-            continue;
-        };
-        let previous_record = frame.window_hook_record.clone();
-        let current_windows = live_windows_for_hook_plan(frame);
-        let selected_window = Some(frame.selected_window);
-        let frame_selected_window_change = previous_record.selected_window != selected_window;
-        let frame_selected_change =
-            previous_record.was_selected_frame != (selected_frame_id == Some(*frame_id));
-        let window_deleted = previous_record.windows.keys().any(|window_id| {
-            !current_windows
-                .iter()
-                .any(|window| window.window_id == *window_id)
-        });
-
-        let mut local_buffer_windows = Vec::new();
-        let mut local_size_windows = Vec::new();
-        let mut local_selection_windows = Vec::new();
-        let mut local_state_windows = Vec::new();
-
-        for window in &current_windows {
-            let previous = previous_record.windows.get(&window.window_id);
-            let buffer_changed = previous.is_none()
-                || previous.is_some_and(|entry| entry.buffer_id != window.buffer_id);
-            let size_changed =
-                previous.is_none() || previous.is_some_and(|entry| entry.bounds != window.bounds);
-            let selection_changed = frame_selected_window_change
-                && (previous_record.selected_window == Some(window.window_id)
-                    || selected_window == Some(window.window_id));
-
-            if buffer_changed {
-                push_unique_window(&mut local_buffer_windows, window.window_id);
-                push_unique_window(&mut local_size_windows, window.window_id);
-                push_unique_window(&mut local_state_windows, window.window_id);
-            }
-            if size_changed {
-                push_unique_window(&mut local_size_windows, window.window_id);
-                push_unique_window(&mut local_state_windows, window.window_id);
-            }
-            if selection_changed {
-                push_unique_window(&mut local_selection_windows, window.window_id);
-                push_unique_window(&mut local_state_windows, window.window_id);
-            }
-        }
-
-        let frame_buffer_change = !local_buffer_windows.is_empty();
-        let frame_size_change = !local_size_windows.is_empty();
-        let frame_state_change = frame.window_state_change
-            || frame_selected_change
-            || frame_selected_window_change
-            || frame_buffer_change
-            || frame_size_change
-            || window_deleted;
-
-        plans.push(FrameWindowHookPlan {
-            frame_id: *frame_id,
-            frame_buffer_change,
-            frame_size_change,
-            frame_selected_window_change,
-            frame_state_change,
-            frame_configuration_change: frame_size_change || window_deleted,
-            local_buffer_windows,
-            local_size_windows,
-            local_selection_windows,
-            local_state_windows,
-        });
-    }
-
-    let window_buffer_change_functions =
-        hook_runtime::hook_symbol_by_id(eval, WINDOW_BUFFER_CHANGE_FUNCTIONS.id());
-    let window_size_change_functions =
-        hook_runtime::hook_symbol_by_id(eval, WINDOW_SIZE_CHANGE_FUNCTIONS.id());
-    let window_selection_change_functions =
-        hook_runtime::hook_symbol_by_id(eval, WINDOW_SELECTION_CHANGE_FUNCTIONS.id());
-    let window_state_change_functions =
-        hook_runtime::hook_symbol_by_id(eval, WINDOW_STATE_CHANGE_FUNCTIONS.id());
-    let window_state_change_hook =
-        hook_runtime::hook_symbol_by_id(eval, WINDOW_STATE_CHANGE_HOOK.id());
-
-    let mut run_window_state_change_hook = false;
-    for plan in &plans {
-        if eval.frame_manager().get(plan.frame_id).is_none() {
-            continue;
-        }
-        run_window_local_hook_values(
-            eval,
-            plan.frame_id,
-            &plan.local_buffer_windows,
-            "window-buffer-change-functions",
-            window_buffer_change_functions,
-        )?;
-        run_window_default_hook_value(
-            eval,
-            plan.frame_id,
-            plan.frame_buffer_change,
-            window_buffer_change_functions,
-        )?;
-
-        run_window_local_hook_values(
-            eval,
-            plan.frame_id,
-            &plan.local_size_windows,
-            "window-size-change-functions",
-            window_size_change_functions,
-        )?;
-        run_window_default_hook_value(
-            eval,
-            plan.frame_id,
-            plan.frame_size_change || plan.frame_buffer_change,
-            window_size_change_functions,
-        )?;
-
-        run_window_local_hook_values(
-            eval,
-            plan.frame_id,
-            &plan.local_selection_windows,
-            "window-selection-change-functions",
-            window_selection_change_functions,
-        )?;
-        run_window_default_hook_value(
-            eval,
-            plan.frame_id,
-            plan.frame_selected_window_change,
-            window_selection_change_functions,
-        )?;
-
-        run_window_local_hook_values(
-            eval,
-            plan.frame_id,
-            &plan.local_state_windows,
-            "window-state-change-functions",
-            window_state_change_functions,
-        )?;
-        run_window_default_hook_value(
-            eval,
-            plan.frame_id,
-            plan.frame_state_change,
-            window_state_change_functions,
-        )?;
-        run_window_state_change_hook |= plan.frame_state_change;
-
-        // GNU `run_window_change_functions` (window.c:4308-4312) runs
-        // `window-configuration-change-hook' (via
-        // `run_window_configuration_change_hook') when the frame's window
-        // configuration changed (a window changed size or was deleted).  This
-        // is the redisplay-driven home of the hook -- so in batch (no
-        // redisplay) it never fires from bare `split-window'/`delete-window',
-        // matching GNU.
-        if plan.frame_configuration_change && eval.frame_manager().get(plan.frame_id).is_some() {
-            let _ = builtin_run_window_configuration_change_hook(
-                eval,
-                vec![Value::make_frame(plan.frame_id.0)],
-            )?;
-        }
-    }
-
-    if run_window_state_change_hook {
-        let _ = hook_runtime::safe_run_named_hook(eval, window_state_change_hook, &[])?;
-    }
-
-    let selected_frame_id = eval.frame_manager().selected_frame().map(|frame| frame.id);
-    for frame_id in frame_ids {
-        let was_selected_frame = selected_frame_id == Some(frame_id);
-        if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
-            // GNU `window_change_record` (`src/window.c:3954-3990`)
-            // records the current selected_window into
-            // `frame->old_selected_window` exactly here, after
-            // running the change hooks. neomacs mirrors that
-            // step. Window audit Critical 8 in
-            // `drafts/window-system-audit.md`.
-            frame.old_selected_window = Some(frame.selected_window);
-            frame.window_hook_record =
-                frame_window_hook_record_from_live_state(frame, was_selected_frame);
-            // GNU closes the same block by opening a new epoch
-            // (`window_change_record`, `src/window.c`):
-            //
-            //     f->change_stamp += 1;
-            //     if (f->change_stamp == 0) f->change_stamp = 1;
-            //     f->number_of_windows
-            //       = window_change_record_windows (f->root_window, f->change_stamp, 0);
-            //
-            // The bump and the per-window record belong together: a window
-            // stamped with the epoch its frame is leaving would report a stale
-            // record forever.  `ChangeStamp::next` carries GNU's wrap guard, so
-            // the reserved zero cannot reappear here.
-            frame.change_stamp = frame.change_stamp.next();
-            let stamp = frame.change_stamp;
-            frame.record_window_change_epoch(stamp);
-            frame.window_state_change = false;
-        }
-    }
-
-    eval.record_redisplay_selection();
-    Ok(Value::NIL)
+    redisplay_gnu::run(eval)
 }
 
 pub(crate) fn expect_optional_live_window_designator(
@@ -549,67 +168,7 @@ pub(crate) fn builtin_run_window_configuration_change_hook(
         return Ok(Value::NIL);
     };
     let frame_id = neovm_value::display_vocab::FrameId(fid);
-    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        return redisplay_gnu::run_configuration(eval, frame_id);
-    }
-    let Some(frame_state) = eval.frame_manager().get(frame_id) else {
-        return Ok(Value::NIL);
-    };
-
-    let hook_sym = hook_runtime::hook_symbol_by_id(eval, WINDOW_CONFIGURATION_CHANGE_HOOK.id());
-    let global_hook_value = eval
-        .variables()
-        .default_value(hook_sym)
-        .unwrap_or(Value::NIL);
-    let selected_window = frame_state.selected_window;
-    let window_ids = frame_state.window_list();
-    let hook_name = crate::emacs_core::intern::resolve_sym(hook_sym);
-    let saved = save_hook_caller_context(eval);
-
-    // The snapshot of the GLOBAL hook list is held in a Rust local across
-    // the per-window buffer-local hook runs (arbitrary Lisp); a local hook
-    // that setq-defaults or globally remove-hooks the variable unlinks the
-    // snapshot from its obarray root, and a GC frees the conses before the
-    // final global run walks them. One root for the snapshot preserves the
-    // GNU behavior of running the pre-local-hooks snapshot.
-    let root_scope = eval.save_specpdl_roots();
-    eval.push_specpdl_root(global_hook_value);
-
-    let result = (|| -> EvalResult {
-        select_frame_window_for_hook_context(eval, frame_id, selected_window)?;
-        for window_id in &window_ids {
-            let Some(buffer_id) = window_buffer_id_in_state(eval, frame_id, *window_id) else {
-                continue;
-            };
-            let has_local_hook = eval
-                .edit
-                .buffers
-                .get(buffer_id)
-                .and_then(|buffer| buffer.get_buffer_local_binding(hook_name))
-                .is_some();
-            if !has_local_hook {
-                continue;
-            }
-            select_frame_window_for_hook_context(eval, frame_id, *window_id)?;
-            let Some(local_hook_value) = eval
-                .edit
-                .buffers
-                .current_buffer()
-                .and_then(|buffer| buffer.buffer_local_value(hook_name))
-            else {
-                continue;
-            };
-            let _ = hook_runtime::run_hook_value(eval, hook_sym, local_hook_value, &[], false)?;
-            select_frame_window_for_hook_context(eval, frame_id, selected_window)?;
-        }
-        let _ = hook_runtime::run_hook_value(eval, hook_sym, global_hook_value, &[], false)?;
-        Ok(Value::NIL)
-    })();
-
-    eval.restore_specpdl_roots(root_scope);
-    let restore_result = restore_hook_caller_context(eval, saved);
-    result?;
-    restore_result
+    redisplay_gnu::run_configuration(eval, frame_id)
 }
 
 /// Lisp entry (`run-window-scroll-functions`).  Argument validation stays in
@@ -628,50 +187,11 @@ pub(crate) fn builtin_run_window_scroll_functions(
 }
 
 #[derive(Clone, Copy)]
-struct HookCallerContextState {
-    selected_frame_id: Option<neovm_value::display_vocab::FrameId>,
-    selected_window_id: Option<neovm_edit::emacs_core::display_metrics::WindowId>,
-    current_buffer_id: Option<crate::buffer::BufferId>,
-}
-
-#[derive(Clone, Copy)]
 struct LiveWindowHookState {
     window_id: neovm_edit::emacs_core::display_metrics::WindowId,
     buffer_id: crate::buffer::BufferId,
     bounds: neovm_edit::emacs_core::display_metrics::Rect,
 }
-
-#[derive(Clone)]
-struct FrameWindowHookPlan {
-    frame_id: neovm_value::display_vocab::FrameId,
-    frame_buffer_change: bool,
-    frame_size_change: bool,
-    frame_selected_window_change: bool,
-    frame_state_change: bool,
-    /// GNU `run_window_change_functions` runs
-    /// `run_window_configuration_change_hook' when a frame's configuration
-    /// changed, i.e. `frame_size_change || window_deleted'
-    /// (`src/window.c:4308-4312`).
-    frame_configuration_change: bool,
-    local_buffer_windows: Vec<neovm_edit::emacs_core::display_metrics::WindowId>,
-    local_size_windows: Vec<neovm_edit::emacs_core::display_metrics::WindowId>,
-    local_selection_windows: Vec<neovm_edit::emacs_core::display_metrics::WindowId>,
-    local_state_windows: Vec<neovm_edit::emacs_core::display_metrics::WindowId>,
-}
-
-static WINDOW_BUFFER_CHANGE_FUNCTIONS: WellKnown = WellKnown::WindowBufferChangeFunctions;
-
-static WINDOW_SIZE_CHANGE_FUNCTIONS: WellKnown = WellKnown::WindowSizeChangeFunctions;
-
-static WINDOW_SELECTION_CHANGE_FUNCTIONS: WellKnown = WellKnown::WindowSelectionChangeFunctions;
-
-static WINDOW_STATE_CHANGE_FUNCTIONS: WellKnown = WellKnown::WindowStateChangeFunctions;
-
-static WINDOW_STATE_CHANGE_HOOK: WellKnown = WellKnown::WindowStateChangeHook;
-
-static WINDOW_CONFIGURATION_CHANGE_HOOK: WellKnown = WellKnown::WindowConfigurationChangeHook;
-
-static INHIBIT_REDISPLAY: WellKnown = WellKnown::InhibitRedisplay;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DisconnectedWindowPoint {
@@ -1748,11 +1268,10 @@ pub(crate) fn set_window_configuration_with_options(
             if options.minibuffer_window == MinibufferWindowRestoration::RestoreSaved {
                 frame.minibuffer_window = snapshot.minibuffer_window;
                 frame.minibuffer_leaf = snapshot.minibuffer_leaf;
-            } else if crate::emacs_core::eval::gnu_redisplay_hooks_enabled()
-                && snapshot
-                    .minibuffer_leaf
-                    .as_ref()
-                    .is_some_and(|mini| frame.minibuffer_window == Some(mini.id()))
+            } else if snapshot
+                .minibuffer_leaf
+                .as_ref()
+                .is_some_and(|mini| frame.minibuffer_window == Some(mini.id()))
             {
                 // DONT-SET-MINIWINDOW keeps its live source, not its geometry.
                 // `prepare` preserved that source on the restored saved leaf.

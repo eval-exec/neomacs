@@ -2149,6 +2149,9 @@ pub(crate) fn builtin_self_insert_command(eval: &mut Context, args: Vec<Value>) 
             Value::NIL,
         );
     }
+    // GNU `Fself_insert_command` (`src/cmds.c:300`) hides the mouse pointer
+    // on the selected graphical frame when `make-pointer-invisible` is non-nil.
+    eval.make_selected_frame_pointer_invisible();
     Ok(Value::NIL)
 }
 

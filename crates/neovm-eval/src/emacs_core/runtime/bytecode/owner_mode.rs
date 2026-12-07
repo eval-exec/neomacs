@@ -43,6 +43,7 @@
 use super::chunk::ByteCodeFunction;
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
+use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
 use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
 use neovm_value::error::Flow;
 use neovm_value::intern::SymId;
@@ -144,9 +145,40 @@ pub(crate) trait OwnerVmPort {
     fn lifecycle_closing(&mut self) -> bool;
 
     /// Whether a byte-code callee whose iterative admission is already known
-    /// may run owner-locally: every opcode in the owner-local set, no
-    /// captured environment.
-    fn admits_callee(&mut self, code: &ByteCodeFunction) -> bool;
+    /// may run owner-locally (every opcode in the owner-local set, no
+    /// captured environment), read without writing: `Cold` when its memo for
+    /// the admission policy in force is not written yet.
+    fn admits_callee(&mut self, code: &ByteCodeFunction) -> CalleeAdmission;
+
+    /// Under a ticket: memoize the callee's owner-local admission for the
+    /// policy in force, so the next classification between tickets reads it.
+    fn warm_callee(&mut self, code: &ByteCodeFunction);
+
+    /// A new cons `(CAR . CDR)` from the owner's allocation book, between
+    /// tickets (ALLOCATION A1). `None`: the book missed (and asked for a
+    /// reserve), so the caller takes the ticket and allocates serially.
+    fn alloc_cons(&mut self, car: Value, cdr: Value) -> Option<Value>;
+
+    /// Whether the era runs `nmjit` for this owner (INTERPRETER step (3)).
+    #[cfg(feature = "jit")]
+    fn has_nmjit(&self) -> bool;
+
+    /// Run CALLEE's compiled loop on ARGS between tickets, if the era's
+    /// `nmjit` has one (or compiles one now, outside `RunAccess`). `None`:
+    /// nothing ran with an observable effect (no compiled loop, a deopt, an
+    /// unboxed float return), so the caller interprets the call from its
+    /// first instruction. `Some(Err)`: the native safepoint's publication or
+    /// stop was refused. The driver has published its cursor, so the call's
+    /// designator and ARGS are in CTX's roots; CALLEE (the resolved bytecode
+    /// object) is not, and the runner carries it with ARGS for the whole call
+    /// (`CarriedNmjitRoots`).
+    #[cfg(feature = "jit")]
+    fn try_nmjit(
+        &mut self,
+        ctx: &Context,
+        callee: Value,
+        args: &[Value],
+    ) -> Option<Result<Value, neovm_value::tagged::gc::RendezvousError>>;
 
     /// A `Call` took the ticket path, for this reason.
     fn note_call_escape(&mut self, escape: CallEscape);

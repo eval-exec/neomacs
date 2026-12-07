@@ -8,7 +8,8 @@
 #![forbid(unsafe_code)]
 
 use super::driver_core::{
-    self, Attempt, Batch, BatchVisitor, CustodyRefused, Head, KeeperOps, Refusal, Settle,
+    self, Attempt, Batch, BatchVisitor, CustodyRefused, Head, KeeperOps, ParkedOwner, Refusal,
+    RingWaiter, Settle,
 };
 pub(crate) use super::driver_core::{CollectRefusal, LendDrop};
 use super::keeper_custody::{
@@ -26,7 +27,28 @@ use neovm_value::tagged::gc::{
 };
 use neovm_value::tagged::transport::SharedRoot;
 use std::num::NonZeroU64;
+#[cfg(test)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+#[cfg(test)]
+static ALLOW_CONCURRENT_WORLD_TICKET_FOR_TEST: AtomicBool = AtomicBool::new(false);
+
+/// Test-only out-of-stop World-ticket hook (`PARALLEL-IN-HOSTED-r6` §5 P1 row 3(a),
+/// §7 A1/A7): when enabled, `Between::lend_world` completes the keeper stop
+/// immediately after cutting Main's `WorldTurn` so detached parallel owners
+/// execute turn-free reads truly concurrently with Main's World mutations.
+/// GC collections still stop every owner via `stop_within` (A7).
+#[cfg(test)]
+pub(crate) fn set_allow_concurrent_world_ticket_for_test(allow: bool) -> bool {
+    ALLOW_CONCURRENT_WORLD_TICKET_FOR_TEST.swap(allow, Ordering::AcqRel)
+}
+
+#[cfg(test)]
+#[inline]
+fn allow_concurrent_world_ticket_for_test() -> bool {
+    ALLOW_CONCURRENT_WORLD_TICKET_FOR_TEST.load(Ordering::Acquire)
+}
 
 /// Owner or Baton group -> keeper.
 pub(crate) type KeeperMsg = driver_core::KeeperMsg<
@@ -150,7 +172,17 @@ impl<'k, 'service, 'heap> KeeperOps for &'k KeeperEra<'service, 'heap> {
     ) -> Result<CollectionReport, RendezvousError> {
         let report = self.collect_requested(stopped)?;
         self.reclaim_grace_stopped(stopped);
+        self.service_owner_reserves_stopped(stopped, true);
+        #[cfg(test)]
+        self.grant_test_owner_reserves(stopped);
         Ok(report)
+    }
+
+    #[inline(always)]
+    fn before_complete_empty(self, stopped: &mut AllStopped<'k>) {
+        if self.has_pending_owner_reserve_work() {
+            self.service_owner_reserves_stopped(stopped, false);
+        }
     }
 
     fn complete_empty(stopped: AllStopped<'k>) -> Result<(), RendezvousError> {
@@ -169,9 +201,16 @@ impl<'k, 'service, 'heap> KeeperOps for &'k KeeperEra<'service, 'heap> {
         if self.has_pending_grace_work() {
             self.reclaim_grace_stopped(&mut stopped);
         }
+        if self.has_pending_owner_reserve_work() {
+            self.service_owner_reserves_stopped(&stopped, false);
+        }
         with_stop_scope(|scope| {
             let keeper = StoppedKeeper::from_scope(scope, stopped)
                 .map_err(|(_scope, _stopped, reason)| Breach::Rendezvous(reason))?;
+            #[cfg(test)]
+            if allow_concurrent_world_ticket_for_test() {
+                return visitor.visit(ConcurrentWorldBatch::Live(Between::Fresh(keeper)));
+            }
             visitor.visit(Between::Fresh(keeper))
         })
     }
@@ -299,6 +338,150 @@ impl<'s, 'k, 'service, 'heap> Batch<&'k KeeperEra<'service, 'heap>> for Between<
     }
 }
 
+/// Test-only `Batch` policy wrapper injected once in `KeeperOps::with_batch`
+/// when `allow_concurrent_world_ticket_for_test()` is armed: keeps the
+/// production `Between` state machine free of `#[cfg(test)]` variants while
+/// letting P1 atomicity rows run detached parallel readers concurrently with
+/// Main's World mutations. GC collections still stop every owner via
+/// `stop_within` on the next batch (A7).
+#[cfg(test)]
+enum ConcurrentWorldBatch<'s, 'era> {
+    Live(Between<'s, 'era>),
+    Completed,
+}
+
+#[cfg(test)]
+enum ConcurrentWorldGrant {
+    Live(SerialGrant),
+    RetiredEarly,
+}
+
+#[cfg(test)]
+struct ConcurrentWorldHeld<'s, 'era> {
+    keeper: ConcurrentWorldBatch<'s, 'era>,
+    cut: WorldTurnIdentity,
+}
+
+#[cfg(test)]
+impl<'s, 'k, 'service, 'heap> Batch<&'k KeeperEra<'service, 'heap>>
+    for ConcurrentWorldBatch<'s, 'k>
+{
+    type Ready = KeeperReadyRequest<'s>;
+    type Grant = ConcurrentWorldGrant;
+    type Held = SerialLendHeld<'s, 'k>;
+    type WorldHeld = ConcurrentWorldHeld<'s, 'k>;
+
+    fn head(&self) -> Result<Option<Head<MutatorKey>>, RendezvousError> {
+        match self {
+            Self::Live(inner) => inner.head(),
+            Self::Completed => Ok(None),
+        }
+    }
+
+    fn ready(&self, receipt: PublishedOwner) -> Result<KeeperReadyRequest<'s>, RendezvousError> {
+        match self {
+            Self::Live(inner) => inner.ready(receipt),
+            Self::Completed => Err(RendezvousError::Publication),
+        }
+    }
+
+    fn grant_for(
+        &mut self,
+        ready: &KeeperReadyRequest<'s>,
+    ) -> Result<Option<ConcurrentWorldGrant>, RendezvousError> {
+        match self {
+            Self::Live(inner) => Ok(inner.grant_for(ready)?.map(ConcurrentWorldGrant::Live)),
+            Self::Completed => Ok(None),
+        }
+    }
+
+    fn grant_group(&mut self) -> Result<Option<ConcurrentWorldGrant>, RendezvousError> {
+        let Self::Live(inner) = self else {
+            return Ok(None);
+        };
+        let Some(grant) = inner.grant_group()? else {
+            return Ok(None);
+        };
+        match inner {
+            Between::Fresh(keeper) => keeper.retire(grant)?,
+            Between::Restored(keeper) => keeper.retire(grant)?,
+        }
+        Ok(Some(ConcurrentWorldGrant::RetiredEarly))
+    }
+
+    fn lend(
+        self,
+        ready: KeeperReadyRequest<'s>,
+    ) -> Result<(StoppedSerialTicket, SerialLendHeld<'s, 'k>), CustodyRefused> {
+        match self {
+            Self::Live(inner) => inner.lend(ready),
+            Self::Completed => Err(CustodyRefused),
+        }
+    }
+
+    fn settle(
+        held: SerialLendHeld<'s, 'k>,
+        returned: ReturnedSerialTicket,
+        grant: ConcurrentWorldGrant,
+    ) -> Result<Self, Settle<RendezvousError>> {
+        let ConcurrentWorldGrant::Live(grant) = grant else {
+            return Err(Settle::Retire(RendezvousError::Publication));
+        };
+        Between::settle(held, returned, grant).map(Self::Live)
+    }
+
+    fn lend_world(self) -> Result<(WorldTurn, ConcurrentWorldHeld<'s, 'k>), CustodyRefused> {
+        let Self::Live(mut inner) = self else {
+            return Err(CustodyRefused);
+        };
+        let (turn, cut) = match &mut inner {
+            Between::Fresh(keeper) => (keeper.cut_world_turn(), keeper.world_identity()),
+            Between::Restored(keeper) => (keeper.cut_world_turn(), keeper.world_identity()),
+        };
+        // Complete the stop right after cutting Main's WorldTurn so detached
+        // parallel owners resume and execute turn-free reads concurrently with
+        // Main's World mutations.
+        inner.complete().map_err(|_| CustodyRefused)?;
+        Ok((
+            turn,
+            ConcurrentWorldHeld {
+                keeper: Self::Completed,
+                cut,
+            },
+        ))
+    }
+
+    fn settle_world(
+        held: ConcurrentWorldHeld<'s, 'k>,
+        returned: WorldReturned,
+        grant: ConcurrentWorldGrant,
+    ) -> Result<Self, Settle<RendezvousError>> {
+        if returned.identity() != held.cut {
+            return Err(Settle::NotTheTicketCut);
+        }
+        match (held.keeper, grant) {
+            (Self::Completed, ConcurrentWorldGrant::RetiredEarly) => Ok(Self::Completed),
+            (Self::Live(inner), ConcurrentWorldGrant::Live(grant)) => Between::settle_world(
+                WorldLendHeld {
+                    keeper: inner,
+                    cut: held.cut,
+                },
+                returned,
+                grant,
+            )
+            .map(Self::Live),
+            _ => Err(Settle::Retire(RendezvousError::Publication)),
+        }
+    }
+
+    fn complete(self) -> Result<(), RendezvousError> {
+        match self {
+            Self::Live(inner) => inner.complete(),
+            Self::Completed => Ok(()),
+        }
+    }
+}
+
 /// A contended gate, for the owner's own retries.
 fn busy(error: RendezvousError) -> bool {
     error == RendezvousError::Busy
@@ -347,6 +530,9 @@ pub(crate) struct ChannelPort<'era> {
     inbox: mpsc::Sender<KeeperMsg>,
     grants: mpsc::Receiver<GrantMsg>,
     publishing_owners: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The era's ring waiter, where a safepoint park is counted
+    /// ([`ParkSignal`]). `None` for a port a row builds without an era.
+    park_waiter: Option<std::sync::Arc<RingWaiter>>,
 }
 
 struct PublishingGuard<'a> {
@@ -365,6 +551,70 @@ impl Drop for PublishingGuard<'_> {
         self.counter
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
+}
+
+/// What an owner raises while a safepoint poll has it parked on a stop
+/// (`Mutator::poll` published for the stop and waits in `restore_wait`),
+/// lent with the running Mutator by [`ChannelPort::running_mutator_with_park`].
+///
+/// A stop the keeper holds for a Baton-group interval (`Driver::serve_group`)
+/// ends only when the group gives its turn back, and an owner parked on it
+/// cannot request anything. The park is counted on the era's
+/// [`RingWaiter`] (`RingWaiter::park_owner`), which Main's explicit switch
+/// points read: a Main `thread-yield` then ends its interval and the stop is
+/// released, as GNU's `thread-yield` lets another thread run (thread.c
+/// `thread_yield_callback`). Main's quit polls do not read it.
+pub(crate) struct ParkSignal<'p> {
+    waiter: Option<&'p RingWaiter>,
+}
+
+impl<'p> ParkSignal<'p> {
+    /// The owner is about to park for a stop. The returned guard keeps the
+    /// count until it drops, on the owner's return from the park or on
+    /// unwind. A port with no era waiter (a row that builds its own port)
+    /// counts nothing.
+    pub(crate) fn parking(&self) -> ParkingGuard<'p> {
+        ParkingGuard {
+            _parked: self.waiter.map(RingWaiter::park_owner),
+        }
+    }
+
+    /// Run one safepoint poll on TARGET with this signal raised from the
+    /// first call of the poll's batch (the stop path: the gate confirmed a
+    /// targeting epoch, the owner is about to acknowledge and park) until
+    /// the poll returns or unwinds. A poll that never calls its batch (the
+    /// fast path, or a non-targeting stop) counts nothing.
+    pub(crate) fn poll<T, R>(
+        &self,
+        target: T,
+        poll: impl FnOnce(T, &mut dyn FnMut() -> Result<Vec<SharedRoot>, RendezvousError>) -> R,
+        mut roots: impl FnMut() -> Result<Vec<SharedRoot>, RendezvousError>,
+    ) -> R {
+        let mut parked = None;
+        let mut publish = || {
+            if parked.is_none() {
+                parked = Some(self.parking());
+            }
+            roots()
+        };
+        let outcome = poll(target, &mut publish);
+        drop(parked);
+        outcome
+    }
+
+    /// A signal over WAITER, for rows that drive it without an era.
+    #[cfg(test)]
+    pub(crate) fn for_test(waiter: &'p RingWaiter) -> Self {
+        Self {
+            waiter: Some(waiter),
+        }
+    }
+}
+
+/// An owner parked for a stop, counted on the era's [`RingWaiter`] (see
+/// [`ParkSignal::parking`]). Dropping it ends the count.
+pub(crate) struct ParkingGuard<'p> {
+    _parked: Option<ParkedOwner<'p>>,
 }
 
 /// How many times one request republishes before it refuses with `Retry`.
@@ -386,7 +636,15 @@ impl<'era> ChannelPort<'era> {
             inbox,
             grants,
             publishing_owners,
+            park_waiter: None,
         }
+    }
+
+    /// Count this owner's safepoint parks on the era's ring waiter
+    /// ([`ParkSignal`]).
+    pub(crate) fn with_park_waiter(mut self, waiter: Option<std::sync::Arc<RingWaiter>>) -> Self {
+        self.park_waiter = waiter;
+        self
     }
 
     /// The owner is done: tell the keeper and hand the mutator back for its
@@ -585,6 +843,30 @@ impl<'era> ChannelPort<'era> {
         (!self.native).then_some(&mut self.mutator)
     }
 
+    /// A read-only view of this owner's Mutator, valid in any mode,
+    /// including native-stopped under a ticket. The closed-book verify
+    /// (ALLOCATION A1) reads only the Mutator's key and its atomically
+    /// published active book id.
+    pub(crate) fn mutator_view(&self) -> &Mutator<'era> {
+        &self.mutator
+    }
+
+    /// [`Self::running_mutator`] with the owner's [`ParkSignal`], for a
+    /// safepoint poll that may park on a stop.
+    pub(crate) fn running_mutator_with_park(
+        &mut self,
+    ) -> Option<(&mut Mutator<'era>, ParkSignal<'_>)> {
+        if self.native {
+            return None;
+        }
+        Some((
+            &mut self.mutator,
+            ParkSignal {
+                waiter: self.park_waiter.as_deref(),
+            },
+        ))
+    }
+
     /// [`KeeperPort::request_turn`] publishing `roots` (the owner's
     /// `FrameArena` scan) as the native-stopped root set for the stop that
     /// lends the ticket.
@@ -653,12 +935,15 @@ impl KeeperPort for ChannelPort<'_> {
         });
     }
 
-    fn request_turn(&mut self) -> Result<(Grant, ChannelLend), PortRefusal> {
+    fn request_turn_rootless(
+        &mut self,
+        _witness: &super::serial_park::RootlessTurnWitness,
+    ) -> Result<(Grant, ChannelLend), PortRefusal> {
         // `with_published_receipt_roots` holds `PublishingGuard` across
         // `leave_native()`, `publish_native_owner()`, and enqueuing
-        // `KeeperMsg::Request` in `inbox`. A ticket requested from a serial
-        // park publishes no owner-local roots: the parked Context's private
-        // roots are already in the `TransportRootTable`.
+        // `KeeperMsg::Request` in `inbox`. The typed `RootlessTurnWitness`
+        // proves no unrooted Lisp `Value` is held outside `TransportRootTable`
+        // (PARALLEL-IN-HOSTED-r6 §2.2 X1, §7 A6).
         self.request_turn_with_roots(&[])
     }
 

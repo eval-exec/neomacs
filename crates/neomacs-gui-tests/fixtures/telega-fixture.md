@@ -73,8 +73,8 @@ cargo run -p neomacs-infra --bin infra -- packages preflight telega@20261002.170
 # Protocol/scenario/mock unit tests.
 cargo nextest run -p neomacs-gui-tests --lib telega
 
-# Private GUI integration (needs target/release/neomacs).
-cargo build --release -p neomacs --bin neomacs
+# Private GUI integration (needs target/release-fast/neomacs).
+cargo xtask fresh-build --profile release-fast
 cargo nextest run -p neomacs-gui-tests --test telega_fixture_gui
 
 # Focused slices.

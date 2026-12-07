@@ -108,6 +108,10 @@ impl Context {
     /// 3. Cons → special form / macro / function call
     #[inline(never)]
     pub fn eval_sub(&mut self, form: Value) -> EvalResult {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "eval_sub entered while Main is marked idle in read_char (#18052 S4)"
+        );
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
         match self.try_eval_atom_undispatched(form) {
             Some(result) => self.dispatch_signal_result_if_needed(result),
@@ -124,6 +128,9 @@ impl Context {
     pub(super) fn try_eval_atom_undispatched(&self, form: Value) -> Option<EvalResult> {
         if form.is_cons() {
             return None;
+        }
+        if form.is_nil() {
+            return Some(Ok(self.eval_nil_constant_fast()));
         }
         #[cfg(debug_assertions)]
         let collections_before_lookup = self.tagged_heap.gc_collections();
@@ -792,24 +799,31 @@ impl Context {
         // Its callee receives every slot, including NIL suffixes and any
         // live argument forms spliced in during earlier evaluation.
         for _ in 0..max_args {
-            let arg_form = if cursor.is_cons() {
-                cursor.cons_car()
+            if cursor.is_cons() {
+                let arg_form = cursor.cons_car();
+                let arg_val = self.eval_call_arg(arg_form, cursor_slot, cursor)?;
+                self.bc_buf.push(arg_val);
+                // CURRENT remains a cons across child evaluation. Its contents
+                // can change, so read the observed CDR only AFTER the child.
+                cursor = cursor.cons_cdr();
             } else if cursor.is_nil() {
-                Value::NIL
+                // GNU eval.c:2686-2689 evaluates omitted fixed-subr slots as
+                // `eval_sub(Qnil)`, consulting the lexical environment first
+                // (so a crafted `((nil . val))` binding applies to every
+                // omitted slot) before reading dynamic `nil`. While GNU treats
+                // canonical `nil` as a constant, `eval_nil_constant_fast` checks
+                // `LexenvConstant::Nil`'s dedicated unevictable cache slot
+                // (`slot 14`) inline and then reads `NIL_SYM_ID`'s plain cell
+                // directly so Neomacs's preserved dynamic `(lambda (nil) nil)`
+                // shadowing stays intact without entering `eval_symbol_by_id`
+                // or `find_symbol_value_by_id`, and cannot collect, run Lisp,
+                // park, or signal.
+                let padding = self.eval_nil_constant_fast();
+                self.bc_buf.resize(first_arg + max_args, padding);
+                break;
             } else {
                 return Err(self.listp_error(cursor));
-            };
-            let arg_val = self.eval_call_arg(arg_form, cursor_slot, cursor)?;
-            self.bc_buf.push(arg_val);
-            // Fixed SUBRP eval.c:2689 reads the next cdr AFTER eval,
-            // including slots omitted from the original source call.
-            cursor = if cursor.is_cons() {
-                cursor.cons_cdr()
-            } else if cursor.is_nil() {
-                Value::NIL
-            } else {
-                return Err(self.listp_error(cursor));
-            };
+            }
         }
         // Errors leave the cursor for the owning caller's frame retirement.
         self.bc_buf[cursor_slot] = Value::NIL;

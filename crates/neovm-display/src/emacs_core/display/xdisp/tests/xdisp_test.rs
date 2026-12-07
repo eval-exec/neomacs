@@ -8406,6 +8406,59 @@ fn declining_fontification_hook_advances_by_gnu_property_stops() {
     );
 }
 
+#[test]
+fn ensure_fontified_for_redisplay_unwinds_immediately_on_throw_outside_transaction() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    eval.register_subr(neovm_eval::emacs_core::subr::SubrSpec::new(
+        "f1-run-ensure-fontified",
+        neovm_eval::emacs_core::subr::NativeFn::ContextVec(|ctx, _args| {
+            let buffer = ctx
+                .edit
+                .buffers
+                .current_buffer_id()
+                .expect("current buffer");
+            ensure_fontified_for_redisplay(ctx, buffer, 0, 2000)?;
+            Ok(Value::symbol("no-throw"))
+        }),
+        neovm_eval::emacs_core::subr::SubrArity::new(0, Some(0)),
+    ));
+    let buffer = eval
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+    eval.edit
+        .buffers
+        .get_mut(buffer)
+        .expect("buffer")
+        .insert(&"a".repeat(2000));
+    eval.eval_str(
+        r#"(progn
+             (defvar f1-unit-calls 0)
+             (setq f1-unit-calls 0)
+             (setq fontification-functions
+                   (list (lambda (pos)
+                           (setq f1-unit-calls (1+ f1-unit-calls))
+                           (put-text-property pos (+ pos 100) 'fontified t)
+                           (throw 'f1-unit-tag f1-unit-calls)))))"#,
+    )
+    .expect("install throwing fontification hook");
+    let caught = eval
+        .eval_str("(catch 'f1-unit-tag (f1-run-ensure-fontified))")
+        .expect("catch should receive throw");
+    assert_eq!(
+        caught,
+        Value::fixnum(1),
+        "throw from fontification-functions must unwind immediately to catch"
+    );
+    assert_eq!(
+        eval.eval_str("f1-unit-calls").expect("count"),
+        Value::fixnum(1),
+        "fontification loop must stop after the first throw"
+    );
+}
+
 // Test wrong arity errors
 #[test]
 fn test_wrong_arity() {

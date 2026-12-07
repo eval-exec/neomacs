@@ -378,6 +378,9 @@ fn function_doc_or_error(func_val: Value) -> EvalResult {
             let doc = neovm_eval_doc_slot(func_val);
             Ok(if doc.is_string() { doc } else { Value::NIL })
         }
+        ValueKind::Veclike(VecLikeType::ModuleFunction) => Ok(func_val
+            .as_module_function()
+            .map_or(Value::NIL, |mf| mf.documentation())),
         _other => Err(signal(LispCondition::InvalidFunction, vec![func_val])),
     }
 }

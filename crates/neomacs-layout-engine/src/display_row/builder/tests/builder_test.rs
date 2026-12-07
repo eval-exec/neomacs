@@ -1504,7 +1504,7 @@ fn tab_advance_keeps_dired_filenames_on_one_stop_across_subpixel_pen_drift() {
     // `current_x' and `font->space_width' as integer pixels, so both source
     // positions are pixel 336 relative to the text origin and advance to the
     // same tab stop at absolute x=510.
-    let policy = DisplayTabPolicy::from_tab_width_and_stops(167.0, 1, &[]);
+    let policy = DisplayTabPolicy::from_origin_and_tab_width(167.0, 1);
     let main_position = DisplayRowPosition::new(503.400_3, 47);
     let main_test_position = DisplayRowPosition::new(503.000_27, 47);
 
@@ -1988,7 +1988,7 @@ fn display_row_progress_writer_uses_position_for_tabs() {
 fn display_row_progress_writer_uses_tab_policy_origin_for_pixel_tabs() {
     let mut row = neomacs_display_protocol::glyph_matrix::GlyphRow::new(GlyphRowRole::Text);
     let mut row_layout = layout();
-    row_layout.tab_policy = DisplayTabPolicy::from_tab_width_and_stops(96.0, 8, &[]);
+    row_layout.tab_policy = DisplayTabPolicy::from_origin_and_tab_width(96.0, 8);
     let mut writer = DisplayRowProgressWriter::new(
         &row_layout,
         &mut row,
@@ -2009,10 +2009,10 @@ fn display_row_progress_writer_uses_tab_policy_origin_for_pixel_tabs() {
 }
 
 #[test]
-fn display_row_progress_writer_uses_tab_policy_explicit_stops() {
+fn display_row_progress_writer_uses_tab_policy_origin_with_custom_tab_width() {
     let mut row = neomacs_display_protocol::glyph_matrix::GlyphRow::new(GlyphRowRole::Text);
     let mut row_layout = layout();
-    row_layout.tab_policy = DisplayTabPolicy::from_tab_width_and_stops(100.0, 8, &[4, 10]);
+    row_layout.tab_policy = DisplayTabPolicy::from_origin_and_tab_width(100.0, 4);
     let mut writer = DisplayRowProgressWriter::new(
         &row_layout,
         &mut row,
@@ -2871,4 +2871,25 @@ fn hscroll_cursor_admission_distinguishes_inherited_height_from_no_emission() {
             assert!(primitive.stretch_like);
         }
     }
+}
+
+#[test]
+fn display_row_glyph_checkpoint_restores_row_ending_flags() {
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    row.ends_in_newline_from_string = false;
+    row.ends_in_ellipsis = false;
+    let checkpoint = DisplayRowGlyphCheckpoint::capture(&row);
+
+    row.ends_in_newline_from_string = true;
+    row.ends_in_ellipsis = true;
+    checkpoint.restore(&mut row);
+
+    assert!(
+        !row.ends_in_newline_from_string,
+        "checkpoint restore must roll back ends_in_newline_from_string"
+    );
+    assert!(
+        !row.ends_in_ellipsis,
+        "checkpoint restore must roll back ends_in_ellipsis"
+    );
 }

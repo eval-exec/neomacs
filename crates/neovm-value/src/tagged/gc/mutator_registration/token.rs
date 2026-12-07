@@ -105,8 +105,14 @@ impl<'era> MutatorPermit<'era> {
                 self.registry.validate(&state, self.entry.key)?;
             }
             // All confined buffers are created HERE, never on the sender.
-            let local = OwnerGcState::new(heap, self.entry.young, self.root_capacity)
-                .map_err(RegistrationError::from)?;
+            let local = OwnerGcState::new(
+                heap,
+                self.entry.young,
+                self.root_capacity,
+                #[cfg(any(test, feature = "test-support", debug_assertions))]
+                self.registry.parallel_remembered.clone(),
+            )
+            .map_err(RegistrationError::from)?;
             let local = Box::new(local);
             let gate = self.registry.lock()?;
             let entry = self.registry.validate(&gate, self.entry.key)?;
@@ -285,6 +291,13 @@ impl<'owner, 'era> OwnerPublication<'owner, 'era> {
 }
 
 impl<'era> Mutator<'era> {
+    /// Active cons reserve book identity bound to this registration by the
+    /// keeper at grant time, or `0` when no lease is currently held.
+    #[inline]
+    pub(in crate::tagged::gc) fn active_cons_book_id(&self) -> u64 {
+        self.entry.active_cons_book_id.load(Ordering::Acquire)
+    }
+
     pub(super) fn check_thread(&self) -> Result<(), RegistrationError> {
         if self.thread != std::thread::current().id() {
             return Err(RegistrationError::WrongThread);

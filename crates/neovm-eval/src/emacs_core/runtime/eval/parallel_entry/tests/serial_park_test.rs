@@ -9,8 +9,8 @@ use super::super::serial_ticket::{
 };
 use super::super::serial_turn::{OwnerSerialState, TurnRefusal};
 use super::{
-    Collecting, Grant, KeeperPort, ParkedSerial, PortRefusal, SerialHome, TurnStartRefusal,
-    begin_turn, verify_serial_host_heap,
+    Collecting, Grant, KeeperPort, ParkedSerial, PortRefusal, RootlessTurnWitness, SerialHome,
+    TurnStartRefusal, begin_turn, verify_serial_host_heap,
 };
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::print::print_value;
@@ -91,7 +91,10 @@ impl KeeperPort for FakePort {
             .push(Seen::GiveBackToCollect(returned.identity().epoch.get()));
     }
 
-    fn request_turn(&mut self) -> Result<(Grant, ()), PortRefusal> {
+    fn request_turn_rootless(
+        &mut self,
+        _witness: &RootlessTurnWitness,
+    ) -> Result<(Grant, ()), PortRefusal> {
         if let Some(refusal) = self.refuse_next.take() {
             return Err(refusal);
         }
@@ -157,7 +160,7 @@ fn parked<'t, W>(
     wait: W,
 ) -> ParkedSerial<'t, Context, W> {
     let grant = port
-        .request_turn()
+        .request_turn_rootless(&RootlessTurnWitness::for_test())
         .ok()
         .expect("the first request is granted");
     let home = port.home;
@@ -192,7 +195,10 @@ fn refused<'t, W>(
 #[test]
 fn e52_a_park_gives_the_ticket_back_and_a_resume_runs_on_a_later_grant() {
     let (mut state, mut port) = dormant(7);
-    let grant = port.request_turn().ok().expect("granted");
+    let grant = port
+        .request_turn_rootless(&RootlessTurnWitness::for_test())
+        .ok()
+        .expect("granted");
     let home = port.home;
     let mut turn = begin_turn(&mut state, home, grant, &mut port, standalone)
         .ok()
@@ -244,7 +250,10 @@ fn e52_a_park_gives_the_ticket_back_and_a_resume_runs_on_a_later_grant() {
 #[test]
 fn l67c_a_collecting_turn_gives_the_ticket_back_to_collect_and_resumes_on_the_next_grant() {
     let (mut state, mut port) = dormant(7);
-    let grant = port.request_turn().ok().expect("granted");
+    let grant = port
+        .request_turn_rootless(&RootlessTurnWitness::for_test())
+        .ok()
+        .expect("granted");
     let home = port.home;
     let mut turn = begin_turn(&mut state, home, grant, &mut port, standalone)
         .ok()
@@ -375,7 +384,10 @@ fn e52_a_resume_while_another_owners_turn_is_live_gives_the_ticket_back() {
     let (mut second, mut second_port) = dormant(8);
     let parked = parked(&mut first, &mut port, "mutex");
 
-    let grant = second_port.request_turn().ok().expect("granted");
+    let grant = second_port
+        .request_turn_rootless(&RootlessTurnWitness::for_test())
+        .ok()
+        .expect("granted");
     let second_home = second_port.home;
     let other = begin_turn(
         &mut second,
@@ -424,7 +436,10 @@ fn l64_activation_closure_verifies_host_heap_on_begin_and_resume() {
 
     // Mismatch at begin_turn: verify_serial_host_heap refuses with WrongHeap,
     // gives the ticket back through its seat, and never installs a heap.
-    let grant = port.request_turn().ok().expect("grant 1");
+    let grant = port
+        .request_turn_rootless(&RootlessTurnWitness::for_test())
+        .ok()
+        .expect("grant 1");
     let home = port.home;
     let why = match begin_turn(
         &mut state,
@@ -446,7 +461,10 @@ fn l64_activation_closure_verifies_host_heap_on_begin_and_resume() {
 
     // Matching host heap enters the turn, parks, refuses a foreign host heap on
     // resume, and then resumes cleanly with the real host heap.
-    let grant = port.request_turn().ok().expect("grant 2");
+    let grant = port
+        .request_turn_rootless(&RootlessTurnWitness::for_test())
+        .ok()
+        .expect("grant 2");
     let mut turn = begin_turn(
         &mut state,
         home,
@@ -502,7 +520,10 @@ impl KeeperPort for CollectScopeFakePort {
     ) {
     }
 
-    fn request_turn(&mut self) -> Result<(Grant, ()), PortRefusal> {
+    fn request_turn_rootless(
+        &mut self,
+        _witness: &RootlessTurnWitness,
+    ) -> Result<(Grant, ()), PortRefusal> {
         self.generation += 1;
         self.epoch += 1;
         let generation = nonzero(self.generation);
@@ -556,7 +577,10 @@ fn l67c_nit1_active_serial_collect_scope_refuses_same_address_same_heap_foreign_
             generation: 0,
             epoch: 0,
         };
-        let grant = port.request_turn().ok().expect("grant");
+        let grant = port
+            .request_turn_rootless(&RootlessTurnWitness::for_test())
+            .ok()
+            .expect("grant");
         let mut live = begin_turn(&mut state, home, grant, &mut port, |_| {
             Ok::<(), Infallible>(())
         })

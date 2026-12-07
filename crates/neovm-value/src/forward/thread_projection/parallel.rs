@@ -65,7 +65,7 @@ impl ThreadProjectionTable {
         let descriptor: &'static ThreadProjectionDescriptor =
             slot.write(ThreadProjectionDescriptor {
                 header: LispBufferObjFwd {
-                    ty: super::super::LispFwdType::BufferObj,
+                    ty: super::super::FwdHeaderKind::BufferObj,
                     offset: THREAD_PROJECTION_OFFSET,
                     local_flags_idx: -1,
                     predicate: crate::value::buffer_vocab::BufferSlotPredicate::Unrestricted,
@@ -75,6 +75,7 @@ impl ThreadProjectionTable {
                 plain: super::super::new_objfwd(value),
                 arm: std::cell::Cell::new(CanonicalArm::Plain),
                 host_projected: false,
+                is_quit_flag: false,
             });
         self.issued.push(descriptor);
         Ok(descriptor)

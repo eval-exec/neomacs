@@ -17,25 +17,21 @@ pub(crate) fn run_inline_subr_kinds_follow_the_gnu_inline_opcode_shape_fixture(
     assert_eq!(kind("point-min"), InlineSubrKind::PointMin);
     assert_eq!(kind("point-max"), InlineSubrKind::PointMax);
     assert_eq!(kind("current-buffer"), InlineSubrKind::CurrentBuffer);
-    assert_eq!(kind("aset"), InlineSubrKind::Generic);
-    assert_eq!(kind("fillarray"), InlineSubrKind::Generic);
     for name in [
+        "aset",
+        "fillarray",
         "car",
         "char-after",
         "goto-char",
         "widen",
         "bolp",
         "get-char-property",
+        "maphash",
+        "garbage-collect",
     ] {
         assert_eq!(kind(name), InlineSubrKind::Direct, "{name}");
     }
-    for name in [
-        "re-search-forward",
-        "put-text-property",
-        "maphash",
-        "garbage-collect",
-        "no-such-subr-xyz",
-    ] {
+    for name in ["re-search-forward", "put-text-property", "no-such-subr-xyz"] {
         assert_eq!(kind(name), InlineSubrKind::Generic, "{name}");
     }
 

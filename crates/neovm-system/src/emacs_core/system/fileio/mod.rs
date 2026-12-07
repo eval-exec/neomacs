@@ -35,7 +35,7 @@ use neovm_value::heap_types::LispString;
 use neovm_eval::emacs_core::eval::AutoSaveNativeWritePolicy;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::ShutdownPhase;
-use neovm_value::error::{EvalResult, Flow, signal};
+use neovm_value::error::{EvalResult, Flow, RetainedLispValue, signal};
 use neovm_value::intern::WellKnown;
 use neovm_value::intern::{intern, resolve_sym};
 use neovm_value::value::{Value, ValueKind, VecLikeType, eq_value, list_to_vec};
@@ -75,7 +75,6 @@ pub(crate) mod directory_stream;
 /// string type this conversion binds; the system layer re-exports it.
 pub use neovm_edit::emacs_core::file_name::lisp_file_name_to_path_buf;
 
-#[cfg(any(test, feature = "test-support"))]
 use neovm_edit::emacs_core::edit_host::EditHost;
 #[cfg(any(test, feature = "test-support"))]
 use neovm_text::emacs_core::text_host::TextHost;
@@ -758,10 +757,20 @@ pub mod test_support {
             coding_system_for_read
                 .filter(|name| !name.is_empty())
                 .map(intern),
+            neovm_text::encoding::FileDecodeTarget::Text,
         )
-        .map(|decoded| DecodedFileContentsForTest {
-            text: decoded.text,
-            coding: resolve_sym(decoded.coding).to_owned(),
+        .map(|decoded| match decoded {
+            neovm_text::encoding::DecodedFileBytes::Text {
+                text,
+                coding_system,
+                ..
+            } => DecodedFileContentsForTest {
+                text,
+                coding: resolve_sym(coding_system).to_owned(),
+            },
+            neovm_text::encoding::DecodedFileBytes::AlreadyInserted { .. } => {
+                unreachable!("text-only test facade does not select a gap destination")
+            }
         })
     }
 }
@@ -4910,6 +4919,111 @@ fn signal_and_insert_file_replace_text(
     Ok(())
 }
 
+/// Replacement point is a live marker through the conversion pipeline.
+/// GNU records restore_point_unwind before replacing (fileio.c:4214-4220),
+/// then restores it only when the complete file operation unwinds.
+struct FileReplaceResult {
+    inserted_chars: i64,
+    point: RetainedLispValue,
+}
+
+fn capture_file_replace_point(
+    eval: &mut Context,
+    current_id: BufferId,
+) -> Result<RetainedLispValue, Flow> {
+    neovm_edit::emacs_core::marker::make_registered_point_marker(&mut eval.edit.buffers, current_id)
+        .map(RetainedLispValue::from)
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))
+}
+
+fn defer_file_replace_point(
+    eval: &mut Context,
+    current_id: BufferId,
+    inserted_chars: i64,
+    pipeline_origin: EmacsBytePos,
+) -> Result<FileReplaceResult, Flow> {
+    let point = capture_file_replace_point(eval, current_id)?;
+    eval.edit
+        .buffers
+        .goto_buffer_emacs_byte_pos(current_id, pipeline_origin)
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    Ok(FileReplaceResult {
+        inserted_chars,
+        point,
+    })
+}
+
+fn restore_file_replace_point(
+    eval: &mut Context,
+    point: Option<RetainedLispValue>,
+) -> Result<(), Flow> {
+    let Some(point) = point else { return Ok(()) };
+    // Call the primitive directly, as GNU restore_point_unwind calls
+    // Fgoto_char rather than the Lisp symbol's possibly replaced function.
+    let restored = neovm_edit::emacs_core::buffer::builtin_goto_char_1(eval, *point.as_ref());
+    let detached = neovm_edit::emacs_core::marker::builtin_set_marker_in_view(
+        &mut neovm_edit::buffer::BufferManagerMut::new(&mut eval.edit.buffers),
+        &[*point.as_ref(), Value::NIL],
+    );
+    restored?;
+    detached?;
+    Ok(())
+}
+
+/// When the entire decoded file matches the accessible buffer's prefix,
+/// GNU only deletes the remaining tail (fileio.c:4484-4491,4776-4789).
+/// Point follows that deletion and its hooks until the outer file operation
+/// restores the original live marker; there is no middle-insertion origin.
+fn replace_accessible_file_prefix(
+    eval: &mut Context,
+    current_id: BufferId,
+    delete_range: EmacsByteRange,
+    signal_hooks: bool,
+    hide_visited_file_name_during_replace: bool,
+) -> Result<FileReplaceResult, Flow> {
+    // Own point before any filename-binding watchers or modification hooks.
+    // After successful return the outer callback pipeline owns its cleanup.
+    let point = capture_file_replace_point(eval, current_id)?;
+    let specpdl_count = eval.specpdl().len();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let deletion = (|| -> Result<i64, Flow> {
+            if !delete_range.is_empty() && hide_visited_file_name_during_replace {
+                eval.try_specbind_or_unwind_to(
+                    specpdl_count,
+                    intern("buffer-file-name"),
+                    Value::NIL,
+                )?;
+            }
+            signal_and_delete_file_replace_region(eval, current_id, delete_range, signal_hooks)?;
+            Ok(0)
+        })();
+        finish_inserted_count_scope(eval, specpdl_count, deletion)
+    }));
+    match result {
+        Ok(Ok(inserted_chars)) => Ok(FileReplaceResult {
+            inserted_chars,
+            point,
+        }),
+        Ok(Err(flow)) => {
+            restore_file_replace_point(eval, Some(point))?;
+            Err(flow)
+        }
+        Err(panic) => {
+            // Match callback containment elsewhere: discard native unwind
+            // storage without running more Lisp binding watchers, retain the
+            // original panic, and detach the point marker before resuming.
+            eval.discard_specpdl_to(specpdl_count);
+            if let Err(restore_error) = restore_file_replace_point(eval, Some(point)) {
+                tracing::error!(
+                    ?restore_error,
+                    "point restoration failed during prefix file replacement panic"
+                );
+            }
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
+
 /// Returns the *net* number of characters inserted after eliding the
 /// unchanged head/tail affixes, matching GNU's final `inserted = PT - temp`
 /// in the REPLACE branch of `Finsert_file_contents` (fileio.c).  When the new
@@ -4920,7 +5034,7 @@ fn replace_accessible_portion_for_insert_file_contents(
     text: &LispString,
     signal_hooks: bool,
     hide_visited_file_name_during_replace: bool,
-) -> Result<i64, Flow> {
+) -> Result<FileReplaceResult, Flow> {
     let (
         accessible_range,
         accessible_start_char,
@@ -4958,18 +5072,17 @@ fn replace_accessible_portion_for_insert_file_contents(
         prefix,
     );
 
-    if prefix == old_bytes.len() && prefix == new_bytes.len() {
-        restore_point_after_file_replace(
-            &mut eval.edit.buffers,
+    if prefix == new_bytes.len() {
+        return replace_accessible_file_prefix(
+            eval,
             current_id,
-            old_point_char,
-            accessible_start_char + char_count_for_lisp_string_byte_prefix(&old_text, prefix),
-            accessible_end_char - char_count_for_lisp_string_byte_prefix(&old_text, suffix),
-            text.schars(),
-        )?;
-        // Byte-identical content: GNU elides both affixes entirely, so the
-        // net inserted count reported by `(FILE INSERTED)` is 0.
-        return Ok(0);
+            EmacsByteRange::new(
+                accessible_range.start().add_len(EmacsByteLen::new(prefix)),
+                accessible_range.end(),
+            ),
+            signal_hooks,
+            hide_visited_file_name_during_replace,
+        );
     }
 
     let delete_range = EmacsByteRange::new(
@@ -5022,7 +5135,10 @@ fn replace_accessible_portion_for_insert_file_contents(
         )?;
         Ok(inserted_chars as i64)
     })();
-    finish_inserted_count_scope(eval, specpdl_count, replace_result)
+    let inserted_chars = finish_inserted_count_scope(eval, specpdl_count, replace_result)?;
+    // Finish the temporary filename binding before handing point ownership
+    // to the outer callback pipeline.
+    defer_file_replace_point(eval, current_id, inserted_chars, delete_range.start())
 }
 
 fn finish_inserted_count_scope(
@@ -5042,9 +5158,8 @@ fn finish_inserted_count_scope(
 }
 
 /// Inserts CONTENTS into the current buffer.  For a REPLACE request this
-/// returns `Some(net)` — the affix-elided net inserted char count GNU reports
-/// in `(FILE INSERTED)` — and `None` for a plain insert, where the caller keeps
-/// the full decoded char count.
+/// returns the affix-elided net inserted count and deferred point marker.
+/// A plain insert returns None and the caller keeps its full decoded count.
 fn insert_file_contents_into_current_buffer_in_state(
     eval: &mut Context,
     current_id: neovm_edit::buffer::BufferId,
@@ -5052,7 +5167,7 @@ fn insert_file_contents_into_current_buffer_in_state(
     replace_requested: bool,
     signal_hooks: bool,
     hide_visited_file_name_during_replace: bool,
-) -> Result<Option<i64>, Flow> {
+) -> Result<Option<FileReplaceResult>, Flow> {
     if replace_requested {
         replace_accessible_portion_for_insert_file_contents(
             eval,
@@ -5099,15 +5214,28 @@ fn insert_file_contents_into_current_buffer_in_state(
     }
 }
 
-fn expect_inserted_char_count(value: &Value) -> Result<i64, Flow> {
-    let inserted = expect_int(value)?;
-    if inserted < 0 {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("integer-or-marker-p"), *value],
-        ));
+/// GNU fileio.c validates each conversion callback's count against the
+/// current accessible suffix: a fixnum in [0, ZV - PT], or inserted-chars.
+fn expect_inserted_char_count(eval: &Context, value: &Value) -> Result<i64, Flow> {
+    let buffer = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    let room = buffer
+        .point_max_char_pos()
+        .get()
+        .checked_sub(buffer.point_char_pos().get());
+    if let Some(inserted) = value.as_fixnum()
+        && let Ok(units) = usize::try_from(inserted)
+        && room.is_some_and(|room| units <= room)
+    {
+        return Ok(inserted);
     }
-    Ok(inserted)
+    Err(signal(
+        LispCondition::WrongTypeArgument,
+        vec![Value::symbol("inserted-chars"), *value],
+    ))
 }
 
 /// INSERTED as GNU takes it from a file name handler's value
@@ -5128,6 +5256,86 @@ fn handler_reported_inserted_chars(buf: &neovm_edit::buffer::Buffer, handler_res
         (Some(count), Ok(room)) if (0..=room).contains(&count) => count,
         _ => 0,
     }
+}
+
+/// Ownership of VISIT metadata at GNU's common `handled` phase. A native
+/// read uses the already opened descriptor's snapshot; a filename handler
+/// retains ownership of its filename, modtime and lock state.
+#[derive(Clone, Copy)]
+enum InsertFileVisitSource<'a> {
+    Handler,
+    Native {
+        filename: &'a LispString,
+        metadata: &'a fs::Metadata,
+    },
+}
+
+fn complete_insert_file_visit(
+    eval: &mut Context,
+    visit: bool,
+    empty_undo_list_p: bool,
+    source: InsertFileVisitSource<'_>,
+) -> Result<(), Flow> {
+    if !visit {
+        return Ok(());
+    }
+    // GNU fileio.c:5148-5169 operates on the buffer current AFTER decoding
+    // and file after-change, before coding/format callbacks can select another.
+    let current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
+    if empty_undo_list_p {
+        let _ = eval
+            .edit
+            .buffers
+            .configure_buffer_undo_list(current_id, Value::NIL);
+    }
+    let native_filename = match source {
+        InsertFileVisitSource::Handler => None,
+        InsertFileVisitSource::Native { filename, metadata } => {
+            let filename = RetainedLispValue::from(Value::heap_string(filename.clone()));
+            if let Ok(mtime) = metadata.modified()
+                && let Some(timestamp) = representable_file_timestamp(mtime)
+                && let Some(buffer) = eval.edit.buffers.get_mut(current_id)
+            {
+                buffer.set_visited_file_modtime(VisitedFileModtime::Known {
+                    sec: timestamp.seconds(),
+                    nsec: timestamp.nanoseconds() as i32,
+                });
+                buffer.set_modtime_size(metadata.is_file().then_some(metadata.len() as i64));
+            }
+            let _ = eval
+                .edit
+                .buffers
+                .set_buffer_file_name(current_id, *filename.as_ref());
+            Some(filename)
+        }
+    };
+    // SAVE_MODIFF = MODIFF; BUF_AUTOSAVE_MODIFF = MODIFF;
+    // save_length = Z - BEG. Conversion edits after this phase must be able
+    // to make the buffer modified again, even when a later callback signals.
+    let _ = eval
+        .edit
+        .buffers
+        .set_buffer_modified_flag(current_id, false);
+    let _ = eval.edit.buffers.set_buffer_auto_saved(current_id);
+    if let Some(buffer) = eval.edit.buffers.get_mut(current_id) {
+        let size = i64::try_from(buffer.total_char_len().get()).unwrap_or(i64::MAX);
+        buffer.set_buffer_local("buffer-saved-size", Value::fixnum(size));
+    }
+    if let Some(filename) = native_filename {
+        let truename = eval
+            .edit
+            .buffers
+            .current_buffer()
+            .and_then(|buffer| buffer.buffer_local_value("buffer-file-truename"))
+            .unwrap_or(Value::NIL);
+        if !truename.is_nil() {
+            super::filelock::unlock_file(eval, truename)?;
+        }
+        // Handler-aware unlocks may select a different current buffer. Do
+        // not reselect the completion buffer before the following callbacks.
+        super::filelock::unlock_file(eval, *filename.as_ref())?;
+    }
+    Ok(())
 }
 
 /// The rest of `insert-file-contents` once a file name handler has done the
@@ -5156,32 +5364,16 @@ fn finish_handled_insert_file_contents(
         handler_result,
     );
 
-    if visit {
-        if empty_undo_list_p {
-            let _ = eval
-                .edit
-                .buffers
-                .configure_buffer_undo_list(current_id, Value::NIL);
-        }
-        // SAVE_MODIFF = MODIFF; BUF_AUTOSAVE_MODIFF = MODIFF;
-        // save_length = Z - BEG (:5160-5162).  The modtime, file name and
-        // lock are left to the handler (:5153-5158 and :5163-5168 only run
-        // without one).
-        let _ = eval
-            .edit
-            .buffers
-            .set_buffer_modified_flag(current_id, false);
-        let _ = eval.edit.buffers.set_buffer_auto_saved(current_id);
-        if let Some(buf) = eval.edit.buffers.get_mut(current_id) {
-            let size = i64::try_from(buf.total_char_len().get()).unwrap_or(i64::MAX);
-            buf.set_buffer_local("buffer-saved-size", Value::fixnum(size));
-        }
-    }
+    complete_insert_file_visit(
+        eval,
+        visit,
+        empty_undo_list_p,
+        InsertFileVisitSource::Handler,
+    )?;
 
     let roots = eval.save_specpdl_roots();
     eval.push_specpdl_root(handler_result);
-    let pipeline_result =
-        run_after_insert_file_pipeline(eval, current_id, visit, replace_requested, inserted);
+    let pipeline_result = run_after_insert_file_pipeline(eval, visit, replace_requested, inserted);
     eval.restore_specpdl_roots(roots);
     let inserted = pipeline_result?;
 
@@ -5195,10 +5387,81 @@ fn finish_handled_insert_file_contents(
     }
 }
 
+/// Each format/hook phase owns its own live REPLACE extent and point.
+/// Format results are mandatory counts; an after-insert hook may return nil.
+#[derive(Clone, Copy)]
+enum FileConversionCallback {
+    FormatDecode,
+    AfterInsert(Value),
+}
+
+fn call_file_conversion_callback(
+    eval: &mut Context,
+    callback: FileConversionCallback,
+    visit: Value,
+    replace_requested: bool,
+    inserted: i64,
+) -> Result<i64, Flow> {
+    // GNU fileio.c:5216-5237/5263-5281 repeats this snapshot separately
+    // around every REPLACE callback, using the buffer current at that phase.
+    let (argument, replace_state) = if replace_requested {
+        let current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
+        let buffer = eval
+            .edit
+            .buffers
+            .get(current_id)
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        let state = (
+            buffer.point_char_pos().to_lisp(),
+            buffer.chars_modified_tick(),
+        );
+        let length = buffer.accessible_char_len().get() as i64;
+        let start = buffer.accessible_emacs_byte_region().start();
+        eval.edit
+            .buffers
+            .goto_buffer_emacs_byte_pos(current_id, start)
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        (length, Some(state))
+    } else {
+        (inserted, None)
+    };
+    let result = match callback {
+        FileConversionCallback::FormatDecode => eval.funcall_general(
+            Value::symbol("format-decode"),
+            vec![Value::NIL, Value::fixnum(argument), visit],
+        )?,
+        FileConversionCallback::AfterInsert(function) => {
+            eval.apply(function, vec![Value::fixnum(argument)])?
+        }
+    };
+    if matches!(callback, FileConversionCallback::AfterInsert(_)) && result.is_nil() {
+        // GNU's REPLACE nil-hook branch does not restore this phase's point.
+        return Ok(inserted);
+    }
+    let converted = expect_inserted_char_count(eval, &result)?;
+    if let Some((point, chars_modiff)) = replace_state {
+        let unchanged = eval
+            .edit
+            .buffers
+            .current_buffer()
+            .is_some_and(|buffer| buffer.chars_modified_tick() == chars_modiff);
+        if unchanged {
+            // Restore in the current buffer without selecting the original.
+            // Rebuild its byte coordinate from the saved character position;
+            // a callback can have selected a differently encoded buffer.
+            neovm_edit::emacs_core::buffer::builtin_goto_char_1(
+                eval,
+                Value::fixnum(point.as_i64()),
+            )?;
+            return Ok(inserted);
+        }
+    }
+    Ok(converted)
+}
+
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn run_after_insert_file_pipeline(
     eval: &mut Context,
-    current_id: neovm_edit::buffer::BufferId,
     visit: bool,
     replace_requested: bool,
     inserted_chars: i64,
@@ -5212,27 +5475,12 @@ fn run_after_insert_file_pipeline(
             vec![Value::fixnum(inserted), visit_value],
         )?;
         if !result.is_nil() {
-            inserted = expect_inserted_char_count(&result)?;
+            inserted = expect_inserted_char_count(eval, &result)?;
         }
     }
-
     if inserted <= 0 || !eval.obarray().fboundp("format-decode") {
         return Ok(inserted);
     }
-
-    let (saved_point, accessible_start, chars_modiff_before) = eval
-        .edit
-        .buffers
-        .get(current_id)
-        .map(|buf| {
-            let accessible = buf.accessible_emacs_byte_region();
-            (
-                buf.point_anchor(),
-                accessible.start(),
-                buf.chars_modified_tick(),
-            )
-        })
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     let specpdl_count = eval.specpdl().len();
     eval.try_specbind_or_unwind_to(
         specpdl_count,
@@ -5244,104 +5492,73 @@ fn run_after_insert_file_pipeline(
         intern("inhibit-modification-hooks"),
         Value::T,
     )?;
-    // GNU saves the undo list and `bset_undo_list (current_buffer, Qt)`
-    // (fileio.c:5198-5199); only the normal path puts it back (:5288-5303).
-    // A signal from `format-decode` or `after-insert-file-functions` leaves
-    // undo disabled, and it is not a `let`, so nothing unwinds it (P4.10).
+    // GNU saves undo in the buffer current after the coding callback and
+    // dynamic bindings. Only the normal completion restores it; a Flow
+    // keeps the selected buffer and disabled undo (fileio.c:5198,5288-5303).
     let saved_undo_list = eval
         .edit
         .buffers
-        .get(current_id)
+        .current_buffer()
         .map(neovm_edit::buffer::Buffer::get_undo_list);
-    if let Some(buf) = eval.edit.buffers.get_mut(current_id) {
-        buf.set_undo_list(Value::T);
+    if let Some(buffer) = eval.edit.buffers.current_buffer_mut() {
+        buffer.set_undo_list(Value::T);
     }
     let undo_root = eval.save_specpdl_roots();
     if let Some(saved) = saved_undo_list {
         eval.push_specpdl_root(saved);
     }
-
     let pipeline_result =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<i64, Flow> {
-            if replace_requested {
-                eval.edit
-                    .buffers
-                    .goto_buffer_emacs_byte_pos(current_id, accessible_start)
-                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-            }
-
-            let format_result = eval.funcall_general(
-                Value::symbol("format-decode"),
-                vec![Value::NIL, Value::fixnum(inserted), visit_value],
+            inserted = call_file_conversion_callback(
+                eval,
+                FileConversionCallback::FormatDecode,
+                visit_value,
+                replace_requested,
+                inserted,
             )?;
-            if !format_result.is_nil() {
-                inserted = expect_inserted_char_count(&format_result)?;
-            }
-
             let hook_sym = intern("after-insert-file-functions");
             let hook_value = eval.visible_variable_value_or_nil("after-insert-file-functions");
-            let hook_functions =
-                neovm_eval::emacs_core::hook_runtime::collect_hook_functions_in_state(
-                    eval, hook_sym, hook_value, true,
-                );
-            if !hook_functions.is_empty() {
-                let gc_roots = eval.save_specpdl_roots();
-                for func in &hook_functions {
-                    eval.push_specpdl_root(*func);
+            let functions = neovm_eval::emacs_core::hook_runtime::collect_hook_functions_in_state(
+                eval, hook_sym, hook_value, true,
+            );
+            if !functions.is_empty() {
+                let roots = eval.save_specpdl_roots();
+                for function in &functions {
+                    eval.push_specpdl_root(*function);
                 }
-                eval.push_specpdl_root(Value::fixnum(inserted));
-                let hook_result = (|| -> Result<i64, Flow> {
-                    let mut inserted_now = inserted;
-                    for function in &hook_functions {
-                        let result = eval.apply(*function, vec![Value::fixnum(inserted_now)])?;
-                        if !result.is_nil() {
-                            inserted_now = expect_inserted_char_count(&result)?;
-                        }
+                let result = (|| -> Result<i64, Flow> {
+                    for function in &functions {
+                        inserted = call_file_conversion_callback(
+                            eval,
+                            FileConversionCallback::AfterInsert(*function),
+                            visit_value,
+                            replace_requested,
+                            inserted,
+                        )?;
                     }
-                    Ok(inserted_now)
+                    Ok(inserted)
                 })();
-                eval.restore_specpdl_roots(gc_roots);
-                inserted = hook_result?;
+                eval.restore_specpdl_roots(roots);
+                inserted = result?;
             }
-
             Ok(inserted)
         }));
-
-    // A Rust panic crossing the decode/hooks callbacks must not leave the
-    // dynamic suffix or the undo snapshot rooted (P4.11). GNU has no unwind
-    // here (fileio.c:5198-5199 saves undo and only the normal path restores
-    // it, :5288-5303), so the cleanup is storage-only and leaves exactly
-    // what GNU's signal path leaves: the callback's selected buffer and the
-    // disabled undo list.
     let pipeline_result = match pipeline_result {
         Ok(result) => result,
         Err(panic) => {
+            // Native panic cleanup retires storage, preserving both the
+            // panic and the Lisp-visible callback-selected state (P4.11).
             eval.restore_specpdl_roots(undo_root);
             eval.discard_specpdl_to(specpdl_count);
             std::panic::resume_unwind(panic);
         }
     };
-
     eval.restore_specpdl_roots(undo_root);
     if pipeline_result.is_err() {
-        // GNU has no unwind here: a buffer the hooks selected stays current.
         return finish_inserted_count_scope(eval, specpdl_count, pipeline_result);
     }
-    if let (Some(saved), Some(buf)) = (saved_undo_list, eval.edit.buffers.get_mut(current_id)) {
-        buf.set_undo_list(saved);
-    }
-    eval.restore_current_buffer_if_live(current_id);
-    let chars_modiff_after = eval
-        .edit
-        .buffers
-        .get(current_id)
-        .map(|buf| buf.chars_modified_tick())
-        .unwrap_or(chars_modiff_before + 1);
-    if replace_requested && chars_modiff_after == chars_modiff_before {
-        let _ = eval
-            .edit
-            .buffers
-            .set_buffer_point_anchor(current_id, saved_point);
+    if let (Some(saved), Some(buffer)) = (saved_undo_list, eval.edit.buffers.current_buffer_mut()) {
+        buffer.set_undo_list(saved);
     }
     finish_inserted_count_scope(eval, specpdl_count, pipeline_result)
 }
@@ -5817,33 +6034,160 @@ fn prepare_write_region(
     })
 }
 
-struct DecodedFileContents {
-    text: LispString,
-    coding: neovm_value::intern::SymId,
-}
-
-impl DecodedFileContents {
-    fn from_lisp_string(text: LispString, coding: neovm_value::intern::SymId) -> Self {
-        Self { text, coding }
-    }
-
-    fn text(&self) -> &LispString {
-        &self.text
-    }
-
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    fn text_properties(&self) -> Option<&TextPropertyTable> {
-        let table = self.text().intervals().as_table()?;
-        if table.is_empty() { None } else { Some(table) }
-    }
-
-    fn char_count(&self) -> i64 {
-        self.text().schars() as i64
-    }
-}
+type DecodedFileContents = neovm_text::encoding::DecodedFileBytes;
 
 fn has_utf8_signature(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xEF, 0xBB, 0xBF])
+}
+
+fn file_read_coding_variable(eval: &Context) -> Option<neovm_value::intern::SymId> {
+    let value = eval.visible_variable_value_or_nil("coding-system-for-read");
+    match value.kind() {
+        ValueKind::Nil => None,
+        ValueKind::Symbol(id) => Some(id),
+        ValueKind::String => value
+            .as_lisp_string()
+            .map(|string| intern(&neovm_value::emacs_char::to_utf8_lossy(string.as_bytes()))),
+        _ => None,
+    }
+}
+
+fn normalize_file_read_coding(
+    eval: &Context,
+    multibyte: bool,
+    symbol: neovm_value::intern::SymId,
+) -> Result<neovm_text::encoding::RuntimeCodingSystem, Flow> {
+    let coding = neovm_text::encoding::RuntimeCodingSystem::from_symbol(symbol);
+    if !coding.is_registered(eval.coding_systems()) {
+        return Err(signal(
+            LispCondition::CodingSystemError,
+            vec![Value::from_sym_id(symbol)],
+        ));
+    }
+    Ok(if multibyte {
+        coding
+    } else {
+        coding.raw_text_equivalent(eval.coding_systems())
+    })
+}
+
+#[derive(Clone, Copy)]
+enum FileReadPosition {
+    AtStart,
+    AutoProbed,
+}
+
+/// Read the bounded head/tail sample used by GNU's nonempty destination path.
+/// The owned descriptor is rewound separately before modification preparation;
+/// these bytes select coding only, never the subsequent insertion payload.
+fn decide_nonempty_file_read_coding(
+    eval: &mut Context,
+    file: &mut fs::File,
+    regular: bool,
+    filename: LispString,
+    args: &[Value],
+    begin: i64,
+    end: i64,
+) -> Result<(ReadCodingDecision, FileReadPosition), Flow> {
+    if let Some(coding) = file_read_coding_variable(eval) {
+        return Ok((
+            ReadCodingDecision::ForRead(coding),
+            FileReadPosition::AtStart,
+        ));
+    }
+    let mut position = FileReadPosition::AtStart;
+    if regular
+        && !eval
+            .visible_variable_value_or_nil("set-auto-coding-function")
+            .is_nil()
+    {
+        position = FileReadPosition::AutoProbed;
+        let read_error = |err| {
+            signal_file_action_error_value(err, "Read error", Value::heap_string(filename.clone()))
+        };
+        file.seek(SeekFrom::Start(begin as u64))
+            .map_err(read_error)?;
+        let mut probe = Vec::new();
+        (&mut *file)
+            .take((end - begin).min(4096) as u64)
+            .read_to_end(&mut probe)
+            .map_err(read_error)?;
+        let head_end = begin + probe.len() as i64;
+        if probe.len() == 4096 && head_end < end {
+            let tail = file.seek(SeekFrom::End(-3072)).unwrap_or(head_end as u64) as i64;
+            let tail_begin = if tail <= head_end {
+                head_end
+            } else {
+                tail.min(end - 3072)
+            };
+            file.seek(SeekFrom::Start(tail_begin as u64))
+                .map_err(read_error)?;
+            probe.truncate(1024);
+            // GNU's 16 KiB read_buf reserves its first KiB for the head.
+            (&mut *file)
+                .take((end - tail_begin).min(15 * 1024) as u64)
+                .read_to_end(&mut probe)
+                .map_err(read_error)?;
+        }
+        if let Some(coding) = decide_auto_coding_from_probe(eval, filename.clone(), &probe)? {
+            return Ok((ReadCodingDecision::AutoCoding(coding), position));
+        }
+    }
+    Ok((
+        match decide_file_name_coding_for_insert_file_contents(
+            eval,
+            filename,
+            args.get(1).copied().unwrap_or(Value::NIL),
+            args.get(2).copied().unwrap_or(Value::NIL),
+            args.get(3).copied().unwrap_or(Value::NIL),
+            args.get(4).copied().unwrap_or(Value::NIL),
+        )? {
+            Some(coding) => ReadCodingDecision::FileNameAlist(coding),
+            None => ReadCodingDecision::Undecided,
+        },
+        position,
+    ))
+}
+
+fn insert_prepared_file_contents(
+    eval: &mut Context,
+    buffer: neovm_edit::buffer::BufferId,
+    text: &LispString,
+    produced_chars: i64,
+) -> Result<(), Flow> {
+    let source = eval
+        .edit
+        .buffers
+        .get(buffer)
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    let at = source.point_anchor();
+    let char_at = source.point_char_pos();
+    if !text.is_empty() {
+        // Preparation ran Lisp before this live insertion point was captured.
+        // GNU records the physical gap origin after those callbacks return.
+        let byte_at = at.emacs_byte_pos();
+        eval.treesit_begin_buffer_edit(buffer, EmacsByteRange::new(byte_at, byte_at));
+    }
+    eval.edit
+        .buffers
+        .insert_lisp_string_into_buffer(buffer, text)
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    // File gap insertion leaves point at its live origin before notifying Lisp.
+    eval.edit
+        .buffers
+        .set_buffer_point_anchor(buffer, at)
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    if produced_chars > 0 {
+        // Produced characters can differ from unibyte storage length after a
+        // before-change callback changes the destination mode (GNU produce_chars).
+        neovm_edit::emacs_core::editfns::signal_after_change_chars(
+            eval,
+            char_at,
+            neovm_edit::buffer::CharLen::ZERO,
+            neovm_edit::buffer::CharLen::new(produced_chars as usize),
+        )?;
+    }
+    Ok(())
 }
 
 fn decode_insert_file_contents(
@@ -5851,14 +6195,8 @@ fn decode_insert_file_contents(
     bytes: &[u8],
     multibyte: bool,
     coding_system_for_read: Option<neovm_value::intern::SymId>,
+    target: neovm_text::encoding::FileDecodeTarget,
 ) -> Result<DecodedFileContents, Flow> {
-    if !multibyte {
-        return Ok(DecodedFileContents::from_lisp_string(
-            LispString::from_unibyte(bytes.to_vec()),
-            intern("no-conversion"),
-        ));
-    }
-
     // No end-of-line detection here.  GNU does it once, in `decode_eol`
     // (src/coding.c:6783-6806), inside the decoder every consumer shares -- and
     // it does it on the DECODED text with a whole-text bitmask, not on a
@@ -5879,13 +6217,8 @@ fn decode_insert_file_contents(
         None => intern("undecided"),
     };
 
-    let decoded = neovm_text::encoding::decode_file_bytes_in_context(
-        eval,
-        bytes,
-        neovm_text::encoding::RuntimeCodingSystem::from_symbol(coding),
-    )?;
-    let (text, coding_system) = decoded.into_parts();
-    Ok(DecodedFileContents::from_lisp_string(text, coding_system))
+    let coding = normalize_file_read_coding(eval, multibyte, coding)?;
+    neovm_text::encoding::decode_file_bytes_in_context(eval, bytes, coding, target)
 }
 
 /// Which source decided the coding system `insert-file-contents` decodes with.
@@ -5962,8 +6295,17 @@ fn decide_auto_coding_for_insert_file_contents(
     requested: std::ops::Range<usize>,
     requested_end: Option<usize>,
 ) -> Result<Option<neovm_value::intern::SymId>, Flow> {
+    let probe = auto_coding_probe_bytes(bytes, requested, requested_end);
+    decide_auto_coding_from_probe(eval, filename, &probe)
+}
+
+fn decide_auto_coding_from_probe(
+    eval: &mut Context,
+    filename: LispString,
+    probe: &[u8],
+) -> Result<Option<neovm_value::intern::SymId>, Flow> {
     let function = eval.visible_variable_value_or_nil("set-auto-coding-function");
-    if function.is_nil() || requested.is_empty() {
+    if function.is_nil() || probe.is_empty() {
         return Ok(None);
     }
 
@@ -5992,7 +6334,6 @@ fn decide_auto_coding_for_insert_file_contents(
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     // GNU's nonempty-buffer path probes the head and tail in a work buffer
     // (src/fileio.c, BEG < Z), unlike its whole-file empty-buffer path.
-    let probe = auto_coding_probe_bytes(bytes, requested, requested_end);
     let raw = neovm_value::heap_types::LispString::from_unibyte(probe.to_vec());
     eval.edit
         .buffers
@@ -6260,6 +6601,12 @@ pub(crate) fn builtin_insert_file_contents(
 
     let visit = args.get(1).is_some_and(|v| v.is_truthy());
     let replace_requested = args.get(4).is_some_and(|v| !v.is_nil());
+    // GNU saves this before filename callbacks; preparation may set it even
+    // when the retained descriptor subsequently yields no bytes.
+    let old_deactivate_mark = RetainedLispValue::from(
+        eval.builtin_var_value_by_name("deactivate-mark")
+            .unwrap_or(Value::NIL),
+    );
     // GNU decides this on entry (src/fileio.c:4125-4127), before a file name
     // handler gets to insert anything into the buffer.
     let empty_undo_list_p = eval
@@ -6336,7 +6683,7 @@ pub(crate) fn builtin_insert_file_contents(
         );
     }
 
-    let current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
+    let mut current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
     {
         let buf = eval
             .edit
@@ -6361,10 +6708,22 @@ pub(crate) fn builtin_insert_file_contents(
         }
     }
 
-    let contents_bytes = {
+    let begin = args
+        .get(2)
+        .filter(|value| !value.is_nil())
+        .map(expect_file_offset)
+        .transpose()?
+        .unwrap_or(0);
+    let requested_end = args
+        .get(3)
+        .filter(|value| !value.is_nil())
+        .map(expect_file_offset)
+        .transpose()?;
+    let ordinary_insert = !visit && !replace_requested;
+    let (mut file, regular, opened_metadata) = {
         // Only a failed open completes the failed VISIT bookkeeping. GNU
         // rejects directories after fstat, before that completion path.
-        let mut file = match fs::File::open(lisp_file_name_to_path_buf(&resolved)) {
+        let file = match fs::File::open(lisp_file_name_to_path_buf(&resolved)) {
             Ok(file) => file,
             Err(err) => {
                 if visit {
@@ -6415,180 +6774,319 @@ pub(crate) fn builtin_insert_file_contents(
                 vec![Value::heap_string(resolved.clone())],
             ));
         }
-        let mut contents = Vec::new();
-        file.read_to_end(&mut contents).map_err(|err| {
-            signal_file_action_error_value(err, "Read error", Value::heap_string(resolved.clone()))
-        })?;
-        // Close the handle before decoding and Lisp callbacks, as fs::read did.
-        contents
+        (file, metadata.is_file(), metadata)
     };
-    let file_len = contents_bytes.len() as i64;
-
-    let begin = if args.get(2).is_some_and(|v| !v.is_nil()) {
-        expect_file_offset(args.get(2).expect("checked above"))?
-    } else {
-        0
-    };
-    let mut end_off = if args.get(3).is_some_and(|v| !v.is_nil()) {
-        expect_file_offset(args.get(3).expect("checked above"))?
-    } else {
-        file_len
-    };
-    // GNU tests the original END against its first read before clamping at
-    // physical EOF; an omitted END therefore differs from END == file size.
-    let requested_end = args
-        .get(3)
-        .filter(|value| !value.is_nil())
-        .map(|_| end_off as usize);
-
-    if begin > file_len {
+    if ordinary_insert && !regular && args.get(2).is_some_and(|value| !value.is_nil()) {
         return Err(signal(
             LispCondition::FileError,
             vec![
-                Value::string("Read error"),
-                Value::string("Bad address"),
+                Value::string("can use a start position only in a regular file"),
                 Value::heap_string(resolved.clone()),
             ],
         ));
     }
-    if end_off > file_len {
-        end_off = file_len;
-    }
-    if end_off < begin {
-        end_off = begin;
-    }
-
-    let slice = &contents_bytes[begin as usize..end_off as usize];
-    let mut coding_source = std::borrow::Cow::Borrowed(slice);
-    let multibyte = eval
-        .edit
-        .buffers
-        .get(current_id)
-        .map(|buffer| buffer.get_multibyte())
-        .unwrap_or(true);
     let current_buffer_was_empty = eval
         .edit
         .buffers
         .get(current_id)
         .is_some_and(|buffer| buffer.is_text_empty());
-    // GNU's decision ladder, in GNU's order (src/fileio.c:4317-4424 for a
-    // non-empty buffer, :5023-5075 for the empty-buffer path).
-    let decision = match coding_system_for_read.clone() {
-        Some(name) => ReadCodingDecision::ForRead(name),
-        None if !multibyte => ReadCodingDecision::Undecided,
-        None if current_buffer_was_empty => {
-            let probe = decide_auto_coding_for_empty_insert_file_contents(
-                eval,
-                resolved.clone(),
-                slice,
-                current_id,
-                &args,
-            )?;
-            coding_source = probe.bytes;
-            probe.decision
+    let mut multibyte = eval
+        .edit
+        .buffers
+        .get(current_id)
+        .is_none_or(|buffer| buffer.get_multibyte());
+    let read_end = requested_end.unwrap_or(i64::MAX).max(begin);
+    let budget = if read_end > begin {
+        neovm_text::encoding::FileReadBudget::Positive
+    } else {
+        neovm_text::encoding::FileReadBudget::Zero
+    };
+    // GNU nonempty destinations choose/setup their coding before preparation.
+    // Only this bounded auto-coding probe may read the descriptor before hooks;
+    // its bytes are never reused as the insertion payload.
+    let mut early_decoding = None;
+    let mut file_position = FileReadPosition::AtStart;
+    let early_decision = if ordinary_insert && !current_buffer_was_empty {
+        let (decision, position) = decide_nonempty_file_read_coding(
+            eval,
+            &mut file,
+            regular,
+            resolved.clone(),
+            &args,
+            begin,
+            read_end,
+        )?;
+        file_position = position;
+        multibyte = eval
+            .edit
+            .buffers
+            .current_buffer()
+            .is_none_or(|buffer| buffer.get_multibyte());
+        let coding = normalize_file_read_coding(
+            eval,
+            multibyte,
+            decision
+                .coding_system()
+                .unwrap_or_else(|| intern("undecided")),
+        )?;
+        early_decoding = Some(neovm_text::encoding::file_read_decoding_in_context(
+            eval, coding,
+        ));
+        Some(ReadCodingDecision::ForRead(coding.symbol()))
+    } else {
+        None
+    };
+    let mut empty_read_lock_rollback =
+        neovm_edit::emacs_core::editfns::FileReadLockRollback::NotRequired;
+    if ordinary_insert {
+        // Seek BEFORE arbitrary Lisp, retaining this opened inode across rename
+        // or unlink. st_size is only an estimate; omitted END reads the new EOF.
+        if regular
+            && (args.get(2).is_some_and(|value| !value.is_nil())
+                || matches!(file_position, FileReadPosition::AutoProbed))
+        {
+            file.seek(SeekFrom::Start(begin as u64)).map_err(|err| {
+                signal_file_action_error_value(
+                    err,
+                    "Setting file position",
+                    Value::heap_string(resolved.clone()),
+                )
+            })?;
         }
-        None => {
-            let auto = decide_auto_coding_for_insert_file_contents(
-                eval,
-                resolved.clone(),
-                &contents_bytes,
-                begin as usize..end_off as usize,
-                requested_end,
+        if matches!(budget, neovm_text::encoding::FileReadBudget::Positive) {
+            // Record the pre-prepare clean visiting state, as GNU's
+            // we_locked_file does. The before hook may change current buffer.
+            empty_read_lock_rollback =
+                neovm_edit::emacs_core::editfns::capture_file_read_lock_rollback(eval);
+            let at = eval
+                .edit
+                .buffers
+                .current_buffer()
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?
+                .point_emacs_byte_pos();
+            neovm_edit::emacs_core::editfns::signal_before_insertion_at_emacs_byte_pos(eval, at)?;
+        }
+        // Finsert_file_contents follows the live current buffer after prepare.
+        current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
+    }
+    let mut contents_bytes = Vec::new();
+    let read_result = if ordinary_insert {
+        (&mut file)
+            .take((read_end - begin) as u64)
+            .read_to_end(&mut contents_bytes)
+    } else {
+        file.read_to_end(&mut contents_bytes)
+    };
+    if ordinary_insert && contents_bytes.is_empty() {
+        // GNU fileio.c:5001-5005 does this before closing the descriptor or
+        // reporting an I/O error. A preparation error never reaches here,
+        // and a partial-read error must retain its nonempty-read effects.
+        neovm_edit::emacs_core::editfns::rollback_empty_file_read_lock(
+            eval,
+            empty_read_lock_rollback,
+        )?;
+        let old = *old_deactivate_mark.as_ref();
+        let current = eval
+            .builtin_var_value_by_name("deactivate-mark")
+            .unwrap_or(Value::NIL);
+        if !neovm_value::value::eq_value(&current, &old) {
+            // GNU restores the existing current/default cell directly: no
+            // watcher call and no new automatic buffer-local binding. An
+            // unlock handler may have selected a different buffer.
+            eval.set_internal_after_watchers(
+                intern("deactivate-mark"),
+                old,
+                neovm_value::symbol::SetInternalBind::Unbind,
             )?;
-            match auto {
-                Some(name) => ReadCodingDecision::AutoCoding(name),
-                None => {
-                    match decide_file_name_coding_for_insert_file_contents(
-                        eval,
-                        resolved.clone(),
-                        args.get(1).copied().unwrap_or(Value::NIL),
-                        args.get(2).copied().unwrap_or(Value::NIL),
-                        args.get(3).copied().unwrap_or(Value::NIL),
-                        args.get(4).copied().unwrap_or(Value::NIL),
-                    )? {
-                        Some(name) => ReadCodingDecision::FileNameAlist(name),
-                        None => ReadCodingDecision::Undecided,
+        }
+        // Handler-aware unlock may run Lisp; follow its selected buffer just
+        // as the subsequent GNU decode/late-coding phase does.
+        current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
+    }
+    // Close after zero-read cleanup and before reporting read failure/decode.
+    drop(file);
+    read_result.map_err(|err| {
+        signal_file_action_error_value(err, "Read error", Value::heap_string(resolved.clone()))
+    })?;
+    let file_len = contents_bytes.len() as i64;
+    let slice = if ordinary_insert {
+        contents_bytes.as_slice()
+    } else {
+        if begin > file_len {
+            return Err(signal(
+                LispCondition::FileError,
+                vec![
+                    Value::string("Read error"),
+                    Value::string("Bad address"),
+                    Value::heap_string(resolved.clone()),
+                ],
+            ));
+        }
+        let end = requested_end.unwrap_or(file_len).min(file_len).max(begin);
+        &contents_bytes[begin as usize..end as usize]
+    };
+    let mut coding_source = std::borrow::Cow::Borrowed(slice);
+    if ordinary_insert && current_buffer_was_empty {
+        multibyte = eval
+            .edit
+            .buffers
+            .current_buffer()
+            .is_none_or(|buffer| buffer.get_multibyte());
+    }
+    let decision = if let Some(decision) = early_decision {
+        decision
+    } else {
+        match if ordinary_insert {
+            file_read_coding_variable(eval)
+        } else {
+            coding_system_for_read
+        } {
+            Some(name) => ReadCodingDecision::ForRead(name),
+            None if current_buffer_was_empty => {
+                let probe = decide_auto_coding_for_empty_insert_file_contents(
+                    eval,
+                    resolved.clone(),
+                    slice,
+                    current_id,
+                    &args,
+                )?;
+                coding_source = probe.bytes;
+                probe.decision
+            }
+            None => {
+                let auto = decide_auto_coding_for_insert_file_contents(
+                    eval,
+                    resolved.clone(),
+                    &contents_bytes,
+                    begin as usize..begin as usize + slice.len(),
+                    requested_end.map(|end| end as usize),
+                )?;
+                match auto {
+                    Some(name) => ReadCodingDecision::AutoCoding(name),
+                    None => {
+                        match decide_file_name_coding_for_insert_file_contents(
+                            eval,
+                            resolved.clone(),
+                            args.get(1).copied().unwrap_or(Value::NIL),
+                            args.get(2).copied().unwrap_or(Value::NIL),
+                            args.get(3).copied().unwrap_or(Value::NIL),
+                            args.get(4).copied().unwrap_or(Value::NIL),
+                        )? {
+                            Some(name) => ReadCodingDecision::FileNameAlist(name),
+                            None => ReadCodingDecision::Undecided,
+                        }
                     }
                 }
             }
         }
     };
-    let contents =
-        decode_insert_file_contents(eval, &coding_source, multibyte, decision.coding_system())?;
-    let decoded_char_count = contents.char_count();
-
     let signal_change_hooks = !visit || replace_requested;
     let hide_visited_file_name_during_replace = visit
         && replace_requested
         && eval.edit.buffers.get(current_id).is_some_and(|buffer| {
             buffer.full_emacs_byte_range() == buffer.accessible_emacs_byte_range()
         });
-    // GNU's REPLACE branch reports only the *net* inserted chars (the unchanged
-    // head/tail affixes are elided); a plain insert reports the full decoded
-    // char count.  Re-reading byte-identical content under REPLACE therefore
-    // yields `(FILE 0)`, not `(FILE FULL-COUNT)`.
-    let net_inserted = insert_file_contents_into_current_buffer_in_state(
+    let target = if replace_requested {
+        neovm_text::encoding::FileDecodeTarget::Text
+    } else if visit {
+        neovm_text::encoding::FileDecodeTarget::Visit(current_id)
+    } else {
+        let coding = normalize_file_read_coding(
+            eval,
+            multibyte,
+            decision
+                .coding_system()
+                .unwrap_or_else(|| intern("undecided")),
+        )?;
+        let decoding = early_decoding
+            .unwrap_or_else(|| neovm_text::encoding::file_read_decoding_in_context(eval, coding));
+        neovm_text::encoding::FileDecodeTarget::PreparedInsert(current_id, decoding, budget)
+    };
+    let contents = decode_insert_file_contents(
         eval,
-        current_id,
-        contents.text(),
-        replace_requested,
-        signal_change_hooks,
-        hide_visited_file_name_during_replace,
+        &coding_source,
+        multibyte,
+        decision.coding_system(),
+        target,
     )?;
-    let base_inserted_count = net_inserted.unwrap_or(decoded_char_count);
-
-    // GNU `insert-file-contents' sets `last-coding-system-used' before
-    // `after-insert-file-set-coding' derives `buffer-file-coding-system'.
-    eval.set_variable(
-        "last-coding-system-used",
-        Value::from_sym_id(contents.coding),
-    );
-
-    let inserted_char_count = run_after_insert_file_pipeline(
-        eval,
-        current_id,
-        visit,
-        replace_requested,
-        base_inserted_count,
-    )?;
-
-    if visit {
-        let _ = eval
-            .edit
-            .buffers
-            .set_buffer_file_name(current_id, Value::heap_string(resolved.clone()));
-        let _ = eval
-            .edit
-            .buffers
-            .set_buffer_modified_flag(current_id, false);
-        // Store file modification time (GNU: insert-file-contents stores
-        // current_buffer->modtime = mtime; current_buffer->modtime_size = st_size).
-        if let Ok(meta) = std::fs::metadata(lisp_file_name_to_path_buf(&resolved))
-            && let Ok(mtime) = meta.modified()
-            && let Some(timestamp) = representable_file_timestamp(mtime)
-        {
-            if let Some(buf) = eval.edit.buffers.get_mut(current_id) {
-                buf.set_visited_file_modtime(VisitedFileModtime::Known {
-                    sec: timestamp.seconds(),
-                    nsec: timestamp.nanoseconds() as i32,
-                });
-                buf.set_modtime_size(Some(meta.len() as i64));
+    let (coding, base_inserted_count, replace_point) = match contents {
+        DecodedFileContents::Text {
+            text,
+            coding_system,
+            produced_chars,
+        } => {
+            let decoded_char_count = if ordinary_insert || (visit && !replace_requested) {
+                produced_chars
+            } else {
+                text.schars() as i64
+            };
+            let net_inserted = if ordinary_insert {
+                insert_prepared_file_contents(
+                    eval,
+                    current_id,
+                    &text,
+                    match budget {
+                        neovm_text::encoding::FileReadBudget::Zero => 0,
+                        neovm_text::encoding::FileReadBudget::Positive => produced_chars,
+                    },
+                )?;
+                None
+            } else {
+                insert_file_contents_into_current_buffer_in_state(
+                    eval,
+                    current_id,
+                    &text,
+                    replace_requested,
+                    signal_change_hooks,
+                    hide_visited_file_name_during_replace,
+                )?
+            };
+            match net_inserted {
+                Some(replaced) => (coding_system, replaced.inserted_chars, Some(replaced.point)),
+                None => (coding_system, decoded_char_count, None),
             }
         }
-        if empty_undo_list_p {
-            let _ = eval
-                .edit
-                .buffers
-                .configure_buffer_undo_list(current_id, Value::NIL);
+        DecodedFileContents::AlreadyInserted {
+            coding_system,
+            produced_chars,
+        } => (coding_system, produced_chars, None),
+    };
+    let pipeline_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        complete_insert_file_visit(
+            eval,
+            visit,
+            empty_undo_list_p,
+            InsertFileVisitSource::Native {
+                filename: &resolved,
+                metadata: &opened_metadata,
+            },
+        )?;
+        eval.set_variable("last-coding-system-used", Value::from_sym_id(coding));
+        run_after_insert_file_pipeline(eval, visit, replace_requested, base_inserted_count)
+    }));
+    let inserted_char_count = match pipeline_result {
+        Ok(Ok(inserted)) => inserted,
+        Ok(Err(flow)) => {
+            restore_file_replace_point(eval, replace_point)?;
+            return Err(flow);
         }
-    }
+        Err(panic) => {
+            // Keep an internal Rust panic visible even if restoration signals.
+            if let Err(restore_error) = restore_file_replace_point(eval, replace_point) {
+                tracing::error!(
+                    ?restore_error,
+                    "point restoration failed during file replacement panic"
+                );
+            }
+            std::panic::resume_unwind(panic);
+        }
+    };
 
-    let value = Value::list(vec![
+    restore_file_replace_point(eval, replace_point)?;
+    Ok(Value::list(vec![
         Value::heap_string(resolved),
         Value::fixnum(inserted_char_count),
-    ]);
-
-    Ok(value)
+    ]))
 }
 
 /// GNU's `coding-system-require-warning` for one write.
@@ -7319,6 +7817,13 @@ fn write_region_without_handler(
         native_auto_save_active(eval) && buffer_file_is_auto_save_file(eval, current_id);
     if let Some(visit_path) = visit.visited_file() {
         finish_write_region_visit(eval, current_id, visit_path);
+        // GNU `write_region` (`src/fileio.c:5839-5845`): the native visiting
+        // branch unconditionally sets `update_mode_lines = 14`, unlike the
+        // file-name-handler branch (`src/fileio.c:5572-5579`) and the quiet
+        // non-visiting branch (`src/fileio.c:5848-5857`).
+        eval.request_mode_line_update(
+            neovm_eval::emacs_core::eval::ModeLineUpdateTarget::AllBuffers,
+        );
         if let Some((sec, nsec, size)) = visiting_modtime
             && let Some(buf) = eval.edit.buffers.get_mut(current_id)
         {
@@ -7867,10 +8372,14 @@ pub(crate) fn builtin_do_auto_save(
 
     // GNU `Fdo_auto_save` (`fileio.c:6353-6356`): ordinarily don't quit within
     // auto-save, without making it impossible to quit if hung in I/O. Restored
-    // only on normal return (`fileio.c:6512`).
+    // only on normal return (`fileio.c:6512`). Save THIS owner's projected
+    // `quit-flag` and overwrite strictly THIS owner's quit state to `nil`, so
+    // `quit-flag` reads `nil` inside `auto-save-hook` (#18052 r6 F5) while
+    // never erasing or stealing a `ParallelActive` peer's pending `QuitRequest`
+    // (#18052 SF2).
     let saved_quit_flag = eval.quit_flag_value();
+    eval.overwrite_owned_quit_flag(Value::NIL);
     eval.push_specpdl_root(saved_quit_flag);
-    eval.set_quit_flag_value(Value::NIL);
 
     // GNU `Fdo_auto_save` runs this before inspecting or snapshotting any
     // buffer, so edits made by the hook belong to this auto-save pass.  Use
@@ -8134,8 +8643,9 @@ pub(crate) fn builtin_do_auto_save(
         }
     }
 
-    // GNU `fileio.c:6512`: restore `Vquit_flag` on normal return only.
-    eval.set_quit_flag_value(saved_quit_flag);
+    // GNU `fileio.c:6512`: restore `Vquit_flag` on normal return only (via
+    // owner-scoped overwrite so a `ParallelActive` peer's press is preserved).
+    eval.overwrite_owned_quit_flag(saved_quit_flag);
 
     Ok(Value::NIL)
 }

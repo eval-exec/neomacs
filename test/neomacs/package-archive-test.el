@@ -5,7 +5,7 @@
 ;; use the Tsinghua mirror and attempts to download archive contents
 ;; from gnu, nongnu, and melpa.
 ;;
-;; Usage: ./target/release/neomacs -Q -l test/neomacs/package-archive-test.el
+;; Usage: ./target/release-fast/neomacs -Q -l test/neomacs/package-archive-test.el
 
 ;;; Code:
 

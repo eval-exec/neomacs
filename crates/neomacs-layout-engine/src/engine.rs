@@ -125,7 +125,10 @@ use crate::incremental_layout::{
 };
 use crate::layout_effect::{LayoutEffect, WindowScrollHookSite};
 use crate::redisplay_fontification::VisibleFontificationCoverage;
-use crate::viewport_resolution::{ForwardViewportMeasurement, ViewportDecision};
+use crate::viewport_resolution::{
+    ContinuationStartMeasurement, ContinuationStartOutcome, ContinuationStartTrigger,
+    ForwardViewportMeasurement, ModifiedBeforeStartGate, ViewportDecision,
+};
 use crate::window_layout::{
     WindowChromeMetrics, WindowDividerLayout, WindowLayoutBox, WindowLayoutOutcome,
 };
@@ -438,10 +441,8 @@ fn window_position_publication(
     }
     // A real GNU transaction already performed the pre-hook resize walk.
     // Its presentation now enters redisplay_window. Standalone engine calls
-    // and the explicit legacy policy retain the original measurement route.
-    if evaluator.gnu_redisplay_hooks_policy_enabled()
-        && evaluator.gnu_redisplay_transaction_active()
-    {
+    // retain the measurement route.
+    if evaluator.gnu_redisplay_transaction_active() {
         return WindowPositionPublication::Redisplay;
     }
     if params.is_minibuffer() {
@@ -911,6 +912,10 @@ pub struct LayoutEngine {
     /// parked and loaded with `retained_window_matrices`.
     retained_composition_advances:
         rustc_hash::FxHashMap<DisplayWindowId, RetainedCompositionAdvances>,
+    /// Count of automatic-composition spans that missed `seeded` and ran
+    /// `find_composition_internal`.
+    #[cfg(test)]
+    composition_resolve_misses: usize,
     prepared_viewports: PreparedViewports,
     scroll_coverage: scroll_coverage::ScrollCoverage,
     /// Every OTHER frame's retained state, parked while this one is laid out.
@@ -941,6 +946,12 @@ pub struct LayoutEngine {
     /// by the commit path to attribute rows to `reused_rows` and classify the
     /// window `CursorOnly`. Reset per frame.
     cursor_only_window_ids: rustc_hash::FxHashSet<DisplayWindowId>,
+    /// Windows skipped verbatim under GNU's `needs_no_redisplay` gate
+    /// (`src/xdisp.c:14213-14231`, `:20479-20496`). Excluded from
+    /// `acked_buffer_ids`, `note_gnu_frame_display_accepted`, and
+    /// `set_gnu_redisplay_accuracy` so their previous accuracy and live
+    /// body-change accounting stay intact. Reset per frame.
+    gnu_skipped_window_ids: rustc_hash::FxHashSet<DisplayWindowId>,
     prepared_window_ids: rustc_hash::FxHashSet<DisplayWindowId>,
     /// Windows that took the Phase 2 pure-scroll fast path this frame, mapped to
     /// `(exact_reused_rows, dvpos)`. Read by the commit path to attribute
@@ -1011,6 +1022,7 @@ fn log_invalid_face_references(evaluator: &mut neovm_core::emacs_core::Context, 
 /// happens to render first.
 struct IncrementalWindowPlan {
     prepared_faces: Option<crate::frame_face_arena::PreparedFaceSnapshot>,
+    gnu_skip: Option<crate::incremental_layout::GnuNoRedisplaySkip>,
     cursor_only: Option<CursorOnlyReplay>,
     scroll: Option<ScrollReplay>,
     is_edit: bool,
@@ -1182,6 +1194,10 @@ enum LeafLayoutAttempt {
         produced_key: Option<RetainedWindowKey>,
     },
     Effect(LayoutEffect),
+    /// A Lisp callback inside the leaf (e.g. `fontification-functions`) exited
+    /// non-locally and deferred its `Flow` via `defer_redisplay_hook_flow`.
+    /// Abort the frame walk immediately without visiting later stops or windows.
+    AbortedByFlow,
     /// The attempt unwound and asks the window loop to re-enter with these
     /// inputs instead of nesting another `layout_window_rust` frame.  The
     /// visibility retry budget must consume *iterations*, never Rust stack:
@@ -1238,6 +1254,7 @@ struct WindowLayoutRetry {
 enum ViewportResolutionPhase {
     Resolve,
     Measure(ForwardViewportMeasurement),
+    ContinuationSnap(ContinuationStartMeasurement),
     Commit(ResolvedWindowStart),
 }
 
@@ -1429,9 +1446,14 @@ impl RedisplayLispLedger {
 
 impl IncrementalWindowPlan {
     fn retained_face_generation(&self) -> Option<FrameFaceGeneration> {
-        self.cursor_only
+        self.gnu_skip
             .as_ref()
-            .map(|replay| replay.face_generation)
+            .map(|skip| skip.face_generation)
+            .or_else(|| {
+                self.cursor_only
+                    .as_ref()
+                    .map(|replay| replay.face_generation)
+            })
             .or_else(|| self.scroll.as_ref().map(|replay| replay.face_generation))
             .or_else(|| {
                 self.scroll_continuation_faces
@@ -1442,7 +1464,9 @@ impl IncrementalWindowPlan {
 
     #[inline]
     fn extend_retained_face_ids(&self, ids: &mut std::collections::BTreeSet<FaceId>) {
-        if let Some(replay) = &self.cursor_only {
+        if let Some(skip) = &self.gnu_skip {
+            skip.extend_retained_face_ids(ids);
+        } else if let Some(replay) = &self.cursor_only {
             replay.extend_retained_face_ids(ids);
         } else if let Some(replay) = &self.scroll {
             replay.extend_retained_face_ids(ids);
@@ -1452,9 +1476,14 @@ impl IncrementalWindowPlan {
     }
 
     fn retained_face_ids(&self) -> Vec<FaceId> {
-        self.cursor_only
+        self.gnu_skip
             .as_ref()
-            .map(CursorOnlyReplay::retained_face_ids)
+            .map(crate::incremental_layout::GnuNoRedisplaySkip::retained_face_ids)
+            .or_else(|| {
+                self.cursor_only
+                    .as_ref()
+                    .map(CursorOnlyReplay::retained_face_ids)
+            })
             .or_else(|| self.scroll.as_ref().map(ScrollReplay::retained_face_ids))
             .or_else(|| {
                 self.scroll_continuation_faces
@@ -1466,6 +1495,7 @@ impl IncrementalWindowPlan {
 
     fn disable_reuse(&mut self) {
         self.prepared_faces = None;
+        self.gnu_skip = None;
         self.cursor_only = None;
         self.scroll = None;
         self.is_edit = false;
@@ -1476,18 +1506,46 @@ impl IncrementalWindowPlan {
 
 /// The current-frame facts a chrome reuse decision compares against.
 fn chrome_reuse_context(
+    frame_id: neovm_core::window::FrameId,
     params: &WindowParams,
     evaluator: &neovm_core::emacs_core::Context,
+    prev: &RetainedWindowMatrix,
 ) -> crate::incremental_layout::ChromeReuseContext {
+    let buffer_id = neovm_core::buffer::BufferId(params.buffer_id);
+    let window_id = neovm_core::window::WindowId(params.window_id as u64);
+    // GNU `redisplay_window` (`src/xdisp.c:20479-20496`) includes
+    // `buffer->prevent_redisplay_optimizations_p` (raised by
+    // `set-buffer-redisplay`, `xdisp.c:929`) and `update_mode_lines`
+    // (promoted from `windows_or_buffers_changed` at `xdisp.c:17565-17570`)
+    // in per-window mode-line updates, without dirtying frame-level
+    // tool-bar/menu-bar caches.
+    let prevent_optimizations = prev.gnu_accuracy.as_ref().is_some_and(|accuracy| {
+        accuracy.redisplay_optimizations
+            != evaluator.prevent_redisplay_optimizations_revision(buffer_id)
+    });
+    let gnu_mode_line_due = evaluator.gnu_window_needs_mode_line_update(frame_id, window_id);
     crate::incremental_layout::ChromeReuseContext {
-        chrome_dirty: evaluator
-            .chrome_dirty()
-            .is_dirty(neovm_core::window::WindowId(params.window_id as u64)),
+        chrome_dirty: prevent_optimizations
+            || gnu_mode_line_due
+            || evaluator.chrome_dirty().is_dirty(window_id),
         buffer_modified: evaluator
             .buffer_manager()
-            .get(neovm_core::buffer::BufferId(params.buffer_id))
+            .get(buffer_id)
             .is_some_and(|buffer| buffer.is_modified()),
     }
+}
+
+/// Phase-A reuse strategy selected for a non-minibuffer window.
+enum WindowReuseChoice {
+    /// GNU `needs_no_redisplay(w)` (`src/xdisp.c:20479-20480`): preserve the
+    /// prior matrix and chrome verbatim without evaluating body, chrome, or
+    /// `display (when ...)` Lisp.
+    GnuNoRedisplaySkip(crate::incremental_layout::GnuNoRedisplaySkip),
+    /// Reuse the retained body matrix (and chrome when clean) while keeping
+    /// `layout_freshness` current for auxiliary scroll coverage.
+    CursorOnly(CursorOnlyReplay),
+    /// Fall through to prepared-viewport / scroll / edit / full-walk planning.
+    Walk,
 }
 
 /// One frame's retained layout state, parked while another frame is laid out.
@@ -1516,7 +1574,8 @@ struct RetainedCompositionAdvances {
     buffer_modiff: i64,
     overlay_modified_tick: i64,
     face_change_count: u64,
-    display_var_change_count: u64,
+    display_vars: neovm_core::window::DisplayVarFingerprint,
+    window_display_table: neovm_core::window::DisplayVarFingerprint,
     body_redisplay: neovm_core::window::BodyRedisplayRevision,
     fontset_generation: u64,
     window_parameters_generation: u64,
@@ -1541,12 +1600,10 @@ impl RetainedCompositionAdvances {
     /// - a per-window face parameter moves the window parameter generation,
     ///   and `char_width_bits` catches a window font-size change that only
     ///   the layout parameters record;
-    /// - `display_var_change_count` moves when a display-affecting variable
-    ///   changes without any of the above ticks — `face-remap-add-relative`
-    ///   (hence `text-scale-adjust`) writes buffer-local
-    ///   `face-remapping-alist`, and GNU re-derives the face (and therefore
-    ///   the font and the composition width) on every compute
-    ///   (src/xfaces.c:2141, 5188-5223);
+    /// - `display_vars` is the per-buffer fail-closed structural fingerprint
+    ///   of body-affecting display variables — catching both `face-remap-add-relative`
+    ///   and in-place `setcar`/`setcdr` on `face-remapping-alist`, without
+    ///   evicting unrelated windows' shaped compositions;
     /// - `body_redisplay` moves on `force-window-update`, which must re-derive
     ///   the body even when no buffer/face/font tick moved
     ///   (src/window.c:4492).
@@ -1556,7 +1613,8 @@ impl RetainedCompositionAdvances {
         buffer_modiff: i64,
         overlay_modified_tick: i64,
         face_change_count: u64,
-        display_var_change_count: u64,
+        display_vars: neovm_core::window::DisplayVarFingerprint,
+        window_display_table: neovm_core::window::DisplayVarFingerprint,
         body_redisplay: neovm_core::window::BodyRedisplayRevision,
         fontset_generation: u64,
         window_parameters_generation: u64,
@@ -1566,7 +1624,8 @@ impl RetainedCompositionAdvances {
             && self.buffer_modiff == buffer_modiff
             && self.overlay_modified_tick == overlay_modified_tick
             && self.face_change_count == face_change_count
-            && self.display_var_change_count == display_var_change_count
+            && self.display_vars == display_vars
+            && self.window_display_table == window_display_table
             && self.body_redisplay == body_redisplay
             && self.fontset_generation == fontset_generation
             && self.window_parameters_generation == window_parameters_generation
@@ -1594,6 +1653,31 @@ fn retained_composition_advances_for_spans(
             .or_else(|| seeded.get(&(start, end)).copied());
         if let Some(width) = width {
             retained.insert((start, end), width);
+        }
+    }
+    retained
+}
+
+const MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES: usize = 4096;
+
+/// Merge newly resolved automatic-composition widths from a transient
+/// synchronous query (`vertical-motion`, `window-end`, `posn-at-point`, etc.)
+/// into the displayed viewport's already-validated `seeded` map without
+/// evicting cached viewport spans that fell outside the query's narrow
+/// snapshot.
+fn merge_query_composition_advances(
+    spans: impl Iterator<Item = (usize, usize)>,
+    resolved: &rustc_hash::FxHashMap<usize, f32>,
+    seeded: &rustc_hash::FxHashMap<(usize, usize), f32>,
+) -> rustc_hash::FxHashMap<(usize, usize), f32> {
+    let mut retained = seeded.clone();
+    for (start, end) in spans {
+        if let Some(&width) = resolved.get(&start) {
+            if retained.len() < MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES
+                || retained.contains_key(&(start, end))
+            {
+                retained.insert((start, end), width);
+            }
         }
     }
     retained
@@ -1802,6 +1886,7 @@ impl LayoutEngine {
         self.query_restart_rows.clear();
         self.mini_preparation_height = None;
         self.cursor_only_window_ids.clear();
+        self.gnu_skipped_window_ids.clear();
         self.prepared_window_ids.clear();
         self.scroll_window_ids.clear();
         self.edit_window_ids.clear();
@@ -2027,12 +2112,15 @@ impl LayoutEngine {
             face_tty_realization: None,
             retained_window_matrices: rustc_hash::FxHashMap::default(),
             retained_composition_advances: rustc_hash::FxHashMap::default(),
+            #[cfg(test)]
+            composition_resolve_misses: 0,
             prepared_viewports: PreparedViewports::default(),
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
             retained_by_frame: rustc_hash::FxHashMap::default(),
             retained_frame: None,
             retained_window_chrome_metrics: rustc_hash::FxHashMap::default(),
             cursor_only_window_ids: rustc_hash::FxHashSet::default(),
+            gnu_skipped_window_ids: rustc_hash::FxHashSet::default(),
             prepared_window_ids: rustc_hash::FxHashSet::default(),
             scroll_window_ids: rustc_hash::FxHashMap::default(),
             edit_window_ids: rustc_hash::FxHashMap::default(),
@@ -2078,12 +2166,15 @@ impl LayoutEngine {
             face_tty_realization: None,
             retained_window_matrices: rustc_hash::FxHashMap::default(),
             retained_composition_advances: rustc_hash::FxHashMap::default(),
+            #[cfg(test)]
+            composition_resolve_misses: 0,
             prepared_viewports: PreparedViewports::default(),
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
             retained_by_frame: rustc_hash::FxHashMap::default(),
             retained_frame: None,
             retained_window_chrome_metrics: rustc_hash::FxHashMap::default(),
             cursor_only_window_ids: rustc_hash::FxHashSet::default(),
+            gnu_skipped_window_ids: rustc_hash::FxHashSet::default(),
             prepared_window_ids: rustc_hash::FxHashSet::default(),
             scroll_window_ids: rustc_hash::FxHashMap::default(),
             edit_window_ids: rustc_hash::FxHashMap::default(),
@@ -2752,17 +2843,12 @@ impl LayoutEngine {
             LayoutPurpose::SynchronousQuery { scope, .. } => {
                 WindowLayoutWalkPurpose::SynchronousQuery(scope)
             }
-            LayoutPurpose::Snapshot if evaluator.gnu_redisplay_hooks_policy_enabled() => {
-                WindowLayoutWalkPurpose::Snapshot
-            }
-            LayoutPurpose::Redisplay | LayoutPurpose::Snapshot => {
-                WindowLayoutWalkPurpose::Redisplay
-            }
+            LayoutPurpose::Snapshot => WindowLayoutWalkPurpose::Snapshot,
+            LayoutPurpose::Redisplay => WindowLayoutWalkPurpose::Redisplay,
         };
         let mut minibuffer_measurement_needs_begv = query_window.is_none()
             && layout_walk_purpose != WindowLayoutWalkPurpose::Snapshot
-            && !(evaluator.gnu_redisplay_hooks_policy_enabled()
-                && evaluator.gnu_redisplay_transaction_active());
+            && !evaluator.gnu_redisplay_transaction_active();
 
         // Position normalization measured once before body observation. Every
         // physical retry consumes the same numeric partition without Lisp.
@@ -3291,7 +3377,7 @@ impl LayoutEngine {
             lisp_ledger.replay_sources.clear();
             let mut window_plans: Vec<IncrementalWindowPlan> =
                 Vec::with_capacity(window_params_list.len());
-            for ((params, (_, layout_box)), (_, key)) in window_params_list
+            for ((params, (window_geometry, layout_box)), (_, key)) in window_params_list
                 .iter()
                 .zip(&window_layout_inputs)
                 .zip(&retained_keys)
@@ -3304,6 +3390,7 @@ impl LayoutEngine {
                     // ExhaustionSnapshot rebuilds cleanly without fast-path reuse.
                     window_plans.push(IncrementalWindowPlan {
                         prepared_faces: None,
+                        gnu_skip: None,
                         cursor_only: None,
                         scroll: None,
                         is_edit: false,
@@ -3328,12 +3415,13 @@ impl LayoutEngine {
                 // that, so the cursor-only replay reuses every row.
                 if params.is_minibuffer() {
                     let cursor_only = if crate::incremental_layout::mini_window_still_enabled() {
-                        self.build_cursor_only_replay(params, *layout_box, evaluator)
+                        self.build_cursor_only_replay(frame_id, params, *layout_box, evaluator)
                     } else {
                         None
                     };
                     window_plans.push(IncrementalWindowPlan {
                         prepared_faces: None,
+                        gnu_skip: None,
                         cursor_only,
                         scroll: None,
                         is_edit: false,
@@ -3343,7 +3431,93 @@ impl LayoutEngine {
                     });
                     continue;
                 }
-                let mut cursor_only = self.build_cursor_only_replay(params, *layout_box, evaluator);
+                let cursor_only =
+                    self.build_cursor_only_replay(frame_id, params, *layout_box, evaluator);
+                let wid = DisplayWindowId::new(params.window_id);
+                let core_wid = neovm_core::window::WindowId(params.window_id as u64);
+                let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
+                // Prefer `CursorOnly` only when it evaluates zero Lisp (all
+                // chrome is preserved AND the window either has no `display
+                // (when ...)` sites or can reuse them without evaluation).
+                // Otherwise — including whenever an untouched window carries
+                // `display (when ...)` sites and GNU `needs_no_redisplay(w)`
+                // holds — prefer `GnuNoRedisplaySkip` so body, chrome, and
+                // `display (when ...)` Lisp are all skipped verbatim.
+                let window_has_display_when_sites = self
+                    .frame_visual_histories
+                    .get(frame_id)
+                    .and_then(|history| history.display_when_for(wid))
+                    .is_some_and(|retention| {
+                        retention.record != crate::display_when::DisplayWhenRecord::NoSites
+                    });
+                let cursor_only_is_lisp_free = cursor_only.as_ref().is_some_and(|replay| {
+                    let preserves_all_chrome = replay.chrome.is_some()
+                        || (params.mode_line_height <= 0.0
+                            && params.header_line_height <= 0.0
+                            && params.tab_line_height <= 0.0);
+                    preserves_all_chrome
+                        && (!window_has_display_when_sites
+                            || (!evaluator.gnu_window_needs_no_redisplay(frame_id, core_wid)
+                                && self.can_reuse_display_when_without_eval(
+                                    frame_id, core_wid, buf_id, params, evaluator,
+                                )))
+                });
+                let reuse_choice = if cursor_only_is_lisp_free {
+                    match cursor_only {
+                        Some(replay) => WindowReuseChoice::CursorOnly(replay),
+                        None => WindowReuseChoice::Walk,
+                    }
+                } else if purpose == LayoutPurpose::Redisplay
+                    && !params.force_start
+                    && evaluator.gnu_window_needs_no_redisplay(frame_id, core_wid)
+                    && let Some(prev) = self.retained_window_matrices.get(&wid)
+                    && prev.face_generation == committed_face_arena.generation()
+                    && self
+                        .retained_frame
+                        .and_then(|frame| self.frame_visual_histories.get(frame))
+                        .and_then(|history| history.cursor_sources_for(wid))
+                        .is_some_and(|sources| sources.can_replay() && sources.unchanged())
+                    && prev.gnu_accuracy.as_ref().is_some_and(|accuracy| {
+                        accuracy.redisplay_optimizations
+                            == evaluator.prevent_redisplay_optimizations_revision(buf_id)
+                    })
+                    && evaluator
+                        .buffer_manager()
+                        .get(buf_id)
+                        .is_some_and(|buffer| buffer.is_modified() == prev.chrome_modified_flag)
+                    && RetainedWindowKey::gnu_no_redisplay_eligible(&prev.key, key)
+                    && let Some(skip) = prev.gnu_no_redisplay_skip()
+                    && WindowLayoutBox::resolve(
+                        params,
+                        skip.retained_chrome_metrics,
+                        WindowDividerLayout::resolve(params, &frame_params, *window_geometry),
+                    )
+                    .regions()
+                        == skip.display_snapshot.regions
+                {
+                    WindowReuseChoice::GnuNoRedisplaySkip(skip)
+                } else if let Some(replay) = cursor_only {
+                    WindowReuseChoice::CursorOnly(replay)
+                } else {
+                    WindowReuseChoice::Walk
+                };
+                let mut cursor_only = match reuse_choice {
+                    WindowReuseChoice::GnuNoRedisplaySkip(skip) => {
+                        window_plans.push(IncrementalWindowPlan {
+                            prepared_faces: None,
+                            gnu_skip: Some(skip),
+                            cursor_only: None,
+                            scroll: None,
+                            is_edit: false,
+                            tall_point_row_temp_scroll_step: false,
+                            retry_admitted_faces: None,
+                            scroll_continuation_faces: None,
+                        });
+                        continue;
+                    }
+                    WindowReuseChoice::CursorOnly(replay) => Some(replay),
+                    WindowReuseChoice::Walk => None,
+                };
                 let mut prepared_faces = None;
                 if cursor_only.is_none() {
                     if let Some((replay, faces, sources)) = self.prepared_viewports.replay(
@@ -3367,7 +3541,7 @@ impl LayoutEngine {
                     if let Some(scroll) = self.build_scroll_replay(params, *layout_box, evaluator) {
                         Some(scroll)
                     } else if let Some(edit) =
-                        self.build_edit_replay(params, *layout_box, evaluator)
+                        self.build_edit_replay(frame_id, params, *layout_box, evaluator)
                     {
                         is_edit = true;
                         Some(edit)
@@ -3571,6 +3745,7 @@ impl LayoutEngine {
                         .is_some_and(|previous| previous.is_cursor_movement_eligible(key));
                 window_plans.push(IncrementalWindowPlan {
                     prepared_faces,
+                    gnu_skip: None,
                     cursor_only,
                     scroll,
                     is_edit,
@@ -3628,7 +3803,9 @@ impl LayoutEngine {
                 }
                 Some(TabBarRender::Empty) | None => None,
             };
-            if let Some(actual_tab_bar_height) = measured_tab_bar_height {
+            if window_system.is_some()
+                && let Some(actual_tab_bar_height) = measured_tab_bar_height
+            {
                 if actual_tab_bar_height != tab_bar_height
                     && attempt_mode == FrameAttemptMode::Converging
                 {
@@ -3792,10 +3969,281 @@ impl LayoutEngine {
                 }
                 let live_key =
                     RetainedWindowKey::from_params(&live_inputs.window, layout_box, evaluator);
-                if retained_keys[window_index].1 != live_key {
+                if let Some(skip) = plan.gnu_skip.take() {
+                    let live_buf_id = neovm_core::buffer::BufferId(live_inputs.window.buffer_id);
+                    let retained_layout_box = WindowLayoutBox::resolve(
+                        &live_inputs.window,
+                        skip.retained_chrome_metrics,
+                        WindowDividerLayout::resolve(
+                            &live_inputs.window,
+                            &live_inputs.frame,
+                            window_geometry,
+                        ),
+                    );
+                    let skip_still_valid = !live_inputs.window.force_start
+                        && evaluator.gnu_window_needs_no_redisplay(frame_id, window_id)
+                        && skip.retained_accuracy.redisplay_optimizations
+                            == evaluator.prevent_redisplay_optimizations_revision(live_buf_id)
+                        && evaluator
+                            .buffer_manager()
+                            .get(live_buf_id)
+                            .is_some_and(|buf| buf.is_modified() == skip.chrome_modified_flag)
+                        && RetainedWindowKey::gnu_no_redisplay_eligible(
+                            &skip.retained_key,
+                            &live_key,
+                        )
+                        && retained_layout_box.regions() == skip.display_snapshot.regions;
+                    if skip_still_valid {
+                        let mut retained_params = live_inputs.window.clone();
+                        retained_params.tab_line_height =
+                            skip.retained_chrome_metrics.tab_line_height;
+                        retained_params.header_line_height =
+                            skip.retained_chrome_metrics.header_line_height;
+                        retained_params.mode_line_height =
+                            skip.retained_chrome_metrics.mode_line_height;
+                        let wid = DisplayWindowId::new(retained_params.window_id);
+                        face_resolver.set_current_window_id(Some(window_id.0));
+                        let (effective_default_face, line_number_field) = {
+                            let effective_default_face =
+                                evaluator.buffer_manager().get(live_buf_id).map(|buffer| {
+                                    let view =
+                                        crate::neovm_bridge::BorrowedLayoutBuffer::for_window_with_symbols(
+                                            buffer,
+                                            evaluator.variables(),
+                                            neovm_core::buffer::CharPos0::new(0),
+                                            0,
+                                            if retained_params.window_system {
+                                                crate::display_property::DisplayPropertyTarget::Graphical
+                                            } else {
+                                                crate::display_property::DisplayPropertyTarget::Terminal
+                                            },
+                                            evaluator.symbol_mode(),
+                                        );
+                                    let resolved_default =
+                                        crate::display_row::face_environment::FrameFaces::new(
+                                            &face_resolver,
+                                        )
+                                        .for_window(&view)
+                                        .resolve_fixed_face(
+                                            neovm_core::emacs_core::intern::WellKnown::Default,
+                                        );
+                                    crate::display_face_policy::EffectiveWindowDefaultFace::resolve(
+                                        &face_resolver,
+                                        &resolved_default,
+                                        &mut face_attempt,
+                                    )
+                                });
+                            let line_number_field = (skip.display_snapshot.line_number_cols > 0)
+                                .then(|| {
+                                    LineNumberFieldWidth::measured(
+                                        skip.display_snapshot.line_number_cols as f32
+                                            * retained_params.char_width,
+                                    )
+                                })
+                                .flatten();
+                            (effective_default_face, line_number_field)
+                        };
+                        crate::window_output::begin_text_window_output(
+                            self.frame_output.text_window_output_target(),
+                            crate::window_output::TextWindowOutputBegin {
+                                window_id: retained_params.window_id as u64,
+                                rows: skip.matrix_nrows,
+                                cols: skip.matrix_ncols,
+                                bounds: retained_params.bounds,
+                                text_bounds: retained_params.text_bounds,
+                                text_clip_bounds: retained_layout_box.body(),
+                                selected: retained_params.selected,
+                                row_capacity:
+                                    crate::output::window_request::OutputWindowRowCapacity::Fixed,
+                                bidi_paragraph_directions: skip
+                                    .retained_key
+                                    .bidi_paragraph_directions,
+                                text_geometry_units: if retained_params.window_system {
+                                    neomacs_display_protocol::glyph_matrix::TextGeometryUnits::Pixels
+                                } else {
+                                    neomacs_display_protocol::glyph_matrix::TextGeometryUnits::TerminalCells
+                                },
+                                content_kind: skip.display_snapshot.content_kind,
+                            },
+                        );
+                        if let Some(eff) = effective_default_face.as_ref()
+                            && eff.face_id() != FaceId::new(0)
+                            && retained_layout_box.body().height > 0.0
+                        {
+                            let mut output = self.frame_output.text_window_output_target();
+                            let bound = output
+                                .builder()
+                                .bind_resolved_face(eff.face_id(), eff.face());
+                            output.install_resolved_face(&bound, None);
+                            output.builder().add_output_face_fill(
+                                neomacs_display_protocol::glyph_matrix::FaceFillItem {
+                                    window_id: wid,
+                                    row_role:
+                                        neomacs_display_protocol::frame_glyphs::GlyphRowRole::Text,
+                                    clip_rect: Some(retained_params.bounds),
+                                    bounds: Rect::new(
+                                        retained_params.bounds.x,
+                                        retained_layout_box.body().y,
+                                        retained_params.bounds.width,
+                                        retained_layout_box.body().height,
+                                    ),
+                                    face_id: eff.face_id(),
+                                },
+                            );
+                        }
+                        let mut reused_chrome_rows = 0usize;
+                        for (idx, row) in skip.rows {
+                            if RetainedWindowMatrix::is_chrome_role(row.role) {
+                                reused_chrome_rows += 1;
+                            }
+                            self.frame_output
+                                .text_window_output_target()
+                                .builder()
+                                .install_finalized_output_row(idx, row);
+                        }
+                        if reused_chrome_rows > 0 {
+                            crate::neovm_bridge::CHROME_ROWS_REUSED.fetch_add(
+                                reused_chrome_rows,
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                        }
+                        let window_start_lisp = crate::coords::layout_i64_char_pos_to_lisp_char_pos(
+                            skip.retained_key.window_start,
+                        );
+                        let buffer_z_lisp = crate::coords::layout_i64_char_pos_to_lisp_char_pos(
+                            skip.retained_key.buffer_size,
+                        );
+                        let window_end_lisp = skip
+                            .display_snapshot
+                            .window_end_record
+                            .map(|record| record.charpos_from_z(buffer_z_lisp))
+                            .unwrap_or(window_start_lisp);
+                        crate::window_output::record_text_window_display_range(
+                            self.frame_output.text_window_output_target(),
+                            crate::window_output::TextWindowDisplayRange {
+                                window_id: retained_params.window_id as u64,
+                                window_start: window_start_lisp,
+                                window_end: window_end_lisp,
+                            },
+                        );
+                        if let Some(cursor) = skip.presented_cursor {
+                            crate::window_output::install_retained_window_cursor(
+                                self.frame_output.text_window_output_target(),
+                                cursor,
+                                retained_params.cursor_role,
+                            );
+                        }
+                        crate::window_output::close_text_window_output(
+                            self.frame_output.text_window_output_target(),
+                        );
+                        self.frame_output
+                            .render_window_info(WindowFrameInfoRenderRequest::new(
+                                &retained_params,
+                                live_window_frame_metadata(evaluator, live_buf_id),
+                                line_number_field,
+                            ));
+                        if let Some(buffer) = evaluator.buffer_manager().get(live_buf_id) {
+                            let view =
+                                crate::neovm_bridge::BorrowedLayoutBuffer::for_window_with_symbols(
+                                    buffer,
+                                    evaluator.variables(),
+                                    neovm_core::buffer::CharPos0::new(0),
+                                    0,
+                                    if retained_params.window_system {
+                                        crate::display_property::DisplayPropertyTarget::Graphical
+                                    } else {
+                                        crate::display_property::DisplayPropertyTarget::Terminal
+                                    },
+                                    evaluator.symbol_mode(),
+                                );
+                            self.publish_window_fringe_backgrounds(
+                                &view,
+                                &face_resolver,
+                                &retained_layout_box,
+                            );
+                        }
+                        self.window_snapshots
+                            .push(WindowPresentationSnapshot::LiveWindow(
+                                skip.display_snapshot,
+                            ));
+                        self.cursor_only_window_ids.insert(wid);
+                        self.gnu_skipped_window_ids.insert(wid);
+                        window_chrome_metrics.insert(wid, retained_layout_box.chrome());
+                        retained_keys[window_index] = (wid, skip.retained_key);
+                        if let Some(snapshot) = self
+                            .window_snapshots
+                            .iter()
+                            .map(WindowPresentationSnapshot::display_snapshot)
+                            .find(|snapshot| {
+                                snapshot.window_id.0 as i64 == retained_params.window_id
+                            })
+                        {
+                            debug_assert_eq!(
+                                snapshot.cell_origin.column().get(),
+                                retained_params.left_col
+                            );
+                            debug_assert_eq!(
+                                snapshot.cell_origin.line().get(),
+                                retained_params.top_line
+                            );
+                            if snapshot.regions_materialized {
+                                debug_assert_eq!(snapshot.regions, retained_layout_box.regions());
+                            }
+                            self.frame_output.publish_window_geometry(
+                                retained_params.window_id,
+                                retained_params.left_col,
+                                retained_params.top_line,
+                                &snapshot.regions,
+                                snapshot.regions_materialized,
+                            );
+                        }
+                        let pending_window_navigation = evaluator
+                            .frame_manager()
+                            .pending_window_navigation_intent(window_id);
+                        let transition_mode = if pending_frame_navigation.is_some() {
+                            WindowContentTransitionMode::SuppressedByFrameNavigation {
+                                superseded_navigation: pending_window_navigation
+                                    .map(|intent| intent.direction()),
+                            }
+                        } else {
+                            WindowContentTransitionMode::PerWindow {
+                                navigation: pending_window_navigation
+                                    .map(|intent| intent.direction()),
+                            }
+                        };
+                        let navigation_observation = self.render_latest_window_output_info_effects(
+                            &previous_visual_history,
+                            &mut curr_window_infos,
+                            transition_mode,
+                        );
+                        if let Some(direction) = navigation_observation.direction_to_acknowledge()
+                            && let Some(intent) = pending_window_navigation
+                        {
+                            debug_assert_eq!(direction, intent.direction());
+                            observed_window_navigation_intents.push((window_id, intent));
+                        }
+                        if let Some(info) =
+                            self.latest_output_window_info(retained_params.window_id)
+                        {
+                            self.render_window_output_decorations(
+                                &retained_params,
+                                &live_inputs.frame,
+                                window_geometry,
+                                &info,
+                                retained_layout_box.divider_paint(),
+                                effective_default_face.as_ref(),
+                                &face_resolver,
+                                &face_attempt,
+                            );
+                        }
+                        continue;
+                    }
+                    // Sibling Lisp woke this window during Phase B; rebuild normally.
+                    plan.disable_reuse();
+                } else if retained_keys[window_index].1 != live_key {
                     plan.disable_reuse();
                 }
-                let consumed_force_start = live_inputs.window.force_start;
+                let mut consumed_force_start = live_inputs.window.force_start;
                 let params = &live_inputs.window;
                 tracing::debug!(
                     "layout window: id={} buf={} bounds=({:.0},{:.0},{:.0},{:.0}) mini={} selected={} mode_line_h={:.0}",
@@ -3841,7 +4289,22 @@ impl LayoutEngine {
                 } else {
                     MAX_WINDOW_VISIBILITY_RETRIES
                 };
-                let mut viewport_retry_phase = ViewportResolutionPhase::Resolve;
+                let mut viewport_retry_phase = if let Some(measurement) = self
+                    .maybe_begin_continuation_window_start_snap(
+                        evaluator,
+                        &live_inputs.window,
+                        purpose,
+                        attempt_mode,
+                    ) {
+                    // GNU `src/xdisp.c:20585`: `current_matrix_up_to_date_p = false`
+                    // when snapping a continuation-line window start.
+                    cursor_only_replay = None;
+                    scroll_replay = None;
+                    is_edit = false;
+                    ViewportResolutionPhase::ContinuationSnap(measurement)
+                } else {
+                    ViewportResolutionPhase::Resolve
+                };
                 let mut overlay_view_full = false;
                 let mut overlay_view_stale_retries: u8 = 0;
                 let mut overlay_view_force_captured = false;
@@ -3985,11 +4448,17 @@ impl LayoutEngine {
                             }
                             if retry.params.window_start != live_inputs.window.window_start {
                                 tall_point_row_temp_scroll_step = false;
-                                if !retry.tall_point_row_settled {
+                                if !retry.tall_point_row_settled
+                                    && !matches!(
+                                        viewport_retry_phase,
+                                        ViewportResolutionPhase::ContinuationSnap(_)
+                                    )
+                                {
                                     tall_point_row_initial_extra = 1;
                                 }
                             }
                             tall_point_row_settled |= retry.tall_point_row_settled;
+                            consumed_force_start |= retry.params.force_start;
                             live_inputs.window = retry.params;
                             visibility_retry_budget = retry.remaining_visibility_retries;
                             viewport_retry_phase = retry.viewport_resolution;
@@ -4101,6 +4570,15 @@ impl LayoutEngine {
                                     None => (resolve_from, resolve_through),
                                 });
                             continue;
+                        }
+                        LeafLayoutAttempt::AbortedByFlow => {
+                            frame_window_end_attempts.reject_all(evaluator);
+                            evaluator.retire_interaction_presentation(presentation_id);
+                            self.last_frame_display_state = None;
+                            self.reset_frame_attempt_state();
+                            return FrameLayoutInnerOutcome::Aborted {
+                                settle_no_safe: false,
+                            };
                         }
                         LeafLayoutAttempt::Effect(effect) => {
                             lisp_ledger.acknowledge_scroll_hook(&effect);
@@ -4430,6 +4908,16 @@ impl LayoutEngine {
                 }
             }
 
+            if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending() {
+                frame_window_end_attempts.reject_all(evaluator);
+                evaluator.retire_interaction_presentation(presentation_id);
+                self.last_frame_display_state = None;
+                self.reset_frame_attempt_state();
+                return FrameLayoutInnerOutcome::Aborted {
+                    settle_no_safe: false,
+                };
+            }
+
             if let Some(target) = query_window {
                 // A synchronous query owns its answer exactly as GNU
                 // `Fwindow_end` owns its stack-local display iterator: this
@@ -4475,7 +4963,11 @@ impl LayoutEngine {
                 if let LayoutPurpose::SynchronousQuery {
                     scope:
                         neovm_core::window::WindowLayoutQueryScope::Pixels { height, .. }
-                        | neovm_core::window::WindowLayoutQueryScope::PixelsUntil { height, .. },
+                        | neovm_core::window::WindowLayoutQueryScope::PixelsUntil { height, .. }
+                        | neovm_core::window::WindowLayoutQueryScope::PixelsGeometry { height, .. }
+                        | neovm_core::window::WindowLayoutQueryScope::PixelsGeometryUntil {
+                            height, ..
+                        },
                     ..
                 } = purpose
                     && let Some(snapshot) = &mut geometry
@@ -4551,8 +5043,7 @@ impl LayoutEngine {
             // shared convergence budget. Resize policy controls which planned
             // growth or shrink is permitted; the frame owns its geometry.
             if attempt_mode == FrameAttemptMode::Converging
-                && !(evaluator.gnu_redisplay_hooks_policy_enabled()
-                    && evaluator.gnu_redisplay_transaction_active())
+                && !evaluator.gnu_redisplay_transaction_active()
                 && let Some(mini_params) = window_params_list.last()
                 && mini_params.is_minibuffer()
                 && let Some(mini_content_height_px) = self.output_window_automatic_mini_height_px(
@@ -5268,28 +5759,43 @@ impl LayoutEngine {
                     else {
                         continue;
                     };
-                    let displayed_key = key_with_displayed_window_start(
-                        key,
-                        &entry.matrix,
-                        evaluator
-                            .frame_manager()
-                            .get(frame_id)
-                            .and_then(|frame| {
-                                frame.find_window(neovm_core::window::WindowId(
-                                    window_id.get() as u64
-                                ))
-                            })
-                            .and_then(neovm_core::window::Window::window_start)
-                            .map(crate::coords::lisp_char_pos_to_layout_i64),
-                    );
+                    let gnu_skipped = self.gnu_skipped_window_ids.contains(&window_id);
+                    let displayed_key = if gnu_skipped {
+                        key.clone()
+                    } else {
+                        key_with_displayed_window_start(
+                            key,
+                            &entry.matrix,
+                            evaluator
+                                .frame_manager()
+                                .get(frame_id)
+                                .and_then(|frame| {
+                                    frame.find_window(neovm_core::window::WindowId(
+                                        window_id.get() as u64
+                                    ))
+                                })
+                                .and_then(neovm_core::window::Window::window_start)
+                                .map(crate::coords::lisp_char_pos_to_layout_i64),
+                        )
+                    };
+                    let carried_gnu_accuracy = if gnu_skipped {
+                        self.retained_window_matrices
+                            .get(&window_id)
+                            .and_then(|prev| prev.gnu_accuracy.clone())
+                    } else {
+                        None
+                    };
+                    let displayed_window_start = displayed_key.window_start;
+                    let displayed_buffer_id = displayed_key.buffer_id;
                     retained.insert(
                         window_id,
                         RetainedWindowMatrix {
                             matrix: entry.matrix.clone(),
                             key: displayed_key,
                             // Filled from the same accepted post-callback stamp
-                            // as the window's normal redisplay output below.
-                            gnu_accuracy: None,
+                            // as the window's normal redisplay output below, or
+                            // carried forward verbatim for GNU-skipped windows.
+                            gnu_accuracy: carried_gnu_accuracy,
                             // Every enabled body row now carries real
                             // MATRIX_ROW_START/END_CHARPOS values (empty lines
                             // hold their line's position; the EOB placeholder
@@ -5340,6 +5846,35 @@ impl LayoutEngine {
                                     .get(&window_id)
                                     .and_then(|prev| prev.chrome_fingerprints.clone())
                             },
+                            start_at_line_beg: if gnu_skipped {
+                                self.retained_window_matrices
+                                    .get(&window_id)
+                                    .is_none_or(|prev| prev.start_at_line_beg)
+                            } else {
+                                evaluator
+                                    .buffer_manager()
+                                    .get(neovm_core::buffer::BufferId(displayed_buffer_id))
+                                    .is_none_or(|buffer| {
+                                        let begv = buffer.point_min_char_pos();
+                                        let zv = buffer.point_max_char_pos();
+                                        let start_pos = neovm_core::buffer::CharPos0::new(
+                                            displayed_window_start.max(0) as usize,
+                                        )
+                                        .clamp(begv, zv);
+                                        if start_pos <= begv {
+                                            return true;
+                                        }
+                                        let start_byte =
+                                            buffer.char_pos_to_emacs_byte_pos_clamped(start_pos);
+                                        let begv_byte = buffer.point_min_emacs_byte_pos();
+                                        start_byte <= begv_byte
+                                            || buffer.emacs_byte_at_pos(
+                                                neovm_core::buffer::EmacsBytePos::new(
+                                                    start_byte.get().saturating_sub(1),
+                                                ),
+                                            ) == Some(b'\n')
+                                    })
+                            },
                         },
                     );
                 }
@@ -5348,8 +5883,11 @@ impl LayoutEngine {
             // accumulator at the committed (accepted) break — NEVER on a
             // retry/`continue` (which would under-invalidate, spec §6). From here
             // the accumulated dirty span is the edits the NEXT frame must relay.
-            let acked_buffer_ids: rustc_hash::FxHashSet<u64> =
-                key_map.values().map(|key| key.buffer_id).collect();
+            let acked_buffer_ids: rustc_hash::FxHashSet<u64> = key_map
+                .iter()
+                .filter(|(window_id, _)| !self.gnu_skipped_window_ids.contains(window_id))
+                .map(|(_, key)| key.buffer_id)
+                .collect();
             (next_layout_stats, retained, acked_buffer_ids)
         };
 
@@ -5567,9 +6105,23 @@ impl LayoutEngine {
             .collect();
         // Exactly the windows this sealed presentation committed (the same
         // set the retained-matrix commit writes); a window that settled but
-        // did not reach the presentation is not evidence.
+        // did not reach the presentation is not evidence. GNU-skipped windows
+        // carry forward their previously accepted display-when and cursor-source
+        // records verbatim since they did not re-evaluate any body/chrome Lisp.
+        for &skipped_window in &self.gnu_skipped_window_ids {
+            if let Some(retention) = previous_visual_history.display_when_for(skipped_window) {
+                accepted_display_when
+                    .entry(skipped_window)
+                    .or_insert(retention);
+            }
+        }
         accepted_display_when.retain(|window, _| curr_window_infos.contains_key(window));
         let mut cursor_sources = std::mem::take(&mut lisp_ledger.cursor_sources);
+        for &skipped_window in &self.gnu_skipped_window_ids {
+            if let Some(sources) = previous_visual_history.cursor_sources_for(skipped_window) {
+                cursor_sources.entry(skipped_window).or_insert(sources);
+            }
+        }
         cursor_sources.retain(|window, _| curr_window_infos.contains_key(window));
         self.frame_visual_histories
             .retain_live(|frame| evaluator.frame_manager().get(frame).is_some());
@@ -5650,6 +6202,12 @@ impl LayoutEngine {
                     return None;
                 };
                 let window = snapshot.window_id;
+                if self
+                    .gnu_skipped_window_ids
+                    .contains(&DisplayWindowId::new(window.0 as i64))
+                {
+                    return None;
+                }
                 let buffer = lisp_ledger
                     .completed_body_inputs
                     .get(&DisplayWindowId::new(window.0 as i64))
@@ -5678,31 +6236,28 @@ impl LayoutEngine {
                 .expect("layout presentation identity is fresh");
             // Body dimensions are now authoritative before renderer activation.
             // Failed prepare and missing-frame paths cannot acknowledge output.
-            // On ExhaustionSnapshot, retained_window_matrices is intentionally
-            // empty (no cache poisoning), so acknowledge the laid-out windows
-            // from curr_window_infos instead.
-            if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
-                let accepted_windows: Vec<_> = self
-                    .last_frame_display_state
-                    .as_ref()
-                    .map(|sealed| {
-                        sealed
-                            .state()
-                            .window_infos
-                            .iter()
-                            .map(|info| neovm_core::window::WindowId(info.window_id.get() as u64))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                evaluator.note_gnu_frame_display_accepted(frame_id, accepted_windows);
-            } else {
-                evaluator.note_gnu_frame_display_accepted(
-                    frame_id,
-                    self.retained_window_matrices
-                        .keys()
-                        .map(|window| neovm_core::window::WindowId(window.get() as u64)),
-                );
-            }
+            // Acknowledge every laid-out (non-skipped) window from
+            // `last_frame_display_state.window_infos`, including <=1-row
+            // non-retained windows and minibuffer windows, so their
+            // `redisplay_windows` / `mode_line_windows` marks are consumed on
+            // acceptance and never stall subsequent idle fast-exits.
+            let accepted_windows: Vec<_> = self
+                .last_frame_display_state
+                .as_ref()
+                .map(|sealed| {
+                    sealed
+                        .state()
+                        .window_infos
+                        .iter()
+                        .filter(|info| {
+                            attempt_mode == FrameAttemptMode::ExhaustionSnapshot
+                                || !self.gnu_skipped_window_ids.contains(&info.window_id)
+                        })
+                        .map(|info| neovm_core::window::WindowId(info.window_id.get() as u64))
+                        .collect()
+                })
+                .unwrap_or_default();
+            evaluator.note_gnu_frame_display_accepted(frame_id, accepted_windows);
         }
         for (window, accuracy) in accepted_accuracy {
             let stamped = evaluator
@@ -5725,6 +6280,28 @@ impl LayoutEngine {
                 {
                     retained.gnu_accuracy = Some(accuracy);
                 }
+            }
+        }
+        // Carry forward each skipped window's previously accepted accuracy onto
+        // the new presentation generation without recomputing from live state
+        // or acknowledging pending clip/redisplay marks.
+        for &skipped_wid in &self.gnu_skipped_window_ids {
+            if let Some(carried_accuracy) = self
+                .retained_window_matrices
+                .get(&skipped_wid)
+                .and_then(|retained| retained.gnu_accuracy)
+            {
+                let window = neovm_core::window::WindowId(skipped_wid.get() as u64);
+                let _ = evaluator
+                    .frame_manager_mut()
+                    .get_mut(frame_id)
+                    .and_then(|frame| frame.find_window_mut(window))
+                    .map(|window| {
+                        window.set_gnu_redisplay_accuracy(
+                            neovm_core::window::geometry::PresentationId::new(presentation_id),
+                            carried_accuracy,
+                        )
+                    });
             }
         }
         frame_window_end_attempts.accept_all();
@@ -5788,8 +6365,14 @@ impl LayoutEngine {
         )
         .unwrap_or_else(|| Value::make_float(0.25));
         let max_lines = max_mini_window_lines_from_value(raw_maximum, frame_rows);
+        let echo_walk_eligible = Self::echo_preparation_buffer_is_pure(evaluator, request);
+        let face_change_before = evaluator.face_change_count();
         self.mini_preparation_height = None;
-        self.query_body_cache_state = QueryBodyCacheState::Disabled;
+        self.query_body_cache_state = if echo_walk_eligible {
+            QueryBodyCacheState::Produced
+        } else {
+            QueryBodyCacheState::Disabled
+        };
         evaluator.sync_runtime_faces_for_frame(request.frame);
         let query = self.layout_frame_rust_for_purpose_inner(
             evaluator,
@@ -5801,7 +6384,16 @@ impl LayoutEngine {
             #[cfg(test)]
             None,
         );
+        let cache_walk_pure = self.query_body_cache_state == QueryBodyCacheState::Produced;
+        self.query_body_cache_state = QueryBodyCacheState::Disabled;
         self.report_image_failures(evaluator);
+        // Drain any deferred non-local exit (e.g. `fontification-functions` or
+        // `display (when ...)` throw during mini preparation) BEFORE mapping
+        // `None` to `DidNotConverge` so the real throw propagates and cannot
+        // leak into a subsequent unrelated command.
+        if let Some(flow) = evaluator.take_deferred_display_flow() {
+            return Err(flow);
+        }
         let query = query.ok_or_else(|| {
             evaluator.failed_redisplay_mini_preparation(
                 neovm_core::emacs_core::eval::RedisplayMiniPreparationFailure::DidNotConverge,
@@ -5851,24 +6443,15 @@ impl LayoutEngine {
                         .last()?
                         .y
                         .saturating_sub((max_height - char_height).round() as i64);
-                    if evaluator.gnu_redisplay_hooks_policy_enabled() {
-                        let end = evaluator
-                            .buffer_manager()
-                            .get(request.buffer)
-                            .map(|buffer| {
-                                LispCharPos1::from_one_based_usize(
-                                    buffer.point_max_char_pos().get().saturating_add(1),
-                                )
-                            })?;
-                        mini_source_start::aligned_after_string_start(snapshot, target_y, end)
-                    } else {
-                        snapshot
-                            .rows
-                            .iter()
-                            .rev()
-                            .find(|row| row.y <= target_y)
-                            .and_then(|row| row.start_buffer_pos)
-                    }
+                    let end = evaluator
+                        .buffer_manager()
+                        .get(request.buffer)
+                        .map(|buffer| {
+                            LispCharPos1::from_one_based_usize(
+                                buffer.point_max_char_pos().get().saturating_add(1),
+                            )
+                        })?;
+                    mini_source_start::aligned_after_string_start(snapshot, target_y, end)
                 })
                 .unwrap_or(begv)
         } else if height <= max_height {
@@ -5899,8 +6482,58 @@ impl LayoutEngine {
                 request.window,
                 resize.height_px(),
             )?;
+        } else if echo_walk_eligible
+            && cache_walk_pure
+            && start == begv
+            && height <= max_height
+            && evaluator.face_change_count() == face_change_before
+        {
+            evaluator.gnu_note_pure_echo_preparation_walk();
         }
         Ok(Value::NIL)
+    }
+
+    fn echo_preparation_buffer_is_pure(
+        evaluator: &neovm_core::emacs_core::Context,
+        request: neovm_core::emacs_core::eval::RedisplayMiniGeometryRequest,
+    ) -> bool {
+        if !request.is_echo_area() || request.exact {
+            return false;
+        }
+        let Some(frame) = evaluator.frame_manager().get(request.frame) else {
+            return false;
+        };
+        if frame.garbaged {
+            return false;
+        }
+        let Some(buffer) = evaluator.buffer_manager().get(request.buffer) else {
+            return false;
+        };
+        if !buffer.overlays().is_empty()
+            || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                crate::fixed_symbols::DISPLAY.id(),
+            ))
+            || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                crate::fixed_symbols::COMPOSITION.id(),
+            ))
+            || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                crate::fixed_symbols::LINE_PREFIX.id(),
+            ))
+            || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                crate::fixed_symbols::WRAP_PREFIX.id(),
+            ))
+            || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                crate::fixed_symbols::INVISIBLE.id(),
+            ))
+        {
+            return false;
+        }
+        !crate::neovm_bridge::visible_display_value(
+            evaluator,
+            request.buffer,
+            crate::fixed_symbols::FONTIFICATION_FUNCTIONS.id(),
+        )
+        .is_some_and(|value| value.is_truthy())
     }
 
     /// Answer a live window query from validated geometry or the canonical row
@@ -6235,8 +6868,50 @@ impl LayoutEngine {
         self.retained_frame = Some(frame_id);
     }
 
+    fn can_reuse_display_when_without_eval(
+        &self,
+        frame_id: neovm_core::window::FrameId,
+        window_id: neovm_core::window::WindowId,
+        buf_id: neovm_core::buffer::BufferId,
+        params: &WindowParams,
+        evaluator: &neovm_core::emacs_core::Context,
+    ) -> bool {
+        let wid = DisplayWindowId::new(params.window_id);
+        let accepted_display_when = self
+            .frame_visual_histories
+            .get(frame_id)
+            .and_then(|history| history.display_when_for(wid));
+        let live_overlay_modified_tick = evaluator
+            .buffer_manager()
+            .get(buf_id)
+            .map_or(0, |buffer| buffer.overlay_modified_tick());
+        let overlay_tick_unchanged = self
+            .retained_window_matrices
+            .get(&wid)
+            .is_some_and(|prev| prev.key.overlay_modified_tick == live_overlay_modified_tick);
+        overlay_tick_unchanged
+            && accepted_display_when.is_some_and(|retention| {
+                retention.record == crate::display_when::DisplayWhenRecord::Known
+                    && retention.mode_line_generation == evaluator.chrome_dirty().all_generation()
+            })
+            && !self.prepared_window_ids.contains(&wid)
+            && evaluator
+                .frame_manager()
+                .get(frame_id)
+                .and_then(|frame| frame.find_window(window_id))
+                .and_then(neovm_core::window::Window::window_end_valid)
+                == Some(true)
+            && !evaluator.gnu_redisplay_refuses_cursor_movement()
+            && !self.frame_other_windows_changed
+            && !params.is_minibuffer()
+            && !params.show_trailing_whitespace
+            && !params.display_line_numbers.enabled()
+            && scroll_coverage::inactive_overlay_arrows(evaluator, Some(buf_id))
+    }
+
     fn build_cursor_only_replay(
         &self,
+        frame_id: neovm_core::window::FrameId,
         params: &WindowParams,
         layout_box: WindowLayoutBox,
         evaluator: &neovm_core::emacs_core::Context,
@@ -6305,8 +6980,10 @@ impl LayoutEngine {
                 return None;
             }
         };
-        if prev.chrome_reusable_after_cursor_move(&replay, chrome_reuse_context(params, evaluator))
-            && let Some(chrome) = prev.retained_chrome()
+        if prev.chrome_reusable_after_cursor_move(
+            &replay,
+            chrome_reuse_context(frame_id, params, evaluator, prev),
+        ) && let Some(chrome) = prev.retained_chrome()
         {
             crate::neovm_bridge::CHROME_ROWS_REUSED
                 .fetch_add(chrome.rows.len(), std::sync::atomic::Ordering::Relaxed);
@@ -6463,6 +7140,7 @@ impl LayoutEngine {
     /// the buffer. Selected window only.
     fn build_edit_replay(
         &self,
+        frame_id: neovm_core::window::FrameId,
         params: &WindowParams,
         layout_box: WindowLayoutBox,
         evaluator: &neovm_core::emacs_core::Context,
@@ -6797,7 +7475,7 @@ impl LayoutEngine {
                 .chrome_reusable_after_edit_positions(
                     &replay,
                     positions,
-                    chrome_reuse_context(params, evaluator),
+                    chrome_reuse_context(frame_id, params, evaluator, prev),
                     |from, to| {
                         (from.max(0)..to.max(0)).any(|cp| {
                             let byte = buffer.char_pos_to_emacs_byte_pos_clamped(
@@ -6807,9 +7485,15 @@ impl LayoutEngine {
                         })
                     },
                 ),
-            crate::incremental_layout::mode_line_gate::ModeLineGate::Gnu => {
-                self.gnu_edit_chrome_decision(prev, &curr_key, &mut replay, params, evaluator)
-            }
+            crate::incremental_layout::mode_line_gate::ModeLineGate::Gnu => self
+                .gnu_edit_chrome_decision(
+                    frame_id,
+                    prev,
+                    &curr_key,
+                    &mut replay,
+                    params,
+                    evaluator,
+                ),
         };
         if keep_chrome && let Some(chrome) = prev.retained_chrome() {
             crate::neovm_bridge::CHROME_ROWS_REUSED
@@ -6836,6 +7520,7 @@ impl LayoutEngine {
     #[inline(never)]
     fn gnu_edit_chrome_decision(
         &self,
+        frame_id: neovm_core::window::FrameId,
         prev: &RetainedWindowMatrix,
         curr_key: &RetainedWindowKey,
         replay: &mut ScrollReplay,
@@ -6876,7 +7561,7 @@ impl LayoutEngine {
             .copied()
             .unwrap_or(dirty_start);
         let frame = EditFrameFacts {
-            chrome: chrome_reuse_context(params, evaluator),
+            chrome: chrome_reuse_context(frame_id, params, evaluator, prev),
             selected: params.selected,
             shows_current_buffer: evaluator.buffer_manager().current_buffer_id()
                 == Some(neovm_core::buffer::BufferId(params.buffer_id)),
@@ -6951,6 +7636,272 @@ impl LayoutEngine {
             .saturating_add(budget)
             .min(buffer.total_char_end_pos().get());
         Some((first.min(end), end))
+    }
+
+    /// GNU `back_to_previous_visible_line_start` (`src/xdisp.c:7808-7879`):
+    /// walk backward from `start_byte` to the start of the visible logical line,
+    /// skipping newlines hidden by positive `selective-display` indentation,
+    /// `invisible` text properties/overlays, spanning `composition` runs, or
+    /// replacing `display` properties/overlays. Aborts early if the distance
+    /// from `start_pos` already reaches `distance_limit`.
+    fn previous_visible_line_start(
+        buffer: &neovm_core::buffer::Buffer,
+        window_id: u64,
+        window_system: bool,
+        start_pos: neovm_core::buffer::CharPos0,
+        start_byte: neovm_core::buffer::EmacsBytePos,
+        begv: neovm_core::buffer::CharPos0,
+        begv_byte: neovm_core::buffer::EmacsBytePos,
+        zv: neovm_core::buffer::CharPos0,
+        zv_byte: neovm_core::buffer::EmacsBytePos,
+        selective_display: i32,
+        tab_width: i32,
+        distance_limit: usize,
+    ) -> Option<neovm_core::buffer::CharPos0> {
+        use crate::neovm_bridge::LayoutBufferView;
+        use neovm_core::buffer::{EmacsBytePos, EmacsByteRange};
+        use neovm_core::emacs_core::value::Value;
+
+        let text_props = crate::neovm_bridge::RustTextPropAccess::new_for_window(buffer, window_id);
+        let comp_sym = Value::symbol(&crate::fixed_symbols::COMPOSITION);
+        let display_lookup = crate::neovm_bridge::LayoutCharPropertyLookup::new(
+            buffer,
+            Value::symbol(&crate::fixed_symbols::DISPLAY),
+        );
+        let display_target =
+            crate::display_property::DisplayPropertyTarget::for_window_system(window_system);
+        let tab_w = tab_width.max(1) as usize;
+        let mut cur_byte = start_byte;
+        while cur_byte > begv_byte {
+            // GNU `back_to_previous_line_start` (`src/xdisp.c:7573-7581`):
+            // step back past the character immediately preceding `cur_byte`,
+            // then search backward for the preceding newline.
+            let search_end = EmacsBytePos::new(cur_byte.get().saturating_sub(1));
+            let Some(nl_byte) = buffer.prev_newline_emacs_byte(search_end, begv_byte) else {
+                return (start_pos.get().saturating_sub(begv.get()) < distance_limit)
+                    .then_some(begv);
+            };
+            let cand_byte = EmacsBytePos::new(nl_byte.get().saturating_add(1));
+            let cand_char = buffer.emacs_byte_pos_to_char_pos_clamped(cand_byte);
+            if start_pos.get().saturating_sub(cand_char.get()) >= distance_limit {
+                return None;
+            }
+            if selective_display > 0 && selective_display < i32::MAX {
+                // GNU `indented_beyond_p` (`src/indent.c:1097-1106`): blank
+                // lines inherit the preceding non-empty line's indentation,
+                // and lines with `position_indentation >= selective_display`
+                // are hidden.
+                let mut check_byte = cand_byte;
+                while check_byte > begv_byte && buffer.emacs_byte_at_pos(check_byte) == Some(b'\n')
+                {
+                    let prev_search = EmacsBytePos::new(check_byte.get().saturating_sub(1));
+                    check_byte = buffer
+                        .prev_newline_emacs_byte(prev_search, begv_byte)
+                        .map_or(begv_byte, |p| EmacsBytePos::new(p.get().saturating_add(1)));
+                }
+                let mut col = 0usize;
+                let mut scan = check_byte;
+                while scan < zv_byte {
+                    match buffer.emacs_byte_at_pos(scan) {
+                        Some(b' ') => col += 1,
+                        Some(b'\t') => col += tab_w - (col % tab_w),
+                        _ => break,
+                    }
+                    scan = EmacsBytePos::new(scan.get().saturating_add(1));
+                }
+                if col >= selective_display as usize {
+                    cur_byte = cand_byte;
+                    continue;
+                }
+            }
+            let nl_char = buffer.emacs_byte_pos_to_char_pos_clamped(nl_byte);
+            if text_props.invisible_status_at(nl_char.get() as i64)
+                != crate::neovm_bridge::InvisibleStatus::Visible
+            {
+                cur_byte = cand_byte;
+                continue;
+            }
+            // GNU `src/xdisp.c:7846-7848`: if a composition spans across the
+            // newline into `cand_char` (`beg < cand_char`), continue searching
+            // from the start of the composition.
+            if cand_char < zv
+                && buffer.layout_text_prop_present_anywhere(comp_sym)
+                && let Some((_, comp_start, _)) =
+                    buffer.layout_single_text_prop_unclipped_char_range(cand_char, comp_sym, None)
+                && comp_start < cand_char
+            {
+                let beg = comp_start.max(begv);
+                cur_byte = buffer.char_pos_to_emacs_byte_pos_clamped(beg);
+                continue;
+            }
+            // GNU `src/xdisp.c:7852-7867`: if the newline at `nl_char` is
+            // replaced by a `display` property/overlay (`handle_display_prop`
+            // returns `HANDLED_RETURN`), continue searching from the start of
+            // that overlay or text-property interval.
+            if let Some(source) =
+                display_lookup.overlay_or_text_source_at(buffer, nl_byte, Some(window_id))
+            {
+                let classified = crate::display_property::classify_display_property_at(
+                    source.value,
+                    &crate::display_when::DisplayWhenConditions::Structural,
+                    crate::display_property::DisplayPropertyObject::Buffer,
+                    display_target,
+                    crate::display_when::DisplayWhenLookup::buffer_at_char_pos(nl_char.get() as i64),
+                );
+                if classified.replacement().is_some() {
+                    let beg_byte = if let Some(overlay) = source.overlay {
+                        buffer
+                            .layout_overlays()
+                            .overlay_start_emacs_byte_pos(overlay)
+                    } else {
+                        display_lookup
+                            .effective_text_extent_at(
+                                buffer,
+                                nl_byte,
+                                EmacsByteRange::new(begv_byte, zv_byte),
+                            )
+                            .map(|range| range.start())
+                    };
+                    if let Some(beg_byte) = beg_byte {
+                        cur_byte = beg_byte.max(begv_byte).min(nl_byte);
+                        continue;
+                    }
+                }
+            }
+            return Some(cand_char);
+        }
+        (start_pos.get().saturating_sub(begv.get()) < distance_limit).then_some(begv)
+    }
+
+    /// GNU `compute_window_start_on_continuation_line` trigger check
+    /// (`src/xdisp.c:19718-19811`, `:20575-20580`, `:20993-21022`).
+    ///
+    /// Returns `Some(ContinuationStartMeasurement)` only when `window_start`
+    /// sits mid-logical-line (not at `BEGV` and not immediately after `\n`)
+    /// AND either GNU call site triggers, with `line_start <= PT` and
+    /// `start_pos - line_start < WINDOW_TOTAL_LINES(w) * WINDOW_TOTAL_COLS(w)`.
+    fn maybe_begin_continuation_window_start_snap(
+        &self,
+        evaluator: &neovm_core::emacs_core::Context,
+        params: &WindowParams,
+        purpose: LayoutPurpose,
+        attempt_mode: FrameAttemptMode,
+    ) -> Option<ContinuationStartMeasurement> {
+        use crate::types::LayoutCharPos0;
+        use neovm_core::buffer::{CharPos0, EmacsBytePos};
+
+        if purpose != LayoutPurpose::Redisplay || attempt_mode != FrameAttemptMode::Converging {
+            return None;
+        }
+
+        let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
+        let buffer = evaluator.buffer_manager().get(buf_id)?;
+        let begv_byte = buffer.point_min_emacs_byte_pos();
+        let begv = buffer.emacs_byte_pos_to_char_pos_clamped(begv_byte);
+        let zv_byte = buffer.point_max_emacs_byte_pos();
+        let zv = buffer.point_max_char_pos();
+        let start_pos = CharPos0::new(params.window_start.max(0) as usize).clamp(begv, zv);
+        if start_pos <= begv {
+            return None;
+        }
+        let start_byte = buffer.char_pos_to_emacs_byte_pos_clamped(start_pos);
+        if start_byte <= begv_byte {
+            return None;
+        }
+        let prev_byte = EmacsBytePos::new(start_byte.get().saturating_sub(1));
+        if buffer.emacs_byte_at_pos(prev_byte) == Some(b'\n') {
+            return None;
+        }
+
+        let point_char = CharPos0::new(params.point.max(0) as usize).clamp(begv, zv);
+        let wid = DisplayWindowId::new(params.window_id);
+        // GNU `set_window_buffer` resets `w->start_at_line_beg = false`; a
+        // missing retained matrix or one from a different buffer starts false.
+        let prev_start_at_line_beg = self
+            .retained_window_matrices
+            .get(&wid)
+            .filter(|prev| prev.key.buffer_id == params.buffer_id)
+            .is_some_and(|prev| prev.start_at_line_beg);
+        let modified_gate = if !params.force_start
+            && !prev_start_at_line_beg
+            && !evaluator
+                .builtin_var_value_by_name("track-mouse")
+                .is_some_and(|v| !v.is_nil())
+        {
+            self.pre_fontify_dirty_spans
+                .get(&params.buffer_id)
+                .copied()
+                .flatten()
+                .map(|(dirty_start, dirty_end)| {
+                    let beg_unchanged = self
+                        .pre_fontify_gnu_beg_unchanged
+                        .get(&params.buffer_id)
+                        .copied()
+                        .unwrap_or(dirty_start);
+                    ModifiedBeforeStartGate {
+                        beg_unchanged: LayoutCharPos0::new(beg_unchanged),
+                        dirty_end: LayoutCharPos0::new(dirty_end),
+                    }
+                })
+        } else {
+            None
+        };
+
+        let start_layout = LayoutCharPos0::new(start_pos.get() as i64);
+        let trigger =
+            if evaluator.gnu_current_matrix_change_pending() || self.frame_other_windows_changed {
+                // GNU `src/xdisp.c:20575-20580`: `windows_or_buffers_changed != 0`.
+                // If `!w->force_start` and Call site 2's preconditions hold, GNU
+                // also evaluates `src/xdisp.c:20993-21022` on the snapped start in
+                // the same redisplay.
+                ContinuationStartTrigger::WindowsOrBuffersChanged {
+                    then_modified_before_start: modified_gate,
+                }
+            } else {
+                // GNU `src/xdisp.c:20993-21022`: `!w->start_at_line_beg && NILP(track_mouse)
+                // && start > BEGV && start > BEG + beg_unchanged && start <= Z - end_unchanged`.
+                let gate = modified_gate?;
+                if point_char < start_pos || !gate.contains(start_layout) {
+                    return None;
+                }
+                ContinuationStartTrigger::ModifiedBeforeStart
+            };
+
+        // GNU `src/xdisp.c:19757`: `WINDOW_TOTAL_LINES (w) * WINDOW_TOTAL_COLS (w)`
+        // (total window bounds including mode line, fringes, margins, dividers),
+        // truncating pixel_width / char_width and pixel_height / char_height
+        // just like GNU `window_resize_apply` (`src/window.c:4828, 4837`).
+        let total_cols =
+            ((params.bounds.width / params.char_width.max(1.0)).max(0.0) as usize).max(1);
+        let total_lines =
+            ((params.bounds.height / params.char_height.max(1.0)).max(0.0) as usize).max(1);
+        let distance_limit = total_lines.saturating_mul(total_cols);
+
+        let line_start = Self::previous_visible_line_start(
+            buffer,
+            params.window_id as u64,
+            params.window_system,
+            start_pos,
+            start_byte,
+            begv,
+            begv_byte,
+            zv,
+            zv_byte,
+            params.selective_display,
+            params.tab_width,
+            distance_limit,
+        )?;
+        if line_start > point_char {
+            return None;
+        }
+
+        Some(ContinuationStartMeasurement::new(
+            start_layout,
+            LayoutCharPos0::new(point_char.get() as i64),
+            LayoutCharPos0::new(zv.get() as i64),
+            LayoutCharPos0::new(line_start.get() as i64),
+            trigger,
+        ))
     }
 
     fn layout_window_rust<FS: crate::neovm_bridge::FaceServices>(
@@ -7071,6 +8022,11 @@ impl LayoutEngine {
             remaining_visibility_retries,
             viewport_resolution,
         );
+        let orig_params = params;
+        let is_continuation_snap = matches!(
+            &viewport_resolution,
+            ViewportResolutionPhase::ContinuationSnap(_)
+        );
         let window_id = neovm_core::window::WindowId(params.window_id as u64);
         let live_window_start = ResolvedWindowStart::from_layout_charpos(params.window_start);
         let resolved_window_start = match &viewport_resolution {
@@ -7093,27 +8049,47 @@ impl LayoutEngine {
             ViewportResolutionPhase::Measure(measurement) => {
                 ResolvedWindowStart::from_layout_charpos(measurement.probe_window_start().get())
             }
+            ViewportResolutionPhase::ContinuationSnap(measurement) => {
+                ResolvedWindowStart::from_layout_charpos(measurement.probe_start().get())
+            }
             ViewportResolutionPhase::Commit(window_start) => *window_start,
         };
         let resolved_params;
         let force_full_presentation = self.font_metrics.is_some()
-            && params.snapshot_content_kind
-                != neovm_core::window::SnapshotContentKind::FullPresentation;
-        let params =
-            if resolved_window_start.get() == params.window_start && !force_full_presentation {
-                params
-            } else {
-                resolved_params = {
-                    let mut resolved = params.clone();
-                    resolved.window_start = resolved_window_start.get();
-                    if force_full_presentation {
-                        resolved.snapshot_content_kind =
-                            neovm_core::window::SnapshotContentKind::FullPresentation;
-                    }
-                    resolved
-                };
-                &resolved_params
+            && matches!(
+                params.snapshot_content_kind,
+                neovm_core::window::SnapshotContentKind::GeometryOnly {
+                    backend: neovm_core::window::WindowLayoutBackend::TerminalCells,
+                    ..
+                }
+            );
+        let params = if resolved_window_start.get() == params.window_start
+            && !force_full_presentation
+            && !is_continuation_snap
+        {
+            params
+        } else {
+            resolved_params = {
+                let mut resolved = params.clone();
+                resolved.window_start = resolved_window_start.get();
+                if let ViewportResolutionPhase::ContinuationSnap(ref measurement) =
+                    viewport_resolution
+                {
+                    // Measurement probe only: never clamp point, stop as soon as
+                    // the canonical walk crosses `probe_stop_charpos`, and skip
+                    // chrome evaluation via `SynchronousQueryEnd` below.
+                    resolved.force_start = false;
+                    resolved.measurement_stop_after_charpos =
+                        Some(measurement.probe_stop_charpos());
+                }
+                if force_full_presentation {
+                    resolved.snapshot_content_kind =
+                        neovm_core::window::SnapshotContentKind::FullPresentation;
+                }
+                resolved
             };
+            &resolved_params
+        };
         let scroll_hook_site = WindowScrollHookSite::new(window_id, resolved_window_start);
         let site_publication = if attempt_mode == FrameAttemptMode::ExhaustionSnapshot
             && matches!(position_publication, WindowPositionPublication::Redisplay)
@@ -7123,7 +8099,6 @@ impl LayoutEngine {
             WindowPositionPublication::RedisplayResumedScrollHook
         } else if params.is_minibuffer()
             && matches!(position_publication, WindowPositionPublication::Redisplay)
-            && evaluator.gnu_redisplay_hooks_policy_enabled()
             && evaluator.gnu_redisplay_transaction_active()
             && lisp_ledger
                 .mini_eob_scroll
@@ -7133,14 +8108,22 @@ impl LayoutEngine {
         } else {
             lisp_ledger.publication_for_site(position_publication, scroll_hook_site)
         };
-        if !matches!(&viewport_resolution, ViewportResolutionPhase::Measure(_))
-            && let Some(effect) = site_publication.publish_window_start(
-                evaluator,
-                frame_id,
-                window_id,
-                resolved_window_start,
-            )
-        {
+        let effective_publication = if is_continuation_snap {
+            // Continuation probes discard their rows and never present chrome,
+            // publish `window-end`, or mutate live window state (`glyph_matrix_row_scale`).
+            WindowPositionPublication::SynchronousQueryEnd
+        } else {
+            site_publication
+        };
+        if !matches!(
+            &viewport_resolution,
+            ViewportResolutionPhase::Measure(_) | ViewportResolutionPhase::ContinuationSnap(_)
+        ) && let Some(effect) = site_publication.publish_window_start(
+            evaluator,
+            frame_id,
+            window_id,
+            resolved_window_start,
+        ) {
             return LeafLayoutAttempt::Effect(effect);
         }
         let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
@@ -7152,6 +8135,9 @@ impl LayoutEngine {
         evaluator.setup_thread_locals();
         let accessible_start = params.accessible_start_charpos().get();
         let walk_end = params.walk_end_charpos().get();
+        let prepass_walk_end = params
+            .measurement_stop_after_charpos
+            .map_or(walk_end, |stop| stop.get().saturating_add(1).min(walk_end));
         let window_start = params.window_start_charpos().get().max(accessible_start);
         let max_rows = i64::try_from(params.source_interpretation_rows()).unwrap_or(i64::MAX);
         // GNU reads `w->window_end_valid` once, at the start of
@@ -7172,7 +8158,7 @@ impl LayoutEngine {
         // then owns GNU's visible-stop schedule.
         let mut fontify_end = window_start
             .saturating_add(max_rows.saturating_mul(200))
-            .min(walk_end);
+            .min(prepass_walk_end);
         let Some(freshness_before_fontification) =
             evaluator.window_layout_attempt_freshness(frame_id, window_id, buf_id)
         else {
@@ -7189,6 +8175,7 @@ impl LayoutEngine {
             cursor_only_replay,
             scroll_replay,
             is_edit,
+            full_walk_retained_chrome,
             freshness_after_fontification,
         ) = if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
             // Callback-inhibited exhaustion snapshot: skip prepass fontification,
@@ -7200,6 +8187,7 @@ impl LayoutEngine {
                 None,
                 None,
                 false,
+                None,
                 std::borrow::Cow::Owned(freshness_before_fontification),
             )
         } else {
@@ -7223,6 +8211,9 @@ impl LayoutEngine {
                         neovm_core::emacs_core::xdisp::RedisplayFontificationRequest::Prepass,
                         neovm_core::emacs_core::xdisp::ProbeRow::None,
                     );
+                    if evaluator.redisplay_hook_flow_pending() {
+                        return LeafLayoutAttempt::AbortedByFlow;
+                    }
                     let preserve_fast_path_replan =
                         (is_edit || scroll_replay.is_some() || cursor_only_replay.is_some())
                             && matches!(
@@ -7283,40 +8274,25 @@ impl LayoutEngine {
                     });
             let display_when_reuse = run_prewalk_display_when
                 && cursor_only_replay.is_some()
-                && accepted_display_when.is_some_and(|retention| {
-                    retention.record == crate::display_when::DisplayWhenRecord::Known
-                        && retention.mode_line_generation
-                            == evaluator.chrome_dirty().all_generation()
-                })
-                && !self
-                    .prepared_window_ids
-                    .contains(&DisplayWindowId::new(params.window_id))
                 && !position_publication.is_synchronous_query()
-                && !matches!(&viewport_resolution, ViewportResolutionPhase::Measure(_))
-                && evaluator
-                    .frame_manager()
-                    .get(frame_id)
-                    .and_then(|frame| frame.find_window(window_id))
-                    .and_then(neovm_core::window::Window::window_end_valid)
-                    == Some(true)
-                && !evaluator.gnu_redisplay_refuses_cursor_movement()
-                && !self.frame_other_windows_changed
-                && !params.is_minibuffer()
-                && !params.show_trailing_whitespace
-                && !params.display_line_numbers.enabled()
-                && scroll_coverage::inactive_overlay_arrows(evaluator, Some(buf_id));
+                && !matches!(
+                    &viewport_resolution,
+                    ViewportResolutionPhase::Measure(_)
+                        | ViewportResolutionPhase::ContinuationSnap(_)
+                )
+                && self.can_reuse_display_when_without_eval(
+                    frame_id, window_id, buf_id, params, evaluator,
+                );
             let display_when = if let Some(carried) = carried_display_when {
                 carried
             } else if display_when_reuse {
                 crate::display_when::DisplayWhenConditions::reused_without_evaluation(
                     neovm_core::emacs_core::value::Value::make_buffer(buf_id),
                 )
-            } else if params.source_extent == WindowSourceExtent::AccessibleEnd
-                && evaluator.gnu_redisplay_hooks_policy_enabled()
-            {
+            } else if params.source_extent == WindowSourceExtent::AccessibleEnd {
                 let scan_end = window_start
                     .saturating_add(max_rows.saturating_mul(200))
-                    .min(walk_end);
+                    .min(prepass_walk_end);
                 let condition_end =
                     mini_source_stop::condition_end_boundary(evaluator, params, scan_end);
                 crate::display_when::evaluate_window_display_when_forms_at_end(
@@ -7331,7 +8307,7 @@ impl LayoutEngine {
             } else {
                 let scan_end = window_start
                     .saturating_add(max_rows.saturating_mul(200))
-                    .min(walk_end);
+                    .min(prepass_walk_end);
                 crate::display_when::evaluate_window_display_when_forms(
                     evaluator,
                     buf_id,
@@ -7341,6 +8317,9 @@ impl LayoutEngine {
                     display_target,
                 )
             };
+            if evaluator.redisplay_hook_flow_pending() {
+                return LeafLayoutAttempt::AbortedByFlow;
+            }
             let display_when = display_when
                 .with_visit_recording()
                 .with_carried_answers(lisp_ledger.display_when.carried(window_id));
@@ -7354,13 +8333,37 @@ impl LayoutEngine {
                 && accepted_display_when.is_some_and(|retention| {
                     retention.record == crate::display_when::DisplayWhenRecord::Unknown
                 });
-            let (cursor_only_replay, scroll_replay, is_edit) = if display_when_reuse {
-                (cursor_only_replay, None, false)
-            } else if display_when.allows_body_reuse() && !retained_rows_unverified {
-                (cursor_only_replay, scroll_replay, is_edit)
-            } else {
-                (None, None, false)
-            };
+            let (cursor_only_replay, scroll_replay, is_edit, full_walk_retained_chrome) =
+                if display_when_reuse {
+                    (cursor_only_replay, None, false, None)
+                } else if display_when.allows_body_reuse() && !retained_rows_unverified {
+                    (cursor_only_replay, scroll_replay, is_edit, None)
+                } else {
+                    // GNU `redisplay_window` (`src/xdisp.c:21424-21441`, `:21080-21083`):
+                    // when `try_window` re-walks a window whose start, point row,
+                    // and mode-line flags did not move, `display_mode_lines` is
+                    // skipped (even if `window_end` shifts) unless `try_to_scroll`
+                    // moves `window_start`. Keep the verified retained chrome when
+                    // `cursor_only_replay` is dropped solely because `display (when ...)`
+                    // required a body re-walk.
+                    let preserved = cursor_only_replay
+                        .and_then(|mut replay| replay.chrome.take())
+                        .and_then(|chrome| {
+                            let prev = self
+                                .retained_window_matrices
+                                .get(&DisplayWindowId::new(params.window_id))?;
+                            Some(crate::buffer_source::window_render::FullWalkChromeCarry {
+                                chrome,
+                                expected_window_start: prev.key.window_start,
+                                expected_buffer_modified: prev.chrome_modified_flag,
+                                expected_redisplay_optimizations: prev
+                                    .gnu_accuracy
+                                    .as_ref()
+                                    .map(|accuracy| accuracy.redisplay_optimizations),
+                            })
+                        });
+                    (None, None, false, preserved)
+                };
             if evaluator.frame_manager().window_topology_generation() != topology_generation {
                 return LeafLayoutAttempt::LogicalInputsChanged;
             }
@@ -7404,6 +8407,7 @@ impl LayoutEngine {
                 cursor_only_replay,
                 scroll_replay,
                 is_edit,
+                full_walk_retained_chrome,
                 freshness_after_fontification,
             )
         };
@@ -7543,7 +8547,9 @@ impl LayoutEngine {
                 .map(|buffer| (buffer.modified_tick(), buffer.overlay_modified_tick()))
                 .unwrap_or((i64::MIN, i64::MIN));
             let composition_face_change_count = evaluator.face_change_count();
-            let composition_display_var_change_count = evaluator.display_var_change_count();
+            let composition_display_vars = evaluator.buffer_display_var_fingerprint(buf_id);
+            let composition_window_display_table =
+                evaluator.window_display_table_fingerprint(frame_id, window_id);
             let composition_body_redisplay = evaluator.body_redisplay_revision(window_id, buf_id);
             let composition_fontset_generation =
                 neovm_core::emacs_core::fontset::fontset_generation();
@@ -7568,7 +8574,8 @@ impl LayoutEngine {
                         previous.buffer_modiff,
                         previous.overlay_modified_tick,
                         previous.face_change_count,
-                        previous.display_var_change_count,
+                        previous.display_vars,
+                        previous.window_display_table,
                         previous.fontset_generation,
                         previous.window_parameters_generation,
                         previous.char_width_bits,
@@ -7577,7 +8584,8 @@ impl LayoutEngine {
                         composition_buffer_modiff,
                         composition_overlay_modified_tick,
                         composition_face_change_count,
-                        composition_display_var_change_count,
+                        composition_display_vars,
+                        composition_window_display_table,
                         composition_fontset_generation,
                         composition_window_parameters_generation,
                         composition_char_width_bits,
@@ -7595,7 +8603,8 @@ impl LayoutEngine {
                         composition_buffer_modiff,
                         composition_overlay_modified_tick,
                         composition_face_change_count,
-                        composition_display_var_change_count,
+                        composition_display_vars,
+                        composition_window_display_table,
                         composition_body_redisplay,
                         composition_fontset_generation,
                         composition_window_parameters_generation,
@@ -7605,12 +8614,16 @@ impl LayoutEngine {
                 .map(|cache| cache.advances.clone())
                 .unwrap_or_default();
             let composition_resolve_started = std::time::Instant::now();
-            layout_buffer.resolve_automatic_composition_advances(
+            let _composition_resolve_misses = layout_buffer.resolve_automatic_composition_advances(
                 evaluator,
                 buf_id,
                 resolve_start..resolve_end,
                 &seeded_composition_advances,
             );
+            #[cfg(test)]
+            {
+                self.composition_resolve_misses += _composition_resolve_misses;
+            }
             tracing::debug!(
                 target: "neomacs_layout_engine::composition_resolver",
                 micros = composition_resolve_started.elapsed().as_micros() as u64,
@@ -7620,26 +8633,43 @@ impl LayoutEngine {
                 "composition resolve timing"
             );
             let resolved_advances = layout_buffer.resolved_automatic_composition_advances();
-            let retained_advances = retained_composition_advances_for_spans(
-                layout_buffer.automatic_composition_span_ranges(),
-                &resolved_advances,
-                &seeded_composition_advances,
-            );
-            self.retained_composition_advances.insert(
-                composition_window,
-                RetainedCompositionAdvances {
-                    buffer_id: buf_id,
-                    buffer_modiff: composition_buffer_modiff,
-                    overlay_modified_tick: composition_overlay_modified_tick,
-                    face_change_count: composition_face_change_count,
-                    display_var_change_count: composition_display_var_change_count,
-                    body_redisplay: composition_body_redisplay,
-                    fontset_generation: composition_fontset_generation,
-                    window_parameters_generation: composition_window_parameters_generation,
-                    char_width_bits: composition_char_width_bits,
-                    advances: retained_advances,
-                },
-            );
+            let preserve_foreign_buffer_cache = position_publication
+                == WindowPositionPublication::SynchronousQueryTextExtent
+                && self
+                    .retained_composition_advances
+                    .get(&composition_window)
+                    .is_some_and(|existing| existing.buffer_id != buf_id);
+            if !preserve_foreign_buffer_cache {
+                let retained_advances = if position_publication.is_transient_query() {
+                    merge_query_composition_advances(
+                        layout_buffer.automatic_composition_span_ranges(),
+                        &resolved_advances,
+                        &seeded_composition_advances,
+                    )
+                } else {
+                    retained_composition_advances_for_spans(
+                        layout_buffer.automatic_composition_span_ranges(),
+                        &resolved_advances,
+                        &seeded_composition_advances,
+                    )
+                };
+                self.retained_composition_advances.insert(
+                    composition_window,
+                    RetainedCompositionAdvances {
+                        buffer_id: buf_id,
+                        buffer_modiff: composition_buffer_modiff,
+                        overlay_modified_tick: composition_overlay_modified_tick,
+                        face_change_count: composition_face_change_count,
+                        display_vars: composition_display_vars,
+                        window_display_table: composition_window_display_table,
+                        body_redisplay: composition_body_redisplay,
+                        fontset_generation: composition_fontset_generation,
+                        window_parameters_generation: composition_window_parameters_generation,
+                        char_width_bits: composition_char_width_bits,
+                        advances: retained_advances,
+                    },
+                );
+            }
             resolved_composition_range = Some(resolve_start..resolve_end);
         }
         // Automatic-composition rule resolution above may enter Lisp and mutate
@@ -7687,20 +8717,27 @@ impl LayoutEngine {
             reserve_right_border_col,
             resolved_window_start,
         )
-        .with_position_publication(site_publication)
-        .with_remeasure_chrome(remeasure_chrome)
+        .with_position_publication(effective_publication)
+        .with_remeasure_chrome(remeasure_chrome && !is_continuation_snap)
         .with_forward_viewport_measurement(match &viewport_resolution {
             ViewportResolutionPhase::Measure(measurement) => Some(measurement.clone()),
-            ViewportResolutionPhase::Resolve | ViewportResolutionPhase::Commit(_) => None,
+            ViewportResolutionPhase::Resolve
+            | ViewportResolutionPhase::ContinuationSnap(_)
+            | ViewportResolutionPhase::Commit(_) => None,
         })
         .with_tall_point_row_scroll_mode(
             crate::display_text_window_row_lifecycle::TallPointRowScrollMode {
                 temp_scroll_step: tall_point_row_temp_scroll_step && !is_edit,
                 already_scrolled: tall_point_row_settled
-                    || matches!(viewport_resolution, ViewportResolutionPhase::Measure(_)),
+                    || matches!(
+                        viewport_resolution,
+                        ViewportResolutionPhase::Measure(_)
+                            | ViewportResolutionPhase::ContinuationSnap(_)
+                    ),
                 initial_extra_scroll_margin_lines: tall_point_row_initial_extra,
             },
-        );
+        )
+        .with_full_walk_retained_chrome(full_walk_retained_chrome);
         // Conditional display/face callbacks above may have changed a source
         // after Phase A admission. Validate again at consumption, not just lookup.
         let sources_current = previous_sources
@@ -7796,7 +8833,11 @@ impl LayoutEngine {
                 chrome_eval_mode,
             ),
             &mut self.text_buf,
-            remaining_visibility_retries,
+            if is_continuation_snap {
+                0
+            } else {
+                remaining_visibility_retries
+            },
             cursor_only_replay,
             scroll_replay,
             &mut self.pass_records,
@@ -8079,7 +9120,7 @@ impl LayoutEngine {
             // window end, entering fontification hooks at that row's stops
             // (the sole call site is `try_window`, src/xdisp.c:21718).  That
             // row starts at the walk's published window end.
-            let probe = if skip_probe {
+            let probe = if skip_probe || is_continuation_snap {
                 neovm_core::emacs_core::xdisp::ProbeRow::None
             } else {
                 fontification_probe_row(evaluator, params, frame_id, window_id, buf_id, window_end)
@@ -8148,6 +9189,12 @@ impl LayoutEngine {
                         neovm_core::emacs_core::xdisp::RedisplayFontificationRequest::VisibleWalk,
                         span_probe,
                     );
+                    if evaluator.redisplay_hook_flow_pending() {
+                        if let Some(attempt) = window_end_attempt.take() {
+                            evaluator.reject_redisplay_window_end_attempt(attempt);
+                        }
+                        return LeafLayoutAttempt::AbortedByFlow;
+                    }
                     requires_replay |= outcome.requires_layout_retry();
                     if evaluator.frame_manager().window_topology_generation() != topology_generation
                     {
@@ -8218,10 +9265,12 @@ impl LayoutEngine {
         // The `when` clauses the walk took by the structural rule: evaluate
         // them now with GNU's bindings, and replay the frame once if an
         // answer disagrees with the rule the rows were drawn by.
-        if matches!(
-            &render_outcome,
-            BufferSourceRenderAttemptOutcome::Finished { .. }
-        ) {
+        if !is_continuation_snap
+            && matches!(
+                &render_outcome,
+                BufferSourceRenderAttemptOutcome::Finished { .. }
+            )
+        {
             if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
                 lisp_ledger
                     .display_when
@@ -8237,6 +9286,13 @@ impl LayoutEngine {
                     display_target,
                     &mut lisp_ledger.display_when,
                 );
+                if evaluator.redisplay_hook_flow_pending() || evaluator.has_mode_line_display_flow()
+                {
+                    if let Some(attempt) = window_end_attempt.take() {
+                        evaluator.reject_redisplay_window_end_attempt(attempt);
+                    }
+                    return LeafLayoutAttempt::AbortedByFlow;
+                }
                 let display_when_baseline = fontification_source_baseline
                     .as_ref()
                     .or(freshness_after_leaf.as_deref());
@@ -8290,14 +9346,26 @@ impl LayoutEngine {
                 if let Some(attempt) = window_end_attempt.take() {
                     evaluator.reject_redisplay_window_end_attempt(attempt);
                 }
+                if is_continuation_snap {
+                    // A continuation probe must never mutate live window state
+                    // (`glyph_matrix_row_scale`) or abort the frame: decline
+                    // the probe and let the real `Resolve` walk proceed.
+                    return LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
+                        params: orig_params.clone(),
+                        remaining_visibility_retries,
+                        viewport_resolution: ViewportResolutionPhase::Resolve,
+                        tall_point_row_settled,
+                    }));
+                }
                 // The producer certifies a real GUI viewport row crossing the
                 // semantic desired-matrix bound while text remains visible.
                 // Query, measurement and growing-source grids cannot request it.
                 if !params.window_system
                     || params.source_extent != WindowSourceExtent::Viewport
-                    || position_publication.is_synchronous_query()
+                    || effective_publication.is_synchronous_query()
                     || params.measurement_pixels.is_some()
                     || params.measurement_rows.is_some()
+                    || params.measurement_stop_after_charpos.is_some()
                 {
                     return LeafLayoutAttempt::MatrixCapacityUnavailable;
                 }
@@ -8451,6 +9519,7 @@ impl LayoutEngine {
                 }
                 let mut measurement_params = params.clone();
                 measurement_params.window_start = measurement.probe_window_start().get();
+                measurement_params.force_start = false;
                 measurement_params.previous_visible_end = None;
                 return LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
                     params: measurement_params,
@@ -8537,6 +9606,7 @@ impl LayoutEngine {
                 lisp_ledger.finish_hook_resume(window_id);
                 let mut retry_params = params.clone();
                 retry_params.window_start = resolved_start.get();
+                retry_params.force_start = false;
                 retry_params.previous_visible_end = None;
                 return LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
                     params: retry_params,
@@ -8560,6 +9630,7 @@ impl LayoutEngine {
                 lisp_ledger.finish_hook_resume(window_id);
                 let mut retry_params = params.clone();
                 retry_params.window_start = window_start;
+                retry_params.force_start = false;
                 // The retry re-lays the window from a different start, so the
                 // previous layout's visible end describes nothing about it.
                 retry_params.previous_visible_end = None;
@@ -8579,11 +9650,11 @@ impl LayoutEngine {
                 if let Some(attempt) = window_end_attempt.take() {
                     evaluator.reject_redisplay_window_end_attempt(attempt);
                 }
-                // GNU redisplay_window force_start branch: the explicitly set
-                // window start stays, and POINT moves into the window (we use
-                // the last fully-visible position of the attempt just laid
-                // out). Update the real buffer point + window point marker so
-                // the Lisp-visible state matches what the retry lays out.
+                // GNU redisplay_window force_start branch (src/xdisp.c:20774-20873):
+                // the explicitly set window start stays, and POINT moves to the
+                // start of the row reaching `window_box_height / 2`. Update the
+                // real buffer point + window point marker so Lisp-visible state
+                // matches what the retry lays out.
                 let point_lisp = neovm_core::buffer::LispCharPos1::new(point_charpos + 1);
                 let window_id = neovm_core::window::WindowId(params.window_id as u64);
                 let buffer_id = neovm_core::buffer::BufferId(params.buffer_id);
@@ -8605,6 +9676,7 @@ impl LayoutEngine {
                 evaluator.set_window_point_for_redisplay(frame_id, window_id, point_lisp);
                 let mut retry_params = params.clone();
                 retry_params.point = point_charpos;
+                retry_params.force_start = false;
                 return LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
                     params: retry_params,
                     remaining_visibility_retries: remaining_visibility_retries.saturating_sub(1),
@@ -8625,6 +9697,83 @@ impl LayoutEngine {
                 reused_matrix_rows,
                 line_number_field_width,
             } => {
+                if let ViewportResolutionPhase::ContinuationSnap(measurement) = viewport_resolution
+                {
+                    if let Some(attempt) = window_end_attempt.take() {
+                        evaluator.reject_redisplay_window_end_attempt(attempt);
+                    }
+                    let measured_rows = window_snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.display_snapshot().rows.as_slice())
+                        .unwrap_or(&[]);
+                    let text_area_height = layout_box.body().height.round() as i64;
+                    let is_mid_line = |pos: crate::types::LayoutCharPos0| -> bool {
+                        evaluator.buffer_manager().get(buf_id).is_some_and(|buf| {
+                            let begv_byte = buf.point_min_emacs_byte_pos();
+                            let begv = buf.emacs_byte_pos_to_char_pos_clamped(begv_byte);
+                            let zv = buf.point_max_char_pos();
+                            let p = neovm_core::buffer::CharPos0::new(pos.get().max(0) as usize)
+                                .clamp(begv, zv);
+                            if p <= begv {
+                                return false;
+                            }
+                            let b = buf.char_pos_to_emacs_byte_pos_clamped(p);
+                            b > begv_byte
+                                && buf.emacs_byte_at_pos(neovm_core::buffer::EmacsBytePos::new(
+                                    b.get().saturating_sub(1),
+                                )) != Some(b'\n')
+                        })
+                    };
+                    return match measurement.observe(measured_rows, text_area_height, is_mid_line) {
+                        ContinuationStartOutcome::NeedMore(next) => {
+                            LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
+                                params: orig_params.clone(),
+                                remaining_visibility_retries,
+                                viewport_resolution: ViewportResolutionPhase::ContinuationSnap(
+                                    next,
+                                ),
+                                tall_point_row_settled,
+                            }))
+                        }
+                        ContinuationStartOutcome::Resolved { snapped, commit } => {
+                            let set_force_start = commit.sets_force_start();
+                            // Commit the snapped start silently to the live
+                            // window before `Resolve` runs:
+                            // - Call site 1 (`SilentSnap`): GNU updates
+                            //   `w->start` silently without running
+                            //   `window-scroll-functions` unless `force_start`
+                            //   was already set (`xdisp.c:20580, 21039`).
+                            // - Call site 2 (`ForceStart`): GNU sets live
+                            //   `w->force_start = true` so the `force_start:`
+                            //   branch runs `window-scroll-functions` even on
+                            //   a no-op snap (`xdisp.c:21016, 20748`).
+                            evaluator.commit_continuation_window_start(
+                                frame_id,
+                                window_id,
+                                crate::coords::layout_i64_char_pos_to_lisp_char_pos(snapped.get()),
+                                set_force_start,
+                            );
+                            let mut retry_params = orig_params.clone();
+                            retry_params.window_start = snapped.get();
+                            retry_params.previous_visible_end = None;
+                            retry_params.force_start |= set_force_start;
+                            LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
+                                params: retry_params,
+                                remaining_visibility_retries,
+                                viewport_resolution: ViewportResolutionPhase::Resolve,
+                                tall_point_row_settled,
+                            }))
+                        }
+                        ContinuationStartOutcome::Keep => {
+                            LeafLayoutAttempt::Retry(Box::new(WindowLayoutRetry {
+                                params: orig_params.clone(),
+                                remaining_visibility_retries,
+                                viewport_resolution: ViewportResolutionPhase::Resolve,
+                                tall_point_row_settled,
+                            }))
+                        }
+                    };
+                }
                 let body = freshness_before_chrome;
                 if let Some(snapshot) = window_snapshot.as_mut() {
                     let snapshot = snapshot.display_snapshot_mut();
@@ -8793,8 +9942,8 @@ impl LayoutEngine {
             window_point,
         ) {
             Ok(outcome) => outcome,
-            Err(e) => {
-                tracing::debug!("ensure_fontified_rust: fontification error: {:?}", e);
+            Err(flow) => {
+                evaluator.defer_redisplay_hook_flow(flow);
                 neovm_core::emacs_core::xdisp::RedisplayFontificationOutcome::CallbacksUnchanged
             }
         }
@@ -9076,7 +10225,7 @@ impl LayoutEngine {
             let (display_host, evaluator) = if face_resolver.has_tty_realization() {
                 (None, Some(&mut *evaluator))
             } else {
-                (evaluator.display_host.as_deref(), None)
+                (evaluator.local_display_host_ref(), None)
             };
             let evaluator = std::cell::RefCell::new(evaluator);
             let realize = |face: &mut super::neovm_bridge::ResolvedFace| {

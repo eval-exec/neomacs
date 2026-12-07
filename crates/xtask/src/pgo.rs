@@ -58,30 +58,20 @@ impl FreshBuildOperation {
     }
 }
 
+/// Both consumer profiles and instrumentation use the shipping codegen contract.
 #[derive(Clone, Copy, Debug)]
-enum CodegenContract {
-    Shipping,
-    Diagnostic,
-}
+struct CodegenContract;
 impl CodegenContract {
     fn for_consumer(profile: &BuildProfile) -> Result<Self> {
         match profile {
-            BuildProfile::ReleasePgo => Ok(Self::Shipping),
-            BuildProfile::ReleasePgoProfiling => Ok(Self::Diagnostic),
+            BuildProfile::ReleasePgo | BuildProfile::ReleasePgoProfiling => Ok(Self),
             BuildProfile::Release
             | BuildProfile::ReleaseFast
             | BuildProfile::Profiling
-            | BuildProfile::ReleasePgoGen
             | BuildProfile::Dev
             | BuildProfile::Debug
             | BuildProfile::Test
             | BuildProfile::Custom(_) => Err("a consuming PGO profile is required".into()),
-        }
-    }
-    fn debug(self) -> &'static str {
-        match self {
-            Self::Shipping => "0",
-            Self::Diagnostic => "2",
         }
     }
 }
@@ -94,6 +84,62 @@ enum BuildRole {
 impl BuildRole {
     fn name(self) -> &'static str {
         self.into()
+    }
+    fn stage(self, consumer: &FreshBuildOptions, target: &Path, paths: &RunPaths) -> BuildStage {
+        let (target, options, products) = match self {
+            Self::Generation => {
+                let target = paths.generation_target();
+                let options = FreshBuildOptions {
+                    profile: BuildProfile::ReleasePgo,
+                    bin_dir: target.join(BuildProfile::ReleasePgo.target_subdir()),
+                    // Native Rust commands run first; bootstrap must not recurse
+                    // through PGO dispatch now that both roles share a profile.
+                    skip_build: true,
+                    ..consumer.clone()
+                };
+                (target, options, Products::Editor)
+            }
+            Self::Consumer => (
+                target.to_owned(),
+                consumer.clone(),
+                Products::EditorAndClient,
+            ),
+        };
+        BuildStage {
+            role: self,
+            target,
+            options,
+            products,
+        }
+    }
+}
+
+struct BuildStage {
+    role: BuildRole,
+    target: PathBuf,
+    options: FreshBuildOptions,
+    products: Products,
+}
+impl BuildStage {
+    fn native_bin_dir(&self, host: &str) -> PathBuf {
+        self.target
+            .join(host)
+            .join(self.options.profile.target_subdir())
+    }
+    fn environment(&self, treatment: String, contract: CodegenContract) -> ChildEnvironment {
+        ChildEnvironment::cargo(treatment, &self.options.profile, contract, &self.target)
+    }
+    fn receipt(&self, host: &str, treatment: &str) -> Value {
+        json!({"role":self.role.name(),"profile":self.options.profile.as_name(),
+               "cargo_target_dir":self.target,"native_bin_dir":self.native_bin_dir(host),
+               "public_bin_dir":self.options.bin_dir,"encoded_rustflags":treatment})
+    }
+    fn version_command(&self, paths: &RunPaths) -> (PathBuf, [OsString; 1], ChildEnvironment) {
+        (
+            self.options.bin_dir.join(super::executable_name("neomacs")),
+            [OsString::from("--version")],
+            ChildEnvironment::version(self.role, &self.options.runtime_root, paths),
+        )
     }
 }
 #[derive(Debug, Serialize)]
@@ -271,7 +317,12 @@ impl ChildEnvironment {
         }
         super::configure_fresh_build_environment(command, &self.pairs());
     }
-    fn cargo(flags: String, profile: &BuildProfile, contract: CodegenContract) -> Self {
+    fn cargo(
+        flags: String,
+        profile: &BuildProfile,
+        _contract: CodegenContract,
+        target: &Path,
+    ) -> Self {
         let mut result = Self::default();
         result.remove = ["RUSTFLAGS", "LLVM_PROFILE_FILE", "CARGO_BUILD_TARGET"]
             .map(OsString::from)
@@ -279,11 +330,11 @@ impl ChildEnvironment {
         result.set(ENCODED_FLAGS, flags);
         result.set("NEOMACS_BUILD_PROFILE", profile.as_name());
         result.set("CARGO_INCREMENTAL", "0");
-        let debug = contract.debug();
+        result.set("CARGO_TARGET_DIR", target.as_os_str());
         let name = profile.as_name().replace('-', "_").to_uppercase();
         for (key, value) in [
             ("LTO", "fat"),
-            ("DEBUG", debug),
+            ("DEBUG", "0"),
             ("CODEGEN_UNITS", "1"),
             ("INCREMENTAL", "false"),
             ("OPT_LEVEL", "3"),
@@ -315,6 +366,19 @@ impl ChildEnvironment {
         }
         result
     }
+    fn version(role: BuildRole, runtime: &Path, paths: &RunPaths) -> Self {
+        let mut result = Self::default();
+        result.remove.push(OsString::from("LLVM_PROFILE_FILE"));
+        result.set("NEOMACS_RUNTIME_ROOT", runtime.as_os_str());
+        if matches!(role, BuildRole::Generation) {
+            // Version counters are preparation data, never training inputs.
+            result.set(
+                "LLVM_PROFILE_FILE",
+                RunPaths::profile_file(&paths.preparation_raw).into_os_string(),
+            );
+        }
+        result
+    }
 }
 
 /// Natural training owns all VM, profiling, and training controls. Deriving
@@ -342,6 +406,10 @@ struct RunPaths {
     merged: PathBuf,
 }
 impl RunPaths {
+    /// A fresh target namespace owned by this run, independent of profile names.
+    fn generation_target(&self) -> PathBuf {
+        self.root.join("generation-target")
+    }
     fn new(target: &Path) -> Result<Self> {
         let target_text = target.to_str().ok_or("PGO target path must be UTF-8")?;
         if target_text.contains('\u{1f}') {
@@ -406,7 +474,7 @@ impl RunPaths {
         Ok(run.join("repository"))
     }
 }
-/// A native PGO invocation owns these shared generation profile directories
+/// A native PGO invocation owns its run's generation target directory
 /// until its explicit cleanup completes. The file lock is released by File's
 /// Drop on every exit; independent processes using this owner serialize.
 #[derive(Debug)]
@@ -497,6 +565,60 @@ impl TargetOwnership {
         }
         Ok(())
     }
+    fn validate_generation(&self, paths: &RunPaths, consumer: &FreshBuildOptions) -> Result<()> {
+        self.validate_run(paths)?;
+        let generation = BuildRole::Generation.stage(consumer, &self.target, paths);
+        for path in [
+            &generation.target,
+            &generation.options.bin_dir,
+            &generation.native_bin_dir(HOST),
+        ] {
+            self.validate_directory(path)?;
+        }
+        // Resolve existing ancestors too, so a publication alias cannot point
+        // inside the disposable generation target. Never mutate global env.
+        let public = canonical_publication_path(&consumer.bin_dir)?;
+        let disposable = canonical_publication_path(&generation.target)?;
+        if public.starts_with(&disposable) {
+            return Err("PGO consumer publication cannot live in the generation target".into());
+        }
+        Ok(())
+    }
+}
+
+fn canonical_publication_path(path: &Path) -> Result<PathBuf> {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err("PGO publication requires an absolute path without parent traversal".into());
+    }
+    let mut ancestor = path;
+    let mut missing = Vec::new();
+    loop {
+        match ancestor.canonicalize() {
+            Ok(mut resolved) => {
+                for name in missing.iter().rev() {
+                    resolved.push(name);
+                }
+                return Ok(resolved);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if fs::symlink_metadata(ancestor).is_ok() {
+                    return Err("PGO publication contains an unresolved symlink".into());
+                }
+                missing.push(
+                    ancestor
+                        .file_name()
+                        .ok_or("PGO publication ancestor missing")?
+                        .to_owned(),
+                );
+                ancestor = ancestor.parent().ok_or("PGO publication root missing")?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 /// Only this closed set of disposable generation artifacts can be removed.
@@ -509,24 +631,17 @@ enum DisposableArtifact {
     TrainingRaw,
     GenerationRawLinked,
     GenerationStaged,
-    GenerationPublic,
-    GenerationNative,
+    GenerationTarget,
     TrainingFixture,
 }
 impl DisposableArtifact {
-    fn path(self, owner: &TargetOwnership, paths: &RunPaths, fixture: &Path) -> PathBuf {
+    fn path(self, _owner: &TargetOwnership, paths: &RunPaths, fixture: &Path) -> PathBuf {
         match self {
             Self::PreparationRaw => paths.preparation_raw.clone(),
             Self::TrainingRaw => paths.root.join("training-raw"),
             Self::GenerationRawLinked => paths.root.join("generation/raw-linked"),
             Self::GenerationStaged => paths.root.join("generation/staged"),
-            Self::GenerationPublic => owner
-                .target
-                .join(BuildProfile::ReleasePgoGen.target_subdir()),
-            Self::GenerationNative => owner
-                .target
-                .join(HOST)
-                .join(BuildProfile::ReleasePgoGen.target_subdir()),
+            Self::GenerationTarget => paths.generation_target(),
             Self::TrainingFixture => fixture.to_owned(),
         }
     }
@@ -741,6 +856,89 @@ fn recorded(
     }
     Ok(row)
 }
+
+const GENERATION_MARKER: &str = "[profile-generate]";
+
+fn verified_version_line(
+    returncode: Option<i64>,
+    stdout: &str,
+    stderr: &str,
+    role: BuildRole,
+    profile: &BuildProfile,
+    host: &str,
+) -> Result<String> {
+    if returncode != Some(0) {
+        return Err("PGO version evidence requires an actual zero exit code".into());
+    }
+    let generation = matches!(role, BuildRole::Generation);
+    let marker = if generation {
+        " [profile-generate]"
+    } else {
+        ""
+    };
+    let expected = format!(
+        "Build: {} (profile-epoch 2){marker} for {host}",
+        profile.as_name()
+    );
+    let lines = stdout
+        .lines()
+        .filter(|line| line.starts_with("Build: "))
+        .collect::<Vec<_>>();
+    if lines.len() != 1
+        || !lines[0]
+            .strip_prefix(&expected)
+            .is_some_and(|tail| tail.is_empty() || tail.starts_with(" with rustc "))
+        || stdout.matches(GENERATION_MARKER).count() != usize::from(generation)
+        || stderr.contains(GENERATION_MARKER)
+    {
+        return Err(format!("PGO {} version does not match {expected:?}", role.name()).into());
+    }
+    Ok(lines[0].to_owned())
+}
+
+/// Keep version streams outside the disposable staged/raw-linked directories.
+/// Capture the real command receipt even on failure, before any merge/prune.
+fn record_stage_version(
+    stage: &BuildStage,
+    paths: &RunPaths,
+    phase: &Path,
+    host: &str,
+    receipt: &mut Value,
+    receipt_path: &Path,
+) -> Result<()> {
+    let (program, args, environment) = stage.version_command(paths);
+    let outcome = recorded(
+        phase,
+        "version",
+        &stage.options.repo_root,
+        &program,
+        &args,
+        &environment,
+    );
+    let command: Value = serde_json::from_slice(&fs::read(phase.join("version-command.json"))?)?;
+    let key = format!("{}_version", stage.role.name());
+    receipt[key.as_str()] = json!({"command":command,"verification":{"status":"captured-not-yet-validated","profile":stage.options.profile.as_name(),"profile_epoch":2,"profile_generate":matches!(stage.role,BuildRole::Generation)}});
+    receipt["commands"]
+        .as_array_mut()
+        .ok_or("commands schema")?
+        .push(command.clone());
+    write_json(receipt_path, receipt)?;
+    outcome?;
+    let stdout = fs::read_to_string(phase.join("version.out"))?;
+    let stderr = fs::read_to_string(phase.join("version.err"))?;
+    let line = verified_version_line(
+        command["returncode"].as_i64(),
+        &stdout,
+        &stderr,
+        stage.role,
+        &stage.options.profile,
+        host,
+    )?;
+    receipt[key.as_str()]["verification"]["status"] = json!("verified");
+    receipt[key.as_str()]["verification"]["observed_build_line"] = json!(line);
+    write_json(receipt_path, receipt)
+}
+
 #[derive(Clone, Copy, Debug, strum::EnumIter, strum::IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 enum NativeBuildStep {
@@ -948,27 +1146,19 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
     println!("+ PGO receipt: {}", path.display());
     write_json(&path, &receipt)?;
     let outcome = (|| -> Result<()> {
+        owner.validate_generation(&paths, options)?;
         let cargo = super::cargo_program();
-        let generation = FreshBuildOptions {
-            profile: BuildProfile::ReleasePgoGen,
-            bin_dir: super::default_bin_dir(&options.repo_root, &BuildProfile::ReleasePgoGen),
-            skip_build: true,
-            ..options.clone()
-        };
+        let generation = BuildRole::Generation.stage(options, &target, &paths);
         let mut verified_merge = None;
         for role in BuildRole::iter() {
             let label = role.name();
-            let (build, treatment, products) = match role {
-                BuildRole::Generation => (
-                    &generation,
-                    flags.with_treatment("profile-generate", &paths.preparation_raw),
-                    Products::Editor,
-                ),
-                BuildRole::Consumer => (
-                    options,
-                    flags.with_treatment("profile-use", &paths.merged),
-                    Products::EditorAndClient,
-                ),
+            let stage = role.stage(options, &target, &paths);
+            let build = &stage.options;
+            let treatment = match role {
+                BuildRole::Generation => {
+                    flags.with_treatment("profile-generate", &paths.preparation_raw)
+                }
+                BuildRole::Consumer => flags.with_treatment("profile-use", &paths.merged),
             };
             if matches!(role, BuildRole::Consumer) {
                 let merge_args = merge_arguments(&paths, &receipt["training_passes"])?;
@@ -992,7 +1182,8 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
             }
             let phase = paths.root.join(label);
             fs::create_dir(&phase)?;
-            let mut environment = ChildEnvironment::cargo(treatment, &build.profile, contract);
+            receipt[format!("{label}_stage")] = stage.receipt(&toolchain.host, &treatment);
+            let mut environment = stage.environment(treatment, contract);
             if matches!(role, BuildRole::Generation) {
                 environment.set(
                     "LLVM_PROFILE_FILE",
@@ -1020,9 +1211,7 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
                     .push(row);
                 write_json(&path, &receipt)?;
             }
-            let native = target
-                .join(&toolchain.host)
-                .join(build.profile.target_subdir());
+            let native = stage.native_bin_dir(&toolchain.host);
             if matches!(role, BuildRole::Consumer) {
                 let mut args = super::initial_cargo_build_args(build);
                 args.extend([
@@ -1048,24 +1237,27 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
             fs::create_dir(&raw)?;
             fs::copy(native.join("neomacs"), raw.join("neomacs"))?;
             receipt[format!("{label}_raw_binary")] = identity(&raw.join("neomacs"))?;
-            copy_products(&native, &build.bin_dir, products)?;
-            let stage = FreshBuildOptions {
+            copy_products(&native, &build.bin_dir, stage.products)?;
+            let pipeline = FreshBuildOptions {
                 skip_build: true,
                 ..build.clone()
             };
-            let runtime_envs = if matches!(role, BuildRole::Generation) {
-                vec![(
+            let mut runtime_envs = vec![(
+                OsString::from("CARGO_TARGET_DIR"),
+                stage.target.as_os_str().to_owned(),
+            )];
+            if matches!(role, BuildRole::Generation) {
+                runtime_envs.push((
                     OsString::from("LLVM_PROFILE_FILE"),
                     RunPaths::profile_file(&paths.preparation_raw).into_os_string(),
-                )]
-            } else {
-                Vec::new()
-            };
-            receipt[format!("{label}_standard_pipeline")] = json!({"invocation":"in-process run_fresh_build_pipeline","profile":stage.profile.as_name(),"bin_dir":stage.bin_dir,"runtime_root":stage.runtime_root,"skip_rust_build":true,"runtime_env":runtime_envs.iter().map(|(k,v)|(k.to_string_lossy(),v.to_string_lossy())).collect::<BTreeMap<_,_>>(),"started":clock(),"status":"running"});
+                ));
+            }
+            receipt[format!("{label}_standard_pipeline")] = json!({"invocation":"in-process run_fresh_build_pipeline","profile":pipeline.profile.as_name(),"bin_dir":pipeline.bin_dir,"runtime_root":pipeline.runtime_root,"skip_rust_build":true,"runtime_env":runtime_envs.iter().map(|(k,v)|(k.to_string_lossy(),v.to_string_lossy())).collect::<BTreeMap<_,_>>(),"started":clock(),"status":"running"});
             write_json(&path, &receipt)?;
-            super::run_fresh_build_pipeline(&stage, &[], &runtime_envs)?;
+            super::run_fresh_build_pipeline(&pipeline, &[], &runtime_envs)?;
             receipt[format!("{label}_standard_pipeline")]["status"] = json!("complete");
             receipt[format!("{label}_standard_pipeline")]["finished"] = json!(clock());
+            record_stage_version(&stage, &paths, &phase, &toolchain.host, &mut receipt, &path)?;
             let preserved = phase.join("staged");
             fs::create_dir(&preserved)?;
             fs::copy(build.bin_dir.join("neomacs"), preserved.join("neomacs"))?;
@@ -1096,7 +1288,7 @@ pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
                         &paths.root,
                         &format!("train-{}", mode.name()),
                         &options.repo_root,
-                        &generation.bin_dir.join("neomacs"),
+                        &generation.options.bin_dir.join("neomacs"),
                         &args,
                         &env,
                     )?;

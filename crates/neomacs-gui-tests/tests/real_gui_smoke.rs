@@ -70,7 +70,7 @@ fn real_gui_smoke_generates_surface_readback_png() {
     // Display oracle: assert what redisplay actually produced, not what the
     // fixture's Lisp said it intended.
     let snapshot_txt = std::fs::read_to_string(&result.artifacts.frame_snapshot_txt)
-        .expect("frame snapshot text artifact (rebuild target/release/neomacs if stale)");
+        .expect("frame snapshot text artifact (rebuild target/release-fast/neomacs if stale)");
     assert!(
         snapshot_txt.contains("=== frame "),
         "snapshot frame header:\n{snapshot_txt:.500}"
@@ -187,7 +187,7 @@ fn xwidget_skip_probe_matches_xwidget_internal_feature() {
 /// stack ("the wpe gate is verified locally where the WPE stack is
 /// installed").  A runtime without that feature has no backend to compose a
 /// page with, so the pixel proof is opt-in like NEOMACS_GUI_TEST_BACKEND:
-/// run `cargo xtask fresh-build --release --features webview` and set
+/// run `cargo xtask fresh-build --profile release-fast --features webview` and set
 /// NEOMACS_GUI_TEST_WEBVIEW=1 to exercise it.
 fn webview_runtime_expected() -> bool {
     std::env::var_os("NEOMACS_GUI_TEST_WEBVIEW").is_some()
@@ -258,7 +258,7 @@ fn assert_oversized_xwidget_page_visible(name: &str, fixture: &str) -> Option<Pa
             "skipping oversized xwidget composition regression: {binary:?} has no \
              xwidget backend ((featurep 'xwidget-internal) is nil). The default \
              Linux runtime is built without the `webview` feature. Run \
-             `cargo xtask fresh-build --release --features webview` and set \
+             `cargo xtask fresh-build --profile release-fast --features webview` and set \
              NEOMACS_GUI_TEST_WEBVIEW=1 to exercise the glyph layout and the WPE \
              pixel proof"
         );
@@ -927,7 +927,7 @@ fn neomacs_binary(workspace_root: &std::path::Path) -> PathBuf {
         return PathBuf::from(path);
     }
 
-    workspace_root.join("target/release/neomacs")
+    workspace_root.join("target/release-fast/neomacs")
 }
 
 fn gnu_emacs_binary() -> PathBuf {
@@ -1037,7 +1037,29 @@ fn real_gui_primary_selection_follows_deactivate_mark_after_prior_ownership() {
     assert_eq!(state["error"], serde_json::Value::Null, "{state:#}");
     assert_eq!(state["window_system"], "neo");
     assert_eq!(state["select_active_regions"], true);
-    let process_local_primary = matches!(backend, GuiBackend::Macos | GuiBackend::Windows);
+    // macOS, Windows, and Wayland compositors without
+    // `zwp_primary_selection_device_manager_v1` (such as headless Weston 16.0.0
+    // used by `DisplayHarness::for_backend(GuiBackend::LinuxWayland)`) keep
+    // PRIMARY in process-local state.
+    //
+    // Observed on GNU Emacs 31.1 (`a360712c9d`, `--with-pgtk`) running the same
+    // probe under the same headless Weston 16.0.0 (`GDK_BACKEND=wayland`):
+    //   GNU-PGTK window_system=pgtk select_active_regions=t owned_before=t
+    //     after_deactivate="new" owner_p=t exists_p=t empty_owner_p=t
+    //     empty_exists_p=t error=nil
+    // (GNU `src/pgtkselect.c:170-202, 236-245, 1741-1782` retains `PRIMARY` in
+    // `Vselection_alist` while `gdk_selection_owner_set_for_display` succeeds
+    // in-process when Weston advertises no primary-selection global. Note that
+    // Neomacs's `PrivateSelection::store(None)` also clears disown synchronously
+    // like GNU NS/w32, whereas GNU `pgtk` waits for an async `GDK_SELECTION_CLEAR`
+    // that Weston never emits.)
+    //
+    // X11 uses native `XA_PRIMARY` with unobservable ownership (`unknown`) and
+    // conservatively preserves a possibly foreign selection (`after_deactivate="old"`).
+    let process_local_primary = matches!(
+        backend,
+        GuiBackend::Macos | GuiBackend::Windows | GuiBackend::LinuxWayland
+    );
     let expected_owner = if process_local_primary {
         "this-process"
     } else {

@@ -19,6 +19,7 @@
 mod bootstrap;
 pub(crate) mod codec_view;
 pub(crate) mod read_detection;
+use read_detection::{FileUtf8Eol, FileUtf8Evidence};
 mod registry;
 pub use codec_view::{BootstrapCodecRecipe, CodecBom, CodecEndian, SingleByteCodec};
 use codec_view::{CodingAttrs, RegisteredCodingView};
@@ -4292,11 +4293,58 @@ pub(crate) struct ResolvedTranslationTables {
     max_lookup: usize,
 }
 
-enum TranslationMatch {
+pub(crate) enum TranslationMatch {
     Single(u32, usize),
     Multiple(Vec<u32>, usize),
     Incomplete,
     NoMatch,
+}
+
+/// Decode matching keeps consumed units even when TO is not a character.
+/// Deferred distinguishes a matched `t` target from an incomplete prefix by
+/// retaining its FROM length; the producer alone owns LAST/refill policy.
+pub(crate) enum DecodeTranslationMatch {
+    Single(u32, usize),
+    Multiple(Vec<u32>, usize),
+    Fallback { from_units: usize },
+    Deferred { from_units: usize },
+    NoMatch,
+}
+
+pub(crate) enum DecodeTranslationStall {
+    EmptyFrom,
+    WorkspaceCarryover,
+}
+
+/// Bounded divergence for source-level GNU nonprogress, not an attested GNU
+/// error. Do not grow the immutable charbuf or silently change match priority.
+pub(crate) fn decode_translation_stalled(reason: DecodeTranslationStall) -> Flow {
+    let message = match reason {
+        DecodeTranslationStall::EmptyFrom => {
+            "Character translation made no progress (empty FROM vector)"
+        }
+        DecodeTranslationStall::WorkspaceCarryover => {
+            "Character translation made no progress (workspace carryover)"
+        }
+    };
+    signal("error", vec![Value::string(message)])
+}
+
+impl DecodeTranslationMatch {
+    pub(crate) fn ensure_progress(&self) -> Result<(), Flow> {
+        let from_units = match self {
+            Self::Single(_, n) | Self::Multiple(_, n) => *n,
+            Self::Fallback { from_units } | Self::Deferred { from_units } => *from_units,
+            Self::NoMatch => 1,
+        };
+        if from_units == 0 {
+            Err(decode_translation_stalled(
+                DecodeTranslationStall::EmptyFrom,
+            ))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 impl ResolvedTranslationTables {
@@ -4311,6 +4359,12 @@ impl ResolvedTranslationTables {
         self.tables.is_empty()
     }
 
+    /// Keep captured table objects live while destination preparation calls
+    /// Lisp. Ordinary decodes never need these additional owning handles.
+    pub(crate) fn retain_tables(&self) -> Vec<neovm_value::error::RetainedLispValue> {
+        self.tables.iter().copied().map(Into::into).collect()
+    }
+
     /// Mirror GNU `get_translation_table(attrs, encodep, &max_lookup)`
     /// (`src/coding.c:6862-6926`).
     pub(crate) fn resolve<H: TextHost>(ctx: &H, coding_name: &str, encode: bool) -> Self {
@@ -4321,6 +4375,46 @@ impl ResolvedTranslationTables {
             encode,
         )
     }
+    /// Whether GNU get_translation_table would return nil, independently of
+    /// whether a non-nil list contains any usable character tables. File gap
+    /// shortcut eligibility tests nil, while translation matching uses tables.
+    pub(crate) fn registered_table_is_nil<H: TextHost>(
+        ctx: &H,
+        coding: crate::encoding::RuntimeCodingSystem,
+        encode: bool,
+    ) -> bool {
+        if ctx
+            .visible_variable_value_or_nil(intern("enable-character-translation"))
+            .is_nil()
+        {
+            return true;
+        }
+        let table = ctx
+            .coding_systems()
+            .registered_coding(coding)
+            .map_or(Value::NIL, |view| view.attrs().translation_attr(encode));
+        let standard = ctx.visible_variable_value_or_nil(intern(if encode {
+            "standard-translation-table-for-encode"
+        } else {
+            "standard-translation-table-for-decode"
+        }));
+        if table.is_nil() {
+            return standard.is_nil();
+        }
+        if table.is_cons() || standard.is_char_table() {
+            return false;
+        }
+        if let Some(symbol) = table.as_symbol_id(ctx.symbol_mode()) {
+            ctx.variables()
+                .obarray()
+                .get_property_id(symbol, intern("translation-table"))
+                .unwrap_or(Value::NIL)
+                .is_nil()
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn resolve_registered<H: TextHost>(
         ctx: &H,
         coding: crate::encoding::RuntimeCodingSystem,
@@ -4520,17 +4614,116 @@ impl ResolvedTranslationTables {
         TranslationMatch::NoMatch
     }
 
+    /// Lookup one decode head while matching against the original GNU int
+    /// words. The caller handles annotations and supplies a nonempty slice
+    /// whose first word is nonnegative. The returned scalar is the fallback
+    /// after chained single-character mappings; FROM vectors still compare
+    /// against the original head, not that transformed scalar.
+    ///
+    /// Match lengths count integer units, including any annotation words in
+    /// the slice. Incomplete leaves LAST/refill policy to the producer. No
+    /// Lisp values escape this call; replacement vectors own plain scalars.
+    pub(crate) fn translate_decode_units(
+        &self,
+        original_units: &[i32],
+        mode: SymbolMode,
+    ) -> (u32, DecodeTranslationMatch) {
+        let head = original_units[0];
+        debug_assert!(head >= 0, "the producer handles annotation heads");
+        let (scalar, trans) = self.lookup_step(head as u32, mode);
+        let matched = if trans.is_nil() {
+            DecodeTranslationMatch::NoMatch
+        } else {
+            Self::match_decode_translation(trans, original_units)
+        };
+        (scalar, matched)
+    }
+
+    /// GNU get_translation compares signed buffer words without skipping
+    /// annotation packets (coding.c:6963-6991). Keep the encode matcher above
+    /// separate: consume_chars prepares a different lookup buffer.
+    fn match_decode_translation(trans: Value, original_units: &[i32]) -> DecodeTranslationMatch {
+        if let Some(n) = trans
+            .as_fixnum()
+            .filter(|&n| (0..=neovm_value::emacs_char::MAX_CHAR as i64).contains(&n))
+        {
+            return DecodeTranslationMatch::Single(n as u32, 1);
+        }
+        if let Some(vector) = trans.as_vector_data() {
+            let chars = vector
+                .iter()
+                .filter_map(|value| value.as_fixnum().map(|n| n as u32))
+                .collect();
+            return DecodeTranslationMatch::Multiple(chars, 1);
+        }
+        let mut tail = trans;
+        while tail.is_cons() {
+            let pair = tail.cons_car();
+            tail = tail.cons_cdr();
+            if !pair.is_cons() {
+                continue;
+            }
+            let from_value = pair.cons_car();
+            let Some(from) = from_value.as_vector_data() else {
+                continue;
+            };
+            let mut matched = true;
+            for (index, value) in from.iter().enumerate() {
+                let Some(&word) = original_units.get(index) else {
+                    // GNU stops on the first incomplete candidate; a later
+                    // shorter alternative does not override this prefix.
+                    return DecodeTranslationMatch::Deferred { from_units: 1 };
+                };
+                if value.as_fixnum() != Some(i64::from(word)) {
+                    matched = false;
+                    break;
+                }
+            }
+            if !matched {
+                continue;
+            }
+            let consumed = from.len();
+            let to = pair.cons_cdr();
+            if let Some(n) = to.as_fixnum() {
+                return DecodeTranslationMatch::Single(n as u32, consumed);
+            }
+            if let Some(vector) = to.as_vector_data() {
+                let chars = vector
+                    .iter()
+                    .filter_map(|value| value.as_fixnum().map(|n| n as u32))
+                    .collect();
+                return DecodeTranslationMatch::Multiple(chars, consumed);
+            }
+            // GNU stores FROM length before inspecting TO. Nonnumeric TO
+            // retains the scalar fallback; `t` additionally defers non-LAST.
+            return if to.is_t() {
+                DecodeTranslationMatch::Deferred {
+                    from_units: consumed,
+                }
+            } else {
+                DecodeTranslationMatch::Fallback {
+                    from_units: consumed,
+                }
+            };
+        }
+        DecodeTranslationMatch::NoMatch
+    }
+
     /// Translate decoded Emacs multibyte bytes (`produce_chars`,
     /// `src/coding.c:7017-7075`, with `last_block = true`).
-    pub(crate) fn translate_for_decode(&self, emacs_bytes: &[u8], mode: SymbolMode) -> Vec<u8> {
+    pub(crate) fn translate_for_decode(
+        &self,
+        emacs_bytes: &[u8],
+        mode: SymbolMode,
+    ) -> Result<Vec<u8>, Flow> {
         if self.is_empty() || emacs_bytes.is_empty() {
-            return emacs_bytes.to_vec();
+            return Ok(emacs_bytes.to_vec());
         }
         let mut chars = Vec::with_capacity(emacs_bytes.len());
         let mut byte = 0usize;
         while byte < emacs_bytes.len() {
             let (ch, len) = neovm_value::emacs_char::string_char(&emacs_bytes[byte..]);
-            chars.push(ch.code());
+            chars.push(ch.code() as i32);
             byte += len;
         }
         let mut out = Vec::with_capacity(emacs_bytes.len());
@@ -4541,33 +4734,32 @@ impl ResolvedTranslationTables {
         };
         let mut idx = 0usize;
         while idx < chars.len() {
-            let (c, trans) = self.lookup_step(chars[idx], mode);
-            if trans.is_nil() {
-                push_char(c, &mut out);
-                idx += 1;
-            } else {
-                match Self::match_translation(trans, c, &chars[idx + 1..]) {
-                    TranslationMatch::Single(tc, from_n) => {
+            let (c, translated) = self.translate_decode_units(&chars[idx..], mode);
+            translated.ensure_progress()?;
+            match translated {
+                DecodeTranslationMatch::Single(tc, from_n) => {
+                    push_char(tc, &mut out);
+                    idx += from_n;
+                }
+                DecodeTranslationMatch::Multiple(tcs, from_n) => {
+                    for tc in tcs {
                         push_char(tc, &mut out);
-                        idx += from_n;
                     }
-                    TranslationMatch::Multiple(tcs, from_n) => {
-                        for tc in tcs {
-                            push_char(tc, &mut out);
-                        }
-                        idx += from_n;
-                    }
-                    TranslationMatch::Incomplete | TranslationMatch::NoMatch => {
-                        // GNU `produce_chars` (`src/coding.c:7028-7040`): on
-                        // `last_block`, an unmatched or incomplete sequence
-                        // falls through and emits `c`.
-                        push_char(c, &mut out);
-                        idx += 1;
-                    }
+                    idx += from_n;
+                }
+                DecodeTranslationMatch::Fallback { from_units }
+                | DecodeTranslationMatch::Deferred { from_units } => {
+                    // This complete-string producer is GNU's LAST pass.
+                    push_char(c, &mut out);
+                    idx += from_units;
+                }
+                DecodeTranslationMatch::NoMatch => {
+                    push_char(c, &mut out);
+                    idx += 1;
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     /// Translate source text for encoding while applying GNU `consume_chars`
@@ -5703,6 +5895,27 @@ struct DetectInfo {
     checked: u32,
     found: u32,
     rejected: u32,
+    utf8_extent: CanonicalUtf8Extent,
+}
+
+/// Strict scalar UTF-8 extent. The detector also accepts raw C0/C1 forms,
+/// overlong encodings, surrogates and out-of-Unicode four-byte sequences;
+/// those retain the existing decoder path. Five-byte forms are rejected
+/// outright rather than accepted with unavailable reuse evidence.
+#[derive(Clone, Copy, Default)]
+enum CanonicalUtf8Extent {
+    #[default]
+    Unavailable,
+    Partial,
+    Complete {
+        chars: usize,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CanonicalUtf8 {
+    Supported,
+    Unsupported,
 }
 
 /// `latin-extra-code-table` entry test (mule-conf.el sets 0x91-0x96).
@@ -5712,15 +5925,9 @@ fn latin_extra_code_p(c: u8) -> bool {
 
 /// `emacs_mule_bytes[c]`: bytes consumed by an emacs-mule leading code
 /// (coding.c:11725 + charset.c:1183).  Built from the charset registry's
-/// emacs-mule ids; default 1.
+/// historical definition writes and initial defaults.
 fn emacs_mule_bytes(c: u8) -> i32 {
-    // Private composition leading codes (charset.h:538).
-    match c {
-        0x9A | 0x9B => return 3,
-        0x9C | 0x9D => return 4,
-        _ => {}
-    }
-    super::charset::emacs_mule_leading_code_bytes(c).unwrap_or(1)
+    i32::from(super::charset::emacs_mule_leading_code_bytes(c))
 }
 
 /// A source cursor implementing GNU's `ONE_MORE_BYTE` semantics (coding.c:633).
@@ -5822,7 +6029,7 @@ impl SourceBlock {
 }
 
 /// Port of coding.c `detect_coding_utf_8`.
-fn detect_utf_8(
+fn detect_utf_8<const CARRY_FILE_GAP: bool>(
     bytes: &[u8],
     head_ascii: usize,
     multibytep: bool,
@@ -5830,6 +6037,9 @@ fn detect_utf_8(
     di: &mut DetectInfo,
 ) -> bool {
     di.checked |= MASK_UTF_8;
+    if CARRY_FILE_GAP {
+        di.utf8_extent = CanonicalUtf8Extent::Unavailable;
+    }
     let nbytes = bytes.len();
     let mut nchars = head_ascii;
     let mut bom_found = false;
@@ -5840,12 +6050,19 @@ fn detect_utf_8(
         start += 3;
         nchars += 1;
     }
+    let mut canonical = if !multibytep && !bom_found {
+        CanonicalUtf8::Supported
+    } else {
+        CanonicalUtf8::Unsupported
+    };
     let mut src = DetectSrc::new(bytes, start, multibytep);
 
     loop {
         let src_base = src.pos;
         let Some(c) = src.next() else {
-            return detect_utf_8_no_more(nbytes, src_base, src.pos, bom_found, nchars, block, di);
+            return detect_utf_8_no_more::<CARRY_FILE_GAP>(
+                nbytes, src_base, src.pos, bom_found, nchars, canonical, block, di,
+            );
         };
         if c < 0 || c < 0x80 {
             nchars += 1;
@@ -5858,40 +6075,64 @@ fn detect_utf_8(
         // c is a positive 8-bit lead; read continuation octets as raw bytes.
         let c = c as u8;
         let Some(c1) = src.next() else {
-            return detect_utf_8_no_more(nbytes, src_base, src.pos, bom_found, nchars, block, di);
+            return detect_utf_8_no_more::<CARRY_FILE_GAP>(
+                nbytes, src_base, src.pos, bom_found, nchars, canonical, block, di,
+            );
         };
         if c1 < 0 || (c1 as u8 & 0xC0) != 0x80 {
             di.rejected |= MASK_UTF_8;
             return false;
         }
         if (c & 0xE0) == 0xC0 {
+            if CARRY_FILE_GAP && c < 0xC2 {
+                canonical = CanonicalUtf8::Unsupported;
+            }
             nchars += 1;
             continue;
         }
         let Some(c2) = src.next() else {
-            return detect_utf_8_no_more(nbytes, src_base, src.pos, bom_found, nchars, block, di);
+            return detect_utf_8_no_more::<CARRY_FILE_GAP>(
+                nbytes, src_base, src.pos, bom_found, nchars, canonical, block, di,
+            );
         };
         if c2 < 0 || (c2 as u8 & 0xC0) != 0x80 {
             di.rejected |= MASK_UTF_8;
             return false;
         }
         if (c & 0xF0) == 0xE0 {
+            if CARRY_FILE_GAP
+                && ((c == 0xE0 && c1 < 0xA0)
+                || (c == 0xED && c1 >= 0xA0)
+                // Exact three-byte BOM is not `bom_found` in GNU, but it
+                // remains outside the bounded no-signature reuse contract.
+                || (src_base == 0 && c == 0xEF && c1 == 0xBB && c2 == 0xBF))
+            {
+                canonical = CanonicalUtf8::Unsupported;
+            }
             nchars += 1;
             continue;
         }
         let Some(c3) = src.next() else {
-            return detect_utf_8_no_more(nbytes, src_base, src.pos, bom_found, nchars, block, di);
+            return detect_utf_8_no_more::<CARRY_FILE_GAP>(
+                nbytes, src_base, src.pos, bom_found, nchars, canonical, block, di,
+            );
         };
         if c3 < 0 || (c3 as u8 & 0xC0) != 0x80 {
             di.rejected |= MASK_UTF_8;
             return false;
         }
         if (c & 0xF8) == 0xF0 {
+            if CARRY_FILE_GAP && (c > 0xF4 || (c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 >= 0x90))
+            {
+                canonical = CanonicalUtf8::Unsupported;
+            }
             nchars += 1;
             continue;
         }
         let Some(c4) = src.next() else {
-            return detect_utf_8_no_more(nbytes, src_base, src.pos, bom_found, nchars, block, di);
+            return detect_utf_8_no_more::<CARRY_FILE_GAP>(
+                nbytes, src_base, src.pos, bom_found, nchars, canonical, block, di,
+            );
         };
         if c4 < 0 || (c4 as u8 & 0xC0) != 0x80 {
             di.rejected |= MASK_UTF_8;
@@ -5905,15 +6146,25 @@ fn detect_utf_8(
 
 /// The coding.c `no_more_source:` tail of `detect_coding_utf_8`, reached when
 /// the source ends mid-character (`src_base < src`).
-fn detect_utf_8_no_more(
+fn detect_utf_8_no_more<const CARRY_FILE_GAP: bool>(
     nbytes: usize,
     src_base: usize,
     src: usize,
     bom_found: bool,
     nchars: usize,
+    canonical: CanonicalUtf8,
     block: SourceBlock,
     di: &mut DetectInfo,
 ) -> bool {
+    if CARRY_FILE_GAP {
+        di.utf8_extent = if src_base < src {
+            CanonicalUtf8Extent::Partial
+        } else if src_base == nbytes && canonical == CanonicalUtf8::Supported {
+            CanonicalUtf8Extent::Complete { chars: nchars }
+        } else {
+            CanonicalUtf8Extent::Unavailable
+        };
+    }
     // `if (src_base < src && coding->mode & CODING_MODE_LAST_BLOCK)`, :1215.
     if src_base < src && block.is_last() {
         di.rejected |= MASK_UTF_8;
@@ -6689,8 +6940,27 @@ pub(crate) fn detect_highest_coding_system_for_unibyte_bytes(
     inhibit_null: bool,
     prefer_utf_8: bool,
 ) -> DetectedBase {
+    detect_highest_coding_system_with_file_evidence::<false>(
+        mgr,
+        bytes,
+        block,
+        mode,
+        inhibit_null,
+        prefer_utf_8,
+    )
+    .0
+}
+
+fn detect_highest_coding_system_with_file_evidence<const CARRY_FILE_GAP: bool>(
+    mgr: &CodingSystemManager,
+    bytes: &[u8],
+    block: SourceBlock,
+    mode: SymbolMode,
+    inhibit_null: bool,
+    prefer_utf_8: bool,
+) -> (DetectedBase, FileUtf8Evidence) {
     let bindings = coding_category_bindings(mgr, mode);
-    let scan = scan_undecided(
+    let scan = scan_undecided::<CARRY_FILE_GAP>(
         &bindings,
         bytes,
         bytes.len(),
@@ -6705,7 +6975,10 @@ pub(crate) fn detect_highest_coding_system_for_unibyte_bytes(
     );
     // A decoder resolves EOL after character conversion. Decorating the name
     // from raw bytes here loses whether its EOL was fixed by the definition.
-    detect_coding_found(mgr, &bindings.priorities, &bindings.systems, &scan, mode)
+    (
+        detect_coding_found(mgr, &bindings.priorities, &bindings.systems, &scan, mode),
+        scan.file_utf8,
+    )
 }
 
 /// GNU `EOL_SEEN_*` summary of the line terminators found in DATA.
@@ -6843,6 +7116,7 @@ struct UndecidedScan {
     /// is GNU's `i == coding_category_raw_text`: the walk ran to the end
     /// without settling on one.
     found_at: Option<usize>,
+    file_utf8: FileUtf8Evidence,
 }
 
 /// The half of GNU's undecided detection that is literally the same code in
@@ -6878,7 +7152,7 @@ struct UndecidedScan {
 /// only as a FALLBACK, after a priority walk that the null byte NARROWED to the
 /// UTF-16 categories rather than closed (:6614-6618 narrowing, :6683-6684
 /// fallback).
-fn scan_undecided(
+fn scan_undecided<const CARRY_FILE_GAP: bool>(
     bindings: &CodingDetectionBindings,
     bytes: &[u8],
     src_chars: usize,
@@ -6893,6 +7167,7 @@ fn scan_undecided(
     let mut null_byte_found = false;
     let mut eight_bit_found = false;
     let mut head_ascii = 0usize;
+    let mut file_eol = FileUtf8Eol::None;
 
     // ASCII skip loop (coding.c:8732).  ISO escape early-detection runs the ISO
     // detector when an ESC/SI/SO appears before any 8-bit byte.
@@ -6905,6 +7180,9 @@ fn scan_undecided(
                 break;
             }
         } else if c < 0x20 {
+            if CARRY_FILE_GAP {
+                file_eol.note(c);
+            }
             if (c == 0x1B || c == 0x0F || c == 0x0E) && di.checked == 0 {
                 if detect_iso_2022(bytes, 0, multibytep, &mut di) {
                     if (di.rejected & cat_mask(CodingCat::Iso7Else)) == 0 {
@@ -6952,7 +7230,7 @@ fn scan_undecided(
                 di.checked |= !MASK_UTF_16;
                 di.rejected |= !MASK_UTF_16;
             } else if stop == WalkStop::AtFirstFoundPreferUtf8
-                && detect_utf_8(bytes, head_ascii, multibytep, block, &mut di)
+                && detect_utf_8::<CARRY_FILE_GAP>(bytes, head_ascii, multibytep, block, &mut di)
             {
                 // GNU prefers the UTF-8 categories, preserving their bound
                 // coding systems and priority order (coding.c:6619-6624).
@@ -6988,7 +7266,7 @@ fn scan_undecided(
                         }
                     }
                 } else {
-                    run_detector(
+                    run_detector::<CARRY_FILE_GAP>(
                         cat, bytes, head_ascii, src_chars, multibytep, block, &mut di,
                     )
                 };
@@ -7000,7 +7278,20 @@ fn scan_undecided(
         }
     }
 
+    let file_utf8 = if CARRY_FILE_GAP && i == bytes.len() {
+        match di.utf8_extent {
+            CanonicalUtf8Extent::Complete { chars } => FileUtf8Evidence::Complete {
+                chars,
+                eol: file_eol,
+            },
+            CanonicalUtf8Extent::Partial => FileUtf8Evidence::Partial,
+            CanonicalUtf8Extent::Unavailable => FileUtf8Evidence::Unavailable,
+        }
+    } else {
+        FileUtf8Evidence::Unavailable
+    };
     UndecidedScan {
+        file_utf8,
         di,
         null_byte_found,
         found_at,
@@ -7134,7 +7425,8 @@ fn detect_categories(
         di,
         null_byte_found,
         found_at: _,
-    } = scan_undecided(
+        file_utf8: _,
+    } = scan_undecided::<false>(
         bindings,
         bytes,
         src_chars,
@@ -7204,7 +7496,7 @@ fn detect_categories(
 /// :8827).  The RETURN VALUE is half of the walk's break condition -- GNU
 /// requires the detector to return non-zero AND the category's `found` bit --
 /// so it is returned here rather than dropped.
-fn run_detector(
+fn run_detector<const CARRY_FILE_GAP: bool>(
     cat: usize,
     bytes: &[u8],
     head_ascii: usize,
@@ -7217,7 +7509,7 @@ fn run_detector(
         || cat == CodingCat::Utf8Auto as usize
         || cat == CodingCat::Utf8Sig as usize
     {
-        detect_utf_8(bytes, head_ascii, multibytep, block, di)
+        detect_utf_8::<CARRY_FILE_GAP>(bytes, head_ascii, multibytep, block, di)
     } else if (CodingCat::Utf16Auto as usize..=CodingCat::Utf16LeNosig as usize).contains(&cat) {
         detect_utf_16(bytes, src_chars, block, di)
     } else if cat == CodingCat::EmacsMule as usize {

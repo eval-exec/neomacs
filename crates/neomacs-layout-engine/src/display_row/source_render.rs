@@ -123,6 +123,31 @@ impl DisplayCurrentRowMutation for IncludeCurrentRowVerticalMetricsMutation {
     }
 }
 
+struct RecordOmittedFastSegmentMutation {
+    row_metrics: Option<DisplayRowVerticalMetrics>,
+    omitted_extents: Option<(f32, f32)>,
+    mark_displays_text: bool,
+}
+
+impl DisplayCurrentRowMutation for RecordOmittedFastSegmentMutation {
+    type Output = ();
+
+    fn apply(self, row: &mut GlyphRow) -> Self::Output {
+        if self.mark_displays_text {
+            row.displays_text = true;
+        }
+        if let Some(metrics) = self.row_metrics {
+            metrics.include_in_row(row);
+        }
+        if let Some((height, ascent)) = self.omitted_extents {
+            row.omitted_visible_extents
+                .record_metrics(height, ascent, 0.0);
+        } else if self.mark_displays_text {
+            row.omitted_visible_extents.record_fallback(0.0);
+        }
+    }
+}
+
 /// Complete a structural margin segment to its authoritative window-owned
 /// extent.  Explicit margin content paints inside this segment; it must never
 /// become extra horizontal flow that moves line numbers or buffer text.
@@ -589,7 +614,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         let (display_host, evaluator) = if self.face_resolver.resolver().has_tty_realization() {
             (None, Some(&mut *self.evaluator))
         } else {
-            (self.evaluator.display_host.as_deref(), None)
+            (self.evaluator.local_display_host_ref(), None)
         };
         let evaluator = std::cell::RefCell::new(evaluator);
         let realize = |face: &mut ResolvedFace| {
@@ -648,7 +673,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         let (display_host, evaluator) = if self.face_resolver.resolver().has_tty_realization() {
             (None, Some(&mut *self.evaluator))
         } else {
-            (self.evaluator.display_host.as_deref(), None)
+            (self.evaluator.local_display_host_ref(), None)
         };
         let evaluator = std::cell::RefCell::new(evaluator);
         let realize = |face: &mut ResolvedFace| {
@@ -729,7 +754,7 @@ impl<'face, 'emit, FS: crate::neovm_bridge::FaceServices>
         let (display_host, evaluator) = if self.face_resolver.resolver().has_tty_realization() {
             (None, Some(&mut *self.evaluator))
         } else {
-            (self.evaluator.display_host.as_deref(), None)
+            (self.evaluator.local_display_host_ref(), None)
         };
         let evaluator = std::cell::RefCell::new(evaluator);
         let realize = |face: &mut ResolvedFace| {
@@ -915,7 +940,7 @@ impl<'a> TextRowOutputRenderState<'a> {
     }
 
     fn display_host(&self) -> Option<&dyn DisplayHost> {
-        self.evaluator.display_host.as_deref()
+        self.evaluator.local_display_host_ref()
     }
 
     fn evaluator(&self) -> &Context {
@@ -1207,15 +1232,12 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         face_ids: &FrameFaceAttempt,
         fallback: DisplayRowFallbackMetrics,
     ) -> DisplayRowVerticalMetrics {
-        let Some(row) = self
-            .output_render
-            .current_row_output()
-            .current_row_snapshot()
-        else {
+        let row_output = self.output_render.current_row_output();
+        let Some(row) = row_output.current_row_for_render() else {
             return DisplayRowVerticalMetrics::new(1.0, 1.0);
         };
         let (height, ascent) = crate::display_row::finalizer::display_row_visible_content_metrics(
-            &row,
+            row,
             fallback.row_height(),
             fallback.ascent(),
             |face_id| face_ids.face_vertical_metrics(face_id),
@@ -1235,16 +1257,13 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         geometry: &mut DisplayRowGeometryState,
     ) {
         let metrics = if self.measurement_mode.uses_concrete_font_geometry() {
-            let Some(row) = self
-                .output_render
-                .current_row_output()
-                .current_row_snapshot()
-            else {
+            let row_output = self.output_render.current_row_output();
+            let Some(row) = row_output.current_row_for_render() else {
                 return;
             };
             let Some((height, ascent)) =
                 crate::display_row::finalizer::display_row_visible_content_metrics_opt(
-                    &row,
+                    row,
                     fallback.row_height(),
                     fallback.ascent(),
                     |face_id| face_ids.face_vertical_metrics(face_id),
@@ -1260,6 +1279,53 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
             .current_row_output()
             .apply_current_row_mutation(IncludeCurrentRowVerticalMetricsMutation { metrics });
         geometry.include_glyph_vertical_metrics(metrics.height_px(), metrics.ascent_px());
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn measure_gui_ascii_segment_for_row<
+        B: crate::neovm_bridge::LayoutBufferView + ?Sized,
+    >(
+        &mut self,
+        buffer: &B,
+        range: neovm_core::buffer::EmacsByteRange,
+        face_id: FaceId,
+        face: &ResolvedFace,
+        fallback: crate::display_row::metrics::DisplayRowMeasuredFaceMetrics,
+        row_char_width: f32,
+        start: DisplayRowPosition,
+        right_edge: f32,
+    ) -> crate::display_row::face_state::GuiAsciiSegmentMeasure {
+        crate::display_row::face_state::measure_gui_ascii_segment(
+            buffer,
+            range,
+            face_id,
+            face,
+            fallback,
+            row_char_width,
+            self.measurement_mode,
+            self.font_metrics,
+            start,
+            right_edge,
+        )
+    }
+
+    pub(crate) fn record_omitted_fast_segment(
+        &mut self,
+        row_metrics: Option<DisplayRowVerticalMetrics>,
+        omitted_extents: Option<(f32, f32)>,
+        mark_displays_text: bool,
+        geometry: &mut DisplayRowGeometryState,
+    ) {
+        self.output_render
+            .current_row_output()
+            .apply_current_row_mutation(RecordOmittedFastSegmentMutation {
+                row_metrics,
+                omitted_extents,
+                mark_displays_text,
+            });
+        if let Some(metrics) = row_metrics {
+            geometry.include_glyph_vertical_metrics(metrics.height_px(), metrics.ascent_px());
+        }
     }
 
     pub(crate) fn measure_state(&mut self) -> TextRowSourceMeasureState<'_> {
@@ -1623,7 +1689,7 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         );
         let mut context = DisplayRowRenderContext::new(
             self.faces.pipeline_resolver(),
-            self.output_render.evaluator.display_host.as_deref(),
+            self.output_render.evaluator.local_display_host_ref(),
             face_ids,
             roots,
         );
@@ -2251,6 +2317,18 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
             .apply_current_row_mutation(AdvanceRowSourceEnd { source_end });
     }
 
+    pub(crate) fn mark_text_row_ends_in_newline_from_string(&mut self) {
+        self.output_render
+            .current_row_output()
+            .mark_text_row_ends_in_newline_from_string();
+    }
+
+    pub(crate) fn mark_text_row_ends_in_ellipsis(&mut self) {
+        self.output_render
+            .current_row_output()
+            .mark_text_row_ends_in_ellipsis();
+    }
+
     pub(crate) fn restore_word_wrap_checkpoint(
         &mut self,
         candidate: crate::display_row::walk_state::WordWrapBreakCandidate,
@@ -2368,7 +2446,7 @@ impl<'a> TextRowSourceMeasureState<'a> {
             source_state: &mut source_state,
             context: DisplayRowRenderContext::new(
                 self.face_resolver,
-                self.evaluator.display_host.as_deref(),
+                self.evaluator.local_display_host_ref(),
                 face_ids,
                 crate::string_property_snapshot::StringSourceRootScope::Rooted(
                     self.evaluator.owned_root_retainer(),

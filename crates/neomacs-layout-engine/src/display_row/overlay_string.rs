@@ -807,6 +807,9 @@ impl<'a> OverlayStringRowBreakRenderContext<'a> {
         .finish_geometry(state.geometry);
 
         state.row_source_start.advance_to(self.anchor_charpos.get());
+        state
+            .source_render
+            .mark_text_row_ends_in_newline_from_string();
         let row_transition = state
             .source_render
             .output_render()

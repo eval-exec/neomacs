@@ -1,52 +1,51 @@
 //! Native Lisp declarations for video sessions.
 
 use super::*;
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, FixedMin3, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-video-p",
-        NativeFn::ContextVec(predicate),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| predicate(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "neomacs-video-load",
-        NativeFn::ContextVec(load),
-        SubrArity::new(1, Some(3)),
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| load(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2]),
+        FixedMin3::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-video-play",
-        NativeFn::ContextVec(play),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| play(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-video-pause",
-        NativeFn::ContextVec(pause),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| pause(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-video-stop",
-        NativeFn::ContextVec(stop),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| stop(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "neomacs-video-set-loop",
-        NativeFn::ContextVec(set_loop),
-        SubrArity::new(2, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| set_loop(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-video-destroy",
-        NativeFn::ContextVec(destroy),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| destroy(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-video-diagnostics",
-        NativeFn::ContextVec(diagnostics),
-        SubrArity::new(0, Some(1)),
+        |ctx, fixed_arg_0| diagnostics(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::Zero,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "neomacs-video-begin-measurement-epoch",
-        NativeFn::ContextVec(begin_measurement_epoch),
-        SubrArity::new(0, Some(0)),
+        |ctx| begin_measurement_epoch(ctx, ::std::vec![]),
     )),
 }

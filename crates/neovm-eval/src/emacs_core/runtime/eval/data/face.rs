@@ -1227,7 +1227,13 @@ impl Face {
                     };
                 }
                 "box" => {
-                    face.box_border = parse_box_value(val);
+                    // GNU `merge_face_ref` (`src/xfaces.c:2894-2905`) rejects
+                    // invalid `:box` values (`0`, floats, unknown symbols) with
+                    // `err = true` and leaves `to[LFACE_BOX_INDEX]` unchanged.
+                    let parsed = parse_box_value(val);
+                    if !matches!(parsed, FaceDecoration::Unspecified) {
+                        face.box_border = parsed;
+                    }
                 }
                 "distant-foreground" => {
                     if let Some(s) = val.as_utf8_str() {
@@ -1426,14 +1432,47 @@ pub fn parse_underline_value(
     }
 }
 
+#[inline]
+fn box_sym_eq(value: Value, id: SymId) -> bool {
+    neovm_value::value::eq_value(&value, &Value::from_sym_id(id))
+}
+
+#[inline]
+fn box_style_from_sym_eq(value: Value) -> Option<BoxStyle> {
+    if box_sym_eq(value, WellKnown::PressedButton.id()) {
+        Some(BoxStyle::Pressed)
+    } else if box_sym_eq(value, WellKnown::ReleasedButton.id()) {
+        Some(BoxStyle::Raised)
+    } else if box_sym_eq(value, WellKnown::FlatButton.id()) {
+        Some(BoxStyle::Flat)
+    } else {
+        None
+    }
+}
+
+/// Parse a Lisp `:box` attribute value into a tri-state [`FaceDecoration`].
+///
+/// Mirrors GNU Emacs 31.1 `merge_face_ref` (`src/xfaces.c:2894-2905`) and
+/// `realize_gui_face` (`src/xfaces.c:6388-6478`):
+/// - `nil` explicitly disables an inherited box (`FaceDecoration::Disabled`).
+/// - `t` produces a 1 px simple box.
+/// - Non-zero fixnum `N` produces a simple box with `vertical = abs(N)` and
+///   `horizontal = N`; fixnum `0` is rejected (`FaceDecoration::Unspecified`).
+/// - String `S` produces a 1 px simple box with color parsed from `S`.
+/// - Direct `(VWIDTH . HWIDTH)` fixnum cons preserves both signed widths.
+/// - Any other cons walks `while (CONSP (box))` (including improper plist
+///   prefixes, stopping on non-cons tail or cycle), matching `:line-width`,
+///   `:color` (strings only), and `:style` via `EQ`.
+/// - Any other value (float, vector, unknown symbol) returns `Unspecified`.
 #[doc(hidden)]
 pub fn parse_box_value(value: &Value) -> FaceDecoration<BoxBorder> {
     match value.kind() {
         ValueKind::T => FaceDecoration::Enabled(BoxBorder::uniform(None, 1, BoxStyle::Simple)),
         ValueKind::Nil => FaceDecoration::Disabled,
-        ValueKind::Fixnum(n) => {
+        ValueKind::Fixnum(n) if n != 0 => {
             FaceDecoration::Enabled(BoxBorder::uniform(None, n as i32, BoxStyle::Simple))
         }
+        ValueKind::Fixnum(_) => FaceDecoration::Unspecified,
         _ if value.is_string() => {
             let Some(text) = face_runtime_string(value) else {
                 return FaceDecoration::Unspecified;
@@ -1453,23 +1492,24 @@ pub fn parse_box_value(value: &Value) -> FaceDecoration<BoxBorder> {
                     BoxStyle::Simple,
                 ));
             }
-            let Some(items) = neovm_value::value::list_to_vec(value) else {
-                return FaceDecoration::Unspecified;
-            };
-            let mut color = None;
-            let mut width = 1i32;
-            let mut vertical_width = 1i32;
-            let mut style = BoxStyle::Simple;
-            let mut i = 0;
-            while i + 1 < items.len() {
-                let key = DecorationProperty::from_value(items[i]);
-                let item = &items[i + 1];
-                match key {
-                    Some(DecorationProperty::LineWidth) => match item.kind() {
+            let mut border = BoxBorder::uniform(None, 1, BoxStyle::Simple);
+            let mut cur = *value;
+            let mut slow = cur;
+            let mut step = 0usize;
+            while cur.is_cons() {
+                let key = cur.cons_car();
+                cur = cur.cons_cdr();
+                if !cur.is_cons() {
+                    break;
+                }
+                let item = cur.cons_car();
+                cur = cur.cons_cdr();
+                if box_sym_eq(key, WellKnown::KeywordLineWidth.id()) {
+                    match item.kind() {
                         ValueKind::Fixnum(n) if n != 0 => {
                             let w = n as i32;
-                            width = w;
-                            vertical_width = w.saturating_abs();
+                            border.width = w;
+                            border.vertical_width = w.saturating_abs();
                         }
                         ValueKind::Cons => {
                             let pair_car = item.cons_car();
@@ -1479,28 +1519,35 @@ pub fn parse_box_value(value: &Value) -> FaceDecoration<BoxBorder> {
                             if let Some(v) = pair_car.as_fixnum()
                                 && let Some(h) = pair_cdr.as_fixnum()
                             {
-                                vertical_width = v as i32;
-                                width = h as i32;
+                                border.vertical_width = v as i32;
+                                border.width = h as i32;
                             }
                         }
                         _ => {}
-                    },
-                    Some(DecorationProperty::Color) => {
-                        color = parse_color_value(item);
                     }
-                    Some(DecorationProperty::Style) => {
-                        if !item.is_nil()
-                            && let Some(specified) =
-                                item.as_bare_symbol_name().and_then(BoxStyle::from_symbol)
-                        {
-                            style = specified;
-                        }
+                } else if box_sym_eq(key, WellKnown::KeywordColor.id()) {
+                    // GNU xfaces.c:6453-6461: `:color` is `STRINGP` only;
+                    // non-strings (nil, symbols) leave any earlier color intact.
+                    if item.is_string() {
+                        border.color = parse_color_value(&item);
                     }
-                    _ => {}
+                } else if box_sym_eq(key, WellKnown::KeywordStyle.id())
+                    && let Some(specified) = box_style_from_sym_eq(item)
+                {
+                    border.style = specified;
                 }
-                i += 2;
+                step += 1;
+                if step % 2 == 0 && slow.is_cons() {
+                    slow = slow.cons_cdr();
+                    if slow.is_cons() {
+                        slow = slow.cons_cdr();
+                    }
+                }
+                if cur.is_cons() && neovm_value::value::eq_value(&cur, &slow) {
+                    break;
+                }
             }
-            FaceDecoration::Enabled(BoxBorder::pair(color, vertical_width, width, style))
+            FaceDecoration::Enabled(border)
         }
         _ => FaceDecoration::Unspecified,
     }

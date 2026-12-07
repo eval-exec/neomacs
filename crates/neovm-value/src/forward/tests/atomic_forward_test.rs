@@ -127,3 +127,55 @@ fn atomic_forward_layout_offsets_address_atomic_storage() {
     };
     assert!(boolean_word.load(Ordering::Acquire));
 }
+
+#[test]
+fn quit_flag_forwarder_uses_distinct_header_kind_while_preserving_obj_type() {
+    struct TlsResetGuard;
+    impl Drop for TlsResetGuard {
+        fn drop(&mut self) {
+            crate::quit::clear_quit_requested_for_test();
+        }
+    }
+
+    let ordinary = alloc_objfwd(Value::NIL);
+    let quit_flag = alloc_quit_flag_objfwd(Value::NIL);
+
+    assert_eq!(ordinary.header().ty(), LispFwdType::Obj);
+    assert_eq!(quit_flag.header().ty(), LispFwdType::Obj);
+    assert_eq!(ordinary.header().header_kind(), FwdHeaderKind::Obj);
+    assert_eq!(quit_flag.header().header_kind(), FwdHeaderKind::QuitFlagObj);
+    assert!(!ordinary.is_quit_flag());
+    assert!(quit_flag.is_quit_flag());
+    assert!(ordinary.header().as_obj_fwd().is_some());
+    assert!(quit_flag.header().as_obj_fwd().is_some());
+
+    let cloned_ordinary = ordinary.header().clone_stateful().expect("clone ordinary");
+    let cloned_quit_flag = quit_flag
+        .header()
+        .clone_stateful()
+        .expect("clone quit-flag");
+    assert_eq!(cloned_ordinary.header_kind(), FwdHeaderKind::Obj);
+    assert_eq!(cloned_quit_flag.header_kind(), FwdHeaderKind::QuitFlagObj);
+
+    let req = crate::quit::install_quit_requested_for_test(true);
+    let _guard = TlsResetGuard;
+    assert_eq!(req.owned_pending(), 1);
+
+    // Ordinary Obj forwarder never projects pending C-g and never consumes it.
+    assert_eq!(ordinary.header().load(), Some(Value::NIL));
+    assert_eq!(ordinary.get(), Value::NIL);
+    let store_nil = ordinary.header().store(Value::NIL).expect("store nil");
+    ordinary.header().commit(store_nil);
+    assert_eq!(req.owned_pending(), 1);
+
+    // QuitFlagObj projects pending C-g on load/get, stays raw on load_raw,
+    // and consumes the owned pending press on commit.
+    assert_eq!(quit_flag.header().load(), Some(Value::T));
+    assert_eq!(quit_flag.get(), Value::T);
+    assert_eq!(quit_flag.header().load_raw(), Some(Value::NIL));
+
+    let clear_store = quit_flag.header().store(Value::NIL).expect("store nil");
+    quit_flag.header().commit(clear_store);
+    assert_eq!(req.owned_pending(), 0);
+    assert_eq!(quit_flag.header().load(), Some(Value::NIL));
+}

@@ -1183,9 +1183,8 @@ enum OsrOutcome {
     Interpret { pc: usize, retry: OsrRetry },
     /// The function ran to completion, with this value.
     Returned(Value),
-    /// The function exited nonlocally; the flow is stashed
-    /// ([`crate::emacs_core::jit::compile::take_pending_flow`]).
-    Exited,
+    /// The function exited nonlocally via a direct `Flow`.
+    Flow(Flow),
 }
 
 /// One-word immutable code handle for the function executed by a frame.
@@ -1595,6 +1594,13 @@ impl InterpreterFrameAuxStack {
             suspended: std::mem::ManuallyDrop::new(suspended),
             _owner: std::marker::PhantomData,
         }
+    }
+
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn current_is_empty(&self) -> bool {
+        self.current_occupancy == InterpreterFrameAuxOccupancy::KnownEmpty
+            || self.current.is_empty()
     }
 
     #[doc(hidden)]
@@ -2267,25 +2273,66 @@ fn logxor_sym_id() -> SymId {
 const SYMBOL_BYTECODE_CALL_CACHE_CAPACITY: usize = 4096;
 const EMPTY_FUNCTION_EPOCH: u64 = u64::MAX;
 
-#[derive(Clone, Copy)]
-enum CachedStackCallee {
-    Empty,
-    ByteCode(Value),
-    Builtin(ResolvedBuiltinCallee),
-    BuiltinLeaf(ResolvedBuiltinCallee, crate::emacs_core::subr::leaf::LeafId),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CachedCalleeMeta {
+    Builtin,
+    BuiltinLeaf(crate::emacs_core::subr::leaf::LeafId),
+    ByteCode,
+    /// Prepared iterative bytecode proven under a non-`nmjit` tier
+    /// (`InterpreterOnly`, `NEOVM_JIT=0`, or closed-era `NEOVM_NMJIT=0`), or
+    /// when `nmjit_ineligible` is true ALSO proven permanently
+    /// `NmjitBcallProbe::Ineligible` (monotonic memo on the callee; safe to
+    /// hit directly under `OpenEraNmjit` and across era close/reopen).
+    PreparedByteCode {
+        required: u8,
+        nonrest: u8,
+        nmjit_ineligible: bool,
+    },
 }
+
+/// One direct-mapped slot in [`SymbolByteCodeCallCache`].
+///
+/// # Soundness Invariants for `PreparedByteCode*`
+/// - **Epoch invariant:** Valid ONLY while `self.function_epoch ==
+///   ctx.obarray.function_epoch()`. Every `fset`, `defalias`, `fmakunbound`,
+///   `advice-add`, and toggle of `compiler-function-overrides` bumps
+///   `function_epoch`, invalidating all slots immediately. Entries are never
+///   written while `compiler-function-overrides` is active.
+/// - **Non-moving GC invariant:** While `function_epoch` is unchanged, the
+///   symbol's live function cell still roots `callee` in Neomacs's non-moving
+///   `ByteCodeFunction` / `LazyGnuCode` heap, so `callee` and `ops` never
+///   relocate or dangle.
+/// - **Construction-only-mutation & write-once materialization invariant:**
+///   Eager `ByteCodeFunction::ops` and `max_stack` are only mutable via `&mut`
+///   prior to publication; lazy GNU bytecode (`LazyGnuCode`) is materialized
+///   via `code.executable_ops()` into its write-once `OnceLock<DecodedGnuCode>`
+///   BEFORE caching `PreparedByteCode*`, so `ops` never changes identity or
+///   length under an unchanged epoch.
+/// - **Tier invariant:** Pre-era `Adaptive` VMs never populate or take
+///   `PreparedByteCode*` (they return `ByteCode` for `dispatch_bytecode_tier`).
+///   Under `OpenEraNmjit`, only `PreparedByteCodeNmjitIneligible` (set solely
+///   after `code.is_nmjit_ssa_ineligible_fast()` is permanently true) hits;
+///   `Warming` / `DispatchNmjit` callees stay `ByteCode`.
+/// - Debug builds enforce every invariant above on every `PreparedByteCode*`
+///   hit via [`Vm::verify_prepared_bytecode_cache_hit`].
 #[derive(Clone, Copy)]
 struct SymbolByteCodeCallCacheEntry {
     function_epoch: u64,
     symbol: SymId,
-    callee: CachedStackCallee,
+    meta: CachedCalleeMeta,
+    callee: Value,
+    ops: ActiveCodeView,
 }
 impl SymbolByteCodeCallCacheEntry {
     #[doc(hidden)]
     pub const EMPTY: Self = Self {
         function_epoch: EMPTY_FUNCTION_EPOCH,
         symbol: neovm_value::intern::NIL_SYM_ID,
-        callee: CachedStackCallee::Empty,
+        // `EMPTY_FUNCTION_EPOCH` (`u64::MAX`) is reserved and never matches any
+        // live `function_epoch`, so `meta` is never read on an empty slot.
+        meta: CachedCalleeMeta::Builtin,
+        callee: Value::NIL,
+        ops: ActiveCodeView::EMPTY,
     };
 }
 /// Per-`Context` cache of what a symbol's function cell resolves to for a
@@ -2308,6 +2355,122 @@ struct RecentInterpreterCall {
     designator: Value,
     call: PreparedInterpreterCall,
     nargs: u16,
+}
+
+/// The F1 row's armed redefinition: (target, source) symbols.
+#[cfg(test)]
+static OWNER_ARM_REDEFINE_FOR_TEST: std::sync::Mutex<
+    Option<(neovm_value::intern::SymId, neovm_value::intern::SymId)>,
+> = std::sync::Mutex::new(None);
+
+/// Arm the F1 row's redefinition for the next owner primitive arm.
+#[cfg(test)]
+pub(crate) fn arm_owner_redefine_for_test(
+    target: neovm_value::intern::SymId,
+    source: neovm_value::intern::SymId,
+) {
+    *OWNER_ARM_REDEFINE_FOR_TEST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((target, source));
+}
+
+/// Owner-mode `Call` resolutions that missed the owner call cache (S2b row).
+#[cfg(test)]
+static OWNER_UNCACHED_RESOLUTIONS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn owner_uncached_resolutions_for_test() -> u64 {
+    OWNER_UNCACHED_RESOLUTIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// What an owner call plan is valid under: the canonical function clock and
+/// the owner admission policy generation, both read ONCE by the resolution,
+/// BEFORE it reads the cell. Every plan built from that resolution (in
+/// `owner_resolve_call_target` or in `owner_primitive_arm`) is recorded under
+/// this one stamp, never under values reloaded later.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct OwnerPlanStamp {
+    function_epoch: u64,
+    admission: u8,
+}
+
+impl OwnerPlanStamp {
+    /// Main's monomorph binds this and never reads it.
+    const UNUSED: Self = Self {
+        function_epoch: 0,
+        admission: 0,
+    };
+}
+
+/// The most arguments a serial owner passes to a compiled `nmjit` loop: the
+/// runner's bound, shared with VmExec's `step_call`.
+#[cfg(feature = "jit")]
+const OWNER_NMJIT_MAX_ARGS: usize =
+    crate::emacs_core::eval::parallel_entry::owner_local::OWNER_NMJIT_MAX_ARGS;
+
+/// A refused native safepoint or compile extent while detached: a
+/// stop-protocol fault. The owner has no heap for a signal's data between
+/// tickets, so this fails closed, as the owner poll's refusal does.
+#[cfg(feature = "jit")]
+#[cold]
+#[inline(never)]
+fn owner_nmjit_refused(error: neovm_value::tagged::gc::RendezvousError) -> ! {
+    panic!(
+        "neovm internal error: owner-mode nmjit safepoint refused between tickets \
+         (carrier TLS parked): {error:?}"
+    )
+}
+
+/// What an owner-mode `Call` resolved its designator to, without a ticket.
+#[derive(Clone, Copy)]
+enum OwnerCallPlan {
+    /// An admitted byte-code callee, installed as an iterative frame.
+    Interpreter(PreparedInterpreterCall),
+    /// A subr with an owner-local catalog arm, arity already checked.
+    Primitive {
+        callee: ResolvedBuiltinCallee,
+        arm: crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm,
+    },
+}
+
+/// Owner mode's most recent call plan (INTERPRETER step (2) S2b), the owner
+/// counterpart of [`RecentInterpreterCall`] and deliberately NOT that slot:
+/// a Main-mode entry is proven iterative-enterable, not owner-admissible.
+///
+/// Keyed on the bare-symbol designator, `nargs`, the CANONICAL function
+/// clock (`ObarrayView::canonical_function_epoch`, loaded before resolving)
+/// and the owner admission policy generation. Every function-cell write by
+/// any holder moves the clock, so a hit is the plan a fresh resolution would
+/// produce; the callee is reachable from the unchanged cell, so the entry
+/// never names a freed object while the clock matches (Main's argument).
+///
+/// INVARIANT (the GC soundness of this slot rests on it): a plan is recorded
+/// ONLY under the clock value loaded BEFORE the cell it came from was read.
+/// Then "clock unchanged" implies "cell unchanged", so the callee a matching
+/// plan names is still reachable from that cell. A plan recorded under a
+/// clock loaded AFTER the read can pair an old callee with a newer clock:
+/// a stale call forever, and an unrooted callee (lead #19379 review F1).
+///
+/// Lives on the owner's `Vm` (`Vm::for_owner`), built for one owner run
+/// inside one `OwnerLocalSection`: a new port or a new run starts empty, and
+/// an era cannot change under it (`close_era` refuses while any parallel
+/// owner is registered, E6-P4-I2(b)).
+#[derive(Clone, Copy)]
+struct OwnerRecentCall {
+    stamp: OwnerPlanStamp,
+    designator: Value,
+    plan: OwnerCallPlan,
+    nargs: u16,
+}
+
+impl OwnerRecentCall {
+    #[inline(always)]
+    fn matches(&self, designator: Value, nargs: usize, stamp: OwnerPlanStamp) -> bool {
+        self.stamp == stamp
+            && self.designator.bits() == designator.bits()
+            && usize::from(self.nargs) == nargs
+    }
 }
 
 impl RecentInterpreterCall {
@@ -2372,26 +2535,95 @@ impl SymbolByteCodeCallCache {
         symbol.to_raw() as usize & (SYMBOL_BYTECODE_CALL_CACHE_CAPACITY - 1)
     }
     #[inline(always)]
-    #[doc(hidden)]
-    pub fn get(&self, symbol: SymId, function_epoch: u64) -> Option<ResolvedStackCallTarget> {
+    fn get_slot(
+        &self,
+        symbol: SymId,
+        function_epoch: u64,
+    ) -> Option<&SymbolByteCodeCallCacheEntry> {
         let entry = &self.entries[Self::index(symbol)];
         if entry.function_epoch != function_epoch || entry.symbol != symbol {
             return None;
         }
-        match entry.callee {
-            CachedStackCallee::ByteCode(value) => Some(ResolvedStackCallTarget::ByteCode {
-                callee: ResolvedByteCodeCallee(value),
+        Some(entry)
+    }
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn get(&self, symbol: SymId, function_epoch: u64) -> Option<ResolvedStackCallTarget> {
+        let entry = self.get_slot(symbol, function_epoch)?;
+        match entry.meta {
+            CachedCalleeMeta::Builtin => Some(ResolvedStackCallTarget::Builtin {
+                callee: ResolvedBuiltinCallee(entry.callee),
             }),
-            CachedStackCallee::Builtin(callee) => Some(ResolvedStackCallTarget::Builtin { callee }),
-            CachedStackCallee::BuiltinLeaf(callee, leaf) => {
-                Some(ResolvedStackCallTarget::BuiltinLeaf { callee, leaf })
+            CachedCalleeMeta::BuiltinLeaf(leaf) => Some(ResolvedStackCallTarget::BuiltinLeaf {
+                callee: ResolvedBuiltinCallee(entry.callee),
+                leaf,
+            }),
+            CachedCalleeMeta::ByteCode | CachedCalleeMeta::PreparedByteCode { .. } => {
+                Some(ResolvedStackCallTarget::ByteCode {
+                    callee: ResolvedByteCodeCallee(entry.callee),
+                })
             }
-            CachedStackCallee::Empty => None,
         }
     }
     #[cfg(test)]
     pub(crate) fn contains(&self, symbol: SymId, function_epoch: u64) -> bool {
         self.get(symbol, function_epoch).is_some()
+    }
+    #[cfg(test)]
+    pub(crate) fn is_prepared_bytecode(
+        &self,
+        symbol: SymId,
+        function_epoch: u64,
+    ) -> Option<(u8, u8, bool)> {
+        let entry = self.get_slot(symbol, function_epoch)?;
+        match entry.meta {
+            CachedCalleeMeta::PreparedByteCode {
+                required,
+                nonrest,
+                nmjit_ineligible,
+            } => Some((required, nonrest, nmjit_ineligible)),
+            _ => None,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn is_empty_at(&self, symbol: SymId) -> bool {
+        self.entries[Self::index(symbol)].function_epoch == EMPTY_FUNCTION_EPOCH
+    }
+    #[cfg(test)]
+    pub(crate) fn corrupt_prepared_ops_for_test(&mut self, symbol: SymId, bogus_ops: &[Op]) {
+        let entry = &mut self.entries[Self::index(symbol)];
+        assert!(
+            matches!(entry.meta, CachedCalleeMeta::PreparedByteCode { .. }),
+            "expected PreparedByteCode slot before corrupting ops"
+        );
+        entry.ops = ActiveCodeView {
+            ops: std::ptr::NonNull::from(bogus_ops),
+        };
+    }
+    #[cfg(test)]
+    pub(crate) fn plant_prepared_bytecode_for_test(
+        &mut self,
+        symbol: SymId,
+        function_epoch: u64,
+        callee: Value,
+        ops: &[Op],
+        required: u8,
+        nonrest: u8,
+        nmjit_ineligible: bool,
+    ) {
+        self.insert_prepared_bytecode(
+            symbol,
+            function_epoch,
+            PreparedInterpreterCall {
+                callee: ResolvedByteCodeCallee(callee),
+                code: ActiveCodeView {
+                    ops: std::ptr::NonNull::from(ops),
+                },
+            },
+            required,
+            nonrest,
+            nmjit_ineligible,
+        );
     }
     #[inline(always)]
     #[doc(hidden)]
@@ -2401,11 +2633,35 @@ impl SymbolByteCodeCallCache {
         function_epoch: u64,
         callee: ResolvedByteCodeCallee,
     ) {
-        self.store(
-            symbol,
+        self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
             function_epoch,
-            CachedStackCallee::ByteCode(callee.0),
-        );
+            symbol,
+            meta: CachedCalleeMeta::ByteCode,
+            callee: callee.0,
+            ops: ActiveCodeView::EMPTY,
+        };
+    }
+    #[inline(always)]
+    fn insert_prepared_bytecode(
+        &mut self,
+        symbol: SymId,
+        function_epoch: u64,
+        call: PreparedInterpreterCall,
+        required: u8,
+        nonrest: u8,
+        nmjit_ineligible: bool,
+    ) {
+        self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
+            function_epoch,
+            symbol,
+            meta: CachedCalleeMeta::PreparedByteCode {
+                required,
+                nonrest,
+                nmjit_ineligible,
+            },
+            callee: call.callee.0,
+            ops: call.code,
+        };
     }
     /// Cache a builtin callee and answer the target it resolves to: with
     /// `NEOVM_VM_LEAF`, a builtin with a Bcall leaf resolves to its leaf.
@@ -2419,34 +2675,34 @@ impl SymbolByteCodeCallCache {
     ) -> ResolvedStackCallTarget {
         match vm_leaf::bcall_leaf_of(callee) {
             Some(leaf) => {
-                self.store(
-                    symbol,
+                self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
                     function_epoch,
-                    CachedStackCallee::BuiltinLeaf(callee, leaf),
-                );
+                    symbol,
+                    meta: CachedCalleeMeta::BuiltinLeaf(leaf),
+                    callee: callee.0,
+                    ops: ActiveCodeView::EMPTY,
+                };
                 ResolvedStackCallTarget::BuiltinLeaf { callee, leaf }
             }
             None => {
-                self.store(symbol, function_epoch, CachedStackCallee::Builtin(callee));
+                self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
+                    function_epoch,
+                    symbol,
+                    meta: CachedCalleeMeta::Builtin,
+                    callee: callee.0,
+                    ops: ActiveCodeView::EMPTY,
+                };
                 ResolvedStackCallTarget::Builtin { callee }
             }
         }
-    }
-    #[inline(always)]
-    #[doc(hidden)]
-    pub fn store(&mut self, symbol: SymId, function_epoch: u64, callee: CachedStackCallee) {
-        self.entries[Self::index(symbol)] = SymbolByteCodeCallCacheEntry {
-            function_epoch,
-            symbol,
-            callee,
-        };
     }
 }
 
 const _: () = {
     assert!(SYMBOL_BYTECODE_CALL_CACHE_CAPACITY.is_power_of_two());
-    // epoch + symbol + a one-word callee behind a tag: four words.
-    assert!(std::mem::size_of::<SymbolByteCodeCallCacheEntry>() <= 4 * std::mem::size_of::<u64>());
+    assert!(std::mem::size_of::<CachedCalleeMeta>() == 4);
+    // epoch (8) + symbol (4) + meta (4) + callee (8) + ops NonNull<[Op]> (16) = 40 bytes.
+    assert!(std::mem::size_of::<SymbolByteCodeCallCacheEntry>() == 5 * std::mem::size_of::<u64>());
     assert!(std::mem::size_of::<RecentInterpreterCall>() <= 8 * std::mem::size_of::<u64>());
 };
 
@@ -2460,6 +2716,10 @@ const _: () = {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BytecodeTierPolicy {
     InterpreterOnly,
+    /// Open live parallel era with `nmjit` enabled (legacy JIT withdrawn):
+    /// iterative interpreter preparation stays active, and only a single
+    /// per-source `nmjit_ssa_memo` byte check gates the cold `nmjit` probe.
+    OpenEraNmjit,
     Adaptive,
     /// [`Self::Adaptive`], and `Op::Call` records the targets of the
     /// body's non-constant call sites (`NEOVM_JIT_FEEDBACK`, P2.1 C3):
@@ -2565,6 +2825,9 @@ pub struct Vm<'a> {
     /// Owner-mode run counters, flushed to the port once per `run_loop`.
     owner_dispatches: u64,
     owner_escapes: u64,
+    /// Owner mode's one-entry call cache (S2b); never read or written by
+    /// Main's monomorph.
+    owner_recent_call: Option<OwnerRecentCall>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3026,7 +3289,15 @@ impl<'a> Vm<'a> {
         let sole_owner = ctx.obarray.sole_owner_registration().into_vm();
         #[cfg(feature = "jit")]
         let tier_policy = if ctx.legacy_jit_withdrawn() {
-            BytecodeTierPolicy::InterpreterOnly
+            if ctx.cached_nmjit_era.is_some()
+                && !knobs.bcall_cache_forced
+                && knobs.tier_policy != BytecodeTierPolicy::InterpreterOnly
+                && super::super::eval::parallel_entry::owner_local::nmjit_enabled()
+            {
+                BytecodeTierPolicy::OpenEraNmjit
+            } else {
+                BytecodeTierPolicy::InterpreterOnly
+            }
         } else {
             knobs.tier_policy
         };
@@ -3044,6 +3315,7 @@ impl<'a> Vm<'a> {
             owner_attached: false,
             owner_dispatches: 0,
             owner_escapes: 0,
+            owner_recent_call: None,
         }
     }
 
@@ -3062,9 +3334,35 @@ impl<'a> Vm<'a> {
 
     /// Whether the next `run_loop` entry runs the owner monomorph: a port is
     /// installed and the owner is between tickets.
+    /// Whether the installed owner port runs `nmjit` (INTERPRETER step (3)).
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn owner_has_nmjit(&self) -> bool {
+        self.owner.as_ref().is_some_and(|port| port.has_nmjit())
+    }
+
+    /// The owner port's compiled-loop call (INTERPRETER step (3) S3b).
+    #[cfg(feature = "jit")]
+    #[inline(never)]
+    fn owner_try_nmjit(
+        &mut self,
+        callee: Value,
+        args: &[Value],
+    ) -> Option<Result<Value, neovm_value::tagged::gc::RendezvousError>> {
+        let ctx: &crate::emacs_core::eval::Context = self.ctx;
+        self.owner.as_mut()?.try_nmjit(ctx, callee, args)
+    }
+
     #[inline(always)]
     fn owner_mode_active(&self) -> bool {
         self.owner.is_some() && !self.owner_attached
+    }
+
+    /// Owner mode, between tickets: a cons from the owner's allocation book,
+    /// or `None` for the ticket path (ALLOCATION A1).
+    #[inline(always)]
+    fn owner_alloc_cons(&mut self, car: Value, cdr: Value) -> Option<Value> {
+        self.owner.as_mut()?.alloc_cons(car, cdr)
     }
 
     /// Owner mode: take a ticket before a World arm (the serial path runs
@@ -3206,16 +3504,36 @@ impl<'a> Vm<'a> {
     /// ticket, or why the call takes the ticket path: a wrong arity is the
     /// serial signal under a ticket (`WrongNargs`, with the exact backtrace),
     /// a subr without a catalog arm is `NotByteCode` (items 2 and 2b).
+    ///
+    /// A cached `Primitive` plan for FUNC_VAL (same arity, same canonical
+    /// clock) answers without the arity check or the port's catalog lookup;
+    /// a computed arm is cached for a bare-symbol designator (S2b).
+    ///
+    /// STAMP is the clock and admission generation `owner_resolve_call_target`
+    /// read BEFORE it read the cell CALLEE came from. Neither is reloaded here:
+    /// a redefinition landing between that read and this arm would otherwise
+    /// record the old CALLEE under the newer clock, and every later call would
+    /// hit the stale plan (lead #19379 review F1).
     #[inline(never)]
     fn owner_primitive_arm(
         &mut self,
+        func_val: Value,
         callee: ResolvedBuiltinCallee,
         nargs: usize,
+        stamp: OwnerPlanStamp,
     ) -> Result<
         crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm,
         crate::emacs_core::eval::parallel_exec::vm::CallEscape,
     > {
         use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
+        #[cfg(test)]
+        self.owner_redefine_between_resolve_and_arm_for_test();
+        if let Some(entry) = self.owner_recent_call
+            && let OwnerCallPlan::Primitive { arm, .. } = entry.plan
+            && entry.matches(func_val, nargs, stamp)
+        {
+            return Ok(arm);
+        }
         let (sym, function, min_args, max_args) = callee.dispatch_parts();
         if function.is_none() {
             return Err(CallEscape::NotByteCode);
@@ -3223,10 +3541,65 @@ impl<'a> Vm<'a> {
         if nargs < min_args as usize || max_args.is_some_and(|max| nargs > max as usize) {
             return Err(CallEscape::WrongNargs);
         }
-        self.owner
+        let arm = self
+            .owner
             .as_mut()
             .and_then(|port| port.primitive_arm(sym))
-            .ok_or(CallEscape::NotByteCode)
+            .ok_or(CallEscape::NotByteCode)?;
+        self.owner_remember_call(
+            func_val,
+            nargs,
+            stamp,
+            OwnerCallPlan::Primitive { callee, arm },
+        );
+        Ok(arm)
+    }
+
+    /// Test hook for the F1 row: on the next owner primitive arm, redefine
+    /// TARGET's function cell to SOURCE's, exactly between the resolution's
+    /// cell read and the arm. It stands in for another holder's ticketed
+    /// `fset` (Main, or another owner under its ticket) landing in that
+    /// window; it is not a write this owner could make between its tickets.
+    #[cfg(test)]
+    fn owner_redefine_between_resolve_and_arm_for_test(&mut self) {
+        let armed = OWNER_ARM_REDEFINE_FOR_TEST
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((target, source)) = armed {
+            let value = self
+                .ctx
+                .obarray
+                .symbol_function_id(source)
+                .expect("the F1 row's source symbol has a function");
+            self.ctx
+                .obarray
+                .with_function_write(|obarray| obarray.set_symbol_function_id(target, value));
+        }
+    }
+
+    /// Record an owner call plan for a bare-symbol designator (S2b). Any other
+    /// designator is a heap value the `Vm` does not root, so it is not kept.
+    #[inline(always)]
+    fn owner_remember_call(
+        &mut self,
+        designator: Value,
+        nargs: usize,
+        stamp: OwnerPlanStamp,
+        plan: OwnerCallPlan,
+    ) {
+        if designator.as_bare_symbol_id().is_none() {
+            return;
+        }
+        let Ok(nargs) = u16::try_from(nargs) else {
+            return;
+        };
+        self.owner_recent_call = Some(OwnerRecentCall {
+            stamp,
+            designator,
+            plan,
+            nargs,
+        });
     }
 
     /// Owner mode: resolve a `Call` designator without writing any shared
@@ -3234,6 +3607,10 @@ impl<'a> Vm<'a> {
     /// known, every opcode in the owner-local set) is an `Interpreter` plan,
     /// installed live as Main does; a subr is `Builtin`; everything else is
     /// `Generic` with the reason, and runs under a ticket.
+    ///
+    /// Also returns the [`OwnerPlanStamp`] read BEFORE the cell: the one stamp
+    /// any plan built from this resolution (here, or in `owner_primitive_arm`)
+    /// may be recorded under.
     #[inline(never)]
     fn owner_resolve_call_target(
         &mut self,
@@ -3242,7 +3619,47 @@ impl<'a> Vm<'a> {
     ) -> (
         ResolvedStackCallTarget,
         Option<crate::emacs_core::eval::parallel_exec::vm::CallEscape>,
+        OwnerPlanStamp,
     ) {
+        // The stamp is read BEFORE the function cell is read, and every plan
+        // is recorded under THAT stamp (see `canonical_function_epoch`).
+        let stamp = OwnerPlanStamp {
+            function_epoch: self.ctx.obarray.canonical_function_epoch(),
+            admission: crate::emacs_core::eval::parallel_exec::owner_ports::owner_admission_policy(
+            )
+            .get(),
+        };
+        if let Some(entry) = self.owner_recent_call
+            && entry.matches(func_val, nargs, stamp)
+        {
+            return match entry.plan {
+                OwnerCallPlan::Interpreter(call) => {
+                    (ResolvedStackCallTarget::Interpreter { call }, None, stamp)
+                }
+                OwnerCallPlan::Primitive { callee, .. } => {
+                    (ResolvedStackCallTarget::Builtin { callee }, None, stamp)
+                }
+            };
+        }
+        let (target, escape) = self.owner_resolve_call_target_uncached(func_val, nargs);
+        if let (ResolvedStackCallTarget::Interpreter { call }, None) = (target, escape) {
+            self.owner_remember_call(func_val, nargs, stamp, OwnerCallPlan::Interpreter(call));
+        }
+        (target, escape, stamp)
+    }
+
+    /// [`Self::owner_resolve_call_target`] without the call cache.
+    #[inline(never)]
+    fn owner_resolve_call_target_uncached(
+        &mut self,
+        func_val: Value,
+        nargs: usize,
+    ) -> (
+        ResolvedStackCallTarget,
+        Option<crate::emacs_core::eval::parallel_exec::vm::CallEscape>,
+    ) {
+        #[cfg(test)]
+        OWNER_UNCACHED_RESOLUTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
         let builtin = |value: Value| match ResolvedBuiltinCallee::from_subr_value(value) {
             Some(callee) => (ResolvedStackCallTarget::Builtin { callee }, None),
@@ -3263,7 +3680,10 @@ impl<'a> Vm<'a> {
                         Some(CallEscape::CompilerOverrides),
                     );
                 }
-                match self.ctx.obarray.symbol_function_id(sym_id) {
+                // PARALLEL-IN-HOSTED-r6 §7 A1: detached owner-mode call
+                // resolution MUST read `LispSymbol::function` atomically
+                // (`Acquire`), pairing with every writer's `Release` store.
+                match self.ctx.obarray.symbol_function_id_atomic(sym_id) {
                     Some(cell) => match ResolvedByteCodeCallee::from_live_function_cell(cell) {
                         Some(callee) => self.owner_bytecode_call_target(callee, nargs),
                         None => builtin(cell),
@@ -3302,7 +3722,13 @@ impl<'a> Vm<'a> {
             _ => None,
         };
         if let Some(code) = callee.and_then(|value| value.bytecode_data_if_materialized()) {
-            let _ = self.can_enter_interpreter_frame_iteratively(code, nargs);
+            // The iterative cell first: its probe decodes, and the owner memo
+            // summarizes the decoded instructions.
+            if self.can_enter_interpreter_frame_iteratively(code, nargs)
+                && let Some(port) = &mut self.owner
+            {
+                port.warm_callee(code);
+            }
         }
     }
 
@@ -3331,22 +3757,22 @@ impl<'a> Vm<'a> {
                 Some(CallEscape::Ineligible),
             ),
             Some(true) => {
-                if self
-                    .owner
-                    .as_mut()
-                    .is_some_and(|port| port.admits_callee(code))
-                {
-                    (
+                use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
+                match self.owner.as_mut().map(|port| port.admits_callee(code)) {
+                    Some(CalleeAdmission::Admitted) => (
                         ResolvedStackCallTarget::Interpreter {
                             call: PreparedInterpreterCall::new(callee, code),
                         },
                         None,
-                    )
-                } else {
-                    (
+                    ),
+                    Some(CalleeAdmission::Cold) => (
+                        ResolvedStackCallTarget::Generic,
+                        Some(CallEscape::ColdAdmission),
+                    ),
+                    Some(CalleeAdmission::Refused) | None => (
                         ResolvedStackCallTarget::Generic,
                         Some(CallEscape::Ineligible),
-                    )
+                    ),
                 }
             }
         }
@@ -5211,9 +5637,20 @@ impl<'a> Vm<'a> {
         #[cfg(feature = "jit")]
         if self.bytecode_tier_policy == BytecodeTierPolicy::InterpreterOnly
             || self.bcall_tier_skipped
-            || self.ctx.legacy_jit_withdrawn()
         {
             return BytecodeStackCallDispatch::Interpret;
+        }
+        #[cfg(feature = "jit")]
+        if self.ctx.legacy_jit_withdrawn() {
+            if self.ctx.cached_nmjit_era.is_none() {
+                return BytecodeStackCallDispatch::Interpret;
+            }
+            // Open-era `nmjit` dispatch on Bcall (`Slice 3.2b`):
+            // `dispatch_bytecode_call_from_stack` routes strictly to `nmjit`
+            // (never legacy JIT) when `legacy_jit_withdrawn()` is true.
+            return self
+                .ctx
+                .dispatch_bytecode_call_from_stack(func, args_start, nargs, callee);
         }
 
         self.ctx
@@ -5255,7 +5692,7 @@ impl<'a> Vm<'a> {
         aux_stack: &mut InterpreterFrameAuxStack,
     ) -> OsrOutcome {
         use crate::emacs_core::jit::cache::OsrProbe;
-        use crate::emacs_core::jit::compile::{DeoptResume, NativeRun, stash_pending_flow};
+        use crate::emacs_core::jit::compile::{DeoptResume, NativeRun, take_pending_flow};
         // The OSR leaf is compiling in the background (`jit::bg`): interpret
         // on, and look again at the next hot wrap; no snapshot, no latch.
         if crate::emacs_core::jit::cache::osr_compile_in_flight(func, target) {
@@ -5288,7 +5725,11 @@ impl<'a> Vm<'a> {
                     Value::from_bits(bits)
                 });
             }
-            OsrProbe::Ran(NativeRun::Signal) => return OsrOutcome::Exited,
+            OsrProbe::Ran(NativeRun::Signal) => {
+                return OsrOutcome::Flow(
+                    take_pending_flow().expect("an OSR exit stashes its flow"),
+                );
+            }
             OsrProbe::Ran(NativeRun::DeoptAt(resume)) => resume,
             OsrProbe::Ran(NativeRun::Deopt) | OsrProbe::NoTransfer => {
                 return OsrOutcome::Interpret {
@@ -5398,10 +5839,7 @@ impl<'a> Vm<'a> {
                             OsrRetry::Allowed
                         },
                     },
-                    Err(flow) => {
-                        stash_pending_flow(flow);
-                        OsrOutcome::Exited
-                    }
+                    Err(flow) => OsrOutcome::Flow(flow),
                 };
             }
             self.ctx.bc_buf.truncate(frame_base);
@@ -5490,10 +5928,116 @@ impl<'a> Vm<'a> {
             )
         }) {
             Ok(value) => OsrOutcome::Returned(value),
-            Err(flow) => {
-                stash_pending_flow(flow);
-                OsrOutcome::Exited
-            }
+            Err(flow) => OsrOutcome::Flow(flow),
+        }
+    }
+
+    /// Main-side `nmjit` OSR transfer at hot back-edge `target` (`Slice 3.3b`).
+    ///
+    /// Called ONLY from `!OWNER` (`Main`) under an open parallel era when the
+    /// active frame has empty `bind_stack` and `handlers`. Probes the OSR
+    /// registry BEFORE allocating any operand snapshot, executes the compiled
+    /// OSR leaf via `Context::run_nmjit_osr_on_main`, and returns `OsrOutcome`
+    /// directly without legacy TLS.
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    fn nmjit_osr_transfer<const VERIFIED: bool>(
+        &mut self,
+        func: &ByteCodeFunction,
+        frame_base: usize,
+        target: usize,
+        aux_stack: &InterpreterFrameAuxStack,
+        callers: &InterpreterCallerStack,
+    ) -> OsrOutcome {
+        use super::super::eval::NmjitOsrMainRun;
+
+        if !aux_stack.current_is_empty() {
+            return OsrOutcome::Interpret {
+                pc: target,
+                retry: OsrRetry::Latch,
+            };
+        }
+        let mut func_value = if callers.suspended_len() == 0 {
+            self.ctx
+                .bc_frames
+                .last()
+                .map(|f| f.fun)
+                .unwrap_or(Value::NIL)
+        } else {
+            let slot = callers.active().caller_return.stack_after_call();
+            self.ctx.bc_buf.get(slot).copied().unwrap_or(Value::NIL)
+        };
+        if !func_value
+            .get_bytecode_data()
+            .is_some_and(|b| std::ptr::eq(b, func))
+        {
+            return OsrOutcome::Interpret {
+                pc: target,
+                retry: OsrRetry::Latch,
+            };
+        }
+        let entry_spec_depth = self.ctx.specpdl.len();
+        let entry_cond_depth = self.ctx.condition_stack_len();
+        let (pc, operands, handler_depth, retry_allowed) =
+            match self
+                .ctx
+                .run_nmjit_osr_on_main(func, target, frame_base, &mut func_value)
+            {
+                NmjitOsrMainRun::Pending => {
+                    return OsrOutcome::Interpret {
+                        pc: target,
+                        retry: OsrRetry::Allowed,
+                    };
+                }
+                NmjitOsrMainRun::NoTransfer => {
+                    return OsrOutcome::Interpret {
+                        pc: target,
+                        retry: OsrRetry::Latch,
+                    };
+                }
+                NmjitOsrMainRun::Returned(val) => return OsrOutcome::Returned(val),
+                NmjitOsrMainRun::Flow(flow) => return OsrOutcome::Flow(flow),
+                NmjitOsrMainRun::DeoptAt {
+                    pc,
+                    operands,
+                    handler_depth,
+                    retry_allowed,
+                } => (pc, operands, handler_depth, retry_allowed),
+            };
+        let handler_shape_matches = handler_depth == 0
+            && self.ctx.specpdl.len() == entry_spec_depth
+            && self.ctx.condition_stack_len() == entry_cond_depth
+            && operands.len() <= func.max_stack().get();
+        let depth_matches =
+            !VERIFIED || Self::resume_trusts_stack_proof(func, pc, operands.len(), handler_depth);
+        if handler_shape_matches && depth_matches {
+            self.ctx.bc_buf.truncate(frame_base);
+            self.ctx.bc_buf.extend_from_slice(&operands);
+            return OsrOutcome::Interpret {
+                pc,
+                retry: if retry_allowed {
+                    OsrRetry::Allowed
+                } else {
+                    OsrRetry::Latch
+                },
+            };
+        }
+        match self.ctx.grow_eval_stack(|ctx| {
+            Vm::from_context(ctx).run_resumed_frame_latched(
+                func,
+                func_value,
+                pc,
+                &operands,
+                handler_depth,
+                &[],
+                entry_spec_depth,
+                entry_cond_depth,
+                !retry_allowed,
+            )
+        }) {
+            Ok(val) => OsrOutcome::Returned(val),
+            Err(flow) => OsrOutcome::Flow(flow),
         }
     }
 
@@ -5618,18 +6162,45 @@ impl<'a> Vm<'a> {
             stacks.suspended,
         );
 
-        // One driver source, two monomorphizations: the VERIFIED instance
-        // drops the per-push capacity guard on the strength of the decode-time
-        // `verify_stack_effects` proof; everything else runs the checked
-        // instance with today's exact behavior. Chosen once per driver entry.
+        // Select ITU tracking from actual activation, not the process mode.
+        // An ITU activation enters a nested VM and pops before this driver
+        // resumes; iterative bytecode calls do not push ITU activations. Thus
+        // this entry fact remains valid through calls, returns and cleanup.
+        // Inactive drivers erase both call-site tracking hooks at compile time.
+        // An ITU-3 entry guard can reuse this same activation classification.
+        let itu_active = !self.ctx.itu.active_frames_is_empty();
+        // VERIFIED removes per-push capacity guards using `verify_stack_effects`.
+        // Checked serial, verified serial and verified owner drivers each have
+        // active/inactive instances. Only inactive verified serial is inlined
+        // into run_loop; all three active copies stay behind the boundary below.
         // The checked monomorph is a separate cold function. Inlining both
         // into `run_loop` was one spill of the verified fetch; after the
         // split the fetch still reloads the ops pointer and rematerializes
         // the jump table. The verified driver stays inlined here.
-        let result = if owner_mode {
+        let result = if itu_active {
+            if owner_mode {
+                self.run_itu_interpreter::<true, true>(
+                    &mut callers,
+                    &mut aux_stack,
+                    &mut quitcounter,
+                )
+            } else if trust_stack_proof && entry_func.executes_verified_ops() {
+                self.run_itu_interpreter::<true, false>(
+                    &mut callers,
+                    &mut aux_stack,
+                    &mut quitcounter,
+                )
+            } else {
+                self.run_itu_interpreter::<false, false>(
+                    &mut callers,
+                    &mut aux_stack,
+                    &mut quitcounter,
+                )
+            }
+        } else if owner_mode {
             self.run_owner_interpreter(&mut callers, &mut aux_stack, &mut quitcounter)
         } else if trust_stack_proof && entry_func.executes_verified_ops() {
-            self.run_interpreter_driver::<true, false>(
+            self.run_interpreter_driver::<true, false, false>(
                 &mut callers,
                 &mut aux_stack,
                 &mut quitcounter,
@@ -5662,7 +6233,7 @@ impl<'a> Vm<'a> {
         aux_stack: &mut InterpreterFrameAuxStack,
         driver_quitcounter: &mut u8,
     ) -> EvalResult {
-        self.run_interpreter_driver::<false, false>(callers, aux_stack, driver_quitcounter)
+        self.run_interpreter_driver::<false, false, false>(callers, aux_stack, driver_quitcounter)
     }
 
     /// Owner-mode driver (INTERPRETER-r0 step 1), out of line from
@@ -5675,9 +6246,33 @@ impl<'a> Vm<'a> {
         aux_stack: &mut InterpreterFrameAuxStack,
         driver_quitcounter: &mut u8,
     ) -> EvalResult {
-        let result =
-            self.run_interpreter_driver::<true, true>(callers, aux_stack, driver_quitcounter);
+        let result = self.run_interpreter_driver::<true, true, false>(
+            callers,
+            aux_stack,
+            driver_quitcounter,
+        );
         self.owner_flush_counters();
+        result
+    }
+
+    /// Activated ITU driver copies stay out of the inactive verified driver's
+    /// protected inline body, just like checked and owner execution. A mode
+    /// override cannot disable tracking for an activation that is still live.
+    #[inline(never)]
+    fn run_itu_interpreter<const VERIFIED: bool, const OWNER: bool>(
+        &mut self,
+        callers: &mut InterpreterCallerStack,
+        aux_stack: &mut InterpreterFrameAuxStack,
+        driver_quitcounter: &mut u8,
+    ) -> EvalResult {
+        let result = self.run_interpreter_driver::<VERIFIED, OWNER, true>(
+            callers,
+            aux_stack,
+            driver_quitcounter,
+        );
+        if OWNER {
+            self.owner_flush_counters();
+        }
         result
     }
 
@@ -5701,7 +6296,7 @@ impl<'a> Vm<'a> {
     /// `setup_frame`/`Breturn` jumps; the inner loop remains opcode dispatch.
     #[inline(always)]
     #[doc(hidden)]
-    fn run_interpreter_driver<const VERIFIED: bool, const OWNER: bool>(
+    fn run_interpreter_driver<const VERIFIED: bool, const OWNER: bool, const ITU_ACTIVE: bool>(
         &mut self,
         callers: &mut InterpreterCallerStack,
         aux_stack: &mut InterpreterFrameAuxStack,
@@ -5717,6 +6312,18 @@ impl<'a> Vm<'a> {
         // Owner mode: `Control::close()` raises no hint, so every 1024th poll
         // samples the lifecycle (VmExec's `interrupt_pending` cadence).
         let mut owner_polls: u32 = 0;
+        // Owner mode counts dispatches in this local (a register or a stack slot
+        // of the driver, not a read-modify-write through `self` per opcode) and
+        // adds it to `owner_dispatches` at every exit; `run_owner_interpreter`
+        // flushes that to the port. The count stays exact (lead #18037 T8).
+        let mut owner_dispatches: u64 = 0;
+        macro_rules! flush_owner_dispatches {
+            () => {
+                if OWNER {
+                    self.owner_dispatches += std::mem::take(&mut owner_dispatches);
+                }
+            };
+        }
         // Capture guards are synchronous and private: callbacks finish their
         // nested scopes before this driver resumes. A reentrant driver checks
         // its own enclosing scope, so this local policy is valid for this call.
@@ -5912,6 +6519,7 @@ impl<'a> Vm<'a> {
                         }
                         ResumeFlowOutcome::Exit(result) => {
                             published.finish();
+                            flush_owner_dispatches!();
                             return result;
                         }
                     }
@@ -5946,6 +6554,7 @@ impl<'a> Vm<'a> {
                                 .save_execution_state(pc_local, osr_tried);
                             publish_phase!();
                             published.finish();
+                            flush_owner_dispatches!();
                             return Ok(value);
                         }
                         InterpreterValueCompletion::NeedsSlowCleanup(value) => {
@@ -5972,6 +6581,7 @@ impl<'a> Vm<'a> {
                                 }
                                 InterpreterFrameCompletion::Exit(result) => {
                                     published.finish();
+                                    flush_owner_dispatches!();
                                     return result;
                                 }
                             }
@@ -6182,36 +6792,40 @@ impl<'a> Vm<'a> {
                             // switch, then the heat load.
                             #[cfg(feature = "jit")]
                             if !osr_tried
-                                && !self.ctx.legacy_jit_withdrawn()
                                 && crate::emacs_core::jit::jit_osr_on()
-                                && crate::emacs_core::jit::jit_runtime_enabled()
                                 && func.jit_runtime().is_hot()
                             {
-                                publish_phase!();
-                                match self
-                                    .osr_transfer::<VERIFIED>(func, frame_base, target, aux_stack)
-                                {
-                                    OsrOutcome::Interpret { pc, retry } => {
-                                        // Not transferred, a plain deopt, or a precise
-                                        // deopt installed in place: this frame's state
-                                        // is current. Interpret on from `pc`; retry
-                                        // only after an invalidation.
-                                        osr_tried = retry == OsrRetry::Latch;
-                                        rejoin_phase_checked!();
-                                        pc_local = pc;
-                                    }
-                                    OsrOutcome::Returned(value) => {
-                                        // Cold OSR exit: the native run left the
-                                        // context authoritative; rearm the cursor
-                                        // for the shared completion path.
-                                        rejoin_phase!();
-                                        complete_value!(value);
-                                    }
-                                    OsrOutcome::Exited => {
-                                        let flow =
-                                            crate::emacs_core::jit::compile::take_pending_flow()
-                                                .expect("an OSR exit stashes its flow");
-                                        resume_flow!(flow)
+                                let legacy_ok = !self.ctx.legacy_jit_withdrawn()
+                                    && crate::emacs_core::jit::jit_runtime_enabled();
+                                let nmjit_ok = !OWNER
+                                    && !legacy_ok
+                                    && self.ctx.legacy_jit_withdrawn()
+                                    && self.ctx.cached_nmjit_era.is_some()
+                                    && self.bytecode_tier_policy
+                                        != BytecodeTierPolicy::InterpreterOnly
+                                    && super::super::eval::parallel_entry::owner_local::nmjit_enabled();
+                                if legacy_ok || nmjit_ok {
+                                    publish_phase!();
+                                    let outcome = if legacy_ok {
+                                        self.osr_transfer::<VERIFIED>(
+                                            func, frame_base, target, aux_stack,
+                                        )
+                                    } else {
+                                        self.nmjit_osr_transfer::<VERIFIED>(
+                                            func, frame_base, target, aux_stack, callers,
+                                        )
+                                    };
+                                    match outcome {
+                                        OsrOutcome::Interpret { pc, retry } => {
+                                            osr_tried = retry == OsrRetry::Latch;
+                                            rejoin_phase_checked!();
+                                            pc_local = pc;
+                                        }
+                                        OsrOutcome::Returned(value) => {
+                                            rejoin_phase!();
+                                            complete_value!(value);
+                                        }
+                                        OsrOutcome::Flow(flow) => resume_flow!(flow),
                                     }
                                 }
                             }
@@ -6313,6 +6927,7 @@ impl<'a> Vm<'a> {
                     }
                     ResumeFlowOutcome::Exit(result) => {
                         published.finish();
+                        flush_owner_dispatches!();
                         return result;
                     }
                 }
@@ -6337,6 +6952,7 @@ impl<'a> Vm<'a> {
                         .active_mut()
                         .save_execution_state(pc_local, osr_tried);
                     if let Some(result) = self.resumed_chain_probe(callers, aux_stack) {
+                        flush_owner_dispatches!();
                         return result;
                     }
                     rejoin_phase_checked!();
@@ -6344,7 +6960,7 @@ impl<'a> Vm<'a> {
                 let op = unsafe { &*ops_ptr.add(pc_local) };
                 pc_local += 1;
                 if OWNER {
-                    self.owner_dispatches += 1;
+                    owner_dispatches += 1;
                 }
                 // BYTE_CODE_SAFE's per-opcode `valid_sp`, for the checked
                 // driver only. `!VERIFIED` folds the test out of the proven
@@ -6387,7 +7003,7 @@ impl<'a> Vm<'a> {
                         if allow_skip_ops && let Op::StackRef(n) = next {
                             pc_local += 1;
                             if OWNER {
-                                self.owner_dispatches += 1;
+                                owner_dispatches += 1;
                             }
                             #[cfg(feature = "vm-profile")]
                             vm_profile::bump(next);
@@ -6476,7 +7092,7 @@ impl<'a> Vm<'a> {
                                 if top.is_fixnum() && ref_value.is_fixnum() {
                                     pc_local += 3;
                                     if OWNER {
-                                        self.owner_dispatches += 3;
+                                        owner_dispatches += 3;
                                     }
                                     if !fixnum_lt(top, ref_value) {
                                         branch_to!(*target as usize);
@@ -6522,7 +7138,7 @@ impl<'a> Vm<'a> {
                                 ensure_stack_push_capacity!();
                                 pc_local += 1;
                                 if OWNER {
-                                    self.owner_dispatches += 1;
+                                    owner_dispatches += 1;
                                 }
                                 #[cfg(feature = "vm-profile")]
                                 vm_profile::bump(next);
@@ -6743,7 +7359,7 @@ impl<'a> Vm<'a> {
                         // sets `quit-flag` immediately before a call: the callee
                         // must not run.
                         poll_quit!(bc_position);
-                        if !self.ctx.itu.active_frames_is_empty() {
+                        if ITU_ACTIVE {
                             self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
                         }
                         // GNU `bytecode.c:795-799`: Bcall records its frame and
@@ -6769,12 +7385,15 @@ impl<'a> Vm<'a> {
                         // (no symbol cache insert, no admission cell
                         // initialization); the reason a callee is not
                         // owner-local is kept for the ticket path's record.
-                        let (mut target, mut owner_escape) = if OWNER {
+                        // The third value is the stamp the owner's resolution
+                        // read the cell under (unused on Main's monomorph).
+                        let (mut target, mut owner_escape, mut owner_stamp) = if OWNER {
                             self.owner_resolve_call_target(func_val, n)
                         } else {
                             (
                                 self.resolve_interpreter_stack_call_target(func_val, n),
                                 None,
+                                OwnerPlanStamp::UNUSED,
                             )
                         };
 
@@ -6801,9 +7420,53 @@ impl<'a> Vm<'a> {
                                 publish_phase!();
                                 resume_flow!(flow)
                             }
-                            (target, owner_escape) = self.owner_resolve_call_target(func_val, n);
+                            (target, owner_escape, owner_stamp) =
+                                self.owner_resolve_call_target(func_val, n);
+                        }
+                        // Owner mode, INTERPRETER step (3) S3b: an admitted
+                        // byte-code callee the era's `nmjit` has compiled runs
+                        // natively, as VmExec's `step_call` runs it. Same
+                        // limits: at most `OWNER_NMJIT_MAX_ARGS` arguments, and
+                        // room for one more frame below `max-lisp-eval-depth`,
+                        // so a call at the ceiling takes the interpreted path
+                        // and signals exactly as GNU does. The cursor is
+                        // published across the call, so a native safepoint and
+                        // a compile outside `RunAccess` publish the Context's
+                        // roots with the call's designator and arguments; the
+                        // resolved bytecode object is not among them (the
+                        // designator is normally a symbol), so the runner
+                        // carries it itself (`CarriedNmjitRoots`, gcfix #19520
+                        // G1/G2 and the step (3) review). `None` means nothing observable ran
+                        // (G3: an owner's native run has no World heap, so any
+                        // body that could mutate, call or allocate leaves in
+                        // its prologue), and the call is interpreted from its
+                        // first instruction.
+                        #[cfg_attr(not(feature = "jit"), allow(unused_mut))]
+                        let mut owner_nmjit_value: Option<Value> = None;
+                        #[cfg(feature = "jit")]
+                        if OWNER
+                            && !debug_armed
+                            && let ResolvedStackCallTarget::Interpreter { call } = target
+                            && n <= OWNER_NMJIT_MAX_ARGS
+                            && self.ctx.depth < self.ctx.max_depth
+                            && self.owner_has_nmjit()
+                        {
+                            // Copied, not borrowed: the call needs the Context
+                            // whole (G2).
+                            let mut nmjit_args = [Value::NIL; OWNER_NMJIT_MAX_ARGS];
+                            nmjit_args[..n].copy_from_slice(&stk!()[args_start..args_start + n]);
+                            publish_phase!();
+                            let outcome =
+                                self.owner_try_nmjit(call.callee().value(), &nmjit_args[..n]);
+                            rejoin_phase_checked!();
+                            match outcome {
+                                Some(Ok(value)) => owner_nmjit_value = Some(value),
+                                Some(Err(error)) => owner_nmjit_refused(error),
+                                None => {}
+                            }
                         }
                         if !debug_armed
+                            && owner_nmjit_value.is_none()
                             && let ResolvedStackCallTarget::Interpreter { call } = target
                         {
                             // Iterative Bcall keeps the cursor LIVE across
@@ -6944,7 +7607,9 @@ impl<'a> Vm<'a> {
                         // through the mirror: publish the active frame's
                         // position before any of them runs.
                         release_bytecode_frame(self.ctx, bc_position);
-                        let result = if debug_armed {
+                        let result = if let Some(value) = owner_nmjit_value {
+                            value
+                        } else if debug_armed {
                             let args: LispArgVec = stk!()[args_start..].iter().copied().collect();
                             vm_try!(self.with_bytecode_call_depth(|vm| {
                                 vm.call_function_debugged(func_val, args)
@@ -6960,7 +7625,8 @@ impl<'a> Vm<'a> {
                             let mut escape = owner_escape.unwrap_or(CallEscape::NotByteCode);
                             let direct = match target {
                                 ResolvedStackCallTarget::Builtin { callee } => {
-                                    match self.owner_primitive_arm(callee, n) {
+                                    match self.owner_primitive_arm(func_val, callee, n, owner_stamp)
+                                    {
                                         Ok(arm) => Some((callee, arm)),
                                         Err(why) => {
                                             escape = why;
@@ -6985,6 +7651,17 @@ impl<'a> Vm<'a> {
                                             // nothing ran, the builtin decides
                                             // under the ticket.
                                             owner_value = kernel.run(&stk!()[args_start..]);
+                                        }
+                                        PrimitiveArm::ConsField(kernel) => {
+                                            // Atomic `Acquire` cons-field read
+                                            // for parallel owners (`#20299`
+                                            // Item 1); `None` is a non-list
+                                            // error case delegated to the
+                                            // serial builtin under a ticket.
+                                            owner_value = kernel.run(&stk!()[args_start..]);
+                                            if owner_value.is_none() {
+                                                escape = CallEscape::PrimitiveSignaled;
+                                            }
                                         }
                                         PrimitiveArm::Direct => {
                                             // The UNDISPATCHED builtin call, as
@@ -7866,12 +8543,18 @@ impl<'a> Vm<'a> {
                             stk!().last_mut().unwrap()
                         };
                         if !observe_collections && top.is_cons() {
-                            *top = top.cons_car_unobserved();
+                            *top = if OWNER {
+                                top.cons_car_atomic()
+                            } else {
+                                top.cons_car_unobserved()
+                            };
                             continue;
                         }
                         if top.is_cons() {
                             *top = if observe_collections {
-                                Self::cons_car_observed(*top)
+                                Self::cons_car_observed::<OWNER>(*top)
+                            } else if OWNER {
+                                top.cons_car_atomic()
                             } else {
                                 top.cons_car_unobserved()
                             };
@@ -7899,12 +8582,18 @@ impl<'a> Vm<'a> {
                             stk!().last_mut().unwrap()
                         };
                         if !observe_collections && top.is_cons() {
-                            *top = top.cons_cdr_unobserved();
+                            *top = if OWNER {
+                                top.cons_cdr_atomic()
+                            } else {
+                                top.cons_cdr_unobserved()
+                            };
                             continue;
                         }
                         if top.is_cons() {
                             *top = if observe_collections {
-                                Self::cons_cdr_observed(*top)
+                                Self::cons_cdr_observed::<OWNER>(*top)
+                            } else if OWNER {
+                                top.cons_cdr_atomic()
                             } else {
                                 top.cons_cdr_unobserved()
                             };
@@ -7924,7 +8613,9 @@ impl<'a> Vm<'a> {
                         let top = stk!().last_mut().unwrap();
                         *top = if top.is_cons() {
                             if observe_collections {
-                                Self::cons_car_observed(*top)
+                                Self::cons_car_observed::<OWNER>(*top)
+                            } else if OWNER {
+                                top.cons_car_atomic()
                             } else {
                                 top.cons_car_unobserved()
                             }
@@ -7936,7 +8627,9 @@ impl<'a> Vm<'a> {
                         let top = stk!().last_mut().unwrap();
                         *top = if top.is_cons() {
                             if observe_collections {
-                                Self::cons_cdr_observed(*top)
+                                Self::cons_cdr_observed::<OWNER>(*top)
+                            } else if OWNER {
+                                top.cons_cdr_atomic()
                             } else {
                                 top.cons_cdr_unobserved()
                             }
@@ -7951,8 +8644,22 @@ impl<'a> Vm<'a> {
                         // The Context owns the heap: allocate through it
                         // directly instead of Value::cons's thread-local
                         // heap lookup (a TLS access per cons on the hottest
-                        // allocation opcode).
-                        stk!()[len - 2] = self.ctx.tagged_heap.alloc_cons(car_val, cdr_val);
+                        // allocation opcode). A detached owner allocates from
+                        // its book instead; on a miss it takes the ticket, with
+                        // both operands still on the published prefix
+                        // (ALLOCATION A1).
+                        let cons = if OWNER && self.owner_mode_active() {
+                            match self.owner_alloc_cons(car_val, cdr_val) {
+                                Some(cons) => cons,
+                                None => vm_try!(Ok::<Value, Flow>(
+                                    self.ctx.tagged_heap.alloc_cons(car_val, cdr_val)
+                                )),
+                            }
+                        } else {
+                            self.ctx.tagged_heap.alloc_cons(car_val, cdr_val)
+                        };
+                        let len = stk!().len();
+                        stk!()[len - 2] = cons;
                         stk!().pop();
                     }
                     Op::List(n) => {
@@ -7962,7 +8669,41 @@ impl<'a> Vm<'a> {
                         // GNU bytecode.c:BlistN keeps operands on the bytecode
                         // stack and calls Flist(n, &TOP).  Keep the same stack
                         // rooting discipline here and build from the live slice.
-                        let result = self.ctx.tagged_heap.list_from_slice(&stk!()[start..]);
+                        // A detached owner builds from the tail out of its book;
+                        // on any miss the partial list (unreferenced) is
+                        // dropped and the whole list is built under one ticket
+                        // (ALLOCATION A1).
+                        let owner_list = if OWNER && self.owner_mode_active() {
+                            let mut tail = Value::NIL;
+                            let mut built = true;
+                            for index in (start..stk!().len()).rev() {
+                                let item = stk!()[index];
+                                match self.owner_alloc_cons(item, tail) {
+                                    Some(cons) => tail = cons,
+                                    None => {
+                                        built = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            if built {
+                                Some(tail)
+                            } else {
+                                // `vm_try!` publishes the cursor first: the
+                                // operands are then the published prefix of
+                                // `bc_buf`, at the same indices.
+                                Some(vm_try!(Ok::<Value, Flow>({
+                                    let ctx = &mut *self.ctx;
+                                    ctx.tagged_heap.list_from_slice(&ctx.bc_buf[start..])
+                                })))
+                            }
+                        } else {
+                            None
+                        };
+                        let result = match owner_list {
+                            Some(list) => list,
+                            None => self.ctx.tagged_heap.list_from_slice(&stk!()[start..]),
+                        };
                         stk!().truncate(start);
                         stk_push!(result);
                     }
@@ -8393,7 +9134,7 @@ impl<'a> Vm<'a> {
                         // straight off the stack) and leaves the rest to the
                         // generic by-symbol dispatch.
                         use crate::emacs_core::eval::InlineSubrKind;
-                        if !self.ctx.itu.active_frames_is_empty() {
+                        if ITU_ACTIVE {
                             self.ctx.itu.vm_note_call_pc(frame_base, pc_local - 1);
                         }
                         let inline = crate::emacs_core::eval::inline_subr(*sym);
@@ -8507,10 +9248,25 @@ impl<'a> Vm<'a> {
         // `None` for exactly the one variant that does need the context
         // (`BufferObj`), and the slow path's own non-`BufferObj` arm ends at
         // the same call, so the two cannot drift.
-        if let Some(fwd) = sym.forwarded_descriptor()
-            && let Some(value) = fwd.load()
-        {
-            return Ok(value);
+        if let Some(fwd) = sym.forwarded_descriptor() {
+            if let Some(value) = fwd.load() {
+                return Ok(value);
+            }
+            // Thread-projected variables carry a sentinel `LispBufferObjFwd`
+            // (`fwd.load() == None`). Resolve them directly here instead of
+            // falling through `lookup_var_id` -> `find_symbol_value_in_buffer`
+            // -> `projected_value_or_void` -> `projected_value`. Dormant
+            // worlds never hold projections, so plain and non-BufferObj
+            // forwarders never reach this check.
+            if let Some(projection) = fwd.thread_projection() {
+                return match self.ctx.read_projected_value_fast(name_id, projection) {
+                    crate::emacs_core::eval::SymbolValueLookup::Bound(value) => Ok(value),
+                    crate::emacs_core::eval::SymbolValueLookup::Unbound => Err(signal(
+                        LispCondition::VoidVariable,
+                        vec![Value::from_sym_id(name_id)],
+                    )),
+                };
+            }
         }
         self.lookup_var_id(name_id)
     }
@@ -8561,7 +9317,7 @@ impl<'a> Vm<'a> {
                                 vec![Value::from_sym_id(name_id)],
                             ))
                         } else {
-                            Ok(value)
+                            Ok(self.ctx.project_quit_flag_read(name_id, value))
                         };
                     }
                 }
@@ -8779,7 +9535,7 @@ impl<'a> Vm<'a> {
                             &where_value,
                         )?;
                         if let Some(buf) = self.ctx.edit.buffers.get_mut(buf_id) {
-                            buf.slots_mut()[offset] = value;
+                            buf.set_slot(slot, value);
                             if flags_idx >= 0 {
                                 buf.set_slot_local_flag(slot, true);
                             }
@@ -8839,7 +9595,7 @@ impl<'a> Vm<'a> {
             );
             // Store back the (possibly extended) alist.
             if let Some(buf) = self.ctx.edit.buffers.get_mut(buf_id) {
-                buf.replace_local_var_alist(new_alist);
+                buf.replace_local_var_alist(resolved, new_alist);
             }
             if self
                 .ctx
@@ -9122,16 +9878,6 @@ impl<'a> Vm<'a> {
                 vec![Value::from_sym_id(intern(predicate)), *val],
             )),
         }
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_call_last_kbd_macro_shared(&mut self, args: &[Value]) -> EvalResult {
-        crate::emacs_core::eval::kmacro_hooks::call_last_kbd_macro(&mut *self.ctx, args.to_vec())
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_execute_kbd_macro_shared(&mut self, args: &[Value]) -> EvalResult {
-        crate::emacs_core::eval::kmacro_hooks::execute_kbd_macro(&mut *self.ctx, args.to_vec())
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -11208,23 +11954,238 @@ impl<'a> Vm<'a> {
         // change of that flag bumps the function epoch
         // (`sync_cached_runtime_binding_by_id`), so an entry whose epoch still
         // matches was proven under the current, inactive state.  The symbol
-        // cache's hit path in `resolve_stack_call_target` rests on the same
-        // argument.
+        // cache's hit path in `resolve_interpreter_stack_call_target_miss`
+        // rests on the same argument.
         if let Some(call) = self
             .recent_interpreter_call
             .get(func_val, nargs, function_epoch)
         {
             return ResolvedStackCallTarget::Interpreter { call };
         }
+        self.resolve_interpreter_stack_call_target_miss(func_val, nargs, function_epoch)
+    }
 
-        let compiler_overrides_active = self.ctx.compiler_function_overrides_active();
-        let target = self.resolve_stack_call_target(func_val);
-        let ResolvedStackCallTarget::ByteCode { callee } = target else {
-            return target;
-        };
-        if !self.uses_interpreter_only_tier() {
-            return target;
+    #[inline(always)]
+    fn is_pre_era_adaptive_fast(&self) -> bool {
+        #[cfg(feature = "jit")]
+        {
+            !matches!(
+                self.bytecode_tier_policy,
+                BytecodeTierPolicy::InterpreterOnly | BytecodeTierPolicy::OpenEraNmjit
+            ) && !self.bcall_cache_forced
+                && self.ctx.cached_nmjit_era.is_none()
+                && !self.ctx.legacy_jit_withdrawn()
         }
+        #[cfg(not(feature = "jit"))]
+        {
+            false
+        }
+    }
+
+    #[inline(always)]
+    fn is_open_era_nmjit_fast(&self) -> bool {
+        #[cfg(feature = "jit")]
+        {
+            match self.bytecode_tier_policy {
+                BytecodeTierPolicy::InterpreterOnly => false,
+                BytecodeTierPolicy::OpenEraNmjit => true,
+                BytecodeTierPolicy::Adaptive | BytecodeTierPolicy::AdaptiveRecording => {
+                    !self.uses_interpreter_only_tier()
+                }
+            }
+        }
+        #[cfg(not(feature = "jit"))]
+        {
+            false
+        }
+    }
+
+    /// Outlined miss half of [`Self::resolve_interpreter_stack_call_target`].
+    ///
+    /// Keeping only the 1-entry `recent_interpreter_call` hit inline keeps
+    /// `Vm::run_loop` small (front-end I-cache bound; see `resolve_stack_call_target`
+    /// comment) while keeping the common bare-symbol cache hits (`Builtin`,
+    /// `BuiltinLeaf`, pre-era `Adaptive` `ByteCode`, and ready `PreparedByteCode`)
+    /// call-free and stack-frame-free before tail-calling the cold populate /
+    /// preparation slow path.
+    #[inline(never)]
+    fn resolve_interpreter_stack_call_target_miss(
+        &mut self,
+        func_val: Value,
+        nargs: usize,
+        function_epoch: u64,
+    ) -> ResolvedStackCallTarget {
+        if let Some(sym_id) = func_val.as_bare_symbol_id()
+            && let Some(entry) = self
+                .ctx
+                .symbol_bytecode_call_cache
+                .get_slot(sym_id, function_epoch)
+        {
+            let callee_val = entry.callee;
+            match entry.meta {
+                CachedCalleeMeta::Builtin => {
+                    return ResolvedStackCallTarget::Builtin {
+                        callee: ResolvedBuiltinCallee(callee_val),
+                    };
+                }
+                CachedCalleeMeta::BuiltinLeaf(leaf) => {
+                    return ResolvedStackCallTarget::BuiltinLeaf {
+                        callee: ResolvedBuiltinCallee(callee_val),
+                        leaf,
+                    };
+                }
+                CachedCalleeMeta::ByteCode | CachedCalleeMeta::PreparedByteCode { .. } => {
+                    if self.is_pre_era_adaptive_fast() {
+                        return ResolvedStackCallTarget::ByteCode {
+                            callee: ResolvedByteCodeCallee(callee_val),
+                        };
+                    }
+                    return self.resolve_interpreter_stack_call_target_bytecode_non_adaptive(
+                        func_val,
+                        sym_id,
+                        nargs,
+                        function_epoch,
+                    );
+                }
+            }
+        }
+        self.resolve_interpreter_stack_call_target_slow(func_val, nargs, function_epoch)
+    }
+
+    /// Outlined non-adaptive (`InterpreterOnly` / `OpenEraNmjit`) bytecode
+    /// hit half of [`Self::resolve_interpreter_stack_call_target_miss`].
+    ///
+    /// Keeping both `ByteCode` and `PreparedByteCode` non-adaptive paths behind
+    /// this 5-register tail call collapses `resolve_interpreter_stack_call_target_miss`
+    /// to 3 direct arms (`Builtin`, `BuiltinLeaf`, `ByteCode | PreparedByteCode`)
+    /// with zero calls, zero callee-saved pushes, zero stack frame, and zero
+    /// indirect jump table, while preserving every `InterpreterOnly` and
+    /// `OpenEraNmjit` tier/arity invariant.
+    #[inline(never)]
+    fn resolve_interpreter_stack_call_target_bytecode_non_adaptive(
+        &mut self,
+        func_val: Value,
+        sym_id: SymId,
+        nargs: usize,
+        function_epoch: u64,
+    ) -> ResolvedStackCallTarget {
+        let entry =
+            &self.ctx.symbol_bytecode_call_cache.entries[SymbolByteCodeCallCache::index(sym_id)];
+        let callee = ResolvedByteCodeCallee(entry.callee);
+        match entry.meta {
+            CachedCalleeMeta::PreparedByteCode {
+                required,
+                nonrest,
+                nmjit_ineligible,
+            } => {
+                if usize::from(required) <= nargs && nargs <= usize::from(nonrest) {
+                    let call = PreparedInterpreterCall {
+                        callee,
+                        code: entry.ops,
+                    };
+                    #[cfg(feature = "jit")]
+                    let nmjit_ok = !self.is_open_era_nmjit_fast()
+                        || nmjit_ineligible
+                        || self.ctx.cached_nmjit_era.is_none();
+                    #[cfg(not(feature = "jit"))]
+                    let nmjit_ok = true;
+                    if nmjit_ok {
+                        #[cfg(debug_assertions)]
+                        self.verify_prepared_bytecode_cache_hit(
+                            sym_id,
+                            nargs,
+                            self.is_open_era_nmjit_fast(),
+                            call,
+                            required,
+                            nonrest,
+                            nmjit_ineligible,
+                        );
+                        self.recent_interpreter_call
+                            .replace(func_val, nargs, function_epoch, call);
+                        return ResolvedStackCallTarget::Interpreter { call };
+                    }
+                    // `open_era_nmjit` with `!nmjit_ineligible` and an open era:
+                    // fall through so `probe_nmjit_bcall_tier` runs and either
+                    // warms/dispatches `nmjit` or promotes to `NmjitIneligible`.
+                    return self.resolve_interpreter_stack_call_target_prepare_bytecode(
+                        func_val,
+                        Some(sym_id),
+                        callee,
+                        nargs,
+                        function_epoch,
+                        false,
+                    );
+                }
+                ResolvedStackCallTarget::ByteCode { callee }
+            }
+            CachedCalleeMeta::ByteCode => self
+                .resolve_interpreter_stack_call_target_prepare_bytecode(
+                    func_val,
+                    Some(sym_id),
+                    callee,
+                    nargs,
+                    function_epoch,
+                    false,
+                ),
+            _ => self.resolve_interpreter_stack_call_target_slow(func_val, nargs, function_epoch),
+        }
+    }
+
+    #[inline(never)]
+    fn resolve_interpreter_stack_call_target_slow(
+        &mut self,
+        func_val: Value,
+        nargs: usize,
+        function_epoch: u64,
+    ) -> ResolvedStackCallTarget {
+        let (sym_id_opt, callee, compiler_overrides_active) =
+            if let Some(sym_id) = func_val.as_bare_symbol_id() {
+                let overrides = self.ctx.compiler_function_overrides_active();
+                let target = if overrides {
+                    ResolvedStackCallTarget::Generic
+                } else {
+                    Self::populate_bare_symbol_call_target(self.ctx, sym_id, function_epoch)
+                };
+                let ResolvedStackCallTarget::ByteCode { callee } = target else {
+                    return target;
+                };
+                if self.is_pre_era_adaptive_fast() {
+                    return target;
+                }
+                (Some(sym_id), callee, overrides)
+            } else {
+                let target = self.resolve_stack_call_target(func_val);
+                let ResolvedStackCallTarget::ByteCode { callee } = target else {
+                    return target;
+                };
+                if self.is_pre_era_adaptive_fast() {
+                    return target;
+                }
+                (None, callee, self.ctx.compiler_function_overrides_active())
+            };
+        self.resolve_interpreter_stack_call_target_prepare_bytecode(
+            func_val,
+            sym_id_opt,
+            callee,
+            nargs,
+            function_epoch,
+            compiler_overrides_active,
+        )
+    }
+
+    #[inline(never)]
+    fn resolve_interpreter_stack_call_target_prepare_bytecode(
+        &mut self,
+        func_val: Value,
+        sym_id_opt: Option<SymId>,
+        callee: ResolvedByteCodeCallee,
+        nargs: usize,
+        function_epoch: u64,
+        compiler_overrides_active: bool,
+    ) -> ResolvedStackCallTarget {
+        #[cfg(feature = "jit")]
+        let open_era_nmjit = self.is_open_era_nmjit_fast();
+        let target = ResolvedStackCallTarget::ByteCode { callee };
         // Peek without passing the observed `get_bytecode_data` chokepoint (or
         // prematurely materializing a lazy pdump stub): the caller still runs
         // `callee.code()` once when entering the frame, and an unmaterialized
@@ -11236,13 +12197,171 @@ impl<'a> Vm<'a> {
         if !self.can_enter_interpreter_frame_iteratively(code, nargs) {
             return target;
         }
+        // Single load of `code.lazy_gnu_code` shared between the open-era
+        // `nmjit_ssa_memo` byte check (`S4`) and `ActiveCodeView` construction:
+        // on polymorphic non-candidate `.elc` misses, `NEOVM_NMJIT=1` pays only
+        // one L1 byte compare on the already-loaded `LazyGnuCode` pointer.
+        #[cfg_attr(not(feature = "jit"), allow(unused_mut))]
+        let mut cacheable = true;
+        let ops: &[Op] = if let Some(lazy) = code.lazy_gnu_code().as_deref() {
+            #[cfg(feature = "jit")]
+            if open_era_nmjit
+                && lazy.nmjit_ssa_memo() != super::chunk::LazyGnuCode::NMJIT_SSA_MEMO_INELIGIBLE
+            {
+                use crate::emacs_core::jit::parallel::NmjitBcallProbe;
+                match self.ctx.probe_nmjit_bcall_tier(code) {
+                    NmjitBcallProbe::Ineligible => {}
+                    NmjitBcallProbe::Warming => {
+                        cacheable = false;
+                    }
+                    NmjitBcallProbe::DispatchNmjit => {
+                        return target;
+                    }
+                }
+            }
+            if let Some(decoded) = lazy.decoded_ready() {
+                decoded.ops()
+            } else {
+                code.executable_ops()
+            }
+        } else {
+            #[cfg(feature = "jit")]
+            if open_era_nmjit && !code.is_nmjit_ssa_ineligible_fast() {
+                use crate::emacs_core::jit::parallel::NmjitBcallProbe;
+                match self.ctx.probe_nmjit_bcall_tier(code) {
+                    NmjitBcallProbe::Ineligible => {}
+                    NmjitBcallProbe::Warming => {
+                        cacheable = false;
+                    }
+                    NmjitBcallProbe::DispatchNmjit => {
+                        return target;
+                    }
+                }
+            }
+            code.ops()
+        };
+        // SAFETY of storing `ops` as `ActiveCodeView` (`NonNull<[Op]>`):
+        // - `function_epoch` guards the slot: while unchanged, the symbol's live
+        //   function cell still roots `callee` in Neomacs's non-moving
+        //   `ByteCodeFunction` / `LazyGnuCode` heap.
+        // - Eager `code.ops()` is immutable after construction (`&mut`-only);
+        //   lazy `code.executable_ops()` has already populated the write-once
+        //   `OnceLock<DecodedGnuCode>`, so `ops` never moves or changes length.
+        let call = PreparedInterpreterCall {
+            callee,
+            code: ActiveCodeView {
+                ops: std::ptr::NonNull::from(ops),
+            },
+        };
 
-        let call = PreparedInterpreterCall::new(callee, code);
-        if !compiler_overrides_active && func_val.as_bare_symbol_id().is_some() {
+        if cacheable
+            && !compiler_overrides_active
+            && let Some(sym_id) = sym_id_opt
+        {
+            if let Some(shape) = code.params().stack_shape()
+                && let (Ok(required), Ok(nonrest)) = (
+                    u8::try_from(shape.required()),
+                    u8::try_from(shape.nonrest()),
+                )
+            {
+                #[cfg(feature = "jit")]
+                let nmjit_ineligible = code.is_nmjit_ssa_ineligible_fast();
+                #[cfg(not(feature = "jit"))]
+                let nmjit_ineligible = true;
+                self.ctx
+                    .symbol_bytecode_call_cache
+                    .insert_prepared_bytecode(
+                        sym_id,
+                        function_epoch,
+                        call,
+                        required,
+                        nonrest,
+                        nmjit_ineligible,
+                    );
+            }
             self.recent_interpreter_call
                 .replace(func_val, nargs, function_epoch, call);
         }
         ResolvedStackCallTarget::Interpreter { call }
+    }
+
+    /// Debug-only soundness audit executed on every `PreparedByteCode*` hit in
+    /// [`SymbolByteCodeCallCache`]: recomputes the slow resolution from scratch
+    /// and asserts exact agreement on function cell, materialization, iterative
+    /// admission, arity bounds, `ops` slice pointer/length identity, and `nmjit`
+    /// classification.
+    #[cfg(debug_assertions)]
+    fn verify_prepared_bytecode_cache_hit(
+        &self,
+        sym_id: SymId,
+        nargs: usize,
+        open_era_nmjit: bool,
+        call: PreparedInterpreterCall,
+        required: u8,
+        nonrest: u8,
+        nmjit_ineligible: bool,
+    ) {
+        debug_assert!(
+            !self.ctx.compiler_function_overrides_active(),
+            "PreparedByteCode cache hit while compiler-function-overrides is active"
+        );
+        let live_cell = self.ctx.obarray.symbol_function_id(sym_id);
+        debug_assert_eq!(
+            live_cell.map(Value::bits),
+            Some(call.callee.value().bits()),
+            "PreparedByteCode cache hit disagrees with live obarray function cell"
+        );
+        let code = call
+            .callee
+            .value()
+            .bytecode_data_if_materialized()
+            .expect("PreparedByteCode cache hit must point to materialized ByteCodeFunction");
+        // Check lazy materialization and `ops` slice identity BEFORE calling
+        // `can_enter_interpreter_frame_iteratively`, which would otherwise
+        // materialize `LazyGnuCode` as a side effect.
+        let live_ops: &[Op] = if let Some(lazy) = code.lazy_gnu_code().as_deref() {
+            lazy.decoded_ready()
+                .expect("PreparedByteCode cache hit on lazy GNU code without materialized decoded_ready")
+                .ops()
+        } else {
+            code.ops()
+        };
+        debug_assert_eq!(
+            call.code.ops.as_ptr().cast::<Op>().cast_const(),
+            live_ops.as_ptr(),
+            "PreparedByteCode cached ops pointer diverged from live ByteCodeFunction ops"
+        );
+        debug_assert_eq!(
+            call.code.ops.len(),
+            live_ops.len(),
+            "PreparedByteCode cached ops length diverged from live ByteCodeFunction ops"
+        );
+        debug_assert!(
+            self.can_enter_interpreter_frame_iteratively(code, nargs),
+            "PreparedByteCode cache hit failed slow can_enter_interpreter_frame_iteratively"
+        );
+        let shape = code
+            .params()
+            .stack_shape()
+            .expect("PreparedByteCode cache hit must have a stack_shape");
+        debug_assert_eq!(shape.required(), usize::from(required));
+        debug_assert_eq!(shape.nonrest(), usize::from(nonrest));
+        #[cfg(feature = "jit")]
+        if nmjit_ineligible {
+            debug_assert!(
+                code.is_nmjit_ssa_ineligible_fast(),
+                "PreparedByteCodeNmjitIneligible hit without permanent nmjit_ssa_ineligible_fast memo"
+            );
+            if open_era_nmjit {
+                debug_assert_eq!(
+                    self.ctx.probe_nmjit_bcall_tier(code),
+                    crate::emacs_core::jit::parallel::NmjitBcallProbe::Ineligible,
+                    "PreparedByteCodeNmjitIneligible hit disagrees with slow probe_nmjit_bcall_tier"
+                );
+            }
+        }
+        #[cfg(not(feature = "jit"))]
+        let _ = (open_era_nmjit, nmjit_ineligible);
     }
 
     #[inline(always)]
@@ -11252,7 +12371,7 @@ impl<'a> Vm<'a> {
         {
             self.bytecode_tier_policy == BytecodeTierPolicy::InterpreterOnly
                 || self.bcall_cache_forced
-                || self.ctx.legacy_jit_withdrawn()
+                || (self.ctx.cached_nmjit_era.is_none() && self.ctx.legacy_jit_withdrawn())
         }
         #[cfg(not(feature = "jit"))]
         {
@@ -11279,6 +12398,16 @@ impl<'a> Vm<'a> {
         if ctx.compiler_function_overrides_active() {
             return ResolvedStackCallTarget::Generic;
         }
+        Self::populate_bare_symbol_call_target(ctx, sym_id, function_epoch)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn populate_bare_symbol_call_target(
+        ctx: &mut crate::emacs_core::eval::Context,
+        sym_id: SymId,
+        function_epoch: u64,
+    ) -> ResolvedStackCallTarget {
         match ctx.obarray.symbol_function_id(sym_id) {
             Some(value) => {
                 let Some(callee) = ResolvedByteCodeCallee::from_live_function_cell(value) else {
@@ -11686,17 +12815,60 @@ impl<'a> Vm<'a> {
     /// holds. `neovm_jit_named_builtin` did exactly that: 241,116 of
     /// `dhrystone`'s `lookup_interned` calls came through here.
     ///
-    /// Only the thirteen VM-special builtins need the name, because only they
-    /// are matched as strings; everything else goes straight to
-    /// `funcall_general`, which is what the by-name path would have reached
-    /// anyway.
+    /// Only three internal operations need the name. Registered native
+    /// primitives use one copied entry, retaining its function and arity
+    /// together through callbacks without adding a funcall frame. As in GNU
+    /// `funcall_subr`, check supplied arity before padding physical slots.
     #[doc(hidden)]
     pub fn dispatch_vm_builtin_id(&mut self, id: SymId, args: impl Into<LispArgVec>) -> EvalResult {
         if Self::vm_special_builtin_ids().contains(&id) {
             return self.dispatch_vm_builtin(resolve_sym(id), args);
         }
+        let args = args.into();
+        if let Some(entry) = lookup_global_subr_entry(id)
+            && entry.dispatch_kind == SubrDispatchKind::Builtin
+            && let Some(function) = entry.function
+        {
+            let nargs = args.len();
+            let start = self.ctx.bc_buf.len();
+            self.ctx.bc_buf.extend_from_slice(&args);
+            // These Rust/JIT facades validate supplied arity before padding.
+            // Compiler primitive opcodes keep their separate unchecked path.
+            let result = if nargs < usize::from(entry.min_args)
+                || entry.max_args.is_some_and(|max| nargs > usize::from(max))
+            {
+                Err(signal(
+                    LispCondition::WrongNumberOfArguments,
+                    vec![
+                        <Value as SubrValueExt>::subr_from_sym_id(id),
+                        Value::fixnum(nargs as i64),
+                    ],
+                ))
+            } else {
+                // SAFETY: the supplied prefix is staged above and remains
+                // rooted until all native return and signal hooks finish.
+                unsafe {
+                    Self::dispatch_builtin_subr_from_stack_args_unchecked(
+                        self.ctx,
+                        function,
+                        entry.max_args,
+                        start,
+                        nargs,
+                    )
+                }
+            };
+            let result = match result {
+                Ok(value) => Ok(value),
+                Err(flow) => {
+                    let flow = self.ctx.validate_throw(flow);
+                    self.ctx.dispatch_signal_flow_cold(flow)
+                }
+            };
+            self.ctx.bc_buf.truncate(start);
+            return result;
+        }
         self.ctx
-            .funcall_general(<Value as SubrValueExt>::subr_from_sym_id(id), args.into())
+            .funcall_general(<Value as SubrValueExt>::subr_from_sym_id(id), args)
     }
 
     #[doc(hidden)]
@@ -11704,10 +12876,9 @@ impl<'a> Vm<'a> {
         self.dispatch_vm_builtin_unrooted(name, args.into())
     }
 
-    /// The builtins `dispatch_vm_builtin_unrooted` special-cases by NAME (VM-
-    /// level implementations that need `&mut Vm`); everything else is an
-    /// ordinary subr. Keyed by `SymId` so the hot dispatch below never resolves
-    /// the symbol to a string.
+    /// Cache a fixed primitive's name as an ID. The internal-operation table
+    /// uses the same rule, so ordinary by-id dispatch never resolves a symbol
+    /// to a string.
     /// One `OnceLock` per FIXED builtin name, so a hot path never re-resolves
     /// a name known at compile time. Mirrors `cached_symbol_id!` in
     /// `runtime/eval`, which is not in scope here.
@@ -11720,8 +12891,8 @@ impl<'a> Vm<'a> {
     }
 
     #[doc(hidden)]
-    pub fn vm_special_builtin_ids() -> &'static [SymId; 13] {
-        static IDS: std::sync::OnceLock<[SymId; 13]> = std::sync::OnceLock::new();
+    pub fn vm_special_builtin_ids() -> &'static [SymId; 3] {
+        static IDS: std::sync::OnceLock<[SymId; 3]> = std::sync::OnceLock::new();
         IDS.get_or_init(|| crate::emacs_core::eval::VM_SPECIAL_BUILTIN_NAMES.map(intern))
     }
 
@@ -11759,7 +12930,7 @@ impl<'a> Vm<'a> {
     /// Dispatch an `Op::CallBuiltinSym` from the operand stack. Kept out of
     /// `run_loop`'s body so the giant dispatch match stays small: a registered
     /// builtin takes GNU's inline-opcode path (direct primitive call, no
-    /// backtrace frame, no arity check); everything else keeps the framed
+    /// backtrace frame, no arity check); everything else keeps the rooted
     /// [`Self::dispatch_vm_builtin_by_id_from_stack`] path.
     /// Arguments live in `ctx.bc_buf[args_start..]`;
     /// the caller truncates and pushes the result.
@@ -11791,8 +12962,8 @@ impl<'a> Vm<'a> {
 
     /// The Rust primitive a GNU inline opcode calls directly (bytecode.c
     /// `Bpoint`..`Bwiden`, `Bset_marker`..`Bdowncase`): the symbol's registered
-    /// builtin entry. `None` for the VM-owned specials, which need `self`, and
-    /// for anything not registered as a plain builtin; those keep the framed
+    /// builtin entry. `None` for internal operations and anything not
+    /// registered as a plain builtin; those keep the rooted
     /// path of [`Self::dispatch_vm_builtin_by_id_from_stack`].
     #[inline]
     #[doc(hidden)]
@@ -11808,16 +12979,24 @@ impl<'a> Vm<'a> {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn cons_car_observed(value: Value) -> Value {
-        value.cons_car()
+    pub fn cons_car_observed<const OWNER: bool>(value: Value) -> Value {
+        if OWNER {
+            value.cons_car_atomic()
+        } else {
+            value.cons_car()
+        }
     }
 
     /// Same capture and cons-admission contract as [`Self::cons_car_observed`].
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn cons_cdr_observed(value: Value) -> Value {
-        value.cons_cdr()
+    pub fn cons_cdr_observed<const OWNER: bool>(value: Value) -> Value {
+        if OWNER {
+            value.cons_cdr_atomic()
+        } else {
+            value.cons_cdr()
+        }
     }
 
     /// GNU inline-opcode semantics: call the primitive on the operand-stack
@@ -11948,38 +13127,9 @@ impl<'a> Vm<'a> {
 
     #[doc(hidden)]
     pub fn dispatch_vm_builtin_unrooted(&mut self, name: &str, args: LispArgVec) -> EvalResult {
-        // VM-internal bytecode operations that are not real Elisp builtins.
+        // These operations have exact VM operands and no native declaration.
+        // Real Lisp primitives always use their registered native descriptor.
         match name {
-            "call-interactively" => return self.builtin_call_interactively_shared(&args),
-            "start-kbd-macro" => {
-                return crate::emacs_core::eval::kmacro_hooks::start_kbd_macro(
-                    &mut *self.ctx,
-                    args.into_vec(),
-                );
-            }
-            "end-kbd-macro" => {
-                return crate::emacs_core::eval::kmacro_hooks::end_kbd_macro(
-                    &mut *self.ctx,
-                    args.into_vec(),
-                );
-            }
-            "call-last-kbd-macro" => return self.builtin_call_last_kbd_macro_shared(&args),
-            "execute-kbd-macro" => return self.builtin_execute_kbd_macro_shared(&args),
-            "garbage-collect" => return self.builtin_garbage_collect_shared(&args),
-            "mapatoms" => return self.builtin_mapatoms_shared(&args),
-            "maphash" => return self.builtin_maphash_shared(&args),
-            "store-kbd-macro-event" => {
-                return crate::emacs_core::eval::kmacro_hooks::store_kbd_macro_event(
-                    &mut *self.ctx,
-                    args.into_vec(),
-                );
-            }
-            "cancel-kbd-macro-events" => {
-                return crate::emacs_core::builtins::builtin_cancel_kbd_macro_events(
-                    &mut *self.ctx,
-                    args.into_vec(),
-                );
-            }
             "%%defvar" => {
                 if args.len() >= 2 {
                     let sym_name = args[1].as_bare_symbol_name().unwrap_or("nil").to_string();
@@ -12022,154 +13172,9 @@ impl<'a> Vm<'a> {
             _ => {}
         }
 
-        // All real builtins go through funcall_general → dispatch_subr.
-        // This matches GNU Emacs where the bytecode VM delegates to
-        // funcall_general for everything except bytecoded closures.
-        self.ctx.funcall_general(
-            <Value as SubrValueExt>::subr_from_sym_id(Self::builtin_name_id(name)),
-            args,
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_call_interactively_shared(&mut self, args: &[Value]) -> EvalResult {
-        crate::emacs_core::eval::interactive_registry::validate_call_interactively_args(args)?;
-        let command_identity =
-            crate::emacs_core::eval::call_interactively::CallInteractivelyCommandIdentity::capture(
-                self.ctx,
-            );
-        self.with_vm_root_scope(|vm| {
-            for value in args.iter().copied() {
-                vm.push_dynamic_vm_root(value);
-            }
-            for value in command_identity.values() {
-                vm.push_dynamic_vm_root(value);
-            }
-            let interactive_form = vm.call_function_with_roots(
-                crate::emacs_core::eval::interactive_registry::InteractiveFormSymbol::value(),
-                &[args[0]],
-            )?;
-            vm.push_dynamic_vm_root(interactive_form);
-            let mut plan =
-                crate::emacs_core::eval::call_interactively::plan_call_interactively_after_interactive_form_in_state(
-                    &vm.ctx.obarray,
-                    vm.ctx.read_command_keys(),
-                    args,
-                    interactive_form,
-                    command_identity,
-                    vm.ctx.symbol_mode(),
-                )?;
-            for value in plan.gc_roots() {
-                vm.push_dynamic_vm_root(value);
-            }
-            let (_function, call_args) =
-                crate::emacs_core::eval::call_interactively::resolve_call_interactively_target_and_args(
-                    vm.ctx,
-                    &mut plan,
-                )?;
-            for value in call_args.iter().copied() {
-                vm.push_dynamic_vm_root(value);
-            }
-            let invocation = plan.restore_for_invocation(vm.ctx);
-            let funcall_args = invocation.into_funcall_args(call_args);
-            vm.call_function_with_roots(Value::symbol("funcall-interactively"), &funcall_args)
-        })
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_garbage_collect_shared(&mut self, args: &[Value]) -> EvalResult {
-        builtins::expect_args("garbage-collect", args, 0)?;
-        if self.ctx.is_explicit_gc_inhibited() {
-            return Ok(Value::NIL);
-        }
-        self.ctx.tagged_heap.request_gc_object_counts();
-        self.ctx.gc_collect_exact_flow()?;
-        crate::emacs_core::builtins_extra::builtin_garbage_collect_stats()
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_mapatoms_shared(&mut self, args: &[Value]) -> EvalResult {
-        let (func, symbols) = crate::emacs_core::builtins::symbols::collect_mapatoms_symbols(
-            self.ctx,
-            args.to_vec(),
-        )?;
-        self.with_dynamic_vm_roots(|vm| {
-            vm.push_dynamic_vm_root(func);
-            // `symbols` contains immediate IDs backed by the append-only
-            // global symbol registry, not GC-managed heap pointers.
-            for sym in symbols {
-                vm.call_function1(func, sym)?;
-            }
-            Ok(Value::NIL)
-        })
-    }
-
-    #[doc(hidden)]
-    pub fn builtin_maphash_shared(&mut self, args: &[Value]) -> EvalResult {
-        let (func, table) = neovm_value::hashtab::validate_maphash_args(args)?;
-        let callee = crate::emacs_core::builtins::maphash::MaphashCallee::resolve(func);
-        self.with_dynamic_vm_roots(|vm| {
-            vm.push_dynamic_vm_root(func);
-            vm.push_dynamic_vm_root(table);
-            let mut slot = 0_usize;
-            loop {
-                let Some((key, value)) = neovm_value::hashtab::maphash_entry_at_slot(table, slot)
-                else {
-                    if slot >= neovm_value::hashtab::maphash_slot_len(table) {
-                        break;
-                    }
-                    slot += 1;
-                    continue;
-                };
-                vm.push_dynamic_vm_root(key);
-                vm.push_dynamic_vm_root(value);
-                match callee {
-                    crate::emacs_core::builtins::maphash::MaphashCallee::Generic(function) => {
-                        vm.call_function2(function, key, value)?;
-                    }
-                    #[cfg(feature = "jit")]
-                    crate::emacs_core::builtins::maphash::MaphashCallee::ByteCode(function) => {
-                        vm.call_maphash_bytecode::<true>(function, key, value)?;
-                    }
-                    #[cfg(feature = "jit")]
-                    crate::emacs_core::builtins::maphash::MaphashCallee::UnobservedByteCode(
-                        function,
-                    ) => {
-                        vm.call_maphash_bytecode::<false>(function, key, value)?;
-                    }
-                }
-                slot += 1;
-            }
-            Ok(Value::NIL)
-        })
-    }
-
-    /// Keep the VM callback's existing backtrace and signal/pop protocol,
-    /// while handing an armed bytecode leaf two rooted local argument words.
-    /// Each activation is owned by this VM's mutator and publishes no cache.
-    #[cfg(feature = "jit")]
-    #[inline]
-    #[doc(hidden)]
-    pub fn call_maphash_bytecode<const OBSERVED: bool>(
-        &mut self,
-        function: Value,
-        key: Value,
-        value: Value,
-    ) -> EvalResult {
-        let bt_count = self.ctx.specpdl.len();
-        let args = [key, value];
-        self.ctx.push_backtrace_frame(function, &args);
-        let bc_data = if OBSERVED {
-            function.get_bytecode_data()
-        } else {
-            debug_assert!(!neovm_value::tagged::collection_reads::is_active());
-            function.get_bytecode_data_unobserved()
-        }
-        .expect("a selected bytecode callback");
-        let result = self.ctx.execute_bytecode_call_2(bc_data, &args, function);
-        let result = self.ctx.dispatch_signal_result_if_needed(result);
-        self.ctx
-            .pop_bytecode_backtrace_frame_with_result(bt_count, result)
+        // This is the cold by-name facade. By-id callers retain their ID and
+        // ordinary natives use the same frozen descriptor and physical slots.
+        self.dispatch_vm_builtin_id(Self::builtin_name_id(name), args)
     }
 }
 
@@ -12618,3 +13623,7 @@ pub(crate) mod owner_arm_tickets_for_test {
 #[cfg(test)]
 #[path = "tests/fixed_physical_width_test.rs"]
 mod fixed_physical_width_tests;
+
+#[cfg(test)]
+#[path = "tests/prepared_call_cache_test.rs"]
+mod prepared_call_cache_tests;

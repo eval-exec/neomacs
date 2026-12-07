@@ -11,7 +11,6 @@
 //! `neovm_eval::emacs_core::eval::protocol` path for
 //! `InitialGuiFrameDefaults`).
 
-use crate::emacs_core::eval::RedisplayHookPolicyGuard;
 use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
 use crate::window::{FrameId, FrameVisibility};
 use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
@@ -135,13 +134,5 @@ fn check_old_selected_window_after_gui_startup() {
 #[test]
 fn old_selected_window_follows_gui_startup_after_redisplay_gnu() {
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::gnu();
-    check_old_selected_window_after_gui_startup();
-}
-
-#[test]
-fn old_selected_window_follows_gui_startup_after_redisplay_legacy() {
-    crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::legacy();
     check_old_selected_window_after_gui_startup();
 }

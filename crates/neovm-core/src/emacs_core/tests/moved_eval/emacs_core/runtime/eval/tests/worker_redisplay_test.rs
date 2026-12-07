@@ -46,6 +46,14 @@ fn started_green(register: impl FnOnce(&mut Context)) -> Context {
     crate::test_utils::init_test_tracing();
     // The full bootstrap: the GNU forms use subr.el (`push`, `when`, `not`).
     let mut main = crate::test_utils::runtime_startup_context();
+    // These tests model a live non-initial frame with a frontend redisplay
+    // callback (like `worker_redisplay_retry_test::fixture`), not GNU's
+    // skipped batch initial frame (`xdisp.c:17375-17378`).
+    if let Some(frame_id) = main.frame_manager().selected_frame().map(|f| f.id)
+        && let Some(frame) = main.frame_manager_mut().get_mut(frame_id)
+    {
+        frame.initial = false;
+    }
     register(&mut main);
     neovm_eval::test_support::authority::start_green_threads_for_test(&mut main)
         .expect("start the Green runtime");
@@ -140,7 +148,7 @@ fn a_worker_redisplay_returns_before_its_hooks_while_main_prepares() {
 // ---------------------------------------------------------------------------
 // R4 r2 rows (review #17388).
 
-use crate::emacs_core::eval::{RedisplayHookPolicyGuard, RedisplayOutcome};
+use crate::emacs_core::eval::RedisplayOutcome;
 use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -254,7 +262,6 @@ fn main_returns_early_while_a_worker_is_parked_in_its_pre_redisplay_hook() {
 /// catches errors, not throws).
 #[test]
 fn a_redisplay_left_by_a_throw_releases_the_marker() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut main = started_green(|_| ());
     main.install_frontend_redisplay_painting(|_| record_frontend_pass());
     let thrown = main
@@ -274,39 +281,23 @@ fn a_redisplay_left_by_a_throw_releases_the_marker() {
     );
 }
 
-/// A worker row under the GNU-hooks policy (the fixture policy reaches the
-/// worker through the Green bootstrap). The hook asks, on the worker's own
-/// thread, which policy is in effect; the row fails if the worker ran legacy.
+/// A worker redisplay runs its hooks under the GNU transaction path.
 #[test]
 fn a_worker_redisplay_runs_its_hooks_under_the_gnu_policy() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
-    let mut main = started_green(|main| {
-        main.register_subr(SubrSpec::new(
-            "r4-gnu-policy-p",
-            NativeFn::ContextVec(gnu_policy_p),
-            SubrArity::new(0, Some(0)),
-        ));
-    });
+    let mut main = started_green(|_| ());
     main.install_frontend_redisplay_painting(|_| record_frontend_pass());
     main.eval_str(
         "(progn (defvar r4-args nil) \
                 (setq pre-redisplay-function \
                       (lambda (_windows) \
-                        (setq r4-args (cons (list r4-v (eq (current-thread) main-thread) \
-                                                  (r4-gnu-policy-p)) \
+                        (setq r4-args (cons (list r4-v (eq (current-thread) main-thread)) \
                                             r4-args)))))",
     )
     .unwrap();
     let value = main.eval_str(WORKER_REDISPLAY).unwrap();
     assert_eq!(print_value(&value), "t");
     let seen = main.eval_str("r4-args").unwrap();
-    assert_eq!(print_value(&seen), "((worker nil t))");
-}
-
-fn gnu_policy_p(_context: &mut Context, _args: Vec<Value>) -> crate::emacs_core::error::EvalResult {
-    Ok(Value::bool_val(
-        crate::emacs_core::eval::gnu_redisplay_hooks_enabled(),
-    ))
+    assert_eq!(print_value(&seen), "((worker nil))");
 }
 
 /// GNU `call_debugger` clears `redisplaying_p` (eval.c:301-305): a debugger
@@ -325,8 +316,10 @@ fn the_debugger_releases_the_redisplay_marker() {
     main.install_frontend_redisplay_painting(|_| record_frontend_pass());
     main.eval_str(
         "(progn (defvar r4-debugged nil) \
+                (defvar r4-may-continue 'unset) \
                 (setq debugger \
                       (lambda (&rest _) \
+                        (setq r4-may-continue debugger-may-continue) \
                         (setq r4-debugged \
                               (thread-join (make-thread (lambda () (let ((r4-v 'worker)) (redisplay t)))))) \
                         nil)) \
@@ -337,7 +330,22 @@ fn the_debugger_releases_the_redisplay_marker() {
                           (r4-enter-debugger)))))",
     )
     .unwrap();
-    main.eval_str("(redisplay t)").unwrap();
+    // GNU eval.c:326-330: continuing from a debugger entered during redisplay
+    // after a nested redisplay incremented `redisplay_counter` throws to
+    // `top-level` so the interrupted outer pass cannot resume with stale state.
+    let outcome = main
+        .eval_str("(catch 'top-level (redisplay t) 'finished)")
+        .unwrap();
+    assert_eq!(
+        print_value(&outcome),
+        "nil",
+        "continuing after a nested redisplay must abort the outer pass to top-level"
+    );
+    assert_eq!(
+        print_value(&main.eval_str("r4-may-continue").unwrap()),
+        "nil",
+        "debugger-may-continue is nil when entered during redisplay"
+    );
     let seen = main.eval_str("(reverse r4-seen)").unwrap();
     assert_eq!(
         print_value(&seen),
@@ -354,12 +362,89 @@ fn enter_debugger(
     context.call_debugger(vec![Value::symbol("debug")])
 }
 
+fn redisplay_transaction_active_p(
+    context: &mut Context,
+    _args: Vec<Value>,
+) -> crate::emacs_core::error::EvalResult {
+    Ok(Value::bool_val(context.gnu_redisplay_transaction_active()))
+}
+
+/// B2 concurrency regression: when main enters `call_debugger` during its
+/// redisplay, a worker starts a redisplay and parks mid-pass, and main
+/// continues from the debugger (aborting main's outer `RedisplayTransaction`
+/// via `top-level`), main's `RedisplayTransaction::drop` MUST NOT clear the
+/// worker's active transaction marker. When the worker resumes, it still sees
+/// `gnu_redisplay_transaction_active() == true`, and a nested `(redisplay t)`
+/// from its own `pre-redisplay-function` returns immediately without recursing.
+#[test]
+fn main_debugger_abort_does_not_clear_parked_workers_active_transaction() {
+    let mut main = started_green(|main| {
+        main.register_subr(SubrSpec::new(
+            "r4-enter-debugger",
+            NativeFn::ContextVec(enter_debugger),
+            SubrArity::new(0, Some(0)),
+        ));
+        main.register_subr(SubrSpec::new(
+            "r4-tx-active-p",
+            NativeFn::ContextVec(redisplay_transaction_active_p),
+            SubrArity::new(0, Some(0)),
+        ));
+    });
+    main.install_frontend_redisplay_painting(|_| record_frontend_pass());
+    let form = r#"(progn
+      (defvar b2-worker nil)
+      (defvar b2-w-parked nil)
+      (defvar b2-w-go nil)
+      (defvar b2-w-pre-calls 0)
+      (defvar b2-w-active-after-main-drop 'unset)
+      (defvar b2-entered nil)
+      (setq debugger
+            (lambda (&rest _)
+              (setq b2-worker
+                    (make-thread
+                     (lambda ()
+                       (let ((r4-v 'worker))
+                         (redisplay t)))))
+              (while (not b2-w-parked)
+                (thread-yield))
+              'dbg-continue))
+      (setq pre-redisplay-function
+            (lambda (_w)
+              (if (eq (current-thread) main-thread)
+                  (unless b2-entered
+                    (setq b2-entered t)
+                    (r4-enter-debugger))
+                (setq b2-w-pre-calls (1+ b2-w-pre-calls))
+                (when (= b2-w-pre-calls 1)
+                  (setq b2-w-parked t)
+                  (while (not b2-w-go)
+                    (thread-yield))
+                  (setq b2-w-active-after-main-drop (r4-tx-active-p))
+                  ;; Must NOT recurse if active remained owned by worker.
+                  (let ((inhibit-redisplay nil))
+                    (redisplay t))))))
+      (let ((outer (catch 'top-level (redisplay t) 'finished)))
+        (setq b2-w-go t)
+        (thread-join b2-worker)
+        (list :outer outer
+              :w-pre-calls b2-w-pre-calls
+              :w-active-after-drop b2-w-active-after-main-drop
+              :active-after-join (r4-tx-active-p))))"#;
+    let value = main.eval_str(form).unwrap();
+    assert_eq!(
+        print_value(&value),
+        "(:outer nil :w-pre-calls 1 :w-active-after-drop t :active-after-join nil)",
+        "main's unwound transaction must not clear the parked worker's active owner"
+    );
+}
+
 /// R4 review SF2: the recursive-edit / minibuffer entry
 /// (`run_exit_wrapped_command_loop`, GNU `recursive_edit_1` keyboard.c:739)
 /// releases the World redisplay marker. Main's `pre-redisplay-function`
 /// enters `recursive-edit`; the first command inside it has a worker
 /// redisplay (its hook must run: the marker no longer names main), the
-/// second exits the recursive edit.
+/// second exits the recursive edit, and `dsafe__call` aborts the interrupted
+/// outer pass to `top-level` because `redisplay_counter` changed.
 #[test]
 fn a_recursive_edit_inside_main_redisplay_releases_the_marker() {
     let mut main = started_green(|_| ());
@@ -380,7 +465,15 @@ fn a_recursive_edit_inside_main_redisplay_releases_the_marker() {
                      (recursive-edit)))))",
     )
     .unwrap();
-    main.eval_str("(redisplay t)").unwrap();
+    main.command_loop_mut().recursive_depth = 1;
+    let outcome = main
+        .eval_str("(catch 'top-level (redisplay t) 'finished)")
+        .unwrap();
+    assert_eq!(
+        print_value(&outcome),
+        "nil",
+        "dsafe__call must abort the interrupted outer pass to top-level after nested redisplay"
+    );
     let seen = main.eval_str("(reverse r4-seen)").unwrap();
     assert_eq!(
         print_value(&seen),

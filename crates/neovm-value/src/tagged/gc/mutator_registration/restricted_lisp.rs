@@ -718,6 +718,16 @@ fn recv<T>(rx: &Receiver<T>) -> T {
         .unwrap_or_else(|error| panic!("owner channel closed: {error}"))
 }
 
+struct PoisonOnUnwind<'a>(&'a Registry);
+
+impl Drop for PoisonOnUnwind<'_> {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            self.0.poison();
+        }
+    }
+}
+
 fn retry_rv<T>(op: impl FnMut() -> Result<T, RendezvousError>) -> T {
     contention::retry(Deadline::contention(), op, contention::rendezvous)
         .unwrap_or_else(|error| panic!("rendezvous: {error:?}"))
@@ -3141,7 +3151,7 @@ impl<'body, 'heap, K: crate::tagged::gc::mutator_registration::EraKeeper> Sessio
             assert!(!seen[index], "duplicate ready");
             seen[index] = true;
         }
-        let mut stopped = self.era.stop().unwrap();
+        let mut stopped = retry_rv(|| self.era.stop());
         let epoch = stopped.epoch().get();
         assert_eq!(epoch, self.next_epoch, "reclaim epoch");
         self.next_epoch += 1;
@@ -3215,6 +3225,7 @@ fn overlap_lists<H: HostParts>(host: &mut H, owners: usize) {
     let overlap = Overlap::new(owners, true);
     with_admitted(host, |era, generational, nil, _one, roots| {
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &overlap.abort,
@@ -3454,6 +3465,7 @@ fn a6_runtime_refuses_foreign_cons_without_writing<H: HostParts>(host: &mut H) {
     with_admitted(host, |era, _generational, nil, one, roots| {
         let (report_tx, report_rx) = channel();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &abort,
@@ -3495,7 +3507,7 @@ fn a6_runtime_refuses_foreign_cons_without_writing<H: HostParts>(host: &mut H) {
             assert_eq!(car, Some(1));
             assert_eq!(recv(&ready_rx), 0);
             let mut next_epoch = 1u64;
-            let mut stopped = era.stop().unwrap();
+            let mut stopped = retry_rv(|| era.stop());
             assert_eq!(stopped.epoch().get(), next_epoch);
             next_epoch += 1;
             let _ = next_epoch;
@@ -3518,6 +3530,7 @@ fn a6_arithmetic_matches_gnu_oracle<H: HostParts>(host: &mut H) {
     let oracle = oracle_lines();
     with_admitted(host, |era, _generational, nil, _one, roots| {
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &abort,
@@ -3564,7 +3577,7 @@ fn a6_arithmetic_matches_gnu_oracle<H: HostParts>(host: &mut H) {
             let end = recv(&end_rx);
             assert_eq!(end.lines, oracle[..8]);
             assert_eq!(recv(&ready_rx), 0);
-            let mut stopped = era.stop().unwrap();
+            let mut stopped = retry_rv(|| era.stop());
             assert_eq!(stopped.epoch().get(), 1);
             era.return_cons_storage(&stopped).unwrap();
             assert!(era.collect_stopped(&mut stopped, roots).unwrap().major);
@@ -4003,6 +4016,7 @@ fn run_ht_session<H: HostParts>(
         era.start_cons_storage()
             .unwrap_or_else(|error| panic!("cons catalog: {error:?}"));
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &abort,
@@ -4042,7 +4056,7 @@ fn run_ht_session<H: HostParts>(
             scope.spawn(move || launch.run());
             let end = recv(&end_rx);
             assert_eq!(recv(&ready_rx), 0);
-            let mut stopped = era.stop().unwrap();
+            let mut stopped = retry_rv(|| era.stop());
             assert_eq!(stopped.epoch().get(), 1);
             era.return_cons_storage(&stopped).unwrap();
             assert!(era.collect_stopped(&mut stopped, roots).unwrap().major);
@@ -4266,6 +4280,7 @@ fn a6_ht_user_test_refuses_mutation_inside_the_test<H: HostParts>(host: &mut H) 
         era.start_cons_storage()
             .unwrap_or_else(|error| panic!("cons catalog: {error:?}"));
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &abort,
@@ -4313,7 +4328,7 @@ fn a6_ht_user_test_refuses_mutation_inside_the_test<H: HostParts>(host: &mut H) 
             );
             assert_eq!(recv(&ready_rx), 0);
             let mut next_epoch = 1u64;
-            let mut stopped = era.stop().unwrap();
+            let mut stopped = retry_rv(|| era.stop());
             assert_eq!(stopped.epoch().get(), next_epoch);
             next_epoch += 1;
             let _ = next_epoch;
@@ -4428,6 +4443,7 @@ fn a6_ht_lease_mints_from_a_live_run_access<H: HostParts>(host: &mut H) {
         era.start_cons_storage()
             .unwrap_or_else(|error| panic!("cons catalog: {error:?}"));
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &abort,
@@ -4507,7 +4523,7 @@ fn a6_ht_lease_mints_from_a_live_run_access<H: HostParts>(host: &mut H) {
                 "the read-back sees the edit"
             );
             assert_eq!(recv(&ready_rx), 0);
-            let mut stopped = era.stop().unwrap();
+            let mut stopped = retry_rv(|| era.stop());
             assert_eq!(stopped.epoch().get(), 1);
             era.return_cons_storage(&stopped).unwrap();
             assert!(era.collect_stopped(&mut stopped, roots).unwrap().major);
@@ -4526,6 +4542,7 @@ fn a6_nonallocating_sum_loop<H: HostParts>(host: &mut H) {
     let oracle = oracle_lines();
     with_admitted(host, |era, _generational, nil, _one, roots| {
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &overlap.abort,
@@ -4813,6 +4830,7 @@ fn tp_drive<H: HostParts>(
     with_admitted(host, |era, generational, nil, _one, roots| {
         assert!(generational, "row must record the heap mode it ran under");
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &overlap.abort,
@@ -4863,7 +4881,7 @@ fn tp_drive<H: HostParts>(
             for _ in 0..owners {
                 recv(&session.ready_rx);
             }
-            let mut stopped = session.era.stop().unwrap();
+            let mut stopped = retry_rv(|| session.era.stop());
             assert_eq!(stopped.epoch().get(), session.next_epoch, "reclaim epoch");
             session.next_epoch += 1;
             session.era.return_cons_storage(&stopped).unwrap();
@@ -5081,6 +5099,7 @@ fn run_ht_overlap_session<H: HostParts>(
         era.start_cons_storage()
             .unwrap_or_else(|error| panic!("cons catalog: {error:?}"));
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &abort,
@@ -5129,7 +5148,7 @@ fn run_ht_overlap_session<H: HostParts>(
             drop(retired_tx);
             let ends = gather(&end_rx, n, |end| end.index);
             let _readies = gather(&ready_rx, n, |index| *index);
-            let mut stopped = era.stop().unwrap();
+            let mut stopped = retry_rv(|| era.stop());
             assert_eq!(stopped.epoch().get(), 1);
             era.return_cons_storage(&stopped).unwrap();
             assert!(era.collect_stopped(&mut stopped, roots).unwrap().major);
@@ -5653,6 +5672,7 @@ fn a6_ht_user_test_revalidates_under_another_owner<H: HostParts>(host: &mut H) {
         era.start_cons_storage()
             .unwrap_or_else(|error| panic!("cons catalog: {error:?}"));
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &abort,
@@ -5743,7 +5763,7 @@ fn a6_ht_user_test_revalidates_under_another_owner<H: HostParts>(host: &mut H) {
             drop(retired_tx);
             let ends = gather(&end_rx, 1, |end| end.index);
             let _readies = gather(&ready_rx, 2, |index| *index);
-            let mut stopped = era.stop().unwrap();
+            let mut stopped = retry_rv(|| era.stop());
             assert_eq!(stopped.epoch().get(), 1);
             era.return_cons_storage(&stopped).unwrap();
             assert!(era.collect_stopped(&mut stopped, roots).unwrap().major);
@@ -5893,6 +5913,7 @@ fn a6_ht_sealed_edit_triggers_jit_switch_stale_shim<H: HostParts>(host: &mut H) 
         era.start_cons_storage()
             .unwrap_or_else(|error| panic!("cons catalog: {error:?}"));
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &abort,
@@ -5945,7 +5966,7 @@ fn a6_ht_sealed_edit_triggers_jit_switch_stale_shim<H: HostParts>(host: &mut H) 
                     .unwrap_or_else(|_| panic!("retired channel closed"));
             });
             assert_eq!(recv(&ready_rx), 0, "fill owner frozen");
-            let mut stopped = era.stop().unwrap();
+            let mut stopped = retry_rv(|| era.stop());
             assert_eq!(stopped.epoch().get(), 1);
             era.return_cons_storage(&stopped).unwrap();
             assert!(era.collect_stopped(&mut stopped, roots).unwrap().major);
@@ -6006,6 +6027,7 @@ fn a6_ht_sealed_edit_triggers_jit_switch_stale_shim<H: HostParts>(host: &mut H) 
         era.start_cons_storage()
             .unwrap_or_else(|error| panic!("cons catalog: {error:?}"));
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let _panic = PanicFlag {
                 registry: era.registry(),
                 abort: &abort,
@@ -6092,7 +6114,7 @@ fn a6_ht_sealed_edit_triggers_jit_switch_stale_shim<H: HostParts>(host: &mut H) 
                     .unwrap_or_else(|_| panic!("retired channel closed"));
             });
             assert_eq!(recv(&ready_rx), 0, "corrupt owner frozen");
-            let mut stopped = era.stop().unwrap();
+            let mut stopped = retry_rv(|| era.stop());
             assert_eq!(stopped.epoch().get(), 1);
             era.return_cons_storage(&stopped).unwrap();
             assert!(era.collect_stopped(&mut stopped, roots).unwrap().major);

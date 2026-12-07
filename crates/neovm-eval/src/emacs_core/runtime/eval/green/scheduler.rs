@@ -57,8 +57,9 @@ pub(crate) enum ParallelWaitOutcome {
 }
 
 /// A Lisp thread's identity in the scheduler.
+#[doc(hidden)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum ThreadKey {
+pub enum ThreadKey {
     /// The thread the World started on (GNU's `main-thread`).
     Main,
     Worker(NonZeroU64),
@@ -544,6 +545,10 @@ pub(super) enum ServiceReturn {
         key: HostRequestKey,
         baton: TurnRight,
     },
+    /// Main's `transfer_era` selected another native wake directly for Main
+    /// (e.g. a queued sibling parallel host request) after completing a
+    /// parallel host request.
+    WakeNext(Wake),
 }
 
 /// Metadata prepared while the registry still owns its linear slice. It is
@@ -1312,6 +1317,13 @@ pub(crate) struct EraLink {
     /// in `GroupPort::await_world()`.
     port: Option<GroupPort>,
     turn: GroupTurn,
+    /// Set by a `thread-yield` that found a parallel owner parked on the
+    /// stop this interval holds ([`Control::yield_peer_ready_or_parked`]);
+    /// the next era transfer consumes it and gives the interval back once
+    /// (Case (ii)). One-shot on purpose: a busy owner parks on every stop the
+    /// keeper takes for Main, so a standing "owner parked" condition would
+    /// hand every switch point back and Main would never keep a turn.
+    yield_to_parked_owner: bool,
 }
 
 impl std::fmt::Debug for EraLink {
@@ -1339,8 +1351,15 @@ enum EraState {
     EraOpen(EraLink),
 }
 
+struct ParallelHostRequestEntry {
+    target: super::host_service::ParallelTarget,
+    request: Option<crate::host_effect::contracts::OwnedNativeData>,
+    defers_cancellation: bool,
+    target_signal_deferred: bool,
+}
+
 #[derive(Default)]
-struct ControlState {
+pub(super) struct ControlState {
     // Participants registered with Green `Control` (E5.3 D1): Baton threads
     // hold a single-slot `SyncSender<Wake>` channel; parallel owners hold a
     // `ParallelParticipant` (`OwnerWake` + `SignalHint`) and never enter the
@@ -1361,6 +1380,15 @@ struct ControlState {
     services: BTreeMap<HostRequestKey, ServiceMetadata>,
     pending_services: VecDeque<HostRequestKey>,
     pending_acquires: VecDeque<NativeAcquire>,
+    /// Strictly `Send` host-root records for hosted parallel owners
+    /// (`PARALLEL-IN-HOSTED-r6` §2.5.1 N3). Never locked by GC.
+    host_roots: super::host_service::HostRootRecords,
+    /// Active parallel host requests awaiting or undergoing Main service.
+    parallel_host_requests: BTreeMap<HostRequestKey, ParallelHostRequestEntry>,
+    /// Terminal settlements awaiting acknowledgement by their parallel owners.
+    parallel_host_settlements: BTreeMap<HostRequestKey, super::host_service::NativeSettlement>,
+    /// Monotonic per-submission `SerialTurnId` sequence for parallel host hops.
+    next_serial_turn_id: u64,
     main_os_thread: Option<std::thread::ThreadId>,
     /// Test-only (S3b.1 hop-roots): the next served requester is made
     /// runnable instead of receiving the Baton directly, so a runnable main
@@ -1380,6 +1408,16 @@ struct ControlState {
     /// cannot keep Main from reading its C-g. A later press moves the epoch
     /// and earns a fresh offer.
     quit_offered_epoch: Option<u32>,
+    /// Runnable peers already offered `quit_offered_epoch`, so when multiple
+    /// peers are runnable (e.g. Thread A holding `inhibit-quit = t` and Thread B
+    /// ready to catch `(quit)`), Main offers each peer a turn before claiming
+    /// the epoch itself (#18052).
+    quit_offered_peers: Vec<ThreadKey>,
+    /// True while Main is sitting idle in `read_char` (not executing a Lisp
+    /// command, timer, filter, sentinel, or redisplay `:eval`). Combined with
+    /// `physical[Main]` and `waits[Main]` into the single lock-free
+    /// `main_owns_keyboard_quit` word (#18052 F5/F6/F7).
+    main_idle_in_read_char: bool,
     /// Test-only targeted quit requests aimed at a specific owner from a
     /// scheduler callback that only holds `Arc<Control>` (no `Context`). The
     /// target owner transfers its entry into `ThreadManager`'s existing
@@ -1577,6 +1615,14 @@ pub(crate) struct Control {
     /// Lock-free mirror of `ControlState::parallel_participant_count()` for
     /// `BetweenCommands` Q-B fairness checks (0 when no parallel owner is live).
     parallel_count: Arc<std::sync::atomic::AtomicUsize>,
+    /// Lock-free mirror of whether Main currently owns keyboard `C-g`
+    /// (`!main_idle_in_read_char && physical[Main] == Running &&
+    /// waits[Main] in {Runnable, ParallelActive}`). Synced on every
+    /// `ControlStateGuard` drop and before every `Condvar::wait`, and also
+    /// mirrored onto `quit_request_mirror` so non-Main owners and `quit-flag`
+    /// forwarding pay one atomic load and zero `Control` mutex locks (#18052 F7).
+    main_owns_keyboard_quit_fast: std::sync::atomic::AtomicBool,
+    quit_request_mirror: OnceLock<neovm_value::quit::QuitRequest>,
     /// Test-only: runs between a quit claim's observation and its take, so a
     /// row can land a press in that window and prove the claim re-decides.
     #[cfg(any(test, feature = "test-support"))]
@@ -1708,6 +1754,48 @@ impl Drop for HostServiceTurnScope<'_> {
             .host_service_depth
             .fetch_sub(1, std::sync::atomic::Ordering::Release);
         HOST_SERVICE_TURNS_ANYWHERE.fetch_sub(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// RAII guard over `Control::state` that mirrors `compute_main_owns_keyboard_quit`
+/// lock-free onto `Control::main_owns_keyboard_quit_fast` and `QuitRequest`
+/// whenever the lock is released (Drop or Condvar::wait), so non-Main owners
+/// never drift out of sync and never acquire the `Control` mutex on quit polls
+/// (#18052 F7).
+pub(super) struct ControlStateGuard<'a> {
+    control: &'a Control,
+    guard: Option<MutexGuard<'a, ControlState>>,
+}
+
+impl<'a> ControlStateGuard<'a> {
+    fn into_raw_synced(mut self) -> MutexGuard<'a, ControlState> {
+        let guard = self.guard.take().expect("ControlStateGuard still held");
+        self.control.sync_main_owns_keyboard_quit(&guard);
+        guard
+    }
+}
+
+impl std::ops::Deref for ControlStateGuard<'_> {
+    type Target = ControlState;
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        self.guard.as_ref().expect("ControlStateGuard still held")
+    }
+}
+
+impl std::ops::DerefMut for ControlStateGuard<'_> {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.guard.as_mut().expect("ControlStateGuard still held")
+    }
+}
+
+impl Drop for ControlStateGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(guard) = self.guard.take() {
+            self.control.sync_main_owns_keyboard_quit(&guard);
+        }
     }
 }
 
@@ -1935,10 +2023,88 @@ impl Control {
             .collect()
     }
 
-    pub fn state(&self) -> MutexGuard<'_, ControlState> {
+    pub(super) fn state(&self) -> ControlStateGuard<'_> {
         // Every update is a few map/queue operations that leave the state
         // consistent; a panic while holding the lock cannot tear it.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        ControlStateGuard {
+            control: self,
+            guard: Some(self.state.lock().unwrap_or_else(PoisonError::into_inner)),
+        }
+    }
+
+    #[inline]
+    fn compute_main_owns_keyboard_quit(state: &ControlState) -> bool {
+        !state.main_idle_in_read_char
+            && state.physical.get(&ThreadKey::Main) == Some(&OwnerLocation::Running)
+            && matches!(
+                state.waits.get(&ThreadKey::Main),
+                Some(Wait::Runnable | Wait::ParallelActive)
+            )
+    }
+
+    #[inline]
+    fn sync_main_owns_keyboard_quit(&self, state: &ControlState) {
+        let owns = Self::compute_main_owns_keyboard_quit(state);
+        self.main_owns_keyboard_quit_fast
+            .store(owns, std::sync::atomic::Ordering::Release);
+        if let Some(req) = self.quit_request_mirror.get() {
+            req.set_main_owns_keyboard_quit(owns);
+        }
+    }
+
+    /// Attach the World's shared `QuitRequest` so every `Control` state
+    /// transition mirrors `main_owns_keyboard_quit` lock-free onto it.
+    /// Stores an untagged cell clone so `Control` holds only the shared
+    /// `QuitRequestCell` with zero owner/idle tag bits (#18052 NIT 5).
+    pub(crate) fn attach_quit_request(&self, request: neovm_value::quit::QuitRequest) {
+        let _ = self.quit_request_mirror.set(request.untagged_cell_clone());
+        let state = self.state();
+        self.sync_main_owns_keyboard_quit(&state);
+    }
+
+    /// Mark whether Main is idle inside `read_char` (not executing Lisp).
+    /// Returns the previous value for RAII restoration.
+    pub(crate) fn set_main_idle_in_read_char(&self, idle: bool) -> bool {
+        let mut state = self.state();
+        let prev = state.main_idle_in_read_char;
+        state.main_idle_in_read_char = idle;
+        prev
+    }
+
+    /// Whether KEY is currently an actively running parallel owner.
+    pub(crate) fn is_parallel_active(&self, key: ThreadKey) -> bool {
+        matches!(self.state().waits.get(&key), Some(Wait::ParallelActive))
+    }
+
+    fn wait_metadata_changed<'a>(
+        &'a self,
+        mut state: ControlStateGuard<'a>,
+    ) -> ControlStateGuard<'a> {
+        let raw = state.into_raw_synced();
+        let next = self
+            .metadata_changed
+            .wait(raw)
+            .unwrap_or_else(PoisonError::into_inner);
+        ControlStateGuard {
+            control: self,
+            guard: Some(next),
+        }
+    }
+
+    fn wait_metadata_changed_timeout<'a>(
+        &'a self,
+        mut state: ControlStateGuard<'a>,
+        dur: std::time::Duration,
+    ) -> ControlStateGuard<'a> {
+        let raw = state.into_raw_synced();
+        let (next, _) = self
+            .metadata_changed
+            .wait_timeout(raw, dur)
+            .unwrap_or_else(PoisonError::into_inner);
+        ControlStateGuard {
+            control: self,
+            guard: Some(next),
+        }
     }
 
     pub(crate) fn reserve_service(
@@ -2387,10 +2553,7 @@ impl Control {
                 self.send_wake(ThreadKey::Main, Self::native_wake(turn, baton));
                 return Ok(ServiceTransfer::Dispatched);
             }
-            state = self
-                .metadata_changed
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
+            state = self.wait_metadata_changed(state);
         }
     }
 
@@ -3036,7 +3199,7 @@ impl Control {
     /// `Some((_, Some(deadline)))` from `Self::pick(&mut state)`.
     fn finish_native_release(
         &self,
-        mut state: MutexGuard<'_, ControlState>,
+        mut state: ControlStateGuard<'_>,
         baton: TurnRight,
         after_drop: impl FnOnce(),
     ) -> ReleasedNativeWait {
@@ -3560,10 +3723,7 @@ impl Control {
                 drop(state);
                 return Ok(ServiceTransfer::Deferred(baton));
             }
-            state = self
-                .metadata_changed
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
+            state = self.wait_metadata_changed(state);
         }
     }
 
@@ -4370,6 +4530,20 @@ impl Control {
             || Self::selects_excluding(&state, me) > 0
     }
 
+    /// Whether any peer other than ME is currently `Wait::ParallelActive`.
+    /// Fast-paths to `false` with a single lock-free load when no parallel
+    /// owners are live.
+    #[inline]
+    pub(crate) fn has_parallel_active_peer(&self, me: ThreadKey) -> bool {
+        if self.live_parallel_participant_count_fast() == 0 {
+            return false;
+        }
+        self.state()
+            .waits
+            .iter()
+            .any(|(&key, wait)| key != me && matches!(wait, Wait::ParallelActive))
+    }
+
     /// Whether a thread other than ME is currently `Wait::Runnable` (actively
     /// running/yielding Lisp rather than blocked or sleeping in select).
     pub(crate) fn has_runnable_peer(&self, me: ThreadKey) -> bool {
@@ -4385,17 +4559,27 @@ impl Control {
     /// holder's `maybe_quit` drains the press, keyboard.c:3836). A parked
     /// owner (`Mutex`, `Condition`, `Join`, `ParallelSelect`, `Native`,
     /// `HostRequest`) is not: it polls nothing until woken.
-    pub(crate) fn first_runnable_excluding(
+    pub(crate) fn first_runnable_excluding_offered(
         state: &ControlState,
         me: ThreadKey,
+        offered: &[ThreadKey],
     ) -> Option<ThreadKey> {
         state
             .waits
             .iter()
             .find(|(key, wait)| {
-                **key != me && matches!(**wait, Wait::Runnable | Wait::ParallelActive)
+                **key != me
+                    && !offered.contains(key)
+                    && matches!(**wait, Wait::Runnable | Wait::ParallelActive)
             })
             .map(|(key, _)| *key)
+    }
+
+    pub(crate) fn first_runnable_excluding(
+        state: &ControlState,
+        me: ThreadKey,
+    ) -> Option<ThreadKey> {
+        Self::first_runnable_excluding_offered(state, me, &[])
     }
 
     /// Who owns the pending C-g presses, decided once by an idle reader.
@@ -4424,14 +4608,26 @@ impl Control {
     ) -> QuitClaim {
         let mut state = self.state();
         loop {
-            let seen = request.observe();
-            if seen.pending == 0 {
+            let Some((seen, _owned)) = request.observe_owned() else {
                 return QuitClaim::Nothing;
+            };
+            if state.quit_offered_epoch != Some(seen.epoch) {
+                state.quit_offered_peers.clear();
             }
-            if let Some(peer) = Self::first_runnable_excluding(&state, me)
-                && state.quit_offered_epoch != Some(seen.epoch)
+            if let Some(peer) =
+                Self::first_runnable_excluding_offered(&state, me, &state.quit_offered_peers)
             {
-                state.quit_offered_epoch = Some(seen.epoch);
+                // An actively running `Wait::ParallelActive` owner owns the
+                // pending C-g until it consumes it or parks/exits out of
+                // `Wait::ParallelActive` — never exclude it on a timer or
+                // offer count (GNU `eval.c:1887-1895`, #18352 item 4).
+                // Only Baton `Wait::Runnable` peers (which explicitly yielded
+                // via `thread-yield` or `green_yield`) participate in the
+                // per-epoch round-robin offer list.
+                if state.waits.get(&peer) != Some(&Wait::ParallelActive) {
+                    state.quit_offered_epoch = Some(seen.epoch);
+                    state.quit_offered_peers.push(peer);
+                }
                 return QuitClaim::PeerOwns(peer);
             }
             #[cfg(any(test, feature = "test-support"))]
@@ -4443,7 +4639,7 @@ impl Control {
             {
                 hook();
             }
-            match request.take_if_epoch(seen.epoch) {
+            match request.take_owned_if_epoch(seen.epoch) {
                 Some(0) => return QuitClaim::Nothing,
                 Some(presses) => return QuitClaim::MainOwns { presses },
                 // A press landed after the observation: decide again against
@@ -4451,6 +4647,22 @@ impl Control {
                 None => continue,
             }
         }
+    }
+
+    /// Whether `ThreadKey::Main` is currently running Lisp (and NOT idle in
+    /// `read_char` / `Wait::Select`, blocked in `Wait::Join` / `Wait::Mutex` /
+    /// `Wait::Condition`, or yielded on the Baton).
+    ///
+    /// Closed C-g target rule (`#18095` / `#18096` / `#18099` / `#18100`):
+    /// - Single source of truth: derived from `!main_idle_in_read_char &&
+    ///   physical[Main] == Running && waits[Main] in {Runnable, ParallelActive}`
+    ///   and mirrored lock-free onto `main_owns_keyboard_quit_fast` +
+    ///   `QuitRequest::main_owns_keyboard_quit` on every `ControlStateGuard`
+    ///   drop / condvar wait (zero mutex locks per poll, #18052 F7).
+    #[inline]
+    pub(crate) fn main_owns_keyboard_quit(&self) -> bool {
+        self.main_owns_keyboard_quit_fast
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Install the test-only hook that runs between a quit claim's
@@ -4486,6 +4698,27 @@ impl Control {
     /// off the CPU. Preserve FIFO order: only readiness changes queue state.
     pub(crate) fn yield_peer_ready(&self, me: ThreadKey) -> bool {
         self.yield_peer_ready_at(me, Instant::now())
+    }
+
+    /// [`Self::yield_peer_ready`] for an explicit `thread-yield`: also true
+    /// when a parallel owner is parked on the stop the open era's interval
+    /// holds (`RingWaiter::owner_parked`). GNU's `thread-yield` lets another
+    /// thread run (thread.c `thread_yield_callback`); such an owner runs again
+    /// only once the interval ends, so this marks the era for one hand-back
+    /// that the next era transfer consumes (`EraLink::yield_to_parked_owner`).
+    /// Main's quit polls and its blocking waits do not come here.
+    pub(crate) fn yield_peer_ready_or_parked(&self, me: ThreadKey) -> bool {
+        if self.yield_peer_ready(me) {
+            return true;
+        }
+        let mut state = self.state();
+        match &mut state.era {
+            EraState::EraOpen(era) if era.waiter.owner_parked() => {
+                era.yield_to_parked_owner = true;
+                true
+            }
+            EraState::EraOpen(_) | EraState::SoloActive | EraState::SoloSurrendered => false,
+        }
     }
 
     pub(crate) fn yield_peer_ready_at(&self, me: ThreadKey, now: Instant) -> bool {
@@ -4716,6 +4949,15 @@ impl Control {
                 // `Control::close()` during runtime teardown MUST wake sleeping
                 // parallel owners promptly (`E6-P4-I2(a)` retire-by-wake).
                 Some(Wait::ParallelSelect { .. }) if state.closing => {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(state, key, Wait::ParallelActive);
+                    wake.wake();
+                    false
+                }
+                // `Control::close()` MUST also wake parallel owners parked in
+                // `Wait::HostRequest(_)` so shutdown unwinds cleanly without
+                // hanging (`PARALLEL-IN-HOSTED-r6` §2.4).
+                Some(Wait::HostRequest(_)) if state.closing => {
                     let wake = parallel.wake.clone();
                     Self::set_wait(state, key, Wait::ParallelActive);
                     wake.wake();
@@ -5287,13 +5529,15 @@ impl Control {
             requester: Some(requester),
             port: Some(port),
             turn: GroupTurn::Idle,
+            yield_to_parked_owner: false,
         });
         Ok(())
     }
 
     /// Lock-free clone of the open era's `RingWaiter` handle for Main's `nmjit`
-    /// safepoint poll (`S1`), falling back to `self.state()` only after era reuse.
-    #[cfg(feature = "jit")]
+    /// safepoint poll (`S1`) and for each parallel owner's park count
+    /// (`ChannelPort::with_park_waiter`), falling back to `self.state()` only
+    /// after era reuse.
     pub(crate) fn era_ring_waiter_handle(&self) -> Option<Arc<RingWaiter>> {
         if !self
             .era_waiter_reused
@@ -5479,11 +5723,7 @@ impl Control {
                 return false;
             }
             let remaining = deadline.saturating_duration_since(now);
-            let (guard, _result) = self
-                .metadata_changed
-                .wait_timeout(state, remaining)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state = guard;
+            state = self.wait_metadata_changed_timeout(state, remaining);
         }
         true
     }
@@ -6069,11 +6309,7 @@ impl Control {
                             // drop the last Baton while native settlements and
                             // their parked roots remain live. Keep it out of
                             // Lisp until the driver's acquire is announced.
-                            drop(
-                                self.metadata_changed
-                                    .wait(state)
-                                    .unwrap_or_else(PoisonError::into_inner),
-                            );
+                            drop(self.wait_metadata_changed(state));
                             continue;
                         }
                         return PickNext::NoRunnable(Self::verify_invariants(&state));
@@ -6095,11 +6331,10 @@ impl Control {
                 if let Some((key, None)) = Self::pick(&mut state) {
                     return PickNext::Owner(NextOwner::Resume(key));
                 }
-                drop(
-                    self.metadata_changed
-                        .wait_timeout(state, deadline.saturating_duration_since(Instant::now()))
-                        .unwrap_or_else(PoisonError::into_inner),
-                );
+                drop(self.wait_metadata_changed_timeout(
+                    state,
+                    deadline.saturating_duration_since(Instant::now()),
+                ));
                 false
             };
             if activity {
@@ -6451,10 +6686,7 @@ impl Control {
                 floor
             };
             let wait_step = remaining.min(floor);
-            let _ = self
-                .metadata_changed
-                .wait_timeout(state, wait_step)
-                .unwrap_or_else(PoisonError::into_inner);
+            let _ = self.wait_metadata_changed_timeout(state, wait_step);
             waited_once = true;
         }
 
@@ -6518,7 +6750,11 @@ impl Control {
             let step = {
                 let mut state = self.state();
                 let eligible_now = self.has_eligible_owner_now(&mut state);
-                if self.era_ring_waiter(&state) {
+                let yield_to_parked = match &mut state.era {
+                    EraState::EraOpen(era) => std::mem::take(&mut era.yield_to_parked_owner),
+                    EraState::SoloActive | EraState::SoloSurrendered => false,
+                };
+                if self.era_ring_waiter(&state) || yield_to_parked {
                     if eligible_now {
                         let EraState::EraOpen(era) = &mut state.era else {
                             std::process::abort();
@@ -6733,14 +6969,10 @@ impl Control {
                         {
                             continue;
                         }
-                        drop(
-                            self.metadata_changed
-                                .wait_timeout(
-                                    state,
-                                    deadline.saturating_duration_since(Instant::now()),
-                                )
-                                .unwrap_or_else(PoisonError::into_inner),
-                        );
+                        drop(self.wait_metadata_changed_timeout(
+                            state,
+                            deadline.saturating_duration_since(Instant::now()),
+                        ));
                         false
                     };
                     if activity {
@@ -6753,11 +6985,7 @@ impl Control {
                     {
                         continue;
                     }
-                    drop(
-                        self.metadata_changed
-                            .wait(state)
-                            .unwrap_or_else(PoisonError::into_inner),
-                    );
+                    drop(self.wait_metadata_changed(state));
                 }
                 Action::CheckDeadlock => {
                     // D8 (Q2a): BEFORE check under lock -> IdleQuery outside
@@ -6805,11 +7033,7 @@ impl Control {
                     {
                         continue;
                     }
-                    drop(
-                        self.metadata_changed
-                            .wait_timeout(state, DEADLOCK_POLL)
-                            .unwrap_or_else(PoisonError::into_inner),
-                    );
+                    drop(self.wait_metadata_changed_timeout(state, DEADLOCK_POLL));
                 }
             }
         }
@@ -6842,6 +7066,18 @@ impl Control {
     pub fn close(&self) {
         let mut state = self.state();
         state.closing = true;
+        state.host_roots.begin_closing();
+        let pending_parallel = std::mem::take(&mut state.parallel_host_requests);
+        for (key, _) in pending_parallel {
+            state.pending_services.retain(|k| *k != key);
+            state.services.remove(&key);
+            state.parallel_host_settlements.entry(key).or_insert(
+                super::host_service::NativeSettlement::Completed(
+                    super::host_service::NativeOutcome::HostClosed,
+                ),
+            );
+            state.host_roots.mark_terminal(key);
+        }
         if let EraState::EraOpen(era) = &state.era {
             era.waiter.set_closing();
         }
@@ -6859,6 +7095,322 @@ impl Control {
         }
         drop(state);
         self.notify_select();
+    }
+
+    // =========================================================================
+    // Hosted parallel-owner host-service routing (`PARALLEL-IN-HOSTED-r6` §2.4-2.5)
+    // =========================================================================
+
+    /// Submit one typed host request from a hosted parallel owner holding a
+    /// `SerialTurn` (`HostOwnerAuthority`), atomically registering
+    /// `Wait::HostRequest(key)`, `OwnerLocation::Receiving`, `pending_services`,
+    /// and nudging Main (`HostServiceReady` + `notify_select`).
+    pub(super) fn submit_parallel_host_request(
+        &self,
+        authority: &super::host_service::HostOwnerAuthority<'_>,
+        owner: ThreadKey,
+        request: crate::host_effect::contracts::OwnedNativeData,
+    ) -> Result<
+        (super::host_service::ParallelTarget, HostRequestKey),
+        super::host_service::HostRootError,
+    > {
+        let (target, key) = {
+            let mut state = self.state();
+            if state.closing {
+                return Err(super::host_service::HostRootError::Closed);
+            }
+            let next_id = state
+                .next_serial_turn_id
+                .checked_add(1)
+                .ok_or(super::host_service::HostRootError::IdentityExhausted)?;
+            let turn = super::host_service::SerialTurnId::new(
+                NonZeroU64::new(next_id)
+                    .ok_or(super::host_service::HostRootError::IdentityExhausted)?,
+            );
+            let target = super::host_service::ParallelTarget::new(owner, turn);
+            let key = state
+                .host_roots
+                .prepare_parallel(authority, target, Vec::new())?;
+            state.next_serial_turn_id = next_id;
+            let defers_cancellation = request.defers_cancellation();
+            state.services.insert(
+                key,
+                ServiceMetadata {
+                    requester: owner,
+                    kind: ServiceKind::NativeHost,
+                    phase: ServicePhase::Reserved,
+                },
+            );
+            state.parallel_host_requests.insert(
+                key,
+                ParallelHostRequestEntry {
+                    target,
+                    request: Some(request),
+                    defers_cancellation,
+                    target_signal_deferred: false,
+                },
+            );
+            state.pending_services.push_back(key);
+            if let Some(parallel) = state
+                .participants
+                .get(&owner)
+                .and_then(Participant::as_parallel)
+            {
+                parallel.wake.clear();
+            }
+            Self::set_wait(&mut state, owner, Wait::HostRequest(key));
+            state.physical.insert(owner, OwnerLocation::Receiving);
+            Self::coalesce_request_locked(&mut state);
+            (target, key)
+        };
+        self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
+        self.notify_select();
+        Ok((target, key))
+    }
+
+    /// Roll back an unstarted parallel host request if pre-park detach failed
+    /// before giving back `SerialTurn`.
+    pub(crate) fn abort_unstarted_parallel_host_request(
+        &self,
+        owner: ThreadKey,
+        key: HostRequestKey,
+    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
+        let leases = {
+            let mut state = self.state();
+            state.pending_services.retain(|k| *k != key);
+            state.services.remove(&key);
+            state.parallel_host_requests.remove(&key);
+            state.parallel_host_settlements.remove(&key);
+            let leases = state.host_roots.abort_unstarted_and_take_leases(owner, key);
+            if state
+                .participants
+                .get(&owner)
+                .is_some_and(Participant::is_parallel)
+            {
+                Self::set_wait(&mut state, owner, Wait::ParallelActive);
+                state.physical.insert(owner, OwnerLocation::Running);
+            }
+            leases
+        };
+        self.notify_select();
+        leases
+    }
+
+    /// Block a detached parallel owner outside its `SerialTurn` until Main
+    /// settles `key` or `Control::close()` terminates the session.
+    pub(crate) fn wait_parallel_host_settlement(
+        &self,
+        owner: ThreadKey,
+        key: HostRequestKey,
+        wake: &OwnerWake,
+    ) -> ParallelWaitOutcome {
+        loop {
+            {
+                let mut state = self.state();
+                if state.parallel_host_settlements.contains_key(&key) {
+                    return ParallelWaitOutcome::Woken;
+                }
+                if state.closing {
+                    state.pending_services.retain(|k| *k != key);
+                    state.services.remove(&key);
+                    state.parallel_host_requests.remove(&key);
+                    state.parallel_host_settlements.entry(key).or_insert(
+                        super::host_service::NativeSettlement::Completed(
+                            super::host_service::NativeOutcome::HostClosed,
+                        ),
+                    );
+                    state.host_roots.mark_terminal(key);
+                    if state
+                        .participants
+                        .get(&owner)
+                        .is_some_and(Participant::is_parallel)
+                    {
+                        Self::set_wait(&mut state, owner, Wait::ParallelActive);
+                    }
+                    return ParallelWaitOutcome::Woken;
+                }
+            }
+            wake.wait();
+        }
+    }
+
+    /// Take the owned native request payload for Main's `OwnerReceive::serve`
+    /// if `key` belongs to a parallel owner (`None` for Green Baton requests).
+    pub(super) fn take_parallel_host_request(
+        &self,
+        key: HostRequestKey,
+    ) -> Option<crate::host_effect::contracts::OwnedNativeData> {
+        let mut state = self.state();
+        state
+            .parallel_host_requests
+            .get_mut(&key)
+            .and_then(|entry| entry.request.take())
+    }
+
+    /// Complete Main's native service for a parallel host request: publish its
+    /// `NativeSettlement`, wake the parked parallel owner's `OwnerWake`, and
+    /// hand off `baton` through `transfer_era`.
+    pub(super) fn complete_parallel_host_service(
+        &self,
+        key: HostRequestKey,
+        outcome: super::host_service::NativeOutcome,
+        baton: TurnRight,
+        receiver: &mpsc::Receiver<Wake>,
+    ) -> ServiceReturn {
+        {
+            let mut state = self.state();
+            let entry = state.parallel_host_requests.remove(&key);
+            let requester = state
+                .services
+                .remove(&key)
+                .map(|m| m.requester)
+                .or_else(|| entry.as_ref().map(|e| e.target.owner()));
+            state.pending_services.retain(|k| *k != key);
+            let settlement = if entry.as_ref().is_some_and(|e| e.target_signal_deferred)
+                && matches!(outcome, super::host_service::NativeOutcome::Reply(_))
+            {
+                super::host_service::NativeSettlement::CompletedAfterCancellation {
+                    outcome,
+                    cancellation: super::host_service::CancelReason::TargetSignal,
+                }
+            } else {
+                super::host_service::NativeSettlement::Completed(outcome)
+            };
+            state
+                .parallel_host_settlements
+                .entry(key)
+                .or_insert(settlement);
+            state.host_roots.mark_terminal(key);
+            if let Some(requester) = requester
+                && let Some(parallel) = state
+                    .participants
+                    .get(&requester)
+                    .and_then(Participant::as_parallel)
+            {
+                let wake = parallel.wake.clone();
+                Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                wake.wake();
+            }
+            state
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Receiving);
+        }
+        self.notify_select();
+        if !baton.is_era() {
+            return ServiceReturn::ResumeMain(baton);
+        }
+        match self.transfer_era(ThreadKey::Main, baton, receiver) {
+            Ok(Wake::Resume(baton)) => ServiceReturn::ResumeMain(baton),
+            Ok(Wake::MainJob { key, baton }) => ServiceReturn::ResumeMainJob { key, baton },
+            Ok(Wake::OwnerStep { key, baton }) => ServiceReturn::ResumeOwnerStep { key, baton },
+            Ok(other) => ServiceReturn::WakeNext(other),
+            Err(Handoff::NoRunnable { baton, .. }) => ServiceReturn::ResumeMain(baton),
+        }
+    }
+
+    /// Acknowledge a settled parallel host request after the parallel owner
+    /// reattached under a fresh `SerialTurn`, returning the settlement and any
+    /// `RootBatchLease`s to retire AFTER unlocking `Control::state()`.
+    pub(super) fn take_parallel_host_settlement(
+        &self,
+        authority: &super::host_service::HostOwnerAuthority<'_>,
+        target: super::host_service::ParallelTarget,
+        key: HostRequestKey,
+    ) -> Result<
+        (
+            super::host_service::NativeSettlement,
+            Vec<neovm_value::tagged::transport::RootBatchLease>,
+        ),
+        super::host_service::HostRootError,
+    > {
+        let mut state = self.state();
+        let leases = state
+            .host_roots
+            .acknowledge_and_take_leases(authority, target, key)?;
+        let settlement = state.parallel_host_settlements.remove(&key).unwrap_or(
+            super::host_service::NativeSettlement::Completed(
+                super::host_service::NativeOutcome::HostClosed,
+            ),
+        );
+        state
+            .physical
+            .insert(target.owner(), OwnerLocation::Running);
+        if matches!(state.waits.get(&target.owner()), Some(Wait::HostRequest(k)) if *k == key) {
+            Self::set_wait(&mut state, target.owner(), Wait::ParallelActive);
+        }
+        Ok((settlement, leases))
+    }
+
+    /// F8 `thread-signal` cancellation for a parallel host request under
+    /// `Control::state()`. Returns `true` if `key` belonged to a parallel
+    /// request (either suppressed pre-dispatch when `!defers_cancellation`, or
+    /// marked for deferred cancellation when uncancellable/in-flight); returns
+    /// `false` when `key` is a Green Baton request.
+    pub(super) fn cancel_parallel_host_request_for_signal(
+        &self,
+        requester: ThreadKey,
+        key: HostRequestKey,
+    ) -> bool {
+        let handled = {
+            let mut state = self.state();
+            let Some(entry) = state.parallel_host_requests.get_mut(&key) else {
+                return false;
+            };
+            if entry.target.owner() != requester {
+                return false;
+            }
+            if entry.request.is_some() && !entry.defers_cancellation {
+                state.parallel_host_requests.remove(&key);
+                state.services.remove(&key);
+                state.pending_services.retain(|k| *k != key);
+                state.parallel_host_settlements.entry(key).or_insert(
+                    super::host_service::NativeSettlement::Completed(
+                        super::host_service::NativeOutcome::Interrupted(
+                            super::host_service::CancelReason::TargetSignal,
+                        ),
+                    ),
+                );
+                state.host_roots.mark_terminal(key);
+                if let Some(parallel) = state
+                    .participants
+                    .get(&requester)
+                    .and_then(Participant::as_parallel)
+                {
+                    let wake = parallel.wake.clone();
+                    Self::set_wait(&mut state, requester, Wait::ParallelActive);
+                    wake.wake();
+                }
+            } else {
+                entry.target_signal_deferred = true;
+            }
+            true
+        };
+        if handled {
+            self.notify_select();
+        }
+        handled
+    }
+
+    /// True when no parallel host-root records remain under `Control`.
+    pub(super) fn host_roots_is_empty(&self) -> bool {
+        self.state().host_roots.is_empty()
+    }
+
+    /// Close and drain all remaining parallel `HostRootRecords` leases for
+    /// World teardown; caller retires them AFTER unlocking `Control::state()`.
+    pub(super) fn close_and_drain_host_roots(
+        &self,
+    ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
+        self.state().host_roots.close_and_drain()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parallel_host_wait_registered_for_test(
+        &self,
+        owner: ThreadKey,
+        key: HostRequestKey,
+    ) -> bool {
+        self.state().waits.get(&owner) == Some(&Wait::HostRequest(key))
     }
 }
 
@@ -6966,6 +7518,358 @@ mod tests {
         assert!(!request.is_requested());
     }
 
+    /// Closed C-g target rule (`#18095` / `#18096` / `#18099` / `#18100`),
+    /// UNATTESTED-BY-CONSTRUCTION (GNU cannot run Main and a parallel owner
+    /// simultaneously): `Control::main_owns_keyboard_quit` reads ONE
+    /// authoritative state (`ControlState::physical[Main]` + `waits[Main]`),
+    /// returning `true` iff Main is running Lisp (`Running` +
+    /// `Runnable|ParallelActive`) and `false` whenever Main is idle in
+    /// `read_char`, blocked in `thread-join`/`mutex-lock`/`condition-wait`,
+    /// or yielded (`Receiving`). When `true`, a non-Main owner's
+    /// `maybe_quit()` refuses keyboard `quit_requested` (leaving it for Main)
+    /// while explicit `quit-flag` / `thread-signal` still delivers.
+    #[test]
+    fn main_owns_keyboard_quit_rule_defers_non_main_owner_only_while_main_runs_lisp() {
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+        let mut ctx =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let baton = TurnRight::from(ctx.start_green_runtime().unwrap());
+        let control = ctx.with_green_runtime(|runtime| std::sync::Arc::clone(&runtime.control));
+        let worker = ThreadKey::Worker(NonZeroU64::new(7).unwrap());
+        let receiver = control.register_worker(worker);
+        let mtx = MutexId::new(1);
+        let cv = ConditionId::new(1);
+
+        // Main Running + Runnable => Main owns keyboard C-g.
+        {
+            let mut state = control.state();
+            state
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Running);
+            Control::set_wait(&mut state, ThreadKey::Main, Wait::Runnable);
+        }
+        assert!(control.main_owns_keyboard_quit());
+
+        // Main Running + ParallelActive => Main owns keyboard C-g.
+        {
+            let mut state = control.state();
+            state
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Running);
+            Control::set_wait(&mut state, ThreadKey::Main, Wait::ParallelActive);
+        }
+        assert!(control.main_owns_keyboard_quit());
+
+        // Every parked / blocked / yielded Main state yields keyboard C-g to workers.
+        for (loc, wait, label) in [
+            (
+                OwnerLocation::Receiving,
+                Wait::Runnable,
+                "yielded on Baton / QuitClaim::PeerOwns",
+            ),
+            (
+                OwnerLocation::Receiving,
+                Wait::Select {
+                    wait_end: Instant::now() + Duration::from_secs(60),
+                },
+                "idle in read_char or accept-process-output",
+            ),
+            (
+                OwnerLocation::Receiving,
+                Wait::Join(worker),
+                "blocked in thread-join",
+            ),
+            (
+                OwnerLocation::Receiving,
+                Wait::Mutex(mtx),
+                "blocked in mutex-lock",
+            ),
+            (
+                OwnerLocation::Receiving,
+                Wait::Condition(cv),
+                "blocked in condition-wait",
+            ),
+            (OwnerLocation::Receiving, Wait::Exited, "Main exited"),
+        ] {
+            let mut state = control.state();
+            state.physical.insert(ThreadKey::Main, loc);
+            Control::set_wait(&mut state, ThreadKey::Main, wait);
+            drop(state);
+            assert!(
+                !control.main_owns_keyboard_quit(),
+                "Main must NOT own keyboard C-g when {label}"
+            );
+        }
+
+        // Seat `ctx` as the non-Main owner (`worker`) while Main is
+        // `Running + ParallelActive` (simulating a parallel owner polling
+        // `maybe_quit()` under its World ticket while Main runs a command).
+        ctx.take_green_seat(worker, std::sync::Arc::clone(&control), receiver, baton);
+        {
+            let mut state = control.state();
+            state
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Running);
+            Control::set_wait(&mut state, ThreadKey::Main, Wait::ParallelActive);
+        }
+        ctx.quit_requested.request();
+        assert!(ctx.quit_requested.is_non_main_owner(), "non-main flag");
+        assert!(control.main_owns_keyboard_quit(), "control main_owns");
+        assert!(
+            ctx.quit_requested.main_owns_keyboard_quit(),
+            "quit_requested mirror main_owns"
+        );
+        assert_eq!(
+            ctx.raw_quit_flag_value(),
+            neovm_value::value::Value::NIL,
+            "raw quit_flag before maybe_quit"
+        );
+        assert!(ctx.keyboard_quit_deferred_to_main(), "ctx deferred");
+        ctx.maybe_quit()
+            .expect("non-Main owner must defer keyboard C-g while Main runs Lisp");
+        assert!(
+            ctx.quit_requested.is_requested(),
+            "keyboard C-g must remain pending in shared World for Main"
+        );
+        assert!(ctx.quit_flag_value().is_nil());
+        assert_eq!(
+            ctx.eval_str("quit-flag").unwrap(),
+            neovm_value::value::Value::NIL,
+            "deferred keyboard C-g must not appear as quit-flag on non-Main owner"
+        );
+
+        // F3: while keyboard quit is deferred to Main, a non-Main owner's
+        // `(setq quit-flag nil)` / `(let ((quit-flag nil)) ...)` /
+        // `(set-default 'quit-flag nil)` MUST NOT erase Main's pending C-g!
+        assert_eq!(
+            ctx.eval_str("(prog1 quit-flag (setq quit-flag nil))")
+                .unwrap(),
+            neovm_value::value::Value::NIL
+        );
+        assert!(
+            ctx.quit_requested.is_requested(),
+            "F3: non-Main (setq quit-flag nil) must NOT erase Main's pending C-g"
+        );
+        assert_eq!(
+            ctx.eval_str("(let ((quit-flag nil)) quit-flag)").unwrap(),
+            neovm_value::value::Value::NIL
+        );
+        assert!(
+            ctx.quit_requested.is_requested(),
+            "F3: non-Main (let ((quit-flag nil))) must NOT erase Main's pending C-g"
+        );
+        ctx.eval_str("(set-default 'quit-flag nil)").unwrap();
+        assert!(
+            ctx.quit_requested.is_requested(),
+            "F3: non-Main (set-default 'quit-flag nil) must NOT erase Main's pending C-g"
+        );
+
+        // F7: lock-free `QuitRequest::main_owns_keyboard_quit()` mirrors every
+        // `Control` state transition (including `main_idle_in_read_char`).
+        assert!(ctx.quit_requested.main_owns_keyboard_quit());
+        let prev_idle = control.set_main_idle_in_read_char(true);
+        assert!(!prev_idle);
+        assert!(!control.main_owns_keyboard_quit());
+        assert!(!ctx.quit_requested.main_owns_keyboard_quit());
+        control.set_main_idle_in_read_char(false);
+        assert!(control.main_owns_keyboard_quit());
+        assert!(ctx.quit_requested.main_owns_keyboard_quit());
+
+        // Explicit per-owner `quit-flag` / `thread-signal` MUST still deliver
+        // on the non-Main owner even while Main is running Lisp (#18099 (b)).
+        ctx.set_quit_flag_value(neovm_value::value::Value::T);
+        let err = ctx
+            .maybe_quit()
+            .expect_err("explicit quit-flag / thread-signal must still signal on non-Main owner");
+        assert!(format!("{err:?}").contains("quit"), "{err:?}");
+        assert!(
+            ctx.quit_requested.is_requested(),
+            "keyboard C-g for Main must still be untouched after explicit owner quit"
+        );
+
+        // Once Main blocks in `Wait::Join(worker)` (attested GNU 31.1 rule),
+        // the non-Main owner claims the pending keyboard C-g and signals `(quit)`.
+        {
+            let mut state = control.state();
+            state
+                .physical
+                .insert(ThreadKey::Main, OwnerLocation::Receiving);
+            Control::set_wait(&mut state, ThreadKey::Main, Wait::Join(worker));
+        }
+        let err = ctx
+            .maybe_quit()
+            .expect_err("non-Main owner must claim keyboard C-g once Main blocks in thread-join");
+        assert!(format!("{err:?}").contains("quit"), "{err:?}");
+        assert!(!ctx.quit_requested.is_requested());
+    }
+
+    /// #18052 F5 + N3: Main idle in `read_char` (`claim_pending_quit_for_idle_reader`)
+    /// with a real `ParallelActive` owner (`register_parallel` + `Context` running
+    /// its real `maybe_quit()` poll on another OS thread) MUST flip
+    /// `main_idle_in_read_char = true` and let the parallel owner take the `C-g`,
+    /// rather than Main stealing it or starving it.
+    #[test]
+    fn f5_idle_main_in_read_char_yields_cg_to_parallel_active_owner() {
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Barrier, mpsc};
+
+        // Construct the peer owner's `Context` on its own OS carrier BEFORE
+        // Main calls `start_green_runtime()` (which freezes native subr tables)
+        // so it exercises the real `Context::maybe_quit()` poll on another OS thread.
+        let mut ctx =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let created_barrier = Arc::new(Barrier::new(2));
+        let created_bg = Arc::clone(&created_barrier);
+        let ready_barrier = Arc::new(Barrier::new(2));
+        let ready_bg = Arc::clone(&ready_barrier);
+        let done_barrier = Arc::new(Barrier::new(2));
+        let done_bg = Arc::clone(&done_barrier);
+        let worker_caught = Arc::new(AtomicBool::new(false));
+        let worker_caught_bg = Arc::clone(&worker_caught);
+        let (req_tx, req_rx) = mpsc::channel::<neovm_value::quit::QuitRequest>();
+        let bg = std::thread::spawn(move || {
+            let mut worker_ctx = Context::new(crate::test_utils::unit_runtime());
+            created_bg.wait();
+            let worker_req = req_rx.recv().expect("receive worker QuitRequest");
+            worker_ctx.quit_requested = worker_req;
+            neovm_value::quit::install_quit_requested_tls(worker_ctx.quit_requested.clone());
+            // Before Main enters idle read_char, worker's real `maybe_quit()`
+            // MUST defer to Main and leave `quit_requested` intact.
+            worker_ctx
+                .maybe_quit()
+                .expect("worker must defer C-g while Main is active");
+            ready_bg.wait();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if worker_ctx.maybe_quit().is_err() {
+                    worker_caught_bg.store(true, Ordering::Release);
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            done_bg.wait();
+        });
+        created_barrier.wait();
+
+        let baton = TurnRight::from(ctx.start_green_runtime().unwrap());
+        let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+        let main_rx = control.register_main();
+        ctx.take_green_seat(ThreadKey::Main, Arc::clone(&control), main_rx, baton);
+
+        let worker = ThreadKey::Worker(NonZeroU64::new(42).unwrap());
+        let (_wake, _hint) = control.register_parallel(worker);
+        assert_eq!(control.wait_of(worker), Some(Wait::ParallelActive));
+
+        // Main starts Running + Runnable (not yet idle in read_char).
+        assert!(control.main_owns_keyboard_quit());
+        assert!(ctx.quit_requested.main_owns_keyboard_quit());
+
+        // Raise one C-g; send the tagged handle to the real non-Main owner on
+        // its OS thread, which can only take `C-g` once Main enters idle
+        // `read_char` (`!keyboard_quit_deferred_to_main`).
+        ctx.quit_requested.request();
+        let worker_req = ctx.quit_requested.with_non_main_owner(true);
+        assert!(
+            worker_req.keyboard_quit_deferred_to_main(),
+            "before Main enters idle read_char, parallel owner must defer C-g to Main"
+        );
+        req_tx.send(worker_req).expect("send worker QuitRequest");
+
+        ready_barrier.wait();
+        let prev_idle = ctx.set_read_char_idle_state(true);
+        ctx.claim_pending_quit_for_idle_reader()
+            .expect("idle read_char claim must succeed");
+        done_barrier.wait();
+        bg.join().expect("parallel owner thread join");
+        ctx.set_read_char_idle_state(prev_idle);
+
+        assert!(
+            worker_caught.load(Ordering::Acquire),
+            "F5: ParallelActive owner must catch C-g via maybe_quit while Main is idle in read_char"
+        );
+        assert!(
+            ctx.raw_quit_flag_value().is_nil(),
+            "F5: Main idle in read_char must NOT steal C-g from a ParallelActive owner"
+        );
+        assert!(
+            !ctx.quit_requested.is_requested(),
+            "C-g was consumed by ParallelActive owner"
+        );
+    }
+
+    /// #18052 F6: Main running ANY Lisp inside idle `read_char` (process filter
+    /// without timer, timer without post-timer redisplay, or a 2nd C-g while a 1st
+    /// was already pending) flips `main_owns_keyboard_quit` to `true` for the
+    /// callback and claims every press whose epoch moved during the callback.
+    #[test]
+    fn f6_main_lisp_inside_read_char_claims_cg_for_filter_timer_without_redisplay_and_second_press()
+    {
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+        use neovm_value::value::Value;
+        use std::sync::Arc;
+
+        let mut ctx =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let baton = TurnRight::from(ctx.start_green_runtime().unwrap());
+        let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+        let main_rx = control.register_main();
+        ctx.take_green_seat(ThreadKey::Main, Arc::clone(&control), main_rx, baton);
+
+        // Enter idle-in-`read_char` state on Main (as `read_char_event_with_timeout_policy` does).
+        let prev = ctx.set_read_char_idle_state(true);
+        assert!(!prev);
+        assert!(
+            !control.main_owns_keyboard_quit(),
+            "F5/F6: Main idle in read_char must NOT own keyboard C-g"
+        );
+
+        // F6(a)/(b): Lisp callback runs inside idle `read_char` under `inhibit-quit = t`
+        // (no timer, no post-callback redisplay). While inside, Main owns keyboard C-g
+        // (`main_owns_keyboard_quit == true`); a C-g landing during the callback is
+        // visible as `quit-flag = t` and claimed by Main upon callback exit.
+        let saw_qf = ctx.run_main_lisp_in_read_char(|ctx| {
+            assert!(
+                control.main_owns_keyboard_quit(),
+                "F6: Main running Lisp inside read_char must own keyboard C-g"
+            );
+            ctx.set_inhibit_quit_value(Value::T);
+            ctx.quit_requested.request();
+            let val = ctx.eval_str("quit-flag").unwrap();
+            ctx.set_inhibit_quit_value(Value::NIL);
+            val
+        });
+        assert_eq!(saw_qf, Value::T);
+        assert!(
+            !control.main_owns_keyboard_quit(),
+            "F6: Main returns to idle read_char after callback"
+        );
+        assert_eq!(
+            ctx.raw_quit_flag_value(),
+            Value::T,
+            "F6(a)/(b): C-g during filter/timer without redisplay must be claimed into Main quit_flag"
+        );
+        assert!(!ctx.quit_requested.is_requested());
+        ctx.set_quit_flag_value(Value::NIL);
+
+        // F6(c): 2nd C-g lands during callback while a 1st C-g was ALREADY pending
+        // before callback entry -> epoch moves, so Main still claims it on exit.
+        ctx.quit_requested.request();
+        assert!(ctx.quit_requested.is_requested());
+        ctx.run_main_lisp_in_read_char(|ctx| {
+            assert!(control.main_owns_keyboard_quit());
+            ctx.quit_requested.request();
+        });
+        assert_eq!(
+            ctx.raw_quit_flag_value(),
+            Value::T,
+            "F6(c): epoch move while prior C-g already pending must still be claimed by Main"
+        );
+        assert!(!ctx.quit_requested.is_requested());
+        ctx.set_quit_flag_value(Value::NIL);
+        ctx.set_read_char_idle_state(false);
+    }
+
     #[test]
     fn quit_claim_a_new_press_earns_a_fresh_offer() {
         let (_owner, control, worker, _rx) = control_with_worker();
@@ -7056,6 +7960,198 @@ mod tests {
             QuitClaim::MainOwns { presses: 2 }
         );
         assert!(!request.is_requested());
+    }
+
+    /// #18352 item 4 (H3 ii) + N3: an actively running `Wait::ParallelActive`
+    /// owner MUST keep its pending `C-g` across arbitrarily many repeated claims
+    /// until it explicitly transitions out of `Wait::ParallelActive` (settled
+    /// state condition, zero wall-clock sleeps).
+    #[test]
+    fn quit_claim_never_steals_from_active_parallel_owner_across_repeated_claims() {
+        let (_owner, control, worker, _rx) = control_with_worker();
+        park_in_select(&control, worker);
+        let parallel = ThreadKey::Worker(NonZeroU64::new(10).unwrap());
+        let (_wake, _hint) = control.register_parallel(parallel);
+        assert_eq!(control.wait_of(parallel), Some(Wait::ParallelActive));
+        let request = neovm_value::quit::QuitRequest::new();
+        request.request();
+
+        // Repeatedly claim: Main must NEVER exclude or steal from the active
+        // parallel owner regardless of how many claim attempts occur.
+        for claim_idx in 0..32u32 {
+            assert_eq!(
+                control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+                QuitClaim::PeerOwns(parallel),
+                "claim #{claim_idx} stole C-g from active parallel owner"
+            );
+            assert!(
+                request.is_requested(),
+                "pending C-g must stay in QuitRequest for the owning parallel thread"
+            );
+        }
+
+        // Only after the parallel owner stops being `Wait::ParallelActive`
+        // (parks or exits without consuming) may Main claim the remaining press.
+        control.begin_parallel_wait(parallel, Wait::Mutex(MutexId::new(2)));
+        assert_eq!(
+            control.claim_quit_for_idle_reader(ThreadKey::Main, &request),
+            QuitClaim::MainOwns { presses: 1 }
+        );
+        assert!(!request.is_requested());
+    }
+
+    /// #18352 item 4 (H3 ii) + N3: full `claim_pending_quit_for_idle_reader` and
+    /// `has_pending_quit_char_for_read_char` contract when an active parallel
+    /// owner holds `inhibit-quit = t`: Main never steals `QuitRequest`, never
+    /// quits, and `read_char` stays parked (`has_pending_quit_char_for_read_char()
+    /// == false`) until the parallel owner explicitly consumes `C-g` itself
+    /// (settled condition, zero wall-clock sleeps).
+    #[test]
+    fn quit_claim_parallel_owner_under_inhibit_quit_keeps_cg_and_main_does_not_quit() {
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+        use std::sync::Arc;
+
+        let mut ctx =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let baton = TurnRight::from(ctx.start_green_runtime().unwrap());
+        let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+        let main_rx = control.register_main();
+        ctx.take_green_seat(ThreadKey::Main, Arc::clone(&control), main_rx, baton);
+
+        let parallel = ThreadKey::Worker(NonZeroU64::new(11).unwrap());
+        let (_wake, _hint) = control.register_parallel(parallel);
+        assert_eq!(control.wait_of(parallel), Some(Wait::ParallelActive));
+
+        ctx.quit_requested.request();
+        let prev_idle = ctx.set_read_char_idle_state(true);
+        for attempt in 0..32u32 {
+            assert!(
+                !ctx.has_pending_quit_char_for_read_char(),
+                "attempt #{attempt}: read_char must not cut its wait short while ParallelActive peer owns C-g"
+            );
+            ctx.claim_pending_quit_for_idle_reader()
+                .expect("claim_pending_quit_for_idle_reader");
+            assert!(
+                ctx.raw_quit_flag_value().is_nil(),
+                "attempt #{attempt}: Main must NOT steal C-g into its own quit-flag"
+            );
+            assert!(
+                ctx.quit_requested.is_requested(),
+                "attempt #{attempt}: QuitRequest must remain pending for the parallel owner"
+            );
+        }
+
+        // Parallel owner exits `inhibit-quit` and consumes C-g itself.
+        assert_eq!(ctx.quit_requested.take_count(), 1);
+        assert!(!ctx.quit_requested.is_requested());
+        assert!(!ctx.has_pending_quit_char_for_read_char());
+        ctx.claim_pending_quit_for_idle_reader()
+            .expect("claim after peer consumed");
+        ctx.set_read_char_idle_state(prev_idle);
+        assert!(ctx.raw_quit_flag_value().is_nil(), "Main never quit");
+    }
+
+    /// #18052 S3: (a) `RestoreGuard::drop` inside `run_main_lisp_in_read_char`
+    /// MUST take only presses that landed DURING Main's callback, leaving a
+    /// `ParallelActive` peer's preexisting press untouched; (b) raw quit-flag
+    /// writes (`set_quit_flag_raw_value`) MUST NOT clear a peer's `QuitRequest`
+    /// or `force_quit_count`; (c) Main's `maybe_quit_preserving_quit_request`
+    /// (used by `WaitQuitPolicy::CheckQuit` while a `ParallelActive` peer is
+    /// live) MUST leave `quit_requested` untouched while still honoring Main's
+    /// own `raw_quit_flag`.
+    #[test]
+    fn s3_main_callback_raw_writes_and_check_quit_wait_never_erase_parallel_peer_press() {
+        use crate::emacs_core::eval::{Context, ThreadingMode};
+        use neovm_value::value::Value;
+        use std::sync::Arc;
+
+        let mut ctx =
+            Context::new_with_threading(ThreadingMode::Green, crate::test_utils::unit_runtime());
+        let baton = TurnRight::from(ctx.start_green_runtime().unwrap());
+        let control = ctx.with_green_runtime(|runtime| Arc::clone(&runtime.control));
+        let main_rx = control.register_main();
+        ctx.take_green_seat(ThreadKey::Main, Arc::clone(&control), main_rx, baton);
+
+        let parallel = ThreadKey::Worker(NonZeroU64::new(12).unwrap());
+        let (_wake, _hint) = control.register_parallel(parallel);
+        assert!(ctx.has_parallel_active_peer());
+
+        // (a) Peer already has 1 pending press before Main enters a read_char
+        // Lisp callback; inside the callback `maybe_quit()` with
+        // `inhibit-quit = nil` must NOT drain the peer's preexisting press
+        // (SF2), while 1 NEW press landing during the callback IS claimed by
+        // Main (leaving the peer's 1 press intact in QuitRequest).
+        ctx.quit_requested.request();
+        let prev_idle = ctx.set_read_char_idle_state(true);
+        ctx.run_main_lisp_in_read_char(|ctx| {
+            ctx.maybe_quit().expect(
+                "SF2: maybe_quit during Main callback must not drain preexisting peer press",
+            );
+            assert_eq!(
+                ctx.quit_requested.observe().pending,
+                1,
+                "SF2: maybe_quit inside Main callback must leave preexisting peer press intact"
+            );
+            ctx.quit_requested.request();
+        });
+        ctx.set_read_char_idle_state(prev_idle);
+        assert_eq!(ctx.raw_quit_flag_value(), Value::T);
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            1,
+            "S3(a): run_main_lisp_in_read_char must leave ParallelActive peer's preexisting press intact"
+        );
+
+        // (b) Raw writes (used by command_loop_1 empty-key fallback and
+        // read_key_sequence_with_options rejected menu) must leave the peer's
+        // pending press AND force_quit_count untouched.
+        let fqc_before = ctx.quit_requested.force_quit_count_for_test();
+        assert!(fqc_before >= 1);
+        ctx.set_quit_flag_raw_value(Value::NIL);
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            1,
+            "S3(b): set_quit_flag_raw_value(NIL) must not erase peer press"
+        );
+        assert_eq!(
+            ctx.quit_requested.force_quit_count_for_test(),
+            fqc_before,
+            "S3(b): set_quit_flag_raw_value(NIL) must not reset force_quit_count"
+        );
+        ctx.set_quit_flag_raw_value(Value::T);
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            1,
+            "S3(b): set_quit_flag_raw_value(T) must not erase peer press"
+        );
+        ctx.set_quit_flag_raw_value(Value::NIL);
+
+        // (c) Main blocked in CheckQuit wait (`maybe_quit_preserving_quit_request`)
+        // while peer is ParallelActive leaves peer's press intact and does NOT quit.
+        ctx.set_inhibit_quit_value(Value::NIL);
+        ctx.maybe_quit_preserving_quit_request()
+            .expect("S3(c): CheckQuit wait must not steal ParallelActive peer's C-g");
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            1,
+            "S3(c): peer's pending C-g must survive Main's CheckQuit wait poll"
+        );
+
+        // Yet Main's OWN raw `quit_flag` (e.g. from `thread-signal`) still quits
+        // Main without disturbing the peer's pending `quit_requested`.
+        ctx.set_quit_flag_raw_value(Value::T);
+        assert!(
+            ctx.maybe_quit_preserving_quit_request().is_err(),
+            "S3(c): Main's own raw quit_flag must still interrupt CheckQuit wait"
+        );
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            1,
+            "S3(c): Main signaling its own raw quit_flag must leave peer press intact"
+        );
+
+        // Peer drains its own press cleanly.
+        assert_eq!(ctx.quit_requested.take_count(), 1);
     }
 
     #[test]
@@ -9108,7 +10204,10 @@ mod tests {
             type CollectReply = ();
             fn give_back(&mut self, _: ReturnedSerialTicket) {}
             fn give_back_to_collect(&mut self, _: ReturnedSerialTicket, _: ()) {}
-            fn request_turn(&mut self) -> Result<(Grant, ()), PortRefusal> {
+            fn request_turn_rootless(
+                &mut self,
+                _: &crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness,
+            ) -> Result<(Grant, ()), PortRefusal> {
                 unreachable!()
             }
             fn refuse(&mut self, _: StoppedSerialTicket, _: ReceiveReason) {}
@@ -10274,7 +11373,7 @@ mod tests {
                 ready_tx.send(()).expect("waiter holds Control.state lock");
                 let (_guard, wait_res) = ctrl_wait
                     .metadata_changed
-                    .wait_timeout(state, Duration::from_secs(3))
+                    .wait_timeout(state.into_raw_synced(), Duration::from_secs(3))
                     .unwrap_or_else(PoisonError::into_inner);
                 !wait_res.timed_out()
             });
@@ -10331,7 +11430,7 @@ mod tests {
                 ready_tx.send(()).expect("waiter holds Control.state lock");
                 let (_guard, wait_res) = ctrl_wait
                     .metadata_changed
-                    .wait_timeout(state, Duration::from_secs(3))
+                    .wait_timeout(state.into_raw_synced(), Duration::from_secs(3))
                     .unwrap_or_else(PoisonError::into_inner);
                 !wait_res.timed_out()
             });

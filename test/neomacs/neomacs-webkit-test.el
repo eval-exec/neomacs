@@ -5,7 +5,7 @@
 
 ;;; Commentary:
 ;; Run with: ./test/neomacs/run-webkit-test.sh
-;; Or manually: DISPLAY=:0 ./target/release/neomacs -Q -l test/neomacs/neomacs-webkit-test.el
+;; Or manually: DISPLAY=:0 ./target/release-fast/neomacs -Q -l test/neomacs/neomacs-webkit-test.el
 ;;
 ;; Neomacs renders WebKit views inline in buffers (not as floating overlays).
 ;; This uses a declarative display property:

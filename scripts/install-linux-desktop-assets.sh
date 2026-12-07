@@ -18,9 +18,12 @@ if [[ -z "$icon_name" || "$icon_name" == *$'\n'* ]]; then
   exit 1
 fi
 
-install -D -m 0644 \
+install -d -m 0755 \
+  "$destination_root/share/applications" \
+  "$destination_root/share/icons/hicolor/scalable/apps"
+install -m 0644 \
   "$desktop_source" \
   "$destination_root/share/applications/$desktop_file_id"
-install -D -m 0644 \
+install -m 0644 \
   "$asset_root/window-icon.svg" \
   "$destination_root/share/icons/hicolor/scalable/apps/$icon_name.svg"

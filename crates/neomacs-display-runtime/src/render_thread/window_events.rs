@@ -522,12 +522,6 @@ impl RenderApp {
                                 key_modifiers,
                                 state == ElementState::Pressed
                             );
-                            if state == ElementState::Pressed
-                                && let Some(window_state) =
-                                    self.frame_windows.get_by_winit_mut(window_id)
-                            {
-                                window_state.set_mouse_hidden_for_typing(true);
-                            }
                             if state == ElementState::Pressed {
                                 self.record_typing_speed_keypress(window_id);
                             }

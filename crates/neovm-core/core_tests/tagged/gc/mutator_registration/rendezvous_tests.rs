@@ -137,10 +137,12 @@ shells! {
     keeper_reentering_an_entry_it_holds_refuses_at_once => KeeperReenteringAnEntryItHoldsRefusesAtOnce,
     keeper_grants_the_serial_head_only_inside_its_traced_stop => KeeperGrantsTheSerialHeadOnlyInsideItsTracedStop,
     keeper_bounded_stop_pends_and_keeps_its_epoch => KeeperBoundedStopPendsAndKeepsItsEpoch,
+    keeper_stop_returns_busy_while_gate_held_and_succeeds_after_release => KeeperStopReturnsBusyWhileGateHeldAndSucceedsAfterRelease,
     keeper_routes_a_baton_group_head_and_grants_it_alone => KeeperRoutesABatonGroupHeadAndGrantsItAlone,
     request_concurrent_entry_contention_never_partially_activates => RequestConcurrentEntryContentionNeverPartiallyActivates,
     poll_word_stop_resume_poison_and_raw_ptr_contract => PollWordStopResumePoisonAndRawPtrContract,
     poll_word_behavior_deltas_and_verify_stopped_fail_closed => PollWordBehaviorDeltasAndVerifyStoppedFailClosed,
+    keeper_stop_holds_gate_across_request_and_wait_without_self_busy => KeeperStopHoldsGateAcrossRequestAndWaitWithoutSelfBusy,
 }
 
 #[test]

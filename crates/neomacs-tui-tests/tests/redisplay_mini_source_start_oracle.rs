@@ -63,7 +63,7 @@ struct ProbeCapture {
     residual: String,
 }
 
-fn probe(program: PathBuf, case: &str, gnu: bool, setting: &str) -> ProbeCapture {
+fn probe(program: PathBuf, case: &str, gnu: bool) -> ProbeCapture {
     let home = neomacs_tui_tests::TuiTempDirectory::new("d5-mini-source-start-");
     let script = home.path().join("source-start.el");
     let output = home.path().join("source-start.out");
@@ -74,8 +74,6 @@ fn probe(program: PathBuf, case: &str, gnu: bool, setting: &str) -> ProbeCapture
     if gnu {
         launch = launch.arg("-no-comp-spawn")
             .arg("--eval=(progn(set'native-comp-jit-compilation())(set'native-comp-async-report-warnings-errors'silent))");
-    } else {
-        launch = launch.env("NEOMACS_REDISPLAY_GNU_HOOKS", setting);
     }
     launch = launch
         .arg("--load")
@@ -117,7 +115,7 @@ fn probe(program: PathBuf, case: &str, gnu: bool, setting: &str) -> ProbeCapture
         ("residual", &capture.residual),
     ] {
         std::fs::write(
-            artifacts.join(format!("{case}-{editor}-{setting}-{kind}.el")),
+            artifacts.join(format!("{case}-{editor}-{kind}.el")),
             contents,
         )
         .expect("retain full, contract and residual TMP evidence");
@@ -126,23 +124,12 @@ fn probe(program: PathBuf, case: &str, gnu: bool, setting: &str) -> ProbeCapture
 }
 
 fn compare(case: &str) {
-    let gnu = probe(
-        neomacs_tui_tests::oracle::gnu_oracle_program(),
-        case,
-        true,
-        "on",
-    );
-    let baseline = probe(neomacs_tui_tests::neomacs_binary(), case, false, "off");
-    let neo = probe(neomacs_tui_tests::neomacs_binary(), case, false, "on");
-    assert_eq!(
-        neo.residual, baseline.residual,
-        "{case}: GNU hooks changed main's unsigned/clamped window-end; ON full:{}\nOFF full:{}",
-        neo.full, baseline.full
-    );
+    let gnu = probe(neomacs_tui_tests::oracle::gnu_oracle_program(), case, true);
+    let neo = probe(neomacs_tui_tests::neomacs_binary(), case, false);
     assert_eq!(
         neo.contract, gnu.contract,
-        "{case}: live GNU mini height/start/point/scroll contract; GNU full:{}\nNeo full:{}\nOFF full:{}",
-        gnu.full, neo.full, baseline.full
+        "{case}: live GNU mini height/start/point/scroll contract; GNU full:{}\nNeo full:{}",
+        gnu.full, neo.full
     );
 }
 

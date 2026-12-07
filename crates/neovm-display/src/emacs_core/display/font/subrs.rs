@@ -1,108 +1,109 @@
 //! Native Lisp declarations owned by GNU `src/font.c`'s mirror.
 
 use super::*;
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{
+    FixedMin1, FixedMin2, FixedMin3, FixedMin4, NativeFn, SubrArity, SubrSpec,
+};
 
 neovm_eval::emacs_core::subr::define_subrs! {
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "fontp",
-        NativeFn::NoContextVec(fontp),
-        SubrArity::new(1, Some(2)),
+        |_ctx, fixed_arg_0, fixed_arg_1| fontp(::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::One,
     )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
         "font-spec",
         NativeFn::NoContextVec(font_spec),
         SubrArity::new(0, None),
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "font-get",
-        NativeFn::NoContextVec(font_get),
-        SubrArity::new(2, Some(2)),
+        |_ctx, fixed_arg_0, fixed_arg_1| font_get(::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "font-face-attributes",
-        NativeFn::NoContextVec(font_face_attributes),
-        SubrArity::new(1, Some(2)),
+        |_ctx, fixed_arg_0, fixed_arg_1| font_face_attributes(::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "font-put",
-        NativeFn::NoContextVec(font_put),
-        SubrArity::new(3, Some(3)),
+        |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| font_put(::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2]),
+        FixedMin3::Three,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "list-fonts",
-        NativeFn::ContextVec(list_fonts),
-        SubrArity::new(1, Some(4)),
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| list_fonts(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3]),
+        FixedMin4::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "font-family-list",
-        NativeFn::ContextVec(font_family_list),
-        SubrArity::new(0, Some(1)),
+        |ctx, fixed_arg_0| font_family_list(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::Zero,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "find-font",
-        NativeFn::ContextVec(find_font),
-        SubrArity::new(1, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| find_font(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "font-xlfd-name",
-        NativeFn::NoContextVec(font_xlfd_name),
-        SubrArity::new(1, Some(3)),
+        |_ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| font_xlfd_name(::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2]),
+        FixedMin3::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "clear-font-cache",
-        NativeFn::ContextVec(clear_font_cache),
-        SubrArity::new(0, Some(0)),
+        |ctx| clear_font_cache(ctx, ::std::vec![]),
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "font-shape-gstring",
-        NativeFn::ContextVec(font_shape_gstring),
-        SubrArity::new(2, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| font_shape_gstring(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "font-variation-glyphs",
-        NativeFn::NoContextVec(font_variation_glyphs),
-        SubrArity::new(2, Some(2)),
+        |_ctx, fixed_arg_0, fixed_arg_1| font_variation_glyphs(::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "internal-char-font",
-        NativeFn::ContextVec(internal_char_font),
-        SubrArity::new(1, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| internal_char_font(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "close-font",
-        NativeFn::ContextVec(close_font),
-        SubrArity::new(1, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| close_font(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "query-font",
-        NativeFn::ContextVec(query_font),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| query_font(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed4(
         "font-get-glyphs",
-        NativeFn::NoContextVec(font_get_glyphs),
-        SubrArity::new(3, Some(4)),
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3| font_get_glyphs(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2, fixed_arg_3]),
+        FixedMin4::Three,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "font-has-char-p",
-        NativeFn::ContextVec(font_has_char_p),
-        SubrArity::new(2, Some(3)),
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| font_has_char_p(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2]),
+        FixedMin3::Two,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "font-match-p",
-        NativeFn::ContextVec(font_match_p),
-        SubrArity::new(2, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| font_match_p(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "font-at",
-        NativeFn::ContextVec(font_at),
-        SubrArity::new(1, Some(3)),
+        |ctx, fixed_arg_0, fixed_arg_1, fixed_arg_2| font_at(ctx, ::std::vec![fixed_arg_0, fixed_arg_1, fixed_arg_2]),
+        FixedMin3::One,
     ))
     .requires_eval_state(),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "font-info",
-        NativeFn::ContextVec(font_info),
-        SubrArity::new(1, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| font_info(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::One,
     )),
 }

@@ -425,9 +425,12 @@ impl OutputWindowBuildState {
     /// Find the current window row that owns the cursor at `charpos` (Phase 2
     /// scroll/edit cursor re-decorate).
     pub(crate) fn find_current_window_cursor_row(&self, charpos: usize) -> Option<usize> {
+        let bidi_policy = CursorRowBidiPolicy::from_paragraph_direction(
+            self.current_bidi_paragraph_directions.text,
+        );
         self.current_row_grid
             .as_ref()?
-            .find_cursor_row_for_charpos(charpos)
+            .find_cursor_row_for_charpos_with_policy(charpos, bidi_policy)
     }
 
     /// Whether an enabled text row of the current window grid covers
@@ -561,8 +564,24 @@ enum CursorRowBufferMatch {
 }
 
 impl CursorRowBufferMatch {
-    /// Whether ROW owns CHARPOS, given the row BELOW it in the display.
-    fn classify(row: &GlyphRow, row_below_start: Option<usize>, charpos: usize) -> Option<Self> {
+    /// Whether ROW owns CHARPOS, given the next enabled text row's start
+    /// position and whether ROW was right-truncated.
+    ///
+    /// Classify whether `row` can own `charpos` by its `[start, end]` bounds
+    /// and row-ending flags, given the next enabled text row's start position
+    /// and whether `row` was right-truncated.
+    ///
+    /// Mirrors GNU `row_containing_pos` (`src/xdisp.c:22476-22483`) and
+    /// `row_for_charpos_p` (`src/xdisp.c:24941-25022`). When `bidi-display-reordering`
+    /// is non-nil and a continued line wraps across rows with overlapping
+    /// bounds, `find_cursor_row_in_matrix` runs GNU's `best_row` scan
+    /// (`src/xdisp.c:22486-22512`) over candidate rows.
+    fn classify(
+        row: &GlyphRow,
+        row_below_start: Option<usize>,
+        row_truncated_end: bool,
+        charpos: usize,
+    ) -> Option<Self> {
         if !row.enabled
             || row.role != GlyphRowRole::Text
             || charpos < row.start_charpos
@@ -571,20 +590,163 @@ impl CursorRowBufferMatch {
             return None;
         }
         if charpos < row.end_charpos {
-            return row.displays_text.then_some(Self::DisplayedInterior);
+            return Some(Self::DisplayedInterior);
         }
-        // CHARPOS is the row's end position.  GNU keeps it here when the row
-        // ends at visible ZV (`row_for_charpos_p`), hands it to the row below
-        // when the two share it -- the up-to-date-display invariant above --
-        // and otherwise it is this row's own end-of-line position.
+        // CHARPOS is the row's end position.
+        // 1. GNU keeps ZV on the row that ends at visible ZV (`row->ends_at_zv_p`).
         if row.ends_at_zv {
             return Some(Self::VisibleBufferEnd);
         }
+        // 2. GNU `row_for_charpos_p` rejects `charpos == end` on a row that
+        //    ended inside an ellipsis (`ends_in_ellipsis_p`), wrapped/continued
+        //    (`continued_p`), truncated on the right, or ended on a newline
+        //    produced by a display/overlay string (`ends_in_newline_from_string_p`).
+        //    Note on GNU's continued-row string exception (`xdisp.c:24958-24960`,
+        //    `25000-25008`): in Neomacs a wrapped `'display` replacement stamps
+        //    `row.end_charpos` past its replaced buffer char, so `charpos < end`
+        //    above already selects the first wrapped row; for a wrapped overlay
+        //    `before-string` without `'cursor`, GNU's `set_cursor_from_row`
+        //    (`xdisp.c:19070-19077`) places point on the following row, matching
+        //    this rejection of `row.continued` at `charpos == end_charpos`.
+        if row.ends_in_ellipsis
+            || row.continued
+            || row.ends_in_newline_from_string
+            || row_truncated_end
+        {
+            return None;
+        }
+        // 3. A shared non-ZV endpoint with the next enabled text row belongs to
+        //    the following row (`row_containing_pos`).
         if row_below_start == Some(row.end_charpos) {
             return None;
         }
-        row.displays_text.then_some(Self::DisplayedInterior)
+        // 4. Otherwise `end_charpos` is this row's own buffer newline (EOL slot),
+        //    including an empty buffer line (`start == end`, `displays_text == false`,
+        //    which on a GUI frame with `:extend nil` emits no text-area glyphs).
+        if row.displays_text || row.start_charpos == row.end_charpos {
+            return Some(Self::DisplayedInterior);
+        }
+        None
     }
+}
+
+/// Whether cursor-row lookup may disambiguate overlapping continued rows using
+/// GNU `row_containing_pos`'s bidi `best_row` scan (`src/xdisp.c:22487-22512`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CursorRowBidiPolicy {
+    /// `bidi-display-reordering` is `nil`: rows are strictly monotonic in
+    /// buffer order, so the first matching row always wins (`src/xdisp.c:22487`).
+    LiteralOrder,
+    /// `bidi-display-reordering` is non-nil: continued rows of a bidi-reordered
+    /// line can overlap around `charpos`, so scan candidate rows' non-string
+    /// TEXT_AREA glyphs for `best_row` with minimum `|glyph_charpos - charpos|`.
+    BidiReordered,
+}
+
+impl CursorRowBidiPolicy {
+    pub(crate) fn from_paragraph_direction(direction: crate::bidi::ParagraphDirection) -> Self {
+        if direction.base_dir().is_some() {
+            Self::BidiReordered
+        } else {
+            Self::LiteralOrder
+        }
+    }
+}
+
+/// Find the enabled text row in `rows` that owns `charpos` for cursor placement.
+///
+/// Single shared cursor-row resolver used by both `OutputWindowRowGrid`
+/// (scroll/edit/face-overlay fast paths) and `RetainedWindowMatrix::cursor_only_replay`,
+/// mirroring GNU `row_containing_pos` (`src/xdisp.c:22444-22515`) and
+/// `row_for_charpos_p` (`src/xdisp.c:24941-25022`), including bidi `best_row`
+/// disambiguation across continued rows (`src/xdisp.c:22486-22512`).
+pub(crate) fn find_cursor_row_in_matrix(
+    rows: &[MatrixRow],
+    charpos: usize,
+    bidi_policy: CursorRowBidiPolicy,
+    is_truncated_end: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    let mut best_row: Option<usize> = None;
+    let mut mindif = usize::MAX;
+
+    for (row_index, row) in rows.iter().enumerate() {
+        if !row.enabled || row.role != GlyphRowRole::Text {
+            continue;
+        }
+        let row_below_start = rows[row_index + 1..]
+            .iter()
+            .find(|below| below.enabled && below.role == GlyphRowRole::Text)
+            .map(|below| below.start_charpos);
+        let row_truncated_end = is_truncated_end(row_index);
+        let matches = matches!(
+            CursorRowBufferMatch::classify(row, row_below_start, row_truncated_end, charpos),
+            Some(CursorRowBufferMatch::DisplayedInterior | CursorRowBufferMatch::VisibleBufferEnd)
+        );
+        if matches {
+            if bidi_policy == CursorRowBidiPolicy::LiteralOrder
+                || (best_row.is_none() && !row.continued)
+            {
+                return Some(row_index);
+            }
+            // GNU `row_containing_pos` (`src/xdisp.c:22490-22510`): in
+            // bidi-reordered rows, several rows of the same continued line can
+            // surround `charpos`. Pick the row whose non-string TEXT_AREA
+            // glyph is closest to `charpos`; an exact match wins immediately.
+            for glyph in
+                &row.glyphs[neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index()]
+            {
+                if glyph.padding {
+                    continue;
+                }
+                let glyph_charpos = match glyph.provenance {
+                    neomacs_display_protocol::glyph_matrix::GlyphProvenance::Buffer {
+                        charpos: pos,
+                    }
+                    | neomacs_display_protocol::glyph_matrix::GlyphProvenance::EmptyLineNewline {
+                        charpos: pos,
+                    } => pos,
+                    neomacs_display_protocol::glyph_matrix::GlyphProvenance::Str {
+                        source, ..
+                    } => {
+                        // GNU skips `STRINGP (g->object)` at `src/xdisp.c:22498`
+                        // because a string glyph's `g->charpos` is a string
+                        // index, not a buffer position. For a wrapped `'display`
+                        // replacement string whose `covered_buffer_range`
+                        // contains `charpos`, no `Buffer` glyph for `charpos`
+                        // exists anywhere in the matrix, so the first row
+                        // displaying that replacement string owns `charpos`
+                        // (matching GNU `try_cursor_movement`,
+                        // `src/xdisp.c:19984`). Non-replacing strings (overlay
+                        // before/after strings, prefixes) have `covered_buffer
+                        // == None` and stay ignored.
+                        if row
+                            .string_source(source)
+                            .is_some_and(|entry| entry.covers_buffer_charpos(charpos))
+                        {
+                            return Some(row_index);
+                        }
+                        continue;
+                    }
+                    neomacs_display_protocol::glyph_matrix::GlyphProvenance::LineEnd
+                    | neomacs_display_protocol::glyph_matrix::GlyphProvenance::Mark
+                    | neomacs_display_protocol::glyph_matrix::GlyphProvenance::LeftTruncation => {
+                        continue;
+                    }
+                };
+                let diff = glyph_charpos.abs_diff(charpos);
+                if diff < mindif {
+                    mindif = diff;
+                    best_row = Some(row_index);
+                    if mindif == 0 {
+                        return best_row;
+                    }
+                }
+            }
+        } else if best_row.is_some() && !row.continued {
+            return best_row;
+        }
+    }
+    best_row
 }
 
 pub(crate) struct OutputWindowGridEntry {
@@ -703,25 +865,17 @@ impl OutputWindowRowGrid {
     /// row ends at visible ZV -- or is the row's own end-of-line position.  No
     /// second pass can let a later synthetic row steal an already-resolved
     /// point.
+    pub(crate) fn find_cursor_row_for_charpos_with_policy(
+        &self,
+        charpos: usize,
+        bidi_policy: CursorRowBidiPolicy,
+    ) -> Option<usize> {
+        find_cursor_row_in_matrix(&self.matrix.rows, charpos, bidi_policy, |_| false)
+    }
+
+    #[cfg(test)]
     pub(crate) fn find_cursor_row_for_charpos(&self, charpos: usize) -> Option<usize> {
-        self.matrix
-            .rows
-            .iter()
-            .enumerate()
-            .find_map(|(row_index, row)| {
-                let row_below_start = self
-                    .matrix
-                    .rows
-                    .get(row_index + 1)
-                    .map(|row_below| row_below.start_charpos);
-                match CursorRowBufferMatch::classify(row, row_below_start, charpos) {
-                    Some(
-                        CursorRowBufferMatch::DisplayedInterior
-                        | CursorRowBufferMatch::VisibleBufferEnd,
-                    ) => Some(row_index),
-                    None => None,
-                }
-            })
+        self.find_cursor_row_for_charpos_with_policy(charpos, CursorRowBidiPolicy::BidiReordered)
     }
 
     pub(crate) fn row_mut(&mut self, row: usize) -> Option<&mut GlyphRow> {

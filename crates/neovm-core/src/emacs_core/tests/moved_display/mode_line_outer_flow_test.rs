@@ -28,9 +28,19 @@ fn mode_line_outer_binding_signals_preserve_non_error_conditions_and_scopes() {
             eval.eval_str(
                 "(put 'fx2-derived-quit 'error-conditions '(fx2-derived-quit quit))
                  (put 'fx2-non-error 'error-conditions '(fx2-non-error))
+                 (setq pre-redisplay-function nil)
                  (setq fx2-outer-format '(\"before\" (:eval \"body\") \"after\"))",
             )
             .expect("condition hierarchy and format");
+            // Settle the new frame's initial GNU window-change hooks before
+            // installing the `inhibit-quit` watcher, so the watcher observes
+            // the outer mode-line binding inside `redisplay_fn`.
+            eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
+                eval.accept_all_frames_for_test();
+            }));
+            eval.redisplay_with_force(true)
+                .expect("settle initial frame window-change hooks");
+            eval.invalidate_redisplay();
             eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
                 eval.set_variable("fx2-outer-callback-hit", Value::T);
                 let frame = eval

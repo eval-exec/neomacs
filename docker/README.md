@@ -41,5 +41,10 @@ Inside the container, build with:
 cargo xtask fresh-build --release
 ```
 
+This selects the shipping configuration. Use `--profile release-fast` instead for everyday
+optimized development builds, whose artifacts live in `target/release-fast`.
+The runtime image consumes the verified published release archive; it does not
+compile a separate editor.
+
 The image intentionally uses Ubuntu 22.04's system Cairo. It does not work
 around dependency requirements that exceed the supported distribution baseline.

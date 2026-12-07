@@ -3768,10 +3768,13 @@ pub(crate) fn build_mir_leaf_fn<S: LeafSink>(
         // The deopt-buffer base addresses (for the JIT `iconst` path). The CLIF
         // `DeoptRefs` (iconst or sidecar-load) is materialized in the entry block
         // below, once it is populated and the sidecar param is available.
-        let spill_base_addr = deopt_spill.as_ptr() as i64;
-        let meta_pc_addr = &deopt_meta.pc as *const core::cell::Cell<i64> as i64;
-        let meta_depth_addr = &deopt_meta.depth as *const core::cell::Cell<i64> as i64;
-        let meta_handlers_addr = &deopt_meta.handlers as *const core::cell::Cell<i64> as i64;
+        let (spill_base_addr, meta_pc_addr, meta_depth_addr, meta_handlers_addr) =
+            baked_deopt_addrs(
+                deopt_spill.as_ptr() as i64,
+                &deopt_meta.pc as *const core::cell::Cell<i64> as i64,
+                &deopt_meta.depth as *const core::cell::Cell<i64> as i64,
+                &deopt_meta.handlers as *const core::cell::Cell<i64> as i64,
+            );
         // ALL-PRECISE deopt for shim-bearing bodies (see mir_deopt_block): never
         // rerun-from-start after a side effect. Pure bodies keep the shared
         // rerun block.
@@ -3924,7 +3927,10 @@ pub(crate) fn build_mir_leaf_fn<S: LeafSink>(
                 LeafSidecar::OFF_RELOC_BASE,
             ))
         } else {
-            Some(fb.ins().iconst(ptr_ty, reloc_data.as_ptr() as i64))
+            Some(
+                fb.ins()
+                    .iconst(ptr_ty, baked_reloc_addr(reloc_data.as_ptr() as i64)),
+            )
         };
         // The deopt-buffer bases (iconst or sidecar-load), materialized in the
         // entry block so they dominate the cold precise-deopt blocks.
@@ -4398,7 +4404,12 @@ pub(crate) fn build_mir_leaf_fn<S: LeafSink>(
                                 (
                                     site.sym,
                                     site.expected_bits,
-                                    &plan.spec_slots[site.slot] as *const super::SpecSlot as i64,
+                                    baked_spec_slot_addr(
+                                        &plan.spec_slots[site.slot] as *const super::SpecSlot
+                                            as i64,
+                                        site.slot,
+                                        std::mem::size_of::<super::SpecSlot>(),
+                                    ),
                                     site.slot,
                                     site.kind,
                                 )
@@ -4919,10 +4930,112 @@ pub(crate) fn emit_entry_count(
     ptr_ty: Type,
     counter: &core::cell::Cell<u64>,
 ) {
-    let addr = fb.ins().iconst(ptr_ty, counter.as_ptr() as i64);
+    let addr = fb
+        .ins()
+        .iconst(ptr_ty, baked_entry_counter_addr(counter.as_ptr() as i64));
     let n = fb.ins().load(types::I64, MemFlagsData::trusted(), addr, 0);
     let n1 = fb.ins().iadd_imm_s(n, 1);
     fb.ins().store(MemFlagsData::trusted(), n1, addr, 0);
+}
+
+#[cfg(test)]
+mod deterministic_baked_addrs {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static PINNED: AtomicBool = AtomicBool::new(false);
+
+    /// Fixed non-zero-halfword sentinel addresses (all 3 low 16-bit halfwords
+    /// non-zero on aarch64 and within `is_runtime_address`) used ONLY in
+    /// compile-only tests asserting post-regalloc machine-code identity across
+    /// separate heap allocations.
+    pub(super) const SPILL_BASE: i64 = 0x0076_38ce_d500;
+    pub(super) const META_PC: i64 = 0x0076_38cd_aa30;
+    pub(super) const META_DEPTH: i64 = 0x0076_38cd_aa38;
+    pub(super) const META_HANDLERS: i64 = 0x0076_38cd_aa40;
+    pub(super) const RELOC_BASE: i64 = 0x0076_38cf_b100;
+    pub(super) const SPEC_SLOTS_BASE: i64 = 0x0076_38cf_c200;
+    pub(super) const ENTRY_COUNTER: i64 = 0x0076_38cf_d300;
+
+    /// RAII guard pinning JIT-baked heap-box addresses (`deopt_spill`,
+    /// `deopt_meta`, `reloc_data`, `spec_slots`, entry counter) to fixed
+    /// non-boundary sentinels across threads (including the background worker)
+    /// so `aarch64` `load_constant` always emits identical `movz`/`movk` VCode
+    /// lengths and `regalloc2` output is deterministic.
+    ///
+    /// SAFETY CONTRACT: callers MUST NOT execute any leaf compiled while this
+    /// scope is active (the sentinel addresses are unmapped).
+    pub(crate) struct DeterministicBakedAddrsScope {
+        prev: bool,
+    }
+
+    impl DeterministicBakedAddrsScope {
+        pub(crate) fn enter() -> Self {
+            Self {
+                prev: PINNED.swap(true, Ordering::AcqRel),
+            }
+        }
+    }
+
+    impl Drop for DeterministicBakedAddrsScope {
+        fn drop(&mut self) {
+            PINNED.store(self.prev, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    pub(super) fn is_pinned() -> bool {
+        PINNED.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(test)]
+pub(crate) use deterministic_baked_addrs::DeterministicBakedAddrsScope;
+
+#[inline(always)]
+pub(crate) fn baked_deopt_addrs(
+    spill: i64,
+    pc: i64,
+    depth: i64,
+    handlers: i64,
+) -> (i64, i64, i64, i64) {
+    #[cfg(test)]
+    if deterministic_baked_addrs::is_pinned() {
+        return (
+            deterministic_baked_addrs::SPILL_BASE,
+            deterministic_baked_addrs::META_PC,
+            deterministic_baked_addrs::META_DEPTH,
+            deterministic_baked_addrs::META_HANDLERS,
+        );
+    }
+    (spill, pc, depth, handlers)
+}
+
+#[inline(always)]
+pub(crate) fn baked_reloc_addr(addr: i64) -> i64 {
+    #[cfg(test)]
+    if deterministic_baked_addrs::is_pinned() {
+        return deterministic_baked_addrs::RELOC_BASE;
+    }
+    addr
+}
+
+#[inline(always)]
+pub(crate) fn baked_spec_slot_addr(addr: i64, slot: usize, stride: usize) -> i64 {
+    #[cfg(test)]
+    if deterministic_baked_addrs::is_pinned() {
+        return deterministic_baked_addrs::SPEC_SLOTS_BASE + (slot * stride) as i64;
+    }
+    let _ = (slot, stride);
+    addr
+}
+
+#[inline(always)]
+fn baked_entry_counter_addr(addr: i64) -> i64 {
+    #[cfg(test)]
+    if deterministic_baked_addrs::is_pinned() {
+        return deterministic_baked_addrs::ENTRY_COUNTER;
+    }
+    addr
 }
 
 /// `NEOVM_JIT_DUMP_CLIF=<path>`: append every lowered function's CLIF (with
@@ -7751,11 +7864,11 @@ fn lower_simple_op_arms(
             if let Some(site) = (!aot).then(|| super::inline_vars::read_site(sym)).flatten() {
                 super::inline_vars::emit_varref_fast(fb, rt, &site, res, slow, cont);
             } else {
-                let refuse_nil = neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(
-                    // SAFETY: round-trip of interned ids stored in JIT lowering descriptors (peer seal N8).
-                    unsafe { neovm_value::intern::SymId::from_raw(sym) },
-                )
-                .is_some();
+                // SAFETY: round-trip of interned ids stored in JIT lowering descriptors (peer seal N8).
+                let sym_id = unsafe { neovm_value::intern::SymId::from_raw(sym) };
+                let refuse_nil =
+                    neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(sym_id).is_some()
+                        || super::inline_vars::is_quit_flag_symbol(sym_id);
                 let val = super::intrinsics::emit_symbol_cell_read(fb, rt, sym_v, refuse_nil, slow);
                 fb.def_var(res, val);
                 fb.ins().jump(cont, &[]);

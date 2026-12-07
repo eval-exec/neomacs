@@ -3909,7 +3909,7 @@ fn dump_forwarded_val(
             DumpSymbolVal::IntForwarded(value_source.encode(encoder, &int_fwd.get()))
         }
         ForwardSlot::Obj(obj_fwd) => {
-            DumpSymbolVal::ObjForwarded(value_source.encode(encoder, &obj_fwd.get()))
+            DumpSymbolVal::ObjForwarded(value_source.encode(encoder, &obj_fwd.get_raw()))
         }
         ForwardSlot::KboardObj(kbd_fwd) => {
             DumpSymbolVal::KboardForwarded(value_source.encode(encoder, &kbd_fwd.get()))
@@ -3957,6 +3957,7 @@ fn dynamic_default_for_dump(eval: &Context, sym_id: SymId) -> Option<Option<Valu
         crate::emacs_core::eval::SpecBinding::Let {
             sym_id: binding_sym,
             old_value,
+            ..
         }
         | crate::emacs_core::eval::SpecBinding::LetDefault {
             sym_id: binding_sym,
@@ -4763,6 +4764,15 @@ pub(crate) fn dump_charset_registry(encoder: &mut DumpEncoder) -> DumpCharsetReg
                 .into_iter()
                 .map(dump_sym_id)
                 .collect(),
+        ),
+        emacs_mule_tables: (
+            snapshot
+                .emacs_mule_tables
+                .0
+                .into_iter()
+                .map(|name| name.map(dump_sym_id))
+                .collect(),
+            snapshot.emacs_mule_tables.1.to_vec(),
         ),
         priority_identity_syms: snapshot
             .priority_identities
@@ -7414,6 +7424,20 @@ pub(crate) fn load_charset_registry(decoder: &mut LoadDecoder, dcr: &DumpCharset
             .as_ref()
             .map(|names| names.iter().map(load_sym_id).collect())
             .unwrap_or_default(),
+        emacs_mule_tables: (
+            dcr.emacs_mule_tables
+                .0
+                .iter()
+                .map(|name| name.as_ref().map(load_sym_id))
+                .collect::<Vec<_>>()
+                .try_into()
+                .expect("charset image validates 256 Mule charset slots"),
+            dcr.emacs_mule_tables
+                .1
+                .clone()
+                .try_into()
+                .expect("charset image validates 256 Mule byte-width slots"),
+        ),
         priority_identities: dcr
             .priority_identity_syms
             .as_ref()

@@ -206,6 +206,23 @@ pub(crate) enum WindowPositionPublication {
 }
 
 impl WindowPositionPublication {
+    /// Whether this walk is a transient synchronous layout query whose narrowed
+    /// buffer snapshot must not evict viewport-wide retained caches (such as
+    /// `RetainedCompositionAdvances`).
+    pub(crate) const fn is_transient_query(self) -> bool {
+        match self {
+            Self::SynchronousQueryEnd
+            | Self::SynchronousQueryTextExtent
+            | Self::SynchronousQueryPosition => true,
+            Self::Redisplay
+            | Self::Snapshot
+            | Self::RedisplayResumedScrollHook
+            | Self::RedisplayMiniEobFallback
+            | Self::RedisplayMinibufferMeasurement
+            | Self::InactiveEchoArea => false,
+        }
+    }
+
     /// A logical `window-end` query walks from the live start marker exactly.
     ///
     /// Redisplay may resolve a different source start to keep point visible;
@@ -710,14 +727,17 @@ impl BufferSourceRetryPlan {
             .resolve_with_budget(remaining_visibility_retries, self.retry.start())
     }
 
-    /// Target for GNU's force_start point move: the last fully-visible
-    /// buffer position of the attempt just laid out (layout 0-based), i.e.
-    /// point lands on the final visible row of the kept window start.
+    /// Whether point fell outside the laid-out visible rows (above
+    /// `window_start` or past `visible_end`).
+    pub(crate) fn point_outside_visible_rows(&self) -> bool {
+        self.retry.point_beyond_visible_span() || self.point_charpos < self.window_start
+    }
+
+    /// Target for GNU's `force_start` point move (`src/xdisp.c:20803,
+    /// 20866-20872`): start charpos (layout 0-based) of the text row whose
+    /// bottom reaches `window_box_height / 2`.
     pub(crate) fn forced_start_point_target(&self) -> Option<i64> {
-        self.retry
-            .visible_end_lisp()
-            .map(|pos| pos.as_i64() - 1)
-            .filter(|charpos| *charpos >= 0)
+        self.retry.forced_start_point_charpos()
     }
 
     pub(crate) fn should_retry(&self, remaining_visibility_retries: usize) -> Option<i64> {

@@ -5,7 +5,28 @@
 //! the build domain. Wall-clock build time is omitted so rebuilding identical
 //! source does not change the binary merely because time passed.
 
-use std::fmt::Write;
+use std::{fmt::Write, num::NonZeroU32};
+
+mod pgo_instrumentation;
+use pgo_instrumentation::PgoInstrumentation;
+
+impl PgoInstrumentation {
+    fn from_embedded(value: Option<&'static str>) -> Self {
+        match usable_embedded_value(value) {
+            Some("profile-generate") => Self::ProfileGenerate,
+            // Only the source-owned build script produces this transport.
+            // Older builds without it retain their original ordinary line.
+            Some(_) | None => Self::None,
+        }
+    }
+
+    const fn version_marker(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::ProfileGenerate => " [profile-generate]",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SourceRevision {
@@ -101,11 +122,39 @@ impl BuildProfile {
     }
 }
 
+/// Version of the profile-name contract, supplied only by the build script.
+/// Missing or idempotent metadata cannot attest a profile's current meaning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BuildProfileEpoch {
+    Known(NonZeroU32),
+    Unknown,
+}
+
+impl BuildProfileEpoch {
+    fn from_embedded(value: Option<&'static str>) -> Self {
+        match usable_embedded_value(value).and_then(|value| value.parse::<NonZeroU32>().ok()) {
+            Some(epoch) => Self::Known(epoch),
+            None => Self::Unknown,
+        }
+    }
+}
+
+impl std::fmt::Display for BuildProfileEpoch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Known(epoch) => std::fmt::Display::fmt(epoch, formatter),
+            Self::Unknown => formatter.write_str("unknown"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct BuildProvenance {
     source: SourceRevision,
     target: &'static str,
     profile: BuildProfile,
+    profile_epoch: BuildProfileEpoch,
+    pgo_instrumentation: PgoInstrumentation,
     rustc: &'static str,
 }
 
@@ -118,6 +167,12 @@ impl BuildProvenance {
                 None => "unknown-target",
             },
             profile: BuildProfile::embedded(),
+            profile_epoch: BuildProfileEpoch::from_embedded(option_env!(
+                "NEOMACS_BUILD_PROFILE_EPOCH"
+            )),
+            pgo_instrumentation: PgoInstrumentation::from_embedded(option_env!(
+                "NEOMACS_BUILD_PGO_INSTRUMENTATION"
+            )),
             rustc: match usable_embedded_value(option_env!("VERGEN_RUSTC_SEMVER")) {
                 Some(rustc) => rustc,
                 None => "unknown",
@@ -135,8 +190,10 @@ impl BuildProvenance {
         let _ = writeln!(output, "Source date: {}", self.source.commit_timestamp());
         let _ = writeln!(
             output,
-            "Build: {} for {} with rustc {}",
+            "Build: {} (profile-epoch {}){} for {} with rustc {}",
             self.profile.as_str(),
+            self.profile_epoch,
+            self.pgo_instrumentation.version_marker(),
             self.target,
             self.rustc
         );

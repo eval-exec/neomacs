@@ -751,7 +751,8 @@ fn emit_symbol_value(
             };
             (
                 fb.ins().iconst(types::I64, i64::from(sym.to_raw())),
-                neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(sym).is_some(),
+                neovm_edit::buffer::buffer::DedicatedBufferLocal::from_sym_id(sym).is_some()
+                    || super::inline_vars::is_quit_flag_symbol(sym),
             )
         }
         None => {

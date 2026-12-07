@@ -665,11 +665,15 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
                     }
                 }
                 DisplayReplacementStringRowStop::RowBreak(line_break) => {
+                    let completed_next_start = (!session.has_remaining_text())
+                        .then(|| replacement_context.completed_resume_charpos());
                     if !self.emit_display_string_row_break(
                         source_walk,
                         buffer,
                         line_break,
                         DisplayRowLineBreakTransitionPlan::display_string_line_break(),
+                        true,
+                        completed_next_start,
                     ) {
                         return false;
                     }
@@ -680,6 +684,9 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
                             &mut self.state.progress,
                             self.state.row_carryover.line_numbers,
                         );
+                        self.state
+                            .row_source_start
+                            .advance_to(self.state.progress.charpos());
                         return true;
                     }
                     self.render_pending_row_prelude(buffer);
@@ -729,6 +736,8 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
         buffer: &B,
         line_break: crate::display_row::replacement::DisplayReplacementStringLineBreak,
         transition: DisplayRowLineBreakTransitionPlan,
+        from_lisp_string: bool,
+        next_row_start: Option<i64>,
     ) -> bool
     where
         'surface: 'request,
@@ -738,7 +747,7 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
             self.state.progress.byte_idx(),
             self.state.progress.charpos(),
         );
-        !self
+        let request = self
             .loop_context
             .line_break_request(
                 synthetic_newline,
@@ -746,7 +755,13 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
                 self.state.surface.append_surface,
                 self.active_face_state,
             )
-            .with_display_string_line_break(line_break)
+            .with_display_string_line_break(line_break);
+        let request = if from_lisp_string {
+            request.with_string_newline_row_end(next_row_start)
+        } else {
+            request
+        };
+        !request
             .render_display_string_break_and_apply(
                 source_walk,
                 buffer,
@@ -808,6 +823,8 @@ impl<'rows, 'request, 'emit, 'surface, 'face, FS: crate::neovm_bridge::FaceServi
                 buffer,
                 line_break,
                 DisplayRowLineBreakTransitionPlan::line_break(),
+                false,
+                None,
             );
         }
         keep_going

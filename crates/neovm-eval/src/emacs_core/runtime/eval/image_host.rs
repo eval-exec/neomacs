@@ -153,8 +153,7 @@ impl Context {
     /// either directly on main or via the hosted Green host-service hop.
     #[must_use]
     pub fn has_image_host_access(&self) -> bool {
-        self.display_host.is_some()
-            || (self.is_green_worker_owner() && self.in_hosted_green_session())
+        self.has_hosted_display_session()
     }
 
     /// Resolve an image synchronously on the display host, draining any pending
@@ -166,16 +165,22 @@ impl Context {
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
     ) -> Result<Option<(ImageSyncResolution, Vec<String>)>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            let resolution = host.resolve_image_sync(request, limit);
-            let diagnostics = host
-                .image_catalog()
-                .map(|catalog| catalog.take_pending_diagnostics())
-                .unwrap_or_default();
-            return Ok(Some((resolution, diagnostics)));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                let res = self
+                    .with_local_display_host(|_ctx, host| {
+                        let resolution = host.resolve_image_sync(request, limit);
+                        let diagnostics = host
+                            .image_catalog()
+                            .map(|catalog| catalog.take_pending_diagnostics())
+                            .unwrap_or_default();
+                        (resolution, diagnostics)
+                    })
+                    .expect("LocalMain has host");
+                return Ok(Some(res));
+            }
+            super::HostRouteTier::NoHost => return Ok(None),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&ImageResolveRequestWire {
             request,
@@ -204,14 +209,18 @@ impl Context {
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
     ) -> Result<Option<Option<ImageLookup>>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            let lookup = host
-                .image_catalog()
-                .map(|catalog| catalog.lookup(request, limit));
-            return Ok(Some(lookup));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                let lookup = self
+                    .with_local_display_host(|_ctx, host| {
+                        host.image_catalog()
+                            .map(|catalog| catalog.lookup(request, limit))
+                    })
+                    .expect("LocalMain has host");
+                return Ok(Some(lookup));
+            }
+            super::HostRouteTier::NoHost => return Ok(None),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&ImageResolveRequestWire {
             request,
@@ -241,24 +250,31 @@ impl Context {
         invalidation: Option<ImageInvalidation>,
         animation: Option<ImageAnimationInvalidation>,
     ) -> Result<Option<ImageHostInvalidationOutcome>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            let Some(catalog) = host.image_catalog() else {
-                return Ok(Some(ImageHostInvalidationOutcome {
-                    has_catalog: false,
-                    changed: false,
-                }));
-            };
-            let changed = invalidation.is_some_and(|target| catalog.invalidate(target).changed());
-            if let Some(target) = animation {
-                let _ = catalog.invalidate_animation(target);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                let outcome = self
+                    .with_local_display_host(|_ctx, host| {
+                        let Some(catalog) = host.image_catalog() else {
+                            return ImageHostInvalidationOutcome {
+                                has_catalog: false,
+                                changed: false,
+                            };
+                        };
+                        let changed =
+                            invalidation.is_some_and(|target| catalog.invalidate(target).changed());
+                        if let Some(target) = animation {
+                            let _ = catalog.invalidate_animation(target);
+                        }
+                        ImageHostInvalidationOutcome {
+                            has_catalog: true,
+                            changed,
+                        }
+                    })
+                    .expect("LocalMain has host");
+                return Ok(Some(outcome));
             }
-            return Ok(Some(ImageHostInvalidationOutcome {
-                has_catalog: true,
-                changed,
-            }));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+            super::HostRouteTier::NoHost => return Ok(None),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         let encoded_req =
             encoded::encode::<ImageInvalidationRequestPayload>(&ImageInvalidationRequestWire {
@@ -285,15 +301,18 @@ impl Context {
     ///
     /// Returns `Ok(None)` when this owner is unhosted.
     pub fn image_host_cache_size_bytes(&mut self) -> Result<Option<i64>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            let bytes = host
-                .image_catalog()
-                .map(|catalog| catalog.cached_size_bytes())
-                .unwrap_or(0);
-            return Ok(Some(bytes));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                let bytes = self
+                    .local_display_host_ref()
+                    .expect("LocalMain has host")
+                    .image_catalog()
+                    .map(|catalog| catalog.cached_size_bytes())
+                    .unwrap_or(0);
+                return Ok(Some(bytes));
+            }
+            super::HostRouteTier::NoHost => return Ok(None),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         match self.green_host_image(ImageHostRequest::CacheSizeBytes)? {
             ImageHostReply::CacheSizeBytes(bytes) => Ok(Some(bytes)),

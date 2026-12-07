@@ -100,7 +100,19 @@ impl RenderApp {
             }
             WindowCommand::SetWindowDecorations { decorated } => {
                 if let Some(window) = self.frame_windows.primary_window_mut() {
+                    let target_fid = window.render.emacs_frame_id;
                     window.set_decorations(decorated);
+                    window.synchronize_window_chrome_and_publish(&self.comms, target_fid);
+                }
+            }
+            WindowCommand::SetFramePointerVisible { frame, visible } => {
+                let emacs_frame_id = frame.raw_id();
+                if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
+                    window_state.set_mouse_hidden_for_typing(!visible);
+                } else if self.frame_windows.is_primary_frame_id(emacs_frame_id)
+                    && let Some(primary) = self.frame_windows.primary_window_mut()
+                {
+                    primary.set_mouse_hidden_for_typing(!visible);
                 }
             }
             WindowCommand::SetMouseCursor { cursor_type } => {
@@ -175,7 +187,11 @@ impl RenderApp {
                 if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
                     window_state.set_fullscreen_mode(mode);
                     let target_fid = window_state.render.emacs_frame_id;
-                    window_state.observe_and_publish_fullscreen(&self.comms, target_fid);
+                    window_state.observe_and_publish_fullscreen(
+                        &self.comms,
+                        target_fid,
+                        super::frame_windows::FullscreenObservationContext::AfterCommand,
+                    );
                 } else {
                     tracing::warn!(
                         "SetWindowFullscreen requested for unknown frame_id=0x{:x}",
@@ -207,7 +223,12 @@ impl RenderApp {
             }
             WindowCommand::SetWindowPosition { frame, x, y } => {
                 let emacs_frame_id = frame.raw_id();
-                if !self.frame_windows.set_outer_position(emacs_frame_id, x, y) {
+                if self.frame_windows.set_outer_position(emacs_frame_id, x, y) {
+                    if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
+                        let target_fid = window_state.render.emacs_frame_id;
+                        window_state.sync_programmatic_outer_position(&self.comms, target_fid);
+                    }
+                } else {
                     tracing::warn!(
                         "SetWindowPosition requested for unknown frame_id=0x{:x}",
                         emacs_frame_id
@@ -218,6 +239,8 @@ impl RenderApp {
                 tracing::debug!("WindowCommand::SetWindowSize {}x{}", width, height);
                 if let Some(primary_state) = self.frame_windows.primary_window_mut() {
                     let outcome = primary_state.request_inner_size(width, height, None);
+                    let target_fid = primary_state.render.emacs_frame_id;
+                    primary_state.sync_programmatic_outer_position(&self.comms, target_fid);
                     self.complete_resize_request(outcome);
                 }
             }
@@ -238,6 +261,8 @@ impl RenderApp {
                 if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
                     window_state.apply_geometry_hints(geometry_hints);
                     let outcome = window_state.request_inner_size(width, height, resize_request_id);
+                    let target_fid = window_state.render.emacs_frame_id;
+                    window_state.sync_programmatic_outer_position(&self.comms, target_fid);
                     self.complete_resize_request(outcome);
                 } else {
                     tracing::warn!(
@@ -275,6 +300,11 @@ impl RenderApp {
                     .chrome_mut()
                     .decorations_enabled = decorated;
                 self.frame_windows.set_top_level_decorations(decorated);
+                let comms = &self.comms;
+                self.frame_windows.for_each_top_level_window_mut(|window| {
+                    let target_fid = window.render.emacs_frame_id;
+                    window.synchronize_window_chrome_and_publish(comms, target_fid);
+                });
             }
             WindowCommand::RequestAttention { urgent } => {
                 if let Some(window) = self

@@ -382,7 +382,19 @@ enum WaitQuitPolicy {
 impl WaitQuitPolicy {
     fn service(self, context: &mut neovm_eval::emacs_core::eval::Context) -> Result<(), Flow> {
         match self {
-            Self::CheckQuit => context.maybe_quit(),
+            Self::CheckQuit => {
+                // While Main is blocked in a Lisp wait (`sleep-for`, `sit-for`,
+                // `accept-process-output`) and a `ParallelActive` peer is
+                // running concurrently, that peer owns keyboard `C-g`
+                // (#18052 S3). Still process Main's own `quit_flag` (e.g.
+                // `thread-signal`) and OS signals without draining
+                // `quit_requested` out from under the parallel peer.
+                if context.is_main_owner() && context.has_parallel_active_peer() {
+                    context.maybe_quit_preserving_quit_request()
+                } else {
+                    context.maybe_quit()
+                }
+            }
             Self::PreserveForReadChar => context.service_pending_non_quit_signals(),
         }
     }
@@ -1369,7 +1381,9 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         // suppresses this timer-only pass; it preserves the current idle epoch.
         // GNU `read_char` -> `timer_check` (`src/keyboard.c:2693-2721`) does not
         // poll `maybe_quit`; keep any pending `QuitRequest` intact for
-        // `read_char`'s atomic `QuitClaim`.
+        // `read_char`'s atomic `QuitClaim`. Any C-g landing while a timer or
+        // redisplay `:eval` actually executes Lisp is claimed by
+        // `Context::run_main_lisp_in_read_char` (#18052 F6).
         let mut timer_request = WaitRequest::timer_service(false);
         timer_request.quit = WaitQuitPolicy::PreserveForReadChar;
         let timers = self.service_wait_request_once_outcome(&timer_request)?;
@@ -1696,7 +1710,7 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         if !outcome.has_command_input_pending()
             && self.has_pending_quit_char_for_read_char()
             && (request.sets_waiting_for_user_input()
-                || (request.completes_on_command_input() && self.inhibit_quit.is_truthy()))
+                || (request.completes_on_command_input() && self.is_inhibit_quit_live()))
         {
             outcome.record_command_input_pending(WaitCommandInput::Staged);
         }
@@ -1926,27 +1940,23 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             // diagnostics profiler ops today (safe at any wait point); a general
             // task must stay non-reentrant here.
             self.drain_eval_tasks();
-            // GNU services a wake in [read fds] → [loop-top deadline check] →
-            // [timer_check] order, so when the deadline elapses during the
-            // block, ready process output is still drained but ripe timers are
-            // NOT run — the deadline break precedes the next `timer_check`
-            // (process.c:5469-5478). Without this, a repeating timer whose
-            // next fire lands exactly on the wait deadline fires once more
-            // than GNU (e.g. 21 vs 20 fires for a 1ms timer in `(sit-for
-            // 0.02)`).
             let deadline_elapsed = request.deadline_elapsed(Instant::now());
             let run_timers = wait_timeout.run_timers_after_block(&activity, deadline_elapsed);
-            // GNU src/process.c:5840-5856, immediately after the select
-            // returns.  It runs BEFORE the service pass because the service
-            // pass may be restricted to the block's ready set, and a status a
-            // SIGCHLD recorded is not necessarily in it -- GNU's
-            // `status_notify` walks the whole alist and has no such
-            // restriction.
-            let notified = record_notify_and_redisplay_status_changes(
-                self,
-                &request,
-                WaitStatusNotifySite::after_the_block(),
-            )?;
+            let notified = if matches!(request.quit, WaitQuitPolicy::PreserveForReadChar) {
+                self.run_main_lisp_in_read_char(|ctx| {
+                    record_notify_and_redisplay_status_changes(
+                        ctx,
+                        &request,
+                        WaitStatusNotifySite::after_the_block(),
+                    )
+                })?
+            } else {
+                record_notify_and_redisplay_status_changes(
+                    self,
+                    &request,
+                    WaitStatusNotifySite::after_the_block(),
+                )?
+            };
             outcome = self.service_wait_request_block_activity(&request, activity, run_timers)?;
             outcome.absorb_process_activity(notified);
             if !zero_wait_skips.is_empty() {
@@ -1957,17 +1967,21 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             if let Some(completion) =
                 self.complete_wait_after_required_minimum_drain(&request, outcome)?
             {
-                // GNU's wait rechecks child status before it returns (the
-                // loop-top status_notify at :5554 and the break's at :5854),
-                // so the sentinel runs inside the wait that saw the exit.
-                // Do it unconditionally: a status change recorded by the
-                // walk just above must not be left to the caller's next
-                // observation.
-                let late = record_notify_and_redisplay_status_changes(
-                    self,
-                    &request,
-                    WaitStatusNotifySite::after_the_block(),
-                )?;
+                let late = if matches!(request.quit, WaitQuitPolicy::PreserveForReadChar) {
+                    self.run_main_lisp_in_read_char(|ctx| {
+                        record_notify_and_redisplay_status_changes(
+                            ctx,
+                            &request,
+                            WaitStatusNotifySite::after_the_block(),
+                        )
+                    })?
+                } else {
+                    record_notify_and_redisplay_status_changes(
+                        self,
+                        &request,
+                        WaitStatusNotifySite::after_the_block(),
+                    )?
+                };
                 outcome.absorb_process_activity(late);
                 return Ok(completion);
             }
@@ -2052,9 +2066,35 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         // withheld for a lock that admits this one go back into the poller.
         super::process::types::rearm_lock_admitted_reads(self);
         // GNU `thread_select`: other Lisp threads run during the wait.
-        let wait_time = match self.green_select_switch(wait_time)? {
+        // Mark Main idle in `read_char` ONLY across the non-Lisp wait window
+        // (`green_select_switch` and the OS wait block) so parallel owners can
+        // claim keyboard `C-g` while Main is parked in `read_char` (#18052 F5/S4).
+        let read_char_idle = matches!(request.quit, WaitQuitPolicy::PreserveForReadChar);
+        struct ReadCharIdleWaitGuard<'a> {
+            ctx: &'a mut neovm_eval::emacs_core::eval::Context,
+            prev: bool,
+            active: bool,
+        }
+        impl Drop for ReadCharIdleWaitGuard<'_> {
+            fn drop(&mut self) {
+                if self.active {
+                    self.ctx.set_read_char_idle_state(self.prev);
+                }
+            }
+        }
+        let prev_idle = if read_char_idle {
+            self.set_read_char_idle_state(true)
+        } else {
+            false
+        };
+        let idle_guard = ReadCharIdleWaitGuard {
+            ctx: self,
+            prev: prev_idle,
+            active: read_char_idle,
+        };
+        let wait_time = match idle_guard.ctx.green_select_switch(wait_time)? {
             neovm_eval::emacs_core::eval::SelectTurn::Switched => {
-                return Ok(self.green_resumed_select_activity());
+                return Ok(idle_guard.ctx.green_resumed_select_activity());
             }
             neovm_eval::emacs_core::eval::SelectTurn::Block(wait_time) => wait_time,
         };
@@ -2063,9 +2103,9 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         // must not occupy the one OS thread. The caller that released the
         // global lock continues. `thread-signal` does not wake the park
         // (src/thread.c:974-982). A poll or a forever wait stays here.
-        if self.threads().current_thread_id() != 0
-            && !self.green_threads_running()
-            && !self.green_runtime_started()
+        if idle_guard.ctx.threads().current_thread_id() != 0
+            && !idle_guard.ctx.green_threads_running()
+            && !idle_guard.ctx.green_runtime_started()
         {
             if let Some(remaining) = request.deadline.remaining(Instant::now()) {
                 if !remaining.is_zero() {
@@ -2082,8 +2122,18 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         // `thread_select` performs (src/thread.c:613-643) is its only
         // chance to run created workers and resume unblocked waiters.
         // Green (Baton and parallel owners) and no-thread cases skip this.
-        if !self.green_runtime_started() {
-            self.sim_release_point(neovm_eval::emacs_core::threads::SimReleasePoint::Select)?;
+        if !idle_guard.ctx.green_runtime_started() {
+            // Simulated threads execute Lisp on this OS thread, so drop the
+            // non-Lisp idle marker before running `sim_release_point`.
+            if read_char_idle {
+                idle_guard.ctx.set_read_char_idle_state(false);
+            }
+            idle_guard
+                .ctx
+                .sim_release_point(neovm_eval::emacs_core::threads::SimReleasePoint::Select)?;
+            if read_char_idle {
+                idle_guard.ctx.set_read_char_idle_state(true);
+            }
         }
         // GNU FD_CLRs skipping channels for this one select and bounds that
         // select by the minimum `read_output_delay` (src/process.c:5684-5709).
@@ -2095,33 +2145,40 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             && request.target_process().is_none()
             && !wait_time.is_zero();
         let suspended = if defer_adaptive {
-            super::process::types::suspend_skipping_adaptive_reads(self.processes())
+            super::process::types::suspend_skipping_adaptive_reads(idle_guard.ctx.processes())
         } else {
             Vec::new()
         };
-        let blocked = match self.wait_block(request, wait_time) {
+        let blocked = match idle_guard.ctx.wait_block(request, wait_time) {
             WaitBlock::Poll => Ok(WaitBlockActivity::poll()),
             WaitBlock::Poller(interest) => {
                 // Mirror GNU: while blocked reading a command key,
                 // `waiting-for-user-input-p` must report t. The channel path
                 // sets this itself (see `wait_for_next_host_input_event`); the
                 // poller path must set it explicitly around the block.
-                let restore = self.begin_waiting_for_user_input_if_requested(request);
-                let activity = self
+                let restore = idle_guard
+                    .ctx
+                    .begin_waiting_for_user_input_if_requested(request);
+                let activity = idle_guard
+                    .ctx
                     .processes()
                     .wait_for_backend_events(wait_time, interest)
                     .map_or_else(
                         WaitBlockActivity::poll_contended,
                         WaitBlockActivity::from_source_events,
                     );
-                self.end_waiting_for_user_input(restore);
+                idle_guard.ctx.end_waiting_for_user_input(restore);
                 Ok(activity)
             }
-            WaitBlock::HostInputChannel => self
+            WaitBlock::HostInputChannel => idle_guard
+                .ctx
                 .wait_for_next_host_input_event(wait_time, request.sets_waiting_for_user_input())
                 .map(|_| WaitBlockActivity::poll()),
             WaitBlock::ProcessOutputSleep => {
-                let events = self.processes().wait_for_process_events(wait_time);
+                let events = idle_guard
+                    .ctx
+                    .processes()
+                    .wait_for_process_events(wait_time);
                 Ok(WaitBlockActivity::from_source_events(events))
             }
             WaitBlock::Sleep => {
@@ -2131,7 +2188,7 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         };
         if defer_adaptive {
             super::process::types::restore_skipping_adaptive_reads(
-                self.processes_mut(),
+                idle_guard.ctx.processes_mut(),
                 &suspended,
             );
         }

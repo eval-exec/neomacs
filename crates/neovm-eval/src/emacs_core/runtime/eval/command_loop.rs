@@ -65,9 +65,10 @@ impl ExplicitEphemeronGcGuard {
     fn commit(
         &mut self,
         reclaimed_frames: Vec<u64>,
+        reclaimed_windows: Vec<u64>,
         reclaimed_processes: Vec<neovm_value::heap_types::ProcessId>,
         reclaimed_buffers: Vec<neovm_edit::buffer::BufferId>,
-        window_materialized: impl Fn(u64) -> bool,
+        window_still_registered: impl Fn(u64) -> bool,
     ) {
         self.committed = true;
         let taken_frames = std::mem::take(&mut self.taken_frames);
@@ -81,13 +82,253 @@ impl ExplicitEphemeronGcGuard {
             (*self.frames).commit_reclaimed_deleted_frames(
                 taken_frames,
                 &reclaimed_frames,
-                window_materialized,
+                &reclaimed_windows,
+                window_still_registered,
             );
             (*self.processes)
                 .restore_reached_retired_processes(taken_processes, reclaimed_processes);
             (*self.buffers).restore_reached_killed_buffers(taken_buffers, &reclaimed_buffers);
         }
     }
+}
+
+/// Active carrier's read-only roots for computing live `(inhibit-quit, raw quit-flag)`
+/// on demand in [`neovm_value::quit::poll_quit_for_leaf`]'s cold slow path (only
+/// when `owned_pending != 0`, zero caching, #18052 r9 Item 1).
+///
+/// Installed by `Context::setup_thread_locals_inner`, updated on lazy `OwnerSlab`
+/// installation keyed by `Arc::ptr_eq(&current_buffer_id, ...)` (true per-Context
+/// identity, #18052 r9 Item 2), cleared by `eval::park_carrier_tls()`, retracted
+/// by identity in `Context::drop`, and fingerprinted by `eval::carrier_tls_fingerprint`.
+#[derive(Clone)]
+struct LiveQuitPollView {
+    obarray: std::ptr::NonNull<neovm_value::symbol::Obarray>,
+    buffers_storage: std::ptr::NonNull<neovm_edit::buffer::buffer::BufferStorage>,
+    current_buffer_id: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    owner_slab: Option<std::ptr::NonNull<super::owner_bindings::OwnerSlab>>,
+    // Stored as `usize` (0 = false, 1 = true) rather than `bool` so `Option<LiveQuitPollView>::None`
+    // uses `NonNull`'s all-zero niche instead of `bool`'s niche value `2`, keeping
+    // `LIVE_QUIT_POLL_VIEW_TLS` in `.tbss` with zero `PT_TLS` `.tdata` growth (#20979).
+    shutdown_requested: usize,
+}
+
+// Keep `LIVE_QUIT_POLL_VIEW_TLS` strictly within its pre-existing 40-byte
+// budget (zero PT_TLS growth, #20882 Item 2) AND all-zero-initialized (.tbss, #20979).
+const _: () = assert!(std::mem::size_of::<Option<LiveQuitPollView>>() <= 40);
+const _: () = {
+    let zeroed: Option<LiveQuitPollView> = unsafe { std::mem::zeroed() };
+    assert!(
+        zeroed.is_none(),
+        "Option<LiveQuitPollView>::None must be all-zero (.tbss)"
+    );
+    std::mem::forget(zeroed);
+};
+
+fn live_quit_flag_symbol_id() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| neovm_value::intern::intern("quit-flag"))
+}
+
+fn live_throw_on_input_symbol_id() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| neovm_value::intern::intern("throw-on-input"))
+}
+
+fn live_symbols_with_pos_enabled_symbol_id() -> SymId {
+    static SYM: std::sync::OnceLock<SymId> = std::sync::OnceLock::new();
+    *SYM.get_or_init(|| neovm_value::intern::intern("symbols-with-pos-enabled"))
+}
+
+thread_local! {
+    static LIVE_QUIT_POLL_VIEW_TLS: std::cell::RefCell<Option<LiveQuitPollView>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn live_symbol_raw_value_from_parts(
+    obarray: &neovm_value::symbol::Obarray,
+    current_buf: Option<&neovm_edit::buffer::Buffer>,
+    owner_slab: Option<&super::owner_bindings::OwnerSlab>,
+    sym_id: SymId,
+) -> Option<Value> {
+    let mut resolved = sym_id;
+    for _ in 0..64 {
+        let sym = obarray.get_by_id(resolved)?;
+        match sym.value_cell() {
+            neovm_value::symbol::ValueCell::Alias(target) => {
+                resolved = target;
+            }
+            neovm_value::symbol::ValueCell::Plain(value) => {
+                return (!value.is_unbound()).then_some(value);
+            }
+            neovm_value::symbol::ValueCell::Localized(_) => {
+                let value = if let Some(buf) = current_buf {
+                    obarray
+                        .read_localized_symbol_for_buffer(
+                            resolved,
+                            sym,
+                            buf.id(),
+                            buf.local_var_alist_value(),
+                        )
+                        .unwrap_or(Value::UNBOUND)
+                } else {
+                    obarray.canonical_value_or_nil(
+                        neovm_value::symbol::CanonicalAccess::STORAGE,
+                        resolved,
+                    )
+                };
+                return (!value.is_unbound()).then_some(value);
+            }
+            neovm_value::symbol::ValueCell::Forwarded(fwd) => {
+                if let Some(projection) = fwd.thread_projection() {
+                    if let Some(slab) = owner_slab {
+                        let channel = match projection.arm() {
+                            neovm_value::forward::CanonicalArm::Localized(_) => match current_buf {
+                                Some(buf)
+                                    if buf.local_variable_binding_cell(resolved).is_some() =>
+                                {
+                                    super::owner_bindings::Channel::BufferLocal(buf.id())
+                                }
+                                _ => super::owner_bindings::Channel::Default,
+                            },
+                            _ => super::owner_bindings::Channel::Default,
+                        };
+                        if let Some(binding) = slab.slot(projection.index(), channel).value() {
+                            return binding.bound();
+                        }
+                    }
+                    let value = match projection.arm() {
+                        neovm_value::forward::CanonicalArm::Plain => projection.plain_value(),
+                        neovm_value::forward::CanonicalArm::Localized(blv) => {
+                            obarray.read_projected_localized(resolved, blv, current_buf)
+                        }
+                        neovm_value::forward::CanonicalArm::Forwarded(builtin) => {
+                            let inner = builtin.descriptor();
+                            if let Some(obj_fwd) = inner.as_obj_fwd() {
+                                obj_fwd.get_raw()
+                            } else {
+                                inner.load().unwrap_or(Value::UNBOUND)
+                            }
+                        }
+                    };
+                    return (!value.is_unbound()).then_some(value);
+                }
+                if let Some(obj_fwd) = fwd.as_obj_fwd() {
+                    let value = obj_fwd.get_raw();
+                    return (!value.is_unbound()).then_some(value);
+                }
+                let value = fwd.load().unwrap_or(Value::UNBOUND);
+                return (!value.is_unbound()).then_some(value);
+            }
+        }
+    }
+    None
+}
+
+/// Process-wide `OnceLock` hook registered with `neovm_value::quit` so cold
+/// leaf quit polls compute live `(inhibit-quit, raw quit-flag)` directly from
+/// the active `Context`'s `Obarray`, `BufferStorage`, live `current_buffer_id`,
+/// and `OwnerSlab` without any cached mirror (#18052 r9 Item 1).
+fn live_quit_poll_state_for_active_carrier() -> Option<neovm_value::quit::QuitPollState> {
+    LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+        let borrow = slot.borrow();
+        let view = borrow.as_ref()?;
+        // SAFETY: `view` is installed by `Context::setup_thread_locals_inner`,
+        // cleared by `eval::park_carrier_tls()`, and retracted by identity in
+        // `Context::drop`. All production and test-support leaf pollers
+        // (`regex`, `ccl`) borrow only `&Buffer` (never `&mut Obarray`,
+        // `&mut BufferStorage`, `&mut Buffer`, or `&mut OwnerSlab`) across a
+        // quit poll.
+        let obarray = unsafe { view.obarray.as_ref() };
+        let buffers_storage = unsafe { view.buffers_storage.as_ref() };
+        let current_raw = view
+            .current_buffer_id
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let current_buf = (current_raw != 0)
+            .then(|| neovm_edit::buffer::BufferId(current_raw))
+            .and_then(|id| buffers_storage.buffer_for_quit_poll(id));
+        let owner_slab = view.owner_slab.map(|slab| unsafe { slab.as_ref() });
+
+        let inhibit_quit = live_symbol_raw_value_from_parts(
+            obarray,
+            current_buf,
+            owner_slab,
+            neovm_value::intern::WellKnown::InhibitQuit.id(),
+        )
+        .is_some_and(|v| !v.is_nil());
+        let raw_quit_flag_non_nil = live_symbol_raw_value_from_parts(
+            obarray,
+            current_buf,
+            owner_slab,
+            live_quit_flag_symbol_id(),
+        )
+        .is_some_and(|v| !v.is_nil());
+        Some(neovm_value::quit::QuitPollState {
+            inhibit_quit,
+            raw_quit_flag_non_nil,
+        })
+    })
+}
+
+/// Read the active carrier's live OS-signal classification inputs directly from
+/// `Obarray` + `BufferStorage` + `OwnerSlab` without allocation, for in-place
+/// `TerminationSignal`/`OsSignal` classification in pure-Rust leaves.
+pub(super) fn live_os_signal_context_for_active_carrier()
+-> Option<neovm_value::quit::LeafOsSignalContext<'static>> {
+    LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+        let borrow = slot.borrow();
+        let view = borrow.as_ref()?;
+        // SAFETY: same lifetime & read-only invariant as
+        // `live_quit_poll_state_for_active_carrier`.
+        let obarray = unsafe { view.obarray.as_ref() };
+        let buffers_storage = unsafe { view.buffers_storage.as_ref() };
+        let current_raw = view
+            .current_buffer_id
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let current_buf = (current_raw != 0)
+            .then(|| neovm_edit::buffer::BufferId(current_raw))
+            .and_then(|id| buffers_storage.buffer_for_quit_poll(id));
+        let owner_slab = view.owner_slab.map(|slab| unsafe { slab.as_ref() });
+
+        let symbols_with_pos = live_symbol_raw_value_from_parts(
+            obarray,
+            current_buf,
+            owner_slab,
+            live_symbols_with_pos_enabled_symbol_id(),
+        )
+        .is_some_and(|v| !v.is_nil());
+        let symbol_mode = if symbols_with_pos {
+            neovm_value::tagged::SymbolMode::Positioned
+        } else {
+            neovm_value::tagged::SymbolMode::Bare
+        };
+        let debug_on_event_name =
+            live_symbol_raw_value_from_parts(obarray, current_buf, owner_slab, DEBUG_ON_EVENT.id())
+                .and_then(|v| v.as_symbol_name(symbol_mode));
+        let throw_on_input_non_nil = live_symbol_raw_value_from_parts(
+            obarray,
+            current_buf,
+            owner_slab,
+            live_throw_on_input_symbol_id(),
+        )
+        .is_some_and(|v| !v.is_nil());
+        Some(neovm_value::quit::LeafOsSignalContext {
+            debug_on_event_name,
+            throw_on_input_non_nil,
+            shutdown_requested: view.shutdown_requested != 0,
+        })
+    })
+}
+
+pub(super) fn clear_live_quit_poll_view() {
+    LIVE_QUIT_POLL_VIEW_TLS.with(|slot| *slot.borrow_mut() = None);
+}
+
+#[cfg(debug_assertions)]
+pub(super) fn mix_live_quit_poll_view_fingerprint(hash: &mut u64) {
+    neovm_value::tls_fingerprint::mix(
+        hash,
+        LIVE_QUIT_POLL_VIEW_TLS.with(|slot| slot.borrow().is_some() as u64),
+    );
 }
 
 /// The armed-window panic is a `#[cfg(test)]` writer in this crate. A
@@ -448,9 +689,14 @@ impl Context {
         self.run_shut_down_emacs_core(ShutdownFlowPolicy::Propagate, |_| {})?;
         self.unlink_auto_save_list_for_deliberate_exit()?;
         self.log_cconv_memo_report();
-        self.shutdown_request = Some(request);
+        self.set_shutdown_request(Some(request));
         self.command_loop.running = false;
         Err(Flow::shutdown(request))
+    }
+
+    pub(crate) fn set_shutdown_request(&mut self, request: Option<ShutdownRequest>) {
+        self.shutdown_request = request;
+        self.publish_shutdown_requested_to_live_quit_poll_view(request.is_some());
     }
 
     /// GNU filelock.c:663-678, including the cons-tail mutation semantics of
@@ -748,7 +994,8 @@ impl Context {
     #[doc(hidden)]
     pub fn flush_pending_safe_funcalls(&mut self) {
         while let Some(funcall) = self.pending_safe_funcalls.pop() {
-            let _ = self.apply(funcall.function, funcall.args);
+            let _ =
+                self.run_main_lisp_in_read_char(|ctx| ctx.apply(funcall.function, funcall.args));
         }
     }
 
@@ -883,6 +1130,11 @@ impl Context {
     #[doc(hidden)]
     pub fn invalidate_redisplay(&mut self) {
         tracing::debug!(target: "neomacs::redisplay_sig", "invalidate_redisplay");
+        // Clear only the Tier 1 per-pass memo; keep Tier 2's incremental
+        // immutable-prefix cache warm across text/overlay edits and ordinary
+        // redisplay invalidations (display-var writes bump
+        // `display_var_change_count` / `Buffer::display_var_write_epoch`).
+        self.invalidate_display_var_fingerprint_pass_memo();
         self.redisplay_generation = self.redisplay_generation.wrapping_add(1);
         *self.last_redisplay_signature = None;
     }
@@ -918,8 +1170,20 @@ impl Context {
 
     #[doc(hidden)]
     pub fn mark_buffer_body_redisplay(&mut self, buffer: BufferId) {
+        self.invalidate_display_var_fingerprint_pass_memo();
         let entry = self.body_redisplay_by_buffer.entry(buffer).or_default();
         entry.body = entry.body.wrapping_add(1);
+    }
+
+    /// Record a buffer-local display-variable write or kill on `buffer`.
+    /// Invalidates retained layout/query/composition caches for `buffer`
+    /// without masquerading as an explicit `force-window-update` across late
+    /// chrome callbacks (GNU xdisp.c:21419-21483).
+    #[doc(hidden)]
+    pub fn mark_buffer_display_var_redisplay(&mut self, buffer: BufferId) {
+        self.invalidate_display_var_fingerprint_pass_memo();
+        let entry = self.body_redisplay_by_buffer.entry(buffer).or_default();
+        entry.display_var = entry.display_var.wrapping_add(1);
     }
 
     /// Raise GNU `prevent_redisplay_optimizations_p` on BUFFER.
@@ -959,16 +1223,19 @@ impl Context {
         window: WindowId,
         buffer: BufferId,
     ) -> BodyRedisplayRevision {
-        BodyRedisplayRevision::new(
+        let entry = self
+            .body_redisplay_by_buffer
+            .get(&buffer)
+            .copied()
+            .unwrap_or_default();
+        BodyRedisplayRevision::with_buffer_display_var(
             self.body_redisplay_all,
             self.body_redisplay_by_window
                 .get(&window)
                 .copied()
                 .unwrap_or(0),
-            self.body_redisplay_by_buffer
-                .get(&buffer)
-                .map(|entry| entry.body)
-                .unwrap_or(0),
+            entry.body,
+            entry.display_var,
         )
     }
 
@@ -1030,18 +1297,14 @@ impl Context {
             return;
         }
 
-        if gnu_redisplay_hooks_enabled() {
-            match target {
-                ModeLineUpdateTarget::CurrentBuffer(buffer) => {
-                    self.gnu_mark_buffer_mode_line(buffer)
-                }
-                ModeLineUpdateTarget::AllBuffers => {
-                    self.gnu_mark_mode_lines_all();
-                    self.request_global_mode_line_update();
-                }
+        match target {
+            ModeLineUpdateTarget::CurrentBuffer(buffer) => {
+                self.gnu_mark_buffer_mode_line(buffer);
             }
-        } else {
-            self.request_global_mode_line_update();
+            ModeLineUpdateTarget::AllBuffers => {
+                self.gnu_mark_mode_lines_all();
+                self.request_global_mode_line_update();
+            }
         }
     }
 
@@ -1091,21 +1354,20 @@ impl Context {
     #[doc(hidden)]
     pub fn mark_redisplay_dirty_if_display_var_resolved(&mut self, resolved: SymId) {
         if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
+            self.invalidate_display_var_fingerprint_memo();
             self.invalidate_redisplay();
             // GNU covers the three chrome formats with an
             // `add-variable-watcher` calling `set-buffer-redisplay`
-            // (lisp/frame.el:3752-3779 -> xdisp.c:922-931), which raises the
-            // mode-line dirty flag. The curated display-variable set here is
-            // the same list by another name, so the chrome members of it get
-            // the chrome flag too.
-            if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved) {
-                if gnu_redisplay_hooks_enabled() {
-                    if let Some(buffer) = self.edit.buffers.current_buffer_id() {
-                        self.gnu_mark_buffer_chrome_cache(buffer);
-                    }
-                } else {
-                    self.chrome_dirty.mark_all();
-                }
+            // (lisp/frame.el:3770-3785 -> src/xdisp.c:922-931). Notably,
+            // `Fset_buffer_redisplay` unconditionally marks `current_buffer`
+            // (`bset_update_mode_line (current_buffer)`) and ignores `where`
+            // even on `setq-default` (attested GNU 31.1: `setq-default
+            // header-line-format` from buffer A does not re-evaluate buffer B's
+            // header-line on bare `(redisplay)` until `force-mode-line-update t`).
+            if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved)
+                && let Some(buffer) = self.edit.buffers.current_buffer_id()
+            {
+                self.gnu_mark_buffer_chrome_cache(buffer);
             }
             // A display-affecting variable changed: the incremental fast paths
             // key on this counter so they re-lay instead of reusing rows shaped
@@ -1114,9 +1376,37 @@ impl Context {
         }
     }
 
+    /// Dynamic `let` bind/unwind/thread-switch counterpart of
+    /// [`Self::mark_redisplay_dirty_if_display_var_resolved`].
+    ///
+    /// Bumps `display_var_change_count` as a dirty hint for every display
+    /// variable, but calls `invalidate_redisplay()` only when the variable is
+    /// not structurally covered by per-buffer [`DisplayVarFingerprint`] (the
+    /// three chrome format variables and frame-level bar variables). Body
+    /// display variables are detected inside `let` via `DisplayVarFingerprint`
+    /// in `RedisplaySignature` and all four layout caches, while transient
+    /// `let` queries that restore their prior value before `(redisplay)` avoid
+    /// spurious frame/window invalidation.
+    #[doc(hidden)]
+    pub fn mark_display_var_let_transition_resolved(&mut self, resolved: SymId) {
+        if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
+            self.invalidate_display_var_fingerprint_memo();
+            if neovm_edit::buffer::buffer::variable_invalidates_redisplay_on_let_by_sym_id(resolved)
+            {
+                self.invalidate_redisplay();
+            }
+            if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved)
+                && let Some(buffer) = self.edit.buffers.current_buffer_id()
+            {
+                self.gnu_mark_buffer_chrome_cache(buffer);
+            }
+            self.display_var_change_count = self.display_var_change_count.wrapping_add(1);
+        }
+    }
+
     /// Buffer-local counterpart of [`Self::mark_redisplay_dirty_if_display_var_resolved`].
     ///
-    /// Under GNU redisplay scoping (`gnu_redisplay_hooks_enabled()`), writing or
+    /// Under GNU redisplay scoping, writing or
     /// killing a buffer-local display variable in `buffer` (such as
     /// `font-lock-change-mode`'s `(setq-local char-property-alias-alist ...)`
     /// inside `kill-all-local-variables`, `lisp/font-core.el:174-183`) must
@@ -1131,409 +1421,20 @@ impl Context {
         resolved: SymId,
     ) {
         if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(resolved) {
+            if let Some(buf) = self.edit.buffers.get_mut(buffer) {
+                buf.bump_display_var_write_epoch();
+            }
             self.invalidate_redisplay();
             if neovm_edit::buffer::buffer::variable_affects_chrome_by_sym_id(resolved) {
-                if gnu_redisplay_hooks_enabled() {
-                    self.gnu_mark_buffer_chrome_cache(buffer);
-                } else {
-                    self.chrome_dirty.mark_all();
-                }
+                self.gnu_mark_buffer_chrome_cache(buffer);
             }
-            if gnu_redisplay_hooks_enabled() {
-                self.mark_buffer_body_redisplay(buffer);
-            } else {
-                self.display_var_change_count = self.display_var_change_count.wrapping_add(1);
-            }
+            self.mark_buffer_display_var_redisplay(buffer);
         }
     }
 
     #[doc(hidden)]
     pub fn redisplay_with_force(&mut self, force: bool) -> Result<(), Flow> {
         self.redisplay_with_force_flow(force).map(|_| ())
-    }
-
-    #[doc(hidden)]
-    pub fn redisplay_with_force_legacy(&mut self, force: bool) -> Result<(), Flow> {
-        if let Some(flow) = self.take_mode_line_display_flow() {
-            return Err(flow);
-        }
-        // Mirrors GNU `redisplay_internal` (xdisp.c:17242-17245): bail out
-        // when `inhibit-redisplay` is non-nil. `run_window_change_functions`
-        // (window.c:4116) specbinds this to t so any nested redisplay
-        // triggered by a window-change hook is a no-op. Without this check
-        // a hook that indirectly calls `redisplay` infinitely recurses.
-        let inhibit_redisplay = self.builtin_var_value(CommandLoopSymbol::InhibitRedisplay.id());
-        if inhibit_redisplay.as_ref().is_some_and(|v| v.is_truthy())
-            && (!force
-                || display_query_hooks::mode_line_flow_enabled()?
-                || display_query_hooks::face_realization_enabled()?)
-        {
-            tracing::debug!(
-                "redisplay inhibited by inhibit-redisplay={}",
-                inhibit_redisplay.as_ref().unwrap()
-            );
-            return Ok(());
-        }
-        let guard = self.enter_legacy_redisplay_pass();
-        let eval = &mut *guard.eval;
-        let mut garbaged_frame_retries = 0usize;
-        let mut end_of_pass_retries = 0usize;
-        let mut retry_pass = false;
-        let mut retry_all_windows = false;
-        loop {
-            let visible_frames_before = eval.visible_redisplay_frame_count();
-            eval.sync_pending_resize_events();
-            let cleared_garbaged = eval.take_garbaged_frames();
-            let current_matrices_cleared = !cleared_garbaged.is_empty();
-            // Sync window position caches from markers.  After text edits,
-            // markers have auto-adjusted but the usize caches on Window::Leaf
-            // may be stale.  Refresh them before redisplay reads positions.
-            if let Some(buffer) = eval.edit.buffers.current_buffer() {
-                let buf_id = buffer.id();
-                crate::emacs_core::eval::data::window_markers::sync_all_frames_for_buffer(
-                    &mut eval.frames,
-                    buf_id,
-                );
-            }
-            // GNU's selected-window point belongs to the selected window's buffer,
-            // even when Lisp has temporarily made another buffer current.  Refresh
-            // only the selected window cache from its own buffer; redisplay must
-            // not realign `current-buffer` with the selected window here.
-            if let Some(frame_id) = eval.frames.selected_frame().map(|frame| frame.id) {
-                let mut buffers = neovm_edit::buffer::BufferManagerMut::new(&mut eval.edit.buffers);
-                super::display_query_hooks::remember_selected_window_point(
-                    &mut eval.frames,
-                    &mut buffers,
-                    frame_id,
-                );
-            }
-            super::redisplay_hooks::prepare_pending_gui_glyph_matrices(eval);
-            let before_signature = eval.redisplay_signature();
-            // A pending exact echo-area resize (GNU `resize_echo_area_exactly`)
-            // must still drive a redisplay even when the visible signature is
-            // otherwise unchanged: the message text can be identical while the
-            // mini-window is still grown from a previous longer message and needs
-            // to shrink back to fit. Don't skip while the request is pending.
-            if tracing::enabled!(target: "neomacs::redisplay_sig", tracing::Level::DEBUG) {
-                let captured: Vec<String> = before_signature
-                    .frame
-                    .as_ref()
-                    .map(|frame| {
-                        frame
-                            .windows
-                            .iter()
-                            .map(|window| match &window.buffer {
-                                Some(buffer) => format!(
-                                    "w{}:b{}:tick{}:chars{}:total{}",
-                                    window.layout.id.0,
-                                    buffer.layout.id.0,
-                                    buffer.layout.modified_tick,
-                                    buffer.layout.chars_modified_tick,
-                                    buffer.layout.total_chars.get()
-                                ),
-                                None => format!(
-                                    "w{}:b{}:NO-BUFFER-SIG",
-                                    window.layout.id.0, window.layout.buffer_id.0
-                                ),
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                tracing::debug!(
-                    target: "neomacs::redisplay_sig",
-                    "signature windows=[{}] last_is_some={}",
-                    captured.join(" "),
-                    eval.last_redisplay_signature.is_some()
-                );
-            }
-            if tracing::enabled!(target: "neomacs::redisplay_sig", tracing::Level::DEBUG)
-                && let Some(last) = eval.last_redisplay_signature.as_ref()
-                && *last != before_signature
-            {
-                // P3.5 C0: which part of the visible state moved since the last
-                // redisplay -- the question behind every redisplay that could
-                // have been skipped and was not.
-                tracing::debug!(
-                    target: "neomacs::redisplay_sig",
-                    moved = ?last.moved_fields(&before_signature),
-                    "signature moved"
-                );
-            }
-            // GNU `prepare_menu_bars` (xdisp.c:14237-14262) runs
-            // `pre-redisplay-function` on EVERY redisplay that is not inhibited,
-            // before the window layout, so hooks on `pre-redisplay-functions`
-            // (e.g. `global-hl-line-mode` with sticky-flag 'window, the region
-            // overlay) can refresh their overlays before redisplay reads them.
-            // It passes nil -- the selected window only -- when no window needs
-            // redisplay, which is what an unchanged visible state means here, and
-            // t otherwise (GNU's per-window list is not tracked). The skip check
-            // then reads the state the hooks left.
-            let unchanged = eval.last_redisplay_signature.as_ref() == Some(&before_signature);
-            let pre_all = !unchanged || current_matrices_cleared || retry_all_windows;
-            eval.run_pre_redisplay_function(if pre_all { Value::T } else { Value::NIL });
-            // GNU xdisp.c:17494-17499: snapshot `sw = XWINDOW (selected_window)`
-            // AFTER `do_pending_window_change` and `prepare_menu_bars`.
-            let selected_window_after_pre = eval.gnu_selected_window();
-            let skip_when_forced = display_query_hooks::redisplay_idle_skip_enabled()?;
-            if !retry_pass
-                && !current_matrices_cleared
-                && (!force || skip_when_forced)
-                && !eval.echo_area_resize_exact_pending
-                && eval.last_redisplay_signature.is_some()
-                && eval.last_redisplay_signature.as_ref() == Some(&eval.redisplay_signature())
-                && !(force && eval.displayed_buffer_changes_unacknowledged())
-            {
-                // GNU xdisp.c:17761-17765: even on the idle fast-exit path,
-                // check mid-pass garbaged frames, pending window changes,
-                // visible frame count, and `selected_window != sw`.
-                if eval.any_visible_frame_garbaged()
-                    && garbaged_frame_retries < super::redisplay_hooks::MAX_GARBAGED_FRAME_RETRIES
-                {
-                    garbaged_frame_retries += 1;
-                    retry_pass = true;
-                    retry_all_windows = pre_all;
-                    continue;
-                }
-                let visible_frames_changed =
-                    eval.visible_redisplay_frame_count() != visible_frames_before;
-                let pending_resize_applied = eval.sync_pending_resize_events_for_redisplay();
-                let selected_window_changed =
-                    eval.gnu_selected_window() != selected_window_after_pre;
-                if (visible_frames_changed || pending_resize_applied || selected_window_changed)
-                    && end_of_pass_retries < super::redisplay_hooks::MAX_END_OF_PASS_RETRIES
-                {
-                    end_of_pass_retries += 1;
-                    retry_pass = true;
-                    retry_all_windows = visible_frames_changed || pending_resize_applied;
-                    continue;
-                }
-                tracing::debug!("redisplay skipped: visible state unchanged");
-                return Ok(());
-            }
-            eval.resize_minibuffer_only_frames();
-            // GNU `redisplay_internal` lifts labeled restrictions first
-            // (`reset_outermost_restrictions`, src/xdisp.c:17415) and runs the
-            // window change functions next (`run_window_change_functions`,
-            // xdisp.c:17563), BEFORE any window is hscrolled or laid out
-            // (`redisplay_windows`, then `hscroll_windows` at xdisp.c:17942).
-            // A `window-size-change-functions` member therefore observes the
-            // window as the previous redisplay left it: a fresh buffer in a
-            // `truncate-lines` window with point past the right edge reads
-            // `window-hscroll' 0 there, and the ttykey `truncate' scene recorded
-            // exactly that from GNU while this path ran the hooks after layout
-            // and read the auto-hscroll of 85 it had just computed. Same hook
-            // pass per redisplay as before; only its position moved.
-            let saved = eval.edit.buffers.reset_outermost_restrictions();
-            let _ = crate::emacs_core::eval::lifecycle::run_redisplay_window_change_hooks(eval);
-            // GNU `redisplay_internal` calls `hscroll_window_tree` (src/xdisp.c)
-            // before laying out windows so each window's `hscroll` follows point;
-            // for a truncated line whose point has moved off the right edge (the
-            // `C-e` case, issue #140) this keeps the cursor visible. Updating
-            // `Window::Leaf.hscroll` here makes both the layout render and
-            // `(window-hscroll)` reflect the new value (no post-layout write-back).
-            super::display_query_hooks::update_auto_hscroll(eval);
-            let selected_frame_before_layout = eval.frames.selected_frame().map(|f| f.id);
-            let pass_considered_all_windows = current_matrices_cleared
-                || retry_all_windows
-                || eval.last_redisplay_signature.is_none()
-                || selected_frame_before_layout
-                    .and_then(|sf| eval.frames.get(sf))
-                    .is_some_and(|frame| {
-                        frame.redisplay_requested
-                            || eval.chrome_dirty.is_all_dirty_for(frame.selected_window)
-                    });
-            if !pass_considered_all_windows
-                && let Some(sf) = selected_frame_before_layout
-                && let Some(frame) = eval.frames.get_mut(sf)
-            {
-                frame.redisplay_requested = false;
-            }
-            let has_fn = eval.redisplay_fn.is_some();
-            tracing::debug!("redisplay called (has_fn={})", has_fn);
-            eval.gnu_redisplay_hooks.garbaged_retry_budget =
-                super::redisplay_hooks::MAX_GARBAGED_FRAME_RETRIES
-                    .saturating_sub(garbaged_frame_retries) as u8;
-            if let Some(mut f) = eval.redisplay_fn.take() {
-                let outcome = f(eval);
-                eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
-                if let Some(flow) = eval.take_mode_line_display_flow() {
-                    eval.echo_area_resize_exact_pending = false;
-                    eval.edit.buffers.restore_outermost_restrictions(saved);
-                    eval.redisplay_fn = Some(f);
-                    return Err(flow);
-                }
-                // Face realization also runs with the legacy hook policy. Its
-                // callback flow belongs to this restored transaction boundary,
-                // otherwise one failed lookup poisons subsequent redisplays.
-                if display_query_hooks::face_realization_enabled()?
-                    && let Some(flow) = eval.take_deferred_redisplay_layout_flow()
-                {
-                    eval.echo_area_resize_exact_pending = false;
-                    eval.edit.buffers.restore_outermost_restrictions(saved);
-                    eval.redisplay_fn = Some(f);
-                    return Err(flow);
-                }
-                eval.edit.buffers.restore_outermost_restrictions(saved);
-                eval.redisplay_fn = Some(f);
-                if outcome != RedisplayOutcome::Painted {
-                    // Nothing reached the screen (the display was busy in
-                    // another owner's pass or query, or the pass aborted): no
-                    // retry, and nothing is recorded, so the frame stays owed
-                    // to the next redisplay (C4b-redisplay R4). The frames this
-                    // pass un-garbaged were not painted either.
-                    eval.restore_garbaged_frames(&cleared_garbaged);
-                    return Ok(());
-                }
-            } else {
-                eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
-                eval.edit.buffers.restore_outermost_restrictions(saved);
-            }
-            // GNU xdisp.c:17971-17973: if a redisplayable frame became garbaged
-            // during the pass, abort before acknowledging display / clearing
-            // causes and retry from `retry:`.
-            if eval.any_visible_frame_garbaged()
-                && garbaged_frame_retries < super::redisplay_hooks::MAX_GARBAGED_FRAME_RETRIES
-            {
-                garbaged_frame_retries += 1;
-                retry_pass = true;
-                retry_all_windows = pre_all;
-                continue;
-            }
-            // GNU xdisp.c:18054-18067: on the single-window fast path, if a
-            // mid-pass hook (e.g. `redraw-frame`, `redraw-display`, or face
-            // invalidation) raised `fset_redisplay(sf)`, upgrade to cause 50
-            // (`windows_or_buffers_changed = 50`) and retry from `retry:`.
-            let sf_redisplay_raised = !pass_considered_all_windows
-                && selected_frame_before_layout
-                    .and_then(|sf| eval.frames.get(sf))
-                    .is_some_and(|frame| frame.redisplay_requested);
-            if sf_redisplay_raised
-                && end_of_pass_retries < super::redisplay_hooks::MAX_END_OF_PASS_RETRIES
-            {
-                if let Some(sf) = selected_frame_before_layout
-                    && let Some(frame) = eval.frames.get_mut(sf)
-                {
-                    frame.redisplay_requested = false;
-                }
-                end_of_pass_retries += 1;
-                retry_pass = true;
-                retry_all_windows = true;
-                continue;
-            }
-            // The layout pass inside `f` consumes any pending exact echo-area
-            // resize (GNU `resize_echo_area_exactly`). Clear it now, once per
-            // completed pass, so a later mid-command redisplay does not keep
-            // shrinking a freshly grown message.
-            eval.echo_area_resize_exact_pending = false;
-            for id in eval.frames.frame_list() {
-                if eval.frames.frame_redisplay_p(id)
-                    && let Some(frame) = eval.frames.get_mut(id)
-                {
-                    frame.redisplay_requested = false;
-                }
-            }
-            // The state this pass painted; recorded once per call, by the
-            // pass that ends the loop (C4b-redisplay R4), so a retried pass
-            // never records a frame a later pass repaints.
-            let painted_signature = eval.redisplay_signature();
-            // GNU xdisp.c:18158-18177: end-of-pass retry when visible frame
-            // count changed (cause 52), a pending resize actually changed frame
-            // bounds, or `selected_window` changed after `prepare_menu_bars`.
-            let visible_frames_changed =
-                eval.visible_redisplay_frame_count() != visible_frames_before;
-            let pending_resize_applied = eval.sync_pending_resize_events_for_redisplay();
-            let selected_window_changed = eval.gnu_selected_window() != selected_window_after_pre;
-            if (visible_frames_changed || pending_resize_applied || selected_window_changed)
-                && end_of_pass_retries < super::redisplay_hooks::MAX_END_OF_PASS_RETRIES
-            {
-                end_of_pass_retries += 1;
-                retry_pass = true;
-                retry_all_windows = visible_frames_changed || pending_resize_applied;
-                continue;
-            }
-            eval.record_redisplay_signature(painted_signature);
-            return Ok(());
-        }
-    }
-
-    /// Run `pre-redisplay-function` (the driver of the `pre-redisplay-functions`
-    /// hook) just before laying out, mirroring GNU `prepare_menu_bars`
-    /// (xdisp.c:14230-14246). Features such as `global-hl-line-mode`
-    /// (`global-hl-line-sticky-flag` = 'window) and the region overlay register
-    /// on `pre-redisplay-functions` and depend on this to refresh their overlays
-    /// before redisplay reads them; without it hl-line never highlights the
-    /// current line.
-    ///
-    /// `inhibit-redisplay` is bound to t (GNU's redisplay is already
-    /// `redisplaying_p`, and `run_redisplay_window_change_hooks` does the same)
-    /// so a nested redisplay triggered by a hook is a no-op; an error from the
-    /// hook is demoted (GNU calls via `dsafe_calln`, and the lisp driver wraps
-    /// each hook in `with-demoted-errors`).
-    #[doc(hidden)]
-    pub fn run_pre_redisplay_function(&mut self, windows: Value) {
-        let Some(function) = self.builtin_var_value(CommandLoopSymbol::PreRedisplayFunction.id())
-        else {
-            return;
-        };
-        if function.is_nil() {
-            return;
-        }
-        let specpdl_count = self.specpdl.len();
-        if let Err(flow) = self.try_specbind_or_unwind_to(
-            specpdl_count,
-            CommandLoopSymbol::InhibitRedisplay.id(),
-            Value::T,
-        ) {
-            tracing::debug!("pre-redisplay binding signalled (ignored): {flow:?}");
-            return;
-        }
-        // GNU `src/xdisp.c:14258` invokes `pre-redisplay-function` via
-        // `dsafe_calln (true, Vpre_redisplay_function, windows)` (`dsafe__call`
-        // at `src/xdisp.c:3124-3126`), binding both `inhibit-redisplay` and
-        // `inhibit-quit` so a pending `C-g` is never consumed and swallowed.
-        if let Err(flow) = self.try_specbind_or_unwind_to(
-            specpdl_count,
-            CommandLoopSymbol::InhibitQuit.id(),
-            Value::T,
-        ) {
-            tracing::debug!("pre-redisplay inhibit-quit binding signalled (ignored): {flow:?}");
-            return;
-        }
-        // GNU passes the list of windows being redisplayed: `t` makes
-        // `redisplay--pre-redisplay-functions` iterate every live window, nil
-        // runs the hooks for the selected window only.
-        let result = self.funcall_general(function, vec![windows]);
-        let result = self.unbind_to_with_result(specpdl_count, result);
-        if let Err(flow) = result {
-            tracing::debug!("pre-redisplay-function signalled (ignored): {flow:?}");
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn resize_minibuffer_only_frames(&mut self) {
-        if !self
-            .builtin_var_value(CommandLoopSymbol::ResizeMiniFrames.id())
-            .is_some_and(|value| value.is_truthy())
-        {
-            return;
-        }
-        let frames: Vec<Value> = self
-            .frames
-            .frame_list()
-            .into_iter()
-            .filter_map(|frame_id| {
-                self.frames.get(frame_id).and_then(|frame| {
-                    (frame.visibility.is_visible()
-                        && frame.minibuffer_window == Some(frame.root_window().id()))
-                    .then_some(Value::make_frame(frame_id.0))
-                })
-            })
-            .collect();
-        for frame in frames {
-            // GNU's fixed `Qwindow_resize_mini_frame` command symbol.
-            static WINDOW_RESIZE_MINI_FRAME: WellKnown = WellKnown::WindowResizeMiniFrame;
-            let _ = self.safe_funcall(Value::symbol(&WINDOW_RESIZE_MINI_FRAME), vec![frame]);
-        }
     }
 
     /// Whether a buffer the selected frame shows changed since redisplay last
@@ -1594,43 +1495,72 @@ impl Context {
             .collect()
     }
 
+    fn redisplay_frame_signature(
+        &self,
+        frame: &crate::emacs_core::eval::data::window_state::Frame,
+    ) -> RedisplayFrameSignature {
+        let mut window_ids = frame.window_list();
+        if let Some(minibuffer_window) = frame.minibuffer_window {
+            window_ids.push(minibuffer_window);
+        }
+        let mut windows = Vec::with_capacity(window_ids.len());
+        for window_id in window_ids {
+            let Some(window) = frame.find_window(window_id) else {
+                continue;
+            };
+            let Some(state) = window.redisplay_state() else {
+                continue;
+            };
+            let Some(layout) = frame.window_layout_inputs(window_id) else {
+                continue;
+            };
+            windows.push(RedisplayWindowSignature {
+                layout,
+                window_end: state.window_end,
+                old_point: state.old_point,
+                window_display_table: self.window_skip_display_table_fingerprint_for_value(
+                    window_id,
+                    state.buffer_id,
+                    window.display().map(|display| display.display_table),
+                ),
+                buffer: self.redisplay_buffer_signature_for_window(window_id, state.buffer_id),
+            });
+        }
+        RedisplayFrameSignature {
+            layout: frame.layout_inputs(),
+            selected_window: frame.selected_window.0,
+            window_state_change: frame.window_state_change,
+            windows,
+        }
+    }
+
     #[doc(hidden)]
     pub fn redisplay_signature(&self) -> RedisplaySignature {
-        let selected_frame = self.frames.selected_frame().map(|frame| frame.id.0);
+        let _memo_guard = self.enter_display_var_fingerprint_memo();
+        let selected_frame_id = self.frames.selected_frame().map(|frame| frame.id);
+        let selected_frame = selected_frame_id.map(|id| id.0);
         let selected_window = self
             .frames
             .selected_frame()
             .map(|frame| frame.selected_window.0);
-        let frame = self.frames.selected_frame().map(|frame| {
-            let mut window_ids = frame.window_list();
-            if let Some(minibuffer_window) = frame.minibuffer_window {
-                window_ids.push(minibuffer_window);
-            }
-            let mut windows = Vec::with_capacity(window_ids.len());
-            for window_id in window_ids {
-                let Some(window) = frame.find_window(window_id) else {
+        let frame = self
+            .frames
+            .selected_frame()
+            .map(|frame| self.redisplay_frame_signature(frame));
+        let mut other_visible_frames = Vec::new();
+        if self.frames.frames.len() > 1 {
+            for frame_id in self.frames.frame_list() {
+                if Some(frame_id) == selected_frame_id {
                     continue;
-                };
-                let Some(state) = window.redisplay_state() else {
+                }
+                if !self.frames.frame_redisplay_p(frame_id) {
                     continue;
-                };
-                let Some(layout) = frame.window_layout_inputs(window_id) else {
-                    continue;
-                };
-                windows.push(RedisplayWindowSignature {
-                    layout,
-                    window_end: state.window_end,
-                    old_point: state.old_point,
-                    buffer: self.redisplay_buffer_signature(state.buffer_id),
-                });
+                }
+                if let Some(other) = self.frames.get(frame_id) {
+                    other_visible_frames.push(self.redisplay_frame_signature(other));
+                }
             }
-            RedisplayFrameSignature {
-                layout: frame.layout_inputs(),
-                selected_window: frame.selected_window.0,
-                window_state_change: frame.window_state_change,
-                windows,
-            }
-        });
+        }
         RedisplaySignature {
             fontset_generation: super::display_query_hooks::fontset_generation(),
             compositor_scrolling_enabled: selected_window.is_some_and(|window| {
@@ -1652,11 +1582,17 @@ impl Context {
             selected_window,
             current_buffer: self.edit.buffers.current_buffer_id().map(|id| id.0),
             current_message: self.current_message.clone(),
-            active_minibuffer_window: self.active_minibuffer_window.map(|id| id.0),
+            has_active_minibuffer_window: self.active_minibuffer_window.is_some(),
+            active_minibuffer_window: self.active_minibuffer_window.map_or(0, |id| id.0),
             minibuffer_selected_window: self.minibuffer_selected_window.map(|id| id.0),
             face_change_count: self.face_change_count,
             redisplay_generation: self.redisplay_generation,
             frame,
+            other_visible_frames: if other_visible_frames.is_empty() {
+                None
+            } else {
+                Some(Box::new(other_visible_frames))
+            },
         }
     }
 
@@ -1665,11 +1601,23 @@ impl Context {
         &self,
         id: neovm_edit::buffer::BufferId,
     ) -> Option<RedisplayBufferSignature> {
+        self.redisplay_buffer_signature_for_window(
+            neovm_edit::emacs_core::display_metrics::WindowId(0),
+            id,
+        )
+    }
+
+    fn redisplay_buffer_signature_for_window(
+        &self,
+        window_id: neovm_edit::emacs_core::display_metrics::WindowId,
+        id: neovm_edit::buffer::BufferId,
+    ) -> Option<RedisplayBufferSignature> {
         let buffer = self.edit.buffers.get(id)?;
         Some(RedisplayBufferSignature {
             layout: crate::emacs_core::eval::hooks_proof::display::redisplay_buffer_layout_inputs(
                 self, id,
             )?,
+            display_vars: self.buffer_skip_display_var_fingerprint(window_id, id),
             save_modified_tick: buffer.save_modified_tick(),
             autosave_modified_tick: buffer.autosave_modified_tick(),
             point: buffer.point_char_pos(),
@@ -1949,10 +1897,13 @@ impl Context {
                 let (ephemerons, retired_processes) =
                     self.processes.take_retired_processes_for_gc(true);
                 (*heap_ptr).arm_retired_process_ephemerons(ephemerons);
-                // Arm deleted-frame ephemerons before begin_stw_collection
-                // seeds the frame registry as an internal root. A frame that
-                // owns a materialized window is not armed: the window
-                // registry root keeps that frame alive.
+                // Arm deleted-frame and deleted-window ephemerons before
+                // begin_stw_collection seeds the frame and window registries as
+                // internal roots. Materialized windows of deleted frames are
+                // armed as ephemerons too: reaching a window marks its owning
+                // frame (`w->frame`), reaching a dead frame marks its
+                // materialized `selected_window`, and dropping both reclaims
+                // both registries.
                 // Provenance roots, not pointers from a reborrow: a
                 // reference-derived pointer is invalidated by the next
                 // borrow of that view inside seeding. `frames` is the view's
@@ -1964,16 +1915,18 @@ impl Context {
                 let frames_ptr = self.frames.provenance_root().as_ptr();
                 let processes_ptr = self.processes.cell().as_ptr();
                 let buffers_ptr = std::ptr::addr_of_mut!(self.edit.buffers);
-                let (frame_ephemerons, taken_frames) = self
-                    .frames
-                    .take_deleted_frames_for_gc(|id| (*heap_ptr).window_object_registered(id));
-                (*heap_ptr).arm_deleted_frame_ephemerons(frame_ephemerons);
+                let deleted_frames_arm = self.frames.take_deleted_frames_for_gc(
+                    |id| (*heap_ptr).registered_frame_value(id),
+                    |id| (*heap_ptr).registered_window_value(id),
+                );
+                (*heap_ptr).arm_deleted_frame_ephemerons(deleted_frames_arm.frame_ephemerons);
+                (*heap_ptr).arm_deleted_window_ephemerons(deleted_frames_arm.window_ephemerons);
                 let mut ephemeron_guard = ExplicitEphemeronGcGuard {
                     frames: frames_ptr,
                     processes: processes_ptr,
                     buffers: buffers_ptr,
                     heap: heap_ptr,
-                    taken_frames,
+                    taken_frames: deleted_frames_arm.taken,
                     taken_processes: retired_processes,
                     taken_buffers: killed_buffers,
                     committed: false,
@@ -2000,13 +1953,15 @@ impl Context {
                 // Take every reclaimed-id list before commit. Commit uses
                 // the manager pointers; this heap use does not overlap that.
                 let reclaimed_frames = (*heap_ptr).take_reclaimed_frame_ids();
+                let reclaimed_windows = (*heap_ptr).take_reclaimed_window_ids();
                 let reclaimed_processes = (*heap_ptr).take_reclaimed_process_ids();
                 let reclaimed_buffers = (*heap_ptr).take_reclaimed_buffer_ids();
                 ephemeron_guard.commit(
                     reclaimed_frames,
+                    reclaimed_windows,
                     reclaimed_processes,
                     reclaimed_buffers,
-                    |id| (*heap_ptr).window_object_registered(id),
+                    |id| (*heap_ptr).registered_window_value(id).is_some(),
                 );
                 cycle_completed = true;
             } else {
@@ -3108,11 +3063,17 @@ impl Context {
     /// the double destroy is harmless.
     #[doc(hidden)]
     pub fn drain_pending_surface_destroys(&mut self) {
+        // PARALLEL-IN-HOSTED-r6 §2.3: check `LocalMain` BEFORE taking pending
+        // destroy IDs so off-Main workers / parallel owners never drop GPU
+        // destroy IDs on the floor while Main owns the renderer host.
+        if !matches!(self.host_route_tier(), super::HostRouteTier::LocalMain) {
+            return;
+        }
         let ids = self.tagged_heap.take_pending_surface_destroys();
         if ids.is_empty() {
             return;
         }
-        let Some(host) = self.display_host.as_ref() else {
+        let Some(host) = self.local_display_host_ref() else {
             return;
         };
         for id in ids {
@@ -3128,11 +3089,17 @@ impl Context {
     /// corresponding sessions.
     #[doc(hidden)]
     pub fn drain_pending_video_destroys(&mut self) {
+        // PARALLEL-IN-HOSTED-r6 §2.3: check `LocalMain` BEFORE taking pending
+        // destroy IDs so off-Main workers / parallel owners never drop GPU
+        // video destroy IDs on the floor while Main owns the renderer host.
+        if !matches!(self.host_route_tier(), super::HostRouteTier::LocalMain) {
+            return;
+        }
         let ids = self.tagged_heap.take_pending_video_destroys();
         if ids.is_empty() {
             return;
         }
-        let Some(host) = self.display_host.as_ref() else {
+        let Some(host) = self.local_display_host_ref() else {
             return;
         };
         for id in ids {
@@ -3313,7 +3280,10 @@ impl Context {
     pub fn process_quit_flag(&mut self) -> Result<(), Flow> {
         let symbol_mode = self.symbol_mode();
         let flag = self.quit_flag;
-        self.set_quit_flag_value(Value::NIL);
+        // Owner-scoped write: consumes ONLY this owner's owned presses
+        // (leaving any `ParallelActive` peer's press intact) and clears raw
+        // `quit-flag`, matching GNU `process_quit_flag` (#18052 r5).
+        self.overwrite_owned_quit_flag(Value::NIL);
 
         let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
 
@@ -3401,7 +3371,8 @@ impl Context {
     #[doc(hidden)]
     pub fn service_pending_non_quit_signals(&mut self) -> Result<(), Flow> {
         const NON_QUIT_MASK: u32 = (neovm_value::quit::AsyncSource::ProfilerTick as u32)
-            | (neovm_value::quit::AsyncSource::OsSignal as u32);
+            | (neovm_value::quit::AsyncSource::OsSignal as u32)
+            | (neovm_value::quit::AsyncSource::TerminationSignal as u32);
         if neovm_value::quit::ASYNC_ATTENTION.load() & NON_QUIT_MASK == 0 {
             return Ok(());
         }
@@ -3471,19 +3442,120 @@ impl Context {
             self.poll_pending_input_for_throw_on_input()?;
         }
 
-        // Drain the cross-thread quit-request counter into `Vquit_flag`.
-        // Set by the input-bridge thread when it observes a `quit-char`
-        // keystroke while the evaluator is busy (e.g. deep in bytecode
-        // and not reading from `input_rx`). See
-        // `Context::quit_requested` for the design rationale.
-        if self.quit_requested.is_requested() {
-            let presses = self.quit_requested.take_count();
-            if presses != 0 {
-                self.record_quit_interrupts(presses);
+        // Closed C-g target rule (#18095 / #18096 / #18099 / #18100):
+        // - Rule 3: while Main is actively executing Lisp (not idle in
+        //   `read_char` and not blocked in a Lisp wait primitive), keyboard
+        //   `C-g` belongs to Main; a non-Main owner running concurrently leaves
+        //   `self.quit_requested` untouched in the shared World (explicit
+        //   `thread-signal` / `self.quit_flag` still delivers below).
+        // - Rule 2 (ONE RULE #18052): under `inhibit-quit != nil`, no thread
+        //   drains `self.quit_requested` into its per-Context `self.quit_flag`
+        //   (except GNU's controlling-TTY 2nd-`C-g` emergency escape and
+        //   non-TTY 3rd-`C-g` `force_quit_count == 3`).
+        // ONE decision function shared by `maybe_quit_slow`, `Context::quit_pending`,
+        // and `quit::quit_pending()` (#18052 r7 R2+R4):
+        // - Reads live `inhibit-quit` via the variable system (buffer-local /
+        //   `kill-local-variable` / `makunbound` / JIT-bind accurate).
+        // - Uses the exact same `QuitPollDecision` enum so leaf polls and
+        //   `maybe_quit_slow` can never diverge on controlling-TTY escape vs
+        //   non-TTY 3rd-`C-g` force-quit.
+        match self.decide_pending_quit_now() {
+            neovm_value::quit::QuitPollDecision::Continue => {}
+            neovm_value::quit::QuitPollDecision::ControllingTtyEmergencyEscape => {
+                if crate::emacs_core::eval::input_hooks::try_controlling_tty_emergency_escape(self)
+                {
+                    // Spend only the press that triggered emergency escape
+                    // (strictly within this owner's owned presses); keep
+                    // the pending 1st press (or existing `quit_flag`) so
+                    // `quit-flag` remains `t` on resume, matching GNU.
+                    let _ = self.quit_requested.consume_one_owned();
+                } else {
+                    // Host declined emergency escape (`run_emergency_escape`
+                    // returned `false`): fall back to GNU's `force_quit_count`
+                    // path (`tty_host.rs` contract / `src/keyboard.c:12712-12720`).
+                    let effective_pending = self.quit_requested.owned_pending();
+                    if matches!(
+                        neovm_value::quit::decide_pending_quit(
+                            effective_pending,
+                            self.is_inhibit_quit_live(),
+                            !self.quit_flag.is_nil(),
+                            self.quit_requested.force_quit_count(),
+                            false,
+                        ),
+                        neovm_value::quit::QuitPollDecision::DrainAndSignal
+                    ) {
+                        let presses = self.quit_requested.take_owned_pending();
+                        if presses != 0 {
+                            self.record_quit_interrupts_inner(presses, false);
+                        }
+                    }
+                }
+            }
+            neovm_value::quit::QuitPollDecision::DrainAndSignal => {
+                let presses = self.quit_requested.take_owned_pending();
+                if presses != 0 {
+                    self.record_quit_interrupts(presses);
+                }
             }
         }
+        self.finish_maybe_quit_after_request_drain()
+    }
+
+    /// Service termination signals, profiler ticks, `throw-on-input`, raw
+    /// `self.quit_flag`, and OS signals WITHOUT draining `self.quit_requested`.
+    /// Used by Main's `WaitQuitPolicy::CheckQuit` waits (`sleep-for`, `sit-for`,
+    /// `accept-process-output`) while a `ParallelActive` peer owns keyboard
+    /// `C-g` (#18052 S3).
+    #[doc(hidden)]
+    pub fn maybe_quit_preserving_quit_request(&mut self) -> Result<(), Flow> {
+        crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("a quit poll");
+        let obs = self.quit_requested.observe();
+        let prev_baseline = self.quit_requested.main_callback_peer_quit_baseline();
+        let baseline = if self.is_main_owner() && obs.pending != 0 {
+            Some((obs.drain_epoch, obs.pending))
+        } else {
+            prev_baseline
+        };
+        struct BaselineGuard<'a> {
+            ctx: &'a mut Context,
+            prev_baseline: Option<(u32, u32)>,
+        }
+        impl Drop for BaselineGuard<'_> {
+            fn drop(&mut self) {
+                self.ctx
+                    .quit_requested
+                    .set_main_callback_peer_quit_baseline(self.prev_baseline);
+            }
+        }
+        self.quit_requested
+            .set_main_callback_peer_quit_baseline(baseline);
+        let guard = BaselineGuard {
+            ctx: self,
+            prev_baseline,
+        };
+        if let Some(sig) = crate::emacs_core::eval::input_hooks::take_termination_signal()
+            && guard.ctx.shutdown_request.is_none()
+            && matches!(
+                guard.ctx.shutdown_phase,
+                ShutdownPhase::Running | ShutdownPhase::InProgress | ShutdownPhase::Dying
+            )
+        {
+            return super::super::builtins::symbols::builtin_kill_emacs(
+                guard.ctx,
+                vec![Value::fixnum(i64::from(sig))],
+            )
+            .map(|_| ());
+        }
+        guard.ctx.profiler_sample_tick();
+        if guard.ctx.has_throw_on_input_poll_source() {
+            guard.ctx.poll_pending_input_for_throw_on_input()?;
+        }
+        guard.ctx.finish_maybe_quit_after_request_drain()
+    }
+
+    fn finish_maybe_quit_after_request_drain(&mut self) -> Result<(), Flow> {
         let quit_flag = self.quit_flag;
-        if quit_flag.is_nil() || self.inhibit_quit.is_truthy() {
+        if quit_flag.is_nil() || self.is_inhibit_quit_live() {
             // GNU's `probably_quit` (src/eval.c:1868-1876):
             //
             //     if (!NILP (Vquit_flag) && NILP (Vinhibit_quit))
@@ -3538,7 +3610,9 @@ impl Context {
         self.set_variable("debug-on-next-call", Value::T);
         self.set_variable("debug-on-quit", Value::T);
         self.set_variable("inhibit-quit", Value::NIL);
-        self.set_quit_flag_value(Value::T);
+        // Owner-scoped write: GNU `Vquit_flag = Qt` overwrites this owner's
+        // pending presses without touching a `ParallelActive` peer's press (#18052 r5).
+        self.overwrite_owned_quit_flag(Value::T);
     }
 
     /// GNU's `kbd_buffer_store_buffered_event` (`src/keyboard.c:3869-3871`)
@@ -3552,34 +3626,562 @@ impl Context {
     /// handled before user signals.
     #[doc(hidden)]
     pub fn note_queued_user_signal_for_throw_on_input(&mut self) {
-        if self.unwind_cleanup_depth != 0 || !self.quit_flag.is_nil() {
+        if self.unwind_cleanup_depth != 0 {
             return;
         }
         let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
         if !throw_on_input.is_nil() {
-            self.set_quit_flag_value(throw_on_input);
+            // Owner-scoped write: GNU `Vquit_flag = Vthrow_on_input`
+            // (`keyboard.c:3869-3871`) unconditionally overwrites this owner's
+            // pending presses without touching a `ParallelActive` peer's press
+            // (#18052 r6).
+            self.overwrite_owned_quit_flag(throw_on_input);
         }
     }
 
+    /// Raw per-Context `quit_flag` mirror (excluding an unconsumed cross-thread
+    /// `QuitRequest`). Use for safe-point drain / emergency-escape checks and
+    /// `read_char` synthesis after `claim_pending_quit_for_idle_reader`.
     #[inline(always)]
+    pub(crate) fn is_quit_flag_symbol(&self, id: SymId) -> bool {
+        id == self.quit_flag_symbol
+    }
+
     #[doc(hidden)]
-    pub fn quit_flag_value(&self) -> Value {
+    pub fn raw_quit_flag_value(&self) -> Value {
         self.quit_flag
     }
 
-    /// GNU `QUITP`: true only when a quit is pending and `inhibit-quit` is nil.
+    /// GNU's `Vquit_flag` value: returns the raw `quit_flag` if non-nil, else
+    /// projects an owned pending cross-thread `QuitRequest` (`owned_pending`)
+    /// as `t` (#18052 r5).
     #[inline(always)]
     #[doc(hidden)]
-    pub fn quit_pending(&self) -> bool {
-        !self.quit_flag.is_nil() && self.inhibit_quit.is_nil()
+    pub fn quit_flag_value(&self) -> Value {
+        if !self.quit_flag.is_nil() {
+            self.quit_flag
+        } else if self.quit_requested.owned_pending() != 0 {
+            Value::T
+        } else {
+            Value::NIL
+        }
     }
 
+    /// Project a Lisp variable read of `resolved` through this owner's
+    /// `owned_pending()` when `resolved` is `quit-flag` and the raw slot holds
+    /// `nil` (#18052 r5).
+    ///
+    /// Outlines the `quit-flag` check into a `#[cold] #[inline(never)]` tail so
+    /// localized variable reads (`read_var_cached_symbol`, `eval/mod.rs`) never
+    /// inline `owned_pending()` or its non-leaf slow path (#20261).
+    #[inline(always)]
+    pub(crate) fn project_quit_flag_read(
+        &self,
+        resolved: neovm_value::intern::SymId,
+        value: Value,
+    ) -> Value {
+        if !self.is_quit_flag_symbol(resolved) {
+            return value;
+        }
+        self.project_quit_flag_read_cold(value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn project_quit_flag_read_cold(&self, value: Value) -> Value {
+        if value.is_nil() && self.quit_requested.owned_pending() != 0 {
+            Value::T
+        } else {
+            value
+        }
+    }
+
+    /// ONE unified quit save/suspend entry point shared by BOTH `UnwindQuitScope`
+    /// (`clear_raw = true`) AND `let` (`specbind_owner`, `clear_raw = false`)
+    /// (#18052 r8 R1+N1+N2).
+    ///
+    /// Saves BOTH raw `quit-flag` (when `clear_raw` is true) AND moves all owned
+    /// pending `C-g` presses out of `QuitPendingProtocol` into
+    /// `Context::quit_suspensions`, so `ASYNC_ATTENTION` drops to zero while
+    /// suspended (fast path for `maybe_quit` and `quit_pending`) and cleanups
+    /// observe `quit-flag == nil` even when raw `quit-flag` and a pending `C-g`
+    /// were simultaneously active (closing N1).
+    #[inline]
+    pub(crate) fn suspend_quit_state(
+        &mut self,
+        clear_raw: bool,
+        raw_was_nil: bool,
+    ) -> Option<super::QuitSuspensionId> {
+        let saved_raw = if clear_raw {
+            self.raw_quit_flag_value()
+        } else {
+            Value::NIL
+        };
+        let saved_presses = self.quit_requested.take_owned_pending();
+        if saved_raw.is_nil() && saved_presses == 0 {
+            return None;
+        }
+        let stack = self
+            .quit_suspensions
+            .get_or_insert_with(|| Box::new(super::QuitSuspensionStack::default()));
+        let id = stack.push(saved_raw, saved_presses, raw_was_nil);
+        if !saved_raw.is_nil() {
+            self.set_quit_flag_raw_value(Value::NIL);
+        }
+        Some(id)
+    }
+
+    /// Finish an `UnwindQuitScope` suspension entry following GNU `unbind_to`
+    /// (`src/eval.c:3940-3962`, #18052 r8 R1+N1):
+    /// - If `restore_if_clear` (`normal_cleanup`) AND the cleanup left
+    ///   `quit-flag` nil (no raw value and no new/re-exposed owned presses),
+    ///   restore BOTH `saved_raw` and `saved_presses`.
+    /// - Otherwise (nonlocal exit out of cleanup, explicit `setq quit-flag`,
+    ///   brand-new `C-g` during cleanup, or an outer `let` unbinding inside
+    ///   this scope), drop the saved state and advance `force_quit_count` for
+    ///   any dropped presses with GNU's press-time `raw_was_nil` rule.
+    #[inline]
+    pub(crate) fn restore_quit_suspension(
+        &mut self,
+        id: super::QuitSuspensionId,
+        restore_if_clear: bool,
+    ) {
+        let cleanup_has_quit =
+            !self.raw_quit_flag_value().is_nil() || self.quit_requested.owned_pending() != 0;
+        let Some(entry) = self
+            .quit_suspensions
+            .as_deref_mut()
+            .and_then(|stack| stack.remove(id))
+        else {
+            return;
+        };
+        if restore_if_clear && !cleanup_has_quit {
+            if !entry.saved_raw.is_nil() {
+                self.set_quit_flag_raw_value(entry.saved_raw);
+            }
+            if entry.saved_presses != 0 {
+                self.quit_requested.request_n(entry.saved_presses);
+            }
+        } else if entry.saved_presses != 0 {
+            self.quit_requested
+                .advance_force_quit_for_presses(entry.raw_was_nil, entry.saved_presses);
+        }
+    }
+
+    /// Unconditionally restore the suspended `C-g` presses owned by a `let`
+    /// binding of `quit-flag` when that `let` unbinds (#18052 r8 R1+N2).
+    #[inline]
+    pub(crate) fn restore_let_quit_suspension(&mut self, id: super::QuitSuspensionId) {
+        let Some(entry) = self
+            .quit_suspensions
+            .as_deref_mut()
+            .and_then(|stack| stack.remove(id))
+        else {
+            return;
+        };
+        if entry.saved_presses != 0 {
+            self.quit_requested.request_n(entry.saved_presses);
+        }
+    }
+
+    /// Install this `Context`'s read-only live quit-poll roots into carrier TLS
+    /// and register the process-wide `OnceLock` reader hook (`setup_thread_locals_inner`,
+    /// #18052 r9 Item 1).
+    pub(crate) fn install_live_quit_poll_view(&self) {
+        neovm_value::quit::install_live_quit_poll_state_hook(
+            live_quit_poll_state_for_active_carrier,
+        );
+        let (buffers_storage, current_buffer_id) = self.edit.buffers.live_quit_poll_parts();
+        let view = LiveQuitPollView {
+            obarray: self.obarray.provenance_root(),
+            buffers_storage,
+            current_buffer_id,
+            owner_slab: self.owner.raw_slab_ptr(),
+            shutdown_requested: usize::from(self.shutdown_request.is_some()),
+        };
+        LIVE_QUIT_POLL_VIEW_TLS.with(|slot| *slot.borrow_mut() = Some(view));
+    }
+
+    /// Mirror `shutdown_request.is_some()` into carrier TLS ONLY when THIS
+    /// `Context` is the active carrier (`Arc::ptr_eq` on `current_buffer_id`).
+    fn publish_shutdown_requested_to_live_quit_poll_view(&self, shutdown_requested: bool) {
+        let my_id_cell = self.edit.buffers.current_id_shared();
+        LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+            if let Some(view) = slot.borrow_mut().as_mut()
+                && std::sync::Arc::ptr_eq(&view.current_buffer_id, my_id_cell)
+            {
+                view.shutdown_requested = usize::from(shutdown_requested);
+            }
+        });
+    }
+
+    /// Publish a lazily-allocated `OwnerSlab` into carrier TLS ONLY when THIS
+    /// `Context` is the active carrier (`Arc::ptr_eq` on per-Context
+    /// `current_buffer_id`, true per-Context identity, #18052 r9 Item 2).
+    pub(crate) fn publish_owner_slab_to_live_quit_poll_view(
+        &self,
+        slab: std::ptr::NonNull<super::owner_bindings::OwnerSlab>,
+    ) {
+        let my_id_cell = self.edit.buffers.current_id_shared();
+        LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+            if let Some(view) = slot.borrow_mut().as_mut()
+                && std::sync::Arc::ptr_eq(&view.current_buffer_id, my_id_cell)
+            {
+                view.owner_slab = Some(slab);
+            }
+        });
+    }
+
+    /// Retract `LIVE_QUIT_POLL_VIEW_TLS` in `Context::drop` if THIS `Context`
+    /// is still the installed carrier (matching `clear_tagged_heap_if_installed`).
+    pub(crate) fn retract_live_quit_poll_view_if_installed(&self) {
+        let my_id_cell = self.edit.buffers.current_id_shared();
+        let _ = LIVE_QUIT_POLL_VIEW_TLS.try_with(|slot| {
+            let matches = slot
+                .borrow()
+                .as_ref()
+                .is_some_and(|view| std::sync::Arc::ptr_eq(&view.current_buffer_id, my_id_cell));
+            if matches {
+                *slot.borrow_mut() = None;
+            }
+        });
+    }
+
+    /// Single decision point shared by `maybe_quit_slow`, `Context::quit_pending`,
+    /// and `quit::poll_quit_for_leaf()` (#18052 r9 Item 1).
+    #[inline]
+    pub(crate) fn decide_pending_quit_now(&self) -> neovm_value::quit::QuitPollDecision {
+        let effective_pending = self.quit_requested.owned_pending();
+        if effective_pending == 0 {
+            return neovm_value::quit::QuitPollDecision::Continue;
+        }
+        let inhibit_quit = self.is_inhibit_quit_live();
+        let raw_non_nil = !self.quit_flag.is_nil();
+        #[cfg(debug_assertions)]
+        {
+            let my_id_cell = self.edit.buffers.current_id_shared();
+            let is_active_carrier = LIVE_QUIT_POLL_VIEW_TLS.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .is_some_and(|v| std::sync::Arc::ptr_eq(&v.current_buffer_id, my_id_cell))
+            });
+            if is_active_carrier && let Some(hook_state) = live_quit_poll_state_for_active_carrier()
+            {
+                debug_assert_eq!(
+                    hook_state,
+                    neovm_value::quit::QuitPollState {
+                        inhibit_quit,
+                        raw_quit_flag_non_nil: raw_non_nil,
+                    },
+                    "live quit-poll hook drifted from Context::decide_pending_quit_now"
+                );
+            }
+        }
+        neovm_value::quit::decide_pending_quit(
+            effective_pending,
+            inhibit_quit,
+            raw_non_nil,
+            self.quit_requested.force_quit_count(),
+            crate::emacs_core::eval::input_hooks::has_controlling_tty_emergency_escape(),
+        )
+    }
+
+    /// True when this `Context` is Main (not a non-Main Green worker or
+    /// parallel owner).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn is_main_owner(&self) -> bool {
+        !self.quit_requested.is_non_main_owner()
+            && self
+                .owner
+                .slab()
+                .and_then(|slab| slab.green_seat())
+                .is_none_or(|seat| seat.key == crate::emacs_core::eval::green::ThreadKey::Main)
+    }
+
+    /// True when another Green owner is currently `Wait::ParallelActive`
+    /// (lock-free fast path when no parallel owner is live).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn has_parallel_active_peer(&self) -> bool {
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(|seat| seat.control().has_parallel_active_peer(seat.key))
+    }
+
+    /// True when this `Context` is a non-Main Green owner and Main is actively
+    /// executing Lisp (`Control::main_owns_keyboard_quit`), so a pending
+    /// keyboard `C-g` in `self.quit_requested` belongs to Main rather than this
+    /// owner (`#18095` / `#18096` / `#18099` / `#18100`).
+    ///
+    /// Lock-free fast path (#18052 F7): reads one atomic word mirrored onto
+    /// `QuitRequest` / `Control`, never taking the `Control` mutex.
+    #[inline]
+    pub(crate) fn keyboard_quit_deferred_to_main(&self) -> bool {
+        if self.quit_requested.is_non_main_owner() {
+            return self.quit_requested.main_owns_keyboard_quit();
+        }
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(|seat| {
+                seat.key != crate::emacs_core::eval::green::ThreadKey::Main
+                    && seat.control().main_owns_keyboard_quit()
+            })
+    }
+
+    /// Enter Main's non-Lisp idle-in-`read_char` window (marking
+    /// `main_idle_in_read_char` on both `Context` and `Control`) so parallel
+    /// owners can take keyboard `C-g` while Main sits idle in `read_char`
+    /// (#18052 F5). Must NEVER be true while Lisp runs (debug-asserted on
+    /// `eval_sub` / `apply`, #18052 S4).
+    #[doc(hidden)]
+    #[inline]
+    pub fn set_read_char_idle_state(&mut self, idle: bool) -> bool {
+        let prev = self.quit_requested.is_idle_in_read_char();
+        if self.is_main_owner() {
+            if prev != idle {
+                self.quit_requested = self.quit_requested.with_idle_in_read_char(idle);
+            }
+            if let Some(seat) = self.owner.slab().and_then(|slab| slab.green_seat()) {
+                seat.control().set_main_idle_in_read_char(idle);
+            }
+        }
+        prev
+    }
+
+    /// Wrapper invoked around Lisp callbacks dispatched from inside `read_char`
+    /// (timers, process filters/sentinels, redisplay `:eval`, display hooks,
+    /// file-notify, dbus, auto-save, special-event hooks).
+    ///
+    /// Implements GNU's actual condition (`src/process.c:5486-5518`,
+    /// `src/keyboard.c:12525`): while Main holds the lock and runs Lisp inside
+    /// `read_char`, Main owns keyboard `C-g` (`main_idle_in_read_char = false`),
+    /// and any NEW `C-g` whose epoch moves DURING that Lisp callback is claimed
+    /// for Main on callback exit — WITHOUT taking any preexisting press that
+    /// was already pending for a `ParallelActive` peer before the callback
+    /// started (#18052 F6 / S3).
+    #[doc(hidden)]
+    #[inline]
+    pub fn run_main_lisp_in_read_char<R>(&mut self, body: impl FnOnce(&mut Self) -> R) -> R {
+        if !self.is_main_owner() {
+            return body(self);
+        }
+        let prev_idle = self.set_read_char_idle_state(false);
+        let obs_before = self.quit_requested.observe();
+        let prev_baseline = self.quit_requested.main_callback_peer_quit_baseline();
+        let peer_baseline = if obs_before.pending != 0 && self.has_parallel_active_peer() {
+            Some((obs_before.drain_epoch, obs_before.pending))
+        } else {
+            prev_baseline
+        };
+        self.quit_requested
+            .set_main_callback_peer_quit_baseline(peer_baseline);
+        // Pure state-restore guard: NEVER runs Lisp (e.g. emergency auto-save /
+        // abort) inside `Drop` / panic unwinding (#18052 NIT 3).
+        struct StateRestoreGuard<'a> {
+            ctx: &'a mut Context,
+            prev_idle: bool,
+            prev_baseline: Option<(u32, u32)>,
+        }
+        impl Drop for StateRestoreGuard<'_> {
+            fn drop(&mut self) {
+                self.ctx
+                    .quit_requested
+                    .set_main_callback_peer_quit_baseline(self.prev_baseline);
+                self.ctx.set_read_char_idle_state(self.prev_idle);
+            }
+        }
+        let result = {
+            let guard = StateRestoreGuard {
+                ctx: self,
+                prev_idle,
+                prev_baseline,
+            };
+            let res = body(guard.ctx);
+            // Normal return path (never during panic unwinding, #18052 NIT 3):
+            // capture only presses owned by Main (`take_owned_pending`, which
+            // honours `peer_baseline` and any active unwind suspension) that
+            // landed during this callback while `idle_in_read_char` is false.
+            let obs_after = guard.ctx.quit_requested.observe();
+            if obs_after.epoch != obs_before.epoch {
+                let presses = guard.ctx.quit_requested.take_owned_pending();
+                if presses != 0 {
+                    guard.ctx.record_quit_interrupts(presses);
+                }
+            }
+            res
+        };
+        result
+    }
+
+    /// Arbitrate ownership of pending `self.quit_requested` presses for an idle
+    /// command-loop reader (`read_char` or `command_loop_1` empty-key fallback).
+    ///
+    /// Under hosted Green threads, marks Main idle (`main_owns_keyboard_quit =
+    /// false`) and yields to any runnable peer (both Baton `Wait::Runnable` and
+    /// `Wait::ParallelActive` owners) before Main may consume `quit_requested`,
+    /// using `Control::claim_quit_for_idle_reader` with an epoch-tied take so a
+    /// racing press is never stolen (#18052 F5).
+    #[doc(hidden)]
+    pub fn claim_pending_quit_for_idle_reader(&mut self) -> Result<(), Flow> {
+        let prev_idle = self.set_read_char_idle_state(true);
+        let claimed = (|| -> Result<u32, Flow> {
+            if let Some(seat) = self.green_seat() {
+                let key = seat.key;
+                let control = std::sync::Arc::clone(seat.control());
+                loop {
+                    match control.claim_quit_for_idle_reader(key, &self.quit_requested) {
+                        crate::emacs_core::eval::green::QuitClaim::Nothing => return Ok(0),
+                        crate::emacs_core::eval::green::QuitClaim::PeerOwns(peer) => {
+                            if control.is_parallel_active(peer) {
+                                // A `ParallelActive` owner owns the pending C-g
+                                // until it consumes it or parks/exits out of
+                                // `Wait::ParallelActive` (#18352 item 4, GNU
+                                // `eval.c:1887-1895`). Never use a timer to
+                                // steal C-g from it: release `WorldTurn` cleanly
+                                // if an era is open so the owner can run, then
+                                // leave `quit_requested` pending for that owner.
+                                let in_era = self
+                                    .green_seat()
+                                    .and_then(|seat| seat.baton_ref())
+                                    .is_some_and(crate::emacs_core::eval::world::TurnRight::is_era);
+                                if in_era {
+                                    self.green_fairness_slice(std::time::Duration::from_millis(1))?;
+                                } else {
+                                    std::thread::yield_now();
+                                }
+                                return Ok(0);
+                            } else {
+                                self.green_yield_to_runnable_peer_if_any()?;
+                            }
+                        }
+                        crate::emacs_core::eval::green::QuitClaim::MainOwns { presses } => {
+                            return Ok(presses);
+                        }
+                    }
+                }
+            } else {
+                Ok(self.quit_requested.take_owned_pending())
+            }
+        })();
+        // Always clear `idle_in_read_char` BEFORE `record_quit_interrupts`:
+        // on a controlling TTY with >= 2 presses, `record_quit_interrupts`
+        // invokes emergency auto-save (`auto-save-hook`) / abort Lisp, which
+        // must NEVER run while marked idle (#18052 SF3).
+        self.set_read_char_idle_state(false);
+        struct RestoreIdleGuard<'a> {
+            ctx: &'a mut Context,
+            prev_idle: bool,
+        }
+        impl Drop for RestoreIdleGuard<'_> {
+            fn drop(&mut self) {
+                self.ctx.set_read_char_idle_state(self.prev_idle);
+            }
+        }
+        let guard = RestoreIdleGuard {
+            ctx: self,
+            prev_idle,
+        };
+        let presses = claimed?;
+        if presses != 0 {
+            guard.ctx.record_quit_interrupts(presses);
+        }
+        Ok(())
+    }
+
+    /// Read the live effective value of `inhibit-quit` through the variable
+    /// system for this owner and current buffer (#18052 r7 R4).
+    ///
+    /// In live Emacs `inhibit-quit` is a built-in `DEFVAR_LISP` variable that
+    /// cannot be unbound (`(makunbound 'inhibit-quit)` signals an error like
+    /// GNU 31.1 `src/data.c:767-790`), so the `Bound` arm is always taken.
+    /// In reduced test harnesses (`Context::new_minimal_vm_harness`) that do
+    /// not seed `inhibit-quit` in the obarray, fall back to `self.inhibit_quit`.
+    #[inline]
+    #[doc(hidden)]
+    pub fn is_inhibit_quit_live(&self) -> bool {
+        match self.find_symbol_value_by_id(self.inhibit_quit_symbol) {
+            Ok(super::SymbolValueLookup::Bound(value)) => !value.is_nil(),
+            Ok(super::SymbolValueLookup::Unbound) | Err(_) => !self.inhibit_quit.is_nil(),
+        }
+    }
+
+    /// GNU `QUITP`: true only when a quit would be signaled right now for THIS
+    /// owner (`!NILP(Vquit_flag) && NILP(Vinhibit_quit)`, plus non-TTY 3rd-`C-g`
+    /// break via the ONE [`Self::decide_pending_quit_now`] function, #18052 r7 R2+R4).
+    #[inline]
+    #[doc(hidden)]
+    pub fn quit_pending(&self) -> bool {
+        if !self.quit_flag.is_nil() && !self.is_inhibit_quit_live() {
+            return true;
+        }
+        matches!(
+            self.decide_pending_quit_now(),
+            neovm_value::quit::QuitPollDecision::DrainAndSignal
+        )
+    }
+
+    /// Canonical GNU `Vquit_flag = value` write (#18052 r6 F2/F4): delegates
+    /// to [`QuitRequest::overwrite_owned`] (one rule, one place) and writes
+    /// the raw backing slot + mirror + attention word.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn overwrite_owned_quit_flag(&mut self, value: Value) {
+        let raw_was_nil = self.quit_flag.is_nil();
+        let _ = self.quit_requested.overwrite_owned(raw_was_nil);
+        self.set_quit_flag_raw_value(value);
+    }
+
+    /// Test-only alias for [`Self::overwrite_owned_quit_flag`]; production
+    /// code must use `overwrite_owned_quit_flag` (#18052 r6).
+    #[cfg(any(test, feature = "test-support"))]
     #[inline(always)]
     #[doc(hidden)]
     pub fn set_quit_flag_value(&mut self, value: Value) {
+        self.overwrite_owned_quit_flag(value);
+    }
+
+    /// Clear Main's already-claimed raw `quit-flag` immediately after
+    /// `claim_pending_quit_for_idle_reader` converts it into an unread
+    /// `quit-char` event (never touching a `ParallelActive` peer's press or a
+    /// subsequent queued `C-g`).
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn clear_claimed_quit_flag_for_unread_quit_char(&mut self) {
+        self.set_quit_flag_raw_value(Value::NIL);
+    }
+
+    /// Update only the raw `quit-flag` backing slot + per-Context mirror
+    /// without touching `QuitRequest` or `force_quit_count` (crate-internal
+    /// primitive behind `overwrite_owned_quit_flag`, `record_quit_interrupts`,
+    /// `UnwindQuitScope`, and `read_char` single-press clearing).
+    #[inline(always)]
+    pub(crate) fn set_quit_flag_raw_value(&mut self, value: Value) {
         self.quit_flag = value;
         self.refresh_attention();
-        self.store_variable(self.quit_flag_symbol, value);
+        if let Some(projection) = self.obarray.thread_projection_of(self.quit_flag_symbol)
+            && let Some(slab) = self.owner.slab_mut()
+            && slab
+                .slot(projection.index(), super::owner_bindings::Channel::Default)
+                .value()
+                .is_some()
+        {
+            slab.set_slot(
+                projection.index(),
+                super::owner_bindings::Channel::Default,
+                super::owner_bindings::SlotState::Bound(super::owner_bindings::SlotValue::new(
+                    value,
+                )),
+            );
+            return;
+        }
+        self.obarray.set_canonical_value_raw(
+            neovm_value::symbol::CanonicalAccess::STORAGE,
+            self.quit_flag_symbol,
+            value,
+        );
     }
 
     #[inline(always)]
@@ -3658,8 +4260,13 @@ impl Context {
     /// be escaped this way (same limitation as the 1st `C-g`).
     #[doc(hidden)]
     pub fn record_quit_interrupts(&mut self, presses: u32) {
+        self.record_quit_interrupts_inner(presses, true);
+    }
+
+    fn record_quit_interrupts_inner(&mut self, presses: u32, try_tty_escape: bool) {
         for _ in 0..presses {
-            if !self.quit_flag.is_nil()
+            if try_tty_escape
+                && !self.quit_flag.is_nil()
                 && crate::emacs_core::eval::input_hooks::try_controlling_tty_emergency_escape(self)
             {
                 continue;
@@ -3671,7 +4278,7 @@ impl Context {
                 self.set_inhibit_quit_value(Value::NIL);
             }
             if self.quit_flag != Value::T {
-                self.set_quit_flag_value(Value::T);
+                self.set_quit_flag_raw_value(Value::T);
             }
         }
     }
@@ -3700,10 +4307,23 @@ impl Context {
     /// which are handled by `process_quit_flag` rather than returned as a key.
     #[doc(hidden)]
     pub fn has_pending_quit_char_for_read_char(&self) -> bool {
-        if self.quit_requested.is_requested() {
-            return true;
+        if self.quit_requested.owned_pending() != 0 {
+            // While an active parallel owner (`Wait::ParallelActive`) owns the
+            // pending cross-thread C-g (e.g. holding `inhibit-quit = t` for
+            // >25 ms), do NOT cut `read_char`'s wait short — let Main stay
+            // parked so the owner keeps its C-g until it consumes it or parks/
+            // exits (`begin_parallel_wait`/`unregister_parallel` call
+            // `notify_select()` to wake Main if it stays unconsumed).
+            let parallel_peer_owns = self
+                .owner
+                .slab()
+                .and_then(|slab| slab.green_seat())
+                .is_some_and(|seat| seat.control().has_parallel_active_peer(seat.key));
+            if !parallel_peer_owns {
+                return true;
+            }
         }
-        let quit_flag = self.quit_flag_value();
+        let quit_flag = self.raw_quit_flag_value();
         if quit_flag.is_nil() {
             return false;
         }
@@ -3726,7 +4346,7 @@ impl Context {
     /// drained the bridge raise into `quit-flag`.
     #[doc(hidden)]
     pub fn request_quit_from_keyboard_input(&mut self) {
-        let consumed_bridge = self.quit_requested.consume_one();
+        let consumed_bridge = self.quit_requested.consume_one_owned();
         if consumed_bridge || self.quit_flag.is_nil() {
             self.record_quit_interrupts(1);
         }
@@ -3740,11 +4360,11 @@ impl Context {
     #[doc(hidden)]
     pub fn clear_quit_flag_after_read_char_under_inhibit_quit(&mut self) {
         let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
-        let quit_flag = self.quit_flag_value();
+        let quit_flag = self.raw_quit_flag_value();
         let is_while_no_input =
             !throw_on_input.is_nil() && equal_value(&quit_flag, &throw_on_input, 0);
         if !quit_flag.is_nil() && !is_while_no_input {
-            self.set_quit_flag_value(Value::NIL);
+            self.set_quit_flag_raw_value(Value::NIL);
         }
     }
 
@@ -3752,7 +4372,7 @@ impl Context {
     pub fn clear_quit_flag_after_read_key_sequence_event(&mut self, event: &Value) {
         let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
 
-        let quit_flag = self.quit_flag_value();
+        let quit_flag = self.raw_quit_flag_value();
         // while-no-input is active iff `throw-on-input` is non-nil AND the
         // pending quit equals it; in that case leave BOTH the flag and the
         // atomic alone so while-no-input can still bail out.
@@ -3764,7 +4384,7 @@ impl Context {
         // synthesized `quit-char` (even after `keyboard-translate-table`
         // translation) is consumed as a key rather than firing a second quit.
         if !quit_flag.is_nil() && !is_while_no_input {
-            self.set_quit_flag_value(Value::NIL);
+            self.set_quit_flag_raw_value(Value::NIL);
         }
 
         // Only consume a still-pending `quit_requested` when this event itself
@@ -3773,7 +4393,7 @@ impl Context {
         // for non-quit keys: under single representation, `quit_requested` is
         // the sole copy of a later physical `C-g`.
         if self.event_is_quit_char(event) && !is_while_no_input {
-            let _ = self.quit_requested.consume_one();
+            let _ = self.quit_requested.consume_one_owned();
         }
     }
 
@@ -3896,7 +4516,7 @@ impl Context {
                 pending_input_events = self.command_loop.keyboard.pending_input_events.len(),
                 "poll_pending_input_for_throw_on_input: setting quit-flag"
             );
-            self.set_quit_flag_value(throw_on_input);
+            self.overwrite_owned_quit_flag(throw_on_input);
         }
 
         Ok(())

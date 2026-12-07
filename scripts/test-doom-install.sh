@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-neomacs_bin="${NEOMACS_BIN:-$repo_root/target/release/neomacs}"
+neomacs_bin="${NEOMACS_BIN:-$repo_root/target/release-fast/neomacs}"
 runtime_root="${NEOMACS_RUNTIME_ROOT:-$repo_root}"
 doom_repository="${DOOM_REPOSITORY:-https://github.com/doomemacs/doomemacs.git}"
 doom_revision="${DOOM_REVISION:-}"

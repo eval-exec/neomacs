@@ -255,7 +255,9 @@ impl ChainProbe {
             }
             std::mem::discriminant(entry).hash(&mut hasher);
             match entry {
-                SpecBinding::Let { sym_id, old_value } => {
+                SpecBinding::Let {
+                    sym_id, old_value, ..
+                } => {
                     sym_id.hash(&mut hasher);
                     self.identity(old_value.as_plain()).hash(&mut hasher);
                 }

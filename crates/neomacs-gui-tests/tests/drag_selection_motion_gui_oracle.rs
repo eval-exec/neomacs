@@ -29,43 +29,74 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::Duration,
 };
 
-fn wait_for(path: &Path, cap: &HangCap) -> bool {
+fn wait_for(path: &Path, cap: &HangCap, exited: &AtomicBool) -> bool {
     while !cap.is_expired() {
         if path.exists() {
             return true;
         }
-        thread::yield_now();
+        if exited.load(Ordering::Acquire) {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
     }
     false
 }
 
-fn xdotool(env: &[(String, String)], args: &[&str]) -> String {
-    let output = Command::new("xdotool")
+fn xdotool_output(env: &[(String, String)], args: &[&str]) -> std::process::Output {
+    Command::new("xdotool")
         .args(args)
         .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .output()
-        .expect("xdotool on PATH (the CI ecosystem profile installs it)");
+        .expect("xdotool on PATH (the CI ecosystem profile installs it)")
+}
+
+fn xdotool(env: &[(String, String)], args: &[&str]) -> String {
+    let output = xdotool_output(env, args);
+    assert!(
+        output.status.success(),
+        "xdotool {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// Drive the drag once the fixture is ready: focus the editor's window, press
-/// at (120,40), move in 300 steps to (620,540), release.
-fn drive_drag(env: Vec<(String, String)>, artifacts: PathBuf) {
+/// Drive the drag once the fixture is ready: focus the editor's window, wait
+/// for the editor to observe the pointer at `(120,40)`, press, sweep 300
+/// `mousemove` steps in one `xdotool` invocation (avoiding 300 sequential
+/// process spawns that starve the 30 s fixture cap under CPU saturation), and
+/// release.
+fn drive_drag(env: Vec<(String, String)>, artifacts: PathBuf, exited: Arc<AtomicBool>) {
     let ready = artifacts.join("ready.json");
+    let pointer = artifacts.join("pointer.json");
     let pressed = artifacts.join("pressed.json");
     let cap = HangCap::from_secs(30);
-    assert!(wait_for(&ready, &cap), "the fixture never became ready");
+    assert!(
+        wait_for(&ready, &cap, &exited),
+        "the fixture never became ready"
+    );
     let window = loop {
-        let found = xdotool(&env, &["search", "--onlyvisible", "--name", "."]);
-        if let Some(id) = found.lines().last() {
+        assert!(
+            !exited.load(Ordering::Acquire),
+            "editor exited before window appeared"
+        );
+        let output = xdotool_output(&env, &["search", "--onlyvisible", "--name", "."]);
+        let found = String::from_utf8_lossy(&output.stdout);
+        if output.status.success()
+            && let Some(id) = found.lines().last()
+            && !id.is_empty()
+        {
             break id.to_owned();
         }
         cap.assert_not_expired("no viewable window");
-        thread::yield_now();
+        thread::sleep(Duration::from_millis(10));
     };
     let dimensions: Value = serde_json::from_slice(&fs::read(&ready).unwrap()).unwrap();
     let mut desktop = LinuxSession::new(
@@ -81,18 +112,50 @@ fn drive_drag(env: Vec<(String, String)>, artifacts: PathBuf) {
     )
     .expect("X11 window capture");
     xdotool(&env, &["windowfocus", "--sync", &window]);
-    xdotool(&env, &["mousemove", "--window", &window, "110", "40"]);
-    xdotool(&env, &["mousemove", "--window", &window, "120", "40"]);
+    xdotool(
+        &env,
+        &[
+            "mousemove",
+            "--window",
+            &window,
+            "110",
+            "40",
+            "mousemove",
+            "--window",
+            &window,
+            "120",
+            "40",
+        ],
+    );
+    assert!(
+        wait_for(&pointer, &cap, &exited),
+        "editor never observed pointer at drag start (120, 40)"
+    );
     xdotool(&env, &["mousedown", "1"]);
-    assert!(wait_for(&pressed, &cap), "the drag never started");
+    assert!(wait_for(&pressed, &cap, &exited), "the drag never started");
+    // Sweep 300 steps in one `xdotool` process (avoiding 300 fork+execs that
+    // starve the 30 s fixture cap under CPU saturation), paced at 4 ms per
+    // step so both GNU and Neomacs receive a realistic stream of drag motions
+    // across the 85 glyph cells rather than one coalesced burst.
+    let mut sweep_args: Vec<String> = Vec::with_capacity(300 * 7);
     for i in 1..=300u32 {
-        let x = (120 + 500 * i / 300).to_string();
-        let y = (40 + 500 * i / 300).to_string();
-        xdotool(&env, &["mousemove", "--window", &window, &x, &y]);
+        sweep_args.push("mousemove".to_owned());
+        sweep_args.push("--window".to_owned());
+        sweep_args.push(window.clone());
+        sweep_args.push((120 + 500 * i / 300).to_string());
+        sweep_args.push((40 + 500 * i / 300).to_string());
+        sweep_args.push("sleep".to_owned());
+        sweep_args.push("0.004".to_owned());
     }
+    let sweep_refs: Vec<&str> = sweep_args.iter().map(String::as_str).collect();
+    xdotool(&env, &sweep_refs);
     xdotool(&env, &["mouseup", "1"]);
+    let paint_cap = HangCap::from_secs(30);
     let request = artifacts.join("paint-request.json");
-    assert!(wait_for(&request, &cap), "no final-state redisplay");
+    assert!(
+        wait_for(&request, &paint_cap, &exited),
+        "no final-state redisplay"
+    );
     let boxes: Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
     let samples = [
         ("cursor", [0xe6, 0x39, 0x46]),
@@ -102,7 +165,7 @@ fn drive_drag(env: Vec<(String, String)>, artifacts: PathBuf) {
         ("witness", [0x00, 0xc8, 0x5a]),
     ];
     let mut last_counts = Vec::new();
-    while !cap.is_expired() {
+    while !paint_cap.is_expired() && !exited.load(Ordering::Acquire) {
         let capture = desktop
             .capture(&artifacts.join("final-paint.png"))
             .expect("capture the actual X11 window");
@@ -161,6 +224,7 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value 
         .start_session(&artifacts.join("session"))
         .unwrap();
     let ready = artifacts.join("ready.json");
+    let pointer = artifacts.join("pointer.json");
     let pressed = artifacts.join("pressed.json");
     let out = artifacts.join("result.json");
     let mut plan = GuiTestPlan::new(
@@ -177,6 +241,7 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value 
         fixture.display().to_string(),
     ])
     .with_env("NEOMACS_DRAG_TEST_READY", ready.to_string_lossy())
+    .with_env("NEOMACS_DRAG_TEST_POINTER", pointer.to_string_lossy())
     .with_env("NEOMACS_DRAG_TEST_PRESSED", pressed.to_string_lossy())
     .with_env("NEOMACS_DRAG_TEST_OUT", out.to_string_lossy())
     .with_env(
@@ -192,10 +257,12 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value 
     for (key, value) in session.env() {
         plan = plan.with_env(key, value);
     }
+    let exited = Arc::new(AtomicBool::new(false));
     let driver = thread::spawn({
         let env = session.env().to_vec();
         let artifacts = artifacts.to_path_buf();
-        move || drive_drag(env, artifacts)
+        let exited = Arc::clone(&exited);
+        move || drive_drag(env, artifacts, exited)
     });
     let result = plan
         .run_with(
@@ -204,6 +271,7 @@ fn observe(root: &Path, artifacts: &Path, binary: &Path, editor: &str) -> Value 
             GuiRunOptions::with_timeout(Duration::from_secs(60)),
         )
         .unwrap();
+    exited.store(true, Ordering::Release);
     driver.join().expect("drag driver");
     let stderr = fs::read_to_string(&result.artifacts.stderr).unwrap_or_default();
     assert!(
@@ -224,7 +292,7 @@ fn drag_motion_reaches_lisp_once_per_glyph_like_gnu_on_x11() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let gnu = observe(
         &root,
         &artifacts.join("gnu"),
@@ -275,7 +343,7 @@ fn drag_redisplays_only_for_delivered_steps_like_gnu_on_x11() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let gnu = observe(
         &root,
         &artifacts.join("gnu"),

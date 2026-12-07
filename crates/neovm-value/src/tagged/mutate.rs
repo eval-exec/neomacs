@@ -16,7 +16,7 @@ use super::collection_reads::{StoreState, WriteProjection, record_projected_writ
 use super::gc::SerialStringStorageCharge;
 use super::gc::{
     HeapWriteKind, note_heap_slot_write_in_store, note_heap_write,
-    note_string_backing_allocation_in_store, with_store_state,
+    note_mapped_cons_write_post_store, note_string_backing_allocation_in_store, with_store_state,
 };
 use super::header::{
     BoolVectorObj, ByteCodeObj, ByteCodeSlotObject, ConsCell, HashTableObj, LambdaObj, MacroObj,
@@ -417,7 +417,7 @@ pub unsafe fn finish_cons_store_in_store(
     } else {
         HeapWriteKind::ConsCar
     };
-    note_heap_slot_write_in_store(store, cell, kind, usize::from(cdr), value);
+    let hit_real_window = note_heap_slot_write_in_store(store, cell, kind, usize::from(cdr), value);
     let owner = (cell.bits() & !TAG_MASK) as *mut ConsCell;
     unsafe {
         if cdr {
@@ -425,6 +425,9 @@ pub unsafe fn finish_cons_store_in_store(
         } else {
             (*owner).set_car(value)
         }
+    }
+    if hit_real_window {
+        note_mapped_cons_write_post_store(cell);
     }
     true
 }
@@ -445,7 +448,7 @@ pub unsafe fn finish_slot_store_in_store(
     item: TaggedValue,
     data: *mut super::header::LispValueVec,
 ) -> bool {
-    note_heap_slot_write_in_store(store, owner, kind, index, item);
+    let _ = note_heap_slot_write_in_store(store, owner, kind, index, item);
     unsafe { (*data).store_atomic(index, item) };
     true
 }

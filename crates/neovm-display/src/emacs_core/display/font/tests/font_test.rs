@@ -420,11 +420,9 @@ fn font_c_pure_primitives_validate_and_project_font_values() {
     assert!(items[2].is_bare_symbol_named(":height"));
     assert_eq!(items[3], Value::fixnum(100));
 
-    assert_eq!(
-        font_get_glyphs(vec![font_object, Value::fixnum(0), Value::fixnum(1)])
-            .expect("font-get-glyphs"),
-        Value::NIL
-    );
+    // font-get-glyphs is context-dependent: GNU rejects a buffer region
+    // starting at zero. Its registered main/worker route and exact error are
+    // covered in window_cmds/tests/font_host_route_test.rs.
     assert_eq!(
         font_has_char_p(
             &mut Context::new(crate::test_utils::unit_runtime()),
@@ -3084,6 +3082,170 @@ fn gstring_cache_key_ignores_font_realization_identity() {
         key_a, key_b,
         "the same face realized twice must share one cache key"
     );
+}
+
+#[test]
+fn gstring_cache_key_distinguishes_encoded_field_shapes() {
+    // GH #840 R2: compact binary font-field fingerprinting must remain strictly
+    // injective across Lisp types, string bytes, and container boundaries
+    // without allocating per-field Debug strings.
+    crate::test_utils::init_test_tracing();
+    let _eval = Context::new(crate::test_utils::unit_runtime());
+    let font_with_extra = |val: Value| {
+        let mut fields = font_object_property_fields(&RuntimeFace::new("default"), Some(16));
+        fields.push(Value::symbol(":extra"));
+        fields.push(val);
+        let font = finish_opened_font(
+            fields,
+            None,
+            None,
+            OpenedFontMetrics::fallback(16),
+            Value::NIL,
+            neomacs_display_protocol::font::ResolvedFontIdentity::from_memory(
+                neomacs_display_protocol::font::FontBackendKind::Fontconfig,
+                "test:fingerprint".to_string(),
+                0,
+                None,
+            ),
+        );
+        let header = Value::vector(vec![font, Value::fixnum(0x66)]);
+        neovm_value::display_vocab::gstring_cache_key_from_header(&header)
+            .expect("fingerprintable font object")
+    };
+
+    let samples = [
+        font_with_extra(Value::NIL),
+        font_with_extra(Value::T),
+        font_with_extra(Value::fixnum(1)),
+        font_with_extra(Value::make_float(1.0)),
+        font_with_extra(Value::symbol("a")),
+        font_with_extra(Value::string("a")),
+        font_with_extra(Value::string("[97]")),
+        font_with_extra(Value::string("a,b")),
+        font_with_extra(Value::vector(vec![Value::string("a"), Value::string("b")])),
+        font_with_extra(Value::vector(vec![Value::string("a,b")])),
+        font_with_extra(Value::cons(Value::string("a"), Value::string("b"))),
+    ];
+    for i in 0..samples.len() {
+        for j in (i + 1)..samples.len() {
+            assert_ne!(
+                samples[i], samples[j],
+                "distinct font field shapes at indices {i} and {j} must not collide"
+            );
+        }
+    }
+}
+
+/// GH #840 R3 (#21077): mutating the default face or `face-remapping-alist`
+/// between `window-body-width nil 'remap` calls must observe the new font,
+/// and `(clear-face-cache)` must forward cache invalidation to the display host.
+#[test]
+fn remapped_default_face_font_observes_face_mutation_and_clear_face_cache() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    struct ClearTrackingHost {
+        clear_calls: Rc<Cell<usize>>,
+        resolve_calls: Rc<Cell<usize>>,
+    }
+    impl neovm_eval::emacs_core::eval::DisplayHost for ClearTrackingHost {
+        fn realize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize_gui_frame(
+            &mut self,
+            _request: neovm_eval::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn resolve_frame_font(
+            &mut self,
+            frame_id: FrameId,
+            request: FrameFontRequest,
+        ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
+            self.resolve_frame_font_query(
+                neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, &request),
+            )
+        }
+        fn resolve_frame_font_query(
+            &mut self,
+            query: neovm_eval::emacs_core::eval::FrameFontQuery,
+        ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
+            self.resolve_calls.set(self.resolve_calls.get() + 1);
+            let px = match query.size {
+                neovm_eval::emacs_core::eval::FrameFontSize::Pixels(p) => p.get(),
+                neovm_eval::emacs_core::eval::FrameFontSize::Points(pt) => {
+                    pt.get().round().max(1.0) as u32
+                }
+                neovm_eval::emacs_core::eval::FrameFontSize::Relative(scale) => {
+                    (12.0 * scale.get()).round().max(1.0) as u32
+                }
+                neovm_eval::emacs_core::eval::FrameFontSize::Default => 12,
+            };
+            let px_i = px as i32;
+            let resolved = resolved_font_match(
+                query.family.as_deref().unwrap_or("Monospace"),
+                None,
+                None,
+                None,
+                FontPxProbeResult {
+                    pixel_size: px,
+                    height: px_i + 2,
+                    ascent: px_i,
+                    descent: 2,
+                    max_width: px_i / 2,
+                    space_width: px_i / 2,
+                    average_width: px_i / 2,
+                },
+                None,
+            );
+            Ok(Some(neovm_eval::emacs_core::eval::ResolvedFrameFont {
+                height_tenths: (px as i32) * 10,
+                font: resolved.font,
+            }))
+        }
+        fn clear_face_cache(&mut self, _thoroughly: bool) {
+            self.clear_calls.set(self.clear_calls.get() + 1);
+        }
+    }
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let frame_id = ensure_selected_gui_frame(&mut eval);
+    let clear_calls = Rc::new(Cell::new(0));
+    let resolve_calls = Rc::new(Cell::new(0));
+    eval.set_display_host(Box::new(ClearTrackingHost {
+        clear_calls: clear_calls.clone(),
+        resolve_calls: resolve_calls.clone(),
+    }));
+
+    eval.eval_str("(set 'face-remapping-alist '((default (:height 160))))")
+        .expect("remap default to 160");
+    let first = resolve_current_buffer_remapped_default_face_font(&mut eval, frame_id)
+        .expect("resolve 160")
+        .expect("font 160");
+    assert_eq!(first.font.metrics.pixel_size, 16);
+
+    // Mutating the remapped face between calls must observe the new font immediately.
+    eval.eval_str("(set 'face-remapping-alist '((default (:height 240))))")
+        .expect("remap default to 240");
+    let second = resolve_current_buffer_remapped_default_face_font(&mut eval, frame_id)
+        .expect("resolve 240")
+        .expect("font 240");
+    assert_eq!(second.font.metrics.pixel_size, 24);
+    assert_eq!(resolve_calls.get(), 2);
+
+    // `(clear-face-cache)` must forward invalidation to the display host.
+    assert_eq!(clear_calls.get(), 0);
+    eval.eval_str("(clear-face-cache)")
+        .expect("clear-face-cache");
+    assert_eq!(clear_calls.get(), 1);
+    eval.eval_str("(clear-face-cache t)")
+        .expect("clear-face-cache thoroughly");
+    assert_eq!(clear_calls.get(), 2);
 }
 
 #[test]

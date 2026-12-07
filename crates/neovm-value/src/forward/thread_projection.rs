@@ -175,6 +175,10 @@ pub struct ThreadProjectionDescriptor {
     /// Whether the cell carried the host-projection bit before projection,
     /// so the logical cell gets it back while it is revealed.
     host_projected: bool,
+    /// Cached once at issuance: true iff this projection wraps `quit-flag`
+    /// (fits in trailing padding after `host_projected`, zero layout growth;
+    /// avoids dependent pointer loads on every owner-slab read, #18052 NIT 4).
+    is_quit_flag: bool,
 }
 
 static_assertions::assert_not_impl_any!(ThreadProjectionDescriptor: Copy, Clone, Send, Sync);
@@ -278,6 +282,48 @@ impl ThreadProjectionDescriptor {
     pub fn header(&self) -> FwdRef {
         <Self as super::FwdDescriptor>::header(self)
     }
+
+    /// True when this projection wraps `quit-flag`'s `LispObjFwd`.
+    #[inline(always)]
+    pub fn is_quit_flag(&self) -> bool {
+        self.is_quit_flag
+    }
+
+    /// Project a pending `QuitRequest` onto an owner-slab read of `quit-flag`
+    /// identically to `LispObjFwd::get`.
+    #[inline]
+    pub fn project_quit_flag_read(&self, value: Value) -> Value {
+        if !self.is_quit_flag() {
+            return value;
+        }
+        project_quit_flag_value_cold(value)
+    }
+
+    /// Consume this owner's pending `QuitRequest` presses on a Lisp-visible
+    /// owner-slab write to `quit-flag` identically to `LispObjFwd::set`
+    /// (#18052 r6 F2/F4).
+    #[inline]
+    pub fn consume_quit_flag_write(&self, prev_raw: Value) {
+        if self.is_quit_flag() {
+            consume_quit_flag_write_cold(prev_raw);
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn project_quit_flag_value_cold(value: Value) -> Value {
+    if value.is_nil() && crate::quit::quit_flag_projected_for_current_owner() {
+        Value::T
+    } else {
+        value
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn consume_quit_flag_write_cold(prev_raw: Value) {
+    crate::quit::consume_quit_request_on_quit_flag_write(prev_raw.is_nil());
 }
 
 impl FwdRef {
@@ -470,10 +516,18 @@ impl ThreadProjectionTable {
             self.try_reserve(1)
                 .expect("thread-projection descriptor allocation failed");
         }
+        let is_quit_flag = matches!(
+            arm,
+            CanonicalArm::Forwarded(builtin)
+                if builtin
+                    .descriptor()
+                    .as_obj_fwd()
+                    .is_some_and(|obj| obj.is_quit_flag())
+        );
         let slot = self.free.pop().expect("a reserved descriptor slot");
         slot.write(ThreadProjectionDescriptor {
             header: LispBufferObjFwd {
-                ty: super::LispFwdType::BufferObj,
+                ty: super::FwdHeaderKind::BufferObj,
                 offset: THREAD_PROJECTION_OFFSET,
                 local_flags_idx: -1,
                 predicate: crate::value::buffer_vocab::BufferSlotPredicate::Unrestricted,
@@ -483,6 +537,7 @@ impl ThreadProjectionTable {
             plain: super::new_objfwd(plain),
             arm: std::cell::Cell::new(arm),
             host_projected,
+            is_quit_flag,
         })
     }
 

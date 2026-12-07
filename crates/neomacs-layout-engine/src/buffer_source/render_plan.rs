@@ -925,6 +925,7 @@ impl BufferSourceOutputSetup {
         buf_access: &RustBufferAccess<'buf, B>,
         cursor_only: Option<CursorOnlyReplay>,
         scroll: Option<ScrollReplay>,
+        full_walk_retained_chrome: Option<crate::buffer_source::window_render::FullWalkChromeCarry>,
     ) -> BufferSourceRenderAttemptOutcome
     where
         B: LayoutBufferView,
@@ -1630,30 +1631,46 @@ impl BufferSourceOutputSetup {
                     .builder()
                     .install_finalized_output_row(*idx, row.clone());
             }
-            // An edit replay keeps window-start: it never scrolls. Point must
-            // end up on a row wholly on screen, and when the walk did not place
-            // the cursor itself, on a reused row the cursor can be put back on.
-            // Otherwise the edit carried point below the window or onto the
-            // partly visible last row, or onto a row the cursor cannot be put
-            // back on from its glyphs (the end of a line, an empty line), and a
+            // Both scroll and edit replays keep `scroll.new_window_start`: they
+            // never recompute the viewport or move point into the window. Point
+            // must end up on a row wholly on screen (and when the walk did not
+            // place the cursor itself, on a reused row the cursor can be put
+            // back on). Otherwise point moved below/above the window (e.g.
+            // `scroll-down` + `next-line` landing on `window-end` with
+            // `force_start` active) or onto a partly visible last row, and a
             // full layout is what places it -- GNU's try_window_id likewise
             // gives up when it cannot find the cursor (xdisp.c:23077-23110).
-            // A synchronized walk that pushed point's row partly below the
-            // window lands here too.
-            if scroll.edit {
+            {
                 use crate::display_text_window_row_lifecycle::TextWindowCursorPublishStatus;
                 let point = scroll.new_point.max(0) as usize;
+                let viewport_rows = i64::try_from(geometry.max_rows).unwrap_or(i64::MAX);
+                let scroll_margin = params.scroll_margin.lines(viewport_rows);
+                let pixel_margin = (scroll_margin.max(0) as f32) * geometry.char_height;
+                let window_at_buffer_top = scroll.new_window_start <= source.accessible_start();
+                let text_top = layout_box.body().y - params.bounds.y;
+                let outside_scroll_margin = |rel_y: f32| -> bool {
+                    if scroll_margin <= 0 {
+                        return true;
+                    }
+                    let above_bottom_margin = rel_y < geometry.text_height - pixel_margin - 0.5;
+                    let below_top_margin = window_at_buffer_top || rel_y >= pixel_margin - 0.5;
+                    above_bottom_margin && below_top_margin
+                };
                 let point_row_on_screen = match cursor_status {
-                    // The cursor snapshot is text-area relative. A settled
+                    // `output_emitter.phys_cursor().y` is window-top relative
+                    // (including any header/tab line height `text_top`), so the
+                    // text area spans `[text_top, visible_bottom]`. A settled
                     // tall row at window-absolute vpos 0 (no header-line above
                     // it) cannot be scrolled any higher (GNU xdisp.c:19333), so
-                    // edit replay accepts it without forcing ReplayMispredicted.
+                    // replay accepts it without forcing ReplayMispredicted.
                     TextWindowCursorPublishStatus::Published => {
                         output_emitter.phys_cursor().is_some_and(|cursor| {
-                            (cursor.y + cursor.height) as f32 <= geometry.text_height + 0.5
+                            let rel_y = (cursor.y as f32) - text_top;
+                            ((cursor.y + cursor.height) as f32 <= visible_bottom + 0.5
+                                && outside_scroll_margin(rel_y))
                                 || (cursor.row == 0
                                     && cursor.y >= 0
-                                    && (cursor.y as f32) < geometry.text_height
+                                    && rel_y < geometry.text_height
                                     && output_emitter
                                         .rows()
                                         .iter()
@@ -1661,24 +1678,31 @@ impl BufferSourceOutputSetup {
                                         .is_some_and(|r| (r.height as f32) >= geometry.text_height))
                         })
                     }
-                    TextWindowCursorPublishStatus::NoWindowCursor => output
-                        .builder()
-                        .current_window_shows_charpos(point, visible_bottom),
+                    TextWindowCursorPublishStatus::NoWindowCursor => {
+                        scroll_margin <= 0
+                            && output
+                                .builder()
+                                .current_window_shows_charpos(point, visible_bottom)
+                    }
                     TextWindowCursorPublishStatus::Clipped => false,
                     TextWindowCursorPublishStatus::NotRequested
                     | TextWindowCursorPublishStatus::MissingCapture => output
                         .builder()
                         .find_current_window_cursor_row(point)
                         .and_then(|row| output.builder().current_window_row(row))
-                        .is_some_and(|row| row.pixel_y + row.height_px <= visible_bottom + 0.5),
+                        .is_some_and(|row| {
+                            row.pixel_y + row.height_px <= visible_bottom + 0.5
+                                && outside_scroll_margin(row.pixel_y - text_top)
+                        }),
                 };
                 if !point_row_on_screen {
                     // An above-only edit walk has already measured point and
                     // the viewport tail. Together with its unchanged prefix it
                     // supplies the same rows a full walk would use to choose
-                    // the next start. Synchronized tails, EOB insertion and
-                    // forced starts keep the full fallback.
-                    let outcome = if point_in_walk
+                    // the next start. Pure scroll replays, synchronized tails,
+                    // EOB insertion and forced starts keep the full fallback.
+                    let outcome = if scroll.edit
+                        && point_in_walk
                         && !below_reused
                         && !params.force_start
                         && scroll.new_point < source.accessible_end()
@@ -2138,36 +2162,40 @@ impl BufferSourceOutputSetup {
         } else {
             remaining_visibility_retries
         };
-        if !params.force_start
-            && let Some(decision) = retry_plan.viewport_resolution(retry_budget)
-        {
-            output.restore_retry_checkpoint(retry_checkpoint);
-            return BufferSourceRenderAttemptOutcome::ResolveViewport { decision };
-        }
-        if let Some(window_start) = retry_plan.should_retry(retry_budget) {
-            // GNU `w->force_start` (redisplay_window force_start branch): an
-            // explicitly scrolled/set start is kept, and POINT moves into the
-            // window instead of the start moving back to point.
-            if params.force_start {
-                if let Some(point_charpos) = retry_plan
+        if params.force_start && retry_plan.point_outside_visible_rows() {
+            // GNU `w->force_start` (`redisplay_window` force_start branch,
+            // src/xdisp.c:20774-20873): when point did not appear in the
+            // laid-out rows, keep the forced start and move POINT to the start
+            // of the row reaching `window_box_height / 2`. `RetryPointIntoWindow`
+            // clears `force_start` (matching `w->force_start = false` at :20725),
+            // so this executes at most once and never mutates point during
+            // renderer-inert snapshots (hidden frames), inactive echo areas, or
+            // synchronous queries (`uses_exact_window_start()` / `retry_budget == 0`).
+            if retry_budget > 0
+                && !self.position_publication.uses_exact_window_start()
+                && let Some(point_charpos) = retry_plan
                     .forced_start_point_target()
                     .filter(|target| *target != tail_context.params.point_charpos().get())
-                {
-                    output.restore_retry_checkpoint(retry_checkpoint);
-                    return BufferSourceRenderAttemptOutcome::RetryPointIntoWindow {
-                        point_charpos,
-                    };
-                }
-            } else {
-                retry_plan.log_retry(window_start, remaining_visibility_retries);
+            {
                 output.restore_retry_checkpoint(retry_checkpoint);
-                return BufferSourceRenderAttemptOutcome::Retry {
-                    window_start,
-                    tall_point_row_settled: retry_plan.is_tall_point_row_settled(
-                        crate::scroll_policy::ScrollPolicy::from_window_params(params),
-                    ),
-                };
+                return BufferSourceRenderAttemptOutcome::RetryPointIntoWindow { point_charpos };
             }
+        } else if let Some(decision) = retry_plan.viewport_resolution(retry_budget) {
+            // Includes `force_start` when point IS visible but on a partially
+            // visible last row or inside `scroll-margin` (`src/xdisp.c:20806-
+            // 20856`): GNU clears `force_start` and falls through to
+            // `try_to_scroll`.
+            output.restore_retry_checkpoint(retry_checkpoint);
+            return BufferSourceRenderAttemptOutcome::ResolveViewport { decision };
+        } else if let Some(window_start) = retry_plan.should_retry(retry_budget) {
+            retry_plan.log_retry(window_start, remaining_visibility_retries);
+            output.restore_retry_checkpoint(retry_checkpoint);
+            return BufferSourceRenderAttemptOutcome::Retry {
+                window_start,
+                tall_point_row_settled: retry_plan.is_tall_point_row_settled(
+                    crate::scroll_policy::ScrollPolicy::from_window_params(params),
+                ),
+            };
         }
 
         let (mut output, evaluator) = output.into_parts();
@@ -2301,6 +2329,28 @@ impl BufferSourceOutputSetup {
             // query.  This result is discarded rather than presented, so no
             // chrome rows need to be emitted.
             WindowChromeRowSource::PreserveReservedMetrics(WindowChromeMetrics::from_params(params))
+        } else if let Some(ref carry) = full_walk_retained_chrome
+            && carry.expected_window_start == source.window_start()
+            && !evaluator
+                .chrome_dirty()
+                .is_dirty(neovm_core::window::WindowId(params.window_id as u64))
+            && !evaluator.gnu_window_needs_mode_line_update(
+                publish_request.frame_id(),
+                neovm_core::window::WindowId(params.window_id as u64),
+            )
+            && evaluator
+                .buffer_manager()
+                .get(buffer_id)
+                .is_some_and(|buf| buf.is_modified() == carry.expected_buffer_modified)
+            && carry.expected_redisplay_optimizations.is_none_or(|rev| {
+                rev == evaluator.prevent_redisplay_optimizations_revision(buffer_id)
+            })
+        {
+            crate::neovm_bridge::CHROME_ROWS_REUSED.fetch_add(
+                carry.chrome.rows.len(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            WindowChromeRowSource::for_replay(Some(&carry.chrome), None)
         } else {
             WindowChromeRowSource::Recompute
         };

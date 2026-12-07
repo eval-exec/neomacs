@@ -539,18 +539,34 @@ pub(super) fn membership(gate: &RegistryState) -> Result<Vec<(MutatorKey, Mode)>
 }
 pub(super) fn request(registry: &Registry) -> Result<Request, RendezvousError> {
     let mut gate = registry.lock()?;
+    request_with_gate(registry, &mut gate)
+}
+
+/// Publish or queue a stop request while the caller ALREADY holds the
+/// canonical registry gate (`gate`). Keeping the gate held across
+/// `request_with_gate` and `stop_by`'s wait entry eliminates the
+/// drop-then-relock window where a polling owner awakened by
+/// `POLL_STOP_REQUESTED` could grab the gate before `stop_by` re-locked it,
+/// causing `stop_by` to return `Err(RendezvousError::Busy)` after already
+/// advancing `Phase::Stopping` and parking the owner.
+pub(super) fn request_with_gate(
+    registry: &Registry,
+    gate: &mut RegistryGuard<'_>,
+) -> Result<Request, RendezvousError> {
     let RegistryState {
         entries,
         rendezvous,
         ..
-    } = &mut *gate;
+    } = &mut **gate;
     // Pass 1: pre-acquire every non-cancelled peer entry mutex in `entries`
     // order BEFORE `rendezvous.request(&members)` mutates epoch/phase.
     // Skipping `cancelled_start` first and collecting all locks before the
     // publication check preserves the exact refusal precedence (`Busy` before
-    // `Publication`) while closing the post-activation contention window: a
-    // concurrent thread taking an entry mutex can never cause `Busy` after
-    // `gate.rendezvous` has already entered `Phase::Stopping(ep)`.
+    // `Publication`) while closing the non-keeper post-activation contention
+    // window: a concurrent non-keeper thread taking an entry mutex cannot
+    // cause `Busy` after `gate.rendezvous` has already entered
+    // `Phase::Stopping(ep)` (`stop_by`'s subsequent wait-loop `try_lock`s
+    // remain for readiness/self-wait checks).
     let mut locked = Vec::new();
     let mut members = Vec::new();
     for entry in entries.iter().skip(1) {

@@ -7,7 +7,7 @@ trap 'rm -rf "$scratch"' EXIT
 
 # Exercise real packager preflight without building or executing an editor.
 package_root="$scratch/package"
-mkdir -p "$package_root/scripts/lib" "$package_root/target/release" \
+mkdir -p "$package_root/scripts/lib" "$package_root/target/release-fast" \
   "$package_root/lisp" "$package_root/etc" "$package_root/leim" \
   "$package_root/docs" "$scratch/bin"
 cp "$repo_root/docs/info-manuals.list" "$package_root/docs/"
@@ -26,6 +26,7 @@ export PATH="$scratch/bin:$PATH"
 cp "$repo_root/scripts/package-release.sh" "$package_root/scripts/"
 cp "$repo_root/scripts/package-macos-app.sh" "$package_root/scripts/"
 cp "$repo_root/scripts/lib/archlib.sh" "$package_root/scripts/lib/"
+cp "$repo_root/scripts/lib/build-identity.sh" "$package_root/scripts/lib/"
 cp "$repo_root/scripts/lib/macos-tarball.sh" "$package_root/scripts/lib/"
 if [[ -f "$repo_root/scripts/lib/info-manuals.sh" ]]; then
   cp "$repo_root/scripts/lib/info-manuals.sh" "$package_root/scripts/lib/"
@@ -34,8 +35,17 @@ printf '[workspace.package]\nversion = "0.0.0"\n' >"$package_root/Cargo.toml"
 printf 'fixture\n' >"$package_root/README.md"
 printf 'fixture\n' >"$package_root/COPYING"
 for binary in neomacs neomacsclient neomacs.pdump; do
-  printf 'unused fixture artifact\n' >"$package_root/target/release/$binary"
+  printf 'unused fixture artifact\n' >"$package_root/target/release-fast/$binary"
 done
+cat >"$package_root/target/release-fast/neomacs" <<'EDITOR'
+#!/bin/sh
+if [ "$1" = --version ]; then
+  printf '%s\n' 'Neomacs fixture' 'Build: release (profile-epoch 2) for fixture with rustc fixture'
+  exit 0
+fi
+exit 64
+EDITOR
+chmod +x "$package_root/target/release-fast/neomacs"
 
 expect_packager_failure() {
   local script="$1"
@@ -43,7 +53,7 @@ expect_packager_failure() {
   if env -u MACOS_SIGNING_IDENTITY -u MACOS_NOTARY_KEY_PATH \
     -u MACOS_NOTARY_KEY_ID -u MACOS_NOTARY_ISSUER_ID \
     MACOS_DISTRIBUTION_MODE=adhoc \
-    NEOMACS_RELEASE_DIR="$package_root/target/release" \
+    NEOMACS_RELEASE_DIR="$package_root/target/release-fast" \
     bash "$package_root/scripts/$script" --skip-build --no-smoke "$@" \
     >"$scratch/package.log" 2>&1; then
     echo "$script accepted invalid Info manuals with --skip-build" >&2
@@ -59,6 +69,57 @@ expect_packager_failure() {
 
 expect_packager_failure package-release.sh --target x86_64-apple-darwin
 expect_packager_failure package-macos-app.sh
+
+# Default shipping selection must reach release's preflight, while the explicit
+# release-fast fixture directory above remains a supported override. No editor is executed.
+mkdir -p "$package_root/target/release"
+for binary in neomacs neomacsclient neomacs.pdump; do
+  printf 'unused shipping fixture artifact\n' >"$package_root/target/release/$binary"
+done
+for script in package-release.sh package-macos-app.sh; do
+  args=()
+  if [[ "$script" == package-release.sh ]]; then
+    args=(--target x86_64-apple-darwin)
+  fi
+  if env -u NEOMACS_RELEASE_DIR -u MACOS_SIGNING_IDENTITY \
+    -u MACOS_NOTARY_KEY_PATH -u MACOS_NOTARY_KEY_ID -u MACOS_NOTARY_ISSUER_ID \
+    MACOS_DISTRIBUTION_MODE=adhoc \
+    bash "$package_root/scripts/$script" --skip-build --no-smoke "${args[@]}" \
+    >"$scratch/default-release.log" 2>&1; then
+    echo "$script accepted missing Info manuals from the default release product" >&2
+    exit 1
+  fi
+  grep -Fq "cargo xtask build-info --binary $package_root/target/release/neomacs" \
+    "$scratch/default-release.log"
+  [[ ! -d "$package_root/dist" ]]
+done
+
+# Exercise each real build entry point with a stub Cargo, stopping before any
+# build or staging. A profile typo must not silently build the fast dev product.
+mkdir "$scratch/cargo-probe"
+cat >"$scratch/cargo-probe/cargo" <<'CARGO'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$PACKAGER_CARGO_LOG"
+exit 73
+CARGO
+chmod +x "$scratch/cargo-probe/cargo"
+printf '%s\n' xtask fresh-build --profile release --bootstrap-clean >"$scratch/expected-cargo-args"
+for script in package-release.sh package-macos-app.sh; do
+  args=()
+  if [[ "$script" == package-release.sh ]]; then
+    args=(--target x86_64-apple-darwin)
+  fi
+  rc=0
+  env -u NEOMACS_RELEASE_DIR -u MACOS_SIGNING_IDENTITY \
+    -u MACOS_NOTARY_KEY_PATH -u MACOS_NOTARY_KEY_ID -u MACOS_NOTARY_ISSUER_ID \
+    MACOS_DISTRIBUTION_MODE=adhoc PATH="$scratch/cargo-probe:$PATH" \
+    PACKAGER_CARGO_LOG="$scratch/cargo-args" \
+    bash "$package_root/scripts/$script" --no-smoke "${args[@]}" \
+    >"$scratch/default-build.log" 2>&1 || rc=$?
+  [[ "$rc" == 73 ]]
+  cmp "$scratch/expected-cargo-args" "$scratch/cargo-args"
+  [[ ! -d "$package_root/dist" ]]
+done
 
 # shellcheck source=./scripts/lib/info-manuals.sh
 source "$repo_root/scripts/lib/info-manuals.sh"
@@ -262,10 +323,27 @@ for linked in info .neomacs-info-manifest dir wisent.info; do
   rm -rf "$package_root/info"
 done
 
-# A complete tree must survive the real archive staging and extraction path.
+# A compiled generation artifact must fail before either packager stages it.
 make_valid_info
 cp -a "$info_dir" "$package_root/info"
-NEOMACS_RELEASE_DIR="$package_root/target/release" \
+cp "$package_root/target/release-fast/neomacs" "$scratch/ordinary-neomacs"
+sed 's/(profile-epoch 2)/(profile-epoch 2) [profile-generate]/' \
+  "$scratch/ordinary-neomacs" >"$package_root/target/release-fast/neomacs"
+for script in package-release.sh package-macos-app.sh; do
+  if MACOS_DISTRIBUTION_MODE=adhoc \
+    NEOMACS_RELEASE_DIR="$package_root/target/release-fast" \
+    bash "$package_root/scripts/$script" --skip-build --no-smoke \
+      >"$scratch/package.log" 2>&1; then
+    echo "$script accepted a generation-instrumented artifact" >&2
+    exit 1
+  fi
+  grep -Fq 'profile-generation instrumentation cannot be shipped or measured' "$scratch/package.log"
+  [[ ! -d "$package_root/dist" ]]
+done
+cp "$scratch/ordinary-neomacs" "$package_root/target/release-fast/neomacs"
+
+# A complete tree must survive the real archive staging and extraction path.
+NEOMACS_RELEASE_DIR="$package_root/target/release-fast" \
   bash "$package_root/scripts/package-release.sh" \
     --target x86_64-apple-darwin --skip-build --no-smoke \
     >"$scratch/package.log" 2>&1

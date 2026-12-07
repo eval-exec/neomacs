@@ -18,7 +18,7 @@ use super::super::{
 };
 use super::control::{Mode, Phase, RequestId, RingClient, SerialClient};
 use super::{
-    RendezvousError, StoppedRootAdmission, entry_state, finish_debt, membership, request,
+    RendezvousError, StoppedRootAdmission, entry_state, finish_debt, membership, request_with_gate,
     verify_stopped, wait, wait_timeout,
 };
 use crate::tagged::gc::scan_contract::ParallelStoppedMutatorsProof;
@@ -286,6 +286,15 @@ impl<K: EraKeeper> EraCore<'_, K> {
     /// [`Self::stop`] bounded by BUDGET (L6.7 K8). When the bound passes
     /// first, the attempt is pending and the request stands: the owners that
     /// stopped stay stopped, and the next attempt continues the same epoch.
+    ///
+    /// Returns `Err(RendezvousError::Busy)` both on transient registry-gate or
+    /// peer-entry mutex contention (for example, a concurrent owner entering
+    /// `wait_request`, `acknowledge`, or `begin_restore_retry`) and on keeper
+    /// self-wait (`Phase::Tracing`, a frozen owner bound to the keeper thread
+    /// in `Running` or `Publishing`, or `Phase::DrainingResumes` debt owned by
+    /// the keeper thread). Because this call is non-consuming, callers with
+    /// concurrent owners retry `Busy` and may inspect [`Self::gate_holder`] to
+    /// distinguish transient contention from self-wait.
     pub(crate) fn stop_within(&self, budget: Duration) -> Result<StopAttempt<'_>, RendezvousError> {
         Ok(match self.stop_by(&Until(Instant::now() + budget))? {
             Ok(stopped) => StopAttempt::Stopped(stopped),
@@ -293,6 +302,18 @@ impl<K: EraKeeper> EraCore<'_, K> {
         })
     }
 
+    /// Stop every registered owner and return the exclusive [`AllStopped`]
+    /// guard.
+    ///
+    /// Returns `Err(RendezvousError::Busy)` both on transient registry-gate or
+    /// peer-entry mutex contention (when another thread briefly holds the
+    /// non-blocking `Registry::lock` gate or an entry mutex, e.g. an active
+    /// owner entering `wait_request`, `acknowledge`, or `begin_restore_retry`)
+    /// and on keeper self-wait (`Phase::Tracing`, a frozen owner bound to the
+    /// keeper thread in `Running` or `Publishing`, or `Phase::DrainingResumes`
+    /// debt owned by the keeper thread). Because `stop` is non-consuming,
+    /// concurrent callers retry `Busy` (inspecting [`Self::gate_holder`] to
+    /// distinguish brief contention from self-wait).
     pub(crate) fn stop(&self) -> Result<AllStopped<'_>, RendezvousError> {
         match self.stop_by(&Unbounded)? {
             Ok(stopped) => Ok(stopped),
@@ -306,9 +327,19 @@ impl<K: EraKeeper> EraCore<'_, K> {
     ) -> Result<Result<AllStopped<'_>, (B::Expired, StopPending)>, RendezvousError> {
         let registry = self.registry();
         keeper(registry)?;
-        request(registry)?;
         let _park = registry.park_ticket();
+        // Hold the canonical gate continuously from request publication into
+        // the wait loop so `bound.wait` is the first release point after
+        // `Phase::Stopping` and `POLL_STOP_REQUESTED` become visible. Dropping
+        // and re-locking the gate in between allowed an awakened polling owner
+        // to grab the gate first and make `stop_by` return `Busy` after
+        // already parking that owner in `Phase::Stopping`.
         let mut gate = registry.lock().map_err(registration_error)?;
+        request_with_gate(registry, &mut gate)?;
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(hook) = super::super::test_fences::take_stop_after_request_hook_for_test() {
+            hook();
+        }
         loop {
             gate.rendezvous.live()?;
             if registry.park.poisoned.load(Ordering::Acquire) {
@@ -317,10 +348,10 @@ impl<K: EraKeeper> EraCore<'_, K> {
             match gate.rendezvous.phase {
                 Phase::Idle => {
                     // The shared request helper also publishes the Release
-                    // epoch and rebinds NativeStopped coverage. Never bypass it.
-                    drop(gate);
-                    request(registry)?;
-                    gate = registry.lock().map_err(registration_error)?;
+                    // epoch and rebinds NativeStopped coverage. Never bypass it,
+                    // and keep `gate` held across the re-request so no awakened
+                    // owner can preempt the wait loop.
+                    request_with_gate(registry, &mut gate)?;
                     continue;
                 }
                 Phase::Stopping(epoch) => {
@@ -519,7 +550,34 @@ impl<'era> AllStopped<'era> {
         self.registry.gate_is_held_by_current_thread()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    pub(in crate::tagged::gc) fn check_owner_cons_book_bindable(
+        &self,
+        owner: super::super::MutatorKey,
+        book_id: u64,
+    ) -> Result<(), crate::tagged::gc::ReserveError> {
+        self.registry.check_owner_cons_book_bindable(owner, book_id)
+    }
+
+    pub(in crate::tagged::gc) fn bind_owner_cons_book(
+        &self,
+        owner: super::super::MutatorKey,
+        book_id: u64,
+    ) -> Result<(), crate::tagged::gc::ReserveError> {
+        self.registry.bind_owner_cons_book(owner, book_id)
+    }
+
+    pub(in crate::tagged::gc) fn clear_owner_cons_book(
+        &self,
+        registration: NonZeroU64,
+        book_id: u64,
+    ) -> Result<(), crate::tagged::gc::ReserveError> {
+        self.registry.clear_owner_cons_book(registration, book_id)
+    }
+
+    pub(in crate::tagged::gc) fn clear_all_owner_cons_books(&self) -> Result<(), RendezvousError> {
+        self.registry.clear_all_owner_cons_books()
+    }
+
     pub(in crate::tagged::gc) fn note_owner_cons_lease_grant(
         &self,
         registration: NonZeroU64,
@@ -529,7 +587,6 @@ impl<'era> AllStopped<'era> {
             .note_owner_cons_lease_grant(registration, lease)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::tagged::gc) fn note_owner_cons_lease_returned(
         &self,
         registration: NonZeroU64,

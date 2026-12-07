@@ -176,6 +176,15 @@ pub struct RuntimeState {
     /// shared across `make-closure` instances of one prototype.
     #[cfg_attr(not(feature = "jit"), allow(dead_code))]
     nmjit_loop_slot: nmjit_slot_protocol::NmjitLoopSlot,
+    /// The `DirectCall`-target slot (`+16 B`, same seqlock protocol): a
+    /// compiled leaf that only a native caller may call (#45 step 1). A tiny
+    /// straight-line body stays `Ineligible` in [`Self::nmjit_loop_slot`], so
+    /// the interpreter keeps running it (native entry would cost more than
+    /// the body), while a compiled caller binds it here through
+    /// `populate_direct_calls`. `Ineligible` here records "not a
+    /// `DirectCall` target" for this template, so it is not retried.
+    #[cfg_attr(not(feature = "jit"), allow(dead_code))]
+    nmjit_direct_call_slot: nmjit_slot_protocol::NmjitLoopSlot,
     /// Widest `make-closure` patch seen for this source: the number of leading
     /// constant slots that hold PER-INSTANCE captured values (the prototype
     /// carries placeholder symbols `V0..Vn` there — `byte-compile-make-closure`).
@@ -288,6 +297,10 @@ impl RuntimeState {
                 AtomicU64::new(0),
                 AtomicU64::new(nmjit_slot_protocol::NmjitLoopSlot::META_UNCLASSIFIED),
             ),
+            nmjit_direct_call_slot: nmjit_slot_protocol::NmjitLoopSlot::from_raw(
+                AtomicU64::new(0),
+                AtomicU64::new(nmjit_slot_protocol::NmjitLoopSlot::META_UNCLASSIFIED),
+            ),
             patched_prefix: AtomicU32::new(0),
             reopt_count: std::sync::atomic::AtomicU8::new(0),
             t2_reopts: std::sync::atomic::AtomicU8::new(0),
@@ -339,6 +352,16 @@ impl RuntimeState {
             .store(0, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Lock-free check whether this template is permanently ineligible for
+    /// `nmjit` SSA dispatch (`meta == META_INELIGIBLE`), valid even before any
+    /// compilation has bumped `dispatch_epoch`.
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn is_nmjit_loop_ineligible_relaxed(&self) -> bool {
+        self.nmjit_loop_slot.is_ineligible_relaxed()
+    }
+
     /// Lock-free probe of the Slice 3.1 `nmjit` loop dispatch slot for
     /// `expected_epoch` (a non-zero `u32` registry generation).
     #[cfg(feature = "jit")]
@@ -386,10 +409,63 @@ impl RuntimeState {
         self.nmjit_loop_slot
             .invalidate_any_with_lock(&NMJIT_SLOT_PUBLISH_LOCK)
     }
+
+    /// Lock-free probe of the `DirectCall`-target slot for `expected_epoch`
+    /// (see [`Self::nmjit_direct_call_slot`]).
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn probe_nmjit_direct_call_slot(&self, expected_epoch: u32) -> NmjitLoopSlotProbe {
+        self.nmjit_direct_call_slot.probe(expected_epoch)
+    }
+
+    /// Record that this template is not a `DirectCall` target (its compile
+    /// failed or the result was not a call-free, poll-free leaf).
+    #[cfg(feature = "jit")]
+    #[inline]
+    #[doc(hidden)]
+    pub fn mark_nmjit_direct_call_ineligible(&self) {
+        self.nmjit_direct_call_slot
+            .mark_ineligible_with_lock(&NMJIT_SLOT_PUBLISH_LOCK);
+    }
+
+    /// Permanently mark this template not a `DirectCall` target from any state
+    /// (absorbing): a chronically deopting `DirectCall` leaf (`R6`).
+    #[cfg(feature = "jit")]
+    #[inline]
+    #[doc(hidden)]
+    pub fn force_mark_nmjit_direct_call_ineligible(&self) {
+        self.nmjit_direct_call_slot
+            .force_mark_ineligible_with_lock(&NMJIT_SLOT_PUBLISH_LOCK);
+    }
+
+    /// Unconditionally drop a published `DirectCall`-target leaf (an
+    /// `Ineligible` verdict stays): `note_patched_prefix` widened the
+    /// per-closure dynamic constant prefix, so a leaf compiled under the
+    /// narrower one bakes constants that are now per-instance (`R7`).
+    #[cfg(feature = "jit")]
+    #[inline]
+    #[doc(hidden)]
+    pub fn invalidate_nmjit_direct_call_slot(&self) -> bool {
+        self.nmjit_direct_call_slot
+            .invalidate_any_with_lock(&NMJIT_SLOT_PUBLISH_LOCK)
+    }
+
+    /// Clear a retired `DirectCall`-target publication back to `Unclassified`
+    /// when the slot still points at `expected_ptr`.
+    #[cfg(feature = "jit")]
+    #[inline]
+    #[doc(hidden)]
+    pub fn clear_nmjit_direct_call_slot_for_retire(&self, expected_ptr: u64) -> bool {
+        self.nmjit_direct_call_slot
+            .clear_for_retire_with_lock(&NMJIT_SLOT_PUBLISH_LOCK, expected_ptr)
+    }
 }
 
 /// Process-wide cold writer lock serializing all publications and negative-cache
-/// transitions on `RuntimeState::nmjit_loop_slot`.
+/// transitions on `RuntimeState::nmjit_loop_slot` and
+/// `RuntimeState::nmjit_direct_call_slot`. Taken after the registry's state
+/// lock when both are held (state -> publish).
 #[cfg(feature = "jit")]
 static NMJIT_SLOT_PUBLISH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -409,6 +485,54 @@ pub unsafe fn set_nmjit_loop_slot_word(rt: &RuntimeState, word: u64, epoch: u32)
     debug_assert!(word >= 2 && epoch != 0);
     rt.nmjit_loop_slot
         .publish_with_lock(&NMJIT_SLOT_PUBLISH_LOCK, word, epoch)
+}
+
+/// [`set_nmjit_loop_slot_word`] for a leaf compiled under `patched_prefix`
+/// width `compiled_prefix`: refuses (returns `false`) when the template's
+/// prefix has widened past it. The check runs under the publish lock, and
+/// `note_patched_prefix` widens the prefix before it invalidates under the
+/// same lock, so either this publication sees the wider prefix or the
+/// invalidation clears it (`R7`).
+///
+/// # Safety
+/// Same contract as [`set_nmjit_loop_slot_word`].
+#[cfg(feature = "jit")]
+#[inline]
+#[doc(hidden)]
+pub unsafe fn set_nmjit_loop_slot_word_for_prefix(
+    rt: &RuntimeState,
+    word: u64,
+    epoch: u32,
+    compiled_prefix: usize,
+) -> bool {
+    debug_assert!(word >= 2 && epoch != 0);
+    rt.nmjit_loop_slot
+        .publish_with_lock_if(&NMJIT_SLOT_PUBLISH_LOCK, word, epoch, || {
+            rt.patched_prefix.load(std::sync::atomic::Ordering::Relaxed) as usize <= compiled_prefix
+        })
+}
+
+/// Publish a compiled `DirectCall`-target leaf word for `epoch` on `rt`
+/// (`RuntimeState::nmjit_direct_call_slot`), compiled under `patched_prefix`
+/// width `compiled_prefix`, with the same prefix rule as
+/// [`set_nmjit_loop_slot_word_for_prefix`].
+///
+/// # Safety
+/// Same contract as [`set_nmjit_loop_slot_word`].
+#[cfg(feature = "jit")]
+#[inline]
+#[doc(hidden)]
+pub unsafe fn set_nmjit_direct_call_slot_word(
+    rt: &RuntimeState,
+    word: u64,
+    epoch: u32,
+    compiled_prefix: usize,
+) -> bool {
+    debug_assert!(word >= 2 && epoch != 0);
+    rt.nmjit_direct_call_slot
+        .publish_with_lock_if(&NMJIT_SLOT_PUBLISH_LOCK, word, epoch, || {
+            rt.patched_prefix.load(std::sync::atomic::Ordering::Relaxed) as usize <= compiled_prefix
+        })
 }
 
 /// Arm the direct-entry slot with an opaque executable-target word.

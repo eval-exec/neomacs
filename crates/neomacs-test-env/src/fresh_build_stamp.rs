@@ -318,7 +318,7 @@ pub fn parse_stamp(contents: &str) -> Result<Stamp, String> {
         Some(other) => {
             return Err(format!(
                 "fresh-build stamp has an unknown header line {other:?}; expected {STAMP_MAGIC:?}. \
-                 Re-run `cargo xtask fresh-build --release`."
+                 Re-run `cargo xtask fresh-build --profile release-fast`."
             ));
         }
         None => return Err("fresh-build stamp is empty".to_string()),
@@ -378,7 +378,7 @@ pub fn parse_stamp(contents: &str) -> Result<Stamp, String> {
             other => {
                 return Err(format!(
                     "fresh-build stamp has an unknown key {other:?}; this code does not know how to \
-                     attest it. Re-run `cargo xtask fresh-build --release`."
+                     attest it. Re-run `cargo xtask fresh-build --profile release-fast`."
                 ));
             }
         }
@@ -594,7 +594,7 @@ pub fn verify_with(
     let stamp_text = fs::read_to_string(&path).map_err(|error| {
         format!(
             "no readable fresh-build stamp at {}: {error}.\n\
-             This binary has no attested Lisp tree. Run `cargo xtask fresh-build --release` for \
+             This binary has no attested Lisp tree. Run `cargo xtask fresh-build --profile release-fast` for \
              this binary (the stamp is written beside it), or set {OVERRIDE_ENV}=1 to override \
              deliberately.",
             path.display()
@@ -641,7 +641,7 @@ fn full_check(binary: &Path, lisp_root: &Path, stamp: &Stamp) -> Result<StampVer
             "the Lisp tree at {} is missing bytecode required by loadup.el ({} preloaded .el \
              without a .elc):\n  {listed}\n\
              The editor would load those files as sources instead of the compiled product. \
-             Re-run `cargo xtask fresh-build --release` for this binary (a --no-byte-compile \
+             Re-run `cargo xtask fresh-build --profile release-fast` for this binary (a --no-byte-compile \
              build cannot back an oracle run), or set {OVERRIDE_ENV}=1 to override deliberately.",
             lisp_root.display(),
             missing.len()
@@ -658,7 +658,7 @@ fn full_check(binary: &Path, lisp_root: &Path, stamp: &Stamp) -> Result<StampVer
         return Err(format!(
             "the fresh-build stamp at {} belongs to a different binary:\n  sha256({}) = {}\n  \
              stamp records {}\n\
-             Run `cargo xtask fresh-build --release` for this binary, or set {OVERRIDE_ENV}=1 to \
+             Run `cargo xtask fresh-build --profile release-fast` for this binary, or set {OVERRIDE_ENV}=1 to \
              override deliberately.",
             stamp_path(binary).display(),
             binary.display(),
@@ -679,7 +679,7 @@ fn full_check(binary: &Path, lisp_root: &Path, stamp: &Stamp) -> Result<StampVer
              for {}:\n  sha256 of {} files = {}\n  stamp records {}\n\
              A sync, deletion or regeneration changed the tree after the build (this is the \
              deleted-.elc failure: the editor then loads sources). Re-run `cargo xtask \
-             fresh-build --release` for this binary, or set {OVERRIDE_ENV}=1 to override \
+             fresh-build --profile release-fast` for this binary, or set {OVERRIDE_ENV}=1 to override \
              deliberately.",
             lisp_root.display(),
             binary.display(),

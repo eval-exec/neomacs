@@ -4322,17 +4322,17 @@ fn named_builtin_ops_run_natively() {
 
 #[test]
 fn cbsym_classifier_selects_shipset_by_name() {
-    // `find_spec_sites` classifies CallBuiltinSym sites BY NAME, keyed at the
-    // op's own index: the read set is Tier-A, every other plain builtin is
-    // Tier-B (direct dispatch, GNU inline-opcode semantics), and only the
-    // VM-owned special names stay generic.
+    // CallBuiltinSym sites classify by name at the op's own index: the read
+    // set is Tier-A and other eligible plain builtins are Tier-B. Conservative
+    // CBSym exclusions stay generic independently of ordinary Op::Call typed
+    // entry speculation.
     use crate::emacs_core::eval::Context;
     use neovm_value::intern::intern;
     let ev = Context::new(crate::test_utils::unit_runtime());
     let point = Op::CallBuiltinSym(intern("point"), 0);
     let insert = Op::CallBuiltinSym(intern("insert"), 1);
-    let car = Op::CallBuiltinSym(intern("car"), 1); // plain builtin outside the old allowlist
-    let gc = Op::CallBuiltinSym(intern("garbage-collect"), 0); // special name
+    let car = Op::CallBuiltinSym(intern("car"), 1); // eligible plain builtin
+    let gc = Op::CallBuiltinSym(intern("garbage-collect"), 0); // conservative CBSym exclusion
     let goto = Op::CallBuiltinSym(intern("goto-char"), 1);
     let mbeg = Op::CallBuiltinSym(intern("match-beginning"), 1);
     let ops = [point, insert, car, gc, goto, mbeg, Op::Return];
@@ -4353,11 +4353,11 @@ fn cbsym_classifier_selects_shipset_by_name() {
     assert_eq!(
         sites.get(&2).map(|s| s.kind),
         Some(SpecCalleeKind::CbsymTierB),
-        "every plain builtin dispatches directly (car -> Tier-B)"
+        "eligible plain builtin car -> Tier-B"
     );
     assert!(
         !sites.contains_key(&3),
-        "garbage-collect is a dispatch_vm_builtin_unrooted special name"
+        "garbage-collect remains conservatively excluded from CBSym specialization"
     );
     assert_eq!(
         sites.get(&4).map(|s| s.kind),
@@ -4381,10 +4381,10 @@ fn cbsym_classifier_selects_shipset_by_name() {
 
 #[test]
 fn cbsym_shipset_excludes_special_and_reentrant_names() {
-    // The `dispatch_vm_builtin_unrooted` special names and reentrant names
-    // must NEVER classify: the fast shim funnels through `funcall_general`,
-    // a different dispatch than the special-name arm. Allowlist construction makes
-    // this automatic; assert it functionally (a collision would classify one).
+    // Conservative exclusions and reentrant drivers never classify on the
+    // name-canonical CBSym path. This does not exclude registered typed native
+    // entries from ordinary Op::Call SubrGeneral speculation; that classifier
+    // has its own entry/arity checks and function-cell guards.
     use crate::emacs_core::eval::Context;
     use neovm_value::intern::intern;
     let _ev = Context::new(crate::test_utils::unit_runtime());
@@ -4399,7 +4399,7 @@ fn cbsym_shipset_excludes_special_and_reentrant_names() {
         );
         assert!(
             cbsym_spec_kind(intern(name), 1).is_none(),
-            "excluded name {name:?} (1-arg) must never classify"
+            "excluded name {name:?} (1-arg) must never classify as a CBSym intrinsic"
         );
     }
 }
@@ -7230,37 +7230,10 @@ fn function_epoch_never_equals_disarmed_sentinel() {
     }
 }
 
-/// COMMIT A compile-time assert: not one `SubrFn::Many` allowlist name is a
-/// known `ManySlice` variadic — the two sets are disjoint by construction, so
-/// no arithmetic/list ManySlice builtin can ever leak onto the allowlist.
-#[test]
-fn subr_spec_many_allowlist_disjoint_from_manyslice() {
-    const MANYSLICE: &[&str] = &[
-        "+",
-        "logand",
-        "logior",
-        "logxor",
-        "list",
-        "vector",
-        "append",
-        "nconc",
-        "string-match",
-    ];
-    for name in SUBR_MANY_ALLOWLIST {
-        assert!(
-            !MANYSLICE.contains(name),
-            "{name:?} is a ManySlice variadic and must not be on SUBR_MANY_ALLOWLIST"
-        );
-    }
-}
-
-/// COMMIT A ManySlice-rejection: the classifier ACCEPTS every allowlisted
-/// `SubrFn::Many` builtin (as `SubrGeneral`) at a representative in-range
-/// arity, and REJECTS every registered `ManySlice` variadic
-/// (`+`/logand/logior/logxor/list/vector/append/nconc/string-match). The
-/// `SubrFn::Many` match in `subr_spec_kind` — NOT the allowlist — does the
-/// ManySlice exclusion, so no ManySlice subr ever classifies regardless of
-/// what the allowlist names.
+/// The classifier accepts representative fixed-slot entries, including
+/// `string-match` whose helper still takes a slice, at valid arities.
+/// Genuine `ManySlice` variadics remain excluded from `SubrGeneral`;
+/// the bitwise arithmetic intrinsics have separate classification coverage.
 #[test]
 fn subr_spec_kind_rejects_registered_manyslice() {
     use crate::emacs_core::eval::Context;
@@ -7269,7 +7242,7 @@ fn subr_spec_kind_rejects_registered_manyslice() {
         neovm_value::value::ValueKind::Symbol(id) => id,
         _ => panic!("symbol"),
     };
-    // ACCEPT: each allowlisted Many builtin classifies as SubrGeneral.
+    // ACCEPT: representative fixed-slot native entries.
     for (name, nargs) in [
         ("re-search-forward", 1usize),
         ("looking-at", 1),
@@ -7282,27 +7255,72 @@ fn subr_spec_kind_rejects_registered_manyslice() {
         ("syntax-table", 0),
         ("set-syntax-table", 1),
         ("put-text-property", 4),
+        ("get-text-property", 2),
     ] {
         let id = sid(name);
         let binding = ev
             .obarray
             .symbol_function_id(id)
             .unwrap_or_else(|| panic!("{name} fbound"));
+        let (_, entry) = subr_entry_from_value(binding).expect("native subr binding");
+        assert!(
+            matches!(
+                entry.function,
+                Some(
+                    SubrFn::A0(_)
+                        | SubrFn::A1(_)
+                        | SubrFn::A2(_)
+                        | SubrFn::A3(_)
+                        | SubrFn::A4(_)
+                        | SubrFn::A5(_)
+                        | SubrFn::A6(_)
+                        | SubrFn::A7(_)
+                        | SubrFn::A8(_)
+                )
+            ),
+            "{name} must exercise the fixed-slot classification arm"
+        );
         assert_eq!(
             subr_spec_kind(binding, id, nargs),
             Some(SpecCalleeKind::SubrGeneral),
-            "{name} (allowlisted Many) must classify as SubrGeneral"
+            "{name} (fixed-slot native) must classify as SubrGeneral"
         );
     }
-    // REJECT: every registered ManySlice variadic (EXCEPT the bitwise-arith
-    // intrinsics logand/logior/logxor, checked separately below) stays generic
-    // at any arity.
-    for name in ["+", "list", "vector", "append", "nconc", "string-match"] {
+    // A slice helper does not imply a ManySlice entry: string-match migrated
+    // to four typed slots and must classify at each valid supplied count.
+    let id = sid("string-match");
+    let binding = ev
+        .obarray
+        .symbol_function_id(id)
+        .expect("string-match fbound");
+    let (_, entry) = subr_entry_from_value(binding).expect("string-match native subr");
+    assert!(matches!(entry.function, Some(SubrFn::A4(_))));
+    assert_eq!((entry.min_args, entry.max_args), (2, Some(4)));
+    for nargs in 0usize..=5 {
+        assert_eq!(
+            subr_spec_kind(binding, id, nargs),
+            (2..=4)
+                .contains(&nargs)
+                .then_some(SpecCalleeKind::SubrGeneral),
+            "fixed-slot string-match classification (nargs={nargs})"
+        );
+    }
+
+    // REJECT: genuine ManySlice variadics stay generic at every sampled
+    // arity. Assert the registered shape so a migration cannot silently turn
+    // this exclusion proof into a test of a different calling convention.
+    for name in ["+", "list", "vector", "append", "nconc"] {
         let id = sid(name);
         let binding = ev
             .obarray
             .symbol_function_id(id)
             .unwrap_or_else(|| panic!("{name} fbound"));
+        let (_, entry) = subr_entry_from_value(binding).expect("native subr binding");
+        assert!(
+            matches!(entry.function, Some(SubrFn::ManySlice(_))),
+            "{name}"
+        );
+        assert_eq!((entry.min_args, entry.max_args), (0, None), "{name}");
         for nargs in [0usize, 2, 4] {
             assert_eq!(
                 subr_spec_kind(binding, id, nargs),

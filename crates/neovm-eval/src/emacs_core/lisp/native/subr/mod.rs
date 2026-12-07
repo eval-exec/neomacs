@@ -58,8 +58,8 @@
 
 use crate::emacs_core::eval::interactive_registry::BuiltinInteractiveSpec;
 use crate::emacs_core::eval::subr_abi::{
-    SubrFn, SubrFn0, SubrFn1, SubrFn2, SubrFn3, SubrFn4, SubrFn5, SubrFn6, SubrFnMany,
-    SubrFnManyNoContext, SubrFnManySlice,
+    SubrFn, SubrFn0, SubrFn1, SubrFn2, SubrFn3, SubrFn4, SubrFn5, SubrFn6, SubrFn7, SubrFn8,
+    SubrFnMany, SubrFnManyNoContext, SubrFnManySlice,
 };
 use neovm_value::intern::{SymId, intern};
 use neovm_value::tagged::header::SubrDispatchKind;
@@ -204,7 +204,7 @@ impl SubrArity {
 /// Vector entrypoints may implement either a fixed or unbounded Lisp arity, so
 /// their [`SubrArity`] remains an independent declaration. Fixed-slot
 /// entrypoints use [`SubrSpec::fixed0`], [`SubrSpec::fixed1`],
-/// [`SubrSpec::fixed2`], or [`SubrSpec::fixed3`] instead: those constructors
+/// [`SubrSpec::fixed2`] through [`SubrSpec::fixed8`] instead: those constructors
 /// derive the maximum arity from the Rust function-pointer type.
 #[derive(Clone, Copy)]
 #[doc(hidden)]
@@ -280,6 +280,27 @@ fixed_minimum!(FixedMin6 {
     Four = 4,
     Five = 5,
     Six = 6,
+});
+fixed_minimum!(FixedMin7 {
+    Zero = 0,
+    One = 1,
+    Two = 2,
+    Three = 3,
+    Four = 4,
+    Five = 5,
+    Six = 6,
+    Seven = 7,
+});
+fixed_minimum!(FixedMin8 {
+    Zero = 0,
+    One = 1,
+    Two = 2,
+    Three = 3,
+    Four = 4,
+    Five = 5,
+    Six = 6,
+    Seven = 7,
+    Eight = 8,
 });
 
 /// Behavior used only by tests that exercise primitives without an evaluator.
@@ -406,6 +427,20 @@ impl SubrSpec {
             name,
             SubrFn::A6(function),
             SubrArity::new(minimum.get(), Some(6)),
+        )
+    }
+    pub const fn fixed7(name: &'static str, function: SubrFn7, minimum: FixedMin7) -> Self {
+        Self::native(
+            name,
+            SubrFn::A7(function),
+            SubrArity::new(minimum.get(), Some(7)),
+        )
+    }
+    pub const fn fixed8(name: &'static str, function: SubrFn8, minimum: FixedMin8) -> Self {
+        Self::native(
+            name,
+            SubrFn::A8(function),
+            SubrArity::new(minimum.get(), Some(8)),
         )
     }
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Reproducible Option-B baseline builder and manifest generator for
-# `org-editing-guard` (plain `--release` profile matching CI candidates).
+# `org-editing-guard` (shipping `release` profile matching CI candidates).
 #
 # Builds a pinned git commit (default: v0.0.21 = 7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a)
-# with `cargo xtask fresh-build --release` (non-PGO, default features, inside
+# with `cargo xtask fresh-build --profile release` (non-PGO, default features, inside
 # an explicitly constructed and logged allowlisted build environment), packages
 # a self-contained install tree (`bin/neomacs`, `libexec/.../neomacs.pdump`,
 # `share/neomacs/{lisp,etc,leim,info}`), installs it into `--out-dir`, emits a
@@ -24,7 +24,10 @@
 #     --ref <40-hex-commit> --version <label> --target <triple> \
 #     --tarball <path> --archive-root <dir-name> \
 #     --binary <path> --pdump <path> --relative-pdump <rel-path> \
+#     --build-source-receipt <prepared-receipt.json> \
 #     --rustc-version "<rustc --version>" --manifest <out-json>
+# Explicit --profile dist preserves historical reconstruction; old receipts and
+# overlays retain their identity and never become release evidence.
 
 set -euo pipefail
 
@@ -32,7 +35,9 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/../.." && pwd)"
 
 ref="7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a"
-version="v0.0.21-release"
+version=""
+build_profile="release"
+build_source_receipt=""
 target="x86_64-unknown-linux-gnu"
 out_dir=""
 manifest=""
@@ -69,6 +74,8 @@ require_opt_arg() {
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --ref) require_opt_arg "$1" "$#"; ref="$2"; shift 2 ;;
+    --profile) require_opt_arg "$1" "$#"; build_profile="$2"; shift 2 ;;
+    --build-source-receipt) require_opt_arg "$1" "$#"; build_source_receipt="$2"; shift 2 ;;
     --version) require_opt_arg "$1" "$#"; version="$2"; shift 2 ;;
     --target) require_opt_arg "$1" "$#"; target="$2"; shift 2 ;;
     --out-dir) require_opt_arg "$1" "$#"; out_dir="$2"; shift 2 ;;
@@ -99,6 +106,13 @@ if [ -z "$manifest" ]; then
   exit 2
 fi
 
+case "$build_profile" in
+  dist|release) ;;
+  *) echo "ERROR: --profile must be release or explicit historical dist" >&2; exit 2 ;;
+esac
+
+if [ -z "$version" ]; then version="v0.0.21-$build_profile"; fi
+
 resolve_rustc_version() {
   if [ "$rustc_version_set" -eq 1 ]; then
     printf '%s' "$rustc_version_override"
@@ -110,7 +124,7 @@ resolve_rustc_version() {
 run_in_allowlisted_build_env() {
   # Construct an explicit allowlisted build environment from scratch (never
   # inherit-and-subtract), log the exact constructed environment, and run both
-  # `cargo xtask fresh-build --release` and `scripts/package-release.sh` inside
+  # the selected `cargo xtask fresh-build --profile` and package script inside
   # it. Preserves host `LD_LIBRARY_PATH` / `DYLD_LIBRARY_PATH` /
   # `DYLD_FALLBACK_LIBRARY_PATH` and toolchain variables needed for build-time
   # `neomacs-temacs` bootstrap/linking (matching `.github/workflows/neomacs-perf.yml`
@@ -124,10 +138,10 @@ run_in_allowlisted_build_env() {
   local b_target="$2"
   local b_jobs="$3"
   env -u LD_PRELOAD -u LD_AUDIT -u DYLD_INSERT_LIBRARIES \
-    python3 - "$cwd" "$b_target" "$b_jobs" <<'PY'
+    python3 - "$cwd" "$b_target" "$b_jobs" "$build_profile" <<'PY'
 import os, subprocess, sys
 
-cwd, target, jobs = sys.argv[1:4]
+cwd, target, jobs, profile = sys.argv[1:5]
 
 EXACT_ALLOWLIST = {
     # Core POSIX / locale / user
@@ -182,15 +196,17 @@ print("=== END BUILD ENVIRONMENT ===", flush=True)
 # .elc or generated Lisp to clear; the default incremental build is
 # equivalent here. Do not pass --bootstrap-clean: refs that predate
 # that option (the default baseline ref among them) would reject it.
-fresh_cmd = ["cargo", "xtask", "fresh-build", "--release"]
+fresh_cmd = ["cargo", "xtask", "fresh-build", "--profile", profile]
 if jobs:
     fresh_cmd.extend(["--jobs", jobs])
 
 subprocess.run(fresh_cmd, cwd=cwd, env=build_env, check=True)
+package_env = dict(build_env, NEOMACS_RELEASE_DIR=os.path.join(cwd, "target", profile))
+print(f"package-profile-dir: {package_env['NEOMACS_RELEASE_DIR']}", flush=True)
 subprocess.run(
     ["./scripts/package-release.sh", "--target", target, "--skip-build", "--no-smoke"],
     cwd=cwd,
-    env=build_env,
+    env=package_env,
     check=True,
 )
 PY
@@ -258,7 +274,7 @@ write_and_verify_manifest() {
   local rc=0
   python3 - \
     "$tmp_manifest" "$m_ver" "$m_commit" "$m_target" "$m_rustc" \
-    "$m_tarball" "$m_url" "$m_root" "$m_bin" "$m_pdump" "$m_rel_pdump" <<'PY' || rc=$?
+    "$m_tarball" "$m_url" "$m_root" "$m_bin" "$m_pdump" "$m_rel_pdump" "$build_profile" "$build_source_receipt" <<'PY' || rc=$?
 import hashlib, json, os, sys
 
 (
@@ -273,7 +289,9 @@ import hashlib, json, os, sys
     binary_path,
     pdump_path,
     relative_pdump,
-) = sys.argv[1:12]
+    build_profile,
+    build_source_receipt,
+) = sys.argv[1:14]
 
 if len(git_commit) != 40 or any(c not in "0123456789abcdef" for c in git_commit):
     print(f"ERROR: git_commit must be a 40-char lowercase hex SHA, got: {git_commit!r}", file=sys.stderr)
@@ -299,25 +317,25 @@ if not asset_url:
 bin_archive = f"{archive_root}/bin/neomacs"
 pdump_archive = os.path.normpath(os.path.join(f"{archive_root}/bin", relative_pdump))
 
-if target == "x86_64-unknown-linux-gnu":
-    codegen_settings = (
-        "cargo xtask fresh-build --release "
-        "(opt-level=3, lto=true, codegen-units=1, debug=false, strip=none, features=video, "
-        "rustflags=[-Cllvm-args=-align-all-functions=6, -Clink-arg=-Wl,--build-id, "
-        "-Clink-arg=-Wl,-z,max-page-size=0x200000, -Clink-arg=-Wl,-z,common-page-size=0x200000])"
-    )
-else:
-    codegen_settings = (
-        "cargo xtask fresh-build --release "
-        "(opt-level=3, lto=true, codegen-units=1, debug=false, strip=none)"
-    )
+build_source = None
+if build_source_receipt:
+    with open(build_source_receipt, encoding="utf-8") as source:
+        build_source = json.load(source)
+    if build_source["base_commit"] != git_commit or build_source["build_profile"] != build_profile:
+        raise SystemExit("ERROR: build-source receipt does not match requested commit/profile")
+if build_profile in ("release", "dist") and build_source is None:
+    raise SystemExit(f"ERROR: {build_profile} manifest requires --build-source-receipt from an actual prepared build")
+codegen_settings = json.dumps({
+    "command": ["cargo", "xtask", "fresh-build", "--profile", build_profile],
+    "build_source": build_source,
+}, sort_keys=True)
 
 doc = {
     "schema_version": 1,
     "version": version,
     "git_commit": git_commit,
     "target": target,
-    "build_profile": "release",
+    "build_profile": build_profile,
     "rustc_version": rustc_version,
     "pgo_profile": "none",
     "codegen_settings": codegen_settings,
@@ -351,8 +369,10 @@ PY
     return "$rc"
   fi
 
+  local profile_args=()
+  profile_args=(--require-profile "$build_profile" --require-ref "$m_commit")
   rc=0
-  "$script_dir/verify-perf-baseline.sh" \
+  "$script_dir/verify-perf-baseline.sh" "${profile_args[@]}" \
     --manifest "$tmp_manifest" \
     --env-var NEOMACS_PERF_V0021_BASELINE_EDITOR \
     -- "$m_bin" || rc=$?
@@ -399,6 +419,10 @@ clone_dir="$work_tmp/src"
 git clone --no-checkout --shared "$repo_root" "$clone_dir" >/dev/null
 git -C "$clone_dir" checkout --detach "$commit" >/dev/null
 
+build_source_receipt="$work_tmp/build-source.json"
+python3 "$script_dir/perf-baseline-profile.py" --source "$clone_dir" \
+  --ref "$commit" --profile "$build_profile" --receipt "$build_source_receipt"
+
 run_in_allowlisted_build_env "$clone_dir" "$target" "$jobs"
 
 shopt -s nullglob
@@ -425,12 +449,16 @@ mkdir -p "$(dirname -- "$out_dir")"
 cp -a "$top_dir" "$out_dir"
 cp -a "$tarball" "$out_dir/$(basename -- "$tarball")"
 
+cp "$build_source_receipt" "$out_dir/baseline-build-source.json"
 installed_bin="$out_dir/bin/neomacs"
 installed_pdump="$(find "$out_dir/libexec" -type f -name 'neomacs.pdump' | head -n 1)"
 if [ ! -x "$installed_bin" ] || [ ! -f "$installed_pdump" ]; then
   echo "ERROR: packaged baseline missing executable or sibling pdump under $out_dir" >&2
   exit 1
 fi
+# The mandatory verifier below checks both the source/codegen receipt and the
+# selected Build identity, including epoch syntax and historical non-epoch
+# formats. Keep one admission parser instead of a weaker early grep.
 rel_pdump="$(python3 -c 'import os, sys; print(os.path.relpath(sys.argv[1], os.path.dirname(sys.argv[2])))' "$installed_pdump" "$installed_bin")"
 
 write_and_verify_manifest \

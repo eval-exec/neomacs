@@ -1587,3 +1587,122 @@ fn current_column_1_long_truncated_fast_path_like_gnu() {
         "without intervals GNU's simple scan counts the TAB"
     );
 }
+
+#[test]
+fn current_column_invalidates_on_buffer_switch_restriction_and_redisplay() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::runtime_startup_context();
+
+    let batch_result = ev
+        .eval_str(
+            r#"(format "%S"
+                 (let ((b1 (generate-new-buffer "*cc-u1*"))
+                       (b2 (generate-new-buffer "*cc-u2*")))
+                   (unwind-protect
+                       (with-current-buffer b1
+                         (insert "\tX\n")
+                         (goto-char 2)
+                         (let* ((c0 (current-column))
+                                (_ (setq-local tab-width 4))
+                                (c1-same (current-column))
+                                (_ (set-buffer (current-buffer)))
+                                (c2-same-set (current-column))
+                                (_ (with-current-buffer b2 nil))
+                                (c3-switch (current-column))
+                                (_ (narrow-to-region 2 3))
+                                (c4-narrow (current-column))
+                                (_ (widen))
+                                (c5-widen (current-column))
+                                (_ (setq-local tab-width 6))
+                                (_ (widen))
+                                (c6-noop-widen (current-column))
+                                (_ (setq-local tab-width 8))
+                                (_ (save-restriction nil))
+                                (c7-noop-save-restr (current-column))
+                                (_ (setq-local tab-width 4))
+                                (_ (let ((noninteractive t)) (redisplay t)))
+                                (c8-batch-redisp (current-column)))
+                           (list c0 c1-same c2-same-set c3-switch c4-narrow
+                                 c5-widen c6-noop-widen c7-noop-save-restr
+                                 c8-batch-redisp)))
+                     (kill-buffer b1)
+                     (kill-buffer b2))))"#,
+        )
+        .expect("eval batch current-column matrix");
+    assert_eq!(
+        batch_result.as_utf8_str(),
+        Some("(8 8 8 4 0 4 6 8 8)"),
+        "batch current-column matrix diverged"
+    );
+
+    // With an active display callback on a non-initial frame (GUI/TUI),
+    // `(redisplay t)` runs layout across windows/minibuffer and must invalidate
+    // `last_known_column` just as GNU `redisplay_internal` does via
+    // `set_buffer_internal`.
+    if let Some(frame_id) = ev.frame_manager().selected_frame().map(|f| f.id)
+        && let Some(frame) = ev.frame_manager_mut().get_mut(frame_id)
+    {
+        frame.initial = false;
+    }
+    ev.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {}));
+    let gui_result = ev
+        .eval_str(
+            r#"(format "%S"
+                 (with-temp-buffer
+                   (insert "\tX\n")
+                   (goto-char 2)
+                   (let* ((c0 (current-column))
+                          (_ (setq-local tab-width 4))
+                          (_ (redisplay t))
+                          (c1 (current-column)))
+                     (list c0 c1))))"#,
+        )
+        .expect("eval active-redisplay current-column");
+    assert_eq!(
+        gui_result.as_utf8_str(),
+        Some("(8 4)"),
+        "active redisplay must invalidate current-column after tab-width change"
+    );
+}
+
+#[test]
+fn current_column_reflects_other_thread_narrow_and_widen() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::runtime_startup_context();
+
+    // Thread A measures `(current-column)` on `buf`, then Thread B narrows and
+    // widens the exact same buffer on another OS thread (`modiff` and `point`
+    // unchanged; only `BEGV`/`ZV` move). Because `LastKnownColumn` keys on
+    // `(begv, zv)`, Thread A's TLS cache self-invalidates and matches a fresh
+    // scan from `BEGV` rather than serving a stale pre-narrow column.
+    let result = ev
+        .eval_str(
+            r#"(format "%S"
+                 (let ((buf (generate-new-buffer "*cc-mt*")))
+                   (unwind-protect
+                       (with-current-buffer buf
+                         (insert "\tX\n")
+                         (goto-char 2)
+                         (let* ((c0 (current-column))
+                                (_ (thread-join
+                                    (make-thread
+                                     (lambda ()
+                                       (with-current-buffer buf
+                                         (narrow-to-region 2 3))))))
+                                (c1-after-b-narrow (current-column))
+                                (_ (thread-join
+                                    (make-thread
+                                     (lambda ()
+                                       (with-current-buffer buf
+                                         (widen))))))
+                                (c2-after-b-widen (current-column)))
+                           (list c0 c1-after-b-narrow c2-after-b-widen)))
+                     (kill-buffer buf))))"#,
+        )
+        .expect("eval two-thread current-column narrow/widen");
+    assert_eq!(
+        result.as_utf8_str(),
+        Some("(8 0 8)"),
+        "thread A's current-column must reflect thread B's narrow/widen of the shared buffer"
+    );
+}

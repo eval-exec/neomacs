@@ -174,19 +174,7 @@ pub(crate) fn activate_minibuffer_window(
     minibuf_id: crate::buffer::BufferId,
     entry_level: neovm_value::minibuffer_state::MinibufferEntryLevel,
 ) -> Option<ActiveMinibufferWindowState> {
-    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        return super::redisplay::activate(eval, minibuf_id, entry_level);
-    }
-    let (frames, mut buffers, minibuffer_selected_window, active_minibuffer_window) =
-        eval.frame_manager_buffer_view_and_minibuffer_selection_mut();
-    activate_minibuffer_window_in_state(
-        frames,
-        &mut buffers,
-        minibuffer_selected_window,
-        active_minibuffer_window,
-        minibuf_id,
-        entry_level,
-    )
+    super::redisplay::activate(eval, minibuf_id, entry_level)
 }
 
 #[cold]
@@ -201,6 +189,7 @@ pub(crate) fn unwind_minibuffer_buffer(
     Ok(Value::NIL)
 }
 
+#[cfg(test)]
 pub(crate) fn restore_minibuffer_window_in_state(
     frames: &mut crate::window::FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
@@ -281,6 +270,7 @@ pub(crate) fn erase_expired_minibuffer_buffer_in_state(
 /// The mode runs only after the erase borrow has ended and before the
 /// restore re-borrows frame and buffer fields. A closure is not invoked
 /// while those borrows are live.
+#[cfg(test)]
 pub(crate) fn teardown_expired_minibuffer_phased(
     shared: &mut crate::emacs_core::eval::Context,
     minibuf_id: crate::buffer::BufferId,
@@ -348,16 +338,8 @@ pub(crate) fn unwind_minibuffer_session(
             .edit
             .buffers
             .switch_current_unrecorded(state.minibuf_id);
-        if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-            let depth_after_pop = shared.minibuffers().depth();
-            super::redisplay::teardown(shared, state.minibuf_id, depth_after_pop, saved)
-        } else {
-            // Erase, run Lisp, then re-borrow. The mode hook must not run
-            // while frame and buffer field borrows of this context are live:
-            // it can make a frame or kill a buffer and reallocate that storage.
-            let depth_after_pop = shared.minibuffers().depth();
-            teardown_expired_minibuffer_phased(shared, state.minibuf_id, depth_after_pop, saved)
-        }
+        let depth_after_pop = shared.minibuffers().depth();
+        super::redisplay::teardown(shared, state.minibuf_id, depth_after_pop, saved)
     } else {
         super::redisplay::publish_expired_buffer(shared, state.minibuf_id);
         erase_expired_minibuffer_buffer_in_state(&mut shared.edit.buffers, state.minibuf_id);
@@ -378,9 +360,7 @@ pub(crate) fn unwind_minibuffer_session(
     // A sizing/inactive-mode transfer skips the remaining read_minibuf_unwind
     // statements. Separate configuration and minibuffer restoration still run.
     // A failed focus-redirect sync likewise skips the selection record.
-    let selection_record_result = if redirect_result.is_err()
-        || (crate::emacs_core::eval::gnu_redisplay_hooks_enabled() && inactive_mode_result.is_err())
-    {
+    let selection_record_result = if redirect_result.is_err() || inactive_mode_result.is_err() {
         Ok(Value::NIL)
     } else {
         restored_calling_selection
@@ -421,11 +401,11 @@ pub(crate) fn unwind_minibuffer_session(
 }
 
 pub(crate) fn find_or_create_minibuffer_buffer_in_state(
-    buffers: &mut crate::buffer::BufferManager,
+    eval: &mut crate::emacs_core::eval::Context,
     depth: usize,
 ) -> crate::buffer::BufferId {
     let minibuf_name = format!(" *Minibuf-{depth}*");
-    let minibuf_id = match buffers.find_buffer_by_name(&minibuf_name) {
+    let minibuf_id = match eval.edit.buffers.find_buffer_by_name(&minibuf_name) {
         Some(existing) => {
             // GNU `get_minibuffer` (minibuf.c:1062-1063) resets every reused
             // minibuffer pool buffer with `delete_all_overlays + reset_buffer`
@@ -433,14 +413,28 @@ pub(crate) fn find_or_create_minibuffer_buffer_in_state(
             // prior (possibly aborted) session. Mirror that defense-in-depth
             // here on the reuse branch: even if a teardown was skipped, the
             // buffer starts clean.
-            let _ = buffers.delete_all_buffer_overlays(existing);
-            let _ = buffers.replace_buffer_contents(existing, "");
+            let _ = eval.edit.buffers.delete_all_buffer_overlays(existing);
+            let _ = eval.edit.buffers.replace_buffer_contents(existing, "");
             existing
         }
-        None => buffers.create_buffer(&minibuf_name),
+        None => eval.edit.buffers.create_buffer(&minibuf_name),
     };
-    let _ = buffers.configure_buffer_undo_list(minibuf_id, Value::NIL);
-    let _ = buffers.set_buffer_local_property(minibuf_id, "truncate-lines", Value::NIL);
+    let _ = eval
+        .edit
+        .buffers
+        .configure_buffer_undo_list(minibuf_id, Value::NIL);
+    let _ = eval
+        .edit
+        .buffers
+        .set_buffer_local_property(minibuf_id, "truncate-lines", Value::NIL);
+    // Direct buffer-local write to `truncate-lines` must invalidate the
+    // buffer's display-var fingerprint and body-redisplay revision even when
+    // `minibuffer-mode` is unbound (and thus `kill-all-local-variables` does
+    // not run afterward).
+    eval.mark_buffer_redisplay_dirty_if_display_var_resolved(
+        minibuf_id,
+        neovm_value::intern::WellKnown::TruncateLines.id(),
+    );
     minibuf_id
 }
 

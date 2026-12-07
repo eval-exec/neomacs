@@ -73,6 +73,76 @@ fn fixture_fetch_message_names_the_url_the_pin_and_the_io_error() {
 }
 
 #[test]
+fn offline_policy_parses_env_values_and_fails_closed_without_network() {
+    assert_eq!(
+        resolve_font_fixture_fetch_policy(None),
+        FontFixtureFetchPolicy::FetchOnMiss
+    );
+    for falsy in ["", "0", "false", "FALSE", "no", "No", "  "] {
+        assert_eq!(
+            resolve_font_fixture_fetch_policy(Some(falsy.into())),
+            FontFixtureFetchPolicy::FetchOnMiss,
+            "falsy={falsy:?}"
+        );
+    }
+    for truthy in ["1", "true", "yes", "strict"] {
+        assert_eq!(
+            resolve_font_fixture_fetch_policy(Some(truthy.into())),
+            FontFixtureFetchPolicy::CacheOnly,
+            "truthy={truthy:?}"
+        );
+    }
+
+    let empty =
+        std::env::temp_dir().join(format!("neomacs-test-fonts-offline-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&empty);
+
+    // Missing FreeSerif in CacheOnly mode must fail closed with MissingCached,
+    // never attempting to download from ftp.gnu.org or creating directories.
+    let err = prepare_free_serif_in(&empty, FontFixtureFetchPolicy::CacheOnly)
+        .expect_err("empty cache in CacheOnly mode must fail closed");
+    assert!(
+        matches!(err, FixtureError::MissingCached { .. }),
+        "expected MissingCached, got {err:?}"
+    );
+    assert!(
+        err.to_string().contains(FREE_SERIF_NAME) && err.to_string().contains(FREE_SERIF_SHA256),
+        "error message must name fixture and sha256: {err}"
+    );
+    assert!(
+        !empty.exists(),
+        "CacheOnly miss must not create cache directories or lock files"
+    );
+
+    // Corrupted bytes in CacheOnly mode must also fail closed, never overwrite
+    // via network fetch.
+    fs::create_dir_all(&empty).unwrap();
+    let bad_path = empty.join(FREE_SERIF_NAME);
+    fs::write(&bad_path, b"not-free-serif").unwrap();
+    let bad_err = prepare_free_serif_in(&empty, FontFixtureFetchPolicy::CacheOnly)
+        .expect_err("corrupted cache entry must fail closed");
+    assert!(matches!(bad_err, FixtureError::MissingCached { .. }));
+
+    // A matching verified single-file pin succeeds offline with zero network.
+    let payload = b"verified-offline-font-bytes";
+    let digest = sha256_bytes(payload);
+    let expected: &'static str = Box::leak(digest.into_boxed_str());
+    let good_path = empty.join("offline-hit.ttf");
+    fs::write(&good_path, payload).unwrap();
+    let hit = install_pinned_file_in(
+        &empty,
+        "offline-hit.ttf",
+        "https://nonexistent.invalid/must-not-be-fetched.ttf",
+        expected,
+        FontFixtureFetchPolicy::CacheOnly,
+    )
+    .expect("verified cached file must succeed in CacheOnly mode");
+    assert_eq!(hit, good_path);
+
+    let _ = fs::remove_dir_all(&empty);
+}
+
+#[test]
 fn downloads_and_verifies_every_public_fixture() {
     let fixtures = spleen_2_2_0();
     for path in [

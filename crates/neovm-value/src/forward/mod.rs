@@ -114,6 +114,49 @@ impl LispFwdType {
     }
 }
 
+/// Private 1-byte header discriminant stored at offset 0 of every `Lisp_*Fwd`
+/// descriptor body. Mirrors [`LispFwdType`] (`0..=4`) plus one internal
+/// variant (`QuitFlagObj = 5`) for `quit-flag`'s [`LispObjFwd`] descriptor.
+///
+/// Resolving `quit-flag` once at descriptor allocation
+/// ([`alloc_quit_flag_objfwd`]) keeps ordinary `Int`/`Bool`/`Obj`/`KboardObj`
+/// reads in [`FwdRef::load`] on a single pure-leaf fast path with zero
+/// projection branch and zero stack frame: only `QuitFlagObj` tail-calls the
+/// outlined cold projection helper (#20261).
+#[repr(u8)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum FwdHeaderKind {
+    Int = 0,
+    Bool = 1,
+    Obj = 2,
+    BufferObj = 3,
+    KboardObj = 4,
+    QuitFlagObj = 5,
+}
+
+impl FwdHeaderKind {
+    #[inline(always)]
+    const fn public_type(self) -> LispFwdType {
+        match self {
+            Self::Int => LispFwdType::Int,
+            Self::Bool => LispFwdType::Bool,
+            Self::Obj | Self::QuitFlagObj => LispFwdType::Obj,
+            Self::BufferObj => LispFwdType::BufferObj,
+            Self::KboardObj => LispFwdType::KboardObj,
+        }
+    }
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<FwdHeaderKind>() == 1);
+    assert!(std::mem::align_of::<FwdHeaderKind>() == 1);
+    assert!(FwdHeaderKind::Int as u8 == LispFwdType::Int as u8);
+    assert!(FwdHeaderKind::Bool as u8 == LispFwdType::Bool as u8);
+    assert!(FwdHeaderKind::Obj as u8 == LispFwdType::Obj as u8);
+    assert!(FwdHeaderKind::BufferObj as u8 == LispFwdType::BufferObj as u8);
+    assert!(FwdHeaderKind::KboardObj as u8 == LispFwdType::KboardObj as u8);
+};
+
 /// Common header. Every `Lisp_*Fwd` struct begins with this so the
 /// dispatch code can read the discriminant from a `*const LispFwd`
 /// without knowing the concrete type. Mirrors GNU `lispfwd` (`lisp.h:760`)
@@ -138,7 +181,7 @@ impl LispFwdType {
 #[repr(C)]
 #[derive(Debug)]
 pub struct LispFwd {
-    ty: LispFwdType,
+    ty: FwdHeaderKind,
     // `slot` can expose BufferObj registration metadata containing a raw
     // Value, so an erased header is confined even when a concrete body is atomic.
     _thread_confined: PhantomData<*const ()>,
@@ -178,9 +221,9 @@ macro_rules! fwd_descriptor {
 
             #[inline(always)]
             fn header(&self) -> FwdRef {
-                debug_assert_eq!(self.ty, Self::TYPE);
+                debug_assert_eq!(self.ty.public_type(), Self::TYPE);
                 // The body is `#[repr(C)]` and its first field is the same
-                // `LispFwdType` at offset zero, so the header pointer is the
+                // `FwdHeaderKind` at offset zero, so the header pointer is the
                 // body pointer. Deriving it from `self` (the body) keeps the
                 // whole descriptor's extent, which `FwdRef::slot` needs.
                 FwdRef::of_body(self)
@@ -343,12 +386,20 @@ impl PartialEq for FwdRef {
 impl Eq for FwdRef {}
 
 impl FwdRef {
-    /// The descriptor family the header names.
+    /// The internal header discriminant (distinguishing `QuitFlagObj` from
+    /// ordinary `Obj` so `load`/`commit` keep ordinary reads/writes branchless
+    /// with respect to `quit-flag` projection).
+    #[inline(always)]
+    fn header_kind(self) -> FwdHeaderKind {
+        // SAFETY: the handle names a live descriptor header; the
+        // discriminant is its first byte, valid for `FwdHeaderKind`.
+        unsafe { self.0.as_ref().ty }
+    }
+
+    /// The descriptor family the header names (public GNU `LispFwdType`).
     #[inline(always)]
     pub fn ty(self) -> LispFwdType {
-        // SAFETY: the handle names a live descriptor header; the
-        // discriminant is its first byte, valid for `LispFwdType`.
-        unsafe { self.0.as_ref().ty }
+        self.header_kind().public_type()
     }
 }
 
@@ -358,20 +409,22 @@ impl FwdRef {
     pub fn slot(self) -> ForwardSlot<'static> {
         let header = self.0.as_ptr();
         // SAFETY: by the type's invariant the handle heads a live descriptor
-        // of the family `ty` names, and every body is `#[repr(C)]` with that
-        // header first (`fwd_descriptor!`), so the cast names the body the
-        // header was allocated with. The handle addresses the whole
+        // of the family `header_kind()` names, and every body is `#[repr(C)]`
+        // with that header first (`fwd_descriptor!`), so the cast names the
+        // body the header was allocated with. The handle addresses the whole
         // descriptor allocation, not just the one-byte header, so the retag
         // below is within its provenance.
         unsafe {
-            match self.ty() {
-                LispFwdType::Int => ForwardSlot::Int(&*header.cast::<LispIntFwd>()),
-                LispFwdType::Bool => ForwardSlot::Bool(&*header.cast::<LispBoolFwd>()),
-                LispFwdType::Obj => ForwardSlot::Obj(&*header.cast::<LispObjFwd>()),
-                LispFwdType::BufferObj => {
+            match self.header_kind() {
+                FwdHeaderKind::Int => ForwardSlot::Int(&*header.cast::<LispIntFwd>()),
+                FwdHeaderKind::Bool => ForwardSlot::Bool(&*header.cast::<LispBoolFwd>()),
+                FwdHeaderKind::Obj | FwdHeaderKind::QuitFlagObj => {
+                    ForwardSlot::Obj(&*header.cast::<LispObjFwd>())
+                }
+                FwdHeaderKind::BufferObj => {
                     ForwardSlot::BufferObj(&*header.cast::<LispBufferObjFwd>())
                 }
-                LispFwdType::KboardObj => {
+                FwdHeaderKind::KboardObj => {
                     ForwardSlot::KboardObj(&*header.cast::<LispKboardObjFwd>())
                 }
             }
@@ -402,13 +455,43 @@ impl FwdRef {
     /// `BufferObj` is the only variant that reads out of context this borrow
     /// does not have (the current buffer's slot array), so it is the only one
     /// that answers `None`.
+    ///
+    /// Ordinary `Int`, `Bool`, `Obj`, and `KboardObj` descriptors stay pure
+    /// leaf loads with zero stack frame and zero projection branch; only
+    /// `QuitFlagObj` sibling-tail-calls [`load_quit_flag_objfwd_cold`]
+    /// (#20261).
     pub fn load(self) -> Option<Value> {
-        match self.slot() {
-            ForwardSlot::Int(int_fwd) => Some(int_fwd.get()),
-            ForwardSlot::Bool(bool_fwd) => Some(Value::bool_val(bool_fwd.get())),
-            ForwardSlot::Obj(obj_fwd) => Some(obj_fwd.get()),
-            ForwardSlot::KboardObj(kbd_fwd) => Some(kbd_fwd.get()),
-            ForwardSlot::BufferObj(_) => None,
+        let header = self.0.as_ptr();
+        // SAFETY: same whole-descriptor provenance invariant as `Self::slot`.
+        unsafe {
+            match self.header_kind() {
+                FwdHeaderKind::Int => Some((*header.cast::<LispIntFwd>()).get()),
+                FwdHeaderKind::Bool => Some(Value::bool_val((*header.cast::<LispBoolFwd>()).get())),
+                FwdHeaderKind::Obj => Some((*header.cast::<LispObjFwd>()).get_raw()),
+                FwdHeaderKind::KboardObj => Some((*header.cast::<LispKboardObjFwd>()).get()),
+                FwdHeaderKind::BufferObj => None,
+                FwdHeaderKind::QuitFlagObj => {
+                    load_quit_flag_objfwd_cold(&*header.cast::<LispObjFwd>())
+                }
+            }
+        }
+    }
+
+    /// Raw descriptor load bypassing `quit-flag`'s pending-request projection.
+    /// Used by internal mirror syncs, panic recovery, and pdump serialization.
+    pub fn load_raw(self) -> Option<Value> {
+        let header = self.0.as_ptr();
+        // SAFETY: same whole-descriptor provenance invariant as `Self::slot`.
+        unsafe {
+            match self.header_kind() {
+                FwdHeaderKind::Int => Some((*header.cast::<LispIntFwd>()).get()),
+                FwdHeaderKind::Bool => Some(Value::bool_val((*header.cast::<LispBoolFwd>()).get())),
+                FwdHeaderKind::Obj | FwdHeaderKind::QuitFlagObj => {
+                    Some((*header.cast::<LispObjFwd>()).get_raw())
+                }
+                FwdHeaderKind::KboardObj => Some((*header.cast::<LispKboardObjFwd>()).get()),
+                FwdHeaderKind::BufferObj => None,
+            }
         }
     }
 
@@ -428,7 +511,7 @@ impl FwdRef {
             // buffer's slot array, traced with the buffer.
             ForwardSlot::Bool(_) | ForwardSlot::BufferObj(_) => None,
             ForwardSlot::Int(int_fwd) => Some(int_fwd.get()),
-            ForwardSlot::Obj(obj_fwd) => Some(obj_fwd.get()),
+            ForwardSlot::Obj(obj_fwd) => Some(obj_fwd.get_raw()),
             ForwardSlot::KboardObj(kbd_fwd) => Some(kbd_fwd.get()),
         }
     }
@@ -447,7 +530,14 @@ impl FwdRef {
             // of a slot that `LispInteger::check` already passed.
             ForwardSlot::Int(int_fwd) => Some(alloc_intfwd(LispInteger(int_fwd.get())).header()),
             ForwardSlot::Bool(bool_fwd) => Some(alloc_boolfwd(bool_fwd.get()).header()),
-            ForwardSlot::Obj(obj_fwd) => Some(alloc_objfwd(obj_fwd.get()).header()),
+            ForwardSlot::Obj(obj_fwd) => Some(
+                if obj_fwd.is_quit_flag() {
+                    alloc_quit_flag_objfwd(obj_fwd.get_raw())
+                } else {
+                    alloc_objfwd(obj_fwd.get_raw())
+                }
+                .header(),
+            ),
             ForwardSlot::KboardObj(kbd_fwd) => Some(kbd_fwd.clone_owned().header()),
             ForwardSlot::BufferObj(_) => None,
         }
@@ -530,17 +620,54 @@ impl FwdRef {
     }
 
     pub fn commit(self, store: ForwardStore) -> Value {
+        let header = self.0.as_ptr();
+        // SAFETY: same whole-descriptor provenance invariant as `Self::slot`.
+        unsafe {
+            match (store, self.header_kind()) {
+                (ForwardStore::Int(integer), FwdHeaderKind::Int) => {
+                    (*header.cast::<LispIntFwd>()).set(integer)
+                }
+                (ForwardStore::Bool(flag), FwdHeaderKind::Bool) => {
+                    (*header.cast::<LispBoolFwd>()).set(flag)
+                }
+                (ForwardStore::Object(value), FwdHeaderKind::Obj) => {
+                    (*header.cast::<LispObjFwd>()).set_raw(value)
+                }
+                (ForwardStore::Object(value), FwdHeaderKind::QuitFlagObj) => {
+                    commit_quit_flag_objfwd_cold(&*header.cast::<LispObjFwd>(), value)
+                }
+                (ForwardStore::Object(value), FwdHeaderKind::KboardObj) => {
+                    (*header.cast::<LispKboardObjFwd>()).set(value)
+                }
+                // A per-buffer slot's storage is the buffer's slot array; the
+                // caller writes it.
+                (ForwardStore::Object(_), FwdHeaderKind::BufferObj) => {}
+                // `store` built the value from this same header, so its variant
+                // always matches; anything else is a caller that paired one
+                // descriptor's store with another's commit.
+                (
+                    ForwardStore::Int(_) | ForwardStore::Bool(_) | ForwardStore::Object(_),
+                    FwdHeaderKind::Int
+                    | FwdHeaderKind::Bool
+                    | FwdHeaderKind::Obj
+                    | FwdHeaderKind::QuitFlagObj
+                    | FwdHeaderKind::BufferObj
+                    | FwdHeaderKind::KboardObj,
+                ) => debug_assert!(false, "{store:?} cannot commit into a {:?} slot", self.ty()),
+            }
+        }
+        store.canonical_value()
+    }
+
+    /// Raw descriptor commit bypassing `quit-flag`'s shared-request clear.
+    /// Used by thread switches, panic-recovery unbinds, and `record_quit_interrupts`.
+    pub fn commit_raw(self, store: ForwardStore) -> Value {
         match (store, self.slot()) {
             (ForwardStore::Int(integer), ForwardSlot::Int(int_fwd)) => int_fwd.set(integer),
             (ForwardStore::Bool(flag), ForwardSlot::Bool(bool_fwd)) => bool_fwd.set(flag),
-            (ForwardStore::Object(value), ForwardSlot::Obj(obj_fwd)) => obj_fwd.set(value),
+            (ForwardStore::Object(value), ForwardSlot::Obj(obj_fwd)) => obj_fwd.set_raw(value),
             (ForwardStore::Object(value), ForwardSlot::KboardObj(kbd_fwd)) => kbd_fwd.set(value),
-            // A per-buffer slot's storage is the buffer's slot array; the
-            // caller writes it.
             (ForwardStore::Object(_), ForwardSlot::BufferObj(_)) => {}
-            // `store` built the value from this same header, so its variant
-            // always matches; anything else is a caller that paired one
-            // descriptor's store with another's commit.
             (
                 ForwardStore::Int(_) | ForwardStore::Bool(_) | ForwardStore::Object(_),
                 ForwardSlot::Int(_)
@@ -696,7 +823,7 @@ impl std::fmt::Debug for AtomicValue {
 /// out of this slot just as GNU's `intmax_t` does.
 #[repr(C)]
 pub struct LispIntFwd {
-    ty: LispFwdType,
+    ty: FwdHeaderKind,
     /// Always an integer inside `intmax_t` range -- see [`LispInteger`].
     /// Concurrent root scans and the mutator use the same atomic word.
     value: AtomicValue,
@@ -756,7 +883,7 @@ impl LispIntFwd {
 /// between evaluators while retaining the same forwarded-value semantics.
 #[repr(C)]
 pub struct LispBoolFwd {
-    ty: LispFwdType,
+    ty: FwdHeaderKind,
     value: AtomicBool,
     /// Not GNU's: an owner's own `debug-on-next-call` cell
     /// ([`alloc_owner_debugger_cell`]), which no symbol forwards to.
@@ -772,7 +899,7 @@ pub const LISP_BOOL_FWD_VALUE_OFFSET: usize = std::mem::offset_of!(LispBoolFwd, 
 /// it reads ARMED, so every reader takes its reference path, which resolves
 /// the real descriptor. Read-only.
 pub(crate) static DEBUG_ON_NEXT_CALL_UNRESOLVED: LispBoolFwd = LispBoolFwd {
-    ty: LispFwdType::Bool,
+    ty: FwdHeaderKind::Bool,
     value: AtomicBool::new(true),
     owner: false,
 };
@@ -782,7 +909,7 @@ pub(crate) static DEBUG_ON_NEXT_CALL_UNRESOLVED: LispBoolFwd = LispBoolFwd {
 /// DISARMED, exactly what the missing cell has always meant. Read-only.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) static DEBUG_ON_NEXT_CALL_ABSENT: LispBoolFwd = LispBoolFwd {
-    ty: LispFwdType::Bool,
+    ty: FwdHeaderKind::Bool,
     value: AtomicBool::new(false),
     owner: false,
 };
@@ -832,7 +959,13 @@ impl LispBoolFwd {
 /// not admission of its heap-backed Value to an unregistered reader.
 #[repr(C)]
 pub struct LispObjFwd {
-    ty: LispFwdType,
+    /// `FwdHeaderKind::Obj` for ordinary `DEFVAR_LISP` globals;
+    /// `FwdHeaderKind::QuitFlagObj` ONLY for `quit-flag`
+    /// (`alloc_quit_flag_objfwd`), keeping `LISP_OBJ_FWD_VALUE_OFFSET` (8)
+    /// and `size_of::<LispObjFwd>()` (16) unchanged while letting
+    /// [`FwdRef::load`] dispatch `quit-flag` on a separate cold tail-call arm
+    /// (#20261).
+    ty: FwdHeaderKind,
     /// Concurrent root scans and the mutator use the same atomic word.
     value: AtomicValue,
     _mutator: PhantomData<*const ()>,
@@ -846,16 +979,77 @@ pub const LISP_OBJ_FWD_VALUE_OFFSET: usize = std::mem::offset_of!(LispObjFwd, va
 static_assertions::assert_impl_all!(LispObjFwd: std::fmt::Debug);
 static_assertions::assert_not_impl_any!(LispObjFwd: Copy, Clone, Send, Sync);
 
+#[cold]
+#[inline(never)]
+fn load_quit_flag_objfwd_cold(obj_fwd: &LispObjFwd) -> Option<Value> {
+    Some(obj_fwd.get_quit_flag_projected())
+}
+
+#[cold]
+#[inline(never)]
+fn commit_quit_flag_objfwd_cold(obj_fwd: &LispObjFwd, value: Value) {
+    let raw_was_nil = obj_fwd.value.load().is_nil();
+    crate::quit::consume_quit_request_on_quit_flag_write(raw_was_nil);
+    obj_fwd.value.store(value);
+}
+
 impl LispObjFwd {
+    /// Whether this descriptor backs `quit-flag`.
+    #[inline(always)]
+    pub fn is_quit_flag(&self) -> bool {
+        self.ty == FwdHeaderKind::QuitFlagObj
+    }
+
+    #[inline]
+    fn get_quit_flag_projected(&self) -> Value {
+        let raw = self.value.load();
+        if raw.is_nil() && crate::quit::quit_flag_projected_for_current_owner() {
+            return Value::T;
+        }
+        raw
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn get_quit_flag_projected_cold(&self) -> Value {
+        self.get_quit_flag_projected()
+    }
+
     /// GNU `do_symval_forwarding`'s `Lisp_Fwd_Obj` arm (`src/data.c:1343-1344`).
+    /// For `quit-flag`, projects an unconsumed cross-thread `QuitRequest` as
+    /// `t` (unless deferred to Main) without consuming it.
     #[inline]
     pub fn get(&self) -> Value {
+        if self.is_quit_flag() {
+            return self.get_quit_flag_projected_cold();
+        }
+        self.value.load()
+    }
+
+    /// Read the raw backing word without `quit-flag` projection (for GC roots,
+    /// pdump serialization, and internal raw-mirror syncs).
+    #[inline]
+    pub fn get_raw(&self) -> Value {
         self.value.load()
     }
 
     /// The store half of GNU's `Lisp_Fwd_Obj` arm (`src/data.c:1489-1516`).
+    /// For `quit-flag`, any Lisp-visible write replaces the one logical cell
+    /// (clearing `QuitRequest` unless deferred to Main).
     #[inline]
     pub fn set(&self, value: Value) {
+        if self.is_quit_flag() {
+            commit_quit_flag_objfwd_cold(self, value);
+            return;
+        }
+        self.value.store(value);
+    }
+
+    /// Store into the raw backing word without touching `QuitRequest` (private
+    /// to `forward::mod`; external production code cannot bypass owned quit
+    /// handling, #18052 r6 F3/F6).
+    #[inline]
+    fn set_raw(&self, value: Value) {
         self.value.store(value);
     }
 }
@@ -866,7 +1060,7 @@ impl LispObjFwd {
 /// offset into `struct buffer`). Phase 8 wires this up.
 #[repr(C)]
 pub struct LispBufferObjFwd {
-    ty: LispFwdType,
+    ty: FwdHeaderKind,
     /// Index into `Buffer::slots`. Mirrors GNU `Lisp_Buffer_Objfwd::offset`.
     /// Private: a thread projection's header carries
     /// [`THREAD_PROJECTION_OFFSET`] here, which no buffer has, so the only
@@ -989,7 +1183,7 @@ impl LispBufferObjFwd {
 /// buffer-local bindings, matching GNU's Lisp_Fwd_Kboard_Obj discriminator.
 #[repr(C)]
 pub struct LispKboardObjFwd {
-    ty: LispFwdType,
+    ty: FwdHeaderKind,
     /// The same atomic storage and root protocol as [`LispObjFwd`].
     value: AtomicValue,
     _mutator: PhantomData<*const ()>,
@@ -1409,7 +1603,7 @@ pub fn alloc_buffer_objfwd(
     default: Value,
 ) -> &'static LispBufferObjFwd {
     let fwd = Box::new(LispBufferObjFwd {
-        ty: LispFwdType::BufferObj,
+        ty: FwdHeaderKind::BufferObj,
         offset: slot.as_u16(),
         local_flags_idx,
         predicate,
@@ -1426,7 +1620,7 @@ pub fn alloc_buffer_objfwd(
 /// coupling otherwise independent evaluators through a global Boolean.
 pub fn alloc_boolfwd(initial: bool) -> &'static LispBoolFwd {
     Box::leak(Box::new(LispBoolFwd {
-        ty: LispFwdType::Bool,
+        ty: FwdHeaderKind::Bool,
         value: AtomicBool::new(initial),
         owner: false,
     }))
@@ -1440,7 +1634,7 @@ pub fn alloc_boolfwd(initial: bool) -> &'static LispBoolFwd {
 #[doc(hidden)]
 pub fn alloc_owner_debugger_cell(initial: bool) -> &'static LispBoolFwd {
     Box::leak(Box::new(LispBoolFwd {
-        ty: LispFwdType::Bool,
+        ty: FwdHeaderKind::Bool,
         value: AtomicBool::new(initial),
         owner: true,
     }))
@@ -1458,11 +1652,21 @@ pub fn alloc_objfwd(initial: Value) -> &'static LispObjFwd {
     Box::leak(Box::new(new_objfwd(initial)))
 }
 
+/// Allocate the `quit-flag` `DEFVAR_LISP` descriptor, whose getter projects a
+/// pending `QuitRequest` and whose setter replaces the one logical cell.
+pub fn alloc_quit_flag_objfwd(initial: Value) -> &'static LispObjFwd {
+    Box::leak(Box::new(LispObjFwd {
+        ty: FwdHeaderKind::QuitFlagObj,
+        value: AtomicValue::new(initial),
+        _mutator: PhantomData,
+    }))
+}
+
 /// A Lisp-object forwarder by value, for a body that embeds one (a thread
 /// projection's canonical plain word).
 pub(crate) fn new_objfwd(initial: Value) -> LispObjFwd {
     LispObjFwd {
-        ty: LispFwdType::Obj,
+        ty: FwdHeaderKind::Obj,
         value: AtomicValue::new(initial),
         _mutator: PhantomData,
     }
@@ -1472,7 +1676,7 @@ pub(crate) fn new_objfwd(initial: Value) -> LispObjFwd {
 /// `DEFVAR_KBOARD` slot.  See [`alloc_objfwd`].
 pub fn alloc_kboard_objfwd(initial: Value) -> &'static LispKboardObjFwd {
     Box::leak(Box::new(LispKboardObjFwd {
-        ty: LispFwdType::KboardObj,
+        ty: FwdHeaderKind::KboardObj,
         value: AtomicValue::new(initial),
         _mutator: PhantomData,
         keyboards: Mutex::new(None),
@@ -1486,7 +1690,7 @@ pub fn alloc_kboard_objfwd(initial: Value) -> &'static LispKboardObjFwd {
 /// descriptor's stable address.
 pub fn alloc_intfwd(initial: LispInteger) -> &'static LispIntFwd {
     Box::leak(Box::new(LispIntFwd {
-        ty: LispFwdType::Int,
+        ty: FwdHeaderKind::Int,
         value: AtomicValue::new(initial.value()),
         _mutator: PhantomData,
     }))

@@ -2462,7 +2462,7 @@ pub(crate) fn note_heap_slot_write_in_store(
     kind: HeapWriteKind,
     slot: usize,
     value: TaggedValue,
-) {
+) -> bool {
     if owner.is_cons() {
         let addr = owner.bits() & !crate::tagged::value::TAG_MASK;
         // The precomputed mirror comes first: in GEN0 it equals the real
@@ -2471,7 +2471,7 @@ pub(crate) fn note_heap_slot_write_in_store(
         // cons store enters the filter below — where main called the cons
         // slow path unconditionally.
         if !store.windows.cons_window.get().covers(addr) {
-            return;
+            return false;
         }
         // A real-window hit takes the full barrier in both generations: an
         // immediate overwrite still needs its preimage during SATB. GEN0's
@@ -2479,7 +2479,7 @@ pub(crate) fn note_heap_slot_write_in_store(
         // always hits here; only GEN1 can miss.
         if store.windows.window.get().covers(addr) {
             note_heap_write_slow(owner, kind, Some(slot), Some(value));
-            return;
+            return true;
         }
         // The missed real window and ALL mirror prove an installed GEN1
         // heap (a GEN0 mirror would have hit above). Uninstall clears both
@@ -2487,7 +2487,7 @@ pub(crate) fn note_heap_slot_write_in_store(
         // installation. An immediate creates no old-to-young edge, so only
         // a pointer value reaches the owner check below.
         if value.is_fixnum() {
-            return;
+            return false;
         }
         // Only the zero-old-count certificate stays inline: the old-owner
         // tail is outlined, because every inline store site carrying it
@@ -2502,7 +2502,7 @@ pub(crate) fn note_heap_slot_write_in_store(
         if !heap.region_book.no_old_cons_block_contains(addr) {
             generation_only_old_cons_store(heap, owner, addr);
         }
-        return;
+        return false;
     }
     if owner.is_heap_object()
         && (store
@@ -2525,11 +2525,12 @@ pub(crate) fn note_heap_slot_write_in_store(
         // bookkeeping; real-window writes retain it.
         if store.windows.cons_window.get().len() == usize::MAX {
             if value.is_fixnum() && !store.windows.window.get().covers(addr) {
-                return;
+                return false;
             }
         }
         note_heap_write_slow(owner, kind, Some(slot), Some(value));
     }
+    false
 }
 
 /// Old-owner tail of the generation-only cons store: prove ownership, read
@@ -2686,6 +2687,110 @@ fn note_cons_write_slow(
         return;
     }
     note_heap_write_slow(owner, kind, slot, value);
+}
+
+/// 2048-bit (2-hash) Bloom filter of mapped (pdump) cons-cell addresses folded
+/// into `DisplayVarFingerprintMemo`'s Tier 2 immutable prefix.
+///
+/// Every mapped cons write — interpreted, bytecode, or JIT inline (even for
+/// fixnum values) — is unconditionally covered by `barrier_window()`
+/// (`BarrierWindow::span(dump_addr_lo, dump_addr_hi)` or `BarrierWindow::ALL`)
+/// and therefore enters `finish_cons_store_in_store` with `hit_real_window == true`.
+///
+/// Memory ordering (Dekker store-load fence pair, sound under concurrent
+/// mutators and TSan):
+/// - Writer (`finish_cons_store_in_store` -> `note_mapped_cons_write_post_store`):
+///   1. Executes `ConsCell::set_car`/`set_cdr` (atomic `Release` store).
+///   2. Executes `fence(SeqCst)`.
+///   3. Loads both Bloom slots (`Relaxed`, ordered after `fence(SeqCst)`).
+///   4. If both bits are set, bumps `DISPLAY_WATCHED_MAPPED_CONS_EPOCH` with `Release`.
+/// - Reader (`buffer_display_var_fingerprint_inner` -> `watch_mapped_display_cons_addr`):
+///   1. Loads `e0 = display_watched_mapped_cons_epoch()` with `Acquire`.
+///   2. Inserts both Bloom bits into `DISPLAY_WATCHED_MAPPED_CONS_BLOOM`, then
+///      executes `fence(SeqCst)` BEFORE reading `car`/`cdr`.
+///   3. Re-checks `display_watched_mapped_cons_epoch() == e0` (`Acquire`)
+///      before publishing into Tier 2.
+///
+/// In the `SeqCst` total order between the two fences:
+/// - If Reader's fence precedes Writer's fence, Writer sees both Bloom bits set
+///   and bumps the epoch with `Release`, so Reader either refuses to cache (`e1 != e0`)
+///   or the next lookup observes the bumped epoch.
+/// - If Writer's fence precedes Reader's fence, Writer's store precedes Reader's
+///   load of `car`/`cdr`, so Reader observes the newly stored value.
+static DISPLAY_WATCHED_MAPPED_CONS_BLOOM: [std::sync::atomic::AtomicU64; 32] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 32];
+
+/// Monotonic epoch bumped (post-store, `Release`) whenever a `setcar`/`setcdr`
+/// mutates a mapped cons cell whose address matches both probes in
+/// `DISPLAY_WATCHED_MAPPED_CONS_BLOOM`.
+static DISPLAY_WATCHED_MAPPED_CONS_EPOCH: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[inline(always)]
+fn mapped_display_cons_bloom_probes(addr: usize) -> ((usize, u64), (usize, u64)) {
+    let shifted = addr >> 4;
+    let h1 = shifted.wrapping_mul(0x9e37_79b9_7f4a_7c15usize);
+    let h2 = shifted.wrapping_mul(0xbf58_476d_1ce4_e5b9usize);
+    let p1 = ((h1 >> 53) & 31, 1u64 << ((h1 >> 47) & 63));
+    let p2 = ((h2 >> 53) & 31, 1u64 << ((h2 >> 47) & 63));
+    (p1, p2)
+}
+
+/// Register a mapped (pdump) cons-cell address so any subsequent `setcar` or
+/// `setcdr` on that cell bumps [`display_watched_mapped_cons_epoch`].
+///
+/// Executes a `SeqCst` fence before returning so the caller's subsequent reads
+/// of the cons cell's `car`/`cdr` are ordered against a concurrent mutator's
+/// post-store `SeqCst` fence in [`note_mapped_cons_write_post_store`].
+#[inline(always)]
+pub fn watch_mapped_display_cons_addr(addr: usize) {
+    let ((idx1, bit1), (idx2, bit2)) = mapped_display_cons_bloom_probes(addr);
+    if (DISPLAY_WATCHED_MAPPED_CONS_BLOOM[idx1].load(std::sync::atomic::Ordering::Relaxed) & bit1)
+        == 0
+    {
+        DISPLAY_WATCHED_MAPPED_CONS_BLOOM[idx1]
+            .fetch_or(bit1, std::sync::atomic::Ordering::Relaxed);
+    }
+    if (DISPLAY_WATCHED_MAPPED_CONS_BLOOM[idx2].load(std::sync::atomic::Ordering::Relaxed) & bit2)
+        == 0
+    {
+        DISPLAY_WATCHED_MAPPED_CONS_BLOOM[idx2]
+            .fetch_or(bit2, std::sync::atomic::Ordering::Relaxed);
+    }
+    std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Current epoch of in-place mutations to watched mapped display-var conses.
+#[inline(always)]
+pub fn display_watched_mapped_cons_epoch() -> u64 {
+    DISPLAY_WATCHED_MAPPED_CONS_EPOCH.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Post-store notification for real-window (including mapped pdump) cons
+/// mutations. Must run AFTER `ConsCell::set_car` / `set_cdr` so a concurrent
+/// reader observing the bumped epoch via `Acquire` is guaranteed to observe the
+/// newly stored value.
+#[cold]
+#[inline(never)]
+pub(crate) fn note_mapped_cons_write_post_store(owner: TaggedValue) {
+    std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+    let addr = owner.bits() & !crate::tagged::value::TAG_MASK;
+    let ((idx1, bit1), (idx2, bit2)) = mapped_display_cons_bloom_probes(addr);
+    if (DISPLAY_WATCHED_MAPPED_CONS_BLOOM[idx1].load(std::sync::atomic::Ordering::Relaxed) & bit1)
+        != 0
+        && (DISPLAY_WATCHED_MAPPED_CONS_BLOOM[idx2].load(std::sync::atomic::Ordering::Relaxed)
+            & bit2)
+            != 0
+    {
+        DISPLAY_WATCHED_MAPPED_CONS_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
+/// Thread-local count of `note_heap_write_slow` invocations (for tests verifying
+/// that JIT inline cons stores take the mapped-span slow barrier path).
+#[cfg(any(test, feature = "test-support"))]
+pub fn barrier_slow_calls_for_test() -> usize {
+    BARRIER_SLOW_CALLS.with(Cell::get)
 }
 
 /// The barrier's outlined part: build the record and ask the heap.
@@ -3140,6 +3245,89 @@ pub(crate) mod b13_test_hooks {
         slot: usize,
         value: TaggedValue,
     ) {
-        with_store_state(|store| note_heap_slot_write_in_store(store, owner, kind, slot, value));
+        with_store_state(|store| {
+            let _ = note_heap_slot_write_in_store(store, owner, kind, slot, value);
+        });
+    }
+}
+
+#[cfg(test)]
+mod mapped_display_cons_ordering_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    #[repr(C, align(16))]
+    struct AlignedCons(ConsCell);
+
+    /// Concurrent TSan stress test for the Dekker `SeqCst` fence pair and
+    /// post-store `Release`/`Acquire` epoch protocol between a writer running
+    /// `ConsCell::set_cdr` + `note_mapped_cons_write_post_store` and a reader
+    /// running `display_watched_mapped_cons_epoch` + `watch_mapped_display_cons_addr`
+    /// + `ConsCell::load_cdr` + epoch re-check.
+    #[test]
+    fn mapped_display_cons_post_store_epoch_never_caches_stale_value() {
+        const ITERS: i64 = 4_000;
+        let cell = Box::new(AlignedCons(ConsCell {
+            car: crate::tagged::header::ConsWord::new(TaggedValue::NIL),
+            cdr_or_next: crate::tagged::header::ConsCdrWord::new(TaggedValue::fixnum(0)),
+        }));
+        let raw_ptr = Box::into_raw(cell) as usize;
+        assert_eq!(raw_ptr & crate::tagged::value::TAG_MASK, 0);
+        let done = Arc::new(AtomicBool::new(false));
+        let done_writer = Arc::clone(&done);
+        let published_val = Arc::new(AtomicU64::new(0));
+        let published_writer = Arc::clone(&published_val);
+
+        let writer = std::thread::spawn(move || {
+            // SAFETY: `raw_ptr` is 16-byte aligned (`AlignedCons` starts with
+            // `ConsCell` at offset 0) and lives until after both threads join.
+            let owner = unsafe { TaggedValue::from_bits(raw_ptr | crate::tagged::value::TAG_CONS) };
+            for i in 1..=ITERS {
+                // SAFETY: `raw_ptr` points to the live boxed `ConsCell` and
+                // `set_cdr` uses atomic Release ordering.
+                unsafe { (*(raw_ptr as *const ConsCell)).set_cdr(TaggedValue::fixnum(i)) };
+                note_mapped_cons_write_post_store(owner);
+                published_writer.store(i as u64, Ordering::Release);
+            }
+            done_writer.store(true, Ordering::Release);
+        });
+
+        let mut cached_epoch = 0u64;
+        let mut cached_val = -1i64;
+        while !done.load(Ordering::Acquire) {
+            let e0 = display_watched_mapped_cons_epoch();
+            let min_visible = published_val.load(Ordering::Acquire) as i64;
+            watch_mapped_display_cons_addr(raw_ptr);
+            // SAFETY: `raw_ptr` points to the live boxed `ConsCell` and
+            // `load_cdr` reads atomically with Acquire ordering.
+            let observed = unsafe { (*(raw_ptr as *const ConsCell)).load_cdr() }
+                .as_fixnum()
+                .expect("fixnum cdr");
+            let e1 = display_watched_mapped_cons_epoch();
+            assert!(
+                observed >= min_visible,
+                "reader observed stale value {observed} after writer completed post-store publish {min_visible}"
+            );
+            if e0 == e1 {
+                cached_epoch = e0;
+                cached_val = observed;
+            }
+        }
+        writer.join().expect("writer thread joined");
+
+        // After the writer finishes all stores and post-store epoch bumps, a
+        // cached entry holding anything older than `ITERS` MUST have an epoch
+        // strictly behind the current epoch (never a stale Tier 2 hit).
+        let final_epoch = display_watched_mapped_cons_epoch();
+        if cached_val >= 0 && cached_val < ITERS {
+            assert!(
+                final_epoch > cached_epoch,
+                "stale cached value {cached_val} (< {ITERS}) must be invalidated by epoch ({cached_epoch} vs {final_epoch})"
+            );
+        }
+
+        // SAFETY: both threads have joined; reclaim the boxed `AlignedCons`.
+        let _ = unsafe { Box::from_raw(raw_ptr as *mut AlignedCons) };
     }
 }

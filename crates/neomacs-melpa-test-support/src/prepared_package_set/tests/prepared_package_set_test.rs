@@ -101,7 +101,124 @@ fn emacs_default_suffixes_leave_jka_compr_alone() {
 
     let startup = prepared.startup_elisp();
     assert!(!startup.contains("jka-compr"), "{startup}");
+    assert!(!startup.contains("bytecomp"), "{startup}");
+    assert!(!startup.contains("byte-opt"), "{startup}");
+    assert!(!startup.contains("cconv"), "{startup}");
     assert!(!startup.contains("load-suffixes"), "{startup}");
+}
+
+/// Narrowing `load-suffixes` to `.el` globally causes any runtime `byte-compile`
+/// call (for example `cl-generic`'s `cl--generic-compiler`, `cl-generic.el:694-706`,
+/// triggered when loading Magit) to autoload `bytecomp.el` and `byte-opt.el`
+/// uncompiled.  GNU's `bytecomp.el:6073-6090` and `byte-opt.el:2986-3001` then
+/// run their load-time `(eval-when-compile ...)` bootstrap blocks, compiling 13
+/// recursive compiler functions with the interpreted byte-compiler and printing
+/// `"compiling byte-optimize-lapcode...done"` into the echo area.  Preloading
+/// the editor's own precompiled `bytecomp`, `byte-opt`, and `cconv` before
+/// restricting `load-suffixes` eliminates that self-compilation while keeping
+/// every MELPA package file loaded from `.el` source.
+#[test]
+fn source_load_suffixes_preload_byte_compiler_before_restricting() {
+    let (root, package_dir) = fixture();
+    let prepared =
+        PreparedPackageSet::from_package_dir(("example", "1.2.3"), "example.el", package_dir)
+            .expect("describe prepared package")
+            .with_load_suffixes(LoadSuffixes::Source);
+    let _keep_tempdir_alive = root;
+
+    let startup = prepared.startup_elisp();
+    let restrict = startup
+        .find("load-suffixes '(\".el\")")
+        .unwrap_or_else(|| panic!("the source policy must restrict suffixes:\n{startup}"));
+    for feature in ["bytecomp", "byte-opt", "cconv"] {
+        let needle = format!("(require '{feature})");
+        let preload = startup
+            .find(&needle)
+            .unwrap_or_else(|| panic!("the source policy must preload {feature}:\n{startup}"));
+        assert!(
+            preload < restrict,
+            "{feature} must be preloaded before suffixes are restricted:\n{startup}"
+        );
+    }
+}
+
+/// Verify against the attested GNU 31.1 oracle that `LoadSuffixes::Source`
+/// loads the editor's own `bytecomp` / `byte-opt` / `cconv` from `.elc` (not
+/// `.el`), avoiding the load-time self-compilation in `bytecomp.el:6073-6090`
+/// and `byte-opt.el:2986-3001`, while still loading the prepared MELPA package
+/// itself from `.el` source.
+#[cfg(unix)]
+#[test]
+fn source_startup_uses_compiled_byte_compiler_without_self_compilation() {
+    let (root, package_dir) = fixture();
+    let prepared =
+        PreparedPackageSet::from_package_dir(("example", "1.2.3"), "example.el", package_dir)
+            .expect("describe prepared package")
+            .with_load_suffixes(LoadSuffixes::Source);
+    let startup = prepared
+        .write_startup_file(&root.path().join("launch"))
+        .expect("write startup file");
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
+    let home = root.path().join("home");
+    let tmp = root.path().join("tmp");
+    let runtime = root.path().join("runtime");
+    for directory in [&home, &tmp, &runtime] {
+        fs::create_dir_all(directory).expect("create canonical oracle roots");
+    }
+
+    let environment = neomacs_test_env::CanonicalEnvironment::package(
+        &home,
+        &tmp,
+        neomacs_test_env::PackagePaths {
+            scratch_root: root.path().to_path_buf(),
+            workspace_root: neomacs_infra::workspace_root(),
+            runtime_dir: runtime,
+            melpa_cache_root: root.path().to_path_buf(),
+        },
+    )
+    .expect("canonical package environment for the oracle probe");
+    let mut command = environment.command(&oracle);
+    command
+        .arg("--batch")
+        .arg("--quick")
+        .arg("--load")
+        .arg(&startup)
+        .arg("--eval")
+        .arg(
+            r#"(progn
+                 (byte-compile (lambda (x) (+ x 1)))
+                 (princ (format "bc=%s\nbo=%s\ncc=%s\nsuffixes=%S\n"
+                                (symbol-file 'byte-compile-form)
+                                (symbol-file 'byte-optimize-lapcode)
+                                (symbol-file 'cconv-closure-convert)
+                                load-suffixes)))"#,
+        );
+    for (name, value) in prepared.process_environment() {
+        command.env(name, value);
+    }
+    let output = command.output().expect("run the GNU oracle");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "GNU failed: {output:?}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    for prefix in ["bc=", "bo=", "cc="] {
+        let line = stdout
+            .lines()
+            .find(|line| line.starts_with(prefix))
+            .unwrap_or_else(|| panic!("missing {prefix} line in stdout:\n{stdout}"));
+        assert!(
+            line.ends_with(".elc"),
+            "expected precompiled .elc for {prefix}, got `{line}` (uncompiled .el triggers \
+             load-time self-compilation in bytecomp.el/byte-opt.el)"
+        );
+    }
+    assert!(
+        stdout.contains("suffixes=(\".el\")"),
+        "MELPA package loads must remain restricted to .el source:\n{stdout}"
+    );
 }
 
 /// A compressed GNU install turns the source policy into a decompression

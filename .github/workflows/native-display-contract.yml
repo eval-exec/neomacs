@@ -84,7 +84,7 @@ jobs:
       - name: Fractional input and gesture isolation
         run: cargo nextest run --locked -p neomacs-display-runtime --lib -E 'test(scroll_input)'
       - name: Build matching executable and runtime image
-        run: cargo xtask fresh-build --release
+        run: cargo xtask fresh-build --profile release-fast
       - name: macOS application Quit and confirmation policy
         if: runner.os == 'macOS'
         # Pure policy, transport and evaluator tests need no synthesized

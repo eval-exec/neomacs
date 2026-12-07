@@ -9,6 +9,18 @@ use crate::emacs_core::bytecode::ByteCodeFunctionExt;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::eval::subr_abi::SubrValueExt;
 use crate::emacs_core::jit::RuntimeStateTieringExt;
+
+/// GNU `safe_funcall` (`eval.c:3229-3242`) vs `dsafe__call` (`xdisp.c:3113-3142`).
+#[derive(Clone, Copy)]
+enum SafeCallPolicy {
+    /// `safe_funcall`: bind `inhibit-redisplay`, catch signals with `Qt`, no
+    /// `inhibit-quit`, no `redisplay_counter` abort.
+    Safe,
+    /// `dsafe__call`: bind `inhibit-redisplay` (and `inhibit-quit` when
+    /// requested), catch signals with `Qt`, and throw `top-level` if
+    /// `redisplay_counter` changed during the call.
+    DisplaySafe { inhibit_quit: bool },
+}
 /// The GC root that keeps an interpreted callable alive for one
 /// [`Context::apply_lambda`] call.
 #[derive(Clone, Copy)]
@@ -126,11 +138,76 @@ static TEST_NMJIT_POLL_RELOC_FUNC: std::sync::atomic::AtomicUsize =
 static TEST_NMJIT_POLL_RELOC_ARG0: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+#[cfg(all(test, feature = "jit"))]
+static TEST_NMJIT_FORCE_CALL_ERROR_AFTER: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(test, feature = "jit"))]
+static TEST_NMJIT_FORCE_GC_BEFORE_CALL: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Outcome of a Main-thread `nmjit` OSR attempt (`Slice 3.3b`).
+#[cfg(feature = "jit")]
+pub(crate) enum NmjitOsrMainRun {
+    /// Background compilation is in flight (or just enqueued); keep interpreting
+    /// and retry on a later back-edge wrap.
+    Pending,
+    /// OSR did not transfer (ineligible, prologue guard rejected before any
+    /// loop iteration, or era closed); latch `osr_tried` and stay interpreted.
+    NoTransfer,
+    /// Native OSR completed the bytecode frame and produced its return value.
+    Returned(Value),
+    /// Native OSR exited via a Lisp signal/throw/quit flow (propagated directly
+    /// with zero legacy TLS stash).
+    Flow(Flow),
+    /// Native OSR deopted mid-body with an exact frame-ful bytecode state.
+    DeoptAt {
+        pc: usize,
+        operands: Vec<Value>,
+        handler_depth: usize,
+        retry_allowed: bool,
+    },
+}
+
+#[cfg(feature = "jit")]
+enum NmjitMainRunResult {
+    Returned(Value),
+    Flow(Flow),
+    DeoptAt {
+        pc: usize,
+        operands: Vec<Value>,
+        handler_depth: usize,
+    },
+    EntryFallback,
+    /// Cold `maybe_quit()` ran Lisp before native entry pinned an anchor; the
+    /// previously-probed `dispatch` may have been retired and reclaimed, so we
+    /// never dereference it. Callers fall back cleanly with GC-relocated args
+    /// (and OSR allows retrying on a later back-edge wrap).
+    RetryAfterQuit,
+}
+
 impl Context {
     #[cfg(all(test, feature = "jit"))]
     pub(crate) fn arm_nmjit_poll_relocate_and_deopt_for_test(new_func: Value, new_arg0: Value) {
         TEST_NMJIT_POLL_RELOC_FUNC.store(new_func.bits(), std::sync::atomic::Ordering::Release);
         TEST_NMJIT_POLL_RELOC_ARG0.store(new_arg0.bits(), std::sync::atomic::Ordering::Release);
+    }
+
+    /// Arm a one-shot test fault that makes the `nth` `on_call` transition
+    /// return `NmjitCallStatus::Error` without setting `poll_flow` (`S3`
+    /// fail-closed regression test: verifies side effects never re-run).
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn arm_nmjit_force_call_error_after_for_test(calls_before_error: usize) {
+        TEST_NMJIT_FORCE_CALL_ERROR_AFTER
+            .store(calls_before_error, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Arm `count` full GC cycles inside `on_call`'s `maybe_quit()`-before-callee
+    /// window (after staging `callee`/`args` onto `bc_buf`, before `ctx.apply`),
+    /// testing `S2` rooting in the exact pre-`push_backtrace_frame` window.
+    #[cfg(all(test, feature = "jit"))]
+    pub(crate) fn arm_nmjit_force_gc_before_call_for_test(count: usize) {
+        TEST_NMJIT_FORCE_GC_BEFORE_CALL.store(count, std::sync::atomic::Ordering::Release);
     }
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
@@ -1954,11 +2031,20 @@ impl Context {
     #[inline(always)]
     #[doc(hidden)]
     pub fn unbind_suffix_to(&mut self, count: usize, result: EvalResult) -> EvalResult {
+        self.unbind_suffix_to_reporting_cleanup_exit(count, result)
+            .0
+    }
+
+    fn unbind_suffix_to_reporting_cleanup_exit(
+        &mut self,
+        count: usize,
+        result: EvalResult,
+    ) -> (EvalResult, bool) {
         self.pop_simple_specpdl_suffix(count);
         if self.specpdl.len() > count {
-            self.drain_unwind_to(count, result)
+            self.drain_unwind_to_reporting_cleanup_exit(count, result)
         } else {
-            result
+            (result, false)
         }
     }
 
@@ -1971,8 +2057,10 @@ impl Context {
         result: EvalResult,
     ) -> EvalResult {
         let mut quit_scope = super::specpdl::UnwindQuitScope::enter(self);
-        let result = quit_scope.context().unbind_suffix_to(count, result);
-        quit_scope.finish(result)
+        let (result, cleanup_exited_nonlocally) = quit_scope
+            .context()
+            .unbind_suffix_to_reporting_cleanup_exit(count, result);
+        quit_scope.finish_with_outcome(result, !cleanup_exited_nonlocally)
     }
 
     /// Pop entries from the top of the specpdl down toward COUNT while each
@@ -2000,8 +2088,13 @@ impl Context {
                 break;
             };
             match top {
-                SpecBinding::Let { sym_id, old_value } => {
-                    let (sym_id, old_value) = (*sym_id, *old_value);
+                SpecBinding::Let {
+                    display_dirty_on_unwind,
+                    sym_id,
+                    old_value,
+                } => {
+                    let (display_dirty_on_unwind, sym_id, old_value) =
+                        (*display_dirty_on_unwind, *sym_id, *old_value);
                     // GNU `do_one_unbind`'s SPECPDL_LET arm: decide and store
                     // on one slot.  The entry owns nothing (const-asserted
                     // beside `trivial_spec_binding_pop`), so retiring it is
@@ -2013,6 +2106,10 @@ impl Context {
                         .swap_plain_untrapped_value_id(sym_id, old_value.as_plain())
                         .is_some()
                     {
+                        debug_assert!(
+                            !display_dirty_on_unwind,
+                            "display-affecting symbols must refuse swap_plain_untrapped_value_id"
+                        );
                         // SAFETY: the top entry is this `Let`; see above.
                         unsafe { self.specpdl.set_len(self.specpdl.len() - 1) };
                         continue;
@@ -2026,6 +2123,10 @@ impl Context {
                         // A forwarder holding its own value: the typed store
                         // (P1.4 A4).
                         if self.pop_forwarded_let_cached(sym_id, old_value) {
+                            debug_assert!(
+                                !display_dirty_on_unwind,
+                                "display-affecting symbols must refuse pop_forwarded_let_cached"
+                            );
                             continue;
                         }
                         break;
@@ -2043,25 +2144,42 @@ impl Context {
                             old_value.get().unwrap_or(Value::NIL),
                         );
                     }
+                    if display_dirty_on_unwind {
+                        self.mark_redisplay_dirty_if_display_var_resolved(sym_id);
+                    }
                 }
                 // A buffer-local binding whose buffer's BLV cache still holds
                 // it, and a buffer-local default: one cons store (P1.4 A4).
                 SpecBinding::LetLocal {
+                    display_dirty_on_unwind,
                     sym_id,
                     old_value,
                     buffer_id,
                 } => {
-                    let (sym_id, old_value, buffer_id) = (*sym_id, *old_value, *buffer_id);
+                    let (display_dirty_on_unwind, sym_id, old_value, buffer_id) =
+                        (*display_dirty_on_unwind, *sym_id, *old_value, *buffer_id);
                     if self.pop_let_local_cached(sym_id, old_value, buffer_id) {
+                        debug_assert!(
+                            !display_dirty_on_unwind,
+                            "display-affecting symbols must refuse pop_let_local_cached"
+                        );
                         continue;
                     }
                     break;
                 }
                 SpecBinding::LetDefault {
-                    sym_id, old_value, ..
+                    display_dirty_on_unwind,
+                    sym_id,
+                    old_value,
+                    ..
                 } => {
-                    let (sym_id, old_value) = (*sym_id, *old_value);
+                    let (display_dirty_on_unwind, sym_id, old_value) =
+                        (*display_dirty_on_unwind, *sym_id, *old_value);
                     if self.pop_let_default_cached(sym_id, old_value) {
+                        debug_assert!(
+                            !display_dirty_on_unwind,
+                            "display-affecting symbols must refuse pop_let_default_cached"
+                        );
                         continue;
                     }
                     break;
@@ -2138,6 +2256,14 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn drain_unwind_to(&mut self, count: usize, result: EvalResult) -> EvalResult {
+        self.drain_unwind_to_reporting_cleanup_exit(count, result).0
+    }
+
+    fn drain_unwind_to_reporting_cleanup_exit(
+        &mut self,
+        count: usize,
+        result: EvalResult,
+    ) -> (EvalResult, bool) {
         // GNU eval.c `unbind_to(count, value)` carries VALUE through cleanup.
         // In Rust the value is not on the C stack/register root set, so keep
         // all heap payloads rooted while unwind-protect/watchers may allocate.
@@ -2161,9 +2287,9 @@ impl Context {
         }
         roots.finish();
         if let Some(flow) = cleanup_error {
-            return Err(flow);
+            return (Err(flow), true);
         }
-        result
+        (result, false)
     }
 
     /// Execute BODY and unwind every typed/Lisp cleanup it registers, even
@@ -2515,6 +2641,18 @@ impl Context {
     where
         A: Into<LispArgVec>,
     {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.apply_no_reentry_guard(function, args))
+    }
+
+    #[inline]
+    pub(crate) fn apply_no_reentry_guard<A>(&mut self, function: Value, args: A) -> EvalResult
+    where
+        A: Into<LispArgVec>,
+    {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "apply entered while Main is marked idle in read_char (#18052 S4)"
+        );
         let args = args.into();
         if self.named_bytecode_cell(function).is_some() {
             return self.apply_named_bytecode(function, args);
@@ -2532,41 +2670,125 @@ impl Context {
     /// `nil` is deliberately both the error sentinel and a valid callback
     /// result.  Callers that need a fallback use it in either case, exactly as
     /// GNU's `safe_calln` callers do.
+    /// GNU `safe_funcall` (`src/eval.c:3229-3242`): bind `inhibit-redisplay`
+    /// to `t`, install a catch-all `Qt` condition handler muting signals to
+    /// `nil`, and restore bindings on exit. Does NOT abort on a nested
+    /// `redisplay_counter` change (GNU reserves that for `dsafe__call` and
+    /// `call_debugger`).
     #[doc(hidden)]
     pub fn safe_funcall<A>(&mut self, function: Value, args: A) -> EvalResult
     where
         A: Into<LispArgVec>,
     {
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.safe_call_with_policy(SafeCallPolicy::Safe, function, args)
+        })
+    }
+
+    /// GNU `dsafe__call` / `dsafe_calln` / `dsafe_call1`
+    /// (`src/xdisp.c:3113-3167`): bind `inhibit-redisplay` to `t` (and
+    /// `inhibit-quit` to `t` when `inhibit_quit` is true), install a catch-all
+    /// `Qt` condition handler muting signals to `nil`, and if `redisplay_counter`
+    /// changed during the call (unconditionally, as in `src/xdisp.c:3127-3136`),
+    /// abort the interrupted outer redisplay to `top-level` before restoring
+    /// bindings.
+    #[doc(hidden)]
+    pub fn dsafe_call<A>(&mut self, inhibit_quit: bool, function: Value, args: A) -> EvalResult
+    where
+        A: Into<LispArgVec>,
+    {
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.safe_call_with_policy(SafeCallPolicy::DisplaySafe { inhibit_quit }, function, args)
+        })
+    }
+
+    fn safe_call_with_policy<A>(
+        &mut self,
+        policy: SafeCallPolicy,
+        function: Value,
+        args: A,
+    ) -> EvalResult
+    where
+        A: Into<LispArgVec>,
+    {
+        // GNU `dsafe__call` (`src/xdisp.c:3118-3119`): short-circuit to `nil`
+        // before binding when `inhibit-eval-during-redisplay` is non-nil.
+        static INHIBIT_EVAL_DURING_REDISPLAY: neovm_value::intern::WellKnown =
+            neovm_value::intern::WellKnown::InhibitEvalDuringRedisplay;
+        if matches!(policy, SafeCallPolicy::DisplaySafe { .. })
+            && self
+                .visible_variable_value_or_nil_by_id(INHIBIT_EVAL_DURING_REDISPLAY.id())
+                .is_truthy()
+        {
+            return Ok(Value::NIL);
+        }
         let specpdl_count = self.specpdl.len();
         self.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-redisplay"), Value::T)?;
+        let redisplay_counter_before = match policy {
+            SafeCallPolicy::Safe => None,
+            SafeCallPolicy::DisplaySafe { inhibit_quit } => {
+                if inhibit_quit {
+                    self.try_specbind_or_unwind_to(
+                        specpdl_count,
+                        intern("inhibit-quit"),
+                        Value::T,
+                    )?;
+                }
+                // GNU `dsafe__call` (`src/xdisp.c:3127`) captures
+                // `redisplay_counter` unconditionally (not gated on
+                // `redisplaying_p`).
+                Some(self.gnu_redisplay_counter())
+            }
+        };
         let condition_stack_base = self.condition_stack_len();
         let resume = ResumeTarget::SafeFuncall {
             condition_stack_base,
         };
         // GNU internal_condition_case_n installs Qt on the handler stack
-        // (eval.c:1782, 3239). This stops the search before outer handler-bind
-        // handlers and suppresses the ordinary signal debugger. The callback
-        // still observes its caller's inhibit-debugger binding, and GNU's
-        // debug-on-signal override remains effective (eval.c:2044).
+        // (eval.c:1782, 3239; xdisp.c:3130). This stops the search before outer
+        // handler-bind handlers and suppresses the ordinary signal debugger.
+        // The callback still observes its caller's inhibit-debugger binding,
+        // and GNU's debug-on-signal override remains effective (eval.c:2044).
         // The barrier is owned by this Context's mutator, as is condition_stack;
         // no Lisp state is shared with another concurrently executing Context.
         self.push_condition_frame(ConditionFrame::ConditionCase {
             conditions: Value::T,
             resume: resume.clone(),
         });
-        let result = self.apply(function, args);
+        let result = self.apply_no_reentry_guard(function, args);
         let result = self.dispatch_signal_result_if_needed(result);
         self.truncate_condition_stack(condition_stack_base);
         let result = match result.kinded() {
             Err(FlowKind::Signal(flow)) if flow.selected_resume().as_ref() == Some(&resume) => {
-                tracing::debug!(?flow, "error muted by safe_funcall");
+                match policy {
+                    SafeCallPolicy::Safe => tracing::debug!(?flow, "error muted by safe_funcall"),
+                    SafeCallPolicy::DisplaySafe { .. } => {
+                        tracing::debug!(?flow, "error muted by dsafe_call");
+                    }
+                }
                 Ok(Value::NIL)
             }
             other => other.map_err(Flow::from_kind),
         };
+        // GNU `dsafe__call` (`src/xdisp.c:3132-3136`): if a nested redisplay
+        // happened while this display-safe callback ran (e.g. via
+        // `recursive-edit` or `call_debugger`), abort the interrupted outer
+        // redisplay to `top-level` before restoring bindings.
+        let result = if result.is_ok()
+            && redisplay_counter_before.is_some_and(|before| self.gnu_redisplay_counter() != before)
+        {
+            Err(Flow::throw_with_symbols(
+                Value::symbol("top-level"),
+                Value::NIL,
+                self.symbol_mode(),
+            ))
+        } else {
+            result
+        };
         // GNU removes the condition handler before the callback's error is
-        // muted and before safe_funcall restores inhibit-redisplay
-        // (eval.c:1787-1788, 1794, 3241). Errors from this restoration escape.
+        // muted and before safe_funcall / dsafe__call restores its bindings
+        // (eval.c:1787-1788, 1794, 3241; xdisp.c:3138). Errors from this
+        // restoration escape.
         self.unbind_to_with_result(specpdl_count, result)
     }
 
@@ -2643,6 +2865,10 @@ impl Context {
     where
         A: Into<LispArgVec>,
     {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "apply_untraced entered while Main is marked idle in read_char (#18052 S4)"
+        );
         self.apply_internal(function, args.into(), false)
     }
 
@@ -2680,6 +2906,17 @@ impl Context {
     where
         A: Into<LispArgVec>,
     {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.funcall_general_inner(function, args))
+    }
+
+    fn funcall_general_inner<A>(&mut self, function: Value, args: A) -> EvalResult
+    where
+        A: Into<LispArgVec>,
+    {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "funcall_general entered while Main is marked idle in read_char (#18052 S4)"
+        );
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("funcall");
         let args = args.into();
         let bt_count = self.specpdl.len();
@@ -2722,18 +2959,69 @@ impl Context {
     /// `RefCell::borrow`, ZERO `Arc::clone`, ZERO `Arc::drop`). Ineligible
     /// callees return `None` in ONE `Acquire` load without staging arguments or
     /// calling out of line.
+    /// Per-callee check (`S1` / `S2`) verifying `'sqrt` still resolves to the
+    /// primitive `sqrt` subr with no compiler overrides or `debug-on-next-call`.
+    /// Unrelated `fset`/`defun`/`defalias`/`advice-add` mutations leave this
+    /// returning `true` without invalidating compiled `sqrt` leaves.
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn sqrt_primitive_active(&self) -> bool {
+        static SQRT_SYM: std::sync::OnceLock<neovm_value::intern::SymId> =
+            std::sync::OnceLock::new();
+        let sqrt_id = *SQRT_SYM.get_or_init(|| neovm_value::intern::intern("sqrt"));
+        !self.compiler_function_overrides_active()
+            && !self.obarray.debug_on_next_call_armed_fast()
+            && self
+                .obarray
+                .symbol_function_id(sqrt_id)
+                .and_then(|v| v.as_subr_id())
+                == Some(sqrt_id)
+    }
+
+    /// Cold open-era Bcall tier probe (`S4`) for
+    /// `Vm::resolve_interpreter_stack_call_target`. Kept out of line so
+    /// `run_loop` pays only the inline 1-byte `LazyGnuCode::nmjit_ssa_memo`
+    /// check for non-candidates.
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn probe_nmjit_bcall_tier(
+        &self,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+    ) -> crate::emacs_core::jit::parallel::NmjitBcallProbe {
+        use crate::emacs_core::jit::parallel::NmjitBcallProbe;
+        if !super::parallel_entry::owner_local::nmjit_enabled() {
+            bc_data.mark_nmjit_ssa_ineligible_memo();
+            return NmjitBcallProbe::Ineligible;
+        }
+        let Some(era) = self.cached_nmjit_era.as_deref() else {
+            return NmjitBcallProbe::Ineligible;
+        };
+        era.registry.probe_bcall_tier(bc_data)
+    }
+
     #[cfg(feature = "jit")]
     #[inline(always)]
     fn probe_nmjit_on_main(
         &self,
         bc_data: &super::super::bytecode::ByteCodeFunction,
     ) -> Option<crate::emacs_core::jit::parallel::NmjitLoopDispatch> {
-        if !super::parallel_entry::owner_local::nmjit_enabled() {
+        if !super::parallel_entry::owner_local::nmjit_enabled()
+            || bc_data.is_nmjit_ssa_ineligible_fast()
+        {
             return None;
         }
         let registry = &self.cached_nmjit_era.as_deref()?.registry;
+        // The worker compares the canonical clock, so record the canonical
+        // clock here too: Main's admission-header copy lags a redefinition
+        // an owner makes under its ticket, and a lagging enqueue epoch would
+        // discard every background compile until the header refreshes.
+        let fn_epoch_guard = Some((
+            self.obarray.function_epoch_word_ptr() as usize,
+            self.obarray.canonical_function_epoch(),
+        ));
         registry
-            .lookup_or_compile_loop_fast_on_main(bc_data)
+            .lookup_or_compile_loop_fast_on_main(bc_data, fn_epoch_guard)
             .ok()
             .flatten()
     }
@@ -2746,19 +3034,28 @@ impl Context {
     /// `SIGTERM` -> `kill-emacs`, and open-era `RingWaiter` / closing), or a
     /// static always-nonzero word while `throw-on-input` is bound
     /// (`while-no-input`) so circular lists interrupt identically to GNU.
+    /// Execute a compiled Main-thread `nmjit` dispatch (either function entry
+    /// or Main-side OSR, `Slice 3.1`–`Slice 3.3b`).
+    ///
+    /// Caller owns `bytecode_stack_position` charging (`run_nmjit_dispatch_on_main`
+    /// charges for a fresh call; `run_nmjit_osr_on_main` reuses the active
+    /// interpreter frame's charge).
     #[cfg(feature = "jit")]
     #[cold]
     #[inline(never)]
-    fn run_nmjit_dispatch_on_main(
+    fn execute_nmjit_main_dispatch(
         &mut self,
         dispatch: crate::emacs_core::jit::parallel::NmjitLoopDispatch,
         bc_data: &super::super::bytecode::ByteCodeFunction,
         args: &mut [Value],
         func_value: &mut Value,
-    ) -> Option<EvalResult> {
+        is_osr: bool,
+    ) -> NmjitMainRunResult {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
-            DeoptReason, NativeFrameAnchor, NmjitDeoptOut, NmjitExecutionWitness, NmjitPollContext,
+            DeoptReason, DirectCallResolve, DirectCallSpec, MAX_DIRECT_CALL_SLOTS,
+            NativeFrameAnchor, NmjitCallStatus, NmjitCodeRegistry, NmjitDeoptOut,
+            NmjitDirectCallEntry, NmjitExecutionWitness, NmjitLeafId, NmjitPollContext,
             NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, WorldBases, itu_invalidation_seq,
             resolve_deopt_frames_with_float_box,
         };
@@ -2819,34 +3116,62 @@ impl Context {
         // the interpreter's 256-iteration cadence (`N4`).
         static ALWAYS_POLL_ONE: u64 = 1;
 
-        // Read all open-era handles in one cache access BEFORE `maybe_quit()` (`N2`).
-        let (registry, waiter, turn_stats, active_native_anchors) = {
-            let era_cache = self.cached_nmjit_era.as_deref()?;
-            (
-                std::sync::Arc::clone(&era_cache.registry),
-                era_cache.ring_waiter.as_ref().map(std::sync::Arc::clone),
-                std::sync::Arc::clone(&era_cache.turn_stats),
-                std::sync::Arc::clone(&era_cache.active_native_anchors),
-            )
-        };
-        if !self.maybe_quit_hot_ok()
-            && let Err(flow) = self.maybe_quit()
+        // Per-callee `sqrt` primitive guard (`S1` + eval-depth/debugger parity):
+        // check BEFORE rooting `bc_buf` or entering native code. Unrelated
+        // `fset`/`defun`/`defalias`/`advice-add` leave `sqrt_primitive_active()`
+        // true; only redefining/advising `sqrt`, arming `debug-on-next-call`,
+        // or reaching `max-lisp-eval-depth` (where GNU's subr call increments
+        // `lisp_eval_depth`) falls back to the bytecode VM.
+        if dispatch.inlines_sqrt()
+            && (!self.sqrt_primitive_active() || self.depth >= self.max_depth)
         {
-            return Some(Err(flow));
+            return NmjitMainRunResult::EntryFallback;
         }
-        // Charge the bytecode frame stack budget identically to `Vm::execute`
-        // so deep recursion hits GNU's `"Bytecode stack overflow"` before
-        // entering native code or resuming mid-body (`R7`).
-        let Some(saved_bc_stack_pos) =
-            super::super::bytecode::vm::charge_bytecode_frame(self, bc_data.max_stack().get())
+        // Read all open-era handles in one cache access BEFORE `maybe_quit()` (`N2`).
+        let Some((registry, waiter, turn_stats, active_native_anchors)) =
+            self.cached_nmjit_era.as_deref().map(|era_cache| {
+                (
+                    std::sync::Arc::clone(&era_cache.registry),
+                    era_cache.ring_waiter.as_ref().map(std::sync::Arc::clone),
+                    std::sync::Arc::clone(&era_cache.turn_stats),
+                    std::sync::Arc::clone(&era_cache.active_native_anchors),
+                )
+            })
         else {
-            return Some(Err(signal(
-                "error",
-                vec![Value::string("Bytecode stack overflow")],
-            )));
+            return NmjitMainRunResult::EntryFallback;
+        };
+        // Cold `maybe_quit()` safety boundary: `maybe_quit()` can invoke
+        // arbitrary Lisp (e.g. signal handlers or hooks) that may call
+        // `defalias` + `(garbage-collect)` and reclaim `dispatch` BEFORE
+        // native code pins its `NativeFrameAnchor`. Root `*func_value` and
+        // `args` in `bc_buf` across `maybe_quit()`, write back any GC-moved
+        // values, then verify `dispatch.id()` is still active in `registry`
+        // (and `sqrt` guard still holds) before dereferencing `dispatch`
+        // (preserving `while-no-input` native execution while closing the UAF
+        // window completely).
+        let bc_data = if !self.maybe_quit_hot_ok() {
+            let q_base = self.bc_buf.len();
+            self.bc_buf.push(*func_value);
+            self.bc_buf.extend_from_slice(args);
+            let q_res = self.maybe_quit();
+            *func_value = self.bc_buf[q_base];
+            args.copy_from_slice(&self.bc_buf[q_base + 1..q_base + 1 + args.len()]);
+            self.bc_buf.truncate(q_base);
+            if let Err(flow) = q_res {
+                return NmjitMainRunResult::Flow(flow);
+            }
+            if !registry.is_leaf_active(dispatch.id())
+                || (dispatch.inlines_sqrt()
+                    && (!self.sqrt_primitive_active() || self.depth >= self.max_depth))
+            {
+                return NmjitMainRunResult::RetryAfterQuit;
+            }
+            func_value.get_bytecode_data().unwrap_or(bc_data)
+        } else {
+            bc_data
         };
         let _witness = NmjitExecutionWitness::BatonWorldTurn;
-        let poll_word_ptr = if self.throw_on_input_bound() {
+        let poll_word_ptr = if self.throw_on_input_bound() || !self.maybe_quit_hot_ok() {
             std::ptr::from_ref(&ALWAYS_POLL_ONE)
         } else {
             neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
@@ -2866,22 +3191,168 @@ impl Context {
         );
         rt.native_depth = 1;
 
-        // Root `func_value` and `args` in `Context::bc_buf` for the duration of
-        // the native call so any GC triggered during `on_poll` keeps caller
-        // operands alive AND updates them in place on moving GC (`R5`).
+        // Root `func_value`, `args`, and any `DirectCall` callee functions in
+        // `Context::bc_buf` for the duration of the native call so any GC
+        // triggered during `on_poll` / `on_call` keeps them alive AND updates
+        // them in place on moving GC (`R5` / `Slice 3.2c`).
         let saved_bc_buf = self.bc_buf.len();
         self.bc_buf.push(*func_value);
         self.bc_buf.extend_from_slice(args);
+
+        // SAFETY: `dispatch` came from `registry` in this live era, keeping its
+        // pinned `DirectCallSpec` slice valid for the entire native call.
+        let direct_specs: &[DirectCallSpec] = if dispatch.has_direct_calls() {
+            unsafe { dispatch.direct_call_specs() }
+        } else {
+            &[]
+        };
+        let direct_roots_base = self.bc_buf.len();
+        if !direct_specs.is_empty() {
+            self.bc_buf
+                .resize(direct_roots_base + direct_specs.len(), Value::NIL);
+        }
+        // Skip 256-byte zero-initialization on kernels without `DirectCall`
+        // slots (`S4`): initialize only `&mut direct_entries[..direct_specs.len()]`
+        // when `direct_specs` is non-empty.
+        let mut direct_entries =
+            std::mem::MaybeUninit::<[NmjitDirectCallEntry; MAX_DIRECT_CALL_SLOTS]>::uninit();
+
+        // `resolve` (#45 step 1): at a native entry a bound callee that is not
+        // compiled yet may be compiled (or queued) once as a `DirectCall`-only
+        // leaf (`CompileAtEntry`); inside a transition's
+        // `refresh_after_transition` only installed leaves are bound
+        // (`BindOnly`).
+        let populate_direct_calls =
+            |ctx: &mut Context,
+             reg: &NmjitCodeRegistry,
+             specs: &[DirectCallSpec],
+             entries: &mut [std::mem::MaybeUninit<NmjitDirectCallEntry>],
+             resolve: DirectCallResolve| {
+                if specs.is_empty() {
+                    return;
+                }
+                if ctx.compiler_function_overrides_active()
+                    || ctx.obarray.debug_on_next_call_armed_fast()
+                    || !ctx.maybe_quit_hot_ok()
+                    || ctx.depth.saturating_add(2) > ctx.max_depth
+                {
+                    for (i, entry) in entries[..specs.len()].iter_mut().enumerate() {
+                        entry.write(NmjitDirectCallEntry::EMPTY);
+                        ctx.bc_buf[direct_roots_base + i] = Value::NIL;
+                    }
+                    return;
+                }
+                for (i, spec) in specs.iter().enumerate() {
+                    let mut resolved = NmjitDirectCallEntry::EMPTY;
+                    let mut rooted = Value::NIL;
+                    if let neovm_value::symbol::FunctionCellSnapshot::Bound(callee_val) =
+                        ctx.obarray.function_cell_snapshot(spec.sym_id)
+                        && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
+                        && let Some(callee_bc) = callee_val.get_bytecode_data()
+                        && let Some(cd) = reg
+                            .probe_compiled_dispatch_lockfree(callee_bc)
+                            .filter(|cd| cd.is_direct_call_leaf())
+                            .or_else(|| reg.resolve_direct_call_target(callee_bc, resolve))
+                        && cd.is_direct_call_leaf()
+                        && (!cd.inlines_sqrt() || ctx.sqrt_primitive_active())
+                        && (spec.nargs as usize) >= cd.nargs()
+                        && (spec.nargs as usize) <= cd.max_args()
+                        && callee_bc.constants().len() >= cd.min_constants_len()
+                        && super::super::bytecode::vm::charge_frame_position(
+                            ctx.bytecode_stack_position,
+                            callee_bc.max_stack().get(),
+                        )
+                        .is_some()
+                    {
+                        rooted = callee_val;
+                        resolved = NmjitDirectCallEntry {
+                            entry: cd.entry_addr(),
+                            func_bits: callee_val.bits() as u64,
+                            consts_ptr: callee_bc.constants().as_ptr().cast::<u64>(),
+                            leaf_id: cd.id().get(),
+                        };
+                    }
+                    ctx.bc_buf[direct_roots_base + i] = rooted;
+                    entries[i].write(resolved);
+                }
+            };
+
+        let direct_entries_uninit_ptr: *mut std::mem::MaybeUninit<NmjitDirectCallEntry> =
+            direct_entries.as_mut_ptr().cast();
+        let direct_entries_ptr: *mut NmjitDirectCallEntry = direct_entries.as_mut_ptr().cast();
+        if !direct_specs.is_empty() {
+            // SAFETY: `direct_specs.len() <= MAX_DIRECT_CALL_SLOTS`; `populate_direct_calls`
+            // initializes every slot in `0..direct_specs.len()`.
+            let uninit_slice = unsafe {
+                std::slice::from_raw_parts_mut(direct_entries_uninit_ptr, direct_specs.len())
+            };
+            populate_direct_calls(
+                self,
+                &registry,
+                direct_specs,
+                uninit_slice,
+                DirectCallResolve::CompileAtEntry,
+            );
+            // SAFETY: `direct_entries[..direct_specs.len()]` was just initialized
+            // and stays pinned on this stack frame for the entire native call.
+            let init_slice =
+                unsafe { std::slice::from_raw_parts(direct_entries_ptr, direct_specs.len()) };
+            unsafe { rt.set_direct_calls(init_slice) };
+        }
+
+        let refresh_after_transition =
+            |ctx: &mut Context, reg: &NmjitCodeRegistry, rt_ref: &mut OwnerRuntimeV2| {
+                // Refresh caller's constants pointer from GC-rooted `bc_buf[saved_bc_buf]`
+                // so moving GC never leaves a stale `callee_constants_ptr` in native code.
+                if let Some(cur_bc) = ctx.bc_buf[saved_bc_buf].get_bytecode_data() {
+                    rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
+                }
+                // `B1`: If Lisp set `quit-flag` or bound `throw-on-input` inside
+                // a callee, `ctx.attention` is armed while `ASYNC_ATTENTION` is
+                // still 0. Force the next native poll slow AND clear direct-call
+                // slots so the very next call/back-edge honors `maybe_quit()`.
+                rt_ref.poll_word_ptr = if ctx.throw_on_input_bound() || !ctx.maybe_quit_hot_ok() {
+                    std::ptr::from_ref(&ALWAYS_POLL_ONE)
+                } else {
+                    neovm_value::quit::ASYNC_ATTENTION.main_poll_word_ptr()
+                };
+                if !direct_specs.is_empty() {
+                    // SAFETY: native code is suspended inside this synchronous
+                    // callback on Main, so `direct_entries` has exclusive access.
+                    let entries = unsafe {
+                        std::slice::from_raw_parts_mut(
+                            direct_entries_uninit_ptr,
+                            direct_specs.len(),
+                        )
+                    };
+                    populate_direct_calls(
+                        ctx,
+                        reg,
+                        direct_specs,
+                        entries,
+                        DirectCallResolve::BindOnly,
+                    );
+                }
+                // SAFETY: Main exclusively holds `BatonWorldTurn`.
+                unsafe { rt_ref.set_world_heap(std::ptr::from_mut(&mut *ctx.tagged_heap)) };
+            };
 
         let registry_ref = &*registry;
         let waiter_ref = waiter.as_deref();
         let turn_stats_ref = &*turn_stats;
         let active_native_anchors_ref = &active_native_anchors;
         let ctx_ptr: *mut Context = std::ptr::from_mut(self);
-        let mut poll_flow: Option<Flow> = None;
-        let mut local_poll_hits: u64 = 0;
+        // SAFETY: Main exclusively holds `BatonWorldTurn` and `ctx_ptr` is the
+        // sole provenance for `Context` across the native call; cleared before
+        // `bc_buf.truncate` below.
+        unsafe { rt.set_world_heap(std::ptr::from_mut(&mut *(*ctx_ptr).tagged_heap)) };
+        let transition_state: std::cell::RefCell<(Option<Flow>, u64, bool)> =
+            std::cell::RefCell::new((None, 0, false));
         let mut on_poll = |rt_ref: &mut OwnerRuntimeV2, _ret_pc: usize| -> NmjitPollStatus {
-            local_poll_hits = local_poll_hits.saturating_add(1);
+            {
+                let mut st = transition_state.borrow_mut();
+                st.1 = st.1.saturating_add(1);
+            }
             turn_stats_ref
                 .nmjit_poll_hits
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -2906,12 +3377,14 @@ impl Context {
             // `run_nmjit_dispatch_on_main` holds exclusive `&mut self` and no
             // other reference to `Context` exists during the native call.
             let ctx = unsafe { &mut *ctx_ptr };
+            rt_ref.clear_world_heap();
             // 1. Honor C-g / triple-C-g / `ProfilerTick` / handled `OsSignal` /
             //    `SIGTERM` (`kill-emacs`) / `throw-on-input` via canonical
             //    `maybe_quit()` (GNU `src/bytecode.c:864`). Continues natively
             //    on `Ok(())` (e.g., profiler sample tick or inhibited C-g).
             if let Err(flow) = ctx.maybe_quit() {
-                poll_flow = Some(flow);
+                transition_state.borrow_mut().0 = Some(flow);
+                refresh_after_transition(ctx, registry_ref, rt_ref);
                 return NmjitPollStatus::Deopt;
             }
             // If `maybe_quit_slow -> drain_pending_os_signals` (e.g. `SIGUSR1`
@@ -2922,12 +3395,14 @@ impl Context {
             if !ctx.maybe_quit_hot_ok()
                 && let Err(flow) = ctx.maybe_quit()
             {
-                poll_flow = Some(flow);
+                transition_state.borrow_mut().0 = Some(flow);
+                refresh_after_transition(ctx, registry_ref, rt_ref);
                 return NmjitPollStatus::Deopt;
             }
             if let Some(w) = waiter_ref {
                 let bits = w.load_bits();
                 if bits & RingWaiter::CLOSING_BIT != 0 {
+                    refresh_after_transition(ctx, registry_ref, rt_ref);
                     return NmjitPollStatus::Deopt;
                 }
                 if bits & RingWaiter::RING_WAITER_BIT != 0 {
@@ -2937,10 +3412,20 @@ impl Context {
                     // Main's compiled code and native `UserStackMap` roots live
                     // across ALL stops while Main is parked (`F1`).
                     if let Err(flow) = ctx.green_yield() {
-                        poll_flow = Some(flow);
+                        transition_state.borrow_mut().0 = Some(flow);
+                        refresh_after_transition(ctx, registry_ref, rt_ref);
                         return NmjitPollStatus::Deopt;
                     }
                 }
+            }
+            // Re-validate inlined `sqrt` after ANY poll (`S2`): another thread
+            // running during `green_yield()` (or Lisp inside `maybe_quit_slow`)
+            // may have redefined `'sqrt` or armed `debug-on-next-call`.
+            if dispatch.inlines_sqrt()
+                && (!ctx.sqrt_primitive_active() || ctx.depth >= ctx.max_depth)
+            {
+                refresh_after_transition(ctx, registry_ref, rt_ref);
+                return NmjitPollStatus::Deopt;
             }
             #[cfg(test)]
             {
@@ -2958,16 +3443,278 @@ impl Context {
                         // SAFETY: test passes a valid live `Value` bit pattern.
                         ctx.bc_buf[saved_bc_buf + 1] = unsafe { Value::from_bits(reloc_arg0) };
                     }
+                    refresh_after_transition(ctx, registry_ref, rt_ref);
                     return NmjitPollStatus::Deopt;
                 }
             }
+            refresh_after_transition(ctx, registry_ref, rt_ref);
             NmjitPollStatus::Continue
+        };
+        let mut on_call = |rt_ref: &mut OwnerRuntimeV2,
+                           _ret_pc: usize,
+                           callee: Value,
+                           call_args_slice: &[Value],
+                           out_result: &mut Value|
+         -> NmjitCallStatus {
+            // #45 step 1 (A): native code stores `slot_idx + 1` on a bound
+            // `DirectCall` leaf's `Fallback` edge right before this general
+            // call; take it first, so no later path in this activation sees
+            // it. Each activation has its own `OwnerRuntimeV2`, and a nested
+            // call inside `ctx.apply` runs on a fresh one, so the slot read
+            // here can only be this call's.
+            let fallback_slot = std::mem::replace(&mut rt_ref.direct_fallback_slot, 0);
+            transition_state.borrow_mut().2 = true;
+            turn_stats_ref
+                .nmjit_call_transitions
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            #[cfg(test)]
+            {
+                let rem =
+                    TEST_NMJIT_FORCE_CALL_ERROR_AFTER.load(std::sync::atomic::Ordering::Acquire);
+                if rem > 0 {
+                    if rem == 1 {
+                        TEST_NMJIT_FORCE_CALL_ERROR_AFTER
+                            .store(0, std::sync::atomic::Ordering::Release);
+                        return NmjitCallStatus::Error;
+                    }
+                    let _ = TEST_NMJIT_FORCE_CALL_ERROR_AFTER.compare_exchange(
+                        rem,
+                        rem - 1,
+                        std::sync::atomic::Ordering::AcqRel,
+                        std::sync::atomic::Ordering::Relaxed,
+                    );
+                }
+            }
+            let anchor = rt_ref.last_anchor();
+            // SAFETY: `anchor` was linked by `nmjit_call_general_rust` on Main.
+            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
+                transition_state.borrow_mut().0 = Some(signal(
+                    "error",
+                    vec![Value::string("nmjit: failed to pin native anchor for call")],
+                ));
+                return NmjitCallStatus::Error;
+            };
+            // SAFETY: `anchor` stays pinned until `_root_pin` drops.
+            let _root_pin =
+                unsafe { MainNativeAnchorRootGuard::push(active_native_anchors_ref, anchor) };
+            // SAFETY: synchronous Main callback; exclusive `&mut Context`.
+            let ctx = unsafe { &mut *ctx_ptr };
+            rt_ref.clear_world_heap();
+            // Charge the site's bound leaf for its `Fallback`: only a
+            // `DirectCall`-only leaf (#45 step 1) retires this way; a loop
+            // leaf bound as a `DirectCall` keeps the interpreter-entry rule,
+            // which does not count `Fallback`.
+            if let Some(slot_idx) = usize::try_from(fallback_slot)
+                .ok()
+                .and_then(|slot| slot.checked_sub(1))
+                && slot_idx < direct_specs.len()
+            {
+                // SAFETY: native code is suspended inside this synchronous
+                // callback; `direct_entries[..direct_specs.len()]` is
+                // initialized and `slot_idx` is in range.
+                let entry = unsafe { *direct_entries_ptr.add(slot_idx) };
+                if let Some(nz) = std::num::NonZeroU64::new(entry.leaf_id)
+                    && let Some(callee_bc) =
+                        ctx.bc_buf[direct_roots_base + slot_idx].get_bytecode_data()
+                {
+                    let _ = registry_ref
+                        .record_direct_call_fallback(NmjitLeafId::from_non_zero(nz), callee_bc);
+                }
+            }
+
+            // `S2`: Root `callee` and `call_args_slice` in `ctx.bc_buf` BEFORE
+            // `maybe_quit()` / depth / `ctx.apply` (which can trigger GC before
+            // `push_backtrace_frame` runs).
+            let call_roots_base = ctx.bc_buf.len();
+            ctx.bc_buf.push(callee);
+            ctx.bc_buf.extend_from_slice(call_args_slice);
+            // `B1`: GNU `src/bytecode.c:781` runs `maybe_quit()` before EVERY
+            // `Bcall`.
+            if !ctx.maybe_quit_hot_ok()
+                && let Err(flow) = ctx.maybe_quit()
+            {
+                ctx.bc_buf.truncate(call_roots_base);
+                transition_state.borrow_mut().0 = Some(flow);
+                refresh_after_transition(ctx, registry_ref, rt_ref);
+                return NmjitCallStatus::Signal;
+            }
+            #[cfg(test)]
+            if TEST_NMJIT_FORCE_GC_BEFORE_CALL
+                .fetch_update(
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Acquire,
+                    |n| n.checked_sub(1),
+                )
+                .is_ok()
+            {
+                ctx.gc_collect();
+            }
+            // `S1`: GNU `src/bytecode.c:783-788` signals
+            // `(error "Lisp nesting exceeds ‘max-lisp-eval-depth’")` on Bcall
+            // depth overflow (NOT `(excessive-lisp-nesting N)` from
+            // `enter_interpreted_eval_depth`).
+            if ctx.depth + 1 > ctx.max_depth {
+                let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                if let Err(flow) = vm.enter_published_bytecode_call_depth() {
+                    ctx.bc_buf.truncate(call_roots_base);
+                    transition_state.borrow_mut().0 = Some(flow);
+                    refresh_after_transition(ctx, registry_ref, rt_ref);
+                    return NmjitCallStatus::Signal;
+                }
+                vm.leave_bytecode_call_depth();
+            }
+            // Re-read GC-rooted (potentially moved during `maybe_quit`) callee
+            // and arguments from `ctx.bc_buf`.
+            let rooted_callee = ctx.bc_buf[call_roots_base];
+            let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
+            let res = ctx.apply(rooted_callee, call_args);
+            ctx.bc_buf.truncate(call_roots_base);
+            refresh_after_transition(ctx, registry_ref, rt_ref);
+            match res {
+                Ok(val) => {
+                    *out_result = val;
+                    NmjitCallStatus::Ok
+                }
+                Err(flow) => {
+                    transition_state.borrow_mut().0 = Some(flow);
+                    NmjitCallStatus::Signal
+                }
+            }
+        };
+        let mut on_resume_callee_deopt = |rt_ref: &mut OwnerRuntimeV2,
+                                          _ret_pc: usize,
+                                          slot_idx: usize,
+                                          call_args_slice: &[Value],
+                                          callee_deopt_out: &NmjitDeoptOut,
+                                          out_result: &mut Value|
+         -> NmjitCallStatus {
+            transition_state.borrow_mut().2 = true;
+            let anchor = rt_ref.last_anchor();
+            // SAFETY: `anchor` was linked by `nmjit_resume_callee_deopt_rust` on Main.
+            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
+                transition_state.borrow_mut().0 = Some(signal(
+                    "error",
+                    vec![Value::string(
+                        "nmjit: failed to pin native anchor for callee deopt resume",
+                    )],
+                ));
+                return NmjitCallStatus::Error;
+            };
+            // SAFETY: `anchor` stays pinned until `_root_pin` drops.
+            let _root_pin =
+                unsafe { MainNativeAnchorRootGuard::push(active_native_anchors_ref, anchor) };
+            // SAFETY: synchronous Main callback; exclusive `&mut Context`.
+            let ctx = unsafe { &mut *ctx_ptr };
+            rt_ref.clear_world_heap();
+            if slot_idx >= direct_specs.len() {
+                transition_state.borrow_mut().0 = Some(signal(
+                    "error",
+                    vec![Value::string(
+                        "nmjit: direct-call slot out of bounds on callee deopt resume",
+                    )],
+                ));
+                refresh_after_transition(ctx, registry_ref, rt_ref);
+                return NmjitCallStatus::Error;
+            }
+            // `S2`: Root `call_args_slice` in `ctx.bc_buf` BEFORE
+            // `resolve_deopt_frames_with_float_box` (which may allocate/GC).
+            let resume_roots_base = ctx.bc_buf.len();
+            ctx.bc_buf.extend_from_slice(call_args_slice);
+            // SAFETY: native code is suspended, reading `direct_entries[slot_idx]`.
+            let leaf_id_raw = unsafe { (*direct_entries_ptr.add(slot_idx)).leaf_id };
+            let callee_func_val = ctx.bc_buf[direct_roots_base + slot_idx];
+            let res = if let Some(nz) = std::num::NonZeroU64::new(leaf_id_raw)
+                && let Some(callee_bc) = callee_func_val.get_bytecode_data()
+                && let Some(desc) = registry_ref
+                    .deopt_desc_for_leaf(NmjitLeafId::from_non_zero(nz), callee_deopt_out.deopt_id)
+                && desc.resumable
+                && !desc.frames.is_empty()
+                && let Ok(frames) = unsafe {
+                    resolve_deopt_frames_with_float_box(
+                        &desc,
+                        0,
+                        callee_deopt_out,
+                        callee_func_val,
+                        |f| Ok(Value::make_float(f)),
+                    )
+                }
+                && frames.len() == 1
+            {
+                // Re-read post-GC rooted callee + args after float boxing.
+                let callee_func_val = ctx.bc_buf[direct_roots_base + slot_idx];
+                let callee_bc = callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
+                let _ = registry_ref
+                    .record_deopt_and_maybe_retire(NmjitLeafId::from_non_zero(nz), callee_bc);
+                let frame = &frames[0];
+                let bt_count = ctx.specpdl.len();
+                let callee_sym = Value::from_sym_id(direct_specs[slot_idx].sym_id);
+                let rooted_args = LispArgVec::from_slice(&ctx.bc_buf[resume_roots_base..]);
+                ctx.push_backtrace_frame(callee_sym, &rooted_args);
+                ctx.depth += 1;
+                let specpdl_base = ctx.specpdl.len();
+                let condition_stack_base = ctx.condition_stack.len();
+                let resumed = {
+                    let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                    vm.run_resumed_frame_latched(
+                        callee_bc,
+                        callee_func_val,
+                        frame.bytecode_pc,
+                        &frame.operands,
+                        frame.handler_depth as usize,
+                        &[],
+                        specpdl_base,
+                        condition_stack_base,
+                        true,
+                    )
+                };
+                ctx.depth -= 1;
+                ctx.finish_traced_call(bt_count, resumed)
+            } else {
+                // `S3`: `on_resume_callee_deopt` runs ONLY after a mid-body
+                // callee deopt (`deopt_id != 0 && reason != Fallback`) where
+                // the callee may already have mutated Lisp state. NEVER re-run
+                // the callee from pc 0 via `ctx.apply`; fail closed instead.
+                Err(signal(
+                    "error",
+                    vec![Value::string(
+                        "nmjit: mid-body callee deopt resume unavailable",
+                    )],
+                ))
+            };
+            ctx.bc_buf.truncate(resume_roots_base);
+            refresh_after_transition(ctx, registry_ref, rt_ref);
+            match res {
+                Ok(val) => {
+                    *out_result = val;
+                    NmjitCallStatus::Ok
+                }
+                Err(flow) => {
+                    transition_state.borrow_mut().0 = Some(flow);
+                    NmjitCallStatus::Signal
+                }
+            }
         };
         let mut poll_ctx = NmjitPollContext {
             on_poll: &mut on_poll,
+            on_call: Some(&mut on_call),
+            on_resume_callee_deopt: Some(&mut on_resume_callee_deopt),
             last_error: None,
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
+
+        // Publish OSR transfer visibility BEFORE entering native code so any
+        // concurrent Lisp callback (`on_poll -> green_yield` or `on_call`)
+        // observes the live OSR frame in `neomacs-parallel-stats`; rolled back
+        // below if the prologue rejects (`OsrEntryRejected`), dispatch errs, or
+        // an entry/header guard deopts before any loop progress occurs.
+        if is_osr {
+            turn_stats
+                .nmjit_osr_transfers
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            turn_stats
+                .nmjit_dispatches
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
 
         // SAFETY: `dispatch` came from `registry` in the live open era, Main
         // holds `BatonWorldTurn`, `rt` + `poll_ctx` + `world_bases` + `waiter`
@@ -2982,9 +3729,14 @@ impl Context {
                 args,
             )
         };
+        rt.clear_world_heap();
+        let direct_call_executed = rt.direct_call_executed != 0;
+        let osr_progress = rt.osr_progress != 0;
         drop(rt);
         drop(poll_ctx);
-        drop(on_poll);
+        let _ = (on_resume_callee_deopt, on_call, on_poll);
+        let (poll_flow, local_poll_hits, transition_call_occurred) = transition_state.into_inner();
+        let any_call_occurred = transition_call_occurred || direct_call_executed;
         // Write back GC-traced (potentially relocated) copies of `func_value`
         // and `args` BEFORE truncating `bc_buf` so any pc-0 fallback rerun or
         // mid-body resume after a moving GC during `on_poll` sees live post-GC
@@ -2995,7 +3747,36 @@ impl Context {
         self.bc_buf.truncate(saved_bc_buf);
         let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
 
-        if matches!(
+        let rollback_osr_witness = || {
+            turn_stats
+                .nmjit_osr_transfers
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            turn_stats
+                .nmjit_dispatches
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        };
+        if is_osr {
+            // Roll back `:nmjit-osr-transfers` unless native OSR actually
+            // completed (`Returned`/`ReturnedF64`), made in-body native
+            // progress (`osr_progress`: reached a back-edge `Poll` or
+            // completed a vector mutation), observed a safepoint poll, or
+            // executed a Lisp call. Entry-block or iteration-0 header-guard
+            // deopts never fire the witness vacuously.
+            let osr_executed = match outcome {
+                Ok(NmjitRunOutcome::Returned(_) | NmjitRunOutcome::ReturnedF64(_)) => true,
+                Ok(NmjitRunOutcome::Deopt) => {
+                    deopt_out.reason != DeoptReason::OsrEntryRejected as u32
+                        && (osr_progress || local_poll_hits > 0 || any_call_occurred)
+                }
+                Ok(NmjitRunOutcome::Signal | NmjitRunOutcome::Error) => {
+                    osr_progress || local_poll_hits > 0 || any_call_occurred || poll_flow.is_some()
+                }
+                Err(_) => false,
+            };
+            if !osr_executed {
+                rollback_osr_witness();
+            }
+        } else if matches!(
             outcome,
             Ok(NmjitRunOutcome::Returned(_) | NmjitRunOutcome::ReturnedF64(_))
         ) || local_poll_hits > 0
@@ -3005,19 +3786,19 @@ impl Context {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if let Some(flow) = poll_flow {
-            self.bytecode_stack_position = saved_bc_stack_pos;
-            return Some(Err(flow));
+            return NmjitMainRunResult::Flow(flow);
         }
         match outcome {
-            Ok(NmjitRunOutcome::Returned(result)) => {
-                self.bytecode_stack_position = saved_bc_stack_pos;
-                Some(Ok(result))
-            }
+            Ok(NmjitRunOutcome::Returned(result)) => NmjitMainRunResult::Returned(result),
             Ok(NmjitRunOutcome::ReturnedF64(f)) => {
-                self.bytecode_stack_position = saved_bc_stack_pos;
-                Some(Ok(Value::make_float(f)))
+                NmjitMainRunResult::Returned(Value::make_float(f))
             }
             Ok(NmjitRunOutcome::Deopt) => {
+                if is_osr && deopt_out.reason == DeoptReason::OsrEntryRejected as u32 {
+                    // OSR prologue rejected before executing any loop
+                    // instruction (zero side effects).
+                    return NmjitMainRunResult::EntryFallback;
+                }
                 // Count only real runtime deopts (excluding `InterruptOrClosing`
                 // and `Fallback`/arity fallbacks) toward per-source retirement
                 // and negative caching (`R6` / `S4`).
@@ -3040,7 +3821,7 @@ impl Context {
                     // SAFETY: `deopt_out` was populated by the just-returned
                     // `nmjit` frame; Main holds BatonWorldTurn and may box any
                     // `UnboxedF64SpillSlot` via `Value::make_float`.
-                    if let Ok(frames) = unsafe {
+                    if let Ok(mut frames) = unsafe {
                         resolve_deopt_frames_with_float_box(
                             &desc,
                             0,
@@ -3050,33 +3831,176 @@ impl Context {
                         )
                     } && frames.len() == 1
                     {
-                        let frame = &frames[0];
-                        let specpdl_base = self.specpdl.len();
-                        let condition_stack_base = self.condition_stack.len();
-                        let mut vm = super::super::bytecode::Vm::from_context(self);
-                        let resumed = vm.run_resumed_frame_latched(
-                            bc_data,
-                            *func_value,
-                            frame.bytecode_pc,
-                            &frame.operands,
-                            frame.handler_depth as usize,
-                            &[],
-                            specpdl_base,
-                            condition_stack_base,
-                            true,
-                        );
-                        self.bytecode_stack_position = saved_bc_stack_pos;
-                        return Some(resumed);
+                        let frame = frames.remove(0);
+                        return NmjitMainRunResult::DeoptAt {
+                            pc: frame.bytecode_pc,
+                            operands: frame.operands,
+                            handler_depth: frame.handler_depth as usize,
+                        };
                     }
                 }
+                if is_osr {
+                    // Hard invariant (`Slice 3.3b`): every OSR in-body deopt
+                    // MUST carry a resumable frame; never silently fall back
+                    // and re-execute loop iterations.
+                    debug_assert!(
+                        false,
+                        "nmjit OSR in-body deopt without resumable frame (deopt_id={}, reason={})",
+                        deopt_out.deopt_id, deopt_out.reason
+                    );
+                    return NmjitMainRunResult::Flow(signal(
+                        "error",
+                        vec![Value::string(
+                            "nmjit: OSR mid-body deopt resume unavailable",
+                        )],
+                    ));
+                }
+                // `S3`: If any Lisp call already ran during this native frame,
+                // never fall back to pc 0 and re-execute side effects; fail
+                // closed if mid-body resume could not reconstruct the frame.
+                if any_call_occurred {
+                    return NmjitMainRunResult::Flow(signal(
+                        "error",
+                        vec![Value::string(
+                            "nmjit: mid-body deopt resume unavailable after call",
+                        )],
+                    ));
+                }
                 // Pure pc-0 deopt (Slice 3.1 `N3`, prologue arity fallback, or
-                // frameless fallback): restore stack charge and re-run from pc 0.
-                self.bytecode_stack_position = saved_bc_stack_pos;
-                None
+                // frameless fallback): caller restores stack charge and re-runs
+                // from pc 0.
+                NmjitMainRunResult::EntryFallback
             }
-            Ok(NmjitRunOutcome::Error) | Err(_) => {
-                self.bytecode_stack_position = saved_bc_stack_pos;
-                None
+            Ok(NmjitRunOutcome::Error | NmjitRunOutcome::Signal) | Err(_) => {
+                // `S3`: Never map an `Error`/`Signal` native exit to fallback
+                // (which would silently re-run from pc 0 after side effects);
+                // always fail closed.
+                NmjitMainRunResult::Flow(signal(
+                    "error",
+                    vec![Value::string("nmjit: unrecoverable native execution error")],
+                ))
+            }
+        }
+    }
+
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    fn run_nmjit_dispatch_on_main(
+        &mut self,
+        dispatch: crate::emacs_core::jit::parallel::NmjitLoopDispatch,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+        args: &mut [Value],
+        func_value: &mut Value,
+    ) -> Option<EvalResult> {
+        // Charge the bytecode frame stack budget identically to `Vm::execute`
+        // so deep recursion hits GNU's `"Bytecode stack overflow"` before
+        // entering native code or resuming mid-body (`R7`).
+        let Some(saved_bc_stack_pos) =
+            super::super::bytecode::vm::charge_bytecode_frame(self, bc_data.max_stack().get())
+        else {
+            return Some(Err(signal(
+                "error",
+                vec![Value::string("Bytecode stack overflow")],
+            )));
+        };
+        let result = self.execute_nmjit_main_dispatch(dispatch, bc_data, args, func_value, false);
+        let out = match result {
+            NmjitMainRunResult::Returned(val) => Some(Ok(val)),
+            NmjitMainRunResult::Flow(flow) => Some(Err(flow)),
+            NmjitMainRunResult::DeoptAt {
+                pc,
+                operands,
+                handler_depth,
+            } => {
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
+                let specpdl_base = self.specpdl.len();
+                let condition_stack_base = self.condition_stack.len();
+                let mut vm = super::super::bytecode::Vm::from_context(self);
+                let resumed = vm.run_resumed_frame_latched(
+                    bc_data,
+                    *func_value,
+                    pc,
+                    &operands,
+                    handler_depth,
+                    &[],
+                    specpdl_base,
+                    condition_stack_base,
+                    true,
+                );
+                Some(resumed)
+            }
+            NmjitMainRunResult::EntryFallback | NmjitMainRunResult::RetryAfterQuit => None,
+        };
+        self.bytecode_stack_position = saved_bc_stack_pos;
+        out
+    }
+
+    /// Look up or compile and run a Main-side `nmjit` OSR entry at loop header
+    /// `(target_pc, self.bc_buf.len() - frame_base)` (`Slice 3.3b`).
+    ///
+    /// Probes the OSR registry BEFORE copying `bc_buf[frame_base..]` so
+    /// `Pending`/`Ineligible` back-edge wraps perform zero heap allocation.
+    /// Called ONLY from Main's `Vm::nmjit_osr_transfer` (`!OWNER`).
+    #[cfg(feature = "jit")]
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn run_nmjit_osr_on_main(
+        &mut self,
+        bc_data: &super::super::bytecode::ByteCodeFunction,
+        target_pc: usize,
+        frame_base: usize,
+        func_value: &mut Value,
+    ) -> NmjitOsrMainRun {
+        use crate::emacs_core::jit::parallel::NmjitOsrProbe;
+
+        let Some(registry) = self
+            .cached_nmjit_era
+            .as_deref()
+            .map(|era| std::sync::Arc::clone(&era.registry))
+        else {
+            return NmjitOsrMainRun::NoTransfer;
+        };
+        let snapshot_len = self.bc_buf.len().saturating_sub(frame_base);
+        // Canonical clock, as for the loop guard (`probe_nmjit_on_main`).
+        let enqueued_function_epoch = Some((
+            self.obarray.function_epoch_word_ptr() as usize,
+            self.obarray.canonical_function_epoch(),
+        ));
+        let dispatch = match registry.lookup_or_compile_osr_on_main(
+            bc_data,
+            target_pc,
+            snapshot_len,
+            enqueued_function_epoch,
+        ) {
+            Ok(NmjitOsrProbe::Compiled(d)) => d,
+            Ok(NmjitOsrProbe::Pending) => return NmjitOsrMainRun::Pending,
+            Ok(NmjitOsrProbe::Ineligible) | Err(_) => return NmjitOsrMainRun::NoTransfer,
+        };
+        if snapshot_len != dispatch.nargs()
+            || bc_data.constants().len() < dispatch.min_constants_len()
+        {
+            return NmjitOsrMainRun::NoTransfer;
+        }
+        let mut snapshot: Vec<Value> = self.bc_buf[frame_base..].to_vec();
+        match self.execute_nmjit_main_dispatch(dispatch, bc_data, &mut snapshot, func_value, true) {
+            NmjitMainRunResult::Returned(val) => NmjitOsrMainRun::Returned(val),
+            NmjitMainRunResult::Flow(flow) => NmjitOsrMainRun::Flow(flow),
+            NmjitMainRunResult::RetryAfterQuit => NmjitOsrMainRun::Pending,
+            NmjitMainRunResult::EntryFallback => NmjitOsrMainRun::NoTransfer,
+            NmjitMainRunResult::DeoptAt {
+                pc,
+                operands,
+                handler_depth,
+            } => {
+                let bc_data = func_value.get_bytecode_data().unwrap_or(bc_data);
+                let retry_allowed = !registry.is_osr_entry_cached(bc_data, target_pc, snapshot_len);
+                NmjitOsrMainRun::DeoptAt {
+                    pc,
+                    operands,
+                    handler_depth,
+                    retry_allowed,
+                }
             }
         }
     }
@@ -3294,13 +4218,22 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn apply1(&mut self, function: Value, arg0: Value) -> EvalResult {
+        self.with_redisplay_lisp_reentry(|ctx| ctx.apply1_no_reentry_guard(function, arg0))
+    }
+
+    #[inline(never)]
+    pub(crate) fn apply1_no_reentry_guard(&mut self, function: Value, arg0: Value) -> EvalResult {
+        debug_assert!(
+            !self.quit_requested.is_idle_in_read_char(),
+            "apply1 entered while Main is marked idle in read_char (#18052 S4)"
+        );
         #[cfg(feature = "jit")]
         if function.veclike_type() == Some(VecLikeType::ByteCode) {
             return self.apply1_bytecode::<true>(function, arg0);
         }
         let mut args = LispArgVec::new();
         args.push(arg0);
-        self.apply(function, args)
+        self.apply_no_reentry_guard(function, args)
     }
 
     /// The byte-code in DESIGNATOR's function cell, when DESIGNATOR is a
@@ -3345,6 +4278,10 @@ impl Context {
         designator: Value,
         args: LispArgVec,
     ) -> EvalResult {
+        self.apply_named_bytecode_inner(designator, args)
+    }
+
+    fn apply_named_bytecode_inner(&mut self, designator: Value, args: LispArgVec) -> EvalResult {
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("apply");
         self.maybe_quit_before_gc()?;
         self.enter_interpreted_eval_depth()?;
@@ -3810,11 +4747,21 @@ impl Context {
         &mut self,
         bc_data: &super::super::bytecode::ByteCodeFunction,
         args: &[Value; 2],
-        function: Value,
+        mut function: Value,
     ) -> EvalResult {
         if self.legacy_jit_withdrawn() {
+            let mut bc_data = bc_data;
+            let mut two = *args;
+            if let Some(dispatch) = self.probe_nmjit_on_main(bc_data) {
+                if let Some(res) =
+                    self.run_nmjit_dispatch_on_main(dispatch, bc_data, &mut two, &mut function)
+                {
+                    return res;
+                }
+                bc_data = function.get_bytecode_data().unwrap_or(bc_data);
+            }
             let mut vm = super::super::bytecode::Vm::from_context(self);
-            return vm.execute_with_func_value(bc_data, LispArgVec::from_slice(args), function);
+            return vm.execute_with_func_value(bc_data, LispArgVec::from_slice(&two), function);
         }
         use crate::emacs_core::jit::cache;
         if let Some((leaf, nonrest, has_rest)) = cache::armed_leaf_for_stack_call(bc_data, 2) {
@@ -4066,6 +5013,15 @@ impl Context {
         args: impl Into<LispArgVec>,
     ) -> EvalResult {
         let args = args.into();
+        self.funcall_general_with_root_inner(root, function, args)
+    }
+
+    fn funcall_general_with_root_inner(
+        &mut self,
+        root: CallableRoot<'_>,
+        function: Value,
+        args: LispArgVec,
+    ) -> EvalResult {
         match function.kind() {
             ValueKind::Veclike(VecLikeType::ByteCode) => {
                 // get_bytecode_data returns a reference into the GC-managed

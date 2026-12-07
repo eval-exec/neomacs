@@ -292,6 +292,9 @@ fn proc_filter_t_suspend_resume_and_exit_parity() {
     // - If the child exits and `status_notify` runs while `filter == t`, GNU
     //   skips `read_process_output` and closes `p->infd`, so a later
     //   `set-process-filter` delivers no held bytes.
+    // `process-status` can report exit before notification (process.c:1187-1202).
+    // Keep the exited child's filter at t until its default sentinel writes
+    // to the buffer, so the snapshot does not depend on which event ran first.
     let form = r##"
 (let* ((dir (or (getenv "NEOVM_ORACLE_TEST_TMPDIR") temporary-file-directory))
        (flag (expand-file-name "neo-pft-ready" dir)))
@@ -338,8 +341,9 @@ fn proc_filter_t_suspend_resume_and_exit_parity() {
            (unwind-protect
                (progn
                  (let ((deadline (+ (float-time) 10.0)))
-                   (while (and (eq (process-status p) 'run) (< (float-time) deadline))
-                     (accept-process-output p 0.1)))
+                   (while (and (with-current-buffer buf (zerop (buffer-size)))
+                               (< (float-time) deadline))
+                     (accept-process-output nil 0.1)))
                  (let ((st-before (process-status p))
                        (buf-before (with-current-buffer buf (buffer-string))))
                    (set-process-filter p nil)

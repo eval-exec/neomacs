@@ -46,38 +46,61 @@ fn retire(owner: Mutator<'_>) {
 // Their admission retry contracts are audited independently of these histories.
 mod contended {
     use super::*;
+    use std::time::Instant;
 
+    const RETRY_DEADLINE: Duration = Duration::from_secs(60);
+
+    #[track_caller]
     pub(super) fn retry<T>(mut f: impl FnMut() -> Result<T, RendezvousError>) -> T {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match f() {
                 Ok(value) => return value,
-                Err(RendezvousError::Busy) => thread::yield_now(),
-                Err(error) => panic!("cons protocol: {error:?}"),
+                Err(RendezvousError::Busy) if Instant::now() < deadline => thread::yield_now(),
+                Err(RendezvousError::Busy) => panic!(
+                    "cons protocol retry timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(error) => panic!("cons protocol at {caller}: {error:?}"),
             }
         }
     }
+    #[track_caller]
     pub(super) fn retry_registration<T>(mut f: impl FnMut() -> Result<T, RegistrationError>) -> T {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match f() {
                 Ok(value) => return value,
-                Err(RegistrationError::Busy) => thread::yield_now(),
-                Err(error) => panic!("cons registration: {error:?}"),
+                Err(RegistrationError::Busy) if Instant::now() < deadline => thread::yield_now(),
+                Err(RegistrationError::Busy) => panic!(
+                    "cons registration retry timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(error) => panic!("cons registration at {caller}: {error:?}"),
             }
         }
     }
+    #[track_caller]
     pub(super) fn activate<'era>(
         mut permit: MutatorPermit<'era>,
         heap: HeapIdentity,
         id: u64,
     ) -> Mutator<'era> {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match permit.activate(heap, id) {
                 Ok(owner) => return owner,
-                Err(failure) if failure.reason == RegistrationError::Busy => {
+                Err(failure)
+                    if failure.reason == RegistrationError::Busy && Instant::now() < deadline =>
+                {
                     permit = failure.into_permit();
                     thread::yield_now();
                 }
-                Err(failure) => panic!("activate cons owner: {:?}", failure.reason),
+                Err(failure) if failure.reason == RegistrationError::Busy => panic!(
+                    "activate cons owner timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("activate cons owner at {caller}: {:?}", failure.reason),
             }
         }
     }
@@ -87,39 +110,63 @@ mod contended {
     ) -> R {
         super::run_body(owner.run_access_after_resume_drain().unwrap(), body)
     }
+    #[track_caller]
     pub(super) fn apply(mut image: ResumeGcImage<'_, '_>) {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match image.apply() {
                 Ok(()) => return,
-                Err(failure) if failure.reason == RendezvousError::Busy => {
+                Err(failure)
+                    if failure.reason == RendezvousError::Busy && Instant::now() < deadline =>
+                {
                     image = failure.into_image();
                     thread::yield_now();
                 }
-                Err(failure) => panic!("restore cons owner: {:?}", failure.reason),
+                Err(failure) if failure.reason == RendezvousError::Busy => panic!(
+                    "restore cons owner timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("restore cons owner at {caller}: {:?}", failure.reason),
             }
         }
     }
+    #[track_caller]
     pub(super) fn complete(mut stopped: AllStopped<'_>) {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match stopped.complete() {
                 Ok(()) => return,
-                Err(failure) if failure.reason == RendezvousError::Busy => {
+                Err(failure)
+                    if failure.reason == RendezvousError::Busy && Instant::now() < deadline =>
+                {
                     stopped = failure.into_stopped();
                     thread::yield_now();
                 }
-                Err(failure) => panic!("complete cons stop: {:?}", failure.reason),
+                Err(failure) if failure.reason == RendezvousError::Busy => panic!(
+                    "complete cons stop timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("complete cons stop at {caller}: {:?}", failure.reason),
             }
         }
     }
+    #[track_caller]
     pub(super) fn retire(mut owner: Mutator<'_>) {
+        let caller = std::panic::Location::caller();
+        let deadline = Instant::now() + RETRY_DEADLINE;
         loop {
             match owner.retire_rooted(&[]) {
                 Ok(()) => return,
-                Err(failure) if failure.reason == RendezvousError::Busy => {
+                Err(failure)
+                    if failure.reason == RendezvousError::Busy && Instant::now() < deadline =>
+                {
                     owner = failure.into_owner();
                     thread::yield_now();
                 }
-                Err(failure) => panic!("retire cons owner: {:?}", failure.reason),
+                Err(failure) if failure.reason == RendezvousError::Busy => panic!(
+                    "retire cons owner timed out on Busy after {RETRY_DEADLINE:?} at {caller}"
+                ),
+                Err(failure) => panic!("retire cons owner at {caller}: {:?}", failure.reason),
             }
         }
     }
@@ -233,6 +280,19 @@ pub enum ConsAllocationCase {
     OwnerConsReserveReclaimBusyRequeuesForLaterApply,
     OwnerConsReserveReclaimPoisonedAllocatorRequeues,
     OwnerConsReserveReclaimRefusesWrongThread,
+    OwnerConsReserveDetachedCarveCloseAndPacingFold,
+    OwnerConsReserveDetachedExhaustionAndKeeperReturnFoldsPacing,
+    OwnerConsReserveOpenDetachedRunRefusesCollectionWithPublication,
+    OwnerConsReserveDetachedMultithreadedCarveStopGrantProtocol,
+    OwnerConsReserveCrossEraSameRegistrationEmptyBookRefusesVerify,
+    OwnerConsReserveKeeperFullWalkReturnInvalidatesPreStopClosedBook,
+    OwnerConsReserveBatchGrantPerOwnerOutcomesAndRetireReclaim,
+    OwnerConsReserveYoungLogRefusalRewindsTailAndRecordsNoLease,
+    OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce,
+    OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell,
+    OwnerConsReserveDrainForFinishReclaimsClosedAndRejectsLiveOrStaleProof,
+    OwnerConsReserveBatchGrantRefusesBusyBeforeFoldWhenIncrementalActive,
+    OwnerConsReserveGrantPreservesRememberedMembershipAcrossSerialAndTableWrites,
 }
 
 impl ConsAllocationCase {
@@ -289,6 +349,19 @@ impl ConsAllocationCase {
         Self::OwnerConsReserveReclaimBusyRequeuesForLaterApply,
         Self::OwnerConsReserveReclaimPoisonedAllocatorRequeues,
         Self::OwnerConsReserveReclaimRefusesWrongThread,
+        Self::OwnerConsReserveDetachedCarveCloseAndPacingFold,
+        Self::OwnerConsReserveDetachedExhaustionAndKeeperReturnFoldsPacing,
+        Self::OwnerConsReserveOpenDetachedRunRefusesCollectionWithPublication,
+        Self::OwnerConsReserveDetachedMultithreadedCarveStopGrantProtocol,
+        Self::OwnerConsReserveCrossEraSameRegistrationEmptyBookRefusesVerify,
+        Self::OwnerConsReserveKeeperFullWalkReturnInvalidatesPreStopClosedBook,
+        Self::OwnerConsReserveBatchGrantPerOwnerOutcomesAndRetireReclaim,
+        Self::OwnerConsReserveYoungLogRefusalRewindsTailAndRecordsNoLease,
+        Self::OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce,
+        Self::OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell,
+        Self::OwnerConsReserveDrainForFinishReclaimsClosedAndRejectsLiveOrStaleProof,
+        Self::OwnerConsReserveBatchGrantRefusesBusyBeforeFoldWhenIncrementalActive,
+        Self::OwnerConsReserveGrantPreservesRememberedMembershipAcrossSerialAndTableWrites,
     ];
 }
 
@@ -531,12 +604,81 @@ pub(crate) fn run_cons_allocation_test<K, W>(
         ConsAllocationCase::OwnerConsReserveGrantsOnlyConsStorage => {
             owner_reserve_cases::owner_cons_reserve_grants_only_cons_storage(roots_era);
         }
+        ConsAllocationCase::OwnerConsReserveDetachedExhaustionAndKeeperReturnFoldsPacing => {
+            owner_reserve_cases::owner_cons_reserve_detached_exhaustion_and_keeper_return_folds_pacing(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveOpenDetachedRunRefusesCollectionWithPublication => {
+            owner_reserve_cases::owner_cons_reserve_open_detached_run_refuses_collection_with_publication(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveDetachedMultithreadedCarveStopGrantProtocol => {
+            owner_reserve_cases::owner_cons_reserve_detached_multithreaded_carve_stop_grant_protocol(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveCrossEraSameRegistrationEmptyBookRefusesVerify => {
+            owner_reserve_cases::owner_cons_reserve_cross_era_same_registration_empty_book_refuses_verify(
+                roots_era,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveKeeperFullWalkReturnInvalidatesPreStopClosedBook => {
+            owner_reserve_cases::owner_cons_reserve_keeper_full_walk_return_invalidates_pre_stop_closed_book(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveBatchGrantPerOwnerOutcomesAndRetireReclaim => {
+            owner_reserve_cases::owner_cons_reserve_batch_grant_per_owner_outcomes_and_retire_reclaim(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveYoungLogRefusalRewindsTailAndRecordsNoLease => {
+            owner_reserve_cases::owner_cons_reserve_young_log_refusal_rewinds_tail_and_records_no_lease(
+                roots_era,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveDetachedPacingTriggersShouldCollectAndFoldsOnce => {
+            owner_reserve_cases::owner_cons_reserve_detached_pacing_triggers_should_collect_and_folds_once(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveBatchGrantFoldsAccruedSerialFactsAndYoungShell => {
+            owner_reserve_cases::owner_cons_reserve_batch_grant_folds_accrued_serial_facts_and_young_shell(
+                roots_era,
+                world_roots,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveDrainForFinishReclaimsClosedAndRejectsLiveOrStaleProof => {
+            owner_reserve_cases::owner_cons_reserve_drain_for_finish_reclaims_closed_and_rejects_live_or_stale_proof(
+                roots_era,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveBatchGrantRefusesBusyBeforeFoldWhenIncrementalActive => {
+            owner_reserve_cases::owner_cons_reserve_batch_grant_refuses_busy_before_fold_when_incremental_active(
+                roots_era,
+            );
+        }
+        ConsAllocationCase::OwnerConsReserveGrantPreservesRememberedMembershipAcrossSerialAndTableWrites => {
+            owner_reserve_cases::owner_cons_reserve_grant_preserves_remembered_membership_across_serial_and_table_writes(
+                roots_era,
+                world_roots,
+            );
+        }
         ConsAllocationCase::OwnerConsReserveTwoIdleStopsHoldNoReserve
         | ConsAllocationCase::OwnerConsReservePacingChargesCarvedCellsAndSubtractsTheOpenTail
         | ConsAllocationCase::OwnerConsReserveTheCapIsAReserveMiss
         | ConsAllocationCase::OwnerConsReserveTwoOwnersCarveDisjointRunsWithoutMovingTheHeapWindow
         | ConsAllocationCase::OwnerConsReserveAMovedBlockTailIsNotRewound
-        | ConsAllocationCase::OwnerConsReserveAnOldStoreKeepsTheOwnerConsAndTheUnrootedConsIsReclaimed => {
+        | ConsAllocationCase::OwnerConsReserveAnOldStoreKeepsTheOwnerConsAndTheUnrootedConsIsReclaimed
+        | ConsAllocationCase::OwnerConsReserveDetachedCarveCloseAndPacingFold => {
             owner_reserve_cases::owner_cons_reserve_existing_cons_case(case, roots_era, world_roots);
         }
     }

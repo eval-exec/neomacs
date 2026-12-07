@@ -180,7 +180,7 @@ fn check_case(backend: GuiBackend, editor: Editor, case: StartupCase) {
         Editor::Gnu => neomacs_test_oracle::gnu::gnu_oracle().executable_path(),
         Editor::Neomacs => std::env::var_os("NEOMACS_GUI_TEST_BINARY")
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target/release/neomacs")),
+            .unwrap_or_else(|| root.join("target/release-fast/neomacs")),
     };
     let mut plan = GuiTestPlan::new(
         backend,

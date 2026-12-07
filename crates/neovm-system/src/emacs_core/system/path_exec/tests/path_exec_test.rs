@@ -49,7 +49,7 @@ fn installed_prefix_resolves_to_the_versioned_archlib() {
 #[test]
 fn build_tree_without_libexec_falls_back_to_the_executable_directory() {
     let dir = tempdir().expect("tempdir");
-    let release = dir.path().join("target/release");
+    let release = dir.path().join("target/release-fast");
     std::fs::create_dir_all(&release).expect("stage build tree");
 
     let resolved = path_exec_for_executable(&release.join("neomacs"));

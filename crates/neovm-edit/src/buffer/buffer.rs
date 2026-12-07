@@ -1287,6 +1287,54 @@ pub fn variable_affects_display_by_sym_id(sym_id: SymId) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether `slot` backs a display-affecting buffer variable.
+///
+/// Computed once as a 64-bit mask from [`BUFFER_SLOT_INFO`] and
+/// [`variable_affects_display_by_sym_id`] so hot slot writes check display
+/// relevance in a single bit test.
+#[inline]
+pub fn buffer_slot_affects_display(slot: BufferSlot) -> bool {
+    static DISPLAY_SLOT_MASK: OnceLock<u64> = OnceLock::new();
+    let mask = *DISPLAY_SLOT_MASK.get_or_init(|| {
+        const { assert!(BUFFER_SLOT_COUNT <= 64) };
+        let mut bits = 0u64;
+        for info in BUFFER_SLOT_INFO {
+            if variable_affects_display_by_sym_id(intern(info.name)) {
+                bits |= 1u64 << (info.offset.index() as u32);
+            }
+        }
+        bits
+    });
+    (mask & (1u64 << (slot.index() as u32))) != 0
+}
+
+/// Whether a `let` bind/unwind/thread-switch transition on `sym_id` must call
+/// `invalidate_redisplay()` (derived from
+/// [`neovm_value::display_vocab::WindowLayoutVariable::invalidates_redisplay_on_let`]).
+pub fn variable_invalidates_redisplay_on_let_by_sym_id(sym_id: SymId) -> bool {
+    use strum::VariantArray;
+
+    static LET_INVALIDATING_BY_SYM: OnceLock<Box<[bool]>> = OnceLock::new();
+    LET_INVALIDATING_BY_SYM
+        .get_or_init(|| {
+            let mut entries: Vec<bool> = Vec::new();
+            for &var in neovm_value::display_vocab::WindowLayoutVariable::VARIANTS {
+                if !var.invalidates_redisplay_on_let() {
+                    continue;
+                }
+                let index = var.sym_id().to_raw() as usize;
+                if entries.len() <= index {
+                    entries.resize(index + 1, false);
+                }
+                entries[index] = true;
+            }
+            entries.into_boxed_slice()
+        })
+        .get(sym_id.to_raw() as usize)
+        .copied()
+        .unwrap_or(false)
+}
+
 /// Neomacs stores per-buffer slots in a compact Rust table, but GNU exposes
 /// their C `struct buffer` order through `buffer-local-variables`: it walks
 /// from `name_` through `cursor_in_non_selected_windows_` and prepends each
@@ -2422,6 +2470,14 @@ pub struct Buffer {
     /// Phase 10D wires the bitmap up; Phase 10A-C only used the
     /// always-local arm.
     pub(crate) local_flags: u64,
+    /// Monotonic per-buffer write epoch bumped ONLY when a display-affecting
+    /// buffer slot, `local_flags` bit, or `local_var_alist` binding is mutated
+    /// on this buffer (or on whole-buffer local reset/kill/unscoped `slots_mut`).
+    /// Non-display buffer-local writes (`font-lock-*`, `treesit-*`,
+    /// `syntax-ppss-*`, etc.) leave this epoch untouched so
+    /// `DisplayVarFingerprintMemo` Tier 2 stays warm across edits. Derived
+    /// runtime invalidation state (not dumped).
+    display_var_write_epoch: u64,
     /// Overlays attached to the buffer.
     pub(crate) overlays: OverlayList,
     /// GNU `BUF_OVERLAY_MODIFF`: incremented when live overlay ranges or
@@ -2569,6 +2625,14 @@ pub struct Buffer {
     /// Phase 10D wires the bitmap up; Phase 10A-C only used the
     /// always-local arm.
     pub(crate) local_flags: u64,
+    /// Monotonic per-buffer write epoch bumped ONLY when a display-affecting
+    /// buffer slot, `local_flags` bit, or `local_var_alist` binding is mutated
+    /// on this buffer (or on whole-buffer local reset/kill/unscoped `slots_mut`).
+    /// Non-display buffer-local writes (`font-lock-*`, `treesit-*`,
+    /// `syntax-ppss-*`, etc.) leave this epoch untouched so
+    /// `DisplayVarFingerprintMemo` Tier 2 stays warm across edits. Derived
+    /// runtime invalidation state (not dumped).
+    display_var_write_epoch: u64,
     /// Overlays attached to the buffer.
     pub(crate) overlays: OverlayList,
     /// GNU `BUF_OVERLAY_MODIFF`: incremented when live overlay ranges or
@@ -2638,6 +2702,8 @@ pub(crate) struct AutomaticCompositionKey {
     props_tick: i64,
     table: usize,
     syntax_table: usize,
+    category_table: usize,
+    char_table_tick: u64,
 }
 
 /// Everything the visible-range composition scan reads: the text and its
@@ -2706,6 +2772,10 @@ impl Buffer {
             &mut self.slots[slot.index()],
             &mut other.slots[slot.index()],
         );
+        if buffer_slot_affects_display(slot) {
+            self.bump_display_var_write_epoch();
+            other.bump_display_var_write_epoch();
+        }
     }
 
     fn swap_owned_text_state_with(&mut self, other: &mut Self) {
@@ -2896,6 +2966,7 @@ impl Buffer {
             // through to `Context::buffer_defaults` until a write or
             // `make-local-variable` flips the bit.
             local_flags: 0,
+            display_var_write_epoch: 0,
             overlays: OverlayList::new(),
             overlay_modified_tick: 1,
             overlay_digest_cache: std::cell::Cell::new(None),
@@ -2935,6 +3006,7 @@ impl Buffer {
             modtime_size: parts.modtime_size,
             slots: parts.slots,
             local_flags: parts.local_flags,
+            display_var_write_epoch: 0,
             overlays: parts.overlays,
             overlay_modified_tick: parts.overlay_modified_tick,
             overlay_digest_cache: std::cell::Cell::new(None),
@@ -2966,8 +3038,29 @@ impl Buffer {
     /// this method and must use [`LocalVariableBindings::retain_bindings`],
     /// which cannot leave the derived index stale.
     #[doc(hidden)]
-    pub fn replace_local_var_alist(&mut self, alist: SetInternalAlist) {
+    pub fn replace_local_var_alist(&mut self, resolved_sym: SymId, alist: SetInternalAlist) {
         self.local_var_alist.replace_alist(alist.into_value());
+        if variable_affects_display_by_sym_id(resolved_sym) {
+            self.bump_display_var_write_epoch();
+        }
+    }
+
+    #[inline]
+    pub fn display_var_write_epoch(&self) -> u64 {
+        self.display_var_write_epoch
+    }
+
+    #[inline]
+    pub fn bump_display_var_write_epoch(&mut self) {
+        self.display_var_write_epoch = self.display_var_write_epoch.wrapping_add(1);
+    }
+
+    #[inline]
+    pub fn set_slot(&mut self, slot: BufferSlot, value: Value) {
+        self.slots[slot.index()] = value;
+        if buffer_slot_affects_display(slot) {
+            self.bump_display_var_write_epoch();
+        }
     }
 
     pub fn slot_values_snapshot(&self) -> [Value; BUFFER_SLOT_COUNT] {
@@ -3093,6 +3186,7 @@ impl Buffer {
         self.name = Value::NIL;
         self.local_var_alist.replace_alist(Value::NIL);
         self.local_flags = 0;
+        self.bump_display_var_write_epoch();
         self.keymap = Value::NIL;
         self.overlays.delete_all_overlays();
         // GNU free_buffer_text releases bytes, not MODIFF/SAVE_MODIFF.
@@ -3144,6 +3238,9 @@ impl Buffer {
             self.local_flags |= bit;
         } else {
             self.local_flags &= !bit;
+        }
+        if buffer_slot_affects_display(slot) {
+            self.bump_display_var_write_epoch();
         }
     }
 
@@ -3254,8 +3351,10 @@ impl Buffer {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn set_multibyte_value(&mut self, v: bool) {
         self.text.set_multibyte(v);
-        self.slots[BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS.index()] =
-            if v { Value::T } else { Value::NIL };
+        self.set_slot(
+            BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS,
+            if v { Value::T } else { Value::NIL },
+        );
     }
 
     // -- Point queries -------------------------------------------------------
@@ -4778,6 +4877,7 @@ impl Buffer {
         self.set_accessible_region_anchors_unchecked(start, end);
         // Clamp point into the new accessible region.
         self.goto_emacs_byte_pos(self.point_emacs_byte_pos());
+        crate::emacs_core::indent::invalidate_current_column();
     }
 
     #[cfg(feature = "test-support")]
@@ -4819,6 +4919,7 @@ impl Buffer {
             snapshot.end_anchor(),
         );
         self.goto_emacs_byte_pos(self.point_emacs_byte_pos());
+        crate::emacs_core::indent::invalidate_current_column();
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -4835,6 +4936,7 @@ impl Buffer {
             self.text_anchor_for_emacs_byte_pos(self.total_emacs_byte_end_pos()),
         );
         self.goto_emacs_byte_pos(self.point_emacs_byte_pos());
+        crate::emacs_core::indent::invalidate_current_column();
     }
 
     /// # Safety
@@ -5313,6 +5415,8 @@ impl Buffer {
             props_tick: self.props_modified_tick(),
             table: composition_function_table.bits(),
             syntax_table: self.slots[BUFFER_SLOT_SYNTAX_TABLE.index()].bits(),
+            category_table: self.slots[BUFFER_SLOT_CATEGORY_TABLE.index()].bits(),
+            char_table_tick: neovm_value::value::char_table_write_tick(),
         };
         if let Some((cached_key, spans)) = self.automatic_composition_cache.borrow().as_ref()
             && *cached_key == key
@@ -5546,6 +5650,8 @@ impl Buffer {
             self.slots[info.offset.index()] = value;
             if info.local_flags_idx >= 0 {
                 self.set_slot_local_flag(info.offset, true);
+            } else if buffer_slot_affects_display(info.offset) {
+                self.bump_display_var_write_epoch();
             }
             return;
         }
@@ -5557,12 +5663,15 @@ impl Buffer {
             return;
         }
         self.local_var_alist.set(sym_id, value);
+        if variable_affects_display_by_sym_id(sym_id) {
+            self.bump_display_var_write_epoch();
+        }
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn set_buffer_local_void_by_sym_id(&mut self, sym_id: SymId) {
         if let Some(info) = lookup_buffer_slot_by_sym_id(sym_id) {
-            self.slots[info.offset.index()] = Value::NIL;
+            self.set_slot(info.offset, Value::NIL);
             return;
         }
         if sym_id == buffer_undo_list_sym() {
@@ -5571,6 +5680,9 @@ impl Buffer {
             return;
         }
         self.local_var_alist.remove(sym_id);
+        if variable_affects_display_by_sym_id(sym_id) {
+            self.bump_display_var_write_epoch();
+        }
     }
 
     /// Drop a per-buffer binding. Returns the previous binding if
@@ -5587,6 +5699,9 @@ impl Buffer {
         }
         let existing = self.local_var_alist.value(sym_id)?;
         self.local_var_alist.remove(sym_id);
+        if variable_affects_display_by_sym_id(sym_id) {
+            self.bump_display_var_write_epoch();
+        }
         Some(RuntimeBindingValue::Bound(existing))
     }
 
@@ -5710,6 +5825,7 @@ impl Buffer {
             obarray.reset_blv_cache_to_default(id);
             BindingRetention::Drop
         });
+        self.bump_display_var_write_epoch();
 
         // GNU `reset_buffer_local_variables` also clears the
         // buffer's local keymap (`buffer.c:1337`).
@@ -6167,7 +6283,12 @@ pub mod jit_layout {
         "the current-buffer designator must use the null pointer niche"
     );
     #[doc(hidden)]
-    pub const BUFFER_MANAGER_CURRENT_OFFSET: usize = std::mem::offset_of!(BufferManager, current);
+    pub const BUFFER_MANAGER_CURRENT_OFFSET: usize =
+        std::mem::offset_of!(BufferManager, current_nz);
+    const _: () = assert!(
+        std::mem::size_of::<Option<std::num::NonZeroU64>>() == WORD,
+        "current_nz must use the zero niche"
+    );
     /// `BufferManager::current_raw`: the current buffer's id as one `u64`,
     /// 0 for none.
     #[doc(hidden)]
@@ -6273,17 +6394,19 @@ pub mod jit_layout {
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn current_buffer_ptr_via_walk(manager: &BufferManager) -> Option<*const Buffer> {
-        let (tag_off, payload_off, none_tag) = current_option_layout()?;
         let (ptr_off, len_off) = slots_vec_offsets()?;
         let base = std::ptr::from_ref(manager).cast::<u8>();
         // SAFETY: every offset below is `offset_of!` or a validated probe on
         // this very type, so each read is inside `manager`.
         unsafe {
-            let current = base.add(BUFFER_MANAGER_CURRENT_OFFSET);
-            if current.add(tag_off).cast::<u64>().read_unaligned() == none_tag {
+            let raw = base
+                .add(BUFFER_MANAGER_CURRENT_OFFSET)
+                .cast::<u64>()
+                .read_unaligned();
+            if raw == 0 {
                 return None;
             }
-            let id = current.add(payload_off).cast::<u64>().read_unaligned() as usize;
+            let id = raw as usize;
             let storage = base
                 .add(BUFFER_MANAGER_STORAGE_PTR_OFFSET)
                 .cast::<*const u8>()
@@ -6411,8 +6534,17 @@ impl LiveBuffers {
 #[repr(C)]
 pub struct BufferManager {
     storage_ptr: NonNull<BufferStorage>,
-    /// Written only by `set_current_id`, along with the raw id and pointer.
-    current: Option<BufferId>,
+    /// Written only by `set_current_id`, along with `current_id_shared`,
+    /// `current_raw`, and `current_ptr`. Together with `current_id_shared`
+    /// this occupies the exact 16 bytes previously held by `Option<BufferId>`,
+    /// preserving `offset_of!(BufferManager, current_raw)` and `Context`'s
+    /// pinned ABI layout (#18052 r9 Item 1).
+    current_nz: Option<std::num::NonZeroU64>,
+    /// Per-owner live current-buffer id cell (`0` = none), updated exclusively
+    /// by `set_current_id` so the cold `quit_pending()` slow path reads the
+    /// active owner's live current buffer without caching or aliasing
+    /// `&mut BufferManager`.
+    current_id_shared: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Zero means there is no current buffer; real ids begin at one.
     current_raw: u64,
     /// Points into a stable live-buffer allocation, or is null for no selection.
@@ -6428,8 +6560,12 @@ pub struct BufferManager {
 #[repr(C)]
 pub struct BufferManager {
     pub(crate) storage_ptr: NonNull<BufferStorage>,
-    /// Written only by `set_current_id`, along with the raw id and pointer.
-    current: Option<BufferId>,
+    /// Written only by `set_current_id`, along with `current_id_shared`,
+    /// `current_raw`, and `current_ptr`.
+    current_nz: Option<std::num::NonZeroU64>,
+    /// Per-owner live current-buffer id cell (`0` = none), updated exclusively
+    /// by `set_current_id` (#18052 r9 Item 1).
+    current_id_shared: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// Zero means there is no current buffer; real ids begin at one.
     pub(crate) current_raw: u64,
     /// Points into a stable live-buffer allocation, or is null for no selection.
@@ -6606,12 +6742,12 @@ impl TryFrom<BufferManager> for OwnedBufferStorageParts {
         match manager {
             BufferManager {
                 backing: BufferBacking::Standalone(storage),
-                current,
+                current_nz,
                 ..
             } => Ok(Self {
                 storage,
                 selection: BufferSelection {
-                    current,
+                    current: current_nz.map(|nz| BufferId(nz.get())),
                     owner: PhantomData,
                 },
             }),
@@ -6638,7 +6774,8 @@ impl From<OwnedBufferStorageParts> for BufferManager {
         let storage_ptr = unsafe { NonNull::new_unchecked(storage.get()) };
         let mut manager = Self {
             storage_ptr,
-            current: None,
+            current_nz: None,
+            current_id_shared: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             current_raw: 0,
             current_ptr: None,
             backing: BufferBacking::Standalone(storage),
@@ -6661,12 +6798,14 @@ static_assertions::assert_impl_all!(BufferManager: fmt::Debug);
 static_assertions::assert_impl_all!(BufferStorage: fmt::Debug);
 static_assertions::assert_impl_all!(BufferSelection: fmt::Debug);
 const _: () = assert!(std::mem::offset_of!(BufferManager, storage_ptr) == 0);
+const _: () = assert!(std::mem::offset_of!(BufferManager, current_raw) == 24);
+static_assertions::assert_eq_size!(BufferManager, [usize; 8]);
 
 impl fmt::Debug for BufferManager {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BufferManager")
             .field("storage", &self.storage_ptr)
-            .field("current", &self.current)
+            .field("current", &self.current_id_opt())
             .field("backing", &self.backing)
             .finish()
     }
@@ -6706,6 +6845,13 @@ impl Deref for BufferManager {
 }
 
 impl BufferStorage {
+    /// Read-only lookup of a live buffer for the cold live quit-poll hook
+    /// (`neovm-eval`, #18052 r9 Item 1).
+    #[doc(hidden)]
+    #[inline]
+    pub fn buffer_for_quit_poll(&self, id: BufferId) -> Option<&Buffer> {
+        self.buffers.get(&id)
+    }
     /// O(buffers) identities covered by the ordinary native root walk, with
     /// no interval enumeration. Killed buffers never supply this proof.
     #[doc(hidden)]
@@ -6819,12 +6965,13 @@ impl Clone for BufferManager {
         };
         let mut clone = Self {
             storage_ptr,
-            current: None,
+            current_nz: None,
+            current_id_shared: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             current_raw: 0,
             current_ptr: None,
             backing,
         };
-        clone.set_current_id(self.current);
+        clone.set_current_id(self.current_id_opt());
         clone
     }
 }
@@ -7037,7 +7184,8 @@ impl BufferManager {
         let storage_ptr = unsafe { NonNull::new_unchecked(storage.get()) };
         Self {
             storage_ptr,
-            current: None,
+            current_nz: None,
+            current_id_shared: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             current_raw: 0,
             current_ptr: None,
             backing: BufferBacking::Standalone(storage),
@@ -7054,12 +7202,12 @@ impl BufferManager {
         match self {
             Self {
                 backing: BufferBacking::Standalone(storage),
-                current,
+                current_nz,
                 ..
             } => Ok((
                 storage,
                 BufferSelection {
-                    current,
+                    current: current_nz.map(|nz| BufferId(nz.get())),
                     owner: PhantomData,
                 },
             )),
@@ -7084,7 +7232,8 @@ impl BufferManager {
     ) -> Self {
         let mut manager = Self {
             storage_ptr,
-            current: None,
+            current_nz: None,
+            current_id_shared: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             current_raw: 0,
             current_ptr: None,
             backing: BufferBacking::Leased {
@@ -7149,7 +7298,7 @@ impl BufferManager {
         name: &str,
         inhibit_buffer_hooks: bool,
     ) -> BufferId {
-        let current = self.current;
+        let current = self.current_id_opt();
         let hooks = if inhibit_buffer_hooks {
             BufferCreationHooks::Inhibited
         } else {
@@ -7208,7 +7357,7 @@ impl BufferManager {
             return Ok(());
         }
 
-        let selected = self.current;
+        let selected = self.current_id_opt();
         if selected == Some(current_id) {
             self.set_current_id(None);
         }
@@ -7335,7 +7484,7 @@ impl BufferManager {
             let mut fresh = Buffer::new(id, name_value, self.saved_point_before_command.clone());
             fresh.set_last_name_value(name_value);
             if let Some(default_directory) = self
-                .current
+                .current_id_opt()
                 .and_then(|current| self.buffers.get(&current))
                 .and_then(|current| current.buffer_local_value("default-directory"))
             {
@@ -7479,7 +7628,7 @@ impl BufferManager {
                 buffer.slots[slot.index()].is_nil()
             };
             if unset {
-                buffer.slots[slot.index()] = value;
+                buffer.set_slot(slot, value);
             }
         }
     }
@@ -7525,19 +7674,51 @@ impl BufferManager {
         self.storage_mut().buffers.get_mut(&id)
     }
 
+    /// Internal helper decoding `current_nz` as `Option<BufferId>`.
+    #[inline(always)]
+    fn current_id_opt(&self) -> Option<BufferId> {
+        self.current_nz.map(|nz| BufferId(nz.get()))
+    }
+
+    /// Return the live per-owner current-buffer id atomic (`0` = none) and the
+    /// backing `BufferStorage` provenance root for read-only cold-path lookups
+    /// (`neovm-eval` live quit-poll hook, #18052 r9 Item 1).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn live_quit_poll_parts(
+        &self,
+    ) -> (
+        NonNull<BufferStorage>,
+        std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) {
+        (
+            self.storage_ptr,
+            std::sync::Arc::clone(&self.current_id_shared),
+        )
+    }
+
+    /// Per-owner live current-buffer id cell identity (`Arc::ptr_eq` uniquely
+    /// identifies this `BufferManager` / `Context`).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn current_id_shared(&self) -> &std::sync::Arc<std::sync::atomic::AtomicU64> {
+        &self.current_id_shared
+    }
+
     /// Return the current buffer id.
     #[inline]
     pub fn current_buffer_id(&self) -> Option<BufferId> {
+        let current = self.current_id_opt();
         debug_assert_eq!(
             self.current_raw,
-            self.current.map_or(0, |id| id.0),
+            current.map_or(0, |id| id.0),
             "a writer of `current` bypassed set_current_id"
         );
-        self.current
+        current
     }
 
-    /// Make ID (or nothing) the current buffer: the one writer of `current`
-    /// and its raw mirror `current_raw`.
+    /// Make ID (or nothing) the current buffer: the one writer of `current_nz`,
+    /// `current_id_shared`, `current_raw`, and `current_ptr`.
     #[inline]
     fn set_current_id(&mut self, id: Option<BufferId>) {
         debug_assert!(id.is_none_or(|id| id.0 != 0), "buffer ids start at 1");
@@ -7547,8 +7728,11 @@ impl BufferManager {
                 .buffer_ptr(id)
                 .map(|ptr| (id, ptr))
         });
-        self.current = selected.map(|(id, _)| id);
-        self.current_raw = self.current.map_or(0, |id| id.0);
+        let raw = selected.map_or(0, |(id, _)| id.0);
+        self.current_nz = std::num::NonZeroU64::new(raw);
+        self.current_raw = raw;
+        self.current_id_shared
+            .store(raw, std::sync::atomic::Ordering::Relaxed);
         self.current_ptr = selected.map(|(_, ptr)| ptr);
     }
 
@@ -7558,7 +7742,7 @@ impl BufferManager {
     /// `Box<Buffer>`.
     #[inline]
     pub fn clear_current_if_dead(&mut self) {
-        if let Some(id) = self.current
+        if let Some(id) = self.current_id_opt()
             && !self.buffers.contains_key(&id)
         {
             self.set_current_id(None);
@@ -7674,15 +7858,19 @@ impl BufferManager {
         if !self.buffers.contains_key(&id) {
             return false;
         }
-        if self.current == Some(id) {
+        if self.current_id_opt() == Some(id) {
             if record_order {
                 self.note_buffer_order_head(id);
             }
             return true;
         }
 
-        let old_id = self.current;
+        let old_id = self.current_id_opt();
         self.set_current_id(Some(id));
+        // GNU `set_buffer_internal_2` (src/buffer.c:2351): any actual buffer
+        // switch invalidates `last_known_column_point`, even when switching
+        // away and returning to the same buffer without calling `current-column`.
+        crate::emacs_core::indent::invalidate_current_column();
         if record_order {
             self.note_buffer_order_head(id);
         }
@@ -7756,10 +7944,11 @@ impl BufferManager {
         // Retire the selection before any selected allocation is removed,
         // including exceptional or partially completed kill paths.
         if self
-            .current
+            .current_id_opt()
             .is_some_and(|current| killed_set.contains(&current))
         {
             self.set_current_id(None);
+            crate::emacs_core::indent::invalidate_current_column();
         }
         for killed_id in &killed_ids {
             let mut buf = self.storage_mut().buffers.remove(killed_id)?;
@@ -7773,10 +7962,11 @@ impl BufferManager {
             .retain(|buffer_id| !killed_set.contains(buffer_id));
 
         if self
-            .current
+            .current_id_opt()
             .is_some_and(|current| killed_set.contains(&current))
         {
             self.set_current_id(None);
+            crate::emacs_core::indent::invalidate_current_column();
         }
 
         Some(killed_ids)
@@ -7877,6 +8067,12 @@ impl BufferManager {
             ids.extend(missing);
         }
         ids
+    }
+
+    #[inline]
+    #[doc(hidden)]
+    pub fn any_indirect_buffers(&self) -> bool {
+        self.buffers.any_indirect()
     }
 
     #[doc(hidden)]
@@ -8664,7 +8860,7 @@ impl BufferManager {
     }
 
     pub fn current_local_map(&self) -> Value {
-        self.current
+        self.current_id_opt()
             .and_then(|id| self.buffer_local_map(id))
             .unwrap_or(Value::NIL)
     }
@@ -8679,7 +8875,7 @@ impl BufferManager {
     }
 
     pub fn set_current_local_map(&mut self, keymap: Value) -> Option<()> {
-        let id = self.current?;
+        let id = self.current_id_opt()?;
         self.set_buffer_local_map(id, keymap)
     }
 
@@ -8826,6 +9022,11 @@ impl BufferManager {
 
     #[tracing::instrument(level = "trace", skip(self))]
     pub fn reset_outermost_restrictions(&mut self) -> OutermostRestrictionResetState {
+        if self.labeled_restrictions.is_empty() {
+            return OutermostRestrictionResetState {
+                affected_buffers: Vec::new(),
+            };
+        }
         let mut affected_buffers: Vec<BufferId> =
             self.labeled_restrictions.keys().copied().collect();
         affected_buffers.sort_by_key(|buffer_id| buffer_id.0);
@@ -8863,6 +9064,10 @@ impl BufferManager {
     }
 
     pub fn restore_saved_restriction_state(&mut self, saved: SavedRestrictionState) {
+        // GNU `save_restriction_restore_1` (src/editfns.c:3126) unconditionally
+        // calls `invalidate_current_column ()`, even if bounds did not move or
+        // the saved buffer is no longer live.
+        crate::emacs_core::indent::invalidate_current_column();
         let buffer_id = saved.buffer_id;
         if !self.buffers.contains_key(&buffer_id) {
             self.replace_labeled_restrictions(buffer_id, None);
@@ -9284,7 +9489,7 @@ impl BufferManager {
             // Conditional slot: propagate to non-local buffers.
             for buf in self.storage_mut().buffers.values_mut() {
                 if !buf.slot_local_flag(info.offset) {
-                    buf.slots[info.offset.index()] = value;
+                    buf.set_slot(info.offset, value);
                 }
             }
         }
@@ -9309,7 +9514,7 @@ impl BufferManager {
     }
     #[doc(hidden)]
     pub fn dump_current(&self) -> Option<BufferId> {
-        self.current
+        self.current_id_opt()
     }
     #[doc(hidden)]
     pub fn dump_next_id(&self) -> u64 {
@@ -9412,7 +9617,7 @@ impl BufferManager {
         } else {
             manager.storage_mut().buffer_order = manager.buffers.keys().collect();
             manager.storage_mut().buffer_order.sort_by_key(|id| id.0);
-            if let Some(current) = manager.current
+            if let Some(current) = manager.current_id_opt()
                 && manager.buffers.contains_key(&current)
             {
                 manager.note_buffer_order_head(current);
@@ -9562,6 +9767,7 @@ impl Buffer {
     }
     #[inline]
     pub fn slots_mut(&mut self) -> &mut [neovm_value::value::Value; BUFFER_SLOT_COUNT] {
+        self.bump_display_var_write_epoch();
         &mut self.slots
     }
     #[inline]

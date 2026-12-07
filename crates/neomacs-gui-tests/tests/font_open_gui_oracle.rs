@@ -81,7 +81,7 @@ fn run(engine: Engine) -> Value {
         Engine::Neomacs => {
             let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| root.join("target/release/neomacs"));
+                .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
             let stamp = neomacs_test_env::fresh_build_stamp::verify(&binary, &root.join("lisp"))
                 .expect("native GUI binary requires its matching fresh-build stamp");
             assert!(matches!(

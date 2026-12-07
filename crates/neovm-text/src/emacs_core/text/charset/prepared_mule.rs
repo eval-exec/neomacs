@@ -127,28 +127,6 @@ impl EmacsMuleEncoder {
                 }
             }
 
-            // Bare Contexts preseed latin-iso8859-1 before mule-conf.el defines
-            // it and places it in the ordered list. Preserve that bootstrap
-            // support only for entries that have not had a Lisp definition.
-            // GNU does not add Mule-list membership when a previously defined
-            // non-Mule charset is redefined with a Mule id. A loaded runtime
-            // has every real Mule charset ordered. Restrict bootstrap support
-            // to the registry's actual preseeded Mule charset, so stale
-            // materialized aliases can never invent candidate membership.
-            if let Some(name) = lookup_interned("latin-iso8859-1")
-                && !seen.contains(&name)
-                && !registry.priority_identities.contains(&name)
-                && registry.resolve_name(name) == name
-                && let Some(info) = registry.charsets.get(&name)
-                && let Some(id) = info.emacs_mule_id
-            {
-                candidates.push(MuleCandidate {
-                    name: info.name,
-                    id,
-                    dimension: info.dimension,
-                    encoder: None,
-                });
-            }
             candidates
         });
         Self { candidates }

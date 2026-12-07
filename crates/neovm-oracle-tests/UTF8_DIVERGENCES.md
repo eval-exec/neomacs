@@ -10,14 +10,14 @@ the surfaced divergences.
 
 ```bash
 # build the neomacs binary once
-cargo run -p xtask -- fresh-build --release
+cargo run -p xtask -- fresh-build --profile release-fast
 
 # run all UTF-8 divergence tests
 cargo nextest run -p neovm-oracle-tests -E 'test(/div_utf8/)' --no-fail-fast
 ```
 
 GNU Emacs is expected on `PATH` (or `NEOVM_FORCE_ORACLE_PATH=/path/to/emacs`);
-the Neomacs binary at `target/release/neomacs` (or `NEOVM_BINARY_PATH=...`).
+the Neomacs binary at `target/release-fast/neomacs` (or `NEOVM_BINARY_PATH=...`).
 
 Scope at time of writing: **964 tests, 413 pass, 551 divergences.**
 

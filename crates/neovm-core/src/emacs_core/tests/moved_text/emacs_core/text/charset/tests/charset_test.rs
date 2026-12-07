@@ -26,14 +26,36 @@ use neovm_value::error::{FlowKind, FlowRef, FlowResultExt as _};
 
 use neovm_value::intern::{intern, resolve_sym};
 
+// GNU mule-conf.el:118 defines Latin after the five C charsets. Tests needing
+// that Lisp charset install the definition instead of relying on a preseed.
+fn define_test_latin_charset() {
+    let mut args = vec![Value::NIL; 17];
+    args[0] = Value::symbol("latin-iso8859-1");
+    args[1] = Value::fixnum(1);
+    args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
+    args[5] = Value::fixnum(65);
+    args[7] = Value::fixnum(129);
+    args[11] = Value::fixnum(160);
+    args[16] = Value::list(vec![
+        Value::symbol(":name"),
+        Value::symbol("latin-iso8859-1"),
+        Value::symbol(":dimension"),
+        Value::fixnum(1),
+        Value::symbol(":code-offset"),
+        Value::fixnum(160),
+    ]);
+    builtin_define_charset_internal(args).unwrap();
+}
+
 #[test]
 fn registry_has_standard_charsets() {
     crate::test_utils::init_test_tracing();
     let reg = CharsetRegistry::new();
     assert!(reg.contains("ascii"));
     assert!(reg.contains("unicode"));
-    assert!(reg.contains("unicode-bmp"));
-    assert!(reg.contains("latin-iso8859-1"));
+    assert!(reg.contains("iso-8859-1"));
+    assert!(!reg.contains("unicode-bmp"));
+    assert!(!reg.contains("latin-iso8859-1"));
     assert!(reg.contains("emacs"));
     assert!(reg.contains("eight-bit"));
     assert!(!reg.contains("nonexistent"));
@@ -44,10 +66,10 @@ fn registry_names_returns_all() {
     crate::test_utils::init_test_tracing();
     let reg = CharsetRegistry::new();
     let names = reg.names();
-    // The seven concrete built-in charsets. `ucs` is registered as an alias of
+    // The five C charsets (charset.c:2443-2470). `ucs` is an alias of
     // `unicode` (like GNU `define-charset-alias`), not a separate entry, so it
     // is resolved dynamically rather than listed here.
-    assert_eq!(names.len(), 7);
+    assert_eq!(names.len(), 5);
     assert!(names.contains(&"ascii".to_string()));
     assert!(names.contains(&"unicode".to_string()));
     assert!(!names.contains(&"ucs".to_string()));
@@ -205,18 +227,12 @@ fn registry_set_priority_reorders_and_dedups() {
 fn preferred_charsets_keep_the_charset_an_alias_named() {
     crate::test_utils::init_test_tracing();
     let mut reg = CharsetRegistry::new();
-    reg.define_alias(intern("neomacs-test-pref"), intern("unicode-bmp"));
+    reg.define_alias(intern("neomacs-test-pref"), intern("unicode"));
     reg.set_priority(&[intern("neomacs-test-pref")]);
-    assert_eq!(
-        reg.preferred_identities_for_test(),
-        &[intern("unicode-bmp")]
-    );
+    assert_eq!(reg.preferred_identities_for_test(), &[intern("unicode")]);
 
     reg.define_alias(intern("neomacs-test-pref"), intern("iso-8859-1"));
-    assert_eq!(
-        reg.preferred_identities_for_test(),
-        &[intern("unicode-bmp")]
-    );
+    assert_eq!(reg.preferred_identities_for_test(), &[intern("unicode")]);
 }
 
 #[test]
@@ -1287,6 +1303,8 @@ fn iso_charset_wrong_type(args: Vec<Value>) -> (Value, Value) {
 #[test]
 fn iso_charset_known_designations() {
     crate::test_utils::init_test_tracing();
+    reset_charset_registry();
+    define_test_latin_charset();
     let lookup = |d: i64, c: i64, f: i64| {
         builtin_iso_charset(vec![Value::fixnum(d), Value::fixnum(c), Value::fixnum(f)])
             .expect("iso-charset")
@@ -1300,8 +1318,9 @@ fn iso_charset_known_designations() {
 }
 
 /// GNU's `iso_charset_table` is written on every definition, so the last
-/// definition of a designation wins whatever the charset ids are (neomacs
-/// ids come from `:emacs-mule-id` or a counter, not definition order).
+/// definition of a designation wins whatever the charset ids are. GNU's
+/// charset.c:1114-1154 allocates new IDs sequentially, but reuses A's old ID
+/// when A is redefined after B.
 #[test]
 fn iso_charset_last_definition_wins_regardless_of_id() {
     crate::test_utils::init_test_tracing();
@@ -1323,11 +1342,12 @@ fn iso_charset_last_definition_wins_regardless_of_id() {
         ])
         .expect("iso-charset")
     };
-    // The later definition gets the lower id here and still wins.
     define("test-iso-first", None);
     assert_eq!(lookup(), Value::symbol("test-iso-first"));
     define("test-iso-second", Some(200));
     assert_eq!(lookup(), Value::symbol("test-iso-second"));
+    define("test-iso-first", Some(200));
+    assert_eq!(lookup(), Value::symbol("test-iso-first"));
     reset_charset_registry();
 }
 
@@ -1417,6 +1437,7 @@ fn iso_charset_ignores_alias_clones_after_snapshot_restore() {
 fn declare_equiv_charset_sets_the_iso_charset_designation() {
     crate::test_utils::init_test_tracing();
     reset_charset_registry();
+    define_test_latin_charset();
     let lookup = || {
         builtin_iso_charset(vec![
             Value::fixnum(1),
@@ -1460,6 +1481,7 @@ fn declare_equiv_charset_sets_the_iso_charset_designation() {
 fn iso_charset_keeps_a_charset_shadowed_by_an_alias_after_legacy_restore() {
     crate::test_utils::init_test_tracing();
     reset_charset_registry();
+    define_test_latin_charset();
     let lookup = || {
         builtin_iso_charset(vec![
             Value::fixnum(1),
@@ -1526,6 +1548,7 @@ fn get_unused_iso_final_char_scans_the_designation_table() {
 fn iso_2022_designation_lookup_follows_the_designation_table() {
     crate::test_utils::init_test_tracing();
     reset_charset_registry();
+    define_test_latin_charset();
     let final_z = i64::from(b'Z');
     assert_eq!(charset_by_iso_final(final_z, 1, false), None);
     builtin_declare_equiv_charset(vec![
@@ -1549,22 +1572,26 @@ fn iso_2022_designation_lookup_follows_the_designation_table() {
         args[7] = mule_id.map_or(Value::NIL, Value::fixnum);
         builtin_define_charset_internal(args).unwrap();
     };
-    // The later definition wins although it has the lower id.
+    // Redefining the older A after B gives a lower-ID last writer.
     define("test-iso-decode-first", None);
     define("test-iso-decode-second", Some(201));
     assert_eq!(
         charset_by_iso_final(i64::from(b'~'), 1, true),
         Some((intern("test-iso-decode-second"), 1))
     );
+    define("test-iso-decode-first", Some(201));
+    assert_eq!(
+        charset_by_iso_final(i64::from(b'~'), 1, true),
+        Some((intern("test-iso-decode-first"), 1))
+    );
     reset_charset_registry();
 }
 
-/// Ids can coincide through `:emacs-mule-id`, so an equal id alone does not
-/// mark a materialized alias clone in a snapshot without the designation
-/// table: a physical charset whose name became an alias of a charset with the
-/// same id keeps its own designation.
+/// A shared Mule wire ID does not imply a shared physical ID (GNU
+/// charset.c:1114-1154,1181). Both physical designations must survive when
+/// one public name is rebound as an alias, including legacy table rebuilding.
 #[test]
-fn iso_charset_legacy_restore_keeps_an_aliased_charset_sharing_the_target_id() {
+fn iso_charset_legacy_restore_keeps_an_aliased_charset_sharing_the_target_wire_id() {
     crate::test_utils::init_test_tracing();
     reset_charset_registry();
     let define = |name: &'static str, final_char: u8| {
@@ -1689,6 +1716,8 @@ fn declare_equiv_charset_validates_and_accepts_valid_tuple() {
 #[test]
 fn define_charset_alias_adds_symbol_alias_only() {
     crate::test_utils::init_test_tracing();
+    reset_charset_registry();
+    define_test_latin_charset();
     assert!(
         builtin_define_charset_alias(vec![
             Value::symbol("latin-1"),
@@ -1856,6 +1885,20 @@ fn decode_encode_round_trip() {
 #[test]
 fn charsetp_all_standard() {
     crate::test_utils::init_test_tracing();
+    reset_charset_registry();
+    define_test_latin_charset();
+    // unicode-bmp is another Lisp definition (mule-conf.el:1013).
+    let mut args = vec![Value::NIL; 17];
+    args[0] = Value::symbol("unicode-bmp");
+    args[1] = Value::fixnum(2);
+    args[2] = Value::vector(vec![
+        Value::fixnum(0),
+        Value::fixnum(255),
+        Value::fixnum(0),
+        Value::fixnum(255),
+    ]);
+    args[11] = Value::fixnum(0);
+    builtin_define_charset_internal(args).unwrap();
     for name in &[
         "ascii",
         "unicode",
@@ -1923,6 +1966,8 @@ fn split_char_bmp_is_dimension_three_unicode() {
 #[test]
 fn char_charset_restriction_walks_list_in_order() {
     crate::test_utils::init_test_tracing();
+    reset_charset_registry();
+    define_test_latin_charset();
     // (char-charset ?A '(latin-iso8859-1)) => nil: A (65) is not in the
     // right-hand-only latin-iso8859-1 (which covers chars 160..255).
     let r = builtin_char_charset(vec![

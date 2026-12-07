@@ -1051,6 +1051,108 @@ fn parse_release_fast_uses_release_fast_bin_dir() {
 }
 
 #[test]
+fn parse_release_profiles_keep_exact_names_and_output_directories() {
+    for (name, expected) in [
+        ("release", BuildProfile::Release),
+        ("release-pgo", BuildProfile::ReleasePgo),
+        ("release-pgo-profiling", BuildProfile::ReleasePgoProfiling),
+        ("profiling", BuildProfile::Profiling),
+    ] {
+        let options = parse_options(&["--profile", name]);
+        assert_eq!(options.profile, expected);
+        assert_eq!(options.bin_dir, PathBuf::from("/repo/target").join(name));
+        assert!(
+            initial_cargo_build_args(&options)
+                .ends_with(&[OsString::from("--profile"), OsString::from(name),])
+        );
+    }
+}
+
+#[test]
+fn workspace_profiles_preserve_shipping_fast_and_oracle_contracts() {
+    let manifest: toml::Value = toml::from_str(include_str!("../../../../Cargo.toml")).unwrap();
+    let profiles = manifest["profile"].as_table().unwrap();
+    let names = profiles
+        .keys()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        names,
+        [
+            "dev",
+            "test",
+            "release",
+            "release-fast",
+            "release-pgo",
+            "release-pgo-profiling",
+            "profiling"
+        ]
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>()
+    );
+    let release = &profiles["release"];
+    assert_eq!(release["lto"].as_str(), Some("fat"));
+    assert_eq!(release["codegen-units"].as_integer(), Some(1));
+    assert_eq!(release["opt-level"].as_integer(), Some(3));
+    assert_eq!(release["incremental"].as_bool(), Some(false));
+    assert_eq!(release["debug"].as_bool(), Some(false));
+    assert_eq!(release["strip"].as_str(), Some("none"));
+    let fast = &profiles["release-fast"];
+    assert_eq!(fast["inherits"].as_str(), Some("release"));
+    assert_eq!(fast["lto"].as_bool(), Some(false));
+    assert_eq!(fast["codegen-units"].as_integer(), Some(16));
+    assert_eq!(fast["incremental"].as_bool(), Some(true));
+    assert_eq!(fast["debug"].as_bool(), Some(false));
+    assert_eq!(fast["strip"].as_str(), Some("none"));
+    assert_eq!(
+        profiles["release-pgo"]["inherits"].as_str(),
+        Some("release")
+    );
+    for (name, parent) in [
+        ("release-pgo-profiling", "release-pgo"),
+        ("profiling", "release"),
+    ] {
+        assert_eq!(profiles[name]["inherits"].as_str(), Some(parent));
+        assert_eq!(profiles[name]["debug"].as_bool(), Some(false));
+        assert_eq!(profiles[name]["strip"].as_str(), Some("none"));
+    }
+    assert_eq!(
+        release["package"]["neovm-oracle-tests"]["opt-level"].as_integer(),
+        Some(0)
+    );
+    assert_eq!(
+        profiles["test"]["package"]["neovm-oracle-tests"]["opt-level"].as_integer(),
+        Some(0)
+    );
+    let dev = &profiles["dev"];
+    assert_eq!(dev["opt-level"].as_integer(), Some(2));
+    assert_eq!(dev["debug"].as_str(), Some("line-tables-only"));
+    assert_eq!(dev["split-debuginfo"].as_str(), Some("unpacked"));
+    for settings in [&dev["package"]["*"], &dev["build-override"]] {
+        assert_eq!(settings["opt-level"].as_integer(), Some(3));
+        assert_eq!(settings["debug"].as_bool(), Some(false));
+        assert_eq!(settings["strip"].as_str(), Some("none"));
+        assert_eq!(settings["debug-assertions"].as_bool(), Some(false));
+        assert_eq!(settings["overflow-checks"].as_bool(), Some(false));
+        assert_eq!(settings["codegen-units"].as_integer(), Some(16));
+        assert_eq!(settings["incremental"].as_bool(), Some(false));
+    }
+}
+
+#[test]
+fn parse_custom_profile_preserves_user_defined_names() {
+    let options = parse_options(&["--profile", "custom-optimized"]);
+    assert_eq!(
+        options.profile,
+        BuildProfile::Custom("custom-optimized".to_owned())
+    );
+    assert_eq!(
+        options.bin_dir,
+        PathBuf::from("/repo/target/custom-optimized")
+    );
+}
+
+#[test]
 fn parse_dev_allows_byte_compile() {
     // `dev` may byte-compile: the penalty is hardware-dependent (measured
     // minutes, not hours), so the pipeline warns instead of refusing.

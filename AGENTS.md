@@ -203,7 +203,7 @@ cargo nextest run
 cargo nextest run -p <crate>
 ```
 
-In a fresh checkout or a new worktree, run `cargo xtask fresh-build --release` before the test suite: it generates the Lisp tree the runtime tests load, and without it those tests fail reading `lisp/emacs-lisp/cl-loaddefs.el`.
+In a fresh checkout or a new worktree, run `cargo xtask fresh-build --profile release-fast` before the test suite: it generates the Lisp tree the runtime tests load, and without it those tests fail reading `lisp/emacs-lisp/cl-loaddefs.el`. Everyday test harnesses default to `target/release-fast/neomacs`. Shipping and performance builds use `cargo xtask fresh-build --release` and `target/release/neomacs`; select those binaries explicitly when testing the shipping profile.
 
 Run the repository's applicable oracle, TUI, and GUI test workflows according to their documented procedures. For Elisp semantics, the oracle procedure is the attested run in §1.
 

@@ -122,7 +122,7 @@ impl RenderApp {
         let usage = self
             .renderer
             .as_ref()
-            .map(neomacs_renderer_wgpu::WgpuRenderer::image_cache_usage)
+            .map(neomacs_renderer_wgpu::WgpuRenderer::emacs_image_cache_usage)
             .unwrap_or_default();
         self.image_metadata.publish_cache_usage(usage);
     }

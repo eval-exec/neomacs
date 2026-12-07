@@ -64,6 +64,15 @@ pub trait EditVariableRead<'a>: Copy {
 }
 
 pub trait EditHost {
+    /// GNU Fset_buffer_multibyte, including undo, indirect-buffer checks,
+    /// shared child flags and position/cache/window maintenance. Invoke the
+    /// canonical native primitive, bypassing Lisp function-cell overrides.
+    /// EDIT-HOST row; distinct from the raw buffer flag write capability.
+    fn set_current_buffer_multibyte(
+        &mut self,
+        mode: crate::emacs_core::buffer::BufferMultibyteConversionMode,
+    ) -> EvalResult;
+
     // -------------------------------------------------------------------------
     // eval services (stage-3 gapsurvey series: C13 hooks, C2 variables,
     // C3 funcall/apply/mode/lexical + the opaque specpdl-root API)
@@ -430,6 +439,13 @@ pub trait EditHost {
     /// shared text root and raise the windows scope when a second window
     /// shows it or it is not the selected buffer. C4b.
     fn mark_buffer_redisplay(&mut self, buffer: BufferId);
+
+    /// Record that `buffer-swap-text` swapped the text and bidi display-var
+    /// slots (`bidi-display-reordering`, `bidi-paragraph-direction`,
+    /// `bidi-paragraph-separate-re`, `bidi-paragraph-start-re`) between
+    /// `current` and `other`, invalidating both buffers' body redisplay
+    /// revisions and display-variable fingerprint memo.
+    fn note_buffer_swap_text(&mut self, current: BufferId, other: BufferId);
 
     /// Refresh the typed window position caches derived from the markers
     /// of BUFFER after a character change (GNU keeps the caches inside

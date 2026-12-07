@@ -1547,6 +1547,10 @@ impl TerminalHost for EmergencyEscapeProbeHost {
         Ok(())
     }
 
+    fn supports_emergency_escape(&self) -> bool {
+        true
+    }
+
     fn run_emergency_escape(
         &mut self,
         reset_strings: &[u8],
@@ -1716,6 +1720,91 @@ fn suspended_or_non_tty_terminal_falls_back_to_force_quit_count() {
     batch_eval.record_quit_interrupts(3);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     assert!(batch_eval.inhibit_quit.is_nil());
+
+    reset_terminal_host();
+}
+
+/// #18052 r10 Item 2: when a controlling `/dev/tty` terminal has a host whose
+/// `run_emergency_escape` returns `false` — either via the default trait impl
+/// (`supports_emergency_escape() == false`) or by advertising support and
+/// declining dynamically — `maybe_quit()` MUST fall back to GNU's
+/// `force_quit_count` path (`src/keyboard.c:12712-12720`) so 3 `C-g` presses
+/// under `inhibit-quit = t` clear `inhibit-quit` and signal `quit`.
+#[test]
+fn controlling_tty_declining_emergency_escape_host_falls_back_to_force_quit_count() {
+    struct DefaultNoEscapeHost;
+    impl TerminalHost for DefaultNoEscapeHost {
+        fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct DynamicDeclineEscapeHost {
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl TerminalHost for DynamicDeclineEscapeHost {
+        fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn supports_emergency_escape(&self) -> bool {
+            true
+        }
+        fn run_emergency_escape(
+            &mut self,
+            _reset_strings: &[u8],
+            _ops: &mut dyn EmergencyEscapeOps,
+        ) -> bool {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            false
+        }
+    }
+
+    // Case 1: default TerminalHost (supports_emergency_escape() == false).
+    let mut eval = interactive_controlling_tty_context();
+    eval.setup_thread_locals();
+    set_terminal_host(Box::new(DefaultNoEscapeHost));
+    assert!(!has_active_controlling_tty_emergency_escape());
+    eval.set_variable("inhibit-quit", Value::T);
+    eval.quit_requested.request_n(2);
+    eval.maybe_quit()
+        .expect("2 C-g under inhibit-quit with non-escaping host must not quit");
+    assert!(eval.is_inhibit_quit_live());
+    eval.quit_requested.request();
+    assert!(
+        eval.maybe_quit().is_err(),
+        "3rd C-g with default non-escaping host must fall back to force_quit_count and quit"
+    );
+    assert!(!eval.is_inhibit_quit_live());
+
+    // Case 2: host advertises supports_emergency_escape() == true but
+    // dynamically returns false from run_emergency_escape().
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    set_terminal_host(Box::new(DynamicDeclineEscapeHost {
+        calls: std::sync::Arc::clone(&calls),
+    }));
+    assert!(has_active_controlling_tty_emergency_escape());
+    eval.overwrite_owned_quit_flag(Value::NIL);
+    eval.set_variable("inhibit-quit", Value::T);
+    eval.quit_requested.request_n(2);
+    eval.maybe_quit()
+        .expect("2 C-g when host declines emergency escape must not quit");
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(eval.is_inhibit_quit_live());
+    assert_eq!(eval.quit_requested.owned_pending(), 2);
+
+    eval.quit_requested.request();
+    assert!(
+        eval.maybe_quit().is_err(),
+        "3rd C-g when host declines emergency escape must fall back to force_quit_count and quit"
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert!(!eval.is_inhibit_quit_live());
 
     reset_terminal_host();
 }

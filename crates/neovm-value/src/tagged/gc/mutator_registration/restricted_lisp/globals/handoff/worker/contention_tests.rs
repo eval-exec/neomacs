@@ -84,7 +84,16 @@ fn resume_after_contention<K: crate::tagged::gc::mutator_registration::EraKeeper
     let permit = era.register(3900, 1).unwrap();
     let registry = era.registry();
     let heap = era.heap_identity();
+    struct PoisonOnUnwind<'a>(&'a crate::tagged::gc::mutator_registration::Registry);
+    impl Drop for PoisonOnUnwind<'_> {
+        fn drop(&mut self) {
+            if thread::panicking() {
+                self.0.poison();
+            }
+        }
+    }
     let (held, (result, cleanup, retired)) = thread::scope(|scope| {
+        let _poison = PoisonOnUnwind(registry);
         let (paused_tx, paused_rx) = channel();
         let (resume_tx, resume_rx) = channel();
         let (budget_tx, budget_rx) = channel();

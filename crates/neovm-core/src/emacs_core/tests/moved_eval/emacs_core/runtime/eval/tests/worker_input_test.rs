@@ -718,7 +718,7 @@ fn green_wait_for_command_input_read_kbd_neg_does_not_drain_quit_requested() {
         .wait_for_command_input(Some(Instant::now() + Duration::from_millis(80)))
         .expect("wait_for_command_input must return InputPending, not signal");
     let still_requested = main.quit_requested.is_requested();
-    let quit_flag_still_nil = main.quit_flag_value().is_nil();
+    let quit_flag_still_nil = main.raw_quit_flag_value().is_nil();
 
     main.unbind_to(specpdl_count);
     main.quit_requested.clear();
@@ -733,7 +733,7 @@ fn green_wait_for_command_input_read_kbd_neg_does_not_drain_quit_requested() {
     );
     assert!(
         quit_flag_still_nil,
-        "read_kbd < 0 wait must not promote quit_requested into Vquit_flag before QuitClaim runs"
+        "read_kbd < 0 wait must not drain quit_requested into per-Context raw quit_flag before QuitClaim runs"
     );
 }
 
@@ -762,7 +762,7 @@ fn green_read_char_preliminary_redisplay_does_not_drain_quit_requested() {
     )
     .expect("preliminary redisplay must not signal");
     let still_requested = main.quit_requested.is_requested();
-    let quit_flag_still_nil = main.quit_flag_value().is_nil();
+    let quit_flag_still_nil = main.raw_quit_flag_value().is_nil();
 
     main.unbind_to(specpdl_count);
     main.quit_requested.clear();
@@ -774,7 +774,7 @@ fn green_read_char_preliminary_redisplay_does_not_drain_quit_requested() {
     );
     assert!(
         quit_flag_still_nil,
-        "read_char preliminary service must not drain quit_requested into Vquit_flag"
+        "read_char preliminary service must not drain quit_requested into per-Context raw quit_flag"
     );
 }
 
@@ -1132,5 +1132,529 @@ fn green_main_timer_callback_owns_cg_instead_of_runnable_peer() {
     assert_eq!(
         worker_val, "completed",
         "runnable yielding peer must not observe a C-g already owned by Main's timer callback"
+    );
+}
+
+/// #18052 RED-first: Thread A polling `quit-flag` under `(let ((inhibit-quit t)) ...)`
+/// must see `t` WITHOUT draining `quit_requested` out of the shared World into
+/// `obarray[quit-flag]` / per-Context `quit_flag`. When Thread A yields, runnable
+/// Thread B (without `inhibit-quit`) catches `(quit)` and idle Main in `read_char`
+/// never steals `C-g` as `quit-char` (7) — matching attested GNU 31.1 Probe 2.
+#[test]
+fn green_worker_inhibit_quit_poll_leaves_cg_for_runnable_peer_not_idle_main() {
+    let (mut main, publisher) = green_with_host_input();
+    let dir = tempfile::tempdir().expect("create tempdir for inhibit-quit peer test");
+    let a_in_path = dir.path().join("a-in-inhibit");
+    let a_in_lisp = a_in_path
+        .to_str()
+        .expect("utf8 tempdir path")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+
+    let quit = main.quit_requested.clone();
+    let wake_pub = publisher.clone();
+    let watch_path = a_in_path.clone();
+    let producer = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !watch_path.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "Thread A never entered inhibit-quit loop"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        quit.request();
+        wake_pub.notify_wake().expect("wake evaluator for quit");
+    });
+
+    main.eval_str(&format!(
+        "(progn \
+           (setq p2-a-done nil p2-stop nil p2-a-saw-qf nil \
+                 p2-a-in-path \"{a_in_lisp}\") \
+           (setq p2-thread-b \
+             (make-thread \
+               (lambda () \
+                 (condition-case err \
+                     (progn \
+                       (while (and (not p2-a-done) (not p2-stop)) \
+                         (thread-yield)) \
+                       (let ((n 0)) \
+                         (while (and (not p2-stop) (< n 200000)) \
+                           (setq n (1+ n)) \
+                           (thread-yield))) \
+                       'completed) \
+                   (quit (list 'caught-quit (car err))))) \
+               \"p2-thread-b\")) \
+           (setq p2-thread-a \
+             (make-thread \
+               (lambda () \
+                 (let ((inhibit-quit t)) \
+                   (write-region \"in\\n\" nil p2-a-in-path nil 'silent) \
+                   (let ((n 0)) \
+                     (while (and (not quit-flag) (< n 5000000)) \
+                       (setq n (1+ n)))) \
+                   (setq p2-a-saw-qf (and quit-flag t)) \
+                   (setq p2-a-done t) \
+                   (while (not p2-stop) (thread-yield))) \
+                 'a-done) \
+               \"p2-thread-a\")))"
+    ))
+    .expect("spawn Thread A (inhibit-quit) and Thread B (runnable peer)");
+
+    // Mirror `command_loop_1`: bind `inhibit-quit = t` around `read_char`.
+    let specpdl_count = main.specpdl().len();
+    main.try_specbind_or_unwind_to(
+        specpdl_count,
+        neovm_value::intern::intern("inhibit-quit"),
+        neovm_value::value::Value::T,
+    )
+    .expect("bind inhibit-quit like command_loop_1");
+
+    let read_res = main
+        .read_char_with_timeout(Some(Duration::from_millis(250)))
+        .expect("read_char must not signal under inhibit-quit");
+    producer.join().expect("join quit producer thread");
+
+    main.unbind_to(specpdl_count);
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+    main.eval_str("(setq p2-stop t)").expect("stop workers");
+    let a_saw_qf = eval_printed(&mut main, "p2-a-saw-qf");
+    let b_outcome = eval_printed(&mut main, "(thread-join p2-thread-b)");
+    let _ = eval_printed(&mut main, "(thread-join p2-thread-a)");
+
+    assert_eq!(
+        a_saw_qf, "t",
+        "Thread A polling quit-flag under inhibit-quit must observe t"
+    );
+    assert_eq!(
+        read_res, None,
+        "idle Main in read_char must NOT steal C-g from runnable Thread B (b_outcome={b_outcome})"
+    );
+    assert_eq!(
+        b_outcome, "(caught-quit quit)",
+        "runnable Thread B must catch (quit) once Thread A yields"
+    );
+}
+
+/// #18052 RED-first: reproduces the exact `s3b_7b` redisplay-theft interleaving
+/// on demand. Main is idle in `read_char` (under `inhibit-quit = t`) with a
+/// runnable yielding worker; an async non-timer wake runs `maybe_quit()` under
+/// `inhibit-quit = t` (as `redisplay()` does after `ImageStateChanged`) while a
+/// `C-g` is pending. `maybe_quit()` must NOT drain `quit_requested` into
+/// `main.quit_flag`, so `try_synthesize_quit_char_for_read_char` still arbitrates
+/// via `Control::claim_quit_for_idle_reader` and yields `C-g` to the worker.
+#[test]
+fn green_idle_main_inhibit_quit_maybe_quit_does_not_steal_cg_from_runnable_peer() {
+    let (mut main, publisher) = green_with_host_input();
+    main.eval_str(
+        "(progn \
+           (setq s3b-rd-stop nil) \
+           (setq s3b-rd-worker \
+             (make-thread \
+               (lambda () \
+                 (condition-case err \
+                     (let ((n 0)) \
+                       (while (and (not s3b-rd-stop) (< n 200000)) \
+                         (setq n (1+ n)) \
+                         (thread-yield)) \
+                       'completed) \
+                   (quit (list 'caught-quit (car err))))) \
+               \"s3b-rd-worker\")) \
+           (thread-yield))",
+    )
+    .expect("spawn runnable yielding worker");
+
+    let specpdl_count = main.specpdl().len();
+    main.try_specbind_or_unwind_to(
+        specpdl_count,
+        neovm_value::intern::intern("inhibit-quit"),
+        neovm_value::value::Value::T,
+    )
+    .expect("bind inhibit-quit like command_loop_1");
+
+    // Simulate `C-g` landing right before an idle-wake `redisplay()` calls
+    // `maybe_quit()` under `inhibit-quit = t` inside `read_char`.
+    main.quit_requested.request();
+    main.maybe_quit()
+        .expect("maybe_quit under inhibit-quit must not signal");
+    publisher.notify_wake().expect("wake evaluator");
+
+    let read_res = main
+        .read_char_with_timeout(Some(Duration::from_millis(200)))
+        .expect("read_char must not signal");
+
+    main.unbind_to(specpdl_count);
+    main.set_quit_flag_value(neovm_value::value::Value::NIL);
+    main.eval_str("(setq s3b-rd-stop t)")
+        .expect("stop yielding worker");
+    let worker_outcome = eval_printed(&mut main, "(thread-join s3b-rd-worker)");
+
+    assert_eq!(
+        read_res, None,
+        "Main must NOT steal C-g after an inhibit-quit maybe_quit() poll (worker={worker_outcome})"
+    );
+    assert_eq!(
+        worker_outcome, "(caught-quit quit)",
+        "runnable yielding worker must catch (quit)"
+    );
+}
+
+/// #18052 SF2: `do-auto-save` running on Main (e.g. from `read_char`'s idle
+/// auto-save path) while a `ParallelActive` peer holds a pending `C-g` press
+/// must use `save_and_clear_raw_quit_flag` / `restore_raw_quit_flag` so it
+/// never steals, moves to Main, or erases the peer's press and never resets
+/// `force_quit_count`.
+#[test]
+fn sf2_do_auto_save_on_main_preserves_parallel_peer_press_and_force_quit_count() {
+    let (mut main, _publisher) = green_with_host_input();
+    main.register_parallel_peer_for_test(42);
+    assert!(main.has_parallel_active_peer());
+
+    // Simulate a prior force_quit_count + a pending C-g press owned by the
+    // ParallelActive peer while Main sits idle in read_char.
+    main.quit_requested.record_force_quit_press(true);
+    main.quit_requested.request();
+    let fqc_before = main.quit_requested.force_quit_count_for_test();
+    assert_eq!(fqc_before, 1);
+
+    let prev_idle = main.set_read_char_idle_state(true);
+    main.run_main_lisp_in_read_char(|ctx| {
+        ctx.eval_str(
+            r#"(let ((auto-save-hook (list (lambda () (+ 1 2)))))
+                 (do-auto-save t))"#,
+        )
+        .expect("do-auto-save on Main must succeed without stealing peer C-g");
+    });
+    main.set_read_char_idle_state(prev_idle);
+
+    assert!(
+        main.raw_quit_flag_value().is_nil(),
+        "SF2: do-auto-save must not copy ParallelActive peer's projected press into Main's raw quit-flag"
+    );
+    assert_eq!(
+        main.quit_requested.observe().pending,
+        1,
+        "SF2: do-auto-save must leave ParallelActive peer's pending press intact"
+    );
+    assert_eq!(
+        main.quit_requested.force_quit_count_for_test(),
+        fqc_before,
+        "SF2: do-auto-save must not reset force_quit_count"
+    );
+
+    // Peer (non-Main handle) still observes and consumes its pending C-g.
+    let peer_req = main.quit_requested.with_non_main_owner(true);
+    let _ = main.set_read_char_idle_state(true);
+    assert_eq!(peer_req.owned_pending(), 1);
+    assert_eq!(peer_req.take_owned_pending(), 1);
+    main.unregister_parallel_peer_for_test(42);
+}
+
+/// #18052 r5 Finding A: a timer callback running on Main inside
+/// `run_main_lisp_in_read_char` while a `ParallelActive` peer holds a pending
+/// `C-g` press `P` MUST observe `quit-flag == nil` (matching `maybe_quit()` not
+/// quitting), MUST NOT destroy `P` via `(unwind-protect nil (error "x"))`, and
+/// MUST NOT destroy `P` via `(setq quit-flag nil)` or `(setq quit-flag t)` —
+/// while a brand-new `C-g` press `M` landing during the timer IS visible to and
+/// consumed by Main alone without disturbing `P`.
+#[test]
+fn r5_a_main_timer_unwind_and_setq_preserve_parallel_peer_press() {
+    let (mut main, _publisher) = green_with_host_input();
+    main.register_parallel_peer_for_test(43);
+    assert!(main.has_parallel_active_peer());
+
+    // Peer owns 1 pending press P before Main's timer callback starts.
+    main.quit_requested.request();
+    let prev_idle = main.set_read_char_idle_state(true);
+    main.run_main_lisp_in_read_char(|ctx| {
+        // 1. Reader invariant (QUITP): quit-flag reads nil in Lisp (matches maybe_quit).
+        assert_eq!(
+            eval_printed(ctx, "quit-flag"),
+            "nil",
+            "Finding A: timer must read quit-flag as nil when only peer press P is pending"
+        );
+        // 2. Nonlocal unwind-protect cleanup must NOT suspend or destroy P.
+        ctx.eval_str(r#"(condition-case nil (unwind-protect nil (error "x")) (error nil))"#)
+            .expect("timer condition-case handles cleanup error");
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            1,
+            "Finding A: timer unwind-protect cleanup nonlocal exit must NOT destroy peer press P"
+        );
+        // 3. Lisp `(setq quit-flag nil)` and `(setq quit-flag t)` under
+        //    `inhibit-quit = t` must NOT destroy P.
+        ctx.set_inhibit_quit_value(neovm_value::value::Value::T);
+        ctx.eval_str("(setq quit-flag nil)").unwrap();
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            1,
+            "Finding A: timer (setq quit-flag nil) must NOT destroy peer press P"
+        );
+        ctx.eval_str("(setq quit-flag t)").unwrap();
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            1,
+            "Finding A: timer (setq quit-flag t) must NOT destroy peer press P"
+        );
+        ctx.eval_str("(setq quit-flag nil)").unwrap();
+        assert_eq!(ctx.quit_requested.observe().pending, 1);
+
+        // 4. A NEW press M arriving during the timer IS visible to Main and
+        //    overwritten by `(setq quit-flag nil)` WITHOUT touching P!
+        ctx.quit_requested.request();
+        assert_eq!(ctx.quit_requested.observe().pending, 2);
+        assert_eq!(
+            eval_printed(ctx, "quit-flag"),
+            "t",
+            "Finding A: new press M landing during timer must project as t on Main"
+        );
+        ctx.eval_str("(setq quit-flag nil)").unwrap();
+        assert_eq!(
+            ctx.quit_requested.observe().pending,
+            1,
+            "Finding A: clearing M in timer must leave peer press P untouched"
+        );
+        ctx.set_inhibit_quit_value(neovm_value::value::Value::NIL);
+    });
+    main.set_read_char_idle_state(prev_idle);
+
+    assert_eq!(
+        main.quit_requested.observe().pending,
+        1,
+        "Finding A: peer press P must survive entire timer callback"
+    );
+    assert!(main.raw_quit_flag_value().is_nil());
+    let peer_req = main.quit_requested.with_non_main_owner(true);
+    let _ = main.set_read_char_idle_state(true);
+    assert_eq!(peer_req.take_owned_pending(), 1);
+    main.set_read_char_idle_state(prev_idle);
+    main.unregister_parallel_peer_for_test(43);
+}
+
+/// #18052 r5 Finding B: `report_command_error` (GNU `cmd_error_internal`,
+/// `command_error.rs:44`) running on Main during a read_char callback while a
+/// `ParallelActive` peer holds a pending `C-g` press `P` MUST preserve `P` and
+/// `force_quit_count` (while on single-thread Main without a peer baseline,
+/// `report_command_error` clears Main's own pending `C-g` press).
+#[test]
+fn r5_b_command_error_on_main_preserves_parallel_peer_press_and_clears_owned_press() {
+    let (mut main, _publisher) = green_with_host_input();
+    main.register_parallel_peer_for_test(44);
+    assert!(main.has_parallel_active_peer());
+
+    // Peer holds 1 press + force_quit_count == 1 while Main runs a callback
+    // that hits `report_command_error`.
+    main.quit_requested.record_force_quit_press(true);
+    main.quit_requested.request();
+    let prev_idle = main.set_read_char_idle_state(true);
+    main.run_main_lisp_in_read_char(|ctx| {
+        ctx.eval_str("(setq command-error-function (lambda (_data _ctx _sig) nil))")
+            .unwrap();
+        ctx.report_command_error(neovm_value::value::Value::symbol("error"), "timer")
+            .expect("report_command_error succeeds");
+    });
+    main.set_read_char_idle_state(prev_idle);
+
+    assert_eq!(
+        main.quit_requested.observe().pending,
+        1,
+        "Finding B: report_command_error during Main callback must NOT erase peer press"
+    );
+    assert_eq!(
+        main.quit_requested.force_quit_count_for_test(),
+        1,
+        "Finding B: report_command_error must NOT clobber peer force_quit_count"
+    );
+
+    // Drain peer press and unregister peer; on single-thread Main (no peer
+    // baseline), `report_command_error` DOES clear Main's own pending press.
+    assert_eq!(main.quit_requested.take_count(), 1);
+    main.unregister_parallel_peer_for_test(44);
+    main.quit_requested.request();
+    assert_eq!(main.quit_requested.owned_pending(), 1);
+    main.report_command_error(neovm_value::value::Value::symbol("error"), "main")
+        .expect("single-thread report_command_error succeeds");
+    assert_eq!(
+        main.quit_requested.observe().pending,
+        0,
+        "Finding B: single-thread report_command_error must clear Main's owned press"
+    );
+}
+
+/// #18052 r6 Finding F5: `do-auto-save` (`fileio.c:6355-6356, 6512`) running on
+/// single-thread Main when Main owns a pending `C-g` press under `inhibit-quit`
+/// MUST make `quit-flag` read `nil` inside `auto-save-hook` and restore
+/// `quit-flag = t` on normal return (while SF2 still preserves a peer's press).
+#[test]
+fn r6_f5_do_auto_save_hides_owned_quit_flag_inside_auto_save_hook() {
+    let (mut ctx, _publisher) = green_with_host_input();
+    ctx.set_inhibit_quit_value(neovm_value::value::Value::T);
+    ctx.quit_requested.request();
+    assert_eq!(ctx.quit_flag_value(), neovm_value::value::Value::T);
+
+    let out = ctx
+        .eval_str(
+            r#"(let ((seen 'unset))
+                 (let ((auto-save-hook (list (lambda () (setq seen quit-flag)))))
+                   (do-auto-save t))
+                 (list seen quit-flag))"#,
+        )
+        .expect("do-auto-save under inhibit-quit with owned C-g");
+    assert_eq!(
+        print_value(&out),
+        "(nil t)",
+        "F5: do-auto-save must present quit-flag == nil inside auto-save-hook and restore t on normal return"
+    );
+}
+
+/// #18052 r6 Finding F2d: `input-pending-p` (GNU `keyboard.c:8052` checks
+/// `Vquit_flag`) MUST return `nil` inside an `unwind-protect` cleanup that
+/// suspended an outer `C-g`, AND return `nil` on a non-Main owner whose press
+/// is deferred to Main.
+#[test]
+fn r6_f2d_input_pending_p_respects_unwind_suspension_and_main_deferral() {
+    let (mut ctx, _publisher) = green_with_host_input();
+    ctx.set_inhibit_quit_value(neovm_value::value::Value::T);
+
+    // 1. Inside unwind-protect cleanup, outer C-g is suspended -> input-pending-p == nil,
+    //    and after cleanup returns -> input-pending-p == t.
+    ctx.quit_requested.request();
+    let res = ctx
+        .eval_str(
+            r#"(let ((in-cleanup 'unset))
+                 (unwind-protect nil
+                   (setq in-cleanup (input-pending-p)))
+                 (list in-cleanup (input-pending-p)))"#,
+        )
+        .expect("input-pending-p in unwind-protect cleanup");
+    assert_eq!(
+        print_value(&res),
+        "(nil t)",
+        "F2d: input-pending-p must be nil inside unwind cleanup and t after"
+    );
+
+    // 2. Non-Main owner while Main owns keyboard quit -> input-pending-p == nil
+    //    for an undrained C-g press in QuitRequest (reset raw quit-flag first
+    //    so Part 1's drained raw `t` does not carry over; call builtin directly
+    //    so `eval_str`'s `setup_thread_locals` does not re-tag Main's GreenSeat).
+    ctx.overwrite_owned_quit_flag(neovm_value::value::Value::NIL);
+    ctx.quit_requested = ctx.quit_requested.with_non_main_owner(true);
+    ctx.quit_requested.set_main_owns_keyboard_quit(true);
+    neovm_value::quit::install_quit_requested_tls(ctx.quit_requested.clone());
+    ctx.quit_requested.request();
+    assert_eq!(ctx.quit_requested.owned_pending(), 0);
+    let deferred = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ctx, vec![])
+        .expect("input-pending-p on deferred worker");
+    assert!(
+        deferred.is_nil(),
+        "F2d: input-pending-p must be nil on a worker whose C-g is deferred to Main"
+    );
+    // Once Main yields keyboard-quit ownership, the same non-Main owner sees t.
+    ctx.quit_requested.set_main_owns_keyboard_quit(false);
+    assert_eq!(ctx.quit_requested.owned_pending(), 1);
+    let owned = crate::emacs_core::keyboard::builtin_input_pending_p(&mut ctx, vec![])
+        .expect("input-pending-p once worker owns C-g");
+    assert!(
+        owned.is_t(),
+        "F2d: input-pending-p must be t once the non-Main owner owns the pending C-g"
+    );
+}
+
+/// #18052 r6 Finding C2 (core throw-on-input writer):
+/// `core/commands/keyboard/command_loop.rs:1352` (`interrupt_for_input_event_if_requested`)
+/// MUST overwrite Main's undrained `C-g` press when `throw-on-input` fires on
+/// incoming input, so no stale `C-g` survives the throw.
+#[test]
+fn r6_c2_core_interrupt_for_input_event_overwrites_main_owned_cg_press() {
+    use crate::emacs_core::keyboard::CommandLoopHost;
+
+    let (mut ctx, _publisher) = green_with_host_input();
+    let tag = neovm_value::value::Value::symbol("r6-core-c2-tag");
+    ctx.assign("throw-on-input", tag);
+    ctx.quit_requested.request();
+    assert_eq!(ctx.quit_requested.owned_pending(), 1);
+
+    let ev = InputEvent::key_press(KeyEvent::char('a'));
+    let flow = ctx
+        .interrupt_for_input_event_if_requested(ev)
+        .expect_err("interrupt_for_input_event_if_requested must throw throw-on-input tag");
+    assert!(matches!(
+        flow.kind(),
+        neovm_value::error::FlowRef::Throw { .. }
+    ));
+    assert_eq!(
+        ctx.quit_requested.observe().pending,
+        0,
+        "r6 C2: core interrupt_for_input_event_if_requested must consume Main's pending C-g press"
+    );
+    // Clear throw-on-input (as exiting `(catch 'tag (let ((throw-on-input 'tag)) ...))` does)
+    // so `maybe_quit()` verifies no stale C-g press survived.
+    ctx.assign("throw-on-input", neovm_value::value::Value::NIL);
+    ctx.maybe_quit()
+        .expect("r6 C2: no stale C-g press may survive core throw-on-input");
+}
+
+/// #18052 r6 Finding C1 (real `keyboard.rs::read_key_sequence_with_options` path):
+/// Drives the real rejected-menu branch (`down-mouse-3` -> `x-popup-menu` -> `nil`
+/// -> `last_read_menu_rejected = true` -> `keyboard.rs:4358-4359`) while Main owns
+/// 1 undrained `C-g` press under `inhibit-quit = t`. Verifies the real path
+/// consumes the undrained press and counts exactly 1 `force_quit_count` (a raw
+/// write at `keyboard.rs:4358` would leave `pending == 1` and bump `force_quit_count`
+/// to 2 on `maybe_quit()`).
+#[test]
+fn r6_c1_real_read_key_sequence_rejected_menu_overwrites_owned_cg() {
+    let (mut ctx, _publisher) = green_with_host_input();
+    neovm_eval::test_support::authority::set_noninteractive_for_test(&mut ctx, false);
+    ctx.eval_str(
+        r#"(progn
+             (setq menu-prompting t)
+             (defvar r6-c1-popup-called 0)
+             (setq r6-c1-popup-called 0)
+             (fset 'x-popup-menu
+                   (lambda (_pos _menu)
+                     (setq r6-c1-popup-called (1+ r6-c1-popup-called))
+                     nil))
+             (define-key global-map [down-mouse-3]
+               (let ((m (make-sparse-keymap "R6C1")))
+                 (define-key m [item] '("Item" . ignore))
+                 m))
+             t)"#,
+    )
+    .expect("setup rejected menu keymap");
+
+    ctx.set_inhibit_quit_value(neovm_value::value::Value::T);
+    ctx.quit_requested.request();
+    assert_eq!(ctx.quit_requested.owned_pending(), 1);
+    assert!(ctx.raw_quit_flag_value().is_nil());
+
+    ctx.eval_str(
+        "(setq unread-command-events (list (list 'down-mouse-3 (list (selected-window) 1 (cons 0 0) 0))))",
+    )
+    .expect("queue positional down-mouse-3 event");
+    let (keys, _) = ctx
+        .read_key_sequence_with_options(
+            neovm_value::system_vocab::input::ReadKeySequenceOptions::default(),
+        )
+        .expect("rejected menu under inhibit-quit must not signal");
+    assert!(
+        keys.is_empty(),
+        "r6 C1: rejected menu must return empty key sequence, got {keys:?}"
+    );
+    assert_eq!(
+        ctx.eval_str("r6-c1-popup-called")
+            .expect("read r6-c1-popup-called"),
+        neovm_value::value::Value::fixnum(1),
+        "r6 C1: test must have traversed keyboard.rs's real x-popup-menu rejected-menu branch"
+    );
+    assert_eq!(
+        ctx.quit_requested.observe().pending,
+        0,
+        "r6 C1: rejected-menu branch must consume Main's undrained 1st press"
+    );
+    assert_eq!(ctx.raw_quit_flag_value(), neovm_value::value::Value::T);
+    assert_eq!(
+        ctx.quit_requested.force_quit_count_for_test(),
+        1,
+        "r6 C1: 1st C-g + rejected menu must count as 1 press, not 2 (no TTY emergency escape)"
     );
 }

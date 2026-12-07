@@ -166,3 +166,20 @@ fn a_later_form_roots_the_replacement_installed_by_an_earlier_form() {
     .expect("evaluation");
     assert!(classified);
 }
+
+#[test]
+fn display_when_short_circuits_when_inhibit_eval_during_redisplay_is_non_nil() {
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.eval_str("(defvar f3-when-ran nil)").expect("defvar");
+    eval.assign("inhibit-eval-during-redisplay", Value::T);
+    let buffer = Value::make_buffer(eval.edit.buffers.current_buffer_id().expect("buffer"));
+    let form = eval
+        .eval_str("'(progn (setq f3-when-ran t) t)")
+        .expect("read");
+    assert!(
+        !eval
+            .display_when_form_holds(form, buffer, 1, 1)
+            .expect("short-circuited to false")
+    );
+    assert!(eval.eval_str("f3-when-ran").expect("eval").is_nil());
+}

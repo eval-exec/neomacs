@@ -138,8 +138,17 @@ impl RenderApp {
                 emacs_fid,
                 resize_request_id,
             );
-            ws.observe_and_publish_outer_position(&self.comms, emacs_fid);
-            ws.observe_and_publish_fullscreen(&self.comms, emacs_fid);
+            ws.observe_and_publish_outer_position_for_resize(
+                &self.comms,
+                emacs_fid,
+                resize_request_id.is_some(),
+            );
+            ws.observe_and_publish_fullscreen(
+                &self.comms,
+                emacs_fid,
+                super::frame_windows::FullscreenObservationContext::AfterNativeResize,
+            );
+            ws.observe_and_publish_frame_insets(&self.comms, emacs_fid);
         }
     }
 }

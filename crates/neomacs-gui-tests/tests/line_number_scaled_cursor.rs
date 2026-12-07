@@ -34,7 +34,7 @@ fn check_scaled_cursor(native: GuiBackend) {
     let root = neomacs_infra::workspace_root();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(oracle.is_attested(), "requires the pinned GNU oracle");
     eprintln!("{}", oracle.stamp());

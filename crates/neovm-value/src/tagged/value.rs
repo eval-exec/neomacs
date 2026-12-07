@@ -1067,6 +1067,38 @@ impl TaggedValue {
         }
     }
 
+    /// Atomic (`Acquire`) read of a cons cell's `car` field for turn-free
+    /// `ConsFieldRead` primitives (PARALLEL-IN-HOSTED-r6 §7 A1). Pairs with
+    /// `ConsCell::set_car`'s `Release` `store_atomic`.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn cons_car_atomic(self) -> Self {
+        // SAFETY: `self.xcons_ptr()` proved a live cons cell.
+        let car = unsafe { (*self.xcons_ptr()).car.load_atomic() };
+        debug_assert!(
+            !car.is_dead(),
+            "C1 violation: cons_car_atomic read a swept/DEAD cons cell"
+        );
+        car
+    }
+
+    /// Atomic (`Acquire`) read of a cons cell's `cdr` field for turn-free
+    /// `ConsFieldRead` primitives (PARALLEL-IN-HOSTED-r6 §7 A1). Pairs with
+    /// `ConsCell::set_cdr`'s `Release` `store_atomic`.
+    #[inline(always)]
+    #[doc(hidden)]
+    pub fn cons_cdr_atomic(self) -> Self {
+        // SAFETY: `self.xcons_ptr()` proved a live cons cell.
+        unsafe {
+            let cell = &*self.xcons_ptr();
+            debug_assert!(
+                !cell.car.load_relaxed().is_dead(),
+                "C1 violation: cons_cdr_atomic read a swept/DEAD cons cell"
+            );
+            cell.cdr_or_next.load_atomic()
+        }
+    }
+
     /// Read only after the caller has established that no capture is active
     /// on this mutator. This state must hold at every unobserved read; a
     /// synchronous nested callback may run captures if it restores that state

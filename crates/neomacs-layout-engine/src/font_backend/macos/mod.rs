@@ -6,6 +6,9 @@
 
 mod catalog;
 mod core_text_calls;
+pub(crate) use core_text_calls::CoreTextFaceCache;
+#[cfg(test)]
+pub(crate) use core_text_calls::exact_coretext_face_opens;
 #[cfg(test)]
 mod test_registration;
 #[cfg(test)]

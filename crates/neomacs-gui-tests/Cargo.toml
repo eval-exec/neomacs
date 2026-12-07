@@ -34,6 +34,15 @@ name = "neomacs-telega-fixture-mock"
 path = "src/bin/neomacs-telega-fixture-mock.rs"
 test = false
 
+# #359 diagnostic tool (GNU GTK3/XWayland vs native Neo Wayland font
+# rasterization). Not a pass/fail test row: requires real gsd-xsettings,
+# full GNOME schemas, and stops on the first difference for a reference
+# decision. Skip linking an empty test harness.
+[[bin]]
+name = "neomacs-font-xwayland-parity"
+path = "src/bin/neomacs-font-xwayland-parity.rs"
+test = false
+
 [dependencies]
 getrandom.workspace = true
 neomacs-infra.workspace = true
@@ -70,6 +79,7 @@ rustix.workspace = true
 wayland-client.workspace = true
 wayland-protocols.workspace = true
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+x11-dl.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 neomacs-video = { workspace = true, optional = true, features = ["native-validation-fixtures"] }

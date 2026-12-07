@@ -241,10 +241,9 @@ fn oracle_backtrace_debug_checks_level_with_two_different_predicates() {
 /// P2.3 O3: backtrace-debug's level-one target is its compiled caller.
 /// Its exit debugger return replaces that activation's
 /// value, and the enclosing compiled activation uses the replacement.
-#[test]
-fn oracle_inline_o3_debug_on_exit_replaces_middle_frame_value() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    crate::inlined_call_semantics::check(
+#[cfg(test)]
+mod oracle_inline_o3_debug_on_exit_replaces_middle_frame_value {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defvar inline-o3-armed nil)
   (defvar inline-o3-log nil)
@@ -267,10 +266,9 @@ fn oracle_inline_o3_debug_on_exit_replaces_middle_frame_value() {
 /// P2.3 O4: an out-call arms debug-on-next-call after warmup. The next
 /// compiled call enters with its own frame already present and flagged;
 /// entering clears the arm and leaving invokes the replacement debugger.
-#[test]
-fn oracle_inline_o4_outcall_arms_next_inline_frame() {
-    return_if_neovm_enable_oracle_proptest_not_set!();
-    crate::inlined_call_semantics::check(
+#[cfg(test)]
+mod oracle_inline_o4_outcall_arms_next_inline_frame {
+    crate::inlined_call_semantics::matrix_arms!(
         r#"(progn
   (defvar inline-o4-armed nil)
   (defvar inline-o4-log nil)

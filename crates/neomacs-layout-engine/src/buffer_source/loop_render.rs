@@ -327,10 +327,6 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                             self.progress.charpos(),
                         ))
             })
-            && self
-                .source_render
-                .output_render()
-                .with_output_target_parts(|_, _, eval| eval.gnu_redisplay_hooks_policy_enabled())
         {
             return BufferSourceVisibleLoopOutcome::MiniSourcePositionReached;
         }

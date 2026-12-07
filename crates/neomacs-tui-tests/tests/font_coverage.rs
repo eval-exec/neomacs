@@ -4,6 +4,33 @@ use neomacs_tui_tests::{TuiLaunch, TuiSession, TuiTempDirectory, TuiTerminalConf
 use std::time::Duration;
 
 #[test]
+fn font_get_glyphs_rejects_the_absent_terminal_font() {
+    use crate::support::{assert_pair_exact_display, boot_pair, eval_expression, wait_for_both};
+
+    let (mut gnu, mut neo) = boot_pair("");
+    let expression = r#"(progn
+      (erase-buffer) (insert "x") (goto-char (point-min))
+      (let ((font (font-at (point-min))))
+        (format "FONT-GLYPHS:%S"
+          (list noninteractive (display-graphic-p) font
+            (condition-case err (font-get-glyphs font 0 1 "x")
+              (error err))))))"#;
+    eval_expression(&mut gnu, &mut neo, expression);
+    let expected = "\"FONT-GLYPHS:(nil nil nil (wrong-type-argument font-object nil))\"";
+    let completed = |grid: &[String]| grid.iter().any(|row| row.trim() == expected);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), completed);
+    for session in [&gnu, &neo] {
+        assert!(
+            completed(&session.text_grid()),
+            "{} did not publish the terminal font result:\n{}",
+            session.name,
+            session.text_grid().join("\n"),
+        );
+    }
+    assert_pair_exact_display("font_get_glyphs_absent_terminal_font", &gnu, &neo);
+}
+
+#[test]
 fn font_coverage_validates_non_unicode_characters_before_frame_in_terminal() {
     let gnu = neomacs_tui_tests::oracle::gnu_oracle_program();
     for binary in [gnu, neomacs_tui_tests::neomacs_binary()] {

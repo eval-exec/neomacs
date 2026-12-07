@@ -59,8 +59,13 @@ impl Context {
                 break;
             };
             match top {
-                SpecBinding::Let { sym_id, old_value } => {
-                    let (sym_id, old_value) = (*sym_id, *old_value);
+                SpecBinding::Let {
+                    display_dirty_on_unwind,
+                    sym_id,
+                    old_value,
+                } => {
+                    let (display_dirty_on_unwind, sym_id, old_value) =
+                        (*display_dirty_on_unwind, *sym_id, *old_value);
                     // GNU `do_one_unbind`'s SPECPDL_LET arm: decide and store
                     // on one slot.  The entry owns nothing (const-asserted
                     // beside `trivial_spec_binding_pop`), so retiring it is
@@ -72,6 +77,10 @@ impl Context {
                         .swap_plain_untrapped_value_id(sym_id, old_value.as_plain())
                         .is_some()
                     {
+                        debug_assert!(
+                            !display_dirty_on_unwind,
+                            "display-affecting symbols must refuse swap_plain_untrapped_value_id"
+                        );
                         // SAFETY: the top entry is this `Let`; see above.
                         unsafe { self.specpdl.set_len(self.specpdl.len() - 1) };
                         continue;
@@ -85,6 +94,10 @@ impl Context {
                         // A forwarder holding its own value: the typed store
                         // (P1.4 A4).
                         if self.pop_forwarded_let_cached(sym_id, old_value) {
+                            debug_assert!(
+                                !display_dirty_on_unwind,
+                                "display-affecting symbols must refuse pop_forwarded_let_cached"
+                            );
                             continue;
                         }
                         break;
@@ -102,25 +115,42 @@ impl Context {
                             old_value.get().unwrap_or(Value::NIL),
                         );
                     }
+                    if display_dirty_on_unwind {
+                        self.mark_redisplay_dirty_if_display_var_resolved(sym_id);
+                    }
                 }
                 // A buffer-local binding whose buffer's BLV cache still holds
                 // it, and a buffer-local default: one cons store (P1.4 A4).
                 SpecBinding::LetLocal {
+                    display_dirty_on_unwind,
                     sym_id,
                     old_value,
                     buffer_id,
                 } => {
-                    let (sym_id, old_value, buffer_id) = (*sym_id, *old_value, *buffer_id);
+                    let (display_dirty_on_unwind, sym_id, old_value, buffer_id) =
+                        (*display_dirty_on_unwind, *sym_id, *old_value, *buffer_id);
                     if self.pop_let_local_cached_compiled(sym_id, old_value, buffer_id) {
+                        debug_assert!(
+                            !display_dirty_on_unwind,
+                            "display-affecting symbols must refuse pop_let_local_cached_compiled"
+                        );
                         continue;
                     }
                     break;
                 }
                 SpecBinding::LetDefault {
-                    sym_id, old_value, ..
+                    display_dirty_on_unwind,
+                    sym_id,
+                    old_value,
+                    ..
                 } => {
-                    let (sym_id, old_value) = (*sym_id, *old_value);
+                    let (display_dirty_on_unwind, sym_id, old_value) =
+                        (*display_dirty_on_unwind, *sym_id, *old_value);
                     if self.pop_let_default_cached_compiled(sym_id, old_value) {
+                        debug_assert!(
+                            !display_dirty_on_unwind,
+                            "display-affecting symbols must refuse pop_let_default_cached_compiled"
+                        );
                         continue;
                     }
                     break;

@@ -958,13 +958,11 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
             // GNU registers minibuffer_unwind before configuration actions:
             // session teardown runs first, configurations next, and only then
             // the mini-window returns to its previous source buffer.
-            let buffer_unwind = crate::emacs_core::eval::gnu_redisplay_hooks_enabled().then(|| {
-                shared.record_native_unwind(
-                    crate::emacs_core::eval::NativeUnwindAction::MinibufferBuffer {
-                        state: Box::new(MinibufferBufferUnwind::default()),
-                    },
-                )
-            });
+            let buffer_unwind = shared.record_native_unwind(
+                crate::emacs_core::eval::NativeUnwindAction::MinibufferBuffer {
+                    state: Box::new(MinibufferBufferUnwind::default()),
+                },
+            );
             restoration.record(shared);
 
             let recursive_policy = if shared.builtin_var_value_by_name("enable-recursive-minibuffers")
@@ -1017,20 +1015,17 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
     let ambient_directory = minibuffer_ambient_directory_in_state(&shared.edit.buffers);
 
     let minibuf_depth = entry_permit.depth();
-    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled()
-        && let Some(existing) = shared.edit.buffers.find_buffer_by_name(&format!(" *Minibuf-{minibuf_depth}*")) {
+    if let Some(existing) = shared.edit.buffers.find_buffer_by_name(&format!(" *Minibuf-{minibuf_depth}*")) {
         super::redisplay::publish_expired_buffer(shared, existing);
     }
-    let minibuf_id = find_or_create_minibuffer_buffer_in_state(&mut shared.edit.buffers, minibuf_depth);
+    let minibuf_id = find_or_create_minibuffer_buffer_in_state(shared, minibuf_depth);
 
     let active_window_state = activate_minibuffer_window(shared, minibuf_id, entry_permit.level());
-    if let Some(token) = buffer_unwind {
-        match shared.native_unwind_action_mut(token) {
-            Some(crate::emacs_core::eval::NativeUnwindAction::MinibufferBuffer { state }) => {
-                state.set_saved(active_window_state);
-            }
-            other => debug_assert!(false, "minibuffer buffer unwind disappeared: {other:?}"),
+    match shared.native_unwind_action_mut(buffer_unwind) {
+        Some(crate::emacs_core::eval::NativeUnwindAction::MinibufferBuffer { state }) => {
+            state.set_saved(active_window_state);
         }
+        other => debug_assert!(false, "minibuffer buffer unwind disappeared: {other:?}"),
     }
     if active_window_state.is_none() {
         shared.edit.buffers.switch_current(minibuf_id);
@@ -1066,9 +1061,9 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
 
     let prompt_properties = shared.builtin_var_value_by_name("minibuffer-prompt-properties")
         .unwrap_or(Value::NIL);
-    let mini_source_before = crate::emacs_core::eval::gnu_redisplay_hooks_enabled().then(||
-        shared.edit.buffers.get(minibuf_id).map(|buffer| (buffer.chars_modified_tick(), buffer.props_modified_tick()))
-    ).flatten();
+    let mini_source_before = shared.edit.buffers.get(minibuf_id).map(|buffer| {
+        (buffer.chars_modified_tick(), buffer.props_modified_tick())
+    });
     let mut buffer_view = shared.buffer_manager_view_mut();
     super::install_minibuffer_buffer_contents(
         &mut buffer_view,
@@ -1077,9 +1072,12 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
         initial_input.as_ref(),
         prompt_properties,
     );
-    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled()
-        && shared.edit.buffers.get(minibuf_id)
-        .map(|buffer| (buffer.chars_modified_tick(), buffer.props_modified_tick())) != mini_source_before
+    if shared
+        .edit
+        .buffers
+        .get(minibuf_id)
+        .map(|buffer| (buffer.chars_modified_tick(), buffer.props_modified_tick()))
+        != mini_source_before
     {
         shared.gnu_mark_buffer_redisplay(minibuf_id);
     }
@@ -1117,7 +1115,7 @@ fn finish_read_from_minibuffer_in_vm_runtime_interactive(
     // Only on this interactive path. GNU's batch arm returns from
     // `read_minibuf_noninteractive' at src/minibuf.c:649-655, long before the
     // clear.
-    let _ = shared.clear_echo_area_message_without_clear_hook();
+    let _ = shared.clear_echo_area_message_with_hook(false)?;
 
     let minibuf_keymap = if !keymap_arg.is_nil() {
         keymap_arg

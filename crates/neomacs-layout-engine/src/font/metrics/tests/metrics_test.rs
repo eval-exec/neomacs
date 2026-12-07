@@ -3651,18 +3651,21 @@ fn resolved_font_for_face_preserves_platform_named_instance() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn scaled_noto_cjk_bold_ascii_advances_match_gnu_device_glyph_metrics() {
-    // GNU31.1 opens the pinned SC Bold named instance 0x60002 at 23px.
-    // Its "2,Sinm" advances are 12,5,13,6,13,20 with FreeType2.14.3,
-    // and 14,7,14,7,15,22 with CI's FreeType2.13.2. Both were recorded
-    // through font-get-glyphs and posn-at-point with the identical file/index.
-    // Use GNU's independent Cairo glyph-extents path on the loaded backend,
-    // rather than treating one native library's metrics as universal.
+fn scaled_noto_cjk_bold_ascii_advances_match_opened_gnu_metrics() {
+    // Attested GNU31.1 opens SC Bold 0x60002 at 13px and reports
+    // "2,Sinm" advances 7,3,7,3,8,12 on FreeType2.14.3, including under
+    // the fixture's slight-hinting rule. The separately verified 23px
+    // measurements describe another opened size, not 13px advances / 1.75.
+    // Keep the independent same-build Cairo reference for backend variation.
     let scale = neomacs_display_protocol::geometry::DeviceScale::new(1.75)
         .expect("1.75 is a valid display scale");
     let selection_size = crate::font_backend::FontSelectionSize::new(13.0, scale);
     assert_eq!(selection_size.rounded_device_px(), 23);
-    let oracle = gnu_cjk_metrics::GnuCjkBoldOracle::open(selection_size)
+    let opened_size = crate::font_backend::FontSelectionSize::new(
+        13.0,
+        neomacs_display_protocol::geometry::DeviceScale::ONE,
+    );
+    let oracle = gnu_cjk_metrics::GnuCjkBoldOracle::open(opened_size)
         .expect("the exact recorded GNU CJK face opens through Cairo");
     let catalog = crate::font::metrics::test_catalog::standard_catalog().to_native_fontconfig();
     let mut svc = catalog.metrics_service();
@@ -3694,11 +3697,11 @@ fn scaled_noto_cjk_bold_ascii_advances_match_gnu_device_glyph_metrics() {
         let expected = oracle
             .measure_ascii(character)
             .expect("GNU's Cairo reference maps the pinned printable glyph")
-            .into_logical(scale);
+            .into_logical(neomacs_display_protocol::geometry::DeviceScale::ONE);
         assert_eq!(
             widths[character as usize],
             expected,
-            "{character:?}: exact GNU Cairo device advance converted at scale {}",
+            "{character:?}: exact opened-font advance at surface scale {}",
             scale.get(),
         );
     }
@@ -5553,18 +5556,16 @@ fn fixed_pitch_outline_preserves_two_cell_cjk_advances() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn fixed_pitch_ascii_preserves_hinted_device_advances_at_fractional_scale() {
+fn fixed_pitch_ascii_preserves_opened_font_advances_at_fractional_scale() {
     let (mut svc, family, _) = dual_width_fixed_pitch_service(FontBackendKind::Fontconfig, 100);
     let scale = neomacs_display_protocol::geometry::DeviceScale::new(1.75).unwrap();
     svc.set_device_scale(scale);
     let widths = svc.fill_ascii_widths(&family, 400, false, 13.0);
-    // FreeType hints this font's ASCII cell to 12 device pixels at 23px.
-    // Preserve that physical width when converting to logical geometry.
-    assert!(
-        (widths['a' as usize] * scale.get() - 12.0).abs() < 0.001,
-        "round before scale conversion, not after: {} logical pixels",
-        widths['a' as usize]
-    );
+    // Attested GNU Plemol regular #0 at 13px reports 7 for both 'a' and
+    // space. Its 23px result is 12; dividing that by 1.75 describes the wrong
+    // grid for this opened 13px font, even though rasterization uses 23px.
+    assert_eq!(widths['a' as usize], 7.0);
+    assert_eq!(widths[' ' as usize], 7.0);
 }
 
 struct PositionedClusterShaper(Vec<ShapedGlyph>);
@@ -6823,4 +6824,129 @@ fn open_by_spec_and_open_platform_match_font_succeed_for_unclassified_directwrit
         .open_platform_match_font(&raw_match, 17)
         .expect("open_platform_match_font must classify Unknown file match before materializing");
     assert_eq!(opened_raw.resolved.identity, entity.matched.identity);
+}
+
+/// GH #840 R3: repeated `open_face_font` queries (e.g. `(window-body-width nil 'remap)`)
+/// must hit `FontMetricsService`'s cache instead of re-running platform font
+/// matching + materialization on every call, while still invalidating on
+/// `clear_caches` and discriminating style/size changes.
+#[test]
+fn open_face_font_caches_steady_state_queries_and_invalidates_on_clear() {
+    let mut svc = make_svc();
+    let first = svc
+        .open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            16,
+        )
+        .expect("open Monospace 16px");
+    for _ in 0..49 {
+        let again = svc
+            .open_face_font(
+                "Monospace",
+                None,
+                400,
+                FontSlant::Normal,
+                FontWidth::Normal,
+                16,
+            )
+            .expect("cached Monospace 16px");
+        assert_eq!(again.resolved.identity, first.resolved.identity);
+        assert_eq!(again.metrics.pixel_size, first.metrics.pixel_size);
+    }
+    assert_eq!(
+        svc.open_face_font_misses(),
+        1,
+        "50 identical open_face_font queries must resolve/open once, got {} misses",
+        svc.open_face_font_misses()
+    );
+
+    // Cache invalidation via clear_caches must re-resolve.
+    svc.clear_caches();
+    let after_clear = svc
+        .open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            16,
+        )
+        .expect("reopen after clear_caches");
+    assert_eq!(after_clear.resolved.identity, first.resolved.identity);
+    assert_eq!(svc.open_face_font_misses(), 2);
+
+    // Distinct pixel size and weight must not alias the cached entry.
+    let size17 = svc
+        .open_face_font(
+            "Monospace",
+            None,
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            17,
+        )
+        .expect("open Monospace 17px");
+    assert_eq!(size17.metrics.pixel_size, 17);
+    assert_eq!(svc.open_face_font_misses(), 3);
+
+    let _bold = svc
+        .open_face_font(
+            "Monospace",
+            None,
+            700,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            16,
+        )
+        .expect("open Monospace bold 16px");
+    assert_eq!(svc.open_face_font_misses(), 4);
+
+    // Slant, width, foundry, and family changes must each change the realized face key and miss.
+    let _italic = svc.open_face_font(
+        "Monospace",
+        None,
+        400,
+        FontSlant::Italic,
+        FontWidth::Normal,
+        16,
+    );
+    assert_eq!(svc.open_face_font_misses(), 5);
+
+    let _condensed = svc.open_face_font(
+        "Monospace",
+        None,
+        400,
+        FontSlant::Normal,
+        FontWidth::Condensed,
+        16,
+    );
+    assert_eq!(svc.open_face_font_misses(), 6);
+
+    let _foundry = svc.open_face_font(
+        "Monospace",
+        Some("unknown-foundry"),
+        400,
+        FontSlant::Normal,
+        FontWidth::Normal,
+        16,
+    );
+    assert_eq!(svc.open_face_font_misses(), 7);
+
+    let _sans = svc.open_face_font("Sans", None, 400, FontSlant::Normal, FontWidth::Normal, 16);
+    assert_eq!(svc.open_face_font_misses(), 8);
+
+    // Repeating an already-cached distinct attribute tuple must hit without adding a miss.
+    let _italic_again = svc.open_face_font(
+        "Monospace",
+        None,
+        400,
+        FontSlant::Italic,
+        FontWidth::Normal,
+        16,
+    );
+    assert_eq!(svc.open_face_font_misses(), 8);
 }

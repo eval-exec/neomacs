@@ -244,7 +244,7 @@ fn sample_explicit_sizes_on(
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     // The pinned oracle is an X11 GTK build. On Wayland, Neomacs takes the
     // Weston socket and GNU takes that compositor's Xwayland display.
     // `ProcessGuiCommandRunner` drops `DISPLAY` for a Wayland plan and

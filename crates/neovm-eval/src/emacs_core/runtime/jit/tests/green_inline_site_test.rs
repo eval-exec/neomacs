@@ -276,10 +276,42 @@ mod baked_op_witnesses {
     );
 }
 
-/// Green and sim lower the intrinsic-loop leaf IDENTICALLY: with the guard
-/// gone from the non-reentrant arith sites there is no green-only emission
-/// left in the loop's compiled code (the pre-lever-1 leaf carried +23 CLIF
-/// instructions — two guards per iteration — and differed from sim).
+/// Normalize the monotonic `#<id>` suffix on a `captured_clif` header line
+/// (`entry=lisp:anon[mod;logand]#1:baseline`) while keeping every other header
+/// counter (`ops=`, `rw_stores=`, `rw_elided=`) and masking runtime heap
+/// addresses via [`compile_pipeline_tests::mask_runtime_addresses`].
+fn normalize_leaf_clif(clif: &str) -> String {
+    let mut lines = clif.lines();
+    let header = lines.next().unwrap_or("");
+    let normalized_header = match header.rsplit_once('#') {
+        Some((prefix, rest)) => match rest.split_once(':') {
+            Some((id, suffix)) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => {
+                format!("{prefix}#ID:{suffix}")
+            }
+            _ => header.to_owned(),
+        },
+        None => header.to_owned(),
+    };
+    let mut out = normalized_header;
+    for line in lines {
+        out.push('\n');
+        out.push_str(line);
+    }
+    compile_pipeline_tests::mask_runtime_addresses(&out)
+}
+
+/// Green and sim lower the intrinsic-loop leaf to IDENTICAL CLIF IR: with the
+/// guard gone from the non-reentrant arith sites there is no green-only
+/// emission left in the loop's compiled code (the pre-lever-1 leaf carried +23
+/// CLIF instructions — two guards per iteration — and differed from sim).
+///
+/// Compares address-masked CLIF rather than post-regalloc aarch64 disassembly:
+/// `leaf_builder` bakes each compile's freshly allocated `deopt_spill` and
+/// `deopt_meta` addresses as `iconst.i64`, and on aarch64 any pointer whose
+/// 16-bit halfword is zero (e.g. a 64 KiB boundary `0x..._0000`) lowers to two
+/// `movz`/`movk` VCode instructions instead of three, shifting `regalloc2`
+/// live-bundle spans and callee-saved register choices (`stp x27, x28` vs
+/// `str x28`) even for identical CLIF.
 #[test]
 fn green_intrinsic_loop_leaf_is_sim_identical() {
     let leaves = |mode: ThreadingMode| {
@@ -290,22 +322,27 @@ fn green_intrinsic_loop_leaf_is_sim_identical() {
         context.set_lexical_binding(true);
         let source = Value::make_bytecode(intrinsic_loop());
         let source_data = source.get_bytecode_data().unwrap();
-        let code = compile_pipeline_tests::captured_code(|| {
-            unsafe { cache::prepare_entry_for_test(&mut context, source_data) };
+        let mut code = Vec::new();
+        let clif = compile_pipeline_tests::captured_clif(|| {
+            code = compile_pipeline_tests::captured_code(|| {
+                unsafe { cache::prepare_entry_for_test(&mut context, source_data) };
+            });
         });
         if mode == ThreadingMode::Green {
             context.green_teardown();
         }
-        assert_eq!(code.len(), 1, "one entry leaf: {code:#?}");
-        code
+        assert_eq!(clif.len(), 1, "one entry leaf CLIF: {clif:#?}");
+        assert_eq!(code.len(), 1, "one entry leaf code: {code:#?}");
+        let clif: Vec<String> = clif.iter().map(|c| normalize_leaf_clif(c)).collect();
+        (clif, code)
     };
-    let sim = leaves(ThreadingMode::Sim);
-    let green = leaves(ThreadingMode::Green);
+    let (sim_clif, sim_code) = leaves(ThreadingMode::Sim);
+    let (green_clif, green_code) = leaves(ThreadingMode::Green);
     assert_eq!(
-        sim, green,
-        "the green intrinsic-loop leaf must be identical to sim's"
+        sim_clif, green_clif,
+        "the green intrinsic-loop leaf CLIF must be identical to sim's"
     );
-    // The leaf really inlined the intrinsics — STRUCTURALLY, not by shim
+    // Both leaves really inlined the intrinsics — STRUCTURALLY, not by shim
     // name: the dump renders every shim call as a bare `load_ext_name
     // userextnameN`, so a name-absence check can never fail. The two baked
     // arith sites leave machine ops nothing else in this body can produce:
@@ -314,19 +351,21 @@ fn green_intrinsic_loop_leaf_is_sim_identical() {
     // GNU's floor-sign adjustment — truncate-rem then add the divisor when
     // the signs disagree (the ISA's sign extract; nothing else in this
     // body extracts a signed flag).
-    let text = green.join("\n");
-    assert!(
-        baked_op_witnesses::register_register_and(&text),
-        "logand must be baked as a register AND: {text}"
-    );
-    assert!(
-        baked_op_witnesses::truncating_remainder(&text),
-        "mod must be baked as a remainder machine op: {text}"
-    );
-    assert!(
-        baked_op_witnesses::floor_sign_adjustment(&text),
-        "mod must bake GNU's floor-sign adjustment: {text}"
-    );
+    for (label, code) in [("sim", sim_code), ("green", green_code)] {
+        let text = code.join("\n");
+        assert!(
+            baked_op_witnesses::register_register_and(&text),
+            "{label}: logand must be baked as a register AND: {text}"
+        );
+        assert!(
+            baked_op_witnesses::truncating_remainder(&text),
+            "{label}: mod must be baked as a remainder machine op: {text}"
+        );
+        assert!(
+            baked_op_witnesses::floor_sign_adjustment(&text),
+            "{label}: mod must bake GNU's floor-sign adjustment: {text}"
+        );
+    }
 }
 
 /// The wc-loop's shape gate (the compiled-loop row): the leaf HAS inline

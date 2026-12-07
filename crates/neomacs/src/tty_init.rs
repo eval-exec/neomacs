@@ -103,8 +103,43 @@ pub fn detect_tty_color_cells() -> i64 {
     detect_tty_attribute_capabilities().color_cells()
 }
 
+/// Terminal type for the initial interactive TTY frame.
+///
+/// Mirrors GNU `init_display` (`src/dispnew.c:7322-7326`): on MS-Windows
+/// (`WINDOWSNT`), `terminal_type` is unconditionally `"w32console"` so
+/// `tty-run-terminal-initialization` loads `lisp/term/w32console.el`; on
+/// Unix, `terminal_type` comes from `TERM`.
 pub fn detect_tty_type() -> Option<String> {
-    std::env::var("TERM").ok().filter(|value| !value.is_empty())
+    #[cfg(windows)]
+    {
+        Some(windows_terminal_type().to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var("TERM").ok().filter(|value| !value.is_empty())
+    }
+}
+
+/// GNU `dispnew.c:7323` terminal type string on `WINDOWSNT`.
+#[cfg(any(windows, test))]
+pub(crate) fn windows_terminal_type() -> &'static str {
+    "w32console"
+}
+
+/// Initial Windows console VT/attribute snapshot read from the live console
+/// session before entering raw mode (`src/w32console.c:1034-1038`, `:1082-1084`).
+#[cfg(windows)]
+pub(crate) fn initialize_w32_console_state(evaluator: &mut neovm_core::emacs_core::eval::Context) {
+    if let Some(snapshot) = super::tty_output::windows::console_init_snapshot() {
+        neovm_core::emacs_core::terminal::w32console::configure_w32_console_state(
+            snapshot.vt_mode,
+            snapshot.initial_attributes,
+        );
+        evaluator.set_variable(
+            "w32--terminal-is-conhost",
+            neovm_core::emacs_core::value::Value::bool_val(snapshot.is_conhost),
+        );
+    }
 }
 
 /// Detect the update-planner capabilities for the connected terminal.

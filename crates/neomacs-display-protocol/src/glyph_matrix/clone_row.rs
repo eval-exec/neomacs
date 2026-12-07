@@ -205,6 +205,8 @@ impl Clone for GlyphRow {
             reversed_p,
             displays_text,
             ends_at_zv,
+            ends_in_newline_from_string,
+            ends_in_ellipsis,
             mode_line,
             pixel_x,
             start_col,
@@ -218,6 +220,7 @@ impl Clone for GlyphRow {
             right_fringe_bitmap,
             overlay_arrow_bitmap,
             appearance,
+            omitted_visible_extents,
         } = self;
         Self {
             glyphs: std::array::from_fn(|area| clone_area(&glyphs[area])),
@@ -235,6 +238,8 @@ impl Clone for GlyphRow {
             reversed_p: *reversed_p,
             displays_text: *displays_text,
             ends_at_zv: *ends_at_zv,
+            ends_in_newline_from_string: *ends_in_newline_from_string,
+            ends_in_ellipsis: *ends_in_ellipsis,
             mode_line: *mode_line,
             pixel_x: *pixel_x,
             start_col: *start_col,
@@ -250,6 +255,7 @@ impl Clone for GlyphRow {
             // RowAppearance::clone deliberately issues a new identity. Keep
             // it last, just as in the former derived Clone implementation.
             appearance: appearance.clone(),
+            omitted_visible_extents: *omitted_visible_extents,
         }
     }
 }

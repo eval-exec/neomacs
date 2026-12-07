@@ -15,7 +15,7 @@ windows-tools = []
 # End-to-end integration tests that spawn a RELEASE neomacs with its matching
 # pdump (batch startup, JIT observability reports, main-stack overflow).  The
 # default suite compiles them out; CI enables this feature in the job that has
-# just run `cargo xtask fresh-build --release` (linux.yml), and the tests fail
+# just run `cargo xtask fresh-build --profile release-fast` (linux.yml), and the tests fail
 # loudly when the binary is missing.
 release-pdump-tests = []
 # Linux production builds enable `video` through `cargo xtask fresh-build`.
@@ -133,6 +133,7 @@ windows-version = "0.1.7"
 windows-sys = { workspace = true, features = ["Win32_System_Environment", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
+neomacs-test-fonts.workspace = true
 neomacs-test-oracle.workspace = true
 neomacs-test-env.workspace = true
 neomacs-layout-engine = { workspace = true, features = ["redisplay-test-policy"] }

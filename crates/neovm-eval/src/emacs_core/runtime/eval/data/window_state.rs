@@ -360,13 +360,18 @@ pub struct FrameLayoutInputState {
 }
 
 /// Existing evaluator-thread revision for direct character-table writes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CharTableLayoutRevision(u64);
 
 impl CharTableLayoutRevision {
     /// Wrap one evaluator-thread char-table mutation counter value.
     pub(crate) const fn from_counter(counter: u64) -> Self {
         Self(counter)
+    }
+
+    /// Underlying monotonic counter value.
+    pub(crate) const fn raw(self) -> u64 {
+        self.0
     }
 }
 
@@ -1330,6 +1335,18 @@ pub struct PendingGuiResize {
     pub committed_text_width: u32,
     pub committed_text_height: u32,
     pub delivery: GuiResizeDelivery,
+}
+
+/// Pending delayed frame size change queued by GNU `change_frame_size(..., delay = true)`
+/// (`src/dispnew.c:6697-6714`), such as TTY `set_menu_bar_lines` and
+/// `set_tab_bar_lines` (`src/frame.c:244-246, 279-280`), applied by
+/// `Context::do_pending_window_change` at the start of redisplay
+/// (`src/xdisp.c:17485`) or interactive echo-area message (`src/xdisp.c:12681`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct PendingDelayedFrameResize {
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Expiration bound for a dispatched GUI resize request (`Sent`).
@@ -3031,13 +3048,15 @@ impl WindowTree {
 
     /// How many leaves of this tree show text sharing `root_buffer`.
     pub fn buffer_window_count(&self, buffers: &BufferManager, root_buffer: BufferId) -> usize {
-        self.leaf_ids()
-            .into_iter()
-            .filter(|id| {
-                self.find(*id)
-                    .and_then(Window::buffer_id)
-                    .and_then(|buffer| buffers.shared_text_root_id(buffer))
-                    == Some(root_buffer)
+        let any_indirect = buffers.any_indirect_buffers();
+        self.nodes
+            .values()
+            .filter(|window| {
+                window.buffer_id().is_some_and(|buffer| {
+                    buffer == root_buffer
+                        || (any_indirect
+                            && buffers.shared_text_root_id(buffer) == Some(root_buffer))
+                })
             })
             .count()
     }
@@ -3094,14 +3113,16 @@ impl WindowTree {
 ///
 /// This is deliberately separate from `Context::redisplay_generation`: that
 /// counter also moves for presentation-only work (mode-line/chrome/menu
-/// updates) which must NOT relayout body text. Only an explicit body
-/// invalidation — today GNU `force-window-update` — moves these counters, and
-/// the three scopes below keep a targeted request from escalating unrelated
-/// windows:
+/// updates) which must NOT relayout body text. Explicit body invalidation
+/// (GNU `force-window-update`) moves the three scoped fields below, while
+/// buffer-local display-variable writes and kills move `buffer_display_var`
+/// (kept distinct so late chrome callbacks preserve already-completed body
+/// rows per GNU `xdisp.c:21419-21483`):
 ///
-/// - `all`    — every window (nil OBJECT),
-/// - `window` — one live window (and, through `buffer`, its displayed buffer),
-/// - `buffer` — every window displaying that buffer.
+/// - `all`                — every window (nil OBJECT),
+/// - `window`             — one live window (and, through `buffer`, its displayed buffer),
+/// - `buffer`             — every window displaying that buffer (`force-window-update`),
+/// - `buffer_display_var` — buffer-local display-variable mutations for that buffer.
 ///
 /// Equality is the reuse predicate: any move for this window/buffer pair makes
 /// the retained key differ, which escalates to a full rebuild.
@@ -3110,6 +3131,11 @@ pub struct BodyRedisplayRevision {
     all: u64,
     window: u64,
     buffer: u64,
+    /// Per-buffer display-variable mutation counter (distinct from explicit
+    /// `force-window-update`). Invalidates retained matrices, queries, and
+    /// compositions for this buffer, while allowing late chrome callbacks to
+    /// preserve already-completed body rows (GNU xdisp.c:21419-21483).
+    buffer_display_var: u64,
 }
 
 impl BodyRedisplayRevision {
@@ -3119,6 +3145,31 @@ impl BodyRedisplayRevision {
             all,
             window,
             buffer,
+            buffer_display_var: 0,
+        }
+    }
+
+    #[doc(hidden)]
+    pub const fn with_buffer_display_var(
+        all: u64,
+        window: u64,
+        buffer: u64,
+        buffer_display_var: u64,
+    ) -> Self {
+        Self {
+            all,
+            window,
+            buffer,
+            buffer_display_var,
+        }
+    }
+
+    /// Admit buffer-local display-variable mutations across a late chrome
+    /// boundary while keeping explicit `force-window-update` requests strict.
+    pub const fn with_late_chrome_display_var(self, after: Self) -> Self {
+        Self {
+            buffer_display_var: after.buffer_display_var,
+            ..self
         }
     }
 }
@@ -3149,11 +3200,13 @@ impl RedisplayOptimizationsRevision {
     }
 }
 
-/// The two per-buffer redisplay counters kept in one map entry: the body
-/// revision component and the GNU prevent-optimizations revision.
+/// Per-buffer redisplay counters kept in one map entry: explicit body
+/// invalidation (`force-window-update`), buffer-local display-variable writes,
+/// and the GNU prevent-optimizations revision.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BufferRedisplayRevisions {
     pub(crate) body: u64,
+    pub(crate) display_var: u64,
     pub(crate) prevent: u64,
 }
 
@@ -3181,62 +3234,171 @@ pub enum ForcedBodyRedisplay {
 
 // --- E5-FM-3a window display snapshot (stage-4 W2/E5) ---
 
+/// Display backend governing a layout query's geometry units.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowLayoutBackend {
+    TerminalCells,
+    GraphicalPixels,
+}
+
+impl WindowLayoutBackend {
+    pub const fn from_window_system(window_system: bool) -> Self {
+        if window_system {
+            Self::GraphicalPixels
+        } else {
+            Self::TerminalCells
+        }
+    }
+}
+
+/// Level of detail populated inside a geometry-only snapshot (GNU
+/// `it->glyph_row == NULL`, `src/xdisp.c:10134`, `src/term.c:1631`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeometrySnapshotDetail {
+    /// Retains per-character `points`/`point_rows` (used for column-targeted
+    /// monospace TTY queries).
+    WithPoints,
+    /// Omits per-character `points`/`point_rows`, retaining exact row
+    /// boundaries, heights, `line_number_cols`, `eob_overlay_motion`, and
+    /// `layout_freshness`.
+    RowGeometryOnly,
+}
+
 /// Describes which data a [`WindowDisplaySnapshot`] populated.
 ///
-/// Production redisplay and GUI queries populate [`Self::FullPresentation`].
-/// Synchronous monospace TTY row-measurement queries (`!FRAME_WINDOW_P`, GNU
+/// Production redisplay and presentation queries populate
+/// [`Self::FullPresentation`]. Synchronous geometry queries (GNU
 /// `it->glyph_row == NULL`, `src/xdisp.c:10134`, `src/term.c:1631`) omit
-/// presentation-only glyph rows and bidi/pointer-run finalization:
-/// - [`Self::TtyGeometryWithPoints`] retains per-character `points`/`point_rows`
-///   for column-targeted queries (`goal_column.is_some()` or scroll goal capture).
-/// - [`Self::TtyRowGeometryOnly`] omits per-character `points`/`point_rows` as
-///   well, retaining exact row boundaries, heights, `line_number_cols`,
-///   `eob_overlay_motion`, and `layout_freshness`.
+/// presentation-only glyph rows and bidi/pointer-run finalization via
+/// [`Self::GeometryOnly`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SnapshotContentKind {
     #[default]
     FullPresentation,
-    TtyGeometryWithPoints,
-    TtyRowGeometryOnly,
+    GeometryOnly {
+        backend: WindowLayoutBackend,
+        detail: GeometrySnapshotDetail,
+    },
 }
 
 impl SnapshotContentKind {
+    pub const TTY_GEOMETRY_WITH_POINTS: Self = Self::GeometryOnly {
+        backend: WindowLayoutBackend::TerminalCells,
+        detail: GeometrySnapshotDetail::WithPoints,
+    };
+
+    pub const TTY_ROW_GEOMETRY_ONLY: Self = Self::GeometryOnly {
+        backend: WindowLayoutBackend::TerminalCells,
+        detail: GeometrySnapshotDetail::RowGeometryOnly,
+    };
+
+    pub const GUI_ROW_GEOMETRY_ONLY: Self = Self::GeometryOnly {
+        backend: WindowLayoutBackend::GraphicalPixels,
+        detail: GeometrySnapshotDetail::RowGeometryOnly,
+    };
+
     /// Whether this snapshot populated per-character `points`/`point_rows`.
     pub const fn has_points(self) -> bool {
-        !matches!(self, Self::TtyRowGeometryOnly)
+        match self {
+            Self::FullPresentation => true,
+            Self::GeometryOnly { detail, .. } => match detail {
+                GeometrySnapshotDetail::WithPoints => true,
+                GeometrySnapshotDetail::RowGeometryOnly => false,
+            },
+        }
     }
 
     /// Whether this snapshot omits presentation-only `GlyphRow` cells and
-    /// bidi/pointer-run finalization (monospace TTY measurement walk).
+    /// bidi/pointer-run finalization (GNU `it->glyph_row == NULL`).
     pub const fn omits_glyph_rows(self) -> bool {
-        !matches!(self, Self::FullPresentation)
+        match self {
+            Self::FullPresentation => false,
+            Self::GeometryOnly { .. } => true,
+        }
     }
 
     /// Whether `self` provides at least the level of detail required by
     /// `required`. A stronger snapshot (`FullPresentation`) satisfies weaker
-    /// requirements, while `TtyRowGeometryOnly` only satisfies itself.
+    /// requirements; geometry-only snapshots only satisfy compatible details
+    /// on the same backend.
     pub const fn satisfies(self, required: Self) -> bool {
         match (self, required) {
-            (Self::FullPresentation, _) => true,
+            (Self::FullPresentation, Self::FullPresentation | Self::GeometryOnly { .. }) => true,
+            (Self::GeometryOnly { .. }, Self::FullPresentation) => false,
             (
-                Self::TtyGeometryWithPoints,
-                Self::TtyGeometryWithPoints | Self::TtyRowGeometryOnly,
-            ) => true,
-            (Self::TtyRowGeometryOnly, Self::TtyRowGeometryOnly) => true,
-            _ => false,
+                Self::GeometryOnly {
+                    backend: have_backend,
+                    detail: have_detail,
+                },
+                Self::GeometryOnly {
+                    backend: need_backend,
+                    detail: need_detail,
+                },
+            ) => {
+                let same_backend = match (have_backend, need_backend) {
+                    (WindowLayoutBackend::TerminalCells, WindowLayoutBackend::TerminalCells)
+                    | (
+                        WindowLayoutBackend::GraphicalPixels,
+                        WindowLayoutBackend::GraphicalPixels,
+                    ) => true,
+                    (WindowLayoutBackend::TerminalCells, WindowLayoutBackend::GraphicalPixels)
+                    | (WindowLayoutBackend::GraphicalPixels, WindowLayoutBackend::TerminalCells) => {
+                        false
+                    }
+                };
+                if !same_backend {
+                    return false;
+                }
+                match (have_detail, need_detail) {
+                    (
+                        GeometrySnapshotDetail::WithPoints,
+                        GeometrySnapshotDetail::WithPoints
+                        | GeometrySnapshotDetail::RowGeometryOnly,
+                    )
+                    | (
+                        GeometrySnapshotDetail::RowGeometryOnly,
+                        GeometrySnapshotDetail::RowGeometryOnly,
+                    ) => true,
+                    (
+                        GeometrySnapshotDetail::RowGeometryOnly,
+                        GeometrySnapshotDetail::WithPoints,
+                    ) => false,
+                }
+            }
         }
     }
 
     /// Weakest common content kind when splicing two snapshots together.
     pub const fn combine_for_splice(self, other: Self) -> Self {
         match (self, other) {
-            (Self::TtyRowGeometryOnly, _) | (_, Self::TtyRowGeometryOnly) => {
-                Self::TtyRowGeometryOnly
-            }
-            (Self::TtyGeometryWithPoints, _) | (_, Self::TtyGeometryWithPoints) => {
-                Self::TtyGeometryWithPoints
-            }
-            (Self::FullPresentation, Self::FullPresentation) => Self::FullPresentation,
+            (Self::FullPresentation, other) => other,
+            (this, Self::FullPresentation) => this,
+            (
+                Self::GeometryOnly {
+                    backend: left_backend,
+                    detail: left_detail,
+                },
+                Self::GeometryOnly {
+                    backend: _right_backend,
+                    detail: right_detail,
+                },
+            ) => Self::GeometryOnly {
+                backend: left_backend,
+                detail: match (left_detail, right_detail) {
+                    (
+                        GeometrySnapshotDetail::RowGeometryOnly,
+                        GeometrySnapshotDetail::RowGeometryOnly
+                        | GeometrySnapshotDetail::WithPoints,
+                    )
+                    | (
+                        GeometrySnapshotDetail::WithPoints,
+                        GeometrySnapshotDetail::RowGeometryOnly,
+                    ) => GeometrySnapshotDetail::RowGeometryOnly,
+                    (GeometrySnapshotDetail::WithPoints, GeometrySnapshotDetail::WithPoints) => {
+                        GeometrySnapshotDetail::WithPoints
+                    }
+                },
+            },
         }
     }
 }
@@ -3506,6 +3668,14 @@ pub(crate) struct DeletedFrameGcRecord {
     pub(crate) windows: Vec<DeletedFrameWindowRecord>,
 }
 
+/// Armed deleted-frame and deleted-window ephemerons plus the taken manager
+/// records for one explicit stop-the-world collection.
+pub(crate) struct DeletedFramesGcArm {
+    pub(crate) frame_ephemerons: Vec<(u64, Vec<Value>)>,
+    pub(crate) window_ephemerons: Vec<(u64, Vec<Value>)>,
+    pub(crate) taken: Vec<DeletedFrameGcRecord>,
+}
+
 /// What a deleted window remembers on the window object GNU keeps alive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeletedWindowRecord {
@@ -3631,6 +3801,16 @@ pub enum ToolkitToolBar {
     Allocated,
 }
 
+/// GNU `f->pointer_invisible` (`src/frame.h:437`, `src/frame.c:6973-7008`):
+/// whether the mouse pointer on a graphical frame is currently hidden while
+/// typing (`make-pointer-invisible`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FramePointerVisibility {
+    #[default]
+    Visible,
+    Invisible,
+}
+
 /// A frame (top-level window/screen).
 pub struct Frame {
     /// GNU `f->change_stamp`: the epoch bumped each time the window change
@@ -3708,6 +3888,10 @@ pub struct Frame {
     /// parent for child frames.
     pub left_pos: i64,
     pub top_pos: i64,
+    /// Native OS window-manager decoration insets in logical Emacs pixels
+    /// between the outer native window (`left_pos`, `top_pos`) and the
+    /// frame's content rectangle (`width`, `height`).
+    pub native_frame_insets: neovm_value::display_vocab::NativeFrameInsets,
     /// The frame's output method: the internal kind the backend installed,
     /// never the mutable Lisp-visible `window-system` frame parameter.
     ///
@@ -3739,6 +3923,9 @@ pub struct Frame {
     pub frame_alpha: [f32; 2],
     /// Whether the frame is visible, iconified, or invisible.
     pub visibility: FrameVisibility,
+    /// Whether the mouse pointer on this frame is currently visible or hidden
+    /// while typing (GNU `f->pointer_invisible`, `src/frame.h:437`).
+    pub pointer_visibility: FramePointerVisibility,
     /// Whether the menu / tab / tool bars are actually displayed and therefore
     /// occupy rows of the window text area (mirrors GNU realizing
     /// `FRAME_MENU_BAR_LINES` into `FRAME_TOP_MARGIN` only on a shown frame).
@@ -3822,6 +4009,9 @@ pub struct Frame {
     /// Logical GUI resize requested via frame parameters but not yet committed
     /// to the live host window.
     pub pending_gui_resize: Option<PendingGuiResize>,
+    /// Delayed native frame resize queued by `change_frame_size(..., delay = true)`
+    /// (GNU `f->new_size_p` + `(f->new_width, f->new_height)` at `src/dispnew.c:6710-6713`).
+    pub pending_delayed_size_change: Option<PendingDelayedFrameResize>,
     /// Explicit TTY device grid size (`FrameCols`/`FrameRows` in GNU
     /// `src/frame.c:1053,1088`), updated by non-`pretend` `set-frame-size`,
     /// `set-frame-width`, and `set-frame-height` on a live top-level TTY
@@ -3894,16 +4084,103 @@ pub struct Frame {
     pub buried_buffer_list: Vec<BufferId>,
 }
 
-/// Output method kept for a frame after it leaves the live map.
+/// Numeric geometry fields preserved on a dead `struct frame` in GNU Emacs.
+///
+/// GNU `delete_frame` clears `f->terminal` (src/frame.c:2940) without zeroing
+/// the frame's stored dimension/border/divider slots, so `decode_any_frame`
+/// accessors (`frame-char-width`, `frame-native-width`, `frame-text-cols`,
+/// `frame-scroll-bar-width`, `frame-internal-border-width`, etc.) keep
+/// reporting the frame's last live values after deletion.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DeletedFrameGeometry {
+    pub char_height: i64,
+    pub char_width: i64,
+    pub native_width: i64,
+    pub native_height: i64,
+    pub text_cols: i64,
+    pub text_lines: i64,
+    pub total_cols: i64,
+    pub total_lines: i64,
+    pub text_width: i64,
+    pub text_height: i64,
+    pub scroll_bar_width: i64,
+    pub scroll_bar_height: i64,
+    pub fringe_width: i64,
+    pub child_frame_border_width: i64,
+    pub internal_border_width: i64,
+    pub right_divider_width: i64,
+    pub bottom_divider_width: i64,
+}
+
+impl DeletedFrameGeometry {
+    fn from_frame_basic(frame: &Frame) -> Self {
+        let char_height = frame.char_height.max(1.0) as i64;
+        let char_width = frame.char_width.max(1.0) as i64;
+        let total_cols = if frame.effective_window_system().is_some() {
+            ((frame.width as f32) / frame.char_width.max(1.0))
+                .floor()
+                .max(1.0) as i64
+        } else {
+            frame.width as i64
+        };
+        let total_lines = if frame.effective_window_system().is_some() {
+            ((frame.height as f32) / frame.char_height.max(1.0))
+                .floor()
+                .max(1.0) as i64
+        } else {
+            frame.height as i64
+        };
+        Self {
+            char_height,
+            char_width,
+            native_width: if frame.effective_window_system().is_some() {
+                frame.width as i64
+            } else {
+                total_cols
+            },
+            native_height: if frame.effective_window_system().is_some() {
+                frame.height as i64
+            } else {
+                total_lines
+            },
+            text_cols: total_cols,
+            text_lines: total_lines,
+            total_cols,
+            total_lines,
+            text_width: if frame.effective_window_system().is_some() {
+                frame.width as i64
+            } else {
+                total_cols
+            },
+            text_height: if frame.effective_window_system().is_some() {
+                frame.height as i64
+            } else {
+                total_lines
+            },
+            scroll_bar_width: 0,
+            scroll_bar_height: 0,
+            fringe_width: frame.total_fringe_width(),
+            child_frame_border_width: 0,
+            internal_border_width: 0,
+            right_divider_width: 0,
+            bottom_divider_width: 0,
+        }
+    }
+}
+
+/// Immutable post-deletion state kept for a frame after it leaves the live map.
 ///
 /// GNU `delete_frame` clears `f->terminal` (frame.c:2940) and does not
-/// touch `output_method`. `Fframep` (frame.c:300-316) still switches on
-/// that field, so a deleted frame answers `t` or its window system.
-/// `frame-live-p` stays nil. The value is copied from the frame's own
-/// output-method field at deletion, not from a frame parameter.
+/// touch `output_method`, `selected_window`, or the frame's numeric geometry
+/// slots. `Fframep` (frame.c:300-316), `Fwindow_system` (frame.c:415-447),
+/// `Fwindow_list` (window.c:3056-3076), and the `decode_any_frame` geometry
+/// accessors (frame.c:4345-4544) still read those fields, while `frame-live-p`
+/// and `frame-parameter(s)` observe `!FRAME_LIVE_P` and return `nil`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeletedFrameTombstone {
     output: DeletedFrameOutput,
+    selected_window: WindowId,
+    geometry: DeletedFrameGeometry,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3919,10 +4196,12 @@ impl DeletedFrameTombstone {
     pub(crate) fn text_for_test() -> Self {
         Self {
             output: DeletedFrameOutput::Text,
+            selected_window: WindowId(0),
+            geometry: DeletedFrameGeometry::default(),
         }
     }
 
-    fn from_frame(frame: &Frame) -> Self {
+    fn from_frame(frame: &Frame, geometry: Option<DeletedFrameGeometry>) -> Self {
         let output = match frame
             .effective_window_system()
             .and_then(|value| WindowSystemKind::from_symbol_value(&value))
@@ -3930,7 +4209,11 @@ impl DeletedFrameTombstone {
             Some(kind) => DeletedFrameOutput::Window(kind),
             None => DeletedFrameOutput::Text,
         };
-        Self { output }
+        Self {
+            output,
+            selected_window: frame.selected_window,
+            geometry: geometry.unwrap_or_else(|| DeletedFrameGeometry::from_frame_basic(frame)),
+        }
     }
 
     fn lisp_value(self) -> Value {
@@ -3938,6 +4221,23 @@ impl DeletedFrameTombstone {
             DeletedFrameOutput::Text => Value::T,
             DeletedFrameOutput::Window(kind) => Value::symbol(kind.name()),
         }
+    }
+
+    /// GNU `Fwindow_system` (src/frame.c:438-446): `nil` for a text frame,
+    /// the window-system symbol for a graphical frame.
+    pub fn window_system_value(self) -> Option<Value> {
+        match self.output {
+            DeletedFrameOutput::Text => None,
+            DeletedFrameOutput::Window(kind) => Some(Value::symbol(kind.name())),
+        }
+    }
+
+    pub fn selected_window(self) -> WindowId {
+        self.selected_window
+    }
+
+    pub fn geometry(self) -> DeletedFrameGeometry {
+        self.geometry
     }
 }
 
@@ -6517,6 +6817,11 @@ impl FrameManager {
             .map(|tombstone| tombstone.lisp_value())
     }
 
+    /// Tombstone for a deleted frame still reachable from Lisp.
+    pub fn deleted_frame(&self, id: FrameId) -> Option<DeletedFrameTombstone> {
+        self.deleted_frames.get(&id).copied()
+    }
+
     /// Get a frame by ID.
     pub fn get(&self, id: FrameId) -> Option<&Frame> {
         self.frames.get(&id)
@@ -6992,24 +7297,34 @@ impl FrameManager {
     /// Number of live windows displaying BUFFER or one of its indirect
     /// buffers, matching GNU's `buffer_window_count` (`buffer.h`).
     pub fn buffer_window_count(&self, buffers: &BufferManager, buffer: BufferId) -> usize {
-        let Some(root_buffer) = buffers.shared_text_root_id(buffer) else {
-            return 0;
+        let any_indirect = buffers.any_indirect_buffers();
+        let root_buffer = if any_indirect {
+            let Some(root) = buffers.shared_text_root_id(buffer) else {
+                return 0;
+            };
+            root
+        } else {
+            buffer
         };
 
-        self.frames
+        let count: usize = self
+            .frames
             .values()
             .map(|frame| {
                 frame.tree().buffer_window_count(buffers, root_buffer)
                     + frame.minibuffer_leaf.as_ref().map_or(0, |window| {
-                        usize::from(
-                            window
-                                .buffer_id()
-                                .and_then(|buffer| buffers.shared_text_root_id(buffer))
-                                == Some(root_buffer),
-                        )
+                        usize::from(window.buffer_id().is_some_and(|shown| {
+                            shown == root_buffer
+                                || (any_indirect
+                                    && buffers.shared_text_root_id(shown) == Some(root_buffer))
+                        }))
                     })
             })
-            .sum()
+            .sum();
+        if count > 0 && !any_indirect && buffers.get(buffer).is_none() {
+            return 0;
+        }
+        count
     }
 
     /// Get a mutable reference to the selected frame.
@@ -7083,6 +7398,17 @@ impl FrameManager {
 
     /// Delete a frame and report whether process-wide frame selection changed.
     pub fn delete_frame(&mut self, id: FrameId) -> FrameDeletion {
+        self.delete_frame_with_geometry(id, None)
+    }
+
+    /// Delete a frame with a precomputed immutable geometry snapshot (for
+    /// display-layer callers) and report whether process-wide frame selection
+    /// changed.
+    pub fn delete_frame_with_geometry(
+        &mut self,
+        id: FrameId,
+        geometry: Option<DeletedFrameGeometry>,
+    ) -> FrameDeletion {
         let selected_replacement = (self.selected == Some(id))
             .then(|| {
                 self.replacement_frame_for_deletion(
@@ -7093,12 +7419,21 @@ impl FrameManager {
             .flatten();
         if let Some(frame) = self.frames.remove(&id) {
             self.deleted_frames
-                .insert(id, DeletedFrameTombstone::from_frame(&frame));
+                .insert(id, DeletedFrameTombstone::from_frame(&frame, geometry));
             let terminal_id = frame.terminal_id;
             self.pending_content_transition_intents.frames.remove(id);
-            for wid in frame.window_list() {
+            // GNU `delete_frame` (`src/frame.c:2892`) calls
+            // `delete_all_child_windows (f->root_window)` (`src/window.c:8126`),
+            // marking every window in the frame's tree — both internal
+            // combination windows and leaves — as deleted. Recording the full
+            // subtree ensures materialized internal parent windows remain
+            // recognized as deleted windows, preserve their `window-parameter`
+            // values while reachable, keep their owning deleted frame alive
+            // across GC, and are armed as `deleted_window_ephemerons` rather
+            // than pinning `window_registry` forever once dropped.
+            for wid in frame.tree().subtree_ids(frame.tree().root_id()) {
                 self.pending_content_transition_intents.windows.remove(wid);
-                // GNU `Fdelete_window_internal` stores the window's buffer in
+                // GNU `Fdelete_window_internal` stores a leaf window's buffer in
                 // `old_buffer` before clearing its contents (`src/window.c`),
                 // which is what lets `window-old-buffer` still answer for a
                 // window that no longer exists.
@@ -7349,22 +7684,25 @@ pub enum PresentationActivateError {
     UnknownPresentation(PresentationId),
 }
 
+/// GNU `gui_set_left_fringe` / `gui_set_right_fringe` (`src/frame.c:5805-5806`,
+/// `:5829-5830`): `RANGED_FIXNUMP (-INT_MAX, new_value, INT_MAX) ? eabs (n) : 8`.
+fn gui_fringe_side_width(value: Option<Value>) -> i32 {
+    match value.and_then(|v| v.as_fixnum()) {
+        Some(n) if (-i64::from(i32::MAX)..=i64::from(i32::MAX)).contains(&n) => {
+            n.unsigned_abs() as i32
+        }
+        _ => 8,
+    }
+}
+
 #[doc(hidden)]
 pub fn frame_default_left_fringe_width(frame: &Frame) -> i32 {
-    frame
-        .known_parameter(FrameParam::LeftFringe)
-        .and_then(|v| v.as_int())
-        .and_then(|value| i32::try_from(value).ok())
-        .unwrap_or(8)
+    gui_fringe_side_width(frame.known_parameter(FrameParam::LeftFringe))
 }
 
 #[doc(hidden)]
 pub fn frame_default_right_fringe_width(frame: &Frame) -> i32 {
-    frame
-        .known_parameter(FrameParam::RightFringe)
-        .and_then(|v| v.as_int())
-        .and_then(|value| i32::try_from(value).ok())
-        .unwrap_or(8)
+    gui_fringe_side_width(frame.known_parameter(FrameParam::RightFringe))
 }
 
 // --- E5-K2 scroll-bar/char-table/focus records (stage-4 W2/E5) ---
@@ -7792,6 +8130,7 @@ impl Frame {
             height,
             left_pos: 0,
             top_pos: 0,
+            native_frame_insets: neovm_value::display_vocab::NativeFrameInsets::ZERO,
             window_system: None,
             display_identity: FrameDisplayIdentity::default(),
             // GNU terminal frames expose the terminal's default colors as
@@ -7822,6 +8161,7 @@ impl Frame {
             background_alpha: 1.0,
             frame_alpha: [-1.0; 2],
             visibility: FrameVisibility::Visible,
+            pointer_visibility: FramePointerVisibility::Visible,
             // Set true only once an interactive frontend displays this frame.
             displays_chrome: false,
             title: Value::NIL,
@@ -7848,6 +8188,7 @@ impl Frame {
             font_ascent: 16.0,
             device_scale_factor: 1.0,
             pending_gui_resize: None,
+            pending_delayed_size_change: None,
             tty_device_size: None,
             last_gui_resize_request_id: None,
             presentation_state: FramePresentationState::default(),
@@ -7872,6 +8213,18 @@ impl Frame {
 
     pub fn parameter_key(&self, key: FrameParamKey) -> Option<Value> {
         self.parameters.get(&key.symbol()).copied()
+    }
+
+    /// GNU `FRAME_TOTAL_FRINGE_WIDTH` (`src/frame.h:1606-1609`,
+    /// `src/frame.c:4503-4508`): 0 on TTY/batch frames; sum of left and right
+    /// fringe pixel widths on graphical frames.
+    pub fn total_fringe_width(&self) -> i64 {
+        if self.effective_window_system().is_some() {
+            i64::from(frame_default_left_fringe_width(self))
+                + i64::from(frame_default_right_fringe_width(self))
+        } else {
+            0
+        }
     }
 
     pub fn set_parameter(&mut self, key: Value, value: Value) -> Option<Value> {
@@ -7988,6 +8341,18 @@ impl Frame {
     pub fn active_pending_gui_resize(&self) -> Option<PendingGuiResize> {
         self.pending_gui_resize
             .filter(|pending| !pending.is_expired())
+    }
+
+    /// Queue a delayed frame size change (GNU `change_frame_size_1(..., delay = true)`,
+    /// `src/dispnew.c:6710-6713`).
+    pub fn queue_delayed_size_change(&mut self, width: u32, height: u32) {
+        self.pending_delayed_size_change = Some(PendingDelayedFrameResize { width, height });
+    }
+
+    /// Clear any pending delayed frame size change (GNU `change_frame_size_1(..., delay = false)`,
+    /// `src/dispnew.c:6720-6722`).
+    pub fn clear_pending_delayed_size_change(&mut self) {
+        self.pending_delayed_size_change = None;
     }
 
     /// Committed logical/pixel text dimensions derived from the frame's
@@ -8283,49 +8648,86 @@ impl FrameManager {
         a_z.cmp(&b_z).then_with(|| a.0.cmp(&b.0))
     }
 
-    /// Pull dead-frame window records out of the traced maps for one explicit
-    /// full collection.
+    /// Pull dead-frame and dead-frame-window records out of the traced maps
+    /// for one explicit full collection.
     ///
     /// The set of frames is the tombstone map. Grouping `deleted_windows` by
     /// owner would skip a deleted frame that has no window record, and that
     /// frame would stay an unconditional registry root. A tombstone is armed
     /// with whatever fields it has, including an empty list.
     ///
-    /// A dead frame that owns any materialized window object is not armed.
-    /// GNU `mark_window` marks `w->frame`, and the window registry keeps that
-    /// window object for the session, so the frame stays an ordinary root and
-    /// its parameter records stay in the traced maps. Windows deleted from a
-    /// frame that is still live stay in the maps as well.
+    /// Materialized window objects owned by a deleted frame are armed as
+    /// `deleted_window_ephemerons` rather than pinning `window_registry`
+    /// unconditionally:
+    /// - Reaching a deleted window marks its owning deleted frame (`w->frame`,
+    ///   mirroring GNU `mark_window`) and its `deleted_window_parameters`.
+    /// - Reaching a deleted frame marks its materialized `selected_window`
+    ///   (mirroring GNU `mark_frame`), so `(window-list DEAD)` preserves GNU
+    ///   `eq` object identity across GC while `DEAD` is reachable.
+    /// - When neither the deleted frame nor any of its windows is reachable,
+    ///   both the frame and all of its materialized windows are reclaimed.
+    ///
+    /// Windows deleted from a frame that is still live stay in the traced maps.
     pub(crate) fn take_deleted_frames_for_gc(
         &mut self,
-        window_materialized: impl Fn(u64) -> bool,
-    ) -> (Vec<(u64, Vec<Value>)>, Vec<DeletedFrameGcRecord>) {
+        frame_value: impl Fn(u64) -> Option<Value>,
+        window_value: impl Fn(u64) -> Option<Value>,
+    ) -> DeletedFramesGcArm {
         let frame_ids: Vec<FrameId> = self.deleted_frames.keys().copied().collect();
-        let mut ephemerons = Vec::new();
+        let mut frame_ephemerons = Vec::new();
+        let mut window_ephemerons = Vec::new();
         let mut taken = Vec::new();
         for frame_id in frame_ids {
             if self.frames.contains_key(&frame_id) {
                 continue;
             }
+            let tombstone = self.deleted_frames[&frame_id];
+            let frame_obj = frame_value(frame_id.0);
             let windows: Vec<WindowId> = self
                 .deleted_windows
                 .iter()
                 .filter_map(|(wid, record)| (record.owner == Some(frame_id)).then_some(*wid))
                 .collect();
-            if windows.iter().any(|wid| window_materialized(wid.0)) {
-                continue;
-            }
-            let mut fields = Vec::new();
+            let mut frame_fields = Vec::new();
             let mut records = Vec::new();
+            let selected_wid = tombstone.selected_window();
+            let mut armed_selected = false;
+            if selected_wid.0 != 0
+                && let Some(selected_val) = window_value(selected_wid.0)
+            {
+                // GNU `mark_frame` marks `f->selected_window`; keep the
+                // materialized selected window alive while its dead frame is
+                // reachable so `(window-list DEAD)` preserves `eq` across GC.
+                // Note: only `selected_window` is modelled here (not
+                // `minibuffer_window` or `old_selected_window`); no observable
+                // dead-frame primitive exposes those edges after deletion.
+                frame_fields.push(selected_val);
+            }
             for wid in windows {
                 let Some(record) = self.deleted_windows.remove(&wid) else {
                     continue;
                 };
                 let parameters = self.deleted_window_parameters.remove(&wid);
-                if let Some(params) = parameters.as_ref() {
+                if window_value(wid.0).is_some() {
+                    let mut win_fields = Vec::new();
+                    if let Some(fval) = frame_obj {
+                        // GNU `mark_window` marks `w->frame`.
+                        win_fields.push(fval);
+                    }
+                    if let Some(params) = parameters.as_ref() {
+                        for (key, value) in params {
+                            win_fields.push(*key);
+                            win_fields.push(*value);
+                        }
+                    }
+                    window_ephemerons.push((wid.0, win_fields));
+                    if wid == selected_wid {
+                        armed_selected = true;
+                    }
+                } else if let Some(params) = parameters.as_ref() {
                     for (key, value) in params {
-                        fields.push(*key);
-                        fields.push(*value);
+                        frame_fields.push(*key);
+                        frame_fields.push(*value);
                     }
                 }
                 records.push(DeletedFrameWindowRecord {
@@ -8334,13 +8736,24 @@ impl FrameManager {
                     parameters,
                 });
             }
-            ephemerons.push((frame_id.0, fields));
+            if !armed_selected && selected_wid.0 != 0 && window_value(selected_wid.0).is_some() {
+                let mut win_fields = Vec::new();
+                if let Some(fval) = frame_obj {
+                    win_fields.push(fval);
+                }
+                window_ephemerons.push((selected_wid.0, win_fields));
+            }
+            frame_ephemerons.push((frame_id.0, frame_fields));
             taken.push(DeletedFrameGcRecord {
                 frame_id: frame_id.0,
                 windows: records,
             });
         }
-        (ephemerons, taken)
+        DeletedFramesGcArm {
+            frame_ephemerons,
+            window_ephemerons,
+            taken,
+        }
     }
 
     /// Put an uncommitted batch back. A panicking collection calls this from
@@ -8367,30 +8780,38 @@ impl FrameManager {
         self.deleted_frames.remove(&frame_id);
     }
 
-    /// Apply one collection's reclaimed frame ids.
+    /// Apply one collection's reclaimed frame and window ids.
     ///
-    /// Reached frames get their window records back. A reclaimed frame drops
-    /// `deleted_windows` and `deleted_window_parameters` only for windows that
-    /// have no materialized window object. A materialized window keeps its
-    /// records even if its frame id was reported reclaimed.
+    /// Reached frames get back their non-reclaimed window records (windows of
+    /// that frame whose materialized handles were unreachable are dropped).
+    /// Reclaimed frames drop their tombstones and all of their window records
+    /// except any window still registered in `window_registry` (defensive
+    /// backstop; by fixpoint invariant any surviving window marked its frame).
     pub(crate) fn commit_reclaimed_deleted_frames(
         &mut self,
         taken: Vec<DeletedFrameGcRecord>,
-        reclaimed: &[u64],
-        window_materialized: impl Fn(u64) -> bool,
+        reclaimed_frames: &[u64],
+        reclaimed_windows: &[u64],
+        window_still_registered: impl Fn(u64) -> bool,
     ) {
-        let reclaimed: HashSet<u64> = reclaimed.iter().copied().collect();
+        let reclaimed_frames: HashSet<u64> = reclaimed_frames.iter().copied().collect();
+        let reclaimed_windows: HashSet<u64> = reclaimed_windows.iter().copied().collect();
         for frame in taken {
-            if reclaimed.contains(&frame.frame_id) {
+            if reclaimed_frames.contains(&frame.frame_id) {
                 self.forget_reclaimed_frame(FrameId(frame.frame_id));
                 let (keep, drop_these): (Vec<_>, Vec<_>) = frame
                     .windows
                     .into_iter()
-                    .partition(|window| window_materialized(window.window.0));
+                    .partition(|window| window_still_registered(window.window.0));
                 drop(drop_these);
                 self.put_back_deleted_frame_windows(keep);
             } else {
-                self.put_back_deleted_frame_windows(frame.windows);
+                let (drop_these, keep): (Vec<_>, Vec<_>) = frame
+                    .windows
+                    .into_iter()
+                    .partition(|window| reclaimed_windows.contains(&window.window.0));
+                drop(drop_these);
+                self.put_back_deleted_frame_windows(keep);
             }
         }
     }

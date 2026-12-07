@@ -18584,7 +18584,6 @@ fn subprocess_output_during_idle_does_not_reset_the_idle_epoch() {
         InputGateOwner, Readiness, WaitWitness, install_after_redisplay,
     };
     crate::test_utils::init_test_tracing();
-    let _policy = neovm_eval::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut ev = crate::test_utils::runtime_startup_context();
     crate::test_utils::input_wait::select_visible_fixture(&mut ev, "*vm-chatter*");
     ev.eval_str(
@@ -22906,4 +22905,44 @@ fn plain_pty_child_unblocks_blocked_signals_without_mutating_parent() {
             "spawning plain PTY child altered parent signal mask for signal {sig}"
         );
     }
+}
+
+/// Dropping the parent's PTY slave fd before `cmd.spawn()` prevents Darwin's
+/// `ptsclose()` -> `ttywait()` 600 ms self-deadlock when a fast child writes
+/// and exits before the parent finishes spawning, while child-side
+/// `establish_pty_controlling_terminal` must still install GNU's termios
+/// (`!ONLCR`, `!ECHO`) and `TIOCSWINSZ` (`24 80` default).
+#[cfg(unix)]
+#[test]
+fn pty_spawn_preserves_child_termios_and_winsize_without_parent_slave_drain_stall() {
+    crate::test_utils::init_test_tracing();
+    let sh = find_bin("sh");
+    let result = eval_one(&format!(
+        r#"(let* ((buf (generate-new-buffer " *pty-child-tty*"))
+                  (t0 (float-time))
+                  (proc (make-process
+                         :name "pty-child-tty"
+                         :buffer buf
+                         :connection-type 'pty
+                         :noquery t
+                         :sentinel #'ignore
+                         :command (list "{sh}" "-c" "stty size; echo hello-token")))
+                  (spawn-secs (- (float-time) t0)))
+             (unwind-protect
+                 (progn
+                   (let ((i 0))
+                     (while (and (process-live-p proc) (< i 40))
+                       (accept-process-output proc 0.05)
+                       (setq i (1+ i))))
+                   (accept-process-output proc 0.05)
+                   (list (< spawn-secs 0.5)
+                         (process-status proc)
+                         (with-current-buffer buf (buffer-string))))
+               (when (process-live-p proc) (delete-process proc))
+               (when (buffer-live-p buf) (kill-buffer buf))))"#
+    ));
+    assert_eq!(
+        result, "OK (t exit \"24 80\nhello-token\n\")",
+        "PTY child must observe 24x80 winsize, !ONLCR (LF not CRLF), and prompt spawn latency"
+    );
 }

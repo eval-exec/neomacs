@@ -139,6 +139,7 @@ pub(crate) fn dropped_stopped_guard_wakes_owner_waiting_for_completion_body<
         let input = vec![roots[0].clone()];
         let rv = era.rendezvous();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (ready_tx, ready_rx) = mpsc::channel();
             let (ack_tx, ack_rx) = mpsc::channel();
             let worker = scope.spawn(move || {
@@ -680,6 +681,7 @@ pub(crate) fn poll_word_stop_resume_poison_and_raw_ptr_contract_body<
         let (resume_tx, resume_rx) = std::sync::mpsc::channel();
 
         std::thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let root = roots[0].clone();
             let handle = scope.spawn(move || {
                 let mut owner = permit.activate(heap, 732).unwrap();
@@ -747,6 +749,7 @@ pub(crate) fn poll_word_stop_resume_poison_and_raw_ptr_contract_body<
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let (poisoned_tx, poisoned_rx) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let handle = scope.spawn(move || {
                 let mut owner = permit.activate(heap, 733).unwrap();
                 let entry = owner.entry();
@@ -765,7 +768,7 @@ pub(crate) fn poll_word_stop_resume_poison_and_raw_ptr_contract_body<
             });
             let entry = ready_rx.recv().unwrap();
             {
-                let gate = era.registry().lock().unwrap();
+                let gate = retry(|| era.registry().lock().map_err(RendezvousError::from));
                 era.registry().poison_with_gate(&gate);
                 // Assert BEFORE `drop(gate)` so `RegistryGuard::drop` cannot mask a
                 // missing mark inside `poison_with_gate`.
@@ -830,6 +833,7 @@ pub(crate) fn poll_word_behavior_deltas_and_verify_stopped_fail_closed_body<
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (stopped_done_tx, stopped_done_rx) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let root = roots[0].clone();
             let handle = scope.spawn(move || {
                 let mut owner = permit.activate(heap, 735).unwrap();
@@ -858,7 +862,7 @@ pub(crate) fn poll_word_behavior_deltas_and_verify_stopped_fail_closed_body<
                 owner.retire_rooted(&[root]).unwrap();
             });
             entered_rx.recv().unwrap();
-            let mut stopped = era.stop().unwrap();
+            let mut stopped = retry(|| era.stop());
             trace_owners(&mut stopped, &[key]);
             complete(stopped);
             stopped_done_tx.send(()).unwrap();
@@ -910,8 +914,9 @@ pub(crate) fn poll_word_behavior_deltas_and_verify_stopped_fail_closed_body<
         let heap = era.heap_identity();
         let permit = era.register(738, 1).unwrap();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-        let (poisoned_tx, poisoned_rx) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
+            let (poisoned_tx, poisoned_rx) = std::sync::mpsc::channel();
             let handle = scope.spawn(move || {
                 let mut owner = permit.activate(heap, 738).unwrap();
                 ready_tx.send(()).unwrap();

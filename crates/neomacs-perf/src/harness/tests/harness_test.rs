@@ -1107,8 +1107,6 @@ fn benchmark_environment_forwards_the_allowlist_and_jit_knobs_only() {
         ),
         (os("NEOMACS_POSN_OBJECT_EXTENT"), os("on")),
         (os("NEOMACS_POSN_OBJECT_EXTENT_TRACE"), os("unrelated")),
-        (os("NEOMACS_REDISPLAY_GNU_HOOKS"), os("on")),
-        (os("NEOMACS_REDISPLAY_GNU_HOOKS_TRACE"), os("unrelated")),
         (os("NEOMACS_WATCHED_PROP_DEMAND"), os("on")),
         (os("NEOMACS_WATCHED_PROP_DEMAND_TRACE"), os("unrelated")),
         (os("NEOVM_PPS_PROPERTIZE"), os("0")),
@@ -1135,7 +1133,6 @@ fn benchmark_environment_forwards_the_allowlist_and_jit_knobs_only() {
             "NEOMACS_OSR_DEBUG",
             "NEOMACS_PERF_SUSTAINED_VISIBLE",
             "NEOMACS_POSN_OBJECT_EXTENT",
-            "NEOMACS_REDISPLAY_GNU_HOOKS",
             "NEOMACS_WATCHED_PROP_DEMAND",
             "NEOVM_AOT",
             "NEOVM_AOT_PREWARM",
@@ -1897,3 +1894,41 @@ mod edit_sync_dense_index_environment_test;
 #[cfg(test)]
 #[path = "edit_sync_fontify_coverage_environment_test.rs"]
 mod edit_sync_fontify_coverage_environment_test;
+
+#[cfg(unix)]
+#[test]
+fn instrumented_editor_is_refused_before_capability_or_workload_launch() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = tempfile::tempdir().expect("instrumentation guard scratch");
+    let editor = scratch.path().join("fake-neomacs");
+    fs::write(&editor, r##"#!/bin/sh
+if [ "$1" = --version ]; then
+    printf '%s\n' "$LLVM_PROFILE_FILE" > "$(dirname "$0")/version-profile-path"
+    printf '%s\n' 'Neomacs test-build' 'Build: release-pgo (profile-epoch 2) [profile-generate] for test with rustc test'
+    exit 0
+fi
+printf '%s\n' "$*" > "$(dirname "$0")/unexpected-workload"
+exit 64
+"##).expect("write instrumented fake editor");
+    fs::set_permissions(&editor, fs::Permissions::from_mode(0o755))
+        .expect("make fake editor executable");
+    let sandbox = neomacs_melpa_test_support::MelpaSandbox::new("instrumentation-guard")
+        .expect("create package sandbox");
+    let error = collect_editor_provenance(&editor, &sandbox)
+        .expect_err("generic performance admission must refuse generation binaries");
+    let profile_path = fs::read_to_string(scratch.path().join("version-profile-path"))
+        .expect("version query recorded its profile destination");
+    assert_eq!(
+        PathBuf::from(profile_path.trim()),
+        sandbox.tmp_dir().join("version-%p.profraw")
+    );
+    assert!(
+        error.contains("profile-generation instrumentation"),
+        "{error}"
+    );
+    assert!(
+        !scratch.path().join("unexpected-workload").exists(),
+        "refusal must precede capabilities, pdump probes, and measured workloads"
+    );
+}

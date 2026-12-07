@@ -291,6 +291,175 @@ unsafe extern "C" fn mod_test_string_a_to_b(
     e.make_string.unwrap()(env, buf.as_ptr(), actual_len - 1)
 }
 
+unsafe fn extract_byte_vec(env: *mut emacs_env, val: emacs_value) -> Vec<u8> {
+    let e = env.as_ref().unwrap();
+    if !e.is_not_nil.unwrap()(env, val) {
+        return Vec::new();
+    }
+    let n = e.vec_size.unwrap()(env, val) as usize;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let elem = e.vec_get.unwrap()(env, val, i as isize);
+        let b = e.extract_integer.unwrap()(env, elem);
+        out.push((b & 0xFF) as u8);
+    }
+    out
+}
+
+unsafe fn make_list(env: *mut emacs_env, items: &mut [emacs_value]) -> emacs_value {
+    let e = env.as_ref().unwrap();
+    let list_sym = e.intern.unwrap()(env, b"list\0".as_ptr() as *const _);
+    e.funcall.unwrap()(env, list_sym, items.len() as isize, items.as_mut_ptr())
+}
+
+unsafe extern "C" fn mod_test_copy_string_to_unibyte(
+    env: *mut emacs_env,
+    _nargs: isize,
+    args: *mut emacs_value,
+    _data: *mut c_void,
+) -> emacs_value {
+    let e = env.as_ref().unwrap();
+    let val = *args;
+    let mut probe_len: isize = -1;
+    let ok_probe = e.copy_string_contents.unwrap()(env, val, std::ptr::null_mut(), &mut probe_len);
+    if !ok_probe {
+        return std::ptr::null_mut();
+    }
+    let mut buf = vec![0x5Au8; probe_len as usize];
+    let mut actual_len = probe_len;
+    let ok_copy = e.copy_string_contents.unwrap()(
+        env,
+        val,
+        buf.as_mut_ptr() as *mut std::ffi::c_char,
+        &mut actual_len,
+    );
+    if !ok_copy {
+        return std::ptr::null_mut();
+    }
+    assert_eq!(actual_len, probe_len);
+    assert_eq!(buf[actual_len as usize - 1], 0);
+    e.make_unibyte_string.unwrap()(env, buf.as_ptr() as *const std::ffi::c_char, actual_len - 1)
+}
+
+unsafe extern "C" fn mod_test_copy_string_short_buf(
+    env: *mut emacs_env,
+    _nargs: isize,
+    args: *mut emacs_value,
+    _data: *mut c_void,
+) -> emacs_value {
+    let e = env.as_ref().unwrap();
+    let val = *args;
+    let cap = e.extract_integer.unwrap()(env, *args.add(1)) as isize;
+    let mut buf = vec![0x5Au8; cap.max(1) as usize];
+    let mut len = cap;
+    let ok = e.copy_string_contents.unwrap()(
+        env,
+        val,
+        buf.as_mut_ptr() as *mut std::ffi::c_char,
+        &mut len,
+    );
+    let mut sym: emacs_value = std::ptr::null_mut();
+    let mut data: emacs_value = std::ptr::null_mut();
+    let exit = e.non_local_exit_get.unwrap()(env, &mut sym, &mut data);
+    e.non_local_exit_clear.unwrap()(env);
+
+    let nil_v = e.intern.unwrap()(env, b"nil\0".as_ptr() as *const _);
+    let t_v = e.intern.unwrap()(env, b"t\0".as_ptr() as *const _);
+    let ok_v = if ok { t_v } else { nil_v };
+    let len_v = e.make_integer.unwrap()(env, len as i64);
+    let (sym_v, data_v) = match exit {
+        emacs_funcall_exit::Return => (nil_v, nil_v),
+        emacs_funcall_exit::Signal | emacs_funcall_exit::Throw => (sym, data),
+    };
+    let mut items = [ok_v, len_v, sym_v, data_v];
+    make_list(env, &mut items)
+}
+
+unsafe extern "C" fn mod_test_make_string_from_bytes(
+    env: *mut emacs_env,
+    nargs: isize,
+    args: *mut emacs_value,
+    _data: *mut c_void,
+) -> emacs_value {
+    let e = env.as_ref().unwrap();
+    let bytes = extract_byte_vec(env, *args);
+    let len = if nargs >= 2 && e.is_not_nil.unwrap()(env, *args.add(1)) {
+        e.extract_integer.unwrap()(env, *args.add(1)) as isize
+    } else {
+        bytes.len() as isize
+    };
+    let ptr = if bytes.is_empty() {
+        b"\0".as_ptr() as *const std::ffi::c_char
+    } else {
+        bytes.as_ptr() as *const std::ffi::c_char
+    };
+    e.make_string.unwrap()(env, ptr, len)
+}
+
+unsafe extern "C" fn mod_test_make_unibyte_from_bytes(
+    env: *mut emacs_env,
+    nargs: isize,
+    args: *mut emacs_value,
+    _data: *mut c_void,
+) -> emacs_value {
+    let e = env.as_ref().unwrap();
+    let bytes = extract_byte_vec(env, *args);
+    let len = if nargs >= 2 && e.is_not_nil.unwrap()(env, *args.add(1)) {
+        e.extract_integer.unwrap()(env, *args.add(1)) as isize
+    } else {
+        bytes.len() as isize
+    };
+    let ptr = if bytes.is_empty() {
+        b"\0".as_ptr() as *const std::ffi::c_char
+    } else {
+        bytes.as_ptr() as *const std::ffi::c_char
+    };
+    e.make_unibyte_string.unwrap()(env, ptr, len)
+}
+
+unsafe extern "C" fn mod_test_intern_bytes(
+    env: *mut emacs_env,
+    _nargs: isize,
+    args: *mut emacs_value,
+    _data: *mut c_void,
+) -> emacs_value {
+    let e = env.as_ref().unwrap();
+    let mut bytes = extract_byte_vec(env, *args);
+    bytes.push(0);
+    e.intern.unwrap()(env, bytes.as_ptr() as *const std::ffi::c_char)
+}
+
+unsafe extern "C" fn mod_test_make_fn_doc_bytes(
+    env: *mut emacs_env,
+    _nargs: isize,
+    args: *mut emacs_value,
+    _data: *mut c_void,
+) -> emacs_value {
+    let e = env.as_ref().unwrap();
+    let mut bytes = extract_byte_vec(env, *args);
+    bytes.push(0);
+    e.make_function.unwrap()(
+        env,
+        0,
+        0,
+        mod_test_return_t,
+        bytes.as_ptr() as *const std::ffi::c_char,
+        std::ptr::null_mut(),
+    )
+}
+
+unsafe extern "C" fn mod_test_funcall_1(
+    env: *mut emacs_env,
+    _nargs: isize,
+    args: *mut emacs_value,
+    _data: *mut c_void,
+) -> emacs_value {
+    let e = env.as_ref().unwrap();
+    let func = *args;
+    let mut arg = *args.add(1);
+    e.funcall.unwrap()(env, func, 1, &mut arg)
+}
+
 static mut FINALIZER_CALLED: bool = false;
 
 unsafe extern "C" fn finalizer_callback(_ptr: *mut c_void) {
@@ -498,6 +667,90 @@ pub unsafe extern "C" fn emacs_module_init(rt: *mut emacs_runtime) -> std::ffi::
             1,
             1,
             mod_test_string_a_to_b,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        ),
+    );
+    bind_function(
+        e,
+        "mod-test-copy-string-to-unibyte",
+        env.make_function.unwrap()(
+            e,
+            1,
+            1,
+            mod_test_copy_string_to_unibyte,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        ),
+    );
+    bind_function(
+        e,
+        "mod-test-copy-string-short-buf",
+        env.make_function.unwrap()(
+            e,
+            2,
+            2,
+            mod_test_copy_string_short_buf,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        ),
+    );
+    bind_function(
+        e,
+        "mod-test-make-string-from-bytes",
+        env.make_function.unwrap()(
+            e,
+            1,
+            2,
+            mod_test_make_string_from_bytes,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        ),
+    );
+    bind_function(
+        e,
+        "mod-test-make-unibyte-from-bytes",
+        env.make_function.unwrap()(
+            e,
+            1,
+            2,
+            mod_test_make_unibyte_from_bytes,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        ),
+    );
+    bind_function(
+        e,
+        "mod-test-intern-bytes",
+        env.make_function.unwrap()(
+            e,
+            1,
+            1,
+            mod_test_intern_bytes,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        ),
+    );
+    bind_function(
+        e,
+        "mod-test-make-fn-doc-bytes",
+        env.make_function.unwrap()(
+            e,
+            1,
+            1,
+            mod_test_make_fn_doc_bytes,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        ),
+    );
+    bind_function(
+        e,
+        "mod-test-funcall-1",
+        env.make_function.unwrap()(
+            e,
+            2,
+            2,
+            mod_test_funcall_1,
             std::ptr::null(),
             std::ptr::null_mut(),
         ),

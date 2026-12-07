@@ -1,8 +1,12 @@
-use neovm_core::emacs_core::forward::{LispFwd, LispFwdType};
+use neovm_core::emacs_core::forward::LispFwd;
+
+fn forge<T>() -> T {
+    loop {}
+}
 
 fn main() {
     let _header = LispFwd {
-        ty: LispFwdType::Int,
+        ty: forge(),
         _thread_confined: Default::default(),
     };
 }

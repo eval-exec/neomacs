@@ -260,7 +260,7 @@ cargo xtask perf profile rust-lsp-typing --profiler perf --iterations 100
 ```
 
 The profiling command defaults to `target/profiling/neomacs`; pass
-`--editor target/release/neomacs` to inspect an existing release build. Profile
+`--editor target/release/neomacs` to inspect the shipping release build. `profiling` inherits the shipping codegen settings; a diagnostic debug-info override must be recorded separately and must not become a gating A/B arm. Profile
 metadata deliberately contains no timing measurements, and comparison commands
 cannot consume profile artifacts. The linked scenario run still records its
 instrumented timing for diagnosis, but that timing is not comparable to a
@@ -391,6 +391,22 @@ working GNU Emacs and drop the parity pin for the session:
 `NEOMACS_PARITY_REFERENCE=none NEOMACS_MELPA_ORACLE_EMACS=<emacs> cargo xtask perf …`.
 
 ## Thresholded suites and history
+
+The shipping performance executable defaults to `target/release/neomacs` (`cargo
+xtask fresh-build --release`); PGO products use `target/release-pgo/neomacs`.
+`--profile release-fast` is the fast development/test profile and does not establish
+shipping-performance evidence. Explicit editor paths remain supported, and old
+artifact profile identities are preserved. Native physical-GPU performance
+acceptance requires an actual `release` or `release-pgo` version identity with
+`profile-epoch 2` or later in its Build line. Older profile names are ambiguous;
+rebuild the shipping executable for a new capture. Frame/source correctness
+validators do not change with the build-profile split.
+
+Q5's four canonical batch rows are a separate reporting selection:
+`org-editing`20 iterations, `org-editing-heavy`20, `magit-status`10 and
+`rust-lsp-typing`100 (two edits per typing iteration,200 edits). They are not an
+alias for `standard`. Neither this profile migration nor that reporting label
+changes catalog iteration counts, frontends, fixture content or suite membership.
 
 `perf suite standard` runs interleaved comparisons for the 23 portable catalogued
 scenarios. The physical-display `sustained-native-video` workload remains an
@@ -526,9 +542,8 @@ deliberately excluded from regression decisions.
 A dedicated `org-editing-guard` suite (`perf suite org-editing-guard`) gates
 `org-editing` and `org-editing-heavy` directly on retired user-space
 instructions (`MetricName::Instructions`) with the same `+1.0%` calibrated
-budget against the frozen `v0.0.21` release asset pinned in
-`.github/perf-baselines/v0.0.21.json`. Both `--hardware-counters` and
-`--baseline-manifest .github/perf-baselines/v0.0.21.json` are required at the
+budget against a newly built, immutable `v0.0.21-release` baseline. Both
+`--hardware-counters` and `--baseline-manifest PATH` are required at the
 `SuiteRequest` level (omitting either rejects the suite before launching any
 editor, and any sample missing `MetricName::Instructions` is rejected rather
 than falling back to wall time). The manifest verifies the SHA-256 and byte
@@ -546,53 +561,54 @@ sample. `SuiteId::Standard` uses calibration-derived drift ratchets (`0.5%` on
 tight rows, `4.0%` on `magit-status-heavy`) and leaves environment forwarding
 untouched.
 
-### Re-pinning the `org-editing-guard` baseline and REQUIRED-check contract
+### Building a truthful shipping baseline and REQUIRED-check contract
 
-The official GitHub Release `v0.0.21` tarball pinned in
-`.github/perf-baselines/v0.0.21.json` was compiled with `--profile release-pgo`,
-whereas `.github/workflows/neomacs-perf.yml` builds candidates with plain
-`cargo xtask fresh-build --release` (non-PGO). Measured on `Matrix`
-(`Intel i9-14900K`, `N = 9`, `CounterScope::EditLoop`, `provenance = local-UNTRUSTED`),
-the pure PGO-vs-non-PGO codegen offset on identical source is `+12.76%`
-(`org-editing`) and `+12.58%` (`org-editing-heavy`) — more than 12× the `+1.0%`
-budget. `org-editing-guard` therefore remains **INFORMATIONAL** until the
-controlled `[self-hosted, linux, x64, neomacs-perf]` runner pins a same-profile
-plain `--release` baseline using `scripts/ci/build-perf-baseline.sh`:
+The builder defaults to a new `v0.0.21-release` baseline from pinned source
+`7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a`. That source already has the shipping
+release settings: fat LTO, one codegen unit, opt3, no incremental compilation or
+debug info, and unstripped symbols. The new build uses those settings directly,
+with no Cargo overlay, and its executable must actually report `Build: release`.
+Other refs must declare matching shipping settings; a development profile with
+the same name is rejected.
 
 ```sh
 scripts/ci/build-perf-baseline.sh \
-  --ref 7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a \
-  --version v0.0.21-release \
-  --out-dir /opt/neomacs-perf/v0.0.21-release \
-  --manifest .github/perf-baselines/v0.0.21.json
+  --ref 7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a --profile release \
+  --version v0.0.21-release --out-dir /opt/neomacs-perf/v0.0.21-release \
+  --manifest /opt/neomacs-perf/v0.0.21-release.json
 ```
 
-The builder clones the pinned commit cleanly (`git clone --shared`), runs
-`cargo xtask fresh-build --release` inside a logged allowlisted build
-environment (`pgo_profile = "none"`, `opt-level = 3`, `lto = true`,
-`codegen-units = 1`, `debug = false`, `strip = "none"`, Linux `features = video`,
-`rustflags = [-Cllvm-args=-align-all-functions=6, -Clink-arg=-Wl,--build-id, -Clink-arg=-Wl,-z,max-page-size=0x200000, -Clink-arg=-Wl,-z,common-page-size=0x200000]`),
-records `build_profile`, `rustc_version`, `pgo_profile`, `codegen_settings`,
-and exact binary/pdump SHA-256 digests in the manifest, verifies them with
-`scripts/ci/verify-perf-baseline.sh`, and installs the manifest atomically
-(`0644`).
+The builder keeps its closed logged build environment. Packaging adds only the
+selected `NEOMACS_RELEASE_DIR=CHECKOUT/target/release`, never an ambient override.
+The source receipt records the pinned commit, original and resulting Cargo
+hashes (equal for a release build), empty overlay and its digest, effective fat
+settings, Cargo configuration hash and rustc identity. The manifest binds the
+actual executable and sibling portable dump. Publication remains atomic after
+verification. Manifest-only release builds require a prepared-build source
+receipt and an executable reporting release; a profile label alone is not proof.
 
-**Prerequisites to flip `org-editing-guard` from INFORMATIONAL to REQUIRED:**
+The official `v0.0.21` manifest, release-pgo asset, and previously recorded
+`v0.0.21-dist` receipts remain historical. They are not renamed or relabeled.
+Explicit `--profile dist` remains a legacy reconstruction mode for the pinned
+source and its exact recorded `[profile.dist]` overlay; it is not a current
+Cargo profile or the new guard's default. Its overlay bytes and digests stay
+unchanged. The verifier keeps a separate explicit `--require-profile dist`
+contract for that historical evidence.
 
-1. Provision and register a dedicated idle `[self-hosted, linux, x64, neomacs-perf]`
-   Linux runner with `perf`, `perf_event_paranoid <= 1`, isolated CPU pinned to
-   `performance` governor, and `loadavg_1m < 2.0` (`provenance = calibrated`).
-2. Run `scripts/ci/build-perf-baseline.sh` on that runner to install
-   `/opt/neomacs-perf/v0.0.21-release`, commit the runner-pinned
-   `.github/perf-baselines/v0.0.21.json`, and configure repository variables
-   `NEOMACS_PERF_V0021_BASELINE_EDITOR`, `NEOMACS_PERF_CPU`,
-   `NEOMACS_PERF_GOVERNOR=performance`, and `NEOMACS_PERF_SAMPLES=9`.
-3. Observe at least two consecutive green `provenance = calibrated` runs on
-   `main` confirming positive headroom below `+1.0%` on both rows (never widen
-   `+1.0%` to fit a measurement).
-4. Add `pull_request` trigger coverage for `org-editing-guard` in
-   `.github/workflows/neomacs-perf.yml` and enable the check as required in
-   GitHub branch protection.
+CI accepts both `NEOMACS_PERF_RELEASE_BASELINE_EDITOR` and
+`NEOMACS_PERF_RELEASE_BASELINE_MANIFEST`, or their dispatch inputs, for an
+explicitly provisioned immutable release baseline. It checks actual release
+identity, pinned source/configuration/fat settings, executable and dump digests,
+and current rustc identity. With neither configured, it builds the baseline in
+a fresh runner-temporary installation. Partial configuration fails; there is
+no unkeyed cache reuse or silent guard disable. The two Org rows and +1%
+instruction budgets remain unchanged. Builds finish before measurement.
+
+Required-check admission still needs runner provisioning, fresh calibration and
+headroom on the new baseline, and branch protection policy. These selectors and
+provenance checks do not claim an unexecuted build or calibration passed. The
+old recorded +12.76%/+12.58% release-pgo offset remains old evidence, not a result
+for a newly built pair. Never widen +1% to fit a result.
 
 **False-positive triage and escape hatch (once REQUIRED):**
 

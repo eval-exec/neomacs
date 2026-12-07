@@ -274,7 +274,7 @@ fn check_fixture_with_font(
     let session = start_weston_with_desktop(&artifacts, output, desktop).unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut plan = GuiTestPlan::new(
         backend,
         &root,

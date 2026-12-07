@@ -35,7 +35,7 @@
 ;;
 ;;   bash scripts/l205-audit-run.sh emacs scripts/l212-marker-column-probe.el \
 ;;       L212_OUT ./tmp/l212/marker-gnu-cold.txt L212_REDISPLAY 0 80 24
-;;   bash scripts/l205-audit-run.sh ./target/release/neomacs scripts/l212-marker-column-probe.el \
+;;   bash scripts/l205-audit-run.sh ./target/release-fast/neomacs scripts/l212-marker-column-probe.el \
 ;;       L212_OUT ./tmp/l212/marker-neo-cold.txt L212_REDISPLAY 0 80 24
 ;;   diff ./tmp/l212/marker-gnu-cold.txt ./tmp/l212/marker-neo-cold.txt
 ;;

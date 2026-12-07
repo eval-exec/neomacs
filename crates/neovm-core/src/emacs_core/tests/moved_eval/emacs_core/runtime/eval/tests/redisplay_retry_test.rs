@@ -1,8 +1,7 @@
 //! Eval-level regression tests for GNU `redisplay_internal` retry rules
 //! (`src/xdisp.c:17352-18177`).
 //!
-//! Covers both `RedisplayHookPolicyGuard::gnu()` (`RedisplayTransaction::run`)
-//! and `RedisplayHookPolicyGuard::legacy()` (`redisplay_with_force_legacy`):
+//! Covers `RedisplayTransaction::run`:
 //!
 //! - Mid-pass `set_frame_garbaged` (`xdisp.c:17971-17973`) retries from top,
 //!   preserves `windows_or_buffers_changed` across the retry, stops after
@@ -95,13 +94,8 @@ fn accept_selected_frame(eval: &mut Context) {
 }
 
 #[test]
-fn mid_pass_selected_window_change_retries_in_both_policies() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+fn mid_pass_selected_window_change_retries() {
+    {
         let mut eval = retry_fixture();
         let w2 = split_selected_window(&mut eval);
         let w2_id = neovm_edit::emacs_core::display_metrics::WindowId(
@@ -128,13 +122,13 @@ fn mid_pass_selected_window_change_retries_in_both_policies() {
         assert_eq!(
             pre_count(&mut eval),
             2,
-            "use_gnu={use_gnu}: mid-pass selected_window change must retry once (args={})",
+            "mid-pass selected_window change must retry once (args={})",
             pre_args(&mut eval)
         );
         assert_eq!(
             eval.eval_str("(selected-window)").expect("selwin"),
             w2,
-            "use_gnu={use_gnu}: selected_window stays on w2"
+            "selected_window stays on w2"
         );
 
         reset_pre_args(&mut eval);
@@ -142,19 +136,14 @@ fn mid_pass_selected_window_change_retries_in_both_policies() {
         assert_eq!(
             pre_count(&mut eval),
             1,
-            "use_gnu={use_gnu}: clean follow-up redisplay must not retry"
+            "clean follow-up redisplay must not retry"
         );
     }
 }
 
 #[test]
 fn selected_window_change_inside_pre_redisplay_does_not_retry() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = retry_fixture();
         let w2 = split_selected_window(&mut eval);
         eval.set_variable("retry-w2", w2);
@@ -180,19 +169,18 @@ fn selected_window_change_inside_pre_redisplay_does_not_retry() {
             eval.eval_str("(eq (selected-window) retry-w2)")
                 .expect("sel"),
             Value::T,
-            "use_gnu={use_gnu}: pre-redisplay-function must have switched selected-window"
+            "pre-redisplay-function must have switched selected-window"
         );
         assert_eq!(
             pre_count(&mut eval),
             1,
-            "use_gnu={use_gnu}: select-window inside pre-redisplay-function must not retry"
+            "select-window inside pre-redisplay-function must not retry"
         );
     }
 }
 
 #[test]
 fn mid_pass_window_configuration_change_hook_selwin_retries_in_gnu_policy() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = retry_fixture();
     eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|eval| {
         accept_selected_frame(eval)
@@ -229,12 +217,7 @@ fn mid_pass_window_configuration_change_hook_selwin_retries_in_gnu_policy() {
 
 #[test]
 fn continuous_selected_window_flip_stops_at_end_of_pass_cap() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = retry_fixture();
         let w1 = eval.eval_str("(selected-window)").expect("w1");
         let w2 = split_selected_window(&mut eval);
@@ -265,19 +248,14 @@ fn continuous_selected_window_flip_stops_at_end_of_pass_cap() {
         assert_eq!(
             pre_count(&mut eval),
             17,
-            "use_gnu={use_gnu}: continuous selected_window flip must cap at 1 + 16 passes"
+            "continuous selected_window flip must cap at 1 + 16 passes"
         );
     }
 }
 
 #[test]
 fn mid_pass_new_visible_frame_retries_with_all_windows_scope() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = retry_fixture();
         let first_id = eval
             .frame_manager()
@@ -325,13 +303,13 @@ fn mid_pass_new_visible_frame_retries_with_all_windows_scope() {
         assert_eq!(
             pre_count(&mut eval),
             2,
-            "use_gnu={use_gnu}: newly visible GUI frame mid-pass must retry (args={})",
+            "newly visible GUI frame mid-pass must retry (args={})",
             pre_args(&mut eval)
         );
         assert_eq!(
             eval.eval_str("(car retry-pre-args)").expect("second arg"),
             Value::T,
-            "use_gnu={use_gnu}: Pass 2 must see all-windows scope `t` (args={})",
+            "Pass 2 must see all-windows scope `t` (args={})",
             pre_args(&mut eval)
         );
     }
@@ -339,12 +317,7 @@ fn mid_pass_new_visible_frame_retries_with_all_windows_scope() {
 
 #[test]
 fn mid_pass_non_top_tty_and_initial_frames_do_not_trigger_visible_count_retry() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = retry_fixture();
         let buf_id = eval
             .buffer_manager()
@@ -413,7 +386,7 @@ fn mid_pass_non_top_tty_and_initial_frames_do_not_trigger_visible_count_retry() 
         assert_eq!(
             pre_count(&mut eval),
             1,
-            "use_gnu={use_gnu}: non-top TTY frame must not trigger visible-count retry (args={})",
+            "non-top TTY frame must not trigger visible-count retry (args={})",
             pre_args(&mut eval)
         );
     }
@@ -421,12 +394,7 @@ fn mid_pass_non_top_tty_and_initial_frames_do_not_trigger_visible_count_retry() 
 
 #[test]
 fn mid_pass_garbaged_frame_retries_and_is_bounded_by_gnu_max() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = retry_fixture();
         let frame_id = eval
             .frame_manager()
@@ -447,13 +415,13 @@ fn mid_pass_garbaged_frame_retries_and_is_bounded_by_gnu_max() {
         assert_eq!(
             pre_count(&mut eval),
             2,
-            "use_gnu={use_gnu}: mid-pass garbaged frame must retry once (args={})",
+            "mid-pass garbaged frame must retry once (args={})",
             pre_args(&mut eval)
         );
         assert_eq!(
             pre_args(&mut eval),
             "(t t)",
-            "use_gnu={use_gnu}: Pass 2 must preserve Pass 1 all-windows scope"
+            "Pass 2 must preserve Pass 1 all-windows scope"
         );
 
         reset_pre_args(&mut eval);
@@ -461,7 +429,7 @@ fn mid_pass_garbaged_frame_retries_and_is_bounded_by_gnu_max() {
         assert_eq!(
             pre_count(&mut eval),
             1,
-            "use_gnu={use_gnu}: clean second redisplay must run once"
+            "clean second redisplay must run once"
         );
 
         reset_pre_args(&mut eval);
@@ -473,7 +441,7 @@ fn mid_pass_garbaged_frame_retries_and_is_bounded_by_gnu_max() {
         assert_eq!(
             pre_count(&mut eval),
             3,
-            "use_gnu={use_gnu}: continuous garbaging must stop at 1 + MAX_GARBAGED_FRAME_RETRIES (3)"
+            "continuous garbaging must stop at 1 + MAX_GARBAGED_FRAME_RETRIES (3)"
         );
     }
 }
@@ -485,12 +453,7 @@ fn mid_pass_garbaged_frame_retries_and_is_bounded_by_gnu_max() {
 /// and has `garbaged` cleared (GNU `xdisp.c:17971-18003`).
 #[test]
 fn garbaged_cap_presents_all_remaining_frames_and_clears_garbaged() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = retry_fixture();
         let buf_id = eval
             .buffer_manager()
@@ -554,16 +517,16 @@ fn garbaged_cap_presents_all_remaining_frames_and_clears_garbaged() {
         assert_eq!(
             pre_count(&mut eval),
             3,
-            "use_gnu={use_gnu}: 4 garbaged frames must run 1 + MAX_GARBAGED_FRAME_RETRIES (3) passes"
+            "4 garbaged frames must run 1 + MAX_GARBAGED_FRAME_RETRIES (3) passes"
         );
         for &fid in &all_frames {
             assert!(
                 presented.borrow().contains(&fid),
-                "use_gnu={use_gnu}: frame {fid:?} must be presented at the cap"
+                "frame {fid:?} must be presented at the cap"
             );
             assert!(
                 !eval.frame_garbaged(fid),
-                "use_gnu={use_gnu}: frame {fid:?} must not remain garbaged after cap pass"
+                "frame {fid:?} must not remain garbaged after cap pass"
             );
         }
         assert_eq!(eval.garbaged_retry_budget_remaining(), 0);
@@ -574,19 +537,14 @@ fn garbaged_cap_presents_all_remaining_frames_and_clears_garbaged() {
         assert_eq!(
             pre_count(&mut eval),
             1,
-            "use_gnu={use_gnu}: second redisplay after cap must run once"
+            "second redisplay after cap must run once"
         );
     }
 }
 
 #[test]
 fn mid_pass_redraw_frame_retries_only_on_single_window_fast_path() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = retry_fixture();
         eval.eval_str("(progn (insert \"abc\") (goto-char (point-min)))")
             .expect("seed text");
@@ -612,7 +570,7 @@ fn mid_pass_redraw_frame_retries_only_on_single_window_fast_path() {
         assert_eq!(
             pre_count(&mut eval),
             2,
-            "use_gnu={use_gnu}: mid-pass redraw-frame on single-window fast path must retry once (args={})",
+            "mid-pass redraw-frame on single-window fast path must retry once (args={})",
             pre_args(&mut eval)
         );
 
@@ -632,7 +590,7 @@ fn mid_pass_redraw_frame_retries_only_on_single_window_fast_path() {
         assert_eq!(
             pre_count(&mut eval),
             1,
-            "use_gnu={use_gnu}: mid-pass redraw-frame on all-windows pass must not retry (args={})",
+            "mid-pass redraw-frame on all-windows pass must not retry (args={})",
             pre_args(&mut eval)
         );
     }
@@ -640,12 +598,7 @@ fn mid_pass_redraw_frame_retries_only_on_single_window_fast_path() {
 
 #[test]
 fn mid_pass_pending_resize_retries_only_when_size_changes() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = retry_fixture();
         let frame_id = eval
             .frame_manager()
@@ -686,7 +639,7 @@ fn mid_pass_pending_resize_retries_only_when_size_changes() {
         assert_eq!(
             pre_count(&mut eval),
             1,
-            "use_gnu={use_gnu}: ResizeRequestCompleted ACK must not trigger retry"
+            "ResizeRequestCompleted ACK must not trigger retry"
         );
 
         // 2. Same-dimensions no-op Resize must NOT retry (N2).
@@ -712,7 +665,7 @@ fn mid_pass_pending_resize_retries_only_when_size_changes() {
         assert_eq!(
             pre_count(&mut eval),
             1,
-            "use_gnu={use_gnu}: same-dimensions no-op Resize must not trigger retry"
+            "same-dimensions no-op Resize must not trigger retry"
         );
 
         // 3. Real dimension-changing Resize MUST retry once.
@@ -736,7 +689,7 @@ fn mid_pass_pending_resize_retries_only_when_size_changes() {
         assert_eq!(
             pre_count(&mut eval),
             2,
-            "use_gnu={use_gnu}: real dimension-changing Resize must retry once (args={})",
+            "real dimension-changing Resize must retry once (args={})",
             pre_args(&mut eval)
         );
     }
@@ -744,12 +697,7 @@ fn mid_pass_pending_resize_retries_only_when_size_changes() {
 
 #[test]
 fn set_frame_garbaged_redirties_chrome_and_prepare_menu_bars_gates_frame_title() {
-    for use_gnu in [false, true] {
-        let _policy = if use_gnu {
-            RedisplayHookPolicyGuard::gnu()
-        } else {
-            RedisplayHookPolicyGuard::legacy()
-        };
+    {
         let mut eval = retry_fixture();
         let frame_id = eval
             .frame_manager()
@@ -778,11 +726,11 @@ fn set_frame_garbaged_redirties_chrome_and_prepare_menu_bars_gates_frame_title()
         eval.eval_str("(redisplay t)").expect("warmup");
         assert!(
             !eval.prepare_menu_bars_wants_frame_title(frame_id),
-            "use_gnu={use_gnu}: clean GUI frame must not trigger Call site 1"
+            "clean GUI frame must not trigger Call site 1"
         );
         assert!(
             !eval.selected_window_wants_mode_line_update(frame_id),
-            "use_gnu={use_gnu}: clean GUI frame must not pre-trigger Call site 2"
+            "clean GUI frame must not pre-trigger Call site 2"
         );
 
         // `set_frame_garbaged` must re-dirty the garbaged frame's windows for chrome
@@ -791,15 +739,15 @@ fn set_frame_garbaged_redirties_chrome_and_prepare_menu_bars_gates_frame_title()
         eval.set_frame_garbaged(frame_id);
         assert!(
             eval.chrome_dirty().is_dirty(window_id),
-            "use_gnu={use_gnu}: set_frame_garbaged must mark frame windows chrome-dirty"
+            "set_frame_garbaged must mark frame windows chrome-dirty"
         );
         assert!(
             eval.prepare_menu_bars_wants_frame_title(frame_id),
-            "use_gnu={use_gnu}: garbaged GUI frame must trigger Call site 1"
+            "garbaged GUI frame must trigger Call site 1"
         );
         assert!(
             eval.selected_window_wants_mode_line_update(frame_id),
-            "use_gnu={use_gnu}: garbaged GUI frame must trigger Call site 2"
+            "garbaged GUI frame must trigger Call site 2"
         );
 
         // Re-clean, then verify `(force-mode-line-update t)` enables both sites.
@@ -817,7 +765,7 @@ fn set_frame_garbaged_redirties_chrome_and_prepare_menu_bars_gates_frame_title()
             .window_system = None;
         assert!(
             !eval.prepare_menu_bars_wants_frame_title(frame_id),
-            "use_gnu={use_gnu}: TTY frame must not trigger GUI Call site 1"
+            "TTY frame must not trigger GUI Call site 1"
         );
     }
 }

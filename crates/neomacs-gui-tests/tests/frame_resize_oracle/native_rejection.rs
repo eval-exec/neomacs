@@ -67,7 +67,7 @@ fn paired_rejection(backend: GuiBackend) {
     );
     let neomacs = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let actual = observe(
         &root,
         &artifacts.join("neo"),

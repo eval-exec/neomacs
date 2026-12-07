@@ -109,7 +109,6 @@ pub use neovm_edit::emacs_core::marker;
 pub use neovm_edit::emacs_core::mode;
 pub use neovm_edit::emacs_core::navigation;
 pub use neovm_edit::emacs_core::rect;
-pub(crate) use neovm_edit::emacs_core::redisplay_policy;
 pub use neovm_edit::emacs_core::undo;
 pub use neovm_edit::emacs_core::word_wrap;
 
@@ -581,5 +580,12 @@ mod architecture_legacy_jit_withdrawal_guard_test;
 mod architecture_parallel_poll_seam_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/parallel_cons_read_guard_test.rs"]
+mod architecture_parallel_cons_read_guard_test;
+
+#[cfg(test)]
 #[path = "tests/architecture/detached_snapshot_funnel_guard_test.rs"]
 mod architecture_detached_snapshot_funnel_guard_test;
+#[cfg(test)]
+#[path = "tests/architecture/rootless_turn_witness_guard_test.rs"]
+mod architecture_rootless_turn_witness_guard_test;

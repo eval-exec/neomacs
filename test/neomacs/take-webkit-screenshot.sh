@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/../.."
 
 echo "Starting Neomacs with WebKit..."
-RUST_LOG=warn DISPLAY=:0 ./target/release/neomacs -Q -l test/neomacs/webkit-xdotool-test.el &
+RUST_LOG=warn DISPLAY=:0 ./target/release-fast/neomacs -Q -l test/neomacs/webkit-xdotool-test.el &
 EMACS_PID=$!
 
 sleep 8

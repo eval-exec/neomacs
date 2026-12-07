@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   fresh-build:
-    name: cargo xtask fresh-build --release
+    name: cargo xtask fresh-build --profile release-fast
     runs-on: macos-latest
     timeout-minutes: 120
     env:
@@ -31,7 +31,7 @@ jobs:
           target: aarch64-apple-darwin
 
       - name: Run fresh build
-        run: cargo xtask fresh-build --release
+        run: cargo xtask fresh-build --profile release-fast
 
       - name: Dynamic module suffixes (#193)
         run: |
@@ -71,7 +71,7 @@ jobs:
                 (unless found
                   (error "`require' must find a module built as NAME.so on darwin"))))
           ELISP
-          ./target/release/neomacs -Q --batch -l "$script"
+          ./target/release-fast/neomacs -Q --batch -l "$script"
 
       - name: GUI smoke (launch, frame snapshot, PNG readback)
         run: |
@@ -86,7 +86,7 @@ jobs:
           export RUST_BACKTRACE=1
           # The fixture self-terminates after ~2s (run-at-time kill-emacs);
           # background + watchdog guards against a wgpu-init hang.
-          ./target/release/neomacs -Q -l crates/neomacs-gui-tests/fixtures/startup-smoke.el \
+          ./target/release-fast/neomacs -Q -l crates/neomacs-gui-tests/fixtures/startup-smoke.el \
             > gui-artifacts/neomacs.log 2>&1 &
           PID=$!
           for _ in $(seq 1 60); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done

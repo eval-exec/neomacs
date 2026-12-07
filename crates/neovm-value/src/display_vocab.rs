@@ -163,6 +163,24 @@ impl FrameFullscreen {
     }
 }
 
+/// Whether a native outer-position observation should also dispatch GNU's
+/// `(move-frame (FRAME))` special event (`move-frame-functions`).
+///
+/// On X11 (`src/xterm.c:21660-21684`), every `ConfigureNotify` that changes
+/// `(left_pos, top_pos)` emits `MOVE_FRAME_EVENT`. On macOS NS
+/// (`src/nsterm.m:8185-8213`, `8832-8839`), `updateFramePosition` and
+/// `adjustEmacsFrameRect` always sync `left_pos`/`top_pos`, but only queue
+/// `MOVE_FRAME_EVENT` when `emacs_event != NULL` (inside `[NSApp run]`), so
+/// programmatic Lisp moves/maximizes/resizes update position without firing
+/// `move-frame-functions`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WindowMoveNotify {
+    /// Update frame position and dispatch `(move-frame (FRAME))` when changed.
+    DispatchMoveFrame,
+    /// Sync frame position only; do not dispatch `(move-frame (FRAME))`.
+    PositionOnly,
+}
+
 /// A frame's display output method, as GNU's `framep` vocabulary spells it.
 ///
 /// This is the frame's INTERNAL output method: the backend installs it when
@@ -296,7 +314,7 @@ pub struct GlyphTextMetrics {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GstringFontIdentity {
     pub stable_key: String,
-    pub fields: Vec<(String, String)>,
+    pub fields_fingerprint: Vec<u8>,
     pub metrics: [i64; 7],
 }
 
@@ -327,13 +345,11 @@ pub fn gstring_cache_key_from_header_slots(
     if fields.is_empty() {
         return None;
     }
-    let mut normalized = Vec::with_capacity(fields.len() / 2);
+    let mut fields_fingerprint = Vec::with_capacity(fields.len().saturating_mul(16).max(128));
     let mut index = 1;
     while index + 1 < fields.len() {
-        normalized.push((
-            font_value_fingerprint(fields[index], 0)?,
-            font_value_fingerprint(fields[index + 1], 0)?,
-        ));
+        encode_font_value_fingerprint(&mut fields_fingerprint, fields[index], 0)?;
+        encode_font_value_fingerprint(&mut fields_fingerprint, fields[index + 1], 0)?;
         index += 2;
     }
     let metrics = &data.metrics;
@@ -344,7 +360,7 @@ pub fn gstring_cache_key_from_header_slots(
     Some(GstringShapeCacheKey {
         font: GstringFontIdentity {
             stable_key: data.identity.stable_key.clone(),
-            fields: normalized,
+            fields_fingerprint,
             metrics: [
                 metrics.pixel_size,
                 metrics.height,
@@ -359,48 +375,75 @@ pub fn gstring_cache_key_from_header_slots(
     })
 }
 
-/// A stable textual fingerprint of one font-object slot.  Handles the simple
-/// Lisp shapes a font object's property list carries, including nested lists
-/// and vectors; returns None for shapes it cannot fingerprint faithfully so
-/// the cache is skipped rather than mis-keyed.
-fn font_value_fingerprint(value: Value, depth: u8) -> Option<String> {
+/// Append an injective, allocation-free binary fingerprint of one font-object
+/// slot.  Handles the simple Lisp shapes a font object's property list
+/// carries, including nested lists and vectors; returns `None` for shapes it
+/// cannot fingerprint faithfully so the cache is skipped rather than mis-keyed.
+fn encode_font_value_fingerprint(out: &mut Vec<u8>, value: Value, depth: u8) -> Option<()> {
+    const TAG_NIL: u8 = 0;
+    const TAG_T: u8 = 1;
+    const TAG_FIXNUM: u8 = 2;
+    const TAG_FLOAT: u8 = 3;
+    const TAG_SYMBOL: u8 = 4;
+    const TAG_STRING: u8 = 5;
+    const TAG_CONS: u8 = 6;
+    const TAG_VECTOR: u8 = 7;
+    const TAG_RECORD: u8 = 8;
+
     if depth > 6 {
         return None;
     }
-    Some(match value.kind() {
-        ValueKind::Nil => "nil".to_string(),
-        ValueKind::T => "t".to_string(),
-        ValueKind::Fixnum(number) => format!("i{number}"),
-        ValueKind::Float => format!("f{:016x}", value.as_number_f64()?.to_bits()),
-        ValueKind::Symbol(_) => format!("y{}", value.as_bare_symbol_name()?),
+    match value.kind() {
+        ValueKind::Nil => out.push(TAG_NIL),
+        ValueKind::T => out.push(TAG_T),
+        ValueKind::Fixnum(number) => {
+            out.push(TAG_FIXNUM);
+            out.extend_from_slice(&number.to_le_bytes());
+        }
+        ValueKind::Float => {
+            out.push(TAG_FLOAT);
+            out.extend_from_slice(&value.as_number_f64()?.to_bits().to_le_bytes());
+        }
+        ValueKind::Symbol(_) => {
+            let name = value.as_bare_symbol_name()?.as_bytes();
+            let len = u32::try_from(name.len()).ok()?;
+            out.push(TAG_SYMBOL);
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(name);
+        }
         ValueKind::String => {
-            format!("s{:?}", value.as_lisp_string()?.as_bytes())
+            let bytes = value.as_lisp_string()?.as_bytes();
+            let len = u32::try_from(bytes.len()).ok()?;
+            out.push(TAG_STRING);
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(bytes);
         }
         ValueKind::Cons => {
-            let car = font_value_fingerprint(value.cons_car(), depth + 1)?;
-            let cdr = font_value_fingerprint(value.cons_cdr(), depth + 1)?;
-            format!("({car}.{cdr})")
+            out.push(TAG_CONS);
+            encode_font_value_fingerprint(out, value.cons_car(), depth + 1)?;
+            encode_font_value_fingerprint(out, value.cons_cdr(), depth + 1)?;
         }
         ValueKind::Veclike(VecLikeType::Vector) => {
-            let mut out = String::from("[");
-            for item in value.as_vector_data()? {
-                out.push_str(&font_value_fingerprint(item, depth + 1)?);
-                out.push(',');
+            let items = value.as_vector_data()?;
+            let len = u32::try_from(items.len()).ok()?;
+            out.push(TAG_VECTOR);
+            out.extend_from_slice(&len.to_le_bytes());
+            for item in items {
+                encode_font_value_fingerprint(out, item, depth + 1)?;
             }
-            out.push(']');
-            out
         }
         ValueKind::Veclike(VecLikeType::Record) => {
-            let mut out = String::from("{");
-            for item in value.as_record_data()? {
-                out.push_str(&font_value_fingerprint(item, depth + 1)?);
-                out.push(',');
+            let items = value.as_record_data()?;
+            let len = u32::try_from(items.len()).ok()?;
+            out.push(TAG_RECORD);
+            out.extend_from_slice(&len.to_le_bytes());
+            for item in items {
+                encode_font_value_fingerprint(out, item, depth + 1)?;
             }
-            out.push('}');
-            out
         }
         _ => return None,
-    })
+    }
+    Some(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1106,6 +1149,7 @@ pub enum WindowLayoutVariable {
     AutoCompositionFunction,
     AutoCompositionMode,
     BidiDisplayReordering,
+    BidiInhibitBpa,
     BidiParagraphDirection,
     BidiParagraphSeparateRe,
     BidiParagraphStartRe,
@@ -1113,6 +1157,7 @@ pub enum WindowLayoutVariable {
     BufferInvisibilitySpec,
     CharPropertyAliasAlist,
     CompactBarMode,
+    CompositionFunctionTable,
     CtlArrow,
     CursorInNonSelectedWindows,
     CursorType,
@@ -1157,6 +1202,7 @@ pub enum WindowLayoutVariable {
     OverlayArrowPosition,
     OverlayArrowString,
     OverlayArrowVariableList,
+    OverlineMargin,
     RedisplayAdhocScrollInResizeMiniWindows,
     ResizeMiniWindows,
     RightFringeWidth,
@@ -1176,7 +1222,6 @@ pub enum WindowLayoutVariable {
     TabBarButtonMargin,
     TabBarButtonRelief,
     TabLineFormat,
-    TabStopList,
     TabWidth,
     ToolBarMap,
     TruncateLines,
@@ -1240,6 +1285,7 @@ impl WindowLayoutVariable {
             Self::AutoCompositionFunction
             | Self::AutoCompositionMode
             | Self::BidiDisplayReordering
+            | Self::BidiInhibitBpa
             | Self::BidiParagraphDirection
             | Self::BidiParagraphSeparateRe
             | Self::BidiParagraphStartRe
@@ -1247,6 +1293,7 @@ impl WindowLayoutVariable {
             | Self::BufferInvisibilitySpec
             | Self::CharPropertyAliasAlist
             | Self::CompactBarMode
+            | Self::CompositionFunctionTable
             | Self::CtlArrow
             | Self::CursorInNonSelectedWindows
             | Self::CursorType
@@ -1288,6 +1335,7 @@ impl WindowLayoutVariable {
             | Self::NeomacsVisualCursors
             | Self::NobreakCharDisplay
             | Self::OverlayArrowVariableList
+            | Self::OverlineMargin
             | Self::RedisplayAdhocScrollInResizeMiniWindows
             | Self::ResizeMiniWindows
             | Self::RightFringeWidth
@@ -1303,7 +1351,6 @@ impl WindowLayoutVariable {
             | Self::TabBarButtonMargin
             | Self::TabBarButtonRelief
             | Self::TabLineFormat
-            | Self::TabStopList
             | Self::TabWidth
             | Self::ToolBarMap
             | Self::TruncateLines
@@ -1327,6 +1374,193 @@ impl WindowLayoutVariable {
             .copied()
             .filter(|var| var.invalidates_display_cache())
     }
+
+    /// How this variable participates in per-buffer display-variable
+    /// fingerprinting (`DisplayVarFingerprint`).
+    ///
+    /// Derived exhaustively over every [`WindowLayoutVariable`] so adding a
+    /// new layout-read variable forces an explicit choice here.
+    pub const fn body_fingerprint_mode(self) -> DisplayVarBodyFingerprintMode {
+        match self {
+            // Non-invalidating variables: GNU keeps retained rows across bare
+            // `setq` / scroll-step changes (see `invalidates_display_cache`).
+            Self::OverlayArrowPosition
+            | Self::OverlayArrowString
+            | Self::MaximumScrollMargin
+            | Self::ScrollConservatively
+            | Self::ScrollMargin
+            | Self::ScrollMinibufferConservatively
+            | Self::ScrollStep => DisplayVarBodyFingerprintMode::Excluded,
+            // Frame-level chrome bar variables: never read by window body
+            // layout (and `tool-bar-map` alone is ~1,500 cons nodes in `-Q`).
+            // They remain covered by `invalidates_redisplay_on_let`.
+            Self::CompactBarMode
+            | Self::MenuBarFinalItems
+            | Self::NeomacsToolbarIconDirectory
+            | Self::NeomacsToolbarIconTheme
+            | Self::TabBarButtonMargin
+            | Self::TabBarButtonRelief
+            | Self::ToolBarMap => DisplayVarBodyFingerprintMode::Excluded,
+            // Chrome format variables: window body geometry depends only on
+            // whether the bar is present (truthy vs nil). Their full format
+            // trees often contain closures/lambdas and are tracked by
+            // `chrome_dirty` + `invalidates_redisplay_on_let`.
+            // `bidi-inhibit-bpa` is a pure boolean toggle read by bidi layout.
+            Self::HeaderLineFormat
+            | Self::ModeLineFormat
+            | Self::TabLineFormat
+            | Self::BidiInhibitBpa => DisplayVarBodyFingerprintMode::TruthyOnly,
+            // `composition-function-table` (~414 entries, ~3,500+ nodes) and
+            // `glyphless-char-display` (22 ranges / 425 char slots across ~20
+            // sub-char-tables in `-Q`) are large char-tables. Hash their object
+            // identity paired with the evaluator-thread char-table layout
+            // revision (`current_char_table_layout_revision()`), catching
+            // `setq`/`let` swaps as well as `set-char-table-range`/`aset`/
+            // `set-char-table-parent`/`set-char-table-extra-slot` in O(1)
+            // without spurious invalidation from lazy uniprop table reads.
+            // Note: an in-place `aset` into an inner rule vector or string
+            // stored inside a char-table slot (without mutating the char-table
+            // slot itself) does not bump the char-table revision and is picked
+            // up when the row is next re-laid out (GNU reads the live table on
+            // redraw; `Faset` on a vector or string sets no redisplay flag,
+            // `src/data.c:2635-2685`).
+            Self::CompositionFunctionTable | Self::GlyphlessCharDisplay => {
+                DisplayVarBodyFingerprintMode::CharTableIdentityAndTick
+            }
+            // All remaining body-affecting variables participate via bounded
+            // structural hashing of their effective per-buffer value.
+            Self::AutoCompositionFunction
+            | Self::AutoCompositionMode
+            | Self::BidiDisplayReordering
+            | Self::BidiParagraphDirection
+            | Self::BidiParagraphSeparateRe
+            | Self::BidiParagraphStartRe
+            | Self::BufferDisplayTable
+            | Self::BufferInvisibilitySpec
+            | Self::CharPropertyAliasAlist
+            | Self::CtlArrow
+            | Self::CursorInNonSelectedWindows
+            | Self::CursorType
+            | Self::DefaultTextProperties
+            | Self::DisplayFillColumnIndicator
+            | Self::DisplayFillColumnIndicatorCharacter
+            | Self::DisplayFillColumnIndicatorColumn
+            | Self::DisplayLineNumbers
+            | Self::DisplayLineNumbersCurrentAbsolute
+            | Self::DisplayLineNumbersMajorTick
+            | Self::DisplayLineNumbersMinorTick
+            | Self::DisplayLineNumbersOffset
+            | Self::DisplayLineNumbersWiden
+            | Self::DisplayLineNumbersWidth
+            | Self::FaceRemappingAlist
+            | Self::FillColumn
+            | Self::FringeCursorAlist
+            | Self::FringeIndicatorAlist
+            | Self::FringesOutsideMargins
+            | Self::HeaderLineIndentWidth
+            | Self::HorizontalScrollBar
+            | Self::ImageScalingFactor
+            | Self::IndicateBufferBoundaries
+            | Self::IndicateEmptyLines
+            | Self::LargeHscrollThreshold
+            | Self::LeftFringeWidth
+            | Self::LeftMargin
+            | Self::LeftMarginWidth
+            | Self::LinePrefix
+            | Self::LineSpacing
+            | Self::MaxMiniWindowHeight
+            | Self::NeomacsCursorEffect
+            | Self::NeomacsVisualCursors
+            | Self::NobreakCharDisplay
+            | Self::OverlayArrowVariableList
+            | Self::OverlineMargin
+            | Self::RedisplayAdhocScrollInResizeMiniWindows
+            | Self::ResizeMiniWindows
+            | Self::RightFringeWidth
+            | Self::RightMarginWidth
+            | Self::ScrollBarHeight
+            | Self::ScrollBarWidth
+            | Self::ScrollDownAggressively
+            | Self::ScrollUpAggressively
+            | Self::SelectiveDisplay
+            | Self::SelectiveDisplayEllipses
+            | Self::ShowTrailingWhitespace
+            | Self::StandardDisplayTable
+            | Self::TabWidth
+            | Self::TruncateLines
+            | Self::TruncatePartialWidthWindows
+            | Self::VerticalScrollBar
+            | Self::WordWrap
+            | Self::WordWrapByCategory
+            | Self::WrapPrefix
+            | Self::XCursorForePixel
+            | Self::XStretchCursor => DisplayVarBodyFingerprintMode::StructuralValue,
+        }
+    }
+
+    /// Whether a dynamic `let` bind/unwind/thread-switch transition on this
+    /// variable must still call `invalidate_redisplay()`.
+    ///
+    /// True only for display-invalidating variables whose full value is NOT
+    /// covered by the per-buffer structural `DisplayVarFingerprint` (the three
+    /// chrome format variables and the frame-level bar variables). Non-chrome
+    /// body variables rely on `DisplayVarFingerprint` in `RedisplaySignature`
+    /// and all layout caches, so transient `(let ((word-wrap t)) ...)` queries
+    /// that restore their prior value before `(redisplay)` incur zero extra
+    /// redisplay invalidation.
+    pub const fn invalidates_redisplay_on_let(self) -> bool {
+        if !self.invalidates_display_cache() {
+            return false;
+        }
+        match self.body_fingerprint_mode() {
+            DisplayVarBodyFingerprintMode::Excluded => true,
+            DisplayVarBodyFingerprintMode::TruthyOnly => matches!(
+                self,
+                Self::HeaderLineFormat | Self::ModeLineFormat | Self::TabLineFormat
+            ),
+            DisplayVarBodyFingerprintMode::StructuralValue
+            | DisplayVarBodyFingerprintMode::CharTableIdentityAndTick => false,
+        }
+    }
+
+    /// Cached table of `(SymId, DisplayVarBodyFingerprintMode)` for every
+    /// variable that participates in per-buffer `DisplayVarFingerprint`.
+    pub fn body_fingerprint_entries() -> &'static [(SymId, DisplayVarBodyFingerprintMode)] {
+        use std::sync::OnceLock;
+        use strum::VariantArray;
+
+        static ENTRIES: OnceLock<Box<[(SymId, DisplayVarBodyFingerprintMode)]>> = OnceLock::new();
+        ENTRIES.get_or_init(|| {
+            Self::VARIANTS
+                .iter()
+                .copied()
+                .filter_map(|var| {
+                    let mode = var.body_fingerprint_mode();
+                    (mode != DisplayVarBodyFingerprintMode::Excluded)
+                        .then_some((var.sym_id(), mode))
+                })
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+        })
+    }
+}
+
+/// How a [`WindowLayoutVariable`] participates in per-buffer display-variable
+/// fingerprinting (`DisplayVarFingerprint`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayVarBodyFingerprintMode {
+    /// Excluded from per-buffer body fingerprinting (non-invalidating knobs or
+    /// frame-level chrome bars).
+    Excluded,
+    /// Only truthiness (`!value.is_nil()`) affects window body geometry.
+    TruthyOnly,
+    /// Bounded structural hash of the effective value in the buffer.
+    StructuralValue,
+    /// O(1) object identity plus the evaluator-thread char-table layout
+    /// revision (`current_char_table_layout_revision()`), for large
+    /// char-tables like `composition-function-table` whose entries contain
+    /// closures/regexes.
+    CharTableIdentityAndTick,
 }
 
 /// Live-window history state that GNU Emacs stores directly on `struct window`.
@@ -1730,6 +1964,66 @@ pub fn font_style_table(entries: &[(i64, &'static [&'static str])]) -> Value {
             })
             .collect(),
     )
+}
+
+/// Native OS window-manager decoration insets (in logical Emacs pixels)
+/// between a top-level frame's outer window rectangle (`left_pos`, `top_pos`)
+/// and its content rectangle (`width`, `height`).
+///
+/// Mirrors GNU's `left_off` / `top_off` / `right_off` / `bottom_off` in
+/// `Fx_frame_geometry` (`src/xfns.c:6788-6847`) and `FRAME_NS_TITLEBAR_HEIGHT`
+/// in `Fns_frame_geometry` (`src/nsfns.m:3560-3614`). On decorated macOS
+/// frames with an overlay title bar, `top` is the native NSWindow title-bar
+/// height (e.g. 32 px) and `left == right == bottom == 0`; undecorated,
+/// fullscreen, child, and TTY frames use all zeros.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct NativeFrameInsets {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+impl NativeFrameInsets {
+    pub const ZERO: Self = Self {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+
+    pub const fn new(left: u32, top: u32, right: u32, bottom: u32) -> Self {
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    pub const fn is_zero(self) -> bool {
+        self.left == 0 && self.top == 0 && self.right == 0 && self.bottom == 0
+    }
+
+    pub const fn horizontal(self) -> u32 {
+        self.left.saturating_add(self.right)
+    }
+
+    pub const fn vertical(self) -> u32 {
+        self.top.saturating_add(self.bottom)
+    }
+
+    /// Title-bar height (`top_off - bottom_off`), matching GNU
+    /// `src/xfns.c:6940-6942` and `src/nsfns.m:3602-3603`.
+    pub const fn title_bar_height(self) -> u32 {
+        self.top.saturating_sub(self.bottom)
+    }
+
+    /// External border `(horizontal, vertical)` width, matching GNU
+    /// `src/xfns.c:6935-6937` and `src/nsfns.m:3598-3601`.
+    pub const fn external_border_size(self) -> (u32, u32) {
+        (self.right, self.bottom)
+    }
 }
 
 /// GNU's `truncate-partial-width-windows` decision for a window that is not

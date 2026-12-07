@@ -1,0 +1,5 @@
+error: cannot construct `OwnerReservesDrained` with struct literal syntax due to private fields
+ --> tests/p1rv_ui/owner_reserves_drained_cannot_be_constructed.rs:4:5
+  |
+4 |     OwnerReservesDrained {}
+  |     ^^^^^^^^^^^^^^^^^^^^

@@ -1,25 +1,19 @@
-//! Real public snapshot ownership regressions. Each fixture owns a scoped
-//! numeric hook policy before Context creation and until that Context drops.
-//! No process environment or Lisp state is shared across mutators.
+//! Real public snapshot ownership regressions.
 use neovm_core::window::{DisplayFrameExt, DisplayFrameManagerExt};
 
 use super::super::super::frame_layout::{install_frame_snapshot_fn, run_tty_layout_tree};
 use super::initialized_redisplay_test_frame;
 use neovm_core::buffer::LispCharPos1;
-use neovm_core::emacs_core::eval::RedisplayHookPolicyGuard;
 use neovm_core::emacs_core::{Context, Value};
 use neovm_core::heap_types::LispString;
 use neovm_core::window::{FrameId, FrameVisibility, Window, WindowEndState, WindowId};
 
 /// One test exclusively owns this Context and numeric frame/window IDs.
-/// The numeric policy guard stays on the owning test thread and drops after
-/// the Context. No Lisp owner or mutable cache is shared with another mutator.
 struct SnapshotFixture {
     eval: Context,
     visible_frame: FrameId,
     hidden_frame: FrameId,
     hidden_window: WindowId,
-    _policy: RedisplayHookPolicyGuard,
 }
 
 /// Numeric observations copied while the fixture Context is exclusively
@@ -55,12 +49,7 @@ fn window_positions(eval: &Context, frame: FrameId, window: WindowId) -> WindowP
     }
 }
 
-fn fixture(gnu: bool) -> SnapshotFixture {
-    let policy = if gnu {
-        RedisplayHookPolicyGuard::gnu()
-    } else {
-        RedisplayHookPolicyGuard::legacy()
-    };
+fn fixture() -> SnapshotFixture {
     let (mut eval, _visible_buffer, visible_frame, visible_window) =
         initialized_redisplay_test_frame(
             "snapshot-visible",
@@ -70,7 +59,6 @@ fn fixture(gnu: bool) -> SnapshotFixture {
             80,
         );
     super::super::super::frame_layout::disable_cosmic_metrics_for_test(&eval);
-    assert_eq!(eval.gnu_redisplay_hooks_policy_enabled(), gnu);
     {
         let frame = eval.frame_manager_mut().get_mut(visible_frame).unwrap();
         frame.char_width = 1.0;
@@ -152,13 +140,11 @@ fn fixture(gnu: bool) -> SnapshotFixture {
         visible_frame,
         hidden_frame,
         hidden_window,
-        _policy: policy,
     }
 }
 
-fn install_hidden_hook(eval: &mut Context, throwing: bool) {
-    let source = if throwing {
-        "(progn
+fn install_hidden_hook(eval: &mut Context) {
+    let source = "(progn
            (setq d5-snapshot-caller-buffer (current-buffer))
            (set-buffer (window-buffer d5-snapshot-hidden-window))
            (set (make-local-variable 'window-scroll-functions)
@@ -166,16 +152,7 @@ fn install_hidden_hook(eval: &mut Context, throwing: bool) {
                         (setq d5-snapshot-hook-count (1+ d5-snapshot-hook-count))
                         (set-window-start window 100 t)
                         (throw 'd5-snapshot-owner 'd5-unowned-snapshot-hook))))
-           (set-buffer d5-snapshot-caller-buffer))"
-    } else {
-        "(progn
-           (setq d5-snapshot-caller-buffer (current-buffer))
-           (set-buffer (window-buffer d5-snapshot-hidden-window))
-           (set (make-local-variable 'window-scroll-functions)
-                (list (lambda (_window _start)
-                        (setq d5-snapshot-hook-count (1+ d5-snapshot-hook-count)))))
-           (set-buffer d5-snapshot-caller-buffer))"
-    };
+           (set-buffer d5-snapshot-caller-buffer))";
     eval.eval_str(source)
         .expect("install hidden buffer-local hook");
 }
@@ -189,8 +166,8 @@ fn hook_count(eval: &mut Context) -> i64 {
 
 #[test]
 fn gnu_hidden_frame_snapshot_does_not_run_or_defer_scroll_hooks() {
-    let mut f = fixture(true);
-    install_hidden_hook(&mut f.eval, true);
+    let mut f = fixture();
+    install_hidden_hook(&mut f.eval);
     let before = window_positions(&f.eval, f.hidden_frame, f.hidden_window);
     assert!(
         before.force_start,
@@ -253,33 +230,8 @@ fn gnu_hidden_frame_snapshot_does_not_run_or_defer_scroll_hooks() {
 }
 
 #[test]
-fn legacy_hidden_frame_snapshot_preserves_scroll_hook_policy() {
-    let mut f = fixture(false);
-    install_hidden_hook(&mut f.eval, false);
-    let before = window_positions(&f.eval, f.hidden_frame, f.hidden_window);
-    assert!(before.force_start);
-    let text = f
-        .eval
-        .eval_str("(neomacs--frame-snapshot d5-snapshot-hidden-frame 'text)")
-        .expect("legacy public snapshot")
-        .as_str_owned()
-        .expect("legacy snapshot text");
-    assert!(
-        hook_count(&mut f.eval) > 0,
-        "legacy snapshot still runs its old start hook"
-    );
-    assert!(!f.eval.redisplay_hook_flow_pending());
-    assert!(text.contains("SNAPSHOT-HEADER") && text.contains("SNAPSHOT-MODE"));
-    assert_ne!(
-        window_positions(&f.eval, f.hidden_frame, f.hidden_window).end,
-        WindowEndState::Unrecorded,
-        "legacy snapshot retains its existing window-end publication"
-    );
-}
-
-#[test]
 fn gnu_visible_frame_redisplay_still_propagates_scroll_hook_throw() {
-    let mut f = fixture(true);
+    let mut f = fixture();
     f.eval
         .eval_str(
             "(progn
@@ -302,7 +254,7 @@ fn gnu_visible_frame_redisplay_still_propagates_scroll_hook_throw() {
 
 #[test]
 fn gnu_hidden_frame_snapshot_keeps_fresh_chrome_and_echo_source() {
-    let mut f = fixture(true);
+    let mut f = fixture();
     let mini = f
         .eval
         .frame_manager()

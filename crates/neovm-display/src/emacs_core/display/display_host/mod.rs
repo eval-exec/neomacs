@@ -11,9 +11,11 @@ pub use neovm_eval::emacs_core::eval::protocol::{
 
 pub use neovm_eval::emacs_core::eval::protocol::{
     AvailableFontFamilyName, DisplayHost, FontCoverage, FontCoverageRequest, FontCoverageTarget,
-    FontResolveRequest, FrameFontRequest, GuiResourceQuery, InertRowsHostAuthority,
-    InitialGuiFrameDefaults, SystemFontName, SystemFontRole, SystemFonts,
+    FontGlyphMetricsRequest, FontResolveRequest, FrameFontRequest, GuiResourceQuery,
+    InertRowsHostAuthority, InitialGuiFrameDefaults, SystemFontName, SystemFontRole, SystemFonts,
 };
+
+pub use neovm_eval::emacs_core::eval::font_host::FontGlyphMetricsRepr;
 
 /// Parse native/Fontconfig/XLFD names through the shared Lisp font parser.
 pub fn frame_font_request_from_name(name: &str) -> Option<FrameFontRequest> {

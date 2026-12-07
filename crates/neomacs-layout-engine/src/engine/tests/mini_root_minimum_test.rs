@@ -1,5 +1,4 @@
 use super::*;
-use neovm_core::emacs_core::eval::RedisplayHookPolicyGuard;
 use neovm_core::window::{SplitDirection, SplitPlacement};
 
 /// Exercise the active-mini resize after the engine has measured its rows.
@@ -34,7 +33,6 @@ fn assert_active_mini_root_minimum_after_geometry(
     expected_root_minimum: i64,
     history: MiniGeometryHistory,
 ) {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut eval =
         create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");

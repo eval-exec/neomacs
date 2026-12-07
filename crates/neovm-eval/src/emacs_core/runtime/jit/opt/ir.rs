@@ -138,6 +138,12 @@ pub struct Func {
     pub(crate) source_states: Vec<Option<SourceState>>,
     /// Full GNU stack at each block entry, including invariant non-phi values.
     pub(crate) entry_stacks: Vec<Box<[Value]>>,
+    /// For a promoted `Rep::RawF64` loop phi whose entry edge may carry an
+    /// existing `Rep::Tagged` float (e.g. a pool constant `0.0` or entry
+    /// argument), maps the `RawF64` phi (and its `Refine` views) to its
+    /// companion `Rep::Tagged` phi holding either the original `FloatObj`
+    /// (zero-trip / pre-reassignment) or `nil` (computed in-loop, box lazily).
+    pub(crate) raw_f64_orig_tagged: HashMap<Value, Value>,
     frame_intern: HashMap<FrameState, FrameId>,
 }
 
@@ -159,6 +165,7 @@ impl Func {
             sink_recipes: super::sink_recipes::SinkRecipes::default(),
             source_states: Vec::new(),
             entry_stacks: Vec::new(),
+            raw_f64_orig_tagged: HashMap::new(),
             frame_intern: HashMap::new(),
         }
     }

@@ -1,5 +1,6 @@
 //! Owned catalog identity, shared by image requests and layout freshness.
 //! Host-side machinery; this is not a port of GNU's Lisp hash-table keys.
+use crate::intern::WellKnown;
 use crate::value::{HashKey, HashTableTest, Value, list_to_vec};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -35,10 +36,12 @@ enum Work {
 /// them affect display, and hashing them breaks the image cache on every
 /// animation frame (#823).
 fn is_animation_bookkeeping_key(key: Value) -> bool {
-    matches!(
-        key.as_bare_symbol_name(),
-        Some(":animate-buffer" | ":animate-tardiness" | ":animate-position")
-    )
+    let Some(id) = key.as_bare_symbol_id() else {
+        return false;
+    };
+    id == WellKnown::KeywordAnimateBuffer.id()
+        || id == WellKnown::KeywordAnimateTardiness.id()
+        || id == WellKnown::KeywordAnimatePosition.id()
 }
 
 fn push_value_tokens(root: Value, tokens: &mut Vec<Token>) {

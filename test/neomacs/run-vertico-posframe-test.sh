@@ -14,7 +14,7 @@ LOG=/tmp/vertico-posframe-test.log
 echo "=== Vertico-Posframe Child Frame Test ==="
 echo "Starting Neomacs (will install packages on first run)..."
 
-RUST_LOG=neomacs_display=debug DISPLAY=:0 ./target/release/neomacs -Q \
+RUST_LOG=neomacs_display=debug DISPLAY=:0 ./target/release-fast/neomacs -Q \
     -l test/neomacs/vertico-posframe-test.el >"$LOG" 2>&1 &
 EMACS_PID=$!
 

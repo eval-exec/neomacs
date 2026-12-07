@@ -348,6 +348,7 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         InputEvent::Resize { .. }
         | InputEvent::ResizeRequestCompleted { .. }
         | InputEvent::WindowFullscreenChanged { .. }
+        | InputEvent::WindowFrameInsetsChanged { .. }
         | InputEvent::DisplayReset
         | InputEvent::WebView(..)
         | InputEvent::SurfaceCreateFailed { .. }
@@ -368,11 +369,14 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
             false,
             false,
         ),
-        InputEvent::WindowMoved { .. } => special_input(
-            PendingInputPolicy::Filterable("move-frame"),
-            false,
-            true,
-        ),
+        InputEvent::WindowMoved { notify, .. } => match notify {
+            neovm_value::display_vocab::WindowMoveNotify::DispatchMoveFrame => special_input(
+                PendingInputPolicy::Filterable("move-frame"),
+                false,
+                true,
+            ),
+            neovm_value::display_vocab::WindowMoveNotify::PositionOnly => ServiceDuringWait,
+        },
         InputEvent::MonitorsChanged { .. } => special_input(
             PendingInputPolicy::Filterable("monitors-changed"),
             false,

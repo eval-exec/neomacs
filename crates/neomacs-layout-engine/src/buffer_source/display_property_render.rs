@@ -313,6 +313,10 @@ impl<'a, 'face> BufferDisplayPropertyTextReplacementRenderContext<'a, 'face> {
         );
     }
 
+    pub(crate) fn completed_resume_charpos(&self) -> i64 {
+        self.request.replacement.descriptor().resume_charpos()
+    }
+
     pub(crate) fn apply_completed_string<B: LayoutBufferView>(
         &self,
         buffer: &B,

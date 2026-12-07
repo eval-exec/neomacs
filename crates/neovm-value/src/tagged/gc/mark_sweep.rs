@@ -1896,8 +1896,15 @@ impl TaggedHeap {
             .filter_map(|(_, value)| value.map(|value| (value, "buffer-registry")))
             .chain(
                 self.window_registry
-                    .values()
-                    .map(|value| (*value, "window-registry")),
+                    .iter()
+                    .filter(|(id, _)| {
+                        self.ephemeron_records.deleted_window_ephemerons.is_empty()
+                            || !self
+                                .ephemeron_records
+                                .deleted_window_ephemerons
+                                .contains_key(*id)
+                    })
+                    .map(|(_, value)| (*value, "window-registry")),
             )
             .chain(
                 self.frame_registry
@@ -2051,6 +2058,7 @@ impl TaggedHeap {
         self.reclaim_unreached_retired_processes();
         self.reclaim_unreached_killed_buffers();
         self.reclaim_unreached_deleted_frames();
+        self.reclaim_unreached_deleted_windows();
         (finalizer_us, weak_us)
     }
 
@@ -2228,6 +2236,7 @@ impl TaggedHeap {
             marked |= self.mark_reached_retired_processes();
             marked |= self.mark_reached_killed_buffers();
             marked |= self.mark_reached_deleted_frames();
+            marked |= self.mark_reached_deleted_windows();
             // Drain whatever those surviving entries reached, then re-check.
             self.mark_all();
             if !marked {
@@ -2257,16 +2266,17 @@ impl TaggedHeap {
         }
     }
 
-    /// Mark retired-process, killed-buffer, and deleted-frame fields to one
-    /// joint fixpoint. A field of any kind can reach the key object of
-    /// another, so the three ephemeron sets are drained together rather than
-    /// one after another.
+    /// Mark retired-process, killed-buffer, deleted-frame, and deleted-window
+    /// fields to one joint fixpoint. A field of any kind can reach the key
+    /// object of another, so all four ephemeron sets are drained together
+    /// rather than one after another.
     fn mark_reached_ephemeron_records_to_fixpoint(&mut self) {
         loop {
             let processes = self.mark_reached_retired_processes();
             let buffers = self.mark_reached_killed_buffers();
             let frames = self.mark_reached_deleted_frames();
-            if !(processes || buffers || frames) {
+            let windows = self.mark_reached_deleted_windows();
+            if !(processes || buffers || frames || windows) {
                 break;
             }
             self.mark_all();
@@ -2381,6 +2391,43 @@ impl TaggedHeap {
         for id in unreached.into_keys() {
             self.frame_registry.remove(&id);
             self.ephemeron_records.reclaimed_frame_ids.push(id);
+        }
+    }
+
+    /// Mark fields of deleted windows (of deleted frames) whose window objects
+    /// were reached. Returns true when it adds work to the gray queue; the
+    /// caller drains and repeats so a chain that alternates kinds (e.g. window
+    /// -> owning deleted frame -> selected window) reaches one fixpoint.
+    fn mark_reached_deleted_windows(&mut self) -> bool {
+        let reached: Vec<_> = self
+            .ephemeron_records
+            .deleted_window_ephemerons
+            .keys()
+            .copied()
+            .filter(|id| {
+                self.window_value(*id)
+                    .is_some_and(|value| self.is_value_marked(value))
+            })
+            .collect();
+        for id in &reached {
+            let fields = self
+                .ephemeron_records
+                .deleted_window_ephemerons
+                .remove(id)
+                .unwrap_or_default();
+            for field in fields {
+                self.mark_or_push_child(field, "deleted-window-field");
+            }
+        }
+        !reached.is_empty()
+    }
+
+    /// Drop registry roots for deleted windows that no other root reached.
+    fn reclaim_unreached_deleted_windows(&mut self) {
+        let unreached = std::mem::take(&mut self.ephemeron_records.deleted_window_ephemerons);
+        for id in unreached.into_keys() {
+            self.window_registry.remove(&id);
+            self.ephemeron_records.reclaimed_window_ids.push(id);
         }
     }
 

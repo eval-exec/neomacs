@@ -58,6 +58,8 @@ char *tparm(const char *format, ...) { return "expanded"; }
                 (case / "Cargo.toml").write_text(
                     '[package]\nname="link-consumer"\nversion="0.0.0"\nedition="2024"\n'
                     f'[dependencies]\nneomacs-terminfo={{path={json.dumps(str(CRATE))}}}\n[workspace]\n'
+                    '[profile.release-fast]\ninherits="release"\nlto=false\ncodegen-units=16\n'
+                    'incremental=true\ndebug=false\n'
                 )
                 (case / "build.rs").write_text('''
 fn main() {
@@ -87,12 +89,12 @@ fn main() {
                 if not static:
                     env.pop("NCURSESW_STATIC", None)
                     env["NCURSESW_DYNAMIC"] = "1"
-                run(["cargo", "build", "--release", "--offline"], case, env)
+                run(["cargo", "build", "--profile", "release-fast", "--offline"], case, env)
                 runtime_env = dict(env)
                 runtime_env.pop("LD_LIBRARY_PATH", None)
-                run([str(case / "target/release/link-consumer")], case, runtime_env)
+                run([str(case / "target/release-fast/link-consumer")], case, runtime_env)
                 run(["cargo", "nextest", "run", "--offline"], case, env)
-                print(f"{case.name}: release executable and library/binary tests passed", flush=True)
+                print(f"{case.name}: release-fast executable and library/binary tests passed", flush=True)
 
 
 if __name__ == "__main__":

@@ -38,7 +38,9 @@ fn entry_words(entry: &SpecBinding) -> [u64; ENTRY_WORDS] {
     let mut words = [0u64; ENTRY_WORDS];
     words[0] = tag as u64;
     let (template, small, fields): (EntryTemplate, u32, Vec<(*const u8, u64)>) = match entry {
-        SpecBinding::Let { sym_id, old_value } => (
+        SpecBinding::Let {
+            sym_id, old_value, ..
+        } => (
             binds.let_,
             sym_id.to_raw(),
             vec![(
@@ -50,6 +52,7 @@ fn entry_words(entry: &SpecBinding) -> [u64; ENTRY_WORDS] {
             sym_id,
             old_value,
             buffer_id,
+            ..
         } => (
             binds.let_local,
             sym_id.to_raw(),
@@ -65,6 +68,7 @@ fn entry_words(entry: &SpecBinding) -> [u64; ENTRY_WORDS] {
             sym_id,
             old_value,
             buffer_id,
+            ..
         } => (
             binds.let_default,
             sym_id.to_raw(),
@@ -138,13 +142,35 @@ fn entry_words(entry: &SpecBinding) -> [u64; ENTRY_WORDS] {
         }
         _ => None,
     };
+    let dirty_at: Option<(*const u8, bool)> = match entry {
+        SpecBinding::Let {
+            display_dirty_on_unwind,
+            ..
+        }
+        | SpecBinding::LetLocal {
+            display_dirty_on_unwind,
+            ..
+        }
+        | SpecBinding::LetDefault {
+            display_dirty_on_unwind,
+            ..
+        } => Some((
+            std::ptr::from_ref(display_dirty_on_unwind).cast(),
+            *display_dirty_on_unwind,
+        )),
+        _ => None,
+    };
     let base = std::ptr::from_ref(entry).cast::<u8>() as usize;
+    let dirty_mask = dirty_at.map_or(0, |(address, _)| {
+        let offset = address as usize - base;
+        (u8::MAX as u64) << (offset * 8)
+    });
     if let Some((address, size)) = small_at {
         let offset = address as usize - base;
         assert_eq!(template.small_shift, Some((offset * 8) as u32));
         assert_eq!(
             template.header_mask,
-            u8::MAX as u64 | (((1u64 << (size * 8)) - 1) << (offset * 8))
+            u8::MAX as u64 | dirty_mask | (((1u64 << (size * 8)) - 1) << (offset * 8))
         );
     }
     // SAFETY: repr(u8) guarantees an initialized tag byte at offset zero.
@@ -153,7 +179,11 @@ fn entry_words(entry: &SpecBinding) -> [u64; ENTRY_WORDS] {
         tag as u8
     );
     assert_eq!(template.header, tag as u64);
-    words[0] = template.header_with(small);
+    words[0] = template.header_with(small)
+        | dirty_at.map_or(0, |(address, flag)| {
+            let offset = address as usize - base;
+            u64::from(flag) << (offset * 8)
+        });
     for (i, &(address, bits)) in fields.iter().enumerate() {
         assert_eq!(address as usize - base, template.field(i) as usize);
         words[template.field(i) as usize / WORD] = bits;
@@ -330,6 +360,7 @@ fn let_templates_match_rust_built_entries() {
     let layout = let_layout();
     let sym = neovm_value::intern::intern("neovm--jl-let");
     let entry = SpecBinding::Let {
+        display_dirty_on_unwind: false,
         sym_id: sym,
         old_value: SavedBindingValue::from_plain(Value::fixnum(7)),
     };
@@ -339,7 +370,17 @@ fn let_templates_match_rust_built_entries() {
         words[layout.let_.field(0) as usize / WORD],
         Value::fixnum(7).bits() as u64
     );
+    let dirty_let = SpecBinding::Let {
+        display_dirty_on_unwind: true,
+        sym_id: sym,
+        old_value: SavedBindingValue::from_plain(Value::fixnum(7)),
+    };
+    assert!(
+        !layout.let_.matches(&entry_words(&dirty_let), sym.to_raw()),
+        "rewritten toplevel display binding must refuse inline JIT unbind"
+    );
     let local = SpecBinding::LetLocal {
+        display_dirty_on_unwind: false,
         sym_id: sym,
         old_value: Value::fixnum(8),
         buffer_id: BufferId(3),
@@ -348,7 +389,20 @@ fn let_templates_match_rust_built_entries() {
     assert!(layout.let_local.matches(&words, sym.to_raw()));
     assert!(!layout.let_.matches(&words, sym.to_raw()));
     assert_eq!(words[layout.let_local.field(1) as usize / WORD], 3);
+    let dirty_local = SpecBinding::LetLocal {
+        display_dirty_on_unwind: true,
+        sym_id: sym,
+        old_value: Value::fixnum(8),
+        buffer_id: BufferId(3),
+    };
+    assert!(
+        !layout
+            .let_local
+            .matches(&entry_words(&dirty_local), sym.to_raw()),
+        "rewritten buffer-local toplevel display binding must refuse inline JIT unbind"
+    );
     let default = SpecBinding::LetDefault {
+        display_dirty_on_unwind: false,
         sym_id: sym,
         old_value: SavedBindingValue::from_plain(Value::fixnum(9)),
         buffer_id: SavedBufferId::from_option(Some(BufferId(4))),
@@ -356,6 +410,18 @@ fn let_templates_match_rust_built_entries() {
     let words = entry_words(&default);
     assert!(layout.let_default.matches(&words, sym.to_raw()));
     assert_eq!(words[layout.let_default.field(1) as usize / WORD], 4);
+    let dirty_default = SpecBinding::LetDefault {
+        display_dirty_on_unwind: true,
+        sym_id: sym,
+        old_value: SavedBindingValue::from_plain(Value::fixnum(9)),
+        buffer_id: SavedBufferId::from_option(Some(BufferId(4))),
+    };
+    assert!(
+        !layout
+            .let_default
+            .matches(&entry_words(&dirty_default), sym.to_raw()),
+        "rewritten default toplevel display binding must refuse inline JIT unbind"
+    );
 }
 
 /// Exercise the full-word saved-value sentinel and the optional buffer's
@@ -367,6 +433,7 @@ fn binding_record_images_preserve_unbound_values_and_optional_buffers() {
         for old_value in [Value::NIL, Value::UNBOUND, Value::fixnum(-71)] {
             for buffer in [None, Some(BufferId(1)), Some(BufferId(u64::MAX))] {
                 let entry = SpecBinding::LetDefault {
+                    display_dirty_on_unwind: false,
                     // SAFETY: test placeholder id, never resolved (peer seal N8).
                     sym_id: unsafe { neovm_value::intern::SymId::from_raw(sym_id) },
                     old_value: crate::emacs_core::eval::SavedBindingValue::from_plain(old_value),
@@ -378,6 +445,7 @@ fn binding_record_images_preserve_unbound_values_and_optional_buffers() {
                 // and valid zero-or-NonZero buffer bits form a LetDefault.
                 let decoded = unsafe { &*image.as_ptr().cast::<SpecBinding>() };
                 let SpecBinding::LetDefault {
+                    display_dirty_on_unwind: got_dirty,
                     sym_id: got_sym,
                     old_value: got_value,
                     buffer_id: got_buffer,
@@ -385,6 +453,7 @@ fn binding_record_images_preserve_unbound_values_and_optional_buffers() {
                 else {
                     panic!("the JIT image must decode as LetDefault");
                 };
+                assert!(!*got_dirty);
                 assert_eq!(got_sym.to_raw(), sym_id);
                 assert_eq!(got_value.as_plain(), old_value);
                 assert_eq!(got_buffer.get(), buffer);

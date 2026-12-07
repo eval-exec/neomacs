@@ -2162,8 +2162,11 @@ fn buffer_selective_display_context_reports_exhausted_carriage_return_tail() {
 
 #[test]
 fn buffer_selective_display_context_skips_hidden_indented_lines() {
+    // GNU `indented_beyond_p` (src/indent.c:1105) hides lines with
+    // `position_indentation >= selective_display`; with `selective_display = 2`,
+    // indents 2 and 4 are hidden while indent 1 remains visible.
     let text = b"  hidden\n\talso\n visible\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 1, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
     let mut position = DisplaySourceTextPosition::new(0, 0);
     let mut line_numbers = LineNumberRenderState::new(true, 7, 9);
 
@@ -2185,7 +2188,7 @@ fn buffer_selective_display_context_skips_hidden_indented_lines() {
 #[test]
 fn buffer_selective_display_context_applies_hidden_indented_lines_after_line_break() {
     let text = b"  hidden\n\talso\n visible\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 1, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
     let mut position = DisplaySourceTextPosition::new(0, 0);
     let mut line_numbers = LineNumberRenderState::new(true, 7, 9);
 
@@ -2221,13 +2224,42 @@ fn buffer_selective_display_context_apply_hidden_indented_lines_noops_when_disab
 #[test]
 fn buffer_selective_display_context_keeps_visible_indented_line() {
     let text = b" visible\n";
-    let context = BufferSourceSelectiveDisplayContext::new(text, 1, 4);
+    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
     let mut position = DisplaySourceTextPosition::new(0, 0);
 
     let hidden_lines = context.skip_hidden_indented_lines_after_line_break(&mut position);
 
     assert_eq!(hidden_lines.hidden_line_count(), 0);
     assert_eq!(position, DisplaySourceTextPosition::new(0, 0));
+}
+
+#[test]
+fn buffer_selective_display_context_hides_equal_indent_and_trailing_blank_lines() {
+    // GNU `indented_beyond_p` (src/indent.c:1097-1106): indent == selective_display
+    // is hidden, and blank lines inherit the preceding non-empty line's indentation.
+    let text = b"hdr\n  eq\n\n one\n";
+    let context = BufferSourceSelectiveDisplayContext::new(text, 2, 4);
+    let mut position = DisplaySourceTextPosition::new(b"hdr\n".len(), b"hdr\n".len() as i64);
+
+    let hidden_lines = context.skip_hidden_indented_lines_after_line_break(&mut position);
+
+    assert_eq!(hidden_lines.hidden_line_count(), 2);
+    assert_eq!(
+        position,
+        DisplaySourceTextPosition::new(b"hdr\n  eq\n\n".len(), b"hdr\n  eq\n\n".len() as i64)
+    );
+
+    // A blank line following a visible header inherits the header's indent (0 < 2)
+    // and therefore stays visible.
+    let visible_blank = b"hdr\n\n  eq\n one\n";
+    let vis_context = BufferSourceSelectiveDisplayContext::new(visible_blank, 2, 4);
+    let mut vis_pos = DisplaySourceTextPosition::new(b"hdr\n".len(), b"hdr\n".len() as i64);
+    let vis_hidden = vis_context.skip_hidden_indented_lines_after_line_break(&mut vis_pos);
+    assert_eq!(vis_hidden.hidden_line_count(), 0);
+    assert_eq!(
+        vis_pos,
+        DisplaySourceTextPosition::new(b"hdr\n".len(), b"hdr\n".len() as i64)
+    );
 }
 
 #[test]
@@ -5861,7 +5893,7 @@ fn append_rendered_display_row_fragment_to_text_row_and_emit_appends_glyphs_and_
 
 #[test]
 fn display_row_append_surface_builds_positioned_source_requests() {
-    let tab_policy = DisplayTabPolicy::from_tab_width_and_stops(8.0, 4, &[6, 10]);
+    let tab_policy = DisplayTabPolicy::from_origin_and_tab_width(8.0, 4);
     let surface = DisplayRowAppendSurface::new(
         DisplayRowAppendArea::new(8.0, 120.0, 150.0, 10.0, 0.0),
         tab_policy.clone(),
@@ -5917,7 +5949,7 @@ fn display_row_append_surface_builds_positioned_source_requests() {
 
 #[test]
 fn display_row_append_frame_derives_layout_output_and_bounds() {
-    let tab_policy = DisplayTabPolicy::from_tab_width_and_stops(8.0, 4, &[6, 10]);
+    let tab_policy = DisplayTabPolicy::from_origin_and_tab_width(8.0, 4);
     let frame = test_append_frame_at(
         3,
         20.0,
@@ -10634,7 +10666,7 @@ fn append_lisp_string_to_text_row_resolves_image_display_property_through_displa
             8.0,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         ),
-        DisplayTabPolicy::from_tab_width_and_stops(text_bounds.x, 8, &[]),
+        DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let end = {
         let mut font_metrics = None;
@@ -11844,7 +11876,6 @@ fn test_display_space_window_params() -> WindowParams {
         scroll_minibuffer_conservatively: true,
         make_cursor_line_fully_visible: true,
         scroll_margin: neovm_core::window::ScrollMargin::default(),
-        tab_stop_list: vec![],
         default_fg: 0xFFFFFF,
         frame_foreground: 0xFFFFFF,
         frame_background: 0x000000,
@@ -12716,7 +12747,7 @@ fn display_replacement_append_context_installs_xwidget_replacements() {
     builder.begin_row(0, GlyphRowRole::Text);
     let surface = DisplayRowAppendSurface::new(
         DisplayRowAppendArea::new(text_bounds.x, 160.0, 160.0, 0.0, 0.0),
-        DisplayTabPolicy::from_tab_width_and_stops(text_bounds.x, 8, &[]),
+        DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
         DisplayRowLineWrap::Truncate,
     );
     let geometry = DisplayRowGeometryState::new(0, 4.0, 0.0, 16.0, 12.0);
@@ -12881,7 +12912,7 @@ fn display_replacement_append_context_installs_image_replacements() {
             8.0,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         ),
-        DisplayTabPolicy::from_tab_width_and_stops(text_bounds.x, 8, &[]),
+        DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let replacement_source = crate::display_item::BufferDisplayReplacementSource::new(
         buf_id,
@@ -13044,7 +13075,7 @@ fn display_replacement_append_context_crops_an_image_wider_than_the_text_area() 
             8.0,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         ),
-        DisplayTabPolicy::from_tab_width_and_stops(text_bounds.x, 8, &[]),
+        DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let replacement_source = crate::display_item::BufferDisplayReplacementSource::new(
         buf_id,
@@ -13393,7 +13424,7 @@ fn display_replacement_append_context_installs_video_replacements() {
             8.0,
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         ),
-        DisplayTabPolicy::from_tab_width_and_stops(text_bounds.x, 8, &[]),
+        DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let replacement_source = crate::display_item::BufferDisplayReplacementSource::new(
         buf_id,

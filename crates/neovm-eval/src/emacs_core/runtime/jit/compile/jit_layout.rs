@@ -410,10 +410,13 @@ impl EntryTemplate {
     }
 }
 
-/// Build a template from the primitive-representation tag and the C-layout
-/// record's offsets. Padding is never sampled or interpreted as a tag.
-const fn entry_template(
+/// Build a template from the primitive-representation tag, an optional byte
+/// field that inline pushes write as `0` and inline pops require to remain `0`
+/// (e.g. `display_dirty_on_unwind == false`), and the C-layout record's
+/// offsets. Padding is never sampled or interpreted as a tag.
+const fn entry_template_with_zero_byte(
     tag: SpecBindingTag,
+    zero_byte_offset: Option<usize>,
     small: Option<(usize, usize)>,
     fields: [u32; 3],
 ) -> EntryTemplate {
@@ -425,25 +428,47 @@ const fn entry_template(
         }
         None => (None, 0),
     };
+    let zero_byte_mask = match zero_byte_offset {
+        Some(offset) => {
+            assert!(offset > 0 && offset < WORD);
+            let mask = (u8::MAX as u64) << (offset * 8);
+            assert!(mask & small_mask == 0);
+            mask
+        }
+        None => 0,
+    };
     EntryTemplate {
         header_offset: 0,
         header: tag as u64,
-        header_mask: u8::MAX as u64 | small_mask,
+        header_mask: u8::MAX as u64 | zero_byte_mask | small_mask,
         small_shift,
         fields,
     }
 }
 
+/// Build a template from the primitive-representation tag and the C-layout
+/// record's offsets. Padding is never sampled or interpreted as a tag.
+const fn entry_template(
+    tag: SpecBindingTag,
+    small: Option<(usize, usize)>,
+    fields: [u32; 3],
+) -> EntryTemplate {
+    entry_template_with_zero_byte(tag, None, small, fields)
+}
+
 const _: () = {
     assert!(size_of::<SpecBindingTag>() == 1);
     assert!(offset_of!(records::Let, tag) == 0);
+    assert!(offset_of!(records::Let, display_dirty_on_unwind) == 1);
     assert!(offset_of!(records::Let, sym_id) == 4);
     assert!(offset_of!(records::Let, old_value) == 8);
     assert!(offset_of!(records::LetLocal, tag) == 0);
+    assert!(offset_of!(records::LetLocal, display_dirty_on_unwind) == 1);
     assert!(offset_of!(records::LetLocal, sym_id) == 4);
     assert!(offset_of!(records::LetLocal, old_value) == 8);
     assert!(offset_of!(records::LetLocal, buffer_id) == 16);
     assert!(offset_of!(records::LetDefault, tag) == 0);
+    assert!(offset_of!(records::LetDefault, display_dirty_on_unwind) == 1);
     assert!(offset_of!(records::LetDefault, sym_id) == 4);
     assert!(offset_of!(records::LetDefault, old_value) == 8);
     assert!(offset_of!(records::LetDefault, buffer_id) == 16);
@@ -546,11 +571,15 @@ pub(crate) struct LetLayout {
 }
 
 /// The binding records are fixed by `SpecBinding`'s primitive repr: the
-/// symbol and discriminant share the header word on every supported host.
+/// symbol, `display_dirty_on_unwind` flag, and discriminant share the header
+/// word on every supported host. Inline pushes write `display_dirty_on_unwind`
+/// as `false` (0); inline pops mask that byte and refuse any entry whose
+/// saved value was rewritten by `set-{default,buffer-local}-toplevel-value`.
 pub(crate) const fn let_layout() -> LetLayout {
     LetLayout {
-        let_: entry_template(
+        let_: entry_template_with_zero_byte(
             SpecBindingTag::Let,
+            Some(offset_of!(records::Let, display_dirty_on_unwind)),
             Some((
                 offset_of!(records::Let, sym_id),
                 size_of::<neovm_value::intern::SymId>(),
@@ -561,8 +590,9 @@ pub(crate) const fn let_layout() -> LetLayout {
                 u32::MAX,
             ],
         ),
-        let_local: entry_template(
+        let_local: entry_template_with_zero_byte(
             SpecBindingTag::LetLocal,
+            Some(offset_of!(records::LetLocal, display_dirty_on_unwind)),
             Some((
                 offset_of!(records::LetLocal, sym_id),
                 size_of::<neovm_value::intern::SymId>(),
@@ -573,8 +603,9 @@ pub(crate) const fn let_layout() -> LetLayout {
                 u32::MAX,
             ],
         ),
-        let_default: entry_template(
+        let_default: entry_template_with_zero_byte(
             SpecBindingTag::LetDefault,
+            Some(offset_of!(records::LetDefault, display_dirty_on_unwind)),
             Some((
                 offset_of!(records::LetDefault, sym_id),
                 size_of::<neovm_value::intern::SymId>(),

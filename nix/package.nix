@@ -40,6 +40,12 @@ let
     src = cargoSrc;
     strictDeps = true;
     cargoExtraArgs = cargoBuildArgs;
+    # Use the same shipping profile for cached dependencies, the product,
+    # and xtask's matching portable dump.
+    env = {
+      CARGO_PROFILE = "release";
+      NEOMACS_BUILD_PROFILE = "release";
+    };
     nativeBuildInputs = [
       rustToolchain
       pkgs.binutils
@@ -133,7 +139,7 @@ craneLib.buildPackage (
     ];
 
     postBuild = ''
-      cargo xtask fresh-build --release --skip-build
+      cargo xtask fresh-build --profile release --skip-build
     '';
 
     postInstall = ''

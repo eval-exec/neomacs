@@ -2394,6 +2394,11 @@ impl Context {
             quit_requested,
             #[cfg(feature = "jit")]
             cached_nmjit_era: None,
+            display_var_fingerprint_memo: Box::new(
+                crate::emacs_core::eval::data::layout_input::DisplayVarFingerprintMemo::new(),
+            ),
+            display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool::new(false),
+            quit_suspensions: None,
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,
@@ -2747,6 +2752,12 @@ impl Context {
         obarray.make_special("keyboard-translate-table");
 
         Self::seed_core_eval_variables(&mut obarray);
+        if surface.seeds_well_known_members() {
+            // GNU window.c:9383–9398 initializes this C-owned default before
+            // Lisp runs. `LegacyImageWithoutDefsyms` omits it so portable-image
+            // restore tests can exercise repairing older dumps.
+            obarray.define_special_variable("window-configuration-change-hook", Value::NIL);
+        }
         let mut custom = CustomManager::new();
         Self::seed_c_level_defvars(&mut obarray, &mut custom);
 
@@ -2888,6 +2899,10 @@ impl Drop for Context {
             self.green_teardown();
             self.green_release_seat();
         }
+        #[cfg(feature = "jit")]
+        if let Some(cache) = self.cached_nmjit_era.take() {
+            cache.registry.shutdown_bg_worker();
+        }
         super::data::dynamic_module_registry::retire_dynamic_module_registry(
             &self.dynamic_module_registry,
         );
@@ -2903,6 +2918,7 @@ impl Drop for Context {
             super::ConditionSnapshotAdmission::Dormant,
         );
         admission.unregister(&mut self.tagged_heap);
+        self.retract_live_quit_poll_view_if_installed();
         // SAFETY: `Context::drop` is tearing down this Context; no eval door
         // can run on it after drop begins.
         unsafe { neovm_value::tagged::gc::clear_tagged_heap_if_installed(&self.tagged_heap) };

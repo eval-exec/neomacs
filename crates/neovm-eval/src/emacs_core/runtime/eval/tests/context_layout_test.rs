@@ -179,20 +179,38 @@ fn every_context_offset_is_mains() {
     // (+8 bytes under `#[cfg(feature = "jit")]`) after `itu` so Main's open-era
     // fast probe avoids per-call `RefCell::borrow` and `Arc::clone` without
     // shifting any pinned offset.
+    // `#18859` appends `display_var_fingerprint_memo: Box<DisplayVarFingerprintMemo>`
+    // (+8 B, `Send + Sync`) and `display_var_fingerprint_memo_active: AtomicBool`
+    // (+8 B padded, `Send + Sync`) at the tail so every pinned offset above
+    // stays unchanged (`Option<RedisplaySignature>` keeps its exact 288-byte
+    // footprint via boxed `other_visible_frames` + packed `active_minibuffer_window`).
+    const DISPLAY_VAR_MEMO_EXTRA: usize = 16;
     #[cfg(feature = "jit")]
     const NMJIT_ERA_CACHE_EXTRA: usize = 8;
     #[cfg(not(feature = "jit"))]
     const NMJIT_ERA_CACHE_EXTRA: usize = 0;
+    // #18052 r7 R1 appends `quit_suspensions: Option<Box<QuitSuspensionStack>>`
+    // (+8 bytes, niche-optimized) after `cached_nmjit_era` without shifting any
+    // pinned offset.
+    const QUIT_SUSPENSIONS_EXTRA: usize = 8;
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
-        40376 + TEST_EXTRA + NMJIT_ERA_CACHE_EXTRA,
+        40376
+            + TEST_EXTRA
+            + NMJIT_ERA_CACHE_EXTRA
+            + DISPLAY_VAR_MEMO_EXTRA
+            + QUIT_SUSPENSIONS_EXTRA,
         "Context size (debug with test instrumentation)"
     );
     #[cfg(not(debug_assertions))]
     assert_eq!(
         size_of::<Context>(),
-        40368 + TEST_EXTRA + NMJIT_ERA_CACHE_EXTRA,
+        40368
+            + TEST_EXTRA
+            + NMJIT_ERA_CACHE_EXTRA
+            + DISPLAY_VAR_MEMO_EXTRA
+            + QUIT_SUSPENSIONS_EXTRA,
         "Context size (release with test instrumentation)"
     );
     let table: &[(usize, usize, &str)] = &[

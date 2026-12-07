@@ -413,15 +413,43 @@ pub(crate) fn stable_face_id_for_resolved(
 /// matching GNU `IT_APPLY_FACE_BOX` (`src/xdisp.c:33565-33575`): positive
 /// widths add `thick` to both ascent and descent (`+2 * thick` total height),
 /// while negative widths paint inside the glyph box (`0.0` expansion).
-fn positive_box_edge_px(face: &DisplayRowFace, device_scale: DeviceScale) -> f32 {
-    if face.box_type != BoxType::None {
-        face.box_line_width
+fn positive_box_edge_px_for_parts(
+    box_type: BoxType,
+    box_line_width: neomacs_display_protocol::face::BoxLineWidth,
+    device_scale: DeviceScale,
+) -> f32 {
+    if box_type != BoxType::None {
+        box_line_width
             .logical_geometry(device_scale)
             .row_expansion_per_edge()
             .get()
     } else {
         0.0
     }
+}
+
+fn positive_box_edge_px(face: &DisplayRowFace, device_scale: DeviceScale) -> f32 {
+    positive_box_edge_px_for_parts(face.box_type, face.box_line_width, device_scale)
+}
+
+fn resolve_ascii_vertical_metrics(
+    resolved_vertical: Option<Option<crate::font::metrics::FontVerticalMetrics>>,
+    mode: DisplayRowMeasurementMode,
+    box_edge: f32,
+) -> Option<Option<crate::display_row::builder::DisplayRowVerticalMetrics>> {
+    if !mode.uses_concrete_font_geometry() {
+        return Some(None);
+    }
+    resolved_vertical.map(|opt| {
+        opt.and_then(|metrics| {
+            (metrics.line_height > 0.0).then(|| {
+                crate::display_row::builder::DisplayRowVerticalMetrics::new(
+                    metrics.line_height + 2.0 * box_edge,
+                    metrics.ascent + box_edge,
+                )
+            })
+        })
+    })
 }
 
 pub(crate) struct DisplayRowFaceRealizer<'a> {
@@ -619,6 +647,149 @@ impl DisplayRowMeasurementMode {
     }
 }
 
+/// Outcome of measuring a printable-ASCII buffer segment directly for
+/// [`neovm_core::window::SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY`] without
+/// allocating `DisplayRowGlyphSlot`s, `Glyph`s, or `TextOutputSpan`s.
+pub(crate) enum GuiAsciiSegmentMeasure {
+    Fit {
+        end_pos: crate::display_row::builder::DisplayRowPosition,
+        metrics: Option<crate::display_row::builder::DisplayRowVerticalMetrics>,
+    },
+    Overflow,
+    Fallback,
+}
+
+fn realized_selection_for_resolved_face<'face>(
+    service: Option<&crate::font::metrics::FontMetricsService>,
+    face_id: FaceId,
+    face: &'face ResolvedFace,
+    default_family: &'face str,
+) -> crate::font::metrics::RealizedFaceFontSelection<'face> {
+    let (frame, face_epoch) = service
+        .map(crate::font::metrics::FontMetricsService::realized_fontset_context)
+        .unwrap_or((0, 0));
+    let font_family: &'face str = if face.font_family.is_empty() {
+        default_family
+    } else {
+        face.font_family.as_ref()
+    };
+    crate::font::metrics::RealizedFaceFontSelection::new(
+        font_family,
+        face.font_weight,
+        face.font_slant.is_italic(),
+        face.font_size.max(1.0),
+    )
+    .with_foundry(face.font_foundry.as_deref())
+    .with_slant(face.font_slant)
+    .with_width(face.font_width)
+    .with_fontset(frame, face_id.get(), face_epoch)
+}
+
+/// Zero-allocation printable-ASCII measurement for `GUI_ROW_GEOMETRY_ONLY` on
+/// classified plain-text segments (`!has_tab && !has_wide && composed.is_empty()`).
+///
+/// Shares the exact same `resolved_face_ascii_metrics`, `quantization`,
+/// `minimum_glyph_advance_px`, `resolve_ascii_vertical_metrics`, and
+/// `positive_box_edge_px_for_parts` rules as [`DisplayRowGlyphMeasurer`] so
+/// pixel widths, column counts, and row heights match `FullPresentation`
+/// bit-for-bit.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn measure_gui_ascii_segment<B: crate::neovm_bridge::LayoutBufferView + ?Sized>(
+    buffer: &B,
+    range: neovm_core::buffer::EmacsByteRange,
+    face_id: FaceId,
+    face: &ResolvedFace,
+    fallback: DisplayRowMeasuredFaceMetrics,
+    row_char_width: f32,
+    mode: DisplayRowMeasurementMode,
+    font_metrics: &mut Option<FontMetricsService>,
+    start: crate::display_row::builder::DisplayRowPosition,
+    right_edge: f32,
+) -> GuiAsciiSegmentMeasure {
+    let fallback_char_w = row_char_width.max(1.0);
+    let face_char_w = fallback.char_width().max(0.0);
+    let quantization = mode.quantization();
+
+    let (ascii_widths, vertical) = if let Some(service) = font_metrics.as_mut() {
+        let device_scale = service.device_scale();
+        let default_family = neomacs_display_protocol::face::default_font_family();
+        let selection = realized_selection_for_resolved_face(
+            Some(&*service),
+            face_id,
+            face,
+            default_family.as_ref(),
+        );
+        let resolved = service.resolved_face_ascii_metrics(selection);
+        let box_type = BoxType::from_gnu_code(face.box_type).unwrap_or_default();
+        let box_edge = positive_box_edge_px_for_parts(box_type, face.box_line_width, device_scale);
+        let Some(vmetrics) =
+            resolve_ascii_vertical_metrics(resolved.ascii_vertical, mode, box_edge)
+        else {
+            // Heterogeneous per-character ASCII vertical metrics (e.g. mixed
+            // fallback fonts): defer to the canonical per-character path.
+            return GuiAsciiSegmentMeasure::Fallback;
+        };
+        (Some(resolved.ascii_widths), vmetrics)
+    } else {
+        (None, None)
+    };
+
+    let mut x_px = start.x_px();
+    let mut col = start.col();
+    let fallback_adv = fallback_char_w.max(face_char_w);
+    let fixed_adv = ascii_widths.is_none().then(|| {
+        let minimum = mode.minimum_glyph_advance_px(None, face_char_w);
+        quantization.resolve(None, fallback_adv, minimum)
+    });
+
+    enum StopReason {
+        Overflow,
+        NonPrintableAscii,
+    }
+
+    let walk = buffer.layout_try_for_each_emacs_byte_range_chunk(range, |chunk| {
+        if let Some(widths) = ascii_widths {
+            for &b in chunk {
+                if !(0x20..0x7f).contains(&b) {
+                    return Err(StopReason::NonPrintableAscii);
+                }
+                let measured = Some(widths[b as usize]);
+                let minimum = mode.minimum_glyph_advance_px(measured, face_char_w);
+                let adv = quantization.resolve(measured, fallback_adv, minimum);
+                x_px += adv;
+                if x_px > right_edge {
+                    return Err(StopReason::Overflow);
+                }
+                // Matches `glyph_column_width` (`builder.rs`): every ordinary
+                // printable ASCII glyph contributes exactly 1 column.
+                col += 1;
+            }
+        } else {
+            let adv = fixed_adv.unwrap_or(fallback_char_w);
+            for &b in chunk {
+                if !(0x20..0x7f).contains(&b) {
+                    return Err(StopReason::NonPrintableAscii);
+                }
+                x_px += adv;
+                if x_px > right_edge {
+                    return Err(StopReason::Overflow);
+                }
+                col += 1;
+            }
+        }
+        Ok(())
+    });
+
+    match walk {
+        Ok(()) => GuiAsciiSegmentMeasure::Fit {
+            end_pos: crate::display_row::builder::DisplayRowPosition::new(x_px, col),
+            metrics: vertical,
+        },
+        Err(StopReason::Overflow) => GuiAsciiSegmentMeasure::Overflow,
+        Err(StopReason::NonPrintableAscii) => GuiAsciiSegmentMeasure::Fallback,
+    }
+}
+
 fn realized_selection<'face>(
     service: Option<&crate::font::metrics::FontMetricsService>,
     face: &'face DisplayRowFace,
@@ -736,21 +907,9 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
         let selection = realized_selection(Some(&*service), face);
         let device_scale = service.device_scale();
         let resolved = service.resolved_face_ascii_metrics(selection);
-        let ascii_vertical = if self.mode.uses_concrete_font_geometry() {
-            resolved.ascii_vertical.map(|opt| {
-                opt.and_then(|metrics| {
-                    (metrics.line_height > 0.0).then(|| {
-                        let box_edge = positive_box_edge_px(face, device_scale);
-                        crate::display_row::builder::DisplayRowVerticalMetrics::new(
-                            metrics.line_height + 2.0 * box_edge,
-                            metrics.ascent + box_edge,
-                        )
-                    })
-                })
-            })
-        } else {
-            Some(None)
-        };
+        let box_edge = positive_box_edge_px(face, device_scale);
+        let ascii_vertical =
+            resolve_ascii_vertical_metrics(resolved.ascii_vertical, self.mode, box_edge);
         let cached = CachedFaceRunMetrics {
             face_id: face.face_id,
             face_char_width: face.char_width_px(self.fallback_char_width),
@@ -895,6 +1054,13 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
                 metrics.ascent + box_edge,
             )
         })
+    }
+
+    fn face_fallback_vertical_metrics_px(&self, face_id: FaceId) -> Option<(f32, f32)> {
+        let face = self.face(face_id)?;
+        let ascent = (face.metrics.ascent_px() as i32).max(0) as f32;
+        let height = ascent + face.metrics.descent_px().max(0) as f32;
+        (height > 0.0).then_some((height, ascent))
     }
 
     fn face_vertical_metrics_px(

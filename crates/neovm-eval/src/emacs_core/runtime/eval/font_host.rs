@@ -17,7 +17,7 @@
 use super::Context;
 use super::protocol::{DisplayHost, FontOpeningSize, PositiveFontScalar, SystemFontRole};
 pub use crate::host_effect::font_host::{
-    FontCoverageRepr, FontHostReply, FontHostRequest, FontOpeningSizeRepr,
+    FontCoverageRepr, FontGlyphMetricsRepr, FontHostReply, FontHostRequest, FontOpeningSizeRepr,
     GraphicalFaceAttributeRepr, OtfSideRepr,
 };
 use neovm_value::display_vocab::FrameId;
@@ -125,6 +125,19 @@ pub(crate) fn perform_font_host(
                 Ok(super::protocol::FontCoverage::NeedsOpening) => {
                     FontHostReply::Coverage(FontCoverageRepr::NeedsOpening)
                 }
+                Err(message) => FontHostReply::HostError(message),
+            }
+        }
+        FontHostRequest::GlyphMetrics(encoded) => {
+            let wire = match crate::host_effect::encoded::decode(&encoded) {
+                Ok(wire) => wire,
+                Err(message) => return FontHostReply::HostError(message),
+            };
+            let Some(request) = wire.into_request() else {
+                return FontHostReply::HostError("invalid glyph metrics request".to_owned());
+            };
+            match host.font_glyph_metrics(request) {
+                Ok(metrics) => FontHostReply::GlyphMetrics(metrics),
                 Err(message) => FontHostReply::HostError(message),
             }
         }
@@ -347,13 +360,18 @@ impl Context {
         &mut self,
         request: FontHostRequest,
     ) -> Result<Option<FontHostReply>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(Some(perform_font_host(host, request)));
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                let reply = self
+                    .with_local_display_host(|_ctx, host| perform_font_host(host, request))
+                    .expect("LocalMain has host");
+                Ok(Some(reply))
+            }
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {
+                self.green_host_font(request).map(Some)
+            }
+            super::HostRouteTier::NoHost => Ok(None),
         }
-        if self.is_green_worker_owner() && self.in_hosted_green_session() {
-            return self.green_host_font(request).map(Some);
-        }
-        Ok(None)
     }
 
     /// Run one font catalog query where the display host is. A host
@@ -727,6 +745,36 @@ impl CoverageRequestWire {
     }
 }
 
+/// The exact opened realization and one batch of Emacs character codes.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GlyphMetricsRequestWire {
+    identity: neomacs_display_protocol::font::ResolvedFontIdentity,
+    pixel_size: u32,
+    characters: Vec<u32>,
+}
+
+impl GlyphMetricsRequestWire {
+    pub fn from_request(request: &super::protocol::FontGlyphMetricsRequest) -> Self {
+        Self {
+            identity: request.identity.clone(),
+            pixel_size: request.pixel_size.get(),
+            characters: request.characters.iter().map(|ch| ch.code()).collect(),
+        }
+    }
+
+    fn into_request(self) -> Option<super::protocol::FontGlyphMetricsRequest> {
+        Some(super::protocol::FontGlyphMetricsRequest {
+            identity: self.identity,
+            pixel_size: NonZeroU32::new(self.pixel_size)?,
+            characters: self
+                .characters
+                .into_iter()
+                .map(neovm_value::emacs_char::EmacsChar::from_code)
+                .collect::<Option<Vec<_>>>()?,
+        })
+    }
+}
+
 /// `FaceHeight` on the encoded wire (relative scale as `f64::to_bits`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FaceHeightWire {
@@ -1050,11 +1098,14 @@ impl Context {
         &mut self,
         points: f64,
     ) -> Result<Result<Option<i64>, String>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(host.font_open_point_pixels(points));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(Ok(None));
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(self
+                    .with_local_display_host(|_ctx, host| host.font_open_point_pixels(points))
+                    .expect("LocalMain has host"));
+            }
+            super::HostRouteTier::NoHost => return Ok(Ok(None)),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         Ok(
             match self.green_host_font(FontHostRequest::PointPixels {
@@ -1074,11 +1125,14 @@ impl Context {
         &mut self,
         request: super::FontOpenEntityRequest,
     ) -> Result<Result<Option<super::OpenedFontEntity>, String>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(host.open_font_entity(request));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(Ok(None));
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(self
+                    .with_local_display_host(|_ctx, host| host.open_font_entity(request))
+                    .expect("LocalMain has host"));
+            }
+            super::HostRouteTier::NoHost => return Ok(Ok(None)),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         let reply = self.green_host_font(FontHostRequest::OpenEntity {
             frame: request.frame_id.0,

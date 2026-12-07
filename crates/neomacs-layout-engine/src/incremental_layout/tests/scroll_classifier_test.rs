@@ -39,13 +39,14 @@ fn synthetic_key(window_start: i64, point: i64) -> RetainedWindowKey {
         glyph_matrix_row_scale: std::num::NonZeroU32::MIN,
         glyph_matrix_rows: None,
         font_pixel_size: 16.0,
-        tab_stop_list: Vec::new(),
         extra_line_spacing: 0.0,
         selective_display: 0,
         selected: true,
         scroll_margin: Default::default(),
         viewport_rows: 5,
         cursor_role: crate::types::WindowCursorRole::Active,
+        cursor_kind: neomacs_display_protocol::frame_glyphs::CursorKind::FilledBox,
+        cursor_bar_width: neomacs_display_protocol::cursor::CursorBarWidth::TWO,
         show_trailing_whitespace: false,
         trailing_ws_bg: 0,
         nobreak_char_display: NobreakDisplayMode::Literal,
@@ -61,7 +62,8 @@ fn synthetic_key(window_start: i64, point: i64) -> RetainedWindowKey {
         face_overlay_coverage: Default::default(),
         overlay_arrows: Vec::new(),
         face_change_count: 5,
-        display_var_change_count: 5,
+        display_vars: neovm_core::window::DisplayVarFingerprint::Cached(5),
+        window_display_table: neovm_core::window::DisplayVarFingerprint::Cached(0),
     }
 }
 
@@ -109,6 +111,7 @@ fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
         chrome_uses_column: false,
         chrome_modified_flag: false,
         chrome_fingerprints: None,
+        start_at_line_beg: true,
     }
 }
 
@@ -346,7 +349,7 @@ fn scroll_replay_bails_when_unchanged() {
 type KeyMutation = (&'static str, fn(&mut RetainedWindowKey));
 
 /// Adversarial-review fix: each layout-affecting input that does NOT bump a
-/// modification tick (tab-stop-list, line-spacing, selective-display, window
+/// modification tick (line-spacing, selective-display, window
 /// selection, trailing-whitespace, special-char display, fringes, line/wrap
 /// prefixes, multibyteness) must, when changed alone, force a FULL rebuild —
 /// otherwise the fast paths would reuse rows shaped under the old setting.
@@ -363,7 +366,7 @@ fn fast_paths_bail_when_a_non_tick_layout_param_changes() {
         ("display_line_numbers", |k| {
             k.display_line_numbers = DisplayLineNumbersMode::Relative
         }),
-        ("tab_stop_list", |k| k.tab_stop_list = vec![4, 12]),
+        ("tab_width", |k| k.tab_width = 4),
         ("extra_line_spacing", |k| k.extra_line_spacing = 2.0),
         ("selective_display", |k| k.selective_display = 4),
         ("selected", |k| k.selected = false),

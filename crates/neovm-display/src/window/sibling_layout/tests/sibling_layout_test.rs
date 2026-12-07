@@ -5,6 +5,18 @@ fn flexible(bounds: Rect) -> ChildExtent {
         bounds,
         fixed_width_cols: 0,
         fixed_height_lines: 0,
+        normal_cols: None,
+        normal_lines: None,
+    }
+}
+
+fn flexible_vertical_normal(bounds: Rect, normal_lines: f64) -> ChildExtent {
+    ChildExtent {
+        bounds,
+        fixed_width_cols: 0,
+        fixed_height_lines: 0,
+        normal_cols: None,
+        normal_lines: Some(normal_lines),
     }
 }
 
@@ -13,6 +25,8 @@ fn fixed_width(bounds: Rect, cols: usize) -> ChildExtent {
         bounds,
         fixed_width_cols: cols,
         fixed_height_lines: 0,
+        normal_cols: None,
+        normal_lines: None,
     }
 }
 
@@ -21,6 +35,8 @@ fn fixed_height(bounds: Rect, lines: usize) -> ChildExtent {
         bounds,
         fixed_width_cols: 0,
         fixed_height_lines: lines,
+        normal_cols: None,
+        normal_lines: None,
     }
 }
 
@@ -197,4 +213,73 @@ fn every_child_gets_exactly_one_rectangle() {
             .collect();
         assert_eq!(sibling_bounds(parent, &children).len(), count);
     }
+}
+
+#[test]
+fn odd_growth_and_shrink_give_ties_to_bottom_child_like_gnu() {
+    // 2-window equal split (19, 19) -> grow to 39 gives extra line to bottom (19, 20).
+    let children = [
+        flexible_vertical_normal(Rect::new(0.0, 0.0, 120.0, 19.0), 0.5),
+        flexible_vertical_normal(Rect::new(0.0, 19.0, 120.0, 19.0), 0.5),
+    ];
+    let grown: Vec<f32> = sibling_bounds(Rect::new(0.0, 0.0, 120.0, 39.0), &children)
+        .iter()
+        .map(|r| r.height)
+        .collect();
+    assert_eq!(grown, vec![19.0, 20.0]);
+
+    // Shrinking (19, 19) -> 37 takes the line from bottom (19, 18).
+    let shrunk: Vec<f32> = sibling_bounds(Rect::new(0.0, 0.0, 120.0, 37.0), &children)
+        .iter()
+        .map(|r| r.height)
+        .collect();
+    assert_eq!(shrunk, vec![19.0, 18.0]);
+}
+
+#[test]
+fn balanced_three_window_vertical_split_follows_gnu_normal_size_scores() {
+    // Balanced 38-line root: (13, 13, 12) with GNU normal sizes (13/38, 13/38, 12/38).
+    let n0 = 13.0 / 38.0;
+    let n1 = 13.0 / 38.0;
+    let n2 = 12.0 / 38.0;
+    let children = [
+        flexible_vertical_normal(Rect::new(0.0, 0.0, 120.0, 13.0), n0),
+        flexible_vertical_normal(Rect::new(0.0, 13.0, 120.0, 13.0), n1),
+        flexible_vertical_normal(Rect::new(0.0, 26.0, 120.0, 12.0), n2),
+    ];
+    let h39: Vec<f32> = sibling_bounds(Rect::new(0.0, 0.0, 120.0, 39.0), &children)
+        .iter()
+        .map(|r| r.height)
+        .collect();
+    assert_eq!(h39, vec![13.0, 14.0, 12.0]);
+
+    let h41: Vec<f32> = sibling_bounds(Rect::new(0.0, 0.0, 120.0, 41.0), &children)
+        .iter()
+        .map(|r| r.height)
+        .collect();
+    assert_eq!(h41, vec![14.0, 14.0, 13.0]);
+
+    let h37: Vec<f32> = sibling_bounds(Rect::new(0.0, 0.0, 120.0, 37.0), &children)
+        .iter()
+        .map(|r| r.height)
+        .collect();
+    assert_eq!(h37, vec![13.0, 12.0, 12.0]);
+}
+
+#[test]
+fn gui_cell_step_moves_whole_lines_without_splitting_pixels() {
+    // 3 balanced GUI windows of 10 lines (160px at char_height=16), grown by +2 lines (512px -> 544px).
+    let step = AxisStepPx::from_cell_size(8.0, 16.0);
+    let third = 1.0 / 3.0;
+    let children = [
+        flexible_vertical_normal(Rect::new(0.0, 0.0, 640.0, 160.0), third),
+        flexible_vertical_normal(Rect::new(0.0, 160.0, 640.0, 160.0), third),
+        flexible_vertical_normal(Rect::new(0.0, 320.0, 640.0, 160.0), third),
+    ];
+    let grown: Vec<f32> =
+        sibling_bounds_with_step(Rect::new(0.0, 0.0, 640.0, 512.0), &children, step)
+            .iter()
+            .map(|r| r.height)
+            .collect();
+    assert_eq!(grown, vec![160.0, 176.0, 176.0]);
 }

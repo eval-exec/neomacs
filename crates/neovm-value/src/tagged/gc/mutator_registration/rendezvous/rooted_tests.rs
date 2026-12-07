@@ -82,6 +82,7 @@ fn two_owners_pause_before_ack_and_while_restoring_across_two_epochs_body<
         let keys = permits.each_ref().map(|permit| permit.key());
         let rendezvous = era.rendezvous();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (ready_tx, ready_rx) = mpsc::channel();
             let (publishing_tx, publishing_rx) = mpsc::channel();
             let (acked_tx, acked_rx) = mpsc::channel();
@@ -172,7 +173,7 @@ fn two_owners_pause_before_ack_and_while_restoring_across_two_epochs_body<
                 for _ in 0..2 {
                     receive(&acked_rx);
                 }
-                let mut stopped = era.stop().unwrap();
+                let mut stopped = retry(|| era.stop());
                 assert_eq!(stopped.epoch(), epoch);
                 assert!(matches!(era.try_stop(), Err(RendezvousError::Busy)));
                 let words = trace_owners_at(ObservationAdmission::Once, &mut stopped, &keys);
@@ -334,6 +335,7 @@ fn native_owner_sleeps_two_epochs_latest_image_and_synthetic_work_once_body<
         let ordinary_key = ordinary.key();
         let rv = era.rendezvous();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (native_ready_tx, native_ready_rx) = mpsc::channel();
             let (ordinary_ready_tx, ordinary_ready_rx) = mpsc::channel();
             let (wake_native, native_sleep) = mpsc::channel();
@@ -453,6 +455,7 @@ fn native_return_waits_for_active_stop_before_restoration_body<
         let input = vec![roots[0].clone()];
         let rv = era.rendezvous();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (ready_tx, ready_rx) = mpsc::channel();
             let (return_tx, return_rx) = mpsc::channel();
             let (waiting_tx, waiting_rx) = mpsc::channel();
@@ -552,6 +555,7 @@ fn rooted_protocol_stress_two_owners_many_epochs_body<K: EraKeeper + std::fmt::D
         let permits = [era.register(651, 1).unwrap(), era.register(652, 1).unwrap()];
         let keys = permits.each_ref().map(|permit| permit.key());
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (ready_tx, ready_rx) = mpsc::channel();
             let mut handles = Vec::new();
             for (index, permit) in permits.into_iter().enumerate() {
@@ -600,6 +604,7 @@ fn native_publication_is_not_stopped_until_root_and_image_commit_body<
         let key = permit.key();
         let rv = era.rendezvous();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (publishing_tx, publishing_rx) = mpsc::channel();
             let (release_tx, release_rx) = mpsc::channel();
             let (committed_tx, committed_rx) = mpsc::channel();
@@ -707,6 +712,7 @@ fn native_receipt_outlasts_a_gate_holder_after_the_commit_body<
         let registry = era.registry();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (committed_tx, committed_rx) = mpsc::channel();
             let (held_tx, held_rx) = mpsc::channel();
             let (published_tx, published_rx) = mpsc::channel();
@@ -762,6 +768,7 @@ fn native_receipt_waits_out_collection_image_hold_body<K: EraKeeper + std::fmt::
         let registry = era.registry();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (committed_tx, committed_rx) = mpsc::channel();
             let (taken_tx, taken_rx) = mpsc::channel();
             let (published_tx, published_rx) = mpsc::channel();
@@ -822,6 +829,7 @@ fn stopped_keeper_waits_out_a_brief_gate_holder_body<K: EraKeeper + std::fmt::De
         let registry = era.registry();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (receipt_tx, receipt_rx) = mpsc::channel();
             let (return_tx, return_rx) = mpsc::channel::<()>();
             let owner = scope.spawn(move || {
@@ -895,6 +903,7 @@ fn keeper_trace_waits_out_a_brief_gate_holder_body<K: EraKeeper + std::fmt::Debu
         let registry = era.registry();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (release_tx, release_rx) = mpsc::channel();
             let (owner, _entry) =
                 native_owner_for_keeper_rows(scope, heap, permit, 1933, input, release_rx);
@@ -927,6 +936,7 @@ fn keeper_complete_waits_out_a_brief_gate_holder_body<K: EraKeeper + std::fmt::D
         let registry = era.registry();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (release_tx, release_rx) = mpsc::channel();
             let (owner, _entry) =
                 native_owner_for_keeper_rows(scope, heap, permit, 1934, input, release_rx);
@@ -964,6 +974,7 @@ fn keeper_complete_retries_an_entry_held_through_the_reader_scan_body<
         let registry = era.registry();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (release_tx, release_rx) = mpsc::channel();
             let (owner, entry) =
                 native_owner_for_keeper_rows(scope, heap, permit, 1935, input, release_rx);
@@ -1015,6 +1026,7 @@ fn keeper_takes_summaries_through_its_stop_body<K: EraKeeper + std::fmt::Debug +
         let key = permit.key();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             // A running owner that acknowledges the stop, so its published
             // image carries the stop's epoch, as a census expects.
             let (running_tx, running_rx) = mpsc::channel::<()>();
@@ -1069,6 +1081,7 @@ fn a_broken_census_under_a_stop_is_not_busy_body<K: EraKeeper + std::fmt::Debug 
         let key = permit.key();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (release_tx, release_rx) = mpsc::channel();
             let (owner, entry) =
                 native_owner_for_keeper_rows(scope, heap, permit, 1937, input, release_rx);
@@ -1114,6 +1127,7 @@ fn keeper_world_root_check_waits_out_a_brief_gate_holder_body<
         let registry = era.registry();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (release_tx, release_rx) = mpsc::channel();
             let (owner, _entry) =
                 native_owner_for_keeper_rows(scope, heap, permit, 1938, input, release_rx);
@@ -1146,6 +1160,7 @@ fn keeper_root_reader_waits_out_an_owner_moment_on_its_entry_body<
         let registry = era.registry();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (release_tx, release_rx) = mpsc::channel();
             let (owner, entry) =
                 native_owner_for_keeper_rows(scope, heap, permit, 1939, input, release_rx);
@@ -1228,6 +1243,7 @@ fn keeper_reentering_an_entry_it_holds_refuses_at_once_body<
         let key = permit.key();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (release_tx, release_rx) = mpsc::channel();
             let (owner, _entry) =
                 native_owner_for_keeper_rows(scope, heap, permit, 1940, input, release_rx);
@@ -1264,6 +1280,7 @@ fn keeper_grants_the_serial_head_only_inside_its_traced_stop_body<
         let input = vec![roots[0].clone()];
         let generation = NonZeroU64::new(7).unwrap();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (release_tx, release_rx) = mpsc::channel();
             let (owner, _entry) =
                 native_owner_for_keeper_rows(scope, heap, permit, 1941, input, release_rx);
@@ -1356,6 +1373,7 @@ fn keeper_routes_a_baton_group_head_and_grants_it_alone_body<
         let input = vec![roots[0].clone()];
         let generation = NonZeroU64::new(7).unwrap();
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (release_tx, release_rx) = mpsc::channel();
             let (owner, _entry) =
                 native_owner_for_keeper_rows(scope, heap, permit, 1942, input, release_rx);
@@ -1455,6 +1473,7 @@ fn keeper_bounded_stop_pends_and_keeps_its_epoch_body<K: EraKeeper + std::fmt::D
         let key = permit.key();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (running_tx, running_rx) = mpsc::channel::<()>();
             let (poll_tx, poll_rx) = mpsc::channel::<()>();
             let (seen_tx, seen_rx) = mpsc::channel();
@@ -1510,6 +1529,88 @@ fn keeper_bounded_stop_pends_and_keeps_its_epoch_body<K: EraKeeper + std::fmt::D
     });
 }
 
+/// Pin the exact transient-contention contract of `stop` and `stop_within`:
+/// while another thread holds the non-blocking registry gate (as an active
+/// owner briefly does inside `wait_request`, `acknowledge`, or
+/// `begin_restore_retry`), both `era.stop()` and `era.stop_within(...)`
+/// intentionally refuse `Err(RendezvousError::Busy)` with `gate_holder()`
+/// non-`None` and leave `Phase::Idle` untouched; once the holder releases the
+/// gate, the subsequent stop completes cleanly.
+fn keeper_stop_returns_busy_while_gate_held_and_succeeds_after_release_body<
+    K: EraKeeper + std::fmt::Debug + 'static,
+>(
+    rooted_era: RootedEraFn<K>,
+) {
+    rooted_era(&mut |era, roots| {
+        let heap = era.heap_identity();
+        let permit = era.register(1943, 1).unwrap();
+        let key = permit.key();
+        let registry = era.registry();
+        let input = vec![roots[0].clone()];
+        thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
+            let (running_tx, running_rx) = mpsc::channel();
+            let (poll_tx, poll_rx) = mpsc::channel();
+            let (held_tx, held_rx) = mpsc::channel();
+            let (release_gate_tx, release_gate_rx) = mpsc::channel();
+
+            let owner = scope.spawn(move || {
+                let mut owner = activate(permit, heap, 1943);
+                running_tx.send(()).unwrap();
+                receive(&poll_rx);
+                let epoch = retry(|| owner.wait_request());
+                retry(|| owner.acknowledge(epoch, &input));
+                apply(owner.begin_restore_retry(false).unwrap());
+                retire(owner, &input);
+            });
+            receive(&running_rx);
+
+            let holder = scope.spawn(move || {
+                let gate = retry(|| registry.lock().map_err(RendezvousError::from));
+                held_tx.send(()).unwrap();
+                receive(&release_gate_rx);
+                drop(gate);
+            });
+            receive(&held_rx);
+
+            assert!(
+                era.gate_holder().is_some(),
+                "held registry gate must surface a non-None gate_holder diagnostic"
+            );
+            assert!(
+                matches!(era.stop(), Err(RendezvousError::Busy)),
+                "stop() must refuse Busy while another thread holds the registry gate"
+            );
+            assert!(
+                matches!(
+                    era.stop_within(Duration::from_secs(1)),
+                    Err(RendezvousError::Busy)
+                ),
+                "stop_within() must refuse Busy while another thread holds the registry gate"
+            );
+
+            release_gate_tx.send(()).unwrap();
+            holder.join().unwrap();
+
+            let snapshot = era.rendezvous().snapshot().unwrap();
+            assert_eq!(
+                snapshot.phase,
+                Phase::Idle,
+                "Busy refusal under gate contention must not partially activate a stop epoch"
+            );
+            assert_eq!(snapshot.request_epoch, 0);
+            assert!(!snapshot.queued);
+
+            poll_tx.send(()).unwrap();
+            let mut stopped = retry(|| era.stop());
+            trace_owners(&mut stopped, &[key]);
+            complete(stopped);
+            owner.join().unwrap();
+        });
+        finish_era(era);
+    });
+}
+
 fn a6_ht_b9_table_scope_gate_contention_retries_before_job_body<
     K: EraKeeper + std::fmt::Debug + 'static,
 >(
@@ -1522,6 +1623,7 @@ fn a6_ht_b9_table_scope_gate_contention_retries_before_job_body<
         let permit = era.register(1911, 1).unwrap();
         let input = vec![roots[0].clone()];
         thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let (ready_tx, ready_rx) = mpsc::channel();
             let (return_tx, return_rx) = mpsc::channel();
             let (held_tx, held_rx) = mpsc::channel();
@@ -1709,6 +1811,88 @@ fn a6_ht_b9_table_scope_keeper_gate_reentry_refuses_without_retry_body<
     });
 }
 
+/// Regression proof that `EraCore::stop_by` keeps the registry gate held
+/// continuously across stop-request publication and entry into the wait loop.
+///
+/// Previously `stop_by` called `request(registry)` (which dropped the gate
+/// after advancing `Phase::Stopping` and raising `POLL_STOP_REQUESTED`) and
+/// then tried to re-acquire `registry.lock()` (`try_lock`). A polling owner
+/// awakened by `POLL_STOP_REQUESTED` could win the gate first, causing
+/// `era.stop()` to return `Err(RendezvousError::Busy)` AFTER already parking
+/// the owner in `Phase::Stopping` — and under a scoped thread without an
+/// unwind poison guard, deadlocking the keeper's scope join against the
+/// parked worker.
+fn keeper_stop_holds_gate_across_request_and_wait_without_self_busy_body<
+    K: EraKeeper + std::fmt::Debug + 'static,
+>(
+    rooted_era: RootedEraFn<K>,
+) {
+    use super::super::test_fences::install_stop_after_request_hook_for_test;
+
+    rooted_era(&mut |era, roots| {
+        let heap = era.heap_identity();
+        let permit = era.register(1944, 1).unwrap();
+        let key = permit.key();
+        let registry = era.registry();
+        let input = vec![roots[0].clone()];
+        thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(registry);
+            let (ready_tx, ready_rx) = mpsc::channel();
+            let (probe_tx, probe_rx) = mpsc::channel();
+            let (checked_tx, checked_rx) = mpsc::channel();
+
+            let owner = scope.spawn(move || {
+                let mut owner = activate(permit, heap, 1944);
+                ready_tx.send(()).unwrap();
+                loop {
+                    match owner.poll(|| Ok(input.clone())).unwrap() {
+                        PollOutcome::Continue => thread::yield_now(),
+                        PollOutcome::Resumed { .. } => break,
+                    }
+                }
+                retire(owner, &input);
+            });
+            receive(&ready_rx);
+
+            // Immediately after `stop_by` publishes the stop request, attempt
+            // a non-blocking `registry.lock()` from another thread. Because
+            // `stop_by` must still hold the gate until `bound.wait` atomically
+            // releases it, this probe MUST observe `Busy` rather than stealing
+            // the gate and triggering a self-inflicted `Busy` in `stop_by`.
+            let probe = scope.spawn(move || {
+                receive(&probe_rx);
+                match registry.lock() {
+                    Err(RegistrationError::Busy) => {
+                        checked_tx.send(false).unwrap();
+                    }
+                    Ok(_stolen_gate) => {
+                        checked_tx.send(true).unwrap();
+                    }
+                    Err(other) => panic!("unexpected probe lock error: {other:?}"),
+                }
+            });
+
+            install_stop_after_request_hook_for_test(Box::new(move || {
+                probe_tx.send(()).unwrap();
+                let stole_gate = receive(&checked_rx);
+                assert!(
+                    !stole_gate,
+                    "stop_by dropped the registry gate between request publication and wait entry"
+                );
+            }));
+
+            let mut stopped = era
+                .stop()
+                .expect("uncontended stop() must not self-inflict Busy after publishing request");
+            probe.join().unwrap();
+            trace_owners(&mut stopped, &[key]);
+            complete(stopped);
+            owner.join().unwrap();
+        });
+        finish_era(era);
+    });
+}
+
 /// One runner for the whole rooted-rendezvous subtree. The match is exhaustive
 /// over the typed case list; `name: &str` dispatch is not used.
 pub(crate) fn run_rooted_mutator_case<K: EraKeeper + std::fmt::Debug + 'static>(
@@ -1879,6 +2063,9 @@ pub(crate) fn run_rooted_mutator_case<K: EraKeeper + std::fmt::Debug + 'static>(
         RootedRendezvousCase::KeeperBoundedStopPendsAndKeepsItsEpoch => {
             keeper_bounded_stop_pends_and_keeps_its_epoch_body(rooted_era)
         }
+        RootedRendezvousCase::KeeperStopReturnsBusyWhileGateHeldAndSucceedsAfterRelease => {
+            keeper_stop_returns_busy_while_gate_held_and_succeeds_after_release_body(rooted_era)
+        }
         RootedRendezvousCase::KeeperRoutesABatonGroupHeadAndGrantsItAlone => {
             keeper_routes_a_baton_group_head_and_grants_it_alone_body(rooted_era)
         }
@@ -1890,6 +2077,9 @@ pub(crate) fn run_rooted_mutator_case<K: EraKeeper + std::fmt::Debug + 'static>(
         }
         RootedRendezvousCase::PollWordBehaviorDeltasAndVerifyStoppedFailClosed => {
             failure::poll_word_behavior_deltas_and_verify_stopped_fail_closed_body(rooted_era)
+        }
+        RootedRendezvousCase::KeeperStopHoldsGateAcrossRequestAndWaitWithoutSelfBusy => {
+            keeper_stop_holds_gate_across_request_and_wait_without_self_busy_body(rooted_era)
         }
     }
 }

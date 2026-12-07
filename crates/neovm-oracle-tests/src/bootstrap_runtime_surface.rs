@@ -47,3 +47,30 @@ fn oracle_bootstrap_does_not_intern_rx_and_pcase_internals() {
         &neovm,
     );
 }
+
+/// GNU `syms_of_window` (`src/window.c:9193-9196`) puts `scroll-command` -> `t`
+/// on `scroll-up` and `scroll-down` before Lisp loads; `lisp/window.el` and
+/// `lisp/mwheel.el` add the remaining standard scroll commands.
+#[test]
+fn oracle_bootstrap_scroll_command_properties() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(let (all)
+  (mapatoms (lambda (s)
+              (when (get s 'scroll-command)
+                (push (cons s (get s 'scroll-command)) all))))
+  (list
+   (get 'scroll-up 'scroll-command)
+   (get 'scroll-down 'scroll-command)
+   (sort all (lambda (a b)
+               (string< (symbol-name (car a)) (symbol-name (car b)))))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (t t ((mwheel-scroll . t) (scroll-down . t) (scroll-down-command . t) (scroll-down-line . t) (scroll-up . t) (scroll-up-command . t) (scroll-up-line . t)))""#
+    ]];
+    let (oracle, neovm) = eval_oracle_and_neovm_expect(form, expect);
+    assert_ok_eq(
+        "(t t ((mwheel-scroll . t) (scroll-down . t) (scroll-down-command . t) (scroll-down-line . t) (scroll-up . t) (scroll-up-command . t) (scroll-up-line . t)))",
+        &oracle,
+        &neovm,
+    );
+}

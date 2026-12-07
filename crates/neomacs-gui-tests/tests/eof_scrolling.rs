@@ -58,7 +58,7 @@ fn final_row_scrolling_matches_pinned_gnu_gui() {
         .expect("start native X11 display");
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut plan = GuiTestPlan::new(
         GuiBackend::LinuxX11,
         &root,

@@ -97,6 +97,11 @@ pub(crate) fn load_face_table_section(section: &[u8]) -> Result<DumpFaceTable, D
     Ok(DumpFaceTable { face_ids, faces })
 }
 
+/// Check the section contract without restoring runtime state.
+pub(crate) fn validate_section_header(section: &[u8]) -> Result<(), DumpError> {
+    read_header(section).map(|_| ())
+}
+
 fn read_header(section: &[u8]) -> Result<FaceHeader, DumpError> {
     if section.len() < HEADER_SIZE {
         return Err(DumpError::ImageFormatError(format!(

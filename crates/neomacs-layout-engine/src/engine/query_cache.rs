@@ -180,11 +180,10 @@ impl QueryCache {
         partition: PartitionRequest,
     ) -> Option<WindowLayoutQuery> {
         let frame_owner = evaluator.frame_manager().get(frame)?;
-        let required_content_kind = if frame_owner.effective_window_system().is_none() {
-            scope.tty_content_kind()
-        } else {
-            neovm_core::window::SnapshotContentKind::FullPresentation
-        };
+        let backend = neovm_core::window::WindowLayoutBackend::from_window_system(
+            frame_owner.effective_window_system().is_some(),
+        );
+        let required_content_kind = scope.content_kind(backend);
         let buffer = frame_owner.find_window(window)?.buffer_id()?;
         // Scalar symbol values are not captured collection reads. A hook
         // installed after a callback-free prefix must run the full viewport,
@@ -277,13 +276,25 @@ impl QueryCache {
                     WindowLayoutQueryScope::Pixels { start: cached_start, height: cached_height },
                     WindowLayoutQueryScope::Pixels { start, height }
                         | WindowLayoutQueryScope::PixelsUntil { start, height, .. }
+                        | WindowLayoutQueryScope::PixelsGeometry { start, height }
+                        | WindowLayoutQueryScope::PixelsGeometryUntil { start, height, .. }
                 ) if cached_start == start && cached_height >= height
             ) || matches!(
                 (entry.scope, scope),
-                (WindowLayoutQueryScope::Pixels { start: cached_start, .. },
-                 WindowLayoutQueryScope::Pixels { start, .. })
-                    if cached_start < start && entry.restart_rows.iter()
-                        .any(|(anchor, _)| *anchor == start)
+                (
+                    WindowLayoutQueryScope::PixelsGeometry { start: cached_start, height: cached_height },
+                    WindowLayoutQueryScope::PixelsGeometry { start, height }
+                        | WindowLayoutQueryScope::PixelsGeometryUntil { start, height, .. }
+                ) if cached_start == start && cached_height >= height
+            ) || matches!(
+                (entry.scope, scope),
+                (
+                    WindowLayoutQueryScope::Pixels { start: cached_start, .. }
+                        | WindowLayoutQueryScope::PixelsGeometry { start: cached_start, .. },
+                    WindowLayoutQueryScope::Pixels { start, .. }
+                        | WindowLayoutQueryScope::PixelsGeometry { start, .. }
+                ) if cached_start < start && entry.restart_rows.iter()
+                    .any(|(anchor, _)| *anchor == start)
             );
             tracing::trace!(target: "neomacs_layout_engine::query_cache", ?scope,
                 entry_scope = ?entry.scope, covers_scope,
@@ -313,8 +324,16 @@ impl QueryCache {
                 }
             }
             if let (
-                WindowLayoutQueryScope::Pixels { start: cached_start, .. },
-                WindowLayoutQueryScope::Pixels { start, height },
+                WindowLayoutQueryScope::Pixels {
+                    start: cached_start,
+                    ..
+                }
+                | WindowLayoutQueryScope::PixelsGeometry {
+                    start: cached_start,
+                    ..
+                },
+                WindowLayoutQueryScope::Pixels { start, height }
+                | WindowLayoutQueryScope::PixelsGeometry { start, height },
             ) = (entry.scope, scope)
                 && cached_start < start
             {
@@ -357,6 +376,8 @@ impl QueryCache {
                     | WindowLayoutQueryScope::RowGeometryUntil { .. }
                     | WindowLayoutQueryScope::Pixels { .. }
                     | WindowLayoutQueryScope::PixelsUntil { .. }
+                    | WindowLayoutQueryScope::PixelsGeometry { .. }
+                    | WindowLayoutQueryScope::PixelsGeometryUntil { .. }
             ) {
                 let fontification = crate::neovm_bridge::visible_display_value(
                     evaluator,

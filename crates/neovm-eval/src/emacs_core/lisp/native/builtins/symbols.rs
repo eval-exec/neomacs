@@ -394,6 +394,7 @@ pub fn builtin_defvaralias(eval: &mut super::eval::Context, args: Vec<Value>) ->
         "defvaralias",
     )?;
     install_defvaralias_state(eval, &state_change);
+    eval.invalidate_display_var_fingerprint_memo();
     eval.watchers.clear_watchers(state_change.alias_id);
     eval.obarray
         .note_watchers_changed(state_change.alias_id, false);
@@ -553,6 +554,9 @@ pub(crate) fn install_defvaralias_state(
     ctx.obarray.make_special_id(state_change.base_id);
     ctx.mark_user_test_gc_settings_volatile_if_gc_symbol(state_change.alias_id);
     ctx.refresh_gc_runtime_settings_after_change_by_id(state_change.alias_id);
+    if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(state_change.alias_id) {
+        ctx.invalidate_display_var_fingerprint_memo();
+    }
 }
 
 #[doc(hidden)]
@@ -588,6 +592,9 @@ pub fn builtin_internal_delete_indirect_variable(
     eval.obarray_mut()
         .put_property_id(symbol, intern("variable-documentation"), Value::NIL)?;
     eval.makunbound_runtime_binding_by_id(symbol);
+    if neovm_edit::buffer::buffer::variable_affects_display_by_sym_id(symbol) {
+        eval.invalidate_display_var_fingerprint_memo();
+    }
     Ok(args[0])
 }
 
@@ -897,6 +904,7 @@ pub fn builtin_makunbound(eval: &mut super::eval::Context, args: Vec<Value>) -> 
         // watcher hears of it.
         eval.obarray_mut().delete_variable_alias_id(symbol);
         eval.makunbound_runtime_binding_by_id(symbol);
+        eval.invalidate_display_var_fingerprint_memo();
         return Ok(args[0]);
     }
     // `Fset (symbol, Qunbound)`: the watchers first, then `set_internal`'s
@@ -2538,16 +2546,25 @@ pub(crate) fn builtin_minibuffer_innermost_command_loop_p(args: Vec<Value>) -> E
 }
 
 #[doc(hidden)]
-pub fn builtin_raise_frame(args: Vec<Value>) -> EvalResult {
+pub fn builtin_raise_frame(
+    eval: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args_range("raise-frame", &args, 0, 1)?;
     if let Some(frame) = args.first()
         && !frame.is_nil()
-        && !frame.is_frame()
     {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("frame-live-p"), *frame],
-        ));
+        let is_live = frame.as_frame_id().is_some_and(|id| {
+            eval.frames
+                .get(neovm_value::display_vocab::FrameId(id))
+                .is_some()
+        });
+        if !is_live {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("frame-live-p"), *frame],
+            ));
+        }
     }
     Ok(Value::NIL)
 }
@@ -2624,14 +2641,10 @@ pub fn builtin_rename_buffer(eval: &mut super::eval::Context, args: Vec<Value>) 
     // `update_mode_lines` even when CURRENT-BUFFER is offscreen, which makes
     // a subsequent file/Dired buffer switch rebuild the selected window's
     // menu as well as its chrome.
-    if crate::emacs_core::eval::gnu_redisplay_hooks_enabled() {
-        // GNU bset_update_mode_line is SOME. The typed helper marks only
-        // windows sharing this buffer's text and requests the menu rebuild.
-        // Broad chrome cache dirtiness would evaluate unrelated :eval forms.
-        eval.gnu_mark_buffer_mode_line(current_id);
-    } else {
-        eval.request_global_mode_line_update();
-    }
+    // GNU bset_update_mode_line is SOME. The typed helper marks only
+    // windows sharing this buffer's text and requests the menu rebuild.
+    // Broad chrome cache dirtiness would evaluate unrelated :eval forms.
+    eval.gnu_mark_buffer_mode_line(current_id);
 
     // GNU `Frename_buffer` (buffer.c:1726) runs `buffer-list-update-hook'
     // after updating the buffer's name in `Vbuffer_alist', unless the buffer
@@ -5549,6 +5562,9 @@ pub fn builtin_internal_subr_documentation(args: Vec<Value>) -> EvalResult {
     // `function-documentation' caller checks for `t' and signals
     // `invalid-function'.
     let func = args[0];
+    if let Some(mf) = func.as_module_function() {
+        return Ok(mf.documentation());
+    }
     let Some(subr) = super::super::subr_docs::SnarfedSubr::of(func) else {
         return Ok(Value::T);
     };
@@ -6736,14 +6752,14 @@ pub fn builtin_mapatoms(eval: &mut super::eval::Context, args: Vec<Value>) -> Ev
     for arg in &args {
         eval.push_specpdl_root(*arg);
     }
-    let (func, symbols) = collect_mapatoms_symbols(eval, args)?;
-    eval.push_specpdl_root(func);
-    // The snapshot contains only immediate `SymId` values. Symbols live in
-    // the process-global append-only registry, so they cannot be reclaimed by
-    // a callback-triggered GC and do not belong in the managed-object root
-    // stack. Rooting every symbol made one Doom startup permanently retain a
-    // multi-megabyte root-vector capacity after `mapatoms` returned.
     let result = (|| -> EvalResult {
+        // Validation can signal before the first callback. Keep it inside
+        // the cleanup boundary even when the native call has no trace frame.
+        let (func, symbols) = collect_mapatoms_symbols(eval, args)?;
+        eval.push_specpdl_root(func);
+        // The snapshot contains only immediate `SymId` values. Symbols live in
+        // the process-global append-only registry, so they cannot be reclaimed
+        // by callback-triggered GC and need no managed-object root slots.
         for sym in symbols {
             eval.apply1(func, sym)?;
         }

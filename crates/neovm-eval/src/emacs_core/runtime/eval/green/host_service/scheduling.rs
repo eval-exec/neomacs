@@ -1501,6 +1501,7 @@ pub(in crate::emacs_core::eval::green) fn dispatch_host(
                         control.reserve_service(registration)
                     }
                 }
+                CompletionTarget::Parallel(_) => Err(ServiceRefusal::RequesterUnavailable),
             },
             Err(error) => fatal_service(error),
         };
@@ -1583,6 +1584,7 @@ pub(in crate::emacs_core::eval::green) fn dispatch_host(
             };
         }
         HostRequester::Green(ThreadKey::Worker(_)) => {}
+        HostRequester::Parallel(_) => unreachable_service(),
     }
     let requester = plan.requester().green_owner();
     let transfer = match control.transfer_prepared_service(plan, baton) {

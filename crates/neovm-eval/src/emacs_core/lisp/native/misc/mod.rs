@@ -753,7 +753,9 @@ pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: Vec<Value
             for index in (frame + 1..=previous_frame).rev() {
                 use super::eval::{NativeUnwindAction, SpecBinding};
                 let binding = match &eval.specpdl[index] {
-                    SpecBinding::Let { sym_id, old_value }
+                    SpecBinding::Let {
+                        sym_id, old_value, ..
+                    }
                     | SpecBinding::LetDefault {
                         sym_id, old_value, ..
                     } => Some((*sym_id, old_value.as_plain())),

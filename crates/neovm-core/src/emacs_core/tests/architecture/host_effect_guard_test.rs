@@ -1778,3 +1778,198 @@ fn real_wait_mint_survey_rejects_a_green_or_generic_wrapper_mint() {
         [("BlockingNativeWait".to_owned(), "execute".to_owned())]
     );
 }
+
+/// Phase 2 P1 (`PARALLEL-IN-HOSTED-r6.md` §2.3): `Context::display_host` must
+/// stay private to `neovm_eval::emacs_core::runtime::eval` and direct field
+/// accesses inside `neovm-eval` must remain confined to the routing facade and
+/// Context construction/activation/service-loop lifecycle.
+#[derive(Default)]
+struct DisplayHostFieldSurvey {
+    display_host_accesses: usize,
+    inline_green_only_route_checks: usize,
+}
+
+impl<'ast> Visit<'ast> for DisplayHostFieldSurvey {
+    fn visit_item(&mut self, item: &'ast Item) {
+        let attrs = match item {
+            Item::Fn(item) => &item.attrs,
+            Item::Impl(item) => &item.attrs,
+            Item::Mod(item) => &item.attrs,
+            _ => return visit::visit_item(self, item),
+        };
+        if !test_only(attrs) {
+            visit::visit_item(self, item);
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        if test_only(&item.attrs) {
+            return;
+        }
+        visit::visit_impl_item_fn(self, item);
+    }
+
+    fn visit_expr_field(&mut self, expr: &'ast syn::ExprField) {
+        if matches!(&expr.member, syn::Member::Named(name) if name == "display_host") {
+            self.display_host_accesses += 1;
+        }
+        visit::visit_expr_field(self, expr);
+    }
+
+    fn visit_expr_binary(&mut self, expr: &'ast syn::ExprBinary) {
+        if matches!(expr.op, syn::BinOp::And(_)) {
+            let contains_call = |expr: &syn::Expr, method: &str| {
+                #[derive(Default)]
+                struct Finder<'a>(&'a str, bool);
+                impl<'ast> Visit<'ast> for Finder<'_> {
+                    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+                        if call.method == self.0 {
+                            self.1 = true;
+                        }
+                        visit::visit_expr_method_call(self, call);
+                    }
+                }
+                let mut f = Finder(method, false);
+                f.visit_expr(expr);
+                f.1
+            };
+            let left_green = contains_call(&expr.left, "is_green_worker_owner")
+                && contains_call(&expr.right, "in_hosted_green_session");
+            let right_green = contains_call(&expr.right, "is_green_worker_owner")
+                && contains_call(&expr.left, "in_hosted_green_session");
+            if left_green || right_green {
+                self.inline_green_only_route_checks += 1;
+            }
+        }
+        visit::visit_expr_binary(self, expr);
+    }
+}
+
+fn context_display_host_is_strictly_private(syntax: &syn::File) -> Result<(), String> {
+    let context_struct = syntax
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Struct(item) if item.ident == "Context" => Some(item),
+            _ => None,
+        })
+        .ok_or_else(|| "struct Context not found".to_owned())?;
+    let field = context_struct
+        .fields
+        .iter()
+        .find(|field| {
+            field
+                .ident
+                .as_ref()
+                .is_some_and(|ident| ident == "display_host")
+        })
+        .ok_or_else(|| "Context::display_host field not found".to_owned())?;
+    match &field.vis {
+        syn::Visibility::Inherited => Ok(()),
+        other => Err(format!(
+            "Context::display_host must be private (Visibility::Inherited), found {other:?}"
+        )),
+    }
+}
+
+#[test]
+fn context_display_host_is_private_and_confined_to_host_route_tier_facade() {
+    let eval_mod = production_file("src/emacs_core/runtime/eval/mod.rs");
+    let eval_source = std::fs::read_to_string(&eval_mod)
+        .unwrap_or_else(|error| panic!("read {}: {error}", eval_mod.display()));
+    let eval_syntax = syn::parse_file(&eval_source).expect("parse eval/mod.rs");
+    context_display_host_is_strictly_private(&eval_syntax)
+        .expect("Context::display_host must remain private behind HostRouteTier");
+
+    let root = workspace_root().canonicalize().expect("workspace root");
+    let allowed_eval_files: BTreeSet<&str> = [
+        "crates/neovm-eval/src/emacs_core/runtime/eval/activation_owner.rs",
+        "crates/neovm-eval/src/emacs_core/runtime/eval/construct.rs",
+        "crates/neovm-eval/src/emacs_core/runtime/eval/frame_host.rs",
+        "crates/neovm-eval/src/emacs_core/runtime/eval/gc_pacing.rs",
+        "crates/neovm-eval/src/emacs_core/runtime/eval/green/switch.rs",
+    ]
+    .into_iter()
+    .collect();
+
+    let mut pending = Vec::new();
+    for source_root in production_source_roots() {
+        pending.extend(crate_roots(
+            source_root.src.parent().expect("crate source parent"),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let mut unexpected_eval_field_files = Vec::new();
+    let mut inline_green_only_files = Vec::new();
+    while let Some(file) = pending.pop() {
+        let file = file.canonicalize().expect("production module");
+        if !seen.insert(file.clone()) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&file).expect("production source");
+        let syntax = syn::parse_file(&source).expect("production Rust module");
+        if test_only(&syntax.attrs) {
+            continue;
+        }
+        pending.extend(module_edges(&file, &syntax, Path::is_file));
+        let relative = file
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let mut survey = DisplayHostFieldSurvey::default();
+        survey.visit_file(&syntax);
+        if relative.starts_with("crates/neovm-eval/src/")
+            && survey.display_host_accesses > 0
+            && !allowed_eval_files.contains(relative.as_str())
+        {
+            unexpected_eval_field_files.push(format!(
+                "{relative} ({} direct .display_host access(es))",
+                survey.display_host_accesses
+            ));
+        }
+        if survey.inline_green_only_route_checks > 0 {
+            inline_green_only_files.push(format!(
+                "{relative} ({} inline is_green_worker_owner && in_hosted_green_session check(s))",
+                survey.inline_green_only_route_checks
+            ));
+        }
+    }
+    assert!(
+        unexpected_eval_field_files.is_empty(),
+        "direct Context::display_host accesses in neovm-eval must stay inside the HostRouteTier facade:\n{}",
+        unexpected_eval_field_files.join("\n")
+    );
+    assert!(
+        inline_green_only_files.is_empty(),
+        "host-routing checks must match Context::host_route_tier(), not inline green-only predicates:\n{}",
+        inline_green_only_files.join("\n")
+    );
+}
+
+#[test]
+fn context_display_host_privacy_guard_rejects_pub_and_inline_green_only_routes() {
+    for bad_struct in [
+        "pub struct Context { pub display_host: Option<Box<dyn DisplayHost>> }",
+        "pub struct Context { pub(crate) display_host: Option<Box<dyn DisplayHost>> }",
+        "pub struct Context { pub(super) display_host: Option<Box<dyn DisplayHost>> }",
+    ] {
+        let syntax = syn::parse_file(bad_struct).expect("bad struct fixture");
+        assert!(
+            context_display_host_is_strictly_private(&syntax).is_err(),
+            "guard must reject non-private display_host: {bad_struct}"
+        );
+    }
+    let private_struct =
+        syn::parse_file("pub struct Context { display_host: Option<Box<dyn DisplayHost>> }")
+            .expect("private struct fixture");
+    assert!(context_display_host_is_strictly_private(&private_struct).is_ok());
+
+    let bad_route = syn::parse_file(
+        "fn helper(ctx: &Context) -> bool { ctx.is_green_worker_owner() && ctx.in_hosted_green_session() }",
+    )
+    .expect("bad route fixture");
+    let mut survey = DisplayHostFieldSurvey::default();
+    survey.visit_file(&bad_route);
+    assert_eq!(survey.inline_green_only_route_checks, 1);
+}

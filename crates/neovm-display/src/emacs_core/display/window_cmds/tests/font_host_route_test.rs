@@ -3,7 +3,10 @@
 //! and `clear-font-cache` on any thread (font.c, xsettings.c: no thread
 //! test); before class 1a a worker had no catalog and answered nil.
 
-use crate::emacs_core::display_host::{AvailableFontFamilyName, SystemFontName, SystemFontRole};
+use crate::emacs_core::display_host::{
+    AvailableFontFamilyName, FontGlyphMetricsRepr, FontGlyphMetricsRequest, SystemFontName,
+    SystemFontRole,
+};
 use crate::window::DisplayFrameManagerExt;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::print::print_value;
@@ -17,6 +20,8 @@ struct Catalog {
     cleared: Cell<u32>,
     fail_families: Cell<bool>,
     fail_coverage: Cell<bool>,
+    fail_glyphs: Cell<bool>,
+    glyph_queries: RefCell<Vec<FontGlyphMetricsRequest>>,
     policy: RefCell<Option<neovm_eval::emacs_core::eval::SymbolFontPolicyInputs>>,
     frame_queries: RefCell<Vec<neovm_eval::emacs_core::eval::FrameFontQuery>>,
     fail_listing: Cell<bool>,
@@ -132,6 +137,41 @@ impl neovm_eval::emacs_core::eval::DisplayHost for CatalogHost {
         } else {
             crate::emacs_core::display_host::FontCoverage::Absent
         })
+    }
+    fn font_glyph_metrics(
+        &mut self,
+        request: FontGlyphMetricsRequest,
+    ) -> Result<Vec<Option<FontGlyphMetricsRepr>>, String> {
+        self.state.glyph_queries.borrow_mut().push(request.clone());
+        if self.state.fail_glyphs.get() {
+            return Err("glyph metrics closed".to_owned());
+        }
+        // Mock route fixtures only: the x fields use the independent GNU
+        // sample, while the combining mark exercises zero/signed/full-code
+        // transport. Native font/metric parity belongs to the GUI oracle.
+        Ok(request
+            .characters
+            .into_iter()
+            .map(|character| match character.code() {
+                120 => Some(FontGlyphMetricsRepr {
+                    code: 91,
+                    width: 10,
+                    lbearing: 0,
+                    rbearing: 10,
+                    ascent: 9,
+                    descent: 0,
+                }),
+                0x0301 => Some(FontGlyphMetricsRepr {
+                    code: 65_537,
+                    width: 0,
+                    lbearing: -2,
+                    rbearing: 3,
+                    ascent: 7,
+                    descent: -1,
+                }),
+                _ => None,
+            })
+            .collect())
     }
     fn resolve_font_for_char(
         &mut self,
@@ -495,6 +535,130 @@ fn a_workers_font_has_char_p_matches_main() {
     );
     assert_eq!(main, "\"coverage table closed\"");
     assert_eq!(eval(&mut ev, &on_worker(failing)), format!("(err {main})"));
+}
+
+#[test]
+fn font_get_glyphs_routes_the_opened_identity_and_selected_character_batch() {
+    let (mut ev, state) = hosted();
+    let form = r#"(let ((font (open-font (find-font (font-spec :family "Neo Mono")) 16)))
+                   (font-get-glyphs font 1 4 [?q ?x #x0301 #x3fffff ?z]))"#;
+    // This is an independently specified public vector, not a helper's
+    // projection of the request/reply. Missing coverage is nil, while a
+    // present zero-width glyph retains its own metrics and slice index.
+    let expected = "[[0 0 120 91 10 0 10 9 0 nil] [1 1 769 65537 0 -2 3 7 -1 nil] nil]";
+    assert_eq!(eval(&mut ev, form), expected, "local registered primitive");
+    assert_eq!(eval(&mut ev, &on_worker(form)), expected, "Green worker");
+
+    let queries = state.glyph_queries.borrow();
+    assert_eq!(queries.len(), 2, "one character batch per public call");
+    let identity = neo_mono_opened(16).resolved.identity;
+    for query in queries.iter() {
+        assert_eq!(
+            query.identity, identity,
+            "retain the opened file/face identity"
+        );
+        assert_eq!(query.pixel_size.get(), 16);
+        assert_eq!(
+            query
+                .characters
+                .iter()
+                .map(|ch| ch.code())
+                .collect::<Vec<_>>(),
+            [120, 0x0301, 0x3fffff],
+            "send only the selected Emacs characters, in order",
+        );
+    }
+}
+
+#[test]
+fn font_get_glyphs_rejects_invalid_current_buffer_region_before_host_metrics() {
+    let (mut ev, state) = hosted();
+    // This display-only runtime deliberately refuses the core current-buffer
+    // subr. Bind the fixture's canonical buffer object without that dependency.
+    let buffer = ev.edit.buffers.current_buffer_id().expect("fixture buffer");
+    ev.set_variable("glyph-route-buffer", Value::make_buffer(buffer));
+    let form = r#"(let ((font (open-font (find-font (font-spec :family "Neo Mono")) 16)))
+                   (condition-case err (font-get-glyphs font 0 1)
+                     (args-out-of-range
+                      (list (car err) (eq (nth 1 err) glyph-route-buffer)
+                            (nth 2 err) (nth 3 err)))))"#;
+    let expected = "(args-out-of-range t 0 1)";
+    assert_eq!(eval(&mut ev, form), expected, "local registered primitive");
+    assert_eq!(eval(&mut ev, &on_worker(form)), expected, "Green worker");
+    assert!(
+        state.glyph_queries.borrow().is_empty(),
+        "invalid buffer bounds must fail before any metrics batch",
+    );
+}
+
+#[test]
+fn font_get_glyphs_checks_both_array_endpoint_types_before_bounds() {
+    let (mut ev, state) = hosted();
+    // The literal is 2^100; constructing it must not call the absent core expt.
+    let form = r#"(let ((font (open-font (find-font (font-spec :family "Neo Mono")) 16)))
+                   (list
+                    (mapcar (lambda (object)
+                              (list
+                               (condition-case err (font-get-glyphs font 99 'bad object)
+                                 (error err))
+                               (condition-case err (font-get-glyphs font 'first 'bad object)
+                                 (error err))))
+                            (list "x" [?x]))
+                    (let ((big 1267650600228229401496703205376))
+                      (condition-case err (font-get-glyphs font big nil "x")
+                        (wrong-type-argument
+                         (list (car err) (nth 1 err) (eq (nth 2 err) big)))))
+                    (font-get-glyphs font nil nil "")
+                    (font-get-glyphs font nil nil [])))"#;
+    let expected = "((((wrong-type-argument integerp bad) (wrong-type-argument integerp first)) \
+                     ((wrong-type-argument integerp bad) (wrong-type-argument integerp first))) \
+                    (wrong-type-argument integerp t) nil nil)";
+    assert_eq!(eval(&mut ev, form), expected, "local registered primitive");
+    assert_eq!(eval(&mut ev, &on_worker(form)), expected, "Green worker");
+    assert!(
+        state.glyph_queries.borrow().is_empty(),
+        "invalid endpoints and empty slices must not request host metrics",
+    );
+}
+
+#[test]
+fn font_get_glyphs_host_refusal_reaches_main_and_worker() {
+    let (mut ev, state) = hosted();
+    state.fail_glyphs.set(true);
+    let form = r#"(let ((font (open-font (find-font (font-spec :family "Neo Mono")) 16)))
+                   (font-get-glyphs font 0 1 "x"))"#;
+    let main = eval(&mut ev, &format!("(condition-case e {form} (error e))"));
+    assert_eq!(main, "(error \"glyph metrics closed\")");
+    assert_eq!(
+        eval(&mut ev, &on_worker(form)),
+        "(err \"glyph metrics closed\")",
+    );
+    assert_eq!(state.glyph_queries.borrow().len(), 2);
+}
+
+#[test]
+fn a_quit_during_a_workers_glyph_metrics_hop_is_delivered() {
+    use neovm_eval::test_support::authority::{
+        HostInterruptionForTest, interrupt_next_host_call_for_test,
+    };
+    let (mut ev, state) = hosted();
+    eval(
+        &mut ev,
+        r#"(setq glyph-route-font
+                  (open-font (find-font (font-spec :family "Neo Mono")) 16))"#,
+    );
+    // Open before injecting the interruption, so the next worker host hop
+    // is the glyph batch rather than font discovery/opening.
+    let form = r#"(thread-join (make-thread (lambda ()
+                   (condition-case nil
+                       (list 'answered (font-get-glyphs glyph-route-font 0 1 "x"))
+                     (quit 'quit-delivered)))))"#;
+    let expected = "(answered [[0 0 120 91 10 0 10 9 0 nil]])";
+    assert_eq!(eval(&mut ev, form), expected);
+    interrupt_next_host_call_for_test(&ev, HostInterruptionForTest::Quit);
+    assert_eq!(eval(&mut ev, form), "quit-delivered");
+    assert_eq!(eval(&mut ev, form), expected, "interruption is not sticky");
+    assert_eq!(state.glyph_queries.borrow().len(), 2);
 }
 
 /// S3b.1 class 1b-iii: per-character font resolution (`internal-char-font`,

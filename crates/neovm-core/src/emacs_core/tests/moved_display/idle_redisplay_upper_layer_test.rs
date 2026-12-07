@@ -51,6 +51,7 @@ fn resumed_tty_invalidates_idle_redisplay() {
             .current_buffer()
             .unwrap()
             .reset_unchanged_region();
+        eval.accept_all_frames_for_test();
     }));
     eval.redisplay_with_force(true).expect("redisplay");
     eval.redisplay_with_force(true).expect("redisplay");

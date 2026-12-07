@@ -340,10 +340,6 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     Self::Text | Self::Replacement(_) => 1,
                 }
             }
-
-            fn is_insertion(&self) -> bool {
-                matches!(self, Self::OverlayStrings(_))
-            }
         }
         struct RoutedRowPart<'plan> {
             start: CharPos0,
@@ -421,20 +417,50 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
         let initial_next_check = *self.face_scan.next_check_mut();
         for (index, part) in parts.into_iter().enumerate() {
             let (seg_start, seg_end) = (&part.start, &part.end);
-            let (active, next_check) = if index == 0 {
-                (active_face_state.clone(), initial_next_check)
-            } else if part.kind.is_insertion() {
-                // An insertion resolves its OWN base face per string (GNU
-                // face_for_overlay_string ignores the surrounding run), so
-                // resolving a segment face here would mint an id nothing
-                // uses. Carry the previous part's face through instead — the
-                // box-face check below still sees the row's real faces.
+            let (active, next_check) = if let RoutedRowPartKind::OverlayStrings(anchor) = part.kind
+            {
+                // An overlay insertion resolves its OWN base face per string
+                // (GNU `face_for_overlay_string` ignores the overlay's own
+                // `face` and inherits the underlying buffer/lower-overlay
+                // face). That base face can be boxed even when the overlay's
+                // `face` clears `:box` on the surrounding buffer text, so the
+                // carried buffer-segment face check below is not sufficient.
+                // Keep every boxed overlay string on the canonical
+                // affine-topology path (`DisplayStringBoxBoundaries::known(false, false)`
+                // on the fast route cannot compute GNU start/end-of-box-run).
+                for entry in anchor.strings() {
+                    let kind = if entry.after_string_p {
+                        crate::display_origin::OverlayStringKind::After
+                    } else {
+                        crate::display_origin::OverlayStringKind::Before
+                    };
+                    let origin = crate::display_origin::DisplayOrigin::OverlayString {
+                        overlay_id: entry.overlay_id,
+                        anchor_charpos: *seg_start,
+                        kind,
+                    };
+                    let base_face = face_resolution_context.resolve_display_string_base_face(
+                        origin,
+                        origin.default_base_face_policy(),
+                        None,
+                        crate::display_source_resolver::DisplayDefaultFaceInstallPolicy::ReuseInstalledDefaultFace,
+                        self.face_ids,
+                    );
+                    if base_face.face().box_type != 0 {
+                        note_route_refusal(RouteRefusal::ProbeBoxFace);
+                        self.source_render
+                            .rewind_face_cache_speculation(face_cache_mark);
+                        return PlainRowRouteOutcome::NotRouted;
+                    }
+                }
                 (
                     carried_active
                         .clone()
                         .unwrap_or_else(|| active_face_state.clone()),
                     initial_next_check,
                 )
+            } else if index == 0 {
+                (active_face_state.clone(), initial_next_check)
             } else {
                 let (_, mut resolved, next_check) = face_resolution_context
                     .resolve_routed_position_face_with_next_check(self.face_ids, *seg_start);
@@ -808,7 +834,7 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                 // in O(1) without constructing `DisplayRowGlyphSlot`s or
                 // `TextOutputSpan`s.
                 if self.source_render.content_kind()
-                    == neovm_core::window::SnapshotContentKind::TtyRowGeometryOnly
+                    == neovm_core::window::SnapshotContentKind::TTY_ROW_GEOMETRY_ONLY
                     && !plan.has_tab
                     && !plan.has_wide
                     && plan.composed.is_empty()
@@ -829,6 +855,15 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                         if last_lisp != start_lisp {
                             emitter.note_display_buffer_pos(last_lisp);
                         }
+                        let omitted_extents = self
+                            .face_ids
+                            .face_vertical_metrics(active_face_state.face_id());
+                        self.source_render.record_omitted_fast_segment(
+                            None,
+                            omitted_extents,
+                            true,
+                            self.row_build.row_geometry,
+                        );
                     }
                     self.source_render
                         .output_render()
@@ -840,6 +875,72 @@ impl<'rows, 'emit, 'surface, FS: crate::neovm_bridge::FaceServices>
                     render_position = end_pos;
                     self.progress.apply_row_position(render_position);
                     continue;
+                }
+
+                // Graphical row-geometry-only ASCII fast path (GNU
+                // `it->glyph_row == NULL`, `src/xdisp.c:10134`): for a
+                // classified single-cell ASCII segment (no tabs, wide chars,
+                // or compositions), measure exact per-face font widths and
+                // vertical metrics directly over buffer chunks without
+                // allocating `String`s, `DisplayRowGlyphSlot`s, or `Glyph`s.
+                if self.source_render.content_kind()
+                    == neovm_core::window::SnapshotContentKind::GUI_ROW_GEOMETRY_ONLY
+                    && !plan.has_tab
+                    && !plan.has_wide
+                    && plan.composed.is_empty()
+                {
+                    let seg_chars = segment.end.get().saturating_sub(segment.start.get());
+                    let start_byte = buffer.layout_char_pos_to_emacs_byte_pos(segment.start);
+                    let end_byte = buffer.layout_char_pos_to_emacs_byte_pos(segment.end);
+                    if end_byte.get().saturating_sub(start_byte.get()) == seg_chars {
+                        match self.source_render.measure_gui_ascii_segment_for_row(
+                            buffer,
+                            neovm_core::buffer::EmacsByteRange::new(start_byte, end_byte),
+                            active_face_state.face_id(),
+                            active_face_state.resolved_face(),
+                            active_face_state.metrics(),
+                            active_face_state.metrics().char_width(),
+                            render_position,
+                            self.surface.append_surface.right_edge(),
+                        ) {
+                            crate::display_row::face_state::GuiAsciiSegmentMeasure::Fit {
+                                end_pos,
+                                metrics,
+                            } => {
+                                if seg_chars > 0 {
+                                    let start_lisp = segment.start.to_lisp();
+                                    let last_lisp = CharPos0::new(segment.end.get() - 1).to_lisp();
+                                    let emitter = self.source_render.output_emitter();
+                                    emitter.note_display_buffer_pos(start_lisp);
+                                    if last_lisp != start_lisp {
+                                        emitter.note_display_buffer_pos(last_lisp);
+                                    }
+                                    let omitted_extents = metrics
+                                        .map(|m| (m.height_px(), m.ascent_px()))
+                                        .or_else(|| {
+                                            self.face_ids
+                                                .face_vertical_metrics(active_face_state.face_id())
+                                        });
+                                    self.source_render.record_omitted_fast_segment(
+                                        metrics,
+                                        omitted_extents,
+                                        true,
+                                        self.row_build.row_geometry,
+                                    );
+                                }
+                                self.source_render
+                                    .output_render()
+                                    .move_text_output_to(self.row_build.row_geometry, end_pos);
+                                render_position = end_pos;
+                                self.progress.apply_row_position(render_position);
+                                continue;
+                            }
+                            crate::display_row::face_state::GuiAsciiSegmentMeasure::Overflow => {
+                                return Err(());
+                            }
+                            crate::display_row::face_state::GuiAsciiSegmentMeasure::Fallback => {}
+                        }
+                    }
                 }
 
                 // The segment's text becomes ONE `TextRun` item and is pushed

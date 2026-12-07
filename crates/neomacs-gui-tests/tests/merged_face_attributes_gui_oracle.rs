@@ -30,7 +30,7 @@ const SCENARIO: &str = "merged-face-attributes-oracle";
 fn neomacs_binary(root: &Path) -> PathBuf {
     std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"))
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"))
 }
 
 fn linear_to_srgb_byte(c: f64) -> u8 {

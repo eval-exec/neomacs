@@ -8,7 +8,9 @@ calls together.
 ## Repeatable whole-editor workloads
 
 Use the typed performance harness when the question is whether a realistic
-editor operation became faster or slower:
+editor operation became faster or slower. Build the shipping configuration with
+`cargo xtask fresh-build --release` first; `--profile release-fast` selects the
+everyday optimized development profile and is a separate comparison arm:
 
 ```sh
 cargo xtask perf list
@@ -31,8 +33,8 @@ workload contract, collected files, and metric definitions.
 Use `perf profile` when timings show a regression but do not explain it. The
 Linux-only command samples the editor/application process tree and retains both
 raw `perf.data` and a text hotspot report below `./tmp/perf-profiles`. Prefer a
-`profiling` build, which preserves symbols without replacing the release
-binary:
+`profiling` build, which preserves symbols and inherits `release` without
+replacing the shipping binary:
 
 ```sh
 cargo xtask fresh-build --profile profiling
@@ -77,7 +79,7 @@ allocator and non-GC Rust storage without changing the measured binary:
 
 ```sh
 HEAP_REPORT_DIR=target/profiling/doom-heap-layout \
-  scripts/profile-doom-memory.sh
+  NEOMACS_BIN="$PWD/target/release/neomacs" scripts/profile-doom-memory.sh
 ```
 
 Set `SMAPS_REPORT_DIR` to retain the matching full `/proc/PID/smaps` snapshots.
@@ -95,12 +97,18 @@ the resident-memory and execution-latency effects of deferred decoding.
 
 ## Native sampling
 
-The `profiling` Cargo profile keeps release optimizations and native debug
-symbols:
+The `profiling` Cargo profile matches `release` code generation and retains function
+symbols (`debug=false`, `strip="none"`). It does not include DWARF source or inline
+information by default. Build the matching symbol-only runtime with:
 
 ```sh
-cargo build --profile profiling -p neomacs
+cargo xtask fresh-build --profile profiling
 ```
+
+For source-line attribution, build a separate diagnostic arm with
+`CARGO_PROFILE_PROFILING_DEBUG=line-tables-only cargo xtask fresh-build --profile profiling`.
+Debug information changes code generation; keep that arm out of shipping acceptance
+measurements.
 
 On Linux, record the complete process with `perf` or Samply:
 
@@ -146,7 +154,7 @@ CARGO_PROFILE_RELEASE_STRIP=none \
     --features video,jit,jemalloc-profiling
 
 RUST_LOG=warn cargo xtask fresh-build --release --skip-build \
-  --no-byte-compile --bin-dir target/jemalloc-profile/release
+  --no-byte-compile --bin-dir target/jemalloc-profile/dist
 ```
 
 TiKV jemalloc uses a private `_rjem_` symbol prefix, so its configuration
@@ -156,7 +164,7 @@ variable is `_RJEM_MALLOC_CONF`, not `MALLOC_CONF`. Enable sampling and periodic
 ```sh
 mkdir -p target/profiling
 _RJEM_MALLOC_CONF="prof:true,prof_active:true,lg_prof_sample:19,lg_prof_interval:26,stats_print:true,prof_prefix:$PWD/target/profiling/neomacs-heap" \
-  target/jemalloc-profile/release/neomacs
+  target/jemalloc-profile/dist/neomacs
 ```
 
 `stats_print:true` writes jemalloc's allocated, active, metadata, resident, and
@@ -167,7 +175,7 @@ larger than the `jeprof` in-use total.
 Analyze a dump against the exact binary that produced it:
 
 ```sh
-jeprof --inuse_space --text target/jemalloc-profile/release/neomacs \
+jeprof --inuse_space --text target/jemalloc-profile/dist/neomacs \
   target/profiling/neomacs-heap.<pid>.<sequence>.heap
 ```
 
@@ -184,12 +192,12 @@ retains substantially less resident memory after Doom startup. Set
 `MIMALLOC_ARENA_EAGER_COMMIT=2` to restore mimalloc's upstream eager-commit
 policy for workloads that prefer its small startup-time advantage.
 
-After a release fresh build, compare commit-on-demand with mimalloc's Linux
+After a distribution fresh build, compare commit-on-demand with mimalloc's Linux
 eager-commit behavior against the same installed Doom configuration:
 
 ```sh
 cargo xtask fresh-build --release
-scripts/profile-doom-memory.sh
+NEOMACS_BIN="$PWD/target/release/neomacs" scripts/profile-doom-memory.sh
 ```
 
 The harness interleaves five runs of each mode, waits for its readiness marker
@@ -218,7 +226,7 @@ A/B pairs:
 ```sh
 RUNS=20 SETTLE_SECONDS=0 MAX_STARTUP_REGRESSION_PCT=5 \
   REPORT=target/profiling/doom-startup.tsv \
-  scripts/profile-doom-memory.sh
+  NEOMACS_BIN="$PWD/target/release/neomacs" scripts/profile-doom-memory.sh
 ```
 
 For interpreter opcode frequencies, use the existing zero-default-overhead VM

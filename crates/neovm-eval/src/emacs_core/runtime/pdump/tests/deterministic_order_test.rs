@@ -758,6 +758,17 @@ fn coding_registry_dump_retains_detached_attrs_and_escaped_alias_head() {
     use neovm_value::value::{eq_value, list_to_vec};
 
     let mut eval = Context::new(crate::test_utils::unit_runtime());
+    // Bare unit Context has only the five C charsets; install Latin explicitly
+    // (mule-conf.el:118) for the fixture's charset list.
+    let mut latin_args = vec![Value::NIL; 17];
+    latin_args[0] = Value::symbol("latin-iso8859-1");
+    latin_args[1] = Value::fixnum(1);
+    latin_args[2] = Value::vector(vec![Value::fixnum(32), Value::fixnum(127)]);
+    latin_args[5] = Value::fixnum(65);
+    latin_args[7] = Value::fixnum(129);
+    latin_args[11] = Value::fixnum(160);
+    neovm_text::emacs_core::charset::builtin_define_charset_internal(latin_args)
+        .expect("define Latin charset for bare-context coding fixture");
     let base = intern("pdump-shared-coding");
     let alias = intern("pdump-shared-old-alias");
     let marker = intern(":pdump-spec-marker");

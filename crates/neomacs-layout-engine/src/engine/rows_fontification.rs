@@ -110,10 +110,11 @@ impl RowsFontificationDemand {
             window_point,
         ) {
             Ok(outcome) => outcome,
-            Err(error) => {
-                // Identical error policy to the legacy layout bridge. The
-                // observer independently rejects this incomplete observation.
-                tracing::debug!("ensure_fontified_rust: fontification error: {:?}", error);
+            Err(flow) => {
+                // Non-local exit (throw / top-level from GNU `dsafe_call1`):
+                // defer to the enclosing redisplay transaction or synchronous
+                // layout query so the frame walk unwinds immediately.
+                ctx.defer_redisplay_hook_flow(flow);
                 RedisplayFontificationOutcome::CallbacksUnchanged
             }
         }

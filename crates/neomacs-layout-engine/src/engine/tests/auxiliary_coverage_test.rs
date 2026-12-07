@@ -14,9 +14,7 @@ use super::*;
 use neomacs_display_protocol::scroll_coverage::{AuxiliaryScrollCoverage, ScrollCoverage};
 use neomacs_display_protocol::{DisplayWindowId, PresentationId};
 use neovm_core::emacs_core::eval::keyboard::KeyEvent;
-use neovm_core::emacs_core::eval::{
-    DisplayMaintenanceOutcome, DisplayMaintenancePublication, RedisplayHookPolicyGuard,
-};
+use neovm_core::emacs_core::eval::{DisplayMaintenanceOutcome, DisplayMaintenancePublication};
 use neovm_core::window::{DisplayFrameExt, DisplayFrameManagerExt, FrameId, WindowId};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -261,7 +259,6 @@ fn assert_coverage_content_equivalent(aux: &ScrollCoverage, forced: &ScrollCover
 
 #[test]
 fn auxiliary_prefix_matches_forced_redisplay_export_content() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     // Run the twin fixtures sequentially so only one Context heap is installed
     // on this thread at a time.
     let aux_snapshots: Vec<ScrollCoverage> = {
@@ -316,7 +313,6 @@ fn auxiliary_prefix_matches_forced_redisplay_export_content() {
 
 #[test]
 fn command_boundary_service_publishes_auxiliary_coverage_without_logical_redisplay() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut fix = AuxFixture::new(None);
     let initial_producers = fix.producer_calls.get();
     let initial_pre = fix.pre_count();
@@ -358,7 +354,6 @@ fn command_boundary_service_publishes_auxiliary_coverage_without_logical_redispl
 
 #[test]
 fn auxiliary_refuses_unactivated_latest_seal_then_publishes_on_activation() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut fix = AuxFixture::new(None);
     let first_active = fix
         .eval
@@ -444,7 +439,6 @@ fn auxiliary_refuses_unactivated_latest_seal_then_publishes_on_activation() {
 
 #[test]
 fn refused_base_quiesces_bounded_idle_maintenance_calls() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut fix = AuxFixture::new(None);
     fix.drain_worker_prefix(4);
     // Exhaust further worker targets for this window without erasing its
@@ -483,7 +477,6 @@ fn refused_base_quiesces_bounded_idle_maintenance_calls() {
 
 #[test]
 fn in_place_display_spec_mutation_withdraws_published_auxiliary_coverage() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut fix = AuxFixture::new(None);
     fix.drain_worker_prefix(4);
     fix.eval
@@ -524,7 +517,6 @@ fn in_place_display_spec_mutation_withdraws_published_auxiliary_coverage() {
 
 #[test]
 fn auxiliary_refuses_source_point_overlay_fontset_media_topology_placement_and_display_var() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let cases: &[(&str, fn(&mut AuxFixture))] = &[
         ("source", |fix| {
             fix.eval.eval_str("(insert \"X\")").unwrap();
@@ -610,7 +602,6 @@ fn auxiliary_refuses_source_point_overlay_fontset_media_topology_placement_and_d
 
 #[test]
 fn auxiliary_publishes_self_closed_offscreen_new_face_in_v2() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     // Apply a face with a distinct foreground/height ONLY on offscreen lines
     // (never visible in the initial base viewport). Under Aux v1 strict-subset
     // this was refused (blocking every rich/syntax-highlighted buffer); Aux v2
@@ -689,7 +680,6 @@ fn auxiliary_publishes_self_closed_offscreen_new_face_in_v2() {
 
 #[test]
 fn auxiliary_refuses_conflicting_base_face_binding() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut fix = AuxFixture::new(None);
     fix.drain_worker_prefix(8);
     // Inject a genuine conflict on a body FaceId shared between the sealed base
@@ -728,7 +718,6 @@ fn auxiliary_refuses_conflicting_base_face_binding() {
 
 #[test]
 fn own_late_chrome_base_refuses_auxiliary_and_withdraws_without_dropping_pages() {
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let line = "agent shell body line\n";
     let (mut eval, frame, _, window) = incr_editing_frame(&line.repeat(200), 800, 600);
     let other_buffer = eval.buffer_manager_mut().create_buffer("aux-sibling-clean");
@@ -895,7 +884,6 @@ fn own_late_chrome_base_refuses_auxiliary_and_withdraws_without_dropping_pages()
 
 #[test]
 fn tty_physical_redraw_does_not_refuse_gui_auxiliary_publication() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let mut fix = AuxFixture::new(None);
     // Real GUI startup leaves a TTY physical-redraw request on the initial
     // terminal frame that GUI renderers never drain via
@@ -939,8 +927,70 @@ fn tty_physical_redraw_does_not_refuse_gui_auxiliary_publication() {
 }
 
 #[test]
+fn undisplayed_buffer_text_mark_does_not_refuse_gui_auxiliary_publication() {
+    let mut fix = AuxFixture::new(None);
+    // An undisplayed buffer (e.g. `*Messages*` or a hidden buffer after
+    // `bset_update_mode_line`) stays in `redisplay_text` after visible frames
+    // accept display, because `note_gnu_frame_display_accepted` only clears
+    // roots shown in accepted windows. That undisplayed mark carries zero
+    // display debt on visible frames and must not refuse auxiliary coverage.
+    let hidden = fix
+        .eval
+        .buffer_manager_mut()
+        .create_buffer(" *aux-hidden-messages*");
+    fix.eval.gnu_mark_buffer_mode_line(hidden);
+    fix.eval.redisplay().unwrap();
+    assert_eq!(
+        fix.eval
+            .auxiliary_redisplay_readiness(fix.eval.redisplay_generation()),
+        Ok(()),
+        "undisplayed buffer in redisplay_text must not refuse auxiliary readiness"
+    );
+    fix.drain_worker_prefix(4);
+    let prepared = match fix
+        .engine
+        .borrow_mut()
+        .prepare_auxiliary_scroll_coverage(&fix.eval)
+    {
+        AuxiliaryPreparation::Ready(prepared) => prepared,
+        AuxiliaryPreparation::NoChange => {
+            panic!("expected Ready auxiliary publication, got NoChange")
+        }
+        AuxiliaryPreparation::Refused(refusal) => {
+            panic!("undisplayed buffer must not refuse GUI auxiliary publication: {refusal:?}")
+        }
+    };
+    fix.engine
+        .borrow_mut()
+        .commit_auxiliary_scroll_coverage(prepared);
+    assert!(
+        fix.engine
+            .borrow()
+            .published_scroll_coverage(fix.frame, fix.owner)
+            .is_some(),
+        "GUI auxiliary publication must commit despite undisplayed buffer text mark"
+    );
+
+    // By contrast, marking the DISPLAYED buffer's text MUST still refuse with
+    // PendingTextTargets.
+    let displayed = fix
+        .eval
+        .frame_manager()
+        .get(fix.frame)
+        .and_then(|frame| frame.find_window(frame.selected_window))
+        .and_then(neovm_core::window::Window::buffer_id)
+        .expect("displayed buffer");
+    fix.eval.gnu_mark_buffer_redisplay(displayed);
+    assert_eq!(
+        fix.eval
+            .auxiliary_redisplay_readiness(fix.eval.redisplay_generation()),
+        Err(neovm_core::emacs_core::eval::AuxiliaryRedisplayRefusal::PendingTextTargets),
+        "displayed buffer text mark must still refuse auxiliary publication"
+    );
+}
+
+#[test]
 fn auxiliary_export_reuses_unchanged_window_surface_and_short_circuits_duplicate_publish() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let line = "ordinary offscreen auxiliary line\n";
     let (mut eval, frame, _, window) = incr_editing_frame(&line.repeat(200), 800, 600);
     let other_buffer = eval.buffer_manager_mut().create_buffer("aux-reuse-sibling");
@@ -1132,7 +1182,6 @@ fn auxiliary_export_reuses_unchanged_window_surface_and_short_circuits_duplicate
 
 #[test]
 fn auxiliary_only_window_does_not_renew_after_prepared_page_eviction() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let line = "ordinary offscreen auxiliary eviction line\n";
     let (mut eval, frame, _, window) = incr_editing_frame(&line.repeat(200), 800, 600);
     let other_buffer = eval.buffer_manager_mut().create_buffer("aux-evict-sibling");

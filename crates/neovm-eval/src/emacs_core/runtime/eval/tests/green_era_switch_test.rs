@@ -365,7 +365,7 @@ fn l67b_b43_sleep_for_lets_parallel_owners_run_and_resumes_after() {
             }
             // Give main a moment to enter OS sleep-for, then take a serial turn.
             std::thread::sleep(Duration::from_millis(15));
-            let (grant, lend) = port.request_turn().ok().expect("peer granted during sleep");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("peer granted during sleep");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("peer begins serial turn");
@@ -420,7 +420,7 @@ fn l67b_b43_all_baton_threads_blocked_on_mutex_unlocked_by_parallel_owner_no_dea
             // DeadlockVerdict::Blocked without QD2.
             std::thread::sleep(Duration::from_millis(25));
             let (grant, lend) = port
-                .request_turn()
+                .request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test())
                 .ok()
                 .expect("peer granted while all Baton threads blocked");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
@@ -578,7 +578,7 @@ fn l67b_b43_two_baton_threads_woken_together_send_one_coalesced_baton_request() 
                 std::thread::yield_now();
             }
             std::thread::sleep(Duration::from_millis(25));
-            let (grant, lend) = port.request_turn().ok().expect("peer granted");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("peer granted");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("peer begins");
@@ -1381,7 +1381,7 @@ fn l67b_b44_inhibited_gc_in_era_does_not_end_interval_or_stop_keeper() {
 }
 
 /// b4.4 Row 1 (plan §4): explicit `(garbage-collect)` via both the subr and
-/// the bytecode VM (`builtin_garbage_collect_shared`) inside an open era routes
+/// the bytecode VM's native entry inside an open era routes
 /// through `ActiveWorldSeat::exit` -> `Control::collect_era_interval` ->
 /// `ParkedWorldSeat::enter`. The keeper collects BEFORE a queued parallel owner
 /// runs, re-lends the World to the Baton group at ring HEAD (so the caller
@@ -1506,7 +1506,7 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
             );
             assert_eq!(eval(main, "b44-peer-ran"), "nil");
 
-            // 2. Bytecode `(garbage-collect)` (`builtin_garbage_collect_shared`):
+            // 2. Bytecode `(garbage-collect)` uses the same native entry:
             //    same guarantees.
             let stats2 = main
                 .eval_str(r#"(funcall (make-byte-code 0 "\300\040\207" [garbage-collect] 1))"#)

@@ -39,13 +39,13 @@ const PRELUDE: &str = r####"
 (require 'etaf-video-studio)
 
 (defun neomacs-vs-wait (buffer)
-  "Wait until BUFFER has no pending CLI request and settle the last reply."
+  "Wait until BUFFER's CLI callbacks have completed, or signal on timeout."
   (with-current-buffer buffer
     (let ((end (+ (float-time) 10)))
-      (while (and (< (float-time) end)
-                  (> (plist-get (etaf-video-studio-state) :pending) 0))
-        (accept-process-output nil 0.05)))
-    (sleep-for 0.2)))
+      (while (> (plist-get (etaf-video-studio-state) :pending) 0)
+        (when (>= (float-time) end)
+          (error "Video studio CLI callbacks did not complete"))
+        (accept-process-output nil 0.05)))))
 
 (defun neomacs-vs-facts ()
   "Return the studio's public state compactly."
@@ -100,8 +100,9 @@ fn oracle() -> CachedMelpaOracle {
 #[test]
 fn etaf_video_studio_behavior_batch() {
     let cases = vec![
-        // Opening a project runs the list/status protocol, adopts the
-        // project, selects its first clip, and reports the settled state.
+        // Finish the empty studio's initial list before opening a project.
+        // Concurrent list/status replies can legitimately issue another
+        // status request when the project is adopted before the list reply.
         ParityBatchCase::value(
             "open_project_state",
             r####"
@@ -109,9 +110,12 @@ fn etaf_video_studio_behavior_batch() {
        (process-environment
         (cons (concat "NEOMACS_VS_LOG=" log) process-environment))
        (etaf-video-studio-executable neomacs-vs-cli)
-       (buffer (etaf-video-studio-open "/tmp/neomacs-video-studio-probe")))
+       (buffer (etaf-video-studio-open)))
   (unwind-protect
       (progn
+        (neomacs-vs-wait buffer)
+        (with-current-buffer buffer
+          (etaf-video-studio-open-project "/tmp/neomacs-video-studio-probe"))
         (neomacs-vs-wait buffer)
         (let ((opened (with-current-buffer buffer (neomacs-vs-facts))))
           (with-current-buffer buffer
@@ -124,6 +128,27 @@ fn etaf_video_studio_behavior_batch() {
 "####,
             expect![[
                 r#"OK ((:project (:id "video-1" :title "Probe" :revision 2 :directory "/tmp/neomacs-video-XXXXXX-probe" :undo nil :redo nil) :projects 0 :clips 1 :captions 1 :pane properties :clip-index 0 :pending 0 :message "已刷新。") (:project (:id "video-1" :title "Probe" :revision 2 :directory "/tmp/neomacs-video-XXXXXX-probe" :undo nil :redo nil) :projects 0 :clips 1 :captions 1 :pane properties :clip-index 0 :pending 0 :message "素材文件不存在：/tmp/neomacs-video-XXXXXX-clip.mp4") ("video-project list --json" "video-project status /tmp/neomacs-video-XXXXXX-probe --json" "video-project list --json" "video-project status /tmp/neomacs-video-XXXXXX-probe --json"))"#
+            ]],
+        ),
+        // Keep the combined open(PROJECT) entry point covered without
+        // imposing an order on its concurrent initial CLI replies.
+        ParityBatchCase::value(
+            "open_project_argument_state",
+            r####"
+(let* ((log (make-temp-file "neomacs-vs-log-"))
+       (process-environment
+        (cons (concat "NEOMACS_VS_LOG=" log) process-environment))
+       (etaf-video-studio-executable neomacs-vs-cli)
+       (buffer (etaf-video-studio-open "/tmp/neomacs-video-studio-probe")))
+  (unwind-protect
+      (progn
+        (neomacs-vs-wait buffer)
+        (with-current-buffer buffer (neomacs-vs-facts)))
+    (with-current-buffer buffer
+      (ignore-errors (etaf-video-studio-close)))))
+"####,
+            expect![[
+                r#"OK (:project (:id "video-1" :title "Probe" :revision 2 :directory "/tmp/neomacs-video-XXXXXX-probe" :undo nil :redo nil) :projects 0 :clips 1 :captions 1 :pane properties :clip-index 0 :pending 0 :message "已刷新。")"#
             ]],
         ),
         // Closing releases the buffer; state, close and refresh then report
@@ -148,8 +173,8 @@ fn etaf_video_studio_behavior_batch() {
                 r#"OK (nil (user-error "Not an etaf-video-studio buffer") (user-error "Not an etaf-video-studio buffer") (user-error "Not an etaf-video-studio buffer"))"#
             ]],
         ),
-        // A CLI error reply is surfaced as the studio status message and no
-        // project is adopted.
+        // Complete the initial list before requesting a missing project so
+        // that a later list reply cannot overwrite the CLI error message.
         ParityBatchCase::value(
             "missing_project_report",
             r####"
@@ -157,9 +182,12 @@ fn etaf_video_studio_behavior_batch() {
        (process-environment
         (cons (concat "NEOMACS_VS_LOG=" log) process-environment))
        (etaf-video-studio-executable neomacs-vs-cli)
-       (buffer (etaf-video-studio-open "/tmp/neomacs-video-studio-missing")))
+       (buffer (etaf-video-studio-open)))
   (unwind-protect
       (progn
+        (neomacs-vs-wait buffer)
+        (with-current-buffer buffer
+          (etaf-video-studio-open-project "/tmp/neomacs-video-studio-missing"))
         (neomacs-vs-wait buffer)
         (list (with-current-buffer buffer (neomacs-vs-facts))
               (neomacs-vs-lines log)))

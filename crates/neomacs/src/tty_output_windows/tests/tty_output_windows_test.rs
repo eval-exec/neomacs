@@ -23,8 +23,10 @@ fn legacy_palette_preserves_defaults_and_realized_inverse_colors() {
     assert_eq!(legacy_attributes(&attrs, 0x17), 0x17);
     attrs.inverse = true;
     assert_eq!(legacy_attributes(&attrs, 0x17), 0x71);
-    attrs.fg = Some(TerminalColor::Indexed(1)); // ANSI red -> native red bit4.
-    attrs.bg = Some(TerminalColor::Indexed(4)); // ANSI blue -> native blue bit1.
+    // With `lisp/term/w32console.el`, legacy non-VTP indices are already VGA
+    // BGR (red=4, blue=1), matching GNU `w32_face_attributes` (w32console.c:854-858).
+    attrs.fg = Some(TerminalColor::Indexed(4)); // VGA red -> 0x04
+    attrs.bg = Some(TerminalColor::Indexed(1)); // VGA blue -> 0x10
     assert_eq!(legacy_attributes(&attrs, 0x17), 0x14);
     attrs.fg = Some(TerminalColor::Indexed(256));
     assert_eq!(legacy_attributes(&attrs, 0x17), 0x11);

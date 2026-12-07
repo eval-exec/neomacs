@@ -11,7 +11,7 @@ fn holding_shift_across_right_keys_extends_the_visible_region() {
     let root = neomacs_infra::crate_root!().join("../..");
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let artifacts = root.join(format!(
         "tmp/neomacs-gui-tests/shift-selection-{}",
         std::process::id()

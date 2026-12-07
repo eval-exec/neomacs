@@ -452,8 +452,7 @@ impl Context {
     /// Whether this owner can reach a popup/tooltip display host: either main
     /// holds the host directly or a Green worker is inside a hosted session.
     pub fn has_popup_host_route(&self) -> bool {
-        self.display_host.is_some()
-            || (self.is_green_worker_owner() && self.in_hosted_green_session())
+        self.has_hosted_display_session()
     }
 
     /// Query `popup_menu_visible_rows` wherever the display host lives.
@@ -463,11 +462,15 @@ impl Context {
         y: f32,
         entry_count: usize,
     ) -> Result<Option<usize>, Flow> {
-        if let Some(host) = self.display_host.as_deref() {
-            return Ok(host.popup_menu_visible_rows(x, y, entry_count));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(self
+                    .local_display_host_ref()
+                    .expect("LocalMain has host")
+                    .popup_menu_visible_rows(x, y, entry_count));
+            }
+            super::HostRouteTier::NoHost => return Ok(None),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         match self.green_host_popup(PopupHostRequest::PopupMenuVisibleRows {
             x_bits: x.to_bits(),
@@ -487,11 +490,15 @@ impl Context {
 
     /// Query `owns_native_menu_tooltips` wherever the display host lives.
     pub fn owns_native_menu_tooltips_host(&mut self) -> Result<bool, Flow> {
-        if let Some(host) = self.display_host.as_deref() {
-            return Ok(host.owns_native_menu_tooltips());
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(false);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(self
+                    .local_display_host_ref()
+                    .expect("LocalMain has host")
+                    .owns_native_menu_tooltips());
+            }
+            super::HostRouteTier::NoHost => return Ok(false),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         match self.green_host_popup(PopupHostRequest::OwnsNativeMenuTooltips)? {
             PopupHostReply::OwnsNativeMenuTooltips(owns) => Ok(owns),
@@ -512,11 +519,12 @@ impl Context {
         &mut self,
         menu: PopupMenuRequest,
     ) -> Result<Option<Result<(), String>>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(Some(host.show_popup_menu(menu)));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(self.with_local_display_host(|_ctx, host| host.show_popup_menu(menu)));
+            }
+            super::HostRouteTier::NoHost => return Ok(None),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         let encoded =
             crate::host_effect::encoded::encode(&PopupMenuRequestWire::from_request(menu))
@@ -533,11 +541,12 @@ impl Context {
         &mut self,
         token: MenuToken,
     ) -> Result<Option<Result<(), String>>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(Some(host.hide_popup_menu(token)));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(self.with_local_display_host(|_ctx, host| host.hide_popup_menu(token)));
+            }
+            super::HostRouteTier::NoHost => return Ok(None),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         match self.green_host_popup(PopupHostRequest::HidePopupMenu {
             session: token.session,
@@ -556,11 +565,14 @@ impl Context {
         frame_id: FrameId,
         request: TooltipRequest,
     ) -> Result<Option<Result<(), String>>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(Some(host.show_tooltip(frame_id, request)));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(
+                    self.with_local_display_host(|_ctx, host| host.show_tooltip(frame_id, request))
+                );
+            }
+            super::HostRouteTier::NoHost => return Ok(None),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         let encoded =
             crate::host_effect::encoded::encode(&ShowTooltipRequestWire::from_request(request))
@@ -578,11 +590,12 @@ impl Context {
     /// Dismiss any active tooltip on whichever owner holds the display host.
     /// Returns `Ok(None)` when unhosted; `Ok(Some(res))` when hosted.
     pub fn hide_tooltip_host(&mut self) -> Result<Option<Result<bool, String>>, Flow> {
-        if let Some(host) = self.display_host.as_deref_mut() {
-            return Ok(Some(host.hide_tooltip()));
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(self.with_local_display_host(|_ctx, host| host.hide_tooltip()));
+            }
+            super::HostRouteTier::NoHost => return Ok(None),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         match self.green_host_popup(PopupHostRequest::HideTooltip)? {
             PopupHostReply::Hidden(hidden) => Ok(Some(Ok(hidden))),
@@ -593,11 +606,15 @@ impl Context {
 
     /// Query `tooltip_generation` wherever the display host lives.
     pub fn tooltip_generation_host(&mut self) -> Result<Option<TooltipGeneration>, Flow> {
-        if let Some(host) = self.display_host.as_deref() {
-            return Ok(host.tooltip_generation());
-        }
-        if !(self.is_green_worker_owner() && self.in_hosted_green_session()) {
-            return Ok(None);
+        match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => {
+                return Ok(self
+                    .local_display_host_ref()
+                    .expect("LocalMain has host")
+                    .tooltip_generation());
+            }
+            super::HostRouteTier::NoHost => return Ok(None),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         match self.green_host_popup(PopupHostRequest::TooltipGeneration)? {
             PopupHostReply::TooltipGeneration(generation) => {

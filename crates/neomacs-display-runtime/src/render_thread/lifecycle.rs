@@ -18,70 +18,32 @@ struct PhysicalMonitorSizes {
     /// `XDisplayWidthMM`/`XDisplayHeightMM` when an XRandR output such as Xvfb
     /// reports 0 mm, matching GNU `src/xfns.c:5863-5887`).
     screen_fallback: Option<(i32, i32)>,
+    /// Primary monitor native ID reported by XRandR (`XRRGetOutputPrimary`).
+    #[cfg(target_os = "linux")]
+    primary_native_id: Option<u64>,
+    /// Active X11 EWMH workarea state (`_GTK_WORKAREAS_D<n>` / `_NET_WORKAREA`).
+    #[cfg(target_os = "linux")]
+    x11_workareas: Option<super::x11_monitors::X11WorkareaState>,
 }
 
 #[cfg(target_os = "linux")]
-fn query_x11_monitor_mm() -> PhysicalMonitorSizes {
-    query_x11_monitor_mm_on(None)
+fn physical_sizes_from_x11_meta(
+    meta: super::x11_monitors::X11MonitorMetadata,
+) -> PhysicalMonitorSizes {
+    PhysicalMonitorSizes {
+        by_native_id: meta.by_native_id,
+        screen_fallback: meta.screen_fallback,
+        primary_native_id: meta.primary_crtc,
+        x11_workareas: Some(meta.workareas),
+    }
 }
 
 #[cfg(target_os = "linux")]
 fn query_x11_monitor_mm_on(display_name: Option<&std::ffi::CStr>) -> PhysicalMonitorSizes {
-    use std::ptr;
-    use x11_dl::{xlib, xrandr};
-
-    let mut result = PhysicalMonitorSizes::default();
-    let Ok(xlib) = xlib::Xlib::open() else {
-        return result;
-    };
-    let name_ptr = display_name.map_or(ptr::null(), |name| name.as_ptr());
-    // SAFETY: owns a dedicated short-lived X11 display connection closed before return.
-    let display = unsafe { (xlib.XOpenDisplay)(name_ptr) };
-    if display.is_null() {
-        return result;
-    }
-
-    unsafe {
-        let screen = (xlib.XDefaultScreen)(display);
-        let screen_w_mm = (xlib.XDisplayWidthMM)(display, screen);
-        let screen_h_mm = (xlib.XDisplayHeightMM)(display, screen);
-        if screen_w_mm > 0 && screen_h_mm > 0 {
-            result.screen_fallback = Some((screen_w_mm, screen_h_mm));
-        }
-
-        if let Ok(xrr) = xrandr::Xrandr::open() {
-            let root = (xlib.XRootWindow)(display, screen);
-            let res = (xrr.XRRGetScreenResourcesCurrent)(display, root);
-            if !res.is_null() {
-                let noutput = (*res).noutput.max(0) as usize;
-                let outputs = if !(*res).outputs.is_null() && noutput > 0 {
-                    std::slice::from_raw_parts((*res).outputs, noutput)
-                } else {
-                    &[]
-                };
-                for &output in outputs {
-                    let info = (xrr.XRRGetOutputInfo)(display, res, output);
-                    if !info.is_null() {
-                        let crtc = (*info).crtc;
-                        let w_mm = (*info).mm_width;
-                        let h_mm = (*info).mm_height;
-                        if crtc != 0 && w_mm > 0 && h_mm > 0 {
-                            result
-                                .by_native_id
-                                .entry(crtc as u64)
-                                .or_insert((w_mm as i32, h_mm as i32));
-                        }
-                        (xrr.XRRFreeOutputInfo)(info);
-                    }
-                }
-                (xrr.XRRFreeScreenResources)(res);
-            }
-        }
-
-        (xlib.XCloseDisplay)(display);
-    }
-
-    result
+    let display_str = display_name.and_then(|name| name.to_str().ok());
+    physical_sizes_from_x11_meta(super::x11_monitors::query_x11_monitor_metadata_once(
+        display_str,
+    ))
 }
 
 #[cfg(target_os = "linux")]
@@ -187,14 +149,26 @@ pub(super) fn query_macos_monitor_mm(native_id: u64) -> Option<(i32, i32)> {
     }
 }
 
-fn query_physical_monitor_sizes(event_loop: &dyn ActiveEventLoop) -> PhysicalMonitorSizes {
+fn query_physical_monitor_sizes(
+    event_loop: &dyn ActiveEventLoop,
+    #[cfg(target_os = "linux")] x11_tracker: Option<
+        &mut Option<super::x11_monitors::X11MonitorTracker>,
+    >,
+) -> PhysicalMonitorSizes {
     #[cfg(target_os = "linux")]
     {
         use winit::platform::wayland::ActiveEventLoopExtWayland;
         if event_loop.is_wayland() {
             query_wayland_monitor_mm()
+        } else if let Some(slot) = x11_tracker {
+            if slot.is_none() {
+                *slot = super::x11_monitors::X11MonitorTracker::connect(None);
+            }
+            slot.as_mut()
+                .map(|tracker| physical_sizes_from_x11_meta(tracker.metadata_snapshot()))
+                .unwrap_or_default()
         } else {
-            query_x11_monitor_mm()
+            query_x11_monitor_mm_on(None)
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -270,6 +244,19 @@ impl RenderApp {
     pub(super) fn collect_monitor_snapshot(
         event_loop: &dyn ActiveEventLoop,
     ) -> Vec<crate::thread_comm::MonitorInfo> {
+        Self::collect_monitor_snapshot_with_tracker(
+            event_loop,
+            #[cfg(target_os = "linux")]
+            None,
+        )
+    }
+
+    fn collect_monitor_snapshot_with_tracker(
+        event_loop: &dyn ActiveEventLoop,
+        #[cfg(target_os = "linux")] x11_tracker: Option<
+            &mut Option<super::x11_monitors::X11MonitorTracker>,
+        >,
+    ) -> Vec<crate::thread_comm::MonitorInfo> {
         #[cfg(target_os = "macos")]
         {
             let monitors = super::macos_monitors::collect_macos_monitors();
@@ -279,8 +266,19 @@ impl RenderApp {
         }
         let handles: Vec<_> = event_loop.available_monitors().collect();
         let monitor_count = handles.len();
-        let physical = query_physical_monitor_sizes(event_loop);
-        let mut monitors = Vec::with_capacity(monitor_count);
+        let physical = query_physical_monitor_sizes(
+            event_loop,
+            #[cfg(target_os = "linux")]
+            x11_tracker,
+        );
+        let winit_primary_id = event_loop.primary_monitor().map(|m| m.native_id());
+        #[cfg(target_os = "linux")]
+        let preferred_primary_id = winit_primary_id.or(physical.primary_native_id);
+        #[cfg(not(target_os = "linux"))]
+        let preferred_primary_id = winit_primary_id;
+
+        let mut monitors: Vec<(u64, crate::thread_comm::MonitorInfo)> =
+            Vec::with_capacity(monitor_count);
         for monitor in handles {
             let pos = monitor.position().unwrap_or_default();
             let Some(mode) = monitor.current_video_mode() else {
@@ -289,26 +287,53 @@ impl RenderApp {
             let size = mode.size();
             let scale = monitor.scale_factor();
             let name = monitor.name().map(|name| name.into_owned());
+            let native_id = monitor.native_id();
             let (width_mm, height_mm) = resolve_monitor_mm(
                 &physical,
-                monitor.native_id(),
+                native_id,
                 monitor_count,
                 size.width,
                 size.height,
                 scale,
             );
-            monitors.push(crate::thread_comm::MonitorInfo {
-                x: pos.x,
-                y: pos.y,
-                width: size.width as i32,
-                height: size.height as i32,
-                workarea: None,
-                scale,
-                width_mm,
-                height_mm,
-                name,
-            });
+            monitors.push((
+                native_id,
+                crate::thread_comm::MonitorInfo {
+                    x: pos.x,
+                    y: pos.y,
+                    width: size.width as i32,
+                    height: size.height as i32,
+                    workarea: None,
+                    scale,
+                    width_mm,
+                    height_mm,
+                    name,
+                },
+            ));
         }
+
+        // Put the primary monitor first, matching GNU Emacs
+        // `make_monitor_attribute_list` (`src/frame.c:7176-7183`).
+        if let Some(primary_id) = preferred_primary_id
+            && let Some(primary_idx) = monitors.iter().position(|(id, _)| *id == primary_id)
+            && primary_idx > 0
+        {
+            let primary = monitors.remove(primary_idx);
+            monitors.insert(0, primary);
+        }
+
+        let mut monitors: Vec<crate::thread_comm::MonitorInfo> =
+            monitors.into_iter().map(|(_, info)| info).collect();
+
+        #[cfg(target_os = "linux")]
+        if let Some(ref workareas) = physical.x11_workareas {
+            for (idx, monitor) in monitors.iter_mut().enumerate() {
+                let geom = [monitor.x, monitor.y, monitor.width, monitor.height];
+                monitor.workarea =
+                    super::x11_monitors::resolve_x11_monitor_workarea(geom, idx == 0, workareas);
+            }
+        }
+
         monitors
     }
 
@@ -317,13 +342,26 @@ impl RenderApp {
         event_loop: &dyn ActiveEventLoop,
         emit_change_event: bool,
     ) {
-        let snapshot = Self::collect_monitor_snapshot(event_loop);
+        let snapshot = Self::collect_monitor_snapshot_with_tracker(
+            event_loop,
+            #[cfg(target_os = "linux")]
+            Some(&mut self.x11_monitor_tracker),
+        );
         let had_snapshot = self.monitors_populated;
         let changed = !had_snapshot || self.last_monitor_snapshot != snapshot;
 
         if !changed {
             return;
         }
+
+        #[cfg(target_os = "linux")]
+        let notify_monitors_changed = had_snapshot
+            && super::x11_monitors::monitor_topology_changed(
+                &self.last_monitor_snapshot,
+                &snapshot,
+            );
+        #[cfg(not(target_os = "linux"))]
+        let notify_monitors_changed = had_snapshot;
 
         self.last_monitor_snapshot = snapshot.clone();
         self.monitors_populated = true;
@@ -349,7 +387,9 @@ impl RenderApp {
             false
         };
 
-        if (emit_change_event && had_snapshot) || (shared_was_empty && !snapshot.is_empty()) {
+        if (emit_change_event && notify_monitors_changed)
+            || (shared_was_empty && !snapshot.is_empty())
+        {
             self.comms
                 .send_input(InputEvent::MonitorsChanged { monitors: snapshot });
         }
@@ -1595,6 +1635,7 @@ mod monitor_mm_tests {
         let mut physical = PhysicalMonitorSizes {
             by_native_id: HashMap::from([(42, (527, 296))]),
             screen_fallback: Some((325, 203)),
+            ..Default::default()
         };
 
         // Per-monitor OS size takes precedence over screen fallback and DPI estimate.

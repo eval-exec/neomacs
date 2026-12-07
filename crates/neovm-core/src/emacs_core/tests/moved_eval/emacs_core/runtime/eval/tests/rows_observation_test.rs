@@ -223,7 +223,7 @@ impl crate::emacs_core::display_host::DisplayHost for RefusingHost {
 fn rows_observation_any_display_host_refuses_without_host_entry() {
     let (mut context, frame) = ready();
     let epoch = context.begin_static_rows_observation(frame).unwrap();
-    context.display_host = Some(Box::new(RefusingHost));
+    context.set_display_host(Box::new(RefusingHost));
     assert!(matches!(
         context.begin_static_rows_observation(frame),
         Err(RowsObservationRefusal::DisplayHostInstalled)

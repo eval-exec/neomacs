@@ -114,10 +114,19 @@ pub(crate) unsafe fn recover_transferred_source(
 /// Value keeps the reference-free shell and does not name `Baton`. This is
 /// the same split as [`ParallelHeapEraWorldExt`]: the era type is value-layer
 /// data, and admitting it needs this World's keeper.
+///
+/// The body MUST drain retired owner cons reserves and return the resulting
+/// [`neovm_value::tagged::gc::OwnerReservesDrained`] proof; production era
+/// teardown always finishes through [`neovm_value::tagged::gc::ParallelHeapEra::finish_drained`].
 pub(crate) trait PreparedHeapTransferProductionEra: Sized {
     fn with_production_era<R: HeapTransferCompletion>(
         self,
-        body: impl for<'heap> FnOnce(&neovm_value::tagged::gc::ParallelHeapEra<'heap, Baton>) -> R,
+        body: impl for<'heap> FnOnce(
+            &neovm_value::tagged::gc::ParallelHeapEra<'heap, Baton>,
+        ) -> Result<
+            (R, neovm_value::tagged::gc::OwnerReservesDrained),
+            neovm_value::tagged::gc::RegistrationError,
+        >,
     ) -> Result<(Self, R), ScopedEraFailure>;
 }
 
@@ -125,7 +134,12 @@ impl PreparedHeapTransferProductionEra for PreparedHeapTransfer {
     #[cold]
     fn with_production_era<R: HeapTransferCompletion>(
         self,
-        body: impl for<'heap> FnOnce(&neovm_value::tagged::gc::ParallelHeapEra<'heap, Baton>) -> R,
+        body: impl for<'heap> FnOnce(
+            &neovm_value::tagged::gc::ParallelHeapEra<'heap, Baton>,
+        ) -> Result<
+            (R, neovm_value::tagged::gc::OwnerReservesDrained),
+            neovm_value::tagged::gc::RegistrationError,
+        >,
     ) -> Result<(Self, R), ScopedEraFailure> {
         self.with_scoped_owner(|admission, owner, heap, words, functions| {
             // SAFETY: `words` and `functions` are the census this transfer
@@ -147,8 +161,16 @@ impl PreparedHeapTransferProductionEra for PreparedHeapTransfer {
                     ));
                 }
             };
-            let result = body(&era);
-            match era.finish() {
+            let (result, drained) = match body(&era) {
+                Ok(pair) => pair,
+                Err(reason) => {
+                    // Dropping the era poisons its registry and retains the
+                    // keeper. The loan must not also be returned.
+                    drop(era);
+                    return Err((ScopedEraError::Finish(reason), None));
+                }
+            };
+            match era.finish_drained(drained) {
                 Ok((collector, baton)) => {
                     drop(collector);
                     Ok((neovm_value::tagged::gc::WorldLoan::from(baton), result))

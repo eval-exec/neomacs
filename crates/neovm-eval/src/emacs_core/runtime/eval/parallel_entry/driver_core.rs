@@ -126,6 +126,11 @@ pub(crate) trait KeeperOps: Copy {
     fn should_collect(self, stopped: &mut Self::Stopped) -> Result<bool, Self::Error>;
     /// Run one stopped collection on `stopped`, consuming its single trace.
     fn collect_stopped(self, stopped: &mut Self::Stopped) -> Result<Self::Report, Self::Error>;
+    /// Optional hook before completing an empty stop (`bound == 0`). Default
+    /// is a zero-cost no-op; production uses a single relaxed atomic check to
+    /// service pending owner cons reserve work without waking idle stops.
+    #[inline(always)]
+    fn before_complete_empty(self, _stopped: &mut Self::Stopped) {}
     /// Complete a traced stop that has no queued serial turns (GC-only stop).
     fn complete_empty(stopped: Self::Stopped) -> Result<(), Self::Error>;
     /// Serial requests queued or granted under this stop.
@@ -439,6 +444,12 @@ struct RingWaiterHook {
 
 struct RingWaiterInner {
     bits: sync::atomic::AtomicU64,
+    /// Parallel owners parked on a stop (`RingWaiter::park_owner`). Kept out
+    /// of `bits`, so the attention hook never mirrors it and Main's ordinary
+    /// quit polls never yield for it: only an explicit `thread-yield` reads
+    /// it (Green `Control::yield_peer_ready_or_parked`, one hand-back per
+    /// yield), and so does the end of a group interval.
+    parked_owners: sync::atomic::AtomicUsize,
     hook_installed: sync::atomic::AtomicBool,
     hook: sync::Mutex<Option<RingWaiterHook>>,
 }
@@ -499,6 +510,7 @@ impl RingWaiter {
     fn new() -> Self {
         Self(sync::Arc::new(RingWaiterInner {
             bits: sync::atomic::AtomicU64::new(0),
+            parked_owners: sync::atomic::AtomicUsize::new(0),
             hook_installed: sync::atomic::AtomicBool::new(false),
             hook: sync::Mutex::new(None),
         }))
@@ -507,6 +519,28 @@ impl RingWaiter {
     /// Whether a client is waiting behind the group's interval.
     pub(crate) fn raised(&self) -> bool {
         self.0.bits.load(sync::atomic::Ordering::Acquire) & Self::RING_WAITER_BIT != 0
+    }
+
+    /// Whether a parallel owner is parked on a stop: an owner whose safepoint
+    /// poll published for a stop and now waits for it to end. While the
+    /// keeper holds a stop for a Baton group's interval, that owner can run
+    /// again only once the interval ends, so Main's explicit `thread-yield`
+    /// ends it once (GNU's `thread-yield` lets another thread run, thread.c
+    /// `thread_yield_callback`). Not a `bits` flag and not a standing waiter:
+    /// a busy owner parks on every stop the keeper takes for Main, so Main's
+    /// quit polls or blocking waits reading it would hand every turn back
+    /// (slice 3.1's condition-wait row took 266 s that way).
+    pub(crate) fn owner_parked(&self) -> bool {
+        self.0.parked_owners.load(sync::atomic::Ordering::SeqCst) != 0
+    }
+
+    /// Count one parallel owner as parked until the guard drops (on the
+    /// owner's return from its park, or on unwind).
+    pub(crate) fn park_owner(&self) -> ParkedOwner<'_> {
+        self.0
+            .parked_owners
+            .fetch_add(1, sync::atomic::Ordering::SeqCst);
+        ParkedOwner { waiter: self }
     }
 
     /// Acquire load of all bits (`RING_WAITER_BIT | CLOSING_BIT`).
@@ -584,6 +618,21 @@ impl RingWaiter {
     }
 }
 
+/// One parallel owner counted in [`RingWaiter::owner_parked`]; dropping it
+/// ends the count.
+pub(crate) struct ParkedOwner<'w> {
+    waiter: &'w RingWaiter,
+}
+
+impl Drop for ParkedOwner<'_> {
+    fn drop(&mut self) {
+        self.waiter
+            .0
+            .parked_owners
+            .fetch_sub(1, sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Called after each pending stop attempt, once the keeper has served its
 /// inbox, with what the attempt waited on and how many requests are queued.
 type PendingObserver<'o, P> = Box<dyn FnMut(&P, usize) + 'o>;
@@ -656,8 +705,12 @@ pub(crate) struct TurnStats {
     pub(crate) owner_local_dispatches: sync::atomic::AtomicU64,
     /// Native `nmjit` kernel entries executed turn-free on parallel owners or Main.
     pub(crate) nmjit_dispatches: sync::atomic::AtomicU64,
+    /// Main-side `nmjit` on-stack replacement (OSR) transfers executed (`Slice 3.3b`).
+    pub(crate) nmjit_osr_transfers: sync::atomic::AtomicU64,
     /// Safepoint `on_poll` invocations observed inside compiled `nmjit` loops (`F3`).
     pub(crate) nmjit_poll_hits: sync::atomic::AtomicU64,
+    /// Call transitions (`on_call`) observed from compiled `nmjit` frames.
+    pub(crate) nmjit_call_transitions: sync::atomic::AtomicU64,
     /// Opcodes and primitive calls an owner escaped to a ticket for.
     pub(crate) escapes: sync::atomic::AtomicU64,
     /// Owner-side time in each phase of a ticket taken from owner-local code
@@ -711,7 +764,9 @@ pub(crate) struct TurnStatsSnapshot {
     pub(crate) world_turns_lent: u64,
     pub(crate) owner_local_dispatches: u64,
     pub(crate) nmjit_dispatches: u64,
+    pub(crate) nmjit_osr_transfers: u64,
     pub(crate) nmjit_poll_hits: u64,
+    pub(crate) nmjit_call_transitions: u64,
     pub(crate) escapes: u64,
     pub(crate) escape_phase_ns_total: [u64; 5],
     pub(crate) escape_phase_ns_max: [u64; 5],
@@ -786,7 +841,9 @@ impl TurnStats {
             world_turns_lent: self.world_turns_lent.load(Relaxed),
             owner_local_dispatches: self.owner_local_dispatches.load(Relaxed),
             nmjit_dispatches: self.nmjit_dispatches.load(Relaxed),
+            nmjit_osr_transfers: self.nmjit_osr_transfers.load(Relaxed),
             nmjit_poll_hits: self.nmjit_poll_hits.load(Relaxed),
+            nmjit_call_transitions: self.nmjit_call_transitions.load(Relaxed),
             escapes: self.escapes.load(Relaxed),
             escape_phase_ns_total: EscapePhase::ALL
                 .map(|phase| self.escape_phase_ns_total[phase as usize].load(Relaxed)),
@@ -933,6 +990,14 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         if let Some(group) = &self.group {
             group.waiter.set(raised);
         }
+    }
+
+    /// Whether a parallel owner is parked on the stop this group interval
+    /// holds ([`RingWaiter::owner_parked`]).
+    fn group_owner_parked(&self) -> bool {
+        self.group
+            .as_ref()
+            .is_some_and(|group| group.waiter.owner_parked())
     }
 
     /// Requests in the ring: queued owners, and the group's if it has one.
@@ -1266,6 +1331,8 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         self.collect_or_trace(&mut stopped, forced)?;
         let bound = O::ring_len(&stopped).map_err(Breach::Rendezvous)?;
         if bound == 0 {
+            let ops = self.ops;
+            ops.before_complete_empty(&mut stopped);
             return O::complete_empty(stopped).map_err(Breach::Rendezvous);
         }
         let ops = self.ops;
@@ -1437,7 +1504,14 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
             Settle::Retire(error) => Breach::Rendezvous(error),
         })?;
         match end {
-            IntervalEnd::Done if self.wake_pending || self.has_publishing_owners() => {
+            // An owner parked on this stop runs again only once the stop
+            // ends: a group that gave its turn back for it (an explicit
+            // `thread-yield`) must not be granted again inside the same stop.
+            IntervalEnd::Done
+                if self.wake_pending
+                    || self.has_publishing_owners()
+                    || self.group_owner_parked() =>
+            {
                 Ok(Step::End(batch))
             }
             IntervalEnd::Done => Ok(Step::Next(batch)),

@@ -51,7 +51,7 @@ fixture preparation, not a GNU compatibility oracle. It generates
 no bytecode build is requested. Its partial default output has a separate ignored
 filename, so it does not replace the complete `loaddefs.el` or the normal
 `ldefs-boot.el` fallback. The normal core Cargo build generates
-`charscript.el` and `emoji-zwj.el`. A completed `cargo xtask fresh-build --release`
+`charscript.el` and `emoji-zwj.el`. A completed `cargo xtask fresh-build --profile release-fast`
 already supplies these prerequisites; do not repeat that full build just for
 the focused tests.
 

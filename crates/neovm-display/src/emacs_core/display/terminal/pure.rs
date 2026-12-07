@@ -1284,7 +1284,10 @@ fn is_active_controlling_tty_for_emergency_escape(terminal: &TerminalRecord) -> 
     terminal.output_method == TerminalOutputMethod::Termcap
         && terminal.name == CONTROLLING_DEV_TTY_NAME
         && terminal.is_active()
-        && terminal.host.is_some()
+        && terminal
+            .host
+            .as_deref()
+            .is_some_and(TerminalHost::supports_emergency_escape)
 }
 
 /// GNU `handle_interrupt` controlling-TTY emergency escape
@@ -1295,6 +1298,22 @@ fn is_active_controlling_tty_for_emergency_escape(terminal: &TerminalRecord) -> 
 /// borrowed across Lisp `auto-save-hook`, runs
 /// [`TerminalHost::run_emergency_escape`], restores the host via RAII drop
 /// guard, and invalidates redisplay when handled.
+/// Pure read-only probe matching [`try_run_controlling_tty_emergency_escape`]:
+/// true iff an active controlling TTY terminal with a live host that supports
+/// emergency escape is present so `decide_pending_quit` (`maybe_quit_slow` and
+/// `quit_pending`) take the exact same controlling-TTY emergency-escape branch
+/// (#18052 r7 R2 / r10).
+pub fn has_active_controlling_tty_emergency_escape() -> bool {
+    with_terminal_manager(|slot| {
+        slot.try_borrow().is_ok_and(|manager| {
+            manager
+                .terminals
+                .iter()
+                .any(|terminal| is_active_controlling_tty_for_emergency_escape(terminal))
+        })
+    })
+}
+
 pub fn try_run_controlling_tty_emergency_escape(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
 ) -> bool {

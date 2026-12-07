@@ -7,7 +7,7 @@ set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root" || exit 1
 export RUST_LOG=error
-./target/release/neomacs --batch --no-site-file --no-site-lisp --eval \
+./target/release-fast/neomacs --batch --no-site-file --no-site-lisp --eval \
   '(progn (princ (format "docprop=%S\n" (documentation-property (quote dos-codepage) (quote variable-documentation)))) (princ (format "scratch-pmax=%S\n" (with-current-buffer "*scratch*" (point-max)))))'
-echo "binary mtime = $(stat -c %Y target/release/neomacs)"
-echo "pdump  mtime = $(stat -c %Y target/release/neomacs.pdump)"
+echo "binary mtime = $(stat -c %Y target/release-fast/neomacs)"
+echo "pdump  mtime = $(stat -c %Y target/release-fast/neomacs.pdump)"

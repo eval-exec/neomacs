@@ -1,17 +1,17 @@
 //! Native Lisp declarations for renderer chrome controls.
 
 use super::{set_extra_spacing, set_scroll_indicators};
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::{FixedMin1, FixedMin2, SubrSpec};
 
 neovm_eval::emacs_core::subr::define_subrs! {
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed1(
         "neomacs-set-scroll-indicators",
-        NativeFn::ContextVec(set_scroll_indicators),
-        SubrArity::new(1, Some(1)),
+        |ctx, fixed_arg_0| set_scroll_indicators(ctx, ::std::vec![fixed_arg_0]),
+        FixedMin1::One,
     )),
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed2(
         "neomacs-set-extra-spacing",
-        NativeFn::ContextVec(set_extra_spacing),
-        SubrArity::new(2, Some(2)),
+        |ctx, fixed_arg_0, fixed_arg_1| set_extra_spacing(ctx, ::std::vec![fixed_arg_0, fixed_arg_1]),
+        FixedMin2::Two,
     )),
 }

@@ -291,3 +291,132 @@ fn test_module_file_suffix() {
     assert!(!result.is_empty());
     assert!(result != "ERR");
 }
+
+#[test]
+fn test_module_copy_string_contents_unibyte_and_multibyte() {
+    let so_path = build_test_module();
+    let so_path_str = so_path.to_str().unwrap();
+    let mut eval = setup_eval();
+    assert_eq!(
+        eval_str(&mut eval, &format!("(module-load {:?})", so_path_str)),
+        "OK t"
+    );
+
+    let form = r#"(let* ((inspect (lambda (s)
+                       (list (multibyte-string-p s) (length s) (string-bytes s)
+                             (vconcat s))))
+           (try (lambda (f)
+                  (condition-case err
+                      (list 'ok (funcall f))
+                    (error (list 'err (car err)
+                                 (mapcar (lambda (x)
+                                           (if (stringp x)
+                                               (list 'str (multibyte-string-p x)
+                                                     (string-bytes x) (vconcat x))
+                                             x))
+                                         (cdr err)))))))
+           (big-uni (let ((s (make-string (* 1024 1024) 0)))
+                      (fillarray s 233)
+                      s))
+           (big-multi (make-string 350000 ?◐)))
+      (list
+       (funcall inspect (mod-test-copy-string-to-unibyte "hello"))
+       (funcall inspect (mod-test-copy-string-to-unibyte (concat "a" "\0" "b")))
+       (funcall inspect (mod-test-copy-string-to-unibyte (unibyte-string 97 0 98)))
+       (funcall inspect (mod-test-copy-string-to-unibyte (unibyte-string 128)))
+       (funcall inspect (mod-test-copy-string-to-unibyte (unibyte-string 233)))
+       (funcall inspect (mod-test-copy-string-to-unibyte (unibyte-string 255)))
+       (funcall inspect (mod-test-copy-string-to-unibyte (encode-coding-string "◐" 'utf-8)))
+       (funcall inspect (mod-test-copy-string-to-unibyte "◐"))
+       (funcall inspect (mod-test-copy-string-to-unibyte (string #xd800)))
+       (funcall try (lambda ()
+                      (mod-test-copy-string-to-unibyte
+                       (decode-coding-string (unibyte-string 255) 'utf-8))))
+       (funcall try (lambda () (mod-test-copy-string-to-unibyte (string ?a #x3fffff ?b))))
+       (funcall try (lambda () (mod-test-copy-string-to-unibyte (string #x110000))))
+       (funcall try (lambda () (mod-test-copy-string-to-unibyte 42)))
+       (mod-test-copy-string-short-buf "hello" 2)
+       (equal (mod-test-copy-string-to-unibyte big-uni) big-uni)
+       (equal (mod-test-copy-string-to-unibyte big-multi)
+              (encode-coding-string big-multi 'utf-8))))"#;
+
+    let result = eval_str(&mut eval, form);
+    assert_eq!(
+        result,
+        "OK ((nil 5 5 [104 101 108 108 111]) \
+             (nil 3 3 [97 0 98]) \
+             (nil 3 3 [97 0 98]) \
+             (nil 1 1 [128]) \
+             (nil 1 1 [233]) \
+             (nil 1 1 [255]) \
+             (nil 3 3 [226 151 144]) \
+             (nil 3 3 [226 151 144]) \
+             (nil 3 3 [237 160 128]) \
+             (err wrong-type-argument (unicode-string-p (str t 2 [4194303]))) \
+             (err wrong-type-argument (unicode-string-p (str t 4 [97 4194303 98]))) \
+             (err wrong-type-argument (unicode-string-p (str t 4 [1114112]))) \
+             (err wrong-type-argument (stringp 42)) \
+             (nil 6 memory-buffer-too-small (2 6)) \
+             t t)"
+    );
+}
+
+#[test]
+fn test_module_string_siblings_intern_make_doc_funcall() {
+    let so_path = build_test_module();
+    let so_path_str = so_path.to_str().unwrap();
+    let mut eval = setup_eval();
+    assert_eq!(
+        eval_str(&mut eval, &format!("(module-load {:?})", so_path_str)),
+        "OK t"
+    );
+
+    let form = r#"(let* ((inspect (lambda (s)
+                       (list (multibyte-string-p s) (length s) (string-bytes s)
+                             (vconcat s))))
+           (try (lambda (f)
+                  (condition-case err
+                      (list 'ok (funcall f))
+                    (error (list 'err (car err)
+                                 (mapcar (lambda (x)
+                                           (if (stringp x)
+                                               (list 'str (multibyte-string-p x)
+                                                     (string-bytes x) (vconcat x))
+                                             x))
+                                         (cdr err))))))))
+      (list
+       ;; make_string: empty, surrogate, invalid raw byte, over-Unicode, negative len
+       (funcall inspect (mod-test-make-string-from-bytes []))
+       (funcall inspect (mod-test-make-string-from-bytes [#xed #xa0 #x80]))
+       (funcall try (lambda () (mod-test-make-string-from-bytes [#xff])))
+       (funcall try (lambda () (mod-test-make-string-from-bytes [#xf4 #x90 #x80 #x80])))
+       (funcall try (lambda () (mod-test-make-string-from-bytes [] -1)))
+       ;; make_unibyte_string: high bytes + NUL, negative len
+       (funcall inspect (mod-test-make-unibyte-from-bytes [0 128 233 255]))
+       (funcall try (lambda () (mod-test-make-unibyte-from-bytes [] -1)))
+       ;; intern: non-ASCII UTF-8 bytes and raw 0xFF stay unibyte symbol names
+       (funcall inspect (symbol-name (mod-test-intern-bytes [#xc3 #xa9])))
+       (funcall inspect (symbol-name (mod-test-intern-bytes [#xff])))
+       ;; make_function docstring: surrogate accepted, invalid 0xFF signals multibyte payload
+       (funcall inspect (documentation (mod-test-make-fn-doc-bytes [#xed #xa0 #x80])))
+       (funcall try (lambda () (mod-test-make-fn-doc-bytes [#xff])))
+       ;; funcall: unibyte high-byte string round-trips intact
+       (funcall inspect (mod-test-funcall-1 #'identity (unibyte-string 128 233 255)))))"#;
+
+    let result = eval_str(&mut eval, form);
+    assert_eq!(
+        result,
+        "OK ((t 0 0 []) \
+             (t 1 3 [55296]) \
+             (err wrong-type-argument (utf-8-string-p (str t 2 [4194303]))) \
+             (err wrong-type-argument (utf-8-string-p (str t 4 [1114112]))) \
+             (err overflow-error nil) \
+             (nil 4 4 [0 128 233 255]) \
+             (err overflow-error nil) \
+             (nil 2 2 [195 169]) \
+             (nil 1 1 [255]) \
+             (t 1 3 [55296]) \
+             (err wrong-type-argument (utf-8-string-p (str t 2 [4194303]))) \
+             (nil 3 3 [128 233 255]))"
+    );
+}

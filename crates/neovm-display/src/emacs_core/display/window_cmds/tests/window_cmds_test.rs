@@ -3871,8 +3871,11 @@ fn modify_frame_parameters_resolves_child_fractional_size_before_position() {
         Value::cons(Value::symbol("minibuffer"), Value::symbol("only")),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let (xf_frames, mut xf_buffers, xf_host) = ev.frame_manager_buffer_view_and_display_host_mut();
-    let child = super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+    let child = ev
+        .with_local_display_host_opt(|ev, xf_host| {
+            let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+        })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
 
@@ -4589,7 +4592,8 @@ fn frame_builtins_accept_frame_handle_values() {
     // still be accepted by; `x-focus-frame' signals unless the frame has a
     // window system, and is asserted in display_test.rs where one does.
     assert_eq!(
-        neovm_eval::emacs_core::builtins::symbols::builtin_raise_frame(vec![frame]).unwrap(),
+        neovm_eval::emacs_core::builtins::symbols::builtin_raise_frame(&mut ev, vec![frame])
+            .unwrap(),
         Value::NIL
     );
 }
@@ -5280,8 +5284,33 @@ fn modify_frame_parameters_tab_bar_lines_reflows_root_window_tree() {
         out[0]
     );
 
+    // GNU `set_tab_bar_lines` (`src/frame.c:266-282`) on a non-window frame
+    // updates `FRAME_TAB_BAR_HEIGHT` immediately and queues
+    // `change_frame_size(..., delay=true)`, deferring window-tree reflow until
+    // `do_pending_window_change` runs at redisplay start (`src/xdisp.c:17485`).
+    {
+        let frame = ev.frame_manager().get(fid).expect("frame should exist");
+        assert_eq!(frame.tab_bar_height, 20);
+        assert_eq!(
+            frame.pending_delayed_size_change,
+            Some(
+                neovm_eval::emacs_core::eval::data::window_state::PendingDelayedFrameResize {
+                    width: 800,
+                    height: 600,
+                }
+            )
+        );
+        assert_eq!(
+            *frame.root_window().bounds(),
+            crate::window::Rect::new(0.0, 0.0, 800.0, 584.0)
+        );
+    }
+
+    assert!(ev.do_pending_window_change(true));
+
     let frame = ev.frame_manager().get(fid).expect("frame should exist");
     assert_eq!(frame.tab_bar_height, 20);
+    assert_eq!(frame.pending_delayed_size_change, None);
     assert_eq!(
         *frame.root_window().bounds(),
         crate::window::Rect::new(0.0, 20.0, 800.0, 564.0)
@@ -5289,6 +5318,61 @@ fn modify_frame_parameters_tab_bar_lines_reflows_root_window_tree() {
     assert_eq!(
         *frame.minibuffer_leaf.as_ref().expect("minibuffer").bounds(),
         crate::window::Rect::new(0.0, 584.0, 800.0, 16.0)
+    );
+}
+
+#[test]
+fn modify_frame_parameters_tty_menu_bar_lines_defers_and_clamps_like_gnu() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    let fid = ev.frame_manager_mut().create_frame("F1", 120, 40, buf);
+    {
+        let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        frame.char_width = 1.0;
+        frame.char_height = 1.0;
+        if let Some(mini) = frame.minibuffer_leaf.as_mut() {
+            mini.set_bounds(crate::window::Rect::new(0.0, 39.0, 120.0, 1.0));
+        }
+        frame.set_known_parameter(FrameParam::MenuBarLines, Value::fixnum(1));
+        frame.menu_bar_height = 1;
+        frame.displays_chrome = true;
+        frame.resize_pixelwise(120, 40);
+    }
+
+    // Clamping 2 -> 1 on TTY is a no-op and queues no delayed resize.
+    let out =
+        ev.eval_str_each("(modify-frame-parameters (selected-frame) '((menu-bar-lines . 2)))");
+    assert!(out[0].is_ok());
+    {
+        let frame = ev.frame_manager().get(fid).expect("frame");
+        assert_eq!(frame.parameter("menu-bar-lines"), Some(Value::fixnum(1)));
+        assert_eq!(frame.pending_delayed_size_change, None);
+    }
+
+    // Turning menu bar off queues a delayed resize without resizing yet.
+    let out =
+        ev.eval_str_each("(modify-frame-parameters (selected-frame) '((menu-bar-lines . 0)))");
+    assert!(out[0].is_ok());
+    {
+        let frame = ev.frame_manager().get(fid).expect("frame");
+        assert_eq!(frame.parameter("menu-bar-lines"), Some(Value::fixnum(0)));
+        assert_eq!(frame.menu_bar_height, 0);
+        assert!(frame.pending_delayed_size_change.is_some());
+        assert_eq!(frame.root_window().top_line(), 1);
+        assert_eq!(
+            *frame.root_window().bounds(),
+            crate::window::Rect::new(0.0, 1.0, 120.0, 38.0)
+        );
+    }
+
+    assert!(ev.do_pending_window_change(true));
+    let frame = ev.frame_manager().get(fid).expect("frame");
+    assert_eq!(frame.pending_delayed_size_change, None);
+    assert_eq!(frame.root_window().top_line(), 0);
+    assert_eq!(
+        *frame.root_window().bounds(),
+        crate::window::Rect::new(0.0, 0.0, 120.0, 39.0)
     );
 }
 
@@ -5534,8 +5618,11 @@ fn x_create_frame_minibuffer_only_uses_root_as_minibuffer() {
         Value::cons(Value::symbol("child-frame-border-width"), Value::fixnum(3)),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let (xf_frames, mut xf_buffers, xf_host) = ev.frame_manager_buffer_view_and_display_host_mut();
-    let child = super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+    let child = ev
+        .with_local_display_host_opt(|ev, xf_host| {
+            let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+        })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
     let child_frame = ev.frame_manager().get(child_id).expect("child frame");
@@ -5596,8 +5683,11 @@ fn pixelwise_child_frame_resize_preserves_requested_text_pixels() {
         ),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let (xf_frames, mut xf_buffers, xf_host) = ev.frame_manager_buffer_view_and_display_host_mut();
-    let child = super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+    let child = ev
+        .with_local_display_host_opt(|ev, xf_host| {
+            let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+        })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
 
@@ -5658,8 +5748,11 @@ fn set_frame_size_and_position_pixelwise_resizes_gui_child_frame() {
         ),
         Value::cons(Value::symbol("visibility"), Value::NIL),
     ]);
-    let (xf_frames, mut xf_buffers, xf_host) = ev.frame_manager_buffer_view_and_display_host_mut();
-    let child = super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+    let child = ev
+        .with_local_display_host_opt(|ev, xf_host| {
+            let (xf_frames, mut xf_buffers) = ev.frame_manager_and_buffer_view_mut();
+            super::x_create_frame_impl(xf_frames, &mut xf_buffers, xf_host, vec![params])
+        })
         .expect("x-create-frame");
     let child_id = crate::window::FrameId(child.as_frame_id().expect("child frame"));
 
@@ -6972,5 +7065,317 @@ fn window_chrome_and_body_heights_reflect_live_format_changes_before_redisplay()
         super::builtin_window_body_height(&mut ev, &[Value::NIL, Value::T])
             .expect("body px with tall mode-line and new header-line"),
         Value::fixnum(555)
+    );
+}
+
+#[test]
+fn delete_other_windows_internal_non_selected_frame_uses_fset_selected_window_semantics() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let b_f1 = ev.edit.buffers.create_buffer("*dow-f1*");
+    let b_f2_a = ev.edit.buffers.create_buffer("*dow-f2-a*");
+    let b_f2_b = ev.edit.buffers.create_buffer("*dow-f2-b*");
+    let b_f2_c = ev.edit.buffers.create_buffer("*dow-f2-c*");
+    ev.edit.buffers.switch_current(b_f1);
+
+    let f1 = ev.frame_manager_mut().create_frame("F1", 800, 600, b_f1);
+    let f2 = ev.frame_manager_mut().create_frame("F2", 800, 600, b_f2_a);
+    assert!(ev.frame_manager_mut().select_frame(f1));
+    assert_eq!(ev.frame_manager().selected_frame().map(|f| f.id), Some(f1));
+
+    let w2a = ev.frame_manager().get(f2).expect("f2").selected_window;
+    let w2b = ev
+        .frame_manager_mut()
+        .split_window(
+            f2,
+            w2a,
+            crate::window::SplitDirection::Horizontal,
+            b_f2_b,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split f2 horizontally");
+    assert_eq!(
+        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2b)])
+            .expect("use-time before"),
+        Value::fixnum(0)
+    );
+
+    // Leaf kept window on non-selected frame f2: updates f2's selected window
+    // without switching selected-frame, current-buffer, or bumping use-time.
+    super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(w2b)])
+        .expect("delete-other-windows-internal on non-selected frame");
+    assert_eq!(ev.frame_manager().selected_frame().map(|f| f.id), Some(f1));
+    assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b_f1));
+    assert_eq!(ev.frame_manager().get(f2).expect("f2").selected_window, w2b);
+    assert_eq!(
+        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2b)])
+            .expect("use-time after"),
+        Value::fixnum(0)
+    );
+
+    // Internal kept window on non-selected frame f2 whose subtree excludes
+    // f2's selected window: selects its LAST leaf (GNU Fprevious_window order)
+    // without switching selected-frame, current-buffer, or bumping use-time.
+    let w2_left = ev
+        .frame_manager_mut()
+        .split_window(
+            f2,
+            w2b,
+            crate::window::SplitDirection::Horizontal,
+            b_f2_a,
+            None,
+            crate::window::SplitPlacement::BeforeTarget,
+        )
+        .expect("split f2 again");
+    let w2_left_bottom = ev
+        .frame_manager_mut()
+        .split_window(
+            f2,
+            w2_left,
+            crate::window::SplitDirection::Vertical,
+            b_f2_c,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split w2_left vertically");
+    let int_win = ev
+        .frame_manager()
+        .get(f2)
+        .expect("f2")
+        .tree()
+        .parent_of(w2_left)
+        .expect("internal parent of w2_left");
+    assert_eq!(ev.frame_manager().get(f2).expect("f2").selected_window, w2b);
+
+    super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(int_win)])
+        .expect("delete-other-windows-internal internal on non-selected frame");
+    assert_eq!(ev.frame_manager().selected_frame().map(|f| f.id), Some(f1));
+    assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b_f1));
+    assert_eq!(
+        ev.frame_manager().get(f2).expect("f2").selected_window,
+        w2_left_bottom
+    );
+    assert_eq!(
+        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2_left_bottom)])
+            .expect("last leaf use-time stays 0 on non-selected frame"),
+        Value::fixnum(0)
+    );
+}
+
+#[test]
+fn delete_other_windows_internal_selected_frame_records_selection_and_validates_errors() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let b1 = ev.edit.buffers.create_buffer("*dow-sel-1*");
+    let b2 = ev.edit.buffers.create_buffer("*dow-sel-2*");
+    let b3 = ev.edit.buffers.create_buffer("*dow-sel-3*");
+    ev.edit.buffers.switch_current(b1);
+
+    let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, b1);
+    let w1 = ev.frame_manager().get(fid).expect("f1").selected_window;
+    let w2 = ev
+        .frame_manager_mut()
+        .split_window(
+            fid,
+            w1,
+            crate::window::SplitDirection::Horizontal,
+            b2,
+            None,
+            crate::window::SplitPlacement::BeforeTarget,
+        )
+        .expect("split w1");
+    let u1_before = super::builtin_window_use_time(&mut ev, vec![super::window_value(w1)])
+        .expect("u1 before")
+        .as_fixnum()
+        .expect("fixnum");
+    assert_eq!(
+        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2)]).expect("u2 before"),
+        Value::fixnum(0)
+    );
+
+    // Keeping non-selected leaf w2 selects it and bumps its use-time.
+    super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(w2)])
+        .expect("delete-other-windows-internal w2");
+    assert_eq!(ev.frame_manager().get(fid).expect("f1").selected_window, w2);
+    assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b2));
+    let u2_after = super::builtin_window_use_time(&mut ev, vec![super::window_value(w2)])
+        .expect("u2 after")
+        .as_fixnum()
+        .expect("fixnum");
+    assert!(u2_after > u1_before);
+
+    // Keeping already-selected leaf w2 does NOT bump its use-time.
+    let _w_extra = ev
+        .frame_manager_mut()
+        .split_window(
+            fid,
+            w2,
+            crate::window::SplitDirection::Horizontal,
+            b1,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split w2");
+    super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(w2)])
+        .expect("delete-other-windows-internal already-selected w2");
+    assert_eq!(
+        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2)])
+            .expect("u2 unchanged"),
+        Value::fixnum(u2_after)
+    );
+
+    // Explicit root == window errors; nil root on sole window is a no-op;
+    // minibuffer window errors with GNU's exact message.
+    assert_eq!(
+        super::builtin_delete_other_windows_internal(
+            &mut ev,
+            vec![super::window_value(w2), Value::NIL]
+        )
+        .expect("sole window nil root is no-op"),
+        Value::NIL
+    );
+    let same_root_err = super::builtin_delete_other_windows_internal(
+        &mut ev,
+        vec![super::window_value(w2), super::window_value(w2)],
+    )
+    .expect_err("explicit root == window must error");
+    match same_root_err.into_kind() {
+        neovm_value::error::FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "error");
+            assert_eq!(
+                sig.data,
+                vec![Value::string(
+                    "Specified root is not an ancestor of specified window"
+                )]
+            );
+        }
+        other => panic!("expected error signal, got {other:?}"),
+    }
+    let mini = ev
+        .frame_manager()
+        .get(fid)
+        .expect("f1")
+        .minibuffer_window
+        .expect("minibuffer window");
+    let mini_err =
+        super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(mini)])
+            .expect_err("minibuffer must error");
+    match mini_err.into_kind() {
+        neovm_value::error::FlowKind::Signal(sig) => {
+            assert_eq!(sig.symbol_name(), "error");
+            assert_eq!(
+                sig.data,
+                vec![Value::string("Can't expand minibuffer to full frame")]
+            );
+        }
+        other => panic!("expected error signal, got {other:?}"),
+    }
+
+    // Internal kept window with selected window outside selects its LAST leaf
+    // and bumps that leaf's use-time.
+    let w_a = ev
+        .frame_manager_mut()
+        .split_window(
+            fid,
+            w2,
+            crate::window::SplitDirection::Horizontal,
+            b1,
+            None,
+            crate::window::SplitPlacement::BeforeTarget,
+        )
+        .expect("split w2 -> w_a");
+    let w_b = ev
+        .frame_manager_mut()
+        .split_window(
+            fid,
+            w_a,
+            crate::window::SplitDirection::Vertical,
+            b3,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split w_a -> w_b");
+    let int_win = ev
+        .frame_manager()
+        .get(fid)
+        .expect("f1")
+        .tree()
+        .parent_of(w_a)
+        .expect("internal parent");
+    super::builtin_delete_other_windows_internal(&mut ev, vec![super::window_value(int_win)])
+        .expect("delete-other-windows-internal internal");
+    assert_eq!(
+        ev.frame_manager().get(fid).expect("f1").selected_window,
+        w_b
+    );
+    assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b3));
+    let u_b = super::builtin_window_use_time(&mut ev, vec![super::window_value(w_b)])
+        .expect("u_b")
+        .as_fixnum()
+        .expect("fixnum");
+    assert!(u_b > u2_after);
+}
+
+#[test]
+fn delete_window_internal_switches_current_buffer_only_on_selected_frame_without_recording() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let b1 = ev.edit.buffers.create_buffer("*dwi-1*");
+    let b2 = ev.edit.buffers.create_buffer("*dwi-2*");
+    let b3 = ev.edit.buffers.create_buffer("*dwi-3*");
+    ev.edit.buffers.switch_current(b1);
+
+    let f1 = ev.frame_manager_mut().create_frame("F1", 800, 600, b1);
+    let f2 = ev.frame_manager_mut().create_frame("F2", 800, 600, b3);
+    assert!(ev.frame_manager_mut().select_frame(f1));
+
+    // Delete the selected window on non-selected frame f2: must NOT change
+    // current-buffer or bump use-time.
+    let w2a = ev.frame_manager().get(f2).expect("f2").selected_window;
+    let w2b = ev
+        .frame_manager_mut()
+        .split_window(
+            f2,
+            w2a,
+            crate::window::SplitDirection::Horizontal,
+            b2,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split f2");
+    super::builtin_delete_window_internal(&mut ev, vec![super::window_value(w2a)])
+        .expect("delete selected window on non-selected frame");
+    assert_eq!(ev.frame_manager().selected_frame().map(|f| f.id), Some(f1));
+    assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b1));
+    assert_eq!(ev.frame_manager().get(f2).expect("f2").selected_window, w2b);
+    assert_eq!(
+        super::builtin_window_use_time(&mut ev, vec![super::window_value(w2b)])
+            .expect("w2b use-time"),
+        Value::fixnum(0)
+    );
+
+    // Delete the globally selected window on f1: switches current-buffer to
+    // surviving w1b without bumping w1b's use-time (GNU Fselect_window(..., Qt)).
+    let w1a = ev.frame_manager().get(f1).expect("f1").selected_window;
+    let w1b = ev
+        .frame_manager_mut()
+        .split_window(
+            f1,
+            w1a,
+            crate::window::SplitDirection::Horizontal,
+            b2,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split f1");
+    super::builtin_delete_window_internal(&mut ev, vec![super::window_value(w1a)])
+        .expect("delete globally selected window");
+    assert_eq!(ev.frame_manager().get(f1).expect("f1").selected_window, w1b);
+    assert_eq!(ev.edit.buffers.current_buffer_id(), Some(b2));
+    assert_eq!(
+        super::builtin_window_use_time(&mut ev, vec![super::window_value(w1b)])
+            .expect("w1b use-time stays 0"),
+        Value::fixnum(0)
     );
 }

@@ -109,7 +109,6 @@ fn gnu_timed_read_zero_timeout_preliminary_redisplay_matches_oracle() {
         "GNU oracle fixture"
     );
 
-    let _policy = crate::emacs_core::eval::RedisplayHookPolicyGuard::legacy();
     let mut eval = crate::test_utils::runtime_startup_context();
     // The callback provides a frontend for NeoVM's non-batch redisplay path;
     // GNU exposes the same hooks above by permitting its initial batch frame.

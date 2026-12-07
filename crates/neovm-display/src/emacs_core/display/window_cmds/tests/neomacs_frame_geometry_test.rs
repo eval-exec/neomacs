@@ -242,3 +242,80 @@ fn frame_geometry_and_edges_are_nil_without_a_window_system() {
             .is_nil()
     );
 }
+
+/// Native OS title-bar insets (e.g. macOS 32 px overlay title bar) expand
+/// `outer-size` and `outer-edges`, populate `title-bar-size`, shift `native`
+/// and `inner` edges downward, and shift child-frame `frame-edges` without
+/// altering surface-content-relative `frame_origin_in_root`.
+#[test]
+fn frame_geometry_and_edges_include_native_titlebar_insets() {
+    let (mut ctx, frame_id) = gui_frame_context();
+    {
+        let frame = ctx.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.left_pos = 180;
+        frame.top_pos = 140;
+        frame.native_frame_insets = crate::window::NativeFrameInsets::new(0, 32, 0, 0);
+    }
+    assert_eq!(
+        answer(&mut ctx, "(assq 'title-bar-size (neomacs-frame-geometry))"),
+        "(title-bar-size 0 . 32)"
+    );
+    assert_eq!(
+        answer(&mut ctx, "(assq 'outer-size (neomacs-frame-geometry))"),
+        "(outer-size 832 . 724)",
+        "692 content + 32 native titlebar"
+    );
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-frame-edges nil 'outer-edges)"),
+        "(180 140 1012 864)"
+    );
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-frame-edges nil 'native-edges)"),
+        "(180 223 1012 864)",
+        "140 outer top + 32 titlebar + 51 external bars = 223"
+    );
+    assert_eq!(
+        answer(&mut ctx, "(neomacs-frame-edges nil 'inner-edges)"),
+        "(182 245 1010 862)",
+        "223 native top + 20 tab bar + 2 internal border = 245"
+    );
+    assert_eq!(
+        answer(&mut ctx, "(frame-native-height)"),
+        "641",
+        "native height stays 692 - 51 = 641"
+    );
+
+    // Child frame placed at (20, 30) inside the decorated parent.
+    let child_buf = ctx.edit.buffers.create_buffer("*child-geom*");
+    let child_id = ctx
+        .frame_manager_mut()
+        .create_frame("child", 200, 120, child_buf);
+    {
+        let child = ctx.frame_manager_mut().get_mut(child_id).expect("child");
+        child.set_window_system(Some(Value::symbol("neo")));
+        child.parent_frame = Value::make_frame(frame_id.0);
+        child.left_pos = 20;
+        child.top_pos = 30;
+    }
+    // Rendering origin remains content-relative
+    // (parent 140 + 51 external bars + 20 tab bar + 30 child = 241).
+    assert_eq!(
+        ctx.frame_manager().frame_origin_in_root(child_id),
+        Some((200.0, 241.0))
+    );
+    // Display-relative child edges add the parent's 32 px native titlebar
+    // (241 + 32 = 273).
+    let child_val = Value::make_frame(child_id.0);
+    let child_outer = crate::emacs_core::display::builtin_x_frame_edges(
+        &mut ctx,
+        vec![child_val, Value::symbol("outer-edges")],
+    )
+    .expect("child outer-edges");
+    assert_eq!(print_value(&child_outer), "(200 273 400 393)");
+    let child_geom = builtin_neomacs_frame_geometry(&mut ctx, vec![child_val]).expect("child geom");
+    assert!(
+        print_value(&child_geom).contains("(title-bar-size 0 . 0)"),
+        "child frame must report 0 titlebar: {}",
+        print_value(&child_geom)
+    );
+}

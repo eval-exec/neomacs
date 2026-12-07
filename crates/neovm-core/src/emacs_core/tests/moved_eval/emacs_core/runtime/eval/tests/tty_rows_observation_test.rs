@@ -144,7 +144,7 @@ fn tty_rows_observation_legacy_constructor_keeps_real_tty_refusal() {
         context.begin_static_rows_observation(frame),
         Err(RowsObservationRefusal::TtyOrUnknownFrame)
     ));
-    context.display_host = Some(Box::new(InertHost(0)));
+    context.set_display_host(Box::new(InertHost(0)));
     assert!(matches!(
         context.begin_static_rows_observation(frame),
         Err(RowsObservationRefusal::DisplayHostInstalled)
@@ -154,20 +154,20 @@ fn tty_rows_observation_legacy_constructor_keeps_real_tty_refusal() {
 #[test]
 fn tty_rows_observation_approved_actual_type_needs_no_host_virtual_probe() {
     let (mut context, frame, _restore) = ready();
-    context.display_host = Some(Box::new(InertHost(0)));
+    context.set_display_host(Box::new(InertHost(0)));
     let authority = inert_authority();
     let epoch = context
         .begin_tty_rows_observation(frame, Some(&authority))
         .unwrap();
     assert!(context.static_rows_observation_current(&epoch).is_ok());
     // The sealed default must identify the implementor, not Box<dyn DisplayHost>.
-    assert!(authority.accepts(context.display_host.as_deref().unwrap()));
+    assert!(authority.accepts(context.local_display_host_ref().unwrap()));
 }
 
 #[test]
 fn tty_rows_observation_unknown_host_refuses_without_service_entry() {
     let (mut context, frame, _restore) = ready();
-    context.display_host = Some(Box::new(UnknownHost));
+    context.set_display_host(Box::new(UnknownHost));
     assert!(matches!(
         context.begin_tty_rows_observation(frame, None),
         Err(RowsObservationRefusal::DisplayHostInstalled)
@@ -177,7 +177,7 @@ fn tty_rows_observation_unknown_host_refuses_without_service_entry() {
 #[test]
 fn tty_rows_observation_forwarded_other_type_authority_refuses() {
     let (mut context, frame, _restore) = ready();
-    context.display_host = Some(Box::new(UnknownHost));
+    context.set_display_host(Box::new(UnknownHost));
     let authority = inert_authority();
     assert!(matches!(
         context.begin_tty_rows_observation(frame, Some(&authority)),
@@ -188,11 +188,11 @@ fn tty_rows_observation_forwarded_other_type_authority_refuses() {
 #[test]
 fn tty_rows_observation_replaced_unknown_host_refuses_before_saved_keys() {
     let (mut context, frame, _restore) = ready();
-    context.display_host = Some(Box::new(InertHost(0)));
+    context.set_display_host(Box::new(InertHost(0)));
     let epoch = context
         .begin_tty_rows_observation(frame, Some(&inert_authority()))
         .unwrap();
-    context.display_host = Some(Box::new(UnknownHost));
+    context.set_display_host(Box::new(UnknownHost));
     assert_eq!(
         context.static_rows_observation_current(&epoch),
         Err(RowsObservationRefusal::HostTypeChanged)
@@ -203,7 +203,7 @@ fn tty_rows_observation_replaced_unknown_host_refuses_before_saved_keys() {
 fn tty_rows_observation_removed_or_newly_installed_host_refuses() {
     let (mut context, frame, _restore) = ready();
     let absent = context.begin_tty_rows_observation(frame, None).unwrap();
-    context.display_host = Some(Box::new(InertHost(0)));
+    context.set_display_host(Box::new(InertHost(0)));
     assert_eq!(
         context.static_rows_observation_current(&absent),
         Err(RowsObservationRefusal::HostTypeChanged)
@@ -211,7 +211,7 @@ fn tty_rows_observation_removed_or_newly_installed_host_refuses() {
     let installed = context
         .begin_tty_rows_observation(frame, Some(&inert_authority()))
         .unwrap();
-    context.display_host = None;
+    context.clear_display_host();
     assert_eq!(
         context.static_rows_observation_current(&installed),
         Err(RowsObservationRefusal::HostTypeChanged)
@@ -221,7 +221,7 @@ fn tty_rows_observation_removed_or_newly_installed_host_refuses() {
 #[test]
 fn tty_rows_observation_same_approved_type_all_states_contract_is_explicit() {
     let (mut context, frame, _restore) = ready();
-    context.display_host = Some(Box::new(InertHost(0)));
+    context.set_display_host(Box::new(InertHost(0)));
     let epoch = context
         .begin_tty_rows_observation(frame, Some(&inert_authority()))
         .unwrap();
@@ -229,7 +229,7 @@ fn tty_rows_observation_same_approved_type_all_states_contract_is_explicit() {
     // service contract. No pointer/vtable/allocator-reuse assumption is used.
     let replacement = InertHost(u8::MAX);
     assert_eq!(replacement.0, u8::MAX);
-    context.display_host = Some(Box::new(replacement));
+    context.set_display_host(Box::new(replacement));
     assert!(context.static_rows_observation_current(&epoch).is_ok());
 }
 

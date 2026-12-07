@@ -391,6 +391,31 @@ fn e8s_thread_yield_in_main_and_worker() {
     );
 }
 
+/// GNU's `thread-yield` releases the global lock (thread.c
+/// `thread_yield_callback`), so a Main `thread-yield` loop sees a worker's
+/// flag set after its `(garbage-collect)` within a bounded number of yields
+/// (12 to 3139 on the attested oracle; the bound is 300000). In Neomacs a
+/// worker that runs as a parallel owner can park on a stop the keeper holds
+/// while it lends Main the World; the yield must end that interval.
+#[test]
+fn e8s_main_thread_yield_lets_a_worker_set_its_flag_within_a_bound() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_default_threads_oracle(
+        r##"
+(progn
+  (defvar e8s-yield-flag nil)
+  (setq e8s-yield-flag nil)
+  (let ((th (make-thread (byte-compile
+                          '(lambda () (garbage-collect) (setq e8s-yield-flag t) 'flagged))
+                         "e8s-gc-flag"))
+        (k 0))
+    (while (and (not e8s-yield-flag) (< k 300000)) (thread-yield) (setq k (1+ k)))
+    (list e8s-yield-flag (< k 300000) (thread-join th))))
+"##,
+        expect_test::expect![[r#""OK (t t flagged)""#]],
+    );
+}
+
 #[test]
 fn e8s_mutex_recursion_and_contention_handoff() {
     return_if_neovm_enable_oracle_proptest_not_set!();

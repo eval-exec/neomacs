@@ -65,9 +65,9 @@ docker run --rm --network host -v "$PWD/tmp/el9build:/build/src" \
     # the version falls back to 0.0.0-dev, and rpmbuild rejects it at the very
     # end with "Illegal char '-' (0x2d) in: Version".
     git config --global --add safe.directory /build/src
-    export NEOMACS_BUILD_PROFILE=release
+    export NEOMACS_BUILD_PROFILE=dist
     features=video,neomacs-layout-engine/freetype-bundled
-    cargo build -p neomacs --features "$features" --profile release
+    cargo build -p neomacs --features "$features" --release
     cargo xtask fresh-build --release --features "$features" --skip-build
     ./scripts/package-rpm.sh --target x86_64-unknown-linux-gnu --skip-build
   '
@@ -337,7 +337,8 @@ X11 desktop display and a physical GPU Vulkan driver exposing
 - **Command:**
   ```bash
   cargo xtask fresh-build --release
-  NEOMACS_REQUIRE_X11_TIMING=1 cargo nextest run -p neomacs-gui-tests --test gui \
+  NEOMACS_GUI_TEST_BINARY="$PWD/target/release/neomacs" NEOMACS_REQUIRE_X11_TIMING=1 \
+    cargo nextest run -p neomacs-gui-tests --test gui \
     -E 'test(x11_presentation::)'
   ```
 - **Contract verified:** hardware `native-first-pixel-output` receipts

@@ -96,12 +96,14 @@ impl Context {
         &mut self,
         request: XwidgetHostRequest,
     ) -> Result<XwidgetHostOutcome, Flow> {
-        let reply = if let Some(host) = self.display_host.as_deref_mut() {
-            perform_xwidget_host(host, request)
-        } else if self.is_green_worker_owner() && self.in_hosted_green_session() {
-            self.green_host_xwidget(request)?
-        } else {
-            return Ok(XwidgetHostOutcome::NoHost);
+        let reply = match self.host_route_tier() {
+            super::HostRouteTier::LocalMain => self
+                .with_local_display_host(|_ctx, host| perform_xwidget_host(host, request))
+                .expect("LocalMain has host"),
+            super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {
+                self.green_host_xwidget(request)?
+            }
+            super::HostRouteTier::NoHost => return Ok(XwidgetHostOutcome::NoHost),
         };
         match reply {
             XwidgetHostReply::Done => Ok(XwidgetHostOutcome::Ran),

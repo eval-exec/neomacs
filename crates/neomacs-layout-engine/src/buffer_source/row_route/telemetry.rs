@@ -132,7 +132,17 @@ pub(super) fn note_route_refusal(reason: RouteRefusal) {
         ROUTE_STAT_REFUSALS[reason.class().index()]
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
+    #[cfg(test)]
+    if reason == RouteRefusal::ProbeBoxFace {
+        ROUTE_PROBE_BOX_REFUSAL_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
+
+/// Test-only proof that a box-face refusal actually fired `ProbeBoxFace`
+/// (rather than passing accidentally via another debug-only refusal guard).
+#[cfg(test)]
+pub(crate) static ROUTE_PROBE_BOX_REFUSAL_COUNT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 pub(super) fn note_route_skipped() {
     if route_stats_file().is_some() {

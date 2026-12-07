@@ -1,6 +1,6 @@
 ;;; neo-term-interactive-test.el --- Interactive xdotool test for neo-term -*- lexical-binding: t -*-
 
-;; Usage: ./target/release/neomacs -Q -l test/neomacs/neo-term-interactive-test.el
+;; Usage: ./target/release-fast/neomacs -Q -l test/neomacs/neo-term-interactive-test.el
 ;;
 ;; This test is driven by xdotool from run-neo-term-interactive-test.sh.
 ;; xdotool invokes M-x neo-term and then sends keystrokes to the terminal.

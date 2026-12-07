@@ -2,6 +2,7 @@ pub(crate) mod array_range_state;
 pub(crate) mod array_reads;
 pub(crate) mod bools;
 pub(crate) mod cfg;
+pub(crate) mod float_lift;
 pub(crate) mod fold;
 pub(crate) mod gvn;
 pub(crate) mod licm;

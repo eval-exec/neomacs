@@ -12,15 +12,15 @@ error[E0599]: the associated function or constant `share` exists for struct `Thr
   | pub struct BufferManager {
   | ------------------------ doesn't satisfy `BufferManager: std::marker::Sync`
   |
- ::: $WORKSPACE/crates/neovm-value/src/cold_retained.rs
-  |
-  | pub trait ColdRetained: 'static {}
-  | ------------------------------- doesn't satisfy `_: Send` or `_: Sync`
-  |
  ::: $RUST/core/src/cell.rs
   |
   | pub struct UnsafeCell<T: ?Sized> {
   | -------------------------------- doesn't satisfy `_: Sync`
+  |
+ ::: $WORKSPACE/crates/neovm-value/src/cold_retained.rs
+  |
+  | pub trait ColdRetained: 'static {}
+  | ------------------------------- doesn't satisfy `_: Send` or `_: Sync`
   |
  ::: $RUST/core/src/ptr/non_null.rs
   |

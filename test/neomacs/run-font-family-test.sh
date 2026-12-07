@@ -8,13 +8,13 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-EMACS="${EMACS:-./target/release/neomacs}"
+EMACS="${EMACS:-./target/release-fast/neomacs}"
 LOG="${LOG:-/tmp/font-family-test.log}"
 TIMEOUT="${TIMEOUT:-8s}"
 
 if [ ! -x "$EMACS" ]; then
     echo "ERROR: Neomacs binary not found or not executable: $EMACS"
-    echo "Run: cargo xtask fresh-build --release"
+    echo "Run: cargo xtask fresh-build --profile release-fast"
     exit 1
 fi
 

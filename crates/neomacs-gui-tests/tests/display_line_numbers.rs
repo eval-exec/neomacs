@@ -30,7 +30,7 @@ fn check_current_line(case: &str) {
         .unwrap();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let mut plan = GuiTestPlan::new(
         backend,
         &root,
@@ -95,7 +95,7 @@ fn native_line_number_gui_matrix_capacity_matches_attested_gnu() {
     let root = neomacs_infra::workspace_root();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let stamp = neomacs_test_env::fresh_build_stamp::verify(&binary, &root.join("lisp"))
         .expect("Neo GUI needs its matching complete fresh-built Lisp tree");
     assert!(matches!(

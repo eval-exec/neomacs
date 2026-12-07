@@ -94,6 +94,10 @@ jobs:
         if: ${{ !cancelled() && matrix.label == 'linux-x86_64' }}
         run: cargo nextest run --locked -p neomacs-test-env -p neomacs-test-oracle
 
+      - name: Set up pinned font fixtures
+        if: ${{ !cancelled() && (runner.os == 'macOS' || matrix.label == 'windows-msvc-x86_64') }}
+        uses: ./.github/actions/setup-font-fixtures
+
       - name: Test DirectWrite native font replay
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
         shell: bash
@@ -101,9 +105,9 @@ jobs:
           set -euo pipefail
           export CARGO_TERM_COLOR=never
           cargo nextest run -p neomacs-layout-engine --lib \
-            -E 'test(font_backend::windows::tests::)' \
+            -E 'test(font_backend::windows::tests::) | test(font::metrics::directwrite_glyph_metrics_tests::)' \
             --no-tests=fail 2>&1 | tee nextest-directwrite.txt
-          grep -E 'Summary \[.*\] 4 tests run:' nextest-directwrite.txt
+          grep -E 'Summary \[.*\] 9 tests run:' nextest-directwrite.txt
 
       - name: Test Windows w32 and readonly-delete rows
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}

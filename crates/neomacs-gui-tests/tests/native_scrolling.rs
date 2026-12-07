@@ -341,7 +341,7 @@ focus_follows_mouse yes
     let latency_path = artifacts.join("input-latency.jsonl");
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     // Run the default pixel correctness pass before a timing-only pass.
     // Continuous GPU readback/PNG encoding would dominate input latency.
     // Sustained streams measure throughput; readback and per-glyph debug

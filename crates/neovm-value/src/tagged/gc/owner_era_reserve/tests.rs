@@ -190,3 +190,203 @@ pub(in crate::tagged::gc) fn a_moved_block_tail_is_not_rewound(
     owner.return_unused_before_sweep(stopped, heap).unwrap();
     assert_eq!(heap.cons_blocks[block].next_index(), CONS_BLOCK_SIZE);
 }
+
+pub(in crate::tagged::gc) fn detached_carve_close_and_pacing_fold(
+    stopped: &AllStopped<'_>,
+    heap: &mut TaggedHeap,
+    mutator: &Mutator<'_>,
+    foreign_mutator: &Mutator<'_>,
+) {
+    let owner_key = mutator.key();
+    let foreign_key = foreign_mutator.key();
+    let owner_reg = owner_key.registration();
+    let mut owner = OwnerEraReserve::for_registration(owner_key);
+    let mut region = OwnerAllocRegion::new();
+    let mut foreign = OwnerAllocRegion::new();
+    let bytes = heap.bytes_since_gc();
+    let cons_slot = MemoryUseCountSlot::ConsCells.index();
+    let cons_before = heap.memory_use_counts_snapshot()[cons_slot];
+    let allocated_before = heap.allocated_count();
+    let cell = size_of::<ConsCell>();
+
+    // Plain unregistered `grant_at_stop` MUST refuse a registered book so
+    // retire never misses an unattributed lease.
+    assert_eq!(
+        owner.grant_at_stop(stopped, heap, true, MeasuredInterval::zero()),
+        Err(ReserveError::InvalidReserve)
+    );
+    // Granting under a different owner's key MUST refuse with `ForeignOwner`.
+    assert_eq!(
+        owner.grant_at_stop_for_registration(
+            stopped,
+            heap,
+            true,
+            MeasuredInterval::zero(),
+            foreign_key,
+        ),
+        Err(ReserveError::ForeignOwner)
+    );
+
+    owner
+        .grant_at_stop_for_registration(stopped, heap, true, MeasuredInterval::zero(), owner_key)
+        .unwrap();
+    let block = super::lock_blocks(owner.cons.as_ref().unwrap())[0].block_index;
+    assert_eq!(heap.bytes_since_gc(), bytes);
+
+    // Run 1: carve detached without touching TaggedHeap pacing counters.
+    owner.carve_cons_detached(&mut region).unwrap();
+    assert_eq!(heap.bytes_since_gc(), bytes);
+    assert_eq!(heap.allocated_count(), allocated_before);
+    assert_eq!(heap.memory_use_counts_snapshot()[cons_slot], cons_before);
+    assert_eq!(owner.open_cons_tail_bytes(), 0);
+    assert_eq!(
+        owner.carve_cons_detached(&mut region),
+        Err(ReserveError::RegionOpen)
+    );
+
+    // RED row: while `owner`'s granted book is OPEN, minting a second empty
+    // book for the SAME `owner_key` MUST fail `verify` with `NotOwnersBook`
+    // (and cannot be granted a second lease either).
+    let mut second_book = OwnerEraReserve::for_registration(owner_key);
+    let mut second_region = OwnerAllocRegion::new();
+    let second_token = second_book
+        .close_for_stop_detached(&mut second_region)
+        .expect("second empty book mints token before verify");
+    assert_eq!(
+        second_token.verify(mutator, &second_book, &second_region),
+        Err(ReserveError::NotOwnersBook)
+    );
+    assert_eq!(
+        second_book.grant_at_stop_for_registration(
+            stopped,
+            heap,
+            true,
+            MeasuredInterval::zero(),
+            owner_key,
+        ),
+        Err(ReserveError::NotOwnersBook)
+    );
+
+    // Hand out 100 of 128 cells.
+    for _ in 0..100 {
+        handed_cons(region.take_cons_cell().expect("cell"));
+    }
+
+    // Foreign region refusal must leave both reserve and region untouched.
+    assert_eq!(
+        owner
+            .close_for_stop_detached(&mut foreign)
+            .expect_err("foreign region refused"),
+        ReserveError::ForeignBook
+    );
+    assert!(!region.is_closed());
+
+    // Close run 1 detached: rewinds unhanded 28 cells and mints bound ClosedBook,
+    // without touching TaggedHeap counters until AllStopped return.
+    let closed1: ClosedBook = owner.close_for_stop_detached(&mut region).unwrap();
+    assert_eq!(closed1.registration(), owner_reg);
+    assert_eq!(closed1.book_id(), owner.identity());
+    assert_eq!(closed1.generation(), owner.close_generation());
+    assert_eq!(closed1.region_id(), region.identity());
+    assert_eq!(closed1.verify(mutator, &owner, &region), Ok(()));
+    // Even while `owner`'s granted book is CLOSED, the second empty book for
+    // `owner_key` MUST STILL be refused with `NotOwnersBook`.
+    assert_eq!(
+        second_token.verify(mutator, &second_book, &second_region),
+        Err(ReserveError::NotOwnersBook)
+    );
+    assert_eq!(
+        closed1.verify(foreign_mutator, &owner, &region),
+        Err(ReserveError::ForeignOwner)
+    );
+    assert_eq!(
+        closed1.verify(mutator, &owner, &foreign),
+        Err(ReserveError::ForeignBook)
+    );
+    assert_eq!(
+        closed1.refund().cons,
+        ConsTailRefund::Rewind {
+            block,
+            first: super::lock_blocks(owner.cons.as_ref().unwrap())[0].origin + 100 * cell,
+            cells: CONS_REGION_MAX_CELLS - 100,
+        }
+    );
+    assert!(region.is_closed());
+    assert_eq!(heap.bytes_since_gc(), bytes);
+    assert_eq!(heap.allocated_count(), allocated_before);
+    assert_eq!(heap.memory_use_counts_snapshot()[cons_slot], cons_before);
+
+    // A ClosedBook minted by another owner's reserve must fail verify with ForeignOwner.
+    let mut foreign_book = OwnerEraReserve::for_registration(foreign_key);
+    let mut foreign_region = OwnerAllocRegion::new();
+    let foreign_token = foreign_book
+        .close_for_stop_detached(&mut foreign_region)
+        .unwrap();
+    assert_eq!(
+        foreign_token.verify(mutator, &owner, &region),
+        Err(ReserveError::ForeignOwner)
+    );
+
+    // Run 2: carving invalidates `closed1` immediately (close -> carve -> publish
+    // with stale token MUST fail verify).
+    owner.carve_cons_detached(&mut region).unwrap();
+    assert_eq!(
+        closed1.verify(mutator, &owner, &region),
+        Err(ReserveError::StaleClosedBook)
+    );
+    let mut run2 = 0usize;
+    while let Some(addr) = region.take_cons_cell() {
+        handed_cons(addr);
+        run2 += 1;
+    }
+    assert_eq!(run2, CONS_REGION_MAX_CELLS);
+    let closed2: ClosedBook = owner.close_for_stop_detached(&mut region).unwrap();
+    assert_eq!(closed2.refund().cons, ConsTailRefund::None);
+    assert_eq!(closed2.verify(mutator, &owner, &region), Ok(()));
+    assert_eq!(
+        closed1.verify(mutator, &owner, &region),
+        Err(ReserveError::StaleClosedBook)
+    );
+    assert!(region.is_closed());
+    assert_eq!(heap.bytes_since_gc(), bytes);
+
+    // Round-trip through ClosedConsReserve preserves registration, identity,
+    // generation, and pending pacing charge.
+    let expected_id = owner.identity();
+    let expected_gen = owner.close_generation();
+    let mut owner = owner.into_closed().unwrap().into_active();
+    assert_eq!(owner.registration(), Some(owner_reg));
+    assert_eq!(owner.identity(), expected_id);
+    assert_eq!(owner.close_generation(), expected_gen);
+    assert_eq!(closed2.verify(mutator, &owner, &region), Ok(()));
+    owner.return_unused_before_sweep(stopped, heap).unwrap();
+    assert_eq!(
+        closed2.verify(mutator, &owner, &region),
+        Err(ReserveError::StaleClosedBook)
+    );
+    assert!(!owner.holds_reserve());
+    // Once the granted book has been returned (active_cons_book_id cleared to
+    // 0), an ungranted Q1 empty registered book verifies cleanly for `mutator`.
+    assert_eq!(
+        second_token.verify(mutator, &second_book, &second_region),
+        Ok(())
+    );
+    let total_handed = 100 + CONS_REGION_MAX_CELLS;
+    assert_eq!(heap.cons_blocks[block].next_index(), total_handed);
+    assert_eq!(heap.bytes_since_gc() - bytes, total_handed * cell);
+    assert_eq!(heap.allocated_count() - allocated_before, total_handed);
+    assert_eq!(
+        heap.memory_use_counts_snapshot()[cons_slot] - cons_before,
+        total_handed as u64
+    );
+
+    // Second return is idempotent and must not double-charge.
+    owner.return_unused_before_sweep(stopped, heap).unwrap();
+    assert_eq!(heap.bytes_since_gc() - bytes, total_handed * cell);
+    assert_eq!(heap.allocated_count() - allocated_before, total_handed);
+    assert_eq!(
+        heap.memory_use_counts_snapshot()[cons_slot] - cons_before,
+        total_handed as u64
+    );
+    assert_eq!(heap.jit_cons_window_for_test(), (0, 0));
+}

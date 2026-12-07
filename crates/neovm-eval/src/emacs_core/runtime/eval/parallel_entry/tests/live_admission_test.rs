@@ -851,7 +851,7 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
                         publishing_owners,
                     );
                     let grant = loop {
-                        match port.request_turn() {
+                        match port.request_turn_rootless(&super::super::serial_park::RootlessTurnWitness::for_test()) {
                             Ok(g) => break g,
                             Err(PortRefusal::Retry) => std::thread::yield_now(),
                             Err(e) => panic!("unexpected port refusal: {e:?}"),
@@ -1010,7 +1010,7 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                         publishing_owners,
                     );
                     let grant = loop {
-                        match port.request_turn() {
+                        match port.request_turn_rootless(&super::super::serial_park::RootlessTurnWitness::for_test()) {
                             Ok(g) => break g,
                             Err(PortRefusal::Retry) => std::thread::yield_now(),
                             Err(e) => panic!("unexpected port refusal: {e:?}"),

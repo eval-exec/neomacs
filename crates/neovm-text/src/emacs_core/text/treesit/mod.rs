@@ -37,6 +37,7 @@ pub(crate) const NODE_SLOT_TYPE: usize = 0;
 pub(crate) const NODE_SLOT_ID: usize = 1;
 #[doc(hidden)]
 pub const NODE_SLOT_PARSER: usize = 2;
+const NODE_SLOT_REPARSE_EPOCH: usize = 3;
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) const QUERY_SLOT_TYPE: usize = 0;
@@ -862,8 +863,9 @@ impl TreeSitterManager {
     /// `TreeSitterManager` owns raw `TSNode` invalidation: replacing
     /// `parser.tree` frees the previous `TSTree`, so this method bumps
     /// `reparse_epoch` and clears all `self.nodes` entries for `parser_id`
-    /// atomically before returning (matching `finish_buffer_edit`'s
-    /// `BufferEditAction::Invalidate` branch).
+    /// atomically before returning. `finish_buffer_edit`'s
+    /// `BufferEditAction::Invalidate` also clears raw entries for safety,
+    /// but only an actual reparse advances `reparse_epoch`.
     ///
     /// The callback type matches `Parser::parse_with_options` so a slice
     /// borrowed from the caller's buffer stays a concrete `T`, not a
@@ -1264,6 +1266,11 @@ impl TreeSitterManager {
             return;
         };
         let new_revision = ParserInputRevision::for_buffer(buffer);
+        // A reservation can finish without changing characters. Consume it
+        // without altering existing parser freshness or node lifetimes.
+        if new_revision == edit.content_revision {
+            return;
+        }
         let parser_ids: Vec<u64> = self.parsers.keys().copied().collect();
         for parser_id in parser_ids {
             let action = {
@@ -1296,9 +1303,11 @@ impl TreeSitterManager {
                 }
                 BufferEditAction::Invalidate => {
                     // A text change that never reached this hook left the tree's
-                    // window describing text that is no longer there, so unlike
-                    // GNU -- which sees every change -- the tree cannot be
-                    // reused.
+                    // window describing text that is no longer there. This is
+                    // Neomacs-only safety recovery: GNU records every change.
+                    // Retire raw nodes now, so ordinary node access signals,
+                    // but preserve the parser epoch until an actual reparse.
+                    // Previously current nodes remain non-outdated until then.
                     if let Some(parser) = self.parsers.get_mut(&parser_id) {
                         parser.freshness = ParserFreshness::FullReparseRequired;
                         parser.generation = parser.generation.saturating_add(1);
@@ -1600,12 +1609,52 @@ pub fn make_parser_value(id: u64, language_symbol: Value, buffer: Value, tag: Va
 }
 
 #[doc(hidden)]
-pub fn make_node_value(id: u64, parser: Value) -> Value {
+pub fn make_node_value(id: u64, parser: Value, reparse_epoch: u64) -> Value {
     Value::make_treesit_node(vec![
         Value::symbol(TREESIT_NODE_TAG),
         Value::fixnum(id as i64),
         parser,
+        Value::make_integer(reparse_epoch.into()),
     ])
+}
+
+/// Immutable Lisp-node identity survives retirement of its raw TSNode.
+/// Reading this metadata never accesses a TSTree or requires a raw registry entry.
+#[derive(Clone, Copy)]
+#[doc(hidden)]
+pub struct NodeMetadata {
+    parser: Value,
+    reparse_epoch: u64,
+}
+
+#[doc(hidden)]
+impl NodeMetadata {
+    #[doc(hidden)]
+    pub fn parser(self) -> Value {
+        self.parser
+    }
+
+    #[doc(hidden)]
+    pub fn reparse_epoch(self) -> u64 {
+        self.reparse_epoch
+    }
+}
+
+#[doc(hidden)]
+pub fn node_metadata(value: Value) -> Option<NodeMetadata> {
+    node_id(value)?;
+    let items = value.as_treesit_node_data()?;
+    let parser = items.get(NODE_SLOT_PARSER)?;
+    let epoch = items.get(NODE_SLOT_REPARSE_EPOCH)?;
+    let reparse_epoch = if let Some(epoch) = epoch.as_fixnum() {
+        u64::try_from(epoch).ok()?
+    } else {
+        u64::try_from(epoch.as_bignum()?).ok()?
+    };
+    Some(NodeMetadata {
+        parser,
+        reparse_epoch,
+    })
 }
 
 #[doc(hidden)]

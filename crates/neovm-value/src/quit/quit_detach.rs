@@ -66,7 +66,7 @@ static_assertions::assert_not_impl_any!(DetachedQuitActivation: Send, Sync, Clon
 static_assertions::assert_not_impl_any!(QuitRestoreFailure: Send, Sync, Clone, Copy);
 
 fn same_request(left: &QuitRequest, right: &QuitRequest) -> bool {
-    Arc::ptr_eq(&left.0, &right.0)
+    std::ptr::eq(left.cell(), right.cell())
 }
 
 /// Replace only the exact original with a unique lowered sentinel. The

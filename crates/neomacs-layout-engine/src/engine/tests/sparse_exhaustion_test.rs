@@ -220,7 +220,6 @@ fn exhausted_sparse_fontifier_publishes_one_complete_two_window_attempt() {
 
 #[test]
 fn exhausted_sparse_fontifier_settles_idle_and_preserves_new_work() {
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, _, _, _, _) = sparse_exhaustion_frame();
     let requests = Rc::new(Cell::new(0));
     let observed = requests.clone();

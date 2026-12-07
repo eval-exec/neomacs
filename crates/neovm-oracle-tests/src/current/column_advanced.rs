@@ -360,3 +360,326 @@ fn oracle_prop_current_column_control_chars() {
     let expect = expect_test::expect![[r#""OK (0 2 4 5 6 (mtc-3 4 3))""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn current_column_cache_invalidation_after_tab_width_and_restrictions() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // GNU Emacs 31.1 (`src/indent.c:323-342`, `src/buffer.c:2333-2351`,
+    // `src/editfns.c:2941,3001,3126`): `last_known_column` stays valid across
+    // bare `tab-width` changes, same-buffer `set-buffer`, batch `redisplay`,
+    // and dynamic `let` unwind, but is invalidated by switching to another
+    // buffer, narrowing, widening (including no-op widen), and
+    // `save-restriction` unwind (including no-op save-restriction).
+    let form = r#"(let ((b1 (generate-new-buffer "*cc-b1*"))
+                        (b2 (generate-new-buffer "*cc-b2*")))
+                    (unwind-protect
+                        (with-current-buffer b1
+                          (insert "\tX\n")
+                          (goto-char 2)
+                          (let* ((c0 (current-column))
+                                 (_ (setq-local tab-width 4))
+                                 (c1-same-buf (current-column))
+                                 (_ (set-buffer (current-buffer)))
+                                 (c2-same-set-buf (current-column))
+                                 (_ (with-current-buffer b2 nil))
+                                 (c3-after-switch (current-column))
+                                 (_ (narrow-to-region 2 3))
+                                 (c4-narrowed (current-column))
+                                 (_ (widen))
+                                 (c5-widened (current-column))
+                                 (_ (setq-local tab-width 6))
+                                 (_ (widen))
+                                 (c6-noop-widen (current-column))
+                                 (_ (setq-local tab-width 8))
+                                 (_ (save-restriction nil))
+                                 (c7-noop-save-restr (current-column))
+                                 (_ (setq-local tab-width 4))
+                                 (_ (redisplay t))
+                                 (c8-batch-redisp (current-column))
+                                 (_ (with-current-buffer b2 nil))
+                                 (c9-let-inside (let ((tab-width 2)) (current-column)))
+                                 (c10-let-after (current-column)))
+                            (list c0 c1-same-buf c2-same-set-buf c3-after-switch
+                                  c4-narrowed c5-widened c6-noop-widen c7-noop-save-restr
+                                  c8-batch-redisp c9-let-inside c10-let-after)))
+                      (kill-buffer b1)
+                      (kill-buffer b2)))"#;
+    let expect = expect_test::expect![[r#""OK (8 8 8 4 0 4 6 8 8 2 2)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn current_column_cache_invalidation_across_threads() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(let ((buf (generate-new-buffer "*cc-mt*")))
+                    (unwind-protect
+                        (with-current-buffer buf
+                          (insert "\tX\n")
+                          (goto-char 2)
+                          (let* ((c0 (current-column))
+                                 (_ (thread-join
+                                     (make-thread
+                                      (lambda ()
+                                        (with-current-buffer buf
+                                          (narrow-to-region 2 3))))))
+                                 (c1-after-b-narrow (current-column))
+                                 (_ (thread-join
+                                     (make-thread
+                                      (lambda ()
+                                        (with-current-buffer buf
+                                          (widen))))))
+                                 (c2-after-b-widen (current-column)))
+                            (list c0 c1-after-b-narrow c2-after-b-widen)))
+                      (kill-buffer buf)))"#;
+    let expect = expect_test::expect![[r#""OK (8 0 8)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn redisplay_skip_initial_frame_controls_batch_hooks_and_pre_redisplay() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // GNU Emacs 31.1 (`src/xdisp.c:17375-17378`, `39295-39301`): on the
+    // initial batch frame, `redisplay-skip-initial-frame` defaults to t and
+    // skips `redisplay_internal` before window-change hooks and
+    // `pre-redisplay-function`; binding `redisplay-skip-initial-frame` to nil
+    // lets both hook families run.
+    let form = r#"(let ((res nil)
+                        (orig-wscf window-state-change-functions)
+                        (orig-wsch window-state-change-hook)
+                        (orig-pre pre-redisplay-function))
+                    (unwind-protect
+                        (progn
+                          (let ((hook-log nil))
+                            (setq window-state-change-functions
+                                  (list (lambda (_f) (push 'state hook-log))))
+                            (setq window-state-change-hook
+                                  (list (lambda () (push 'state-hook hook-log))))
+                            (set-frame-window-state-change nil t)
+                            (redisplay)
+                            (push (list :default-skip
+                                        redisplay-skip-initial-frame
+                                        (nreverse hook-log))
+                                  res))
+                          (let ((hook-log nil))
+                            (setq window-state-change-functions
+                                  (list (lambda (_f) (push 'state hook-log))))
+                            (setq window-state-change-hook
+                                  (list (lambda () (push 'state-hook hook-log))))
+                            (set-frame-window-state-change nil t)
+                            (let ((redisplay-skip-initial-frame nil))
+                              (redisplay))
+                            (push (list :skip-nil (nreverse hook-log)) res))
+                          (let ((pre-log nil))
+                            (setq pre-redisplay-function
+                                  (lambda (w) (push (windowp w) pre-log)))
+                            (redisplay)
+                            (let ((after-default pre-log))
+                              (let ((redisplay-skip-initial-frame nil))
+                                (redisplay))
+                              (push (list :pre-default after-default
+                                          :pre-skip-nil (not (null pre-log)))
+                                    res)))
+                          (nreverse res))
+                      (setq window-state-change-functions orig-wscf
+                            window-state-change-hook orig-wsch
+                            pre-redisplay-function orig-pre)))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((:default-skip t nil) (:skip-nil (state state-hook)) (:pre-default nil :pre-skip-nil t))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn call_debugger_during_redisplay_binds_may_continue_nil_and_aborts_on_nested_redisplay() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // GNU Emacs 31.1 (`src/eval.c:303-332`, `src/xdisp.c:3127-3138, 17399`):
+    // entering `call_debugger` while redisplaying binds `debugger-may-continue`
+    // to nil, resets `redisplaying_p`, and aborts to `top-level` if a nested
+    // redisplay advances `redisplay_counter` before the debugger returns.
+    let form = r#"(progn
+  (defvar b2-obs nil)
+  (defvar b2-entered nil)
+  (defun b2-trigger () (setq debug-on-next-call t) (identity 1))
+  (list
+    ;; Case 1: call_debugger from pre-redisplay-function, NO nested redisplay
+    (let ((redisplay-skip-initial-frame nil)
+          (b2-obs nil)
+          (b2-entered nil)
+          (debugger (lambda (&rest _args)
+                      (push (list :dbg :may-continue debugger-may-continue
+                                  :inhibit-redisplay inhibit-redisplay)
+                            b2-obs)
+                      'dbg-ret)))
+      (let ((pre-redisplay-function
+             (lambda (_w)
+               (push :outer-pre b2-obs)
+               (unless b2-entered
+                 (setq b2-entered t)
+                 (b2-trigger)
+                 (push :after-debug b2-obs)))))
+        (let ((outer (catch 'top-level (redisplay t) :finished)))
+          (list :case1 :outer outer :obs (nreverse b2-obs)))))
+    ;; Case 2: call_debugger from pre-redisplay-function, WITH nested (redisplay t)
+    (let ((redisplay-skip-initial-frame nil)
+          (b2-obs nil)
+          (b2-entered nil)
+          (debugger (lambda (&rest _args)
+                      (push (list :dbg :may-continue debugger-may-continue
+                                  :inhibit-redisplay inhibit-redisplay)
+                            b2-obs)
+                      (let ((pre-redisplay-function (lambda (_w) (push :nested-pre b2-obs))))
+                        (redisplay t))
+                      'dbg-ret)))
+      (let ((pre-redisplay-function
+             (lambda (_w)
+               (push :outer-pre b2-obs)
+               (unless b2-entered
+                 (setq b2-entered t)
+                 (b2-trigger)
+                 (push :after-debug b2-obs)))))
+        (let ((outer (catch 'top-level (redisplay t) :finished)))
+          (list :case2 :outer outer :obs (nreverse b2-obs)))))
+    ;; Case 3: call_debugger OUTSIDE redisplay (control: debugger-may-continue is t)
+    (let ((b2-obs nil)
+          (debugger (lambda (&rest _args)
+                      (push (list :dbg :may-continue debugger-may-continue) b2-obs)
+                      'dbg-ret)))
+      (b2-trigger)
+      (list :case3 :obs (nreverse b2-obs)))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((:case1 :outer :finished :obs (:outer-pre (:dbg :may-continue nil :inhibit-redisplay nil) (:dbg :may-continue t :inhibit-redisplay nil) :after-debug)) (:case2 :outer nil :obs (:outer-pre (:dbg :may-continue nil :inhibit-redisplay nil) :nested-pre)) (:case3 :obs ((:dbg :may-continue t) (:dbg :may-continue t))))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn window_state_change_safe_calln_continues_while_pre_redisplay_dsafe_aborts_on_nested_redisplay() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // GNU Emacs 31.1:
+    // - `window-state-change-functions` runs via `safe_calln` (`src/window.c:4018`,
+    //   `src/eval.c:3229-3242`), which binds `inhibit-redisplay` and catches signals
+    //   with `Qt` but does NOT abort on a nested `redisplay_counter` change.
+    // - `pre-redisplay-function` runs via `dsafe_calln` (`src/xdisp.c:14258`,
+    //   `src/xdisp.c:3113-3142`), which DOES call `Ftop_level ()` when a nested
+    //   redisplay advances `redisplay_counter`.
+    let form = r#"(let ((redisplay-skip-initial-frame nil))
+  (let* ((wsc-log nil)
+         (wsc-done nil)
+         (wsc-res
+          (let ((window-state-change-functions
+                 (list (lambda (_frame)
+                         (unless wsc-done
+                           (setq wsc-done t)
+                           (push (list 'wsc-enter (bound-and-true-p inhibit-redisplay)) wsc-log)
+                           (let ((inhibit-redisplay nil)
+                                 (unread-command-events (list (aref (kbd "C-M-c") 0)))
+                                 (pre-command-hook
+                                  (list (lambda ()
+                                          (push 'nested-redisplay wsc-log)
+                                          (redisplay t)))))
+                             (recursive-edit))
+                           (push 'wsc-after wsc-log))))))
+            (catch 'top-level
+              (redisplay t)
+              'continued)))
+         (pre-log nil)
+         (pre-done nil)
+         (pre-res
+          (let ((pre-redisplay-function
+                 (lambda (_windows)
+                   (unless pre-done
+                     (setq pre-done t)
+                     (push (list 'pre-enter (bound-and-true-p inhibit-redisplay)) pre-log)
+                     (let ((inhibit-redisplay nil)
+                           (unread-command-events (list (aref (kbd "C-M-c") 0)))
+                           (pre-command-hook
+                            (list (lambda ()
+                                    (push 'nested-redisplay pre-log)
+                                    (redisplay t)))))
+                       (recursive-edit))
+                     (push 'pre-after pre-log)))))
+            (catch 'top-level
+              (redisplay t)
+              'continued))))
+    (list :wsc-res wsc-res :wsc-log (nreverse wsc-log)
+          :pre-res pre-res :pre-log (nreverse pre-log))))"#;
+    let expect = expect_test::expect![[
+        r#""OK (:wsc-res continued :wsc-log ((wsc-enter t) nested-redisplay wsc-after) :pre-res nil :pre-log ((pre-enter t) nested-redisplay pre-after))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn dsafe_f2_f3_f4_when_signal_abort_inhibit_eval_and_clear_message() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // GNU Emacs 31.1 (`src/xdisp.c:3113-3173, 6162, 13647, 14258`):
+    // - F2: `(when FORM . SPEC)` runs via `dsafe_eval` (`dsafe__call`), so a
+    //   nested redisplay followed by an error signal still aborts to `top-level`
+    //   after `Qt` catches the signal to `nil`.
+    // - F3: `inhibit-eval-during-redisplay` short-circuits `dsafe__call` before
+    //   invoking `pre-redisplay-function` or any other `dsafe` callback.
+    // - F4: `clear-message-function` runs via `dsafe_calln (false, ...)` under
+    //   `inhibit-quit`, binding `inhibit-redisplay`, propagating throws,
+    //   aborting to `top-level` on nested redisplay, and honoring
+    //   `inhibit-eval-during-redisplay`.
+    let form = r#"(progn
+  (defvar f2-done nil)
+  (setq f2-done nil)
+  (list
+   (let* ((redisplay-skip-initial-frame nil)
+          (res (catch 'top-level
+                 (with-temp-buffer
+                   (insert "abc\n")
+                   (put-text-property
+                    1 2 'display
+                    '(when (progn
+                             (unless f2-done
+                               (setq f2-done t)
+                               (let ((inhibit-redisplay nil))
+                                 (redisplay t)))
+                             (error "boom"))
+                       . "Q"))
+                   (switch-to-buffer (current-buffer))
+                   (window-text-pixel-size nil)
+                   'no-abort))))
+     (list :f2 res))
+   (let ((redisplay-skip-initial-frame nil)
+         (n 0))
+     (let ((pre-redisplay-function (lambda (_w) (setq n (1+ n))))
+           (inhibit-eval-during-redisplay t))
+       (redisplay t))
+     (let ((n-inhibited n))
+       (let ((pre-redisplay-function (lambda (_w) (setq n (1+ n))))
+             (inhibit-eval-during-redisplay nil))
+         (redisplay t))
+       (list :f3 n-inhibited n)))
+   (let ((redisplay-skip-initial-frame nil)
+         (noninteractive nil)
+         (inhibit-message nil))
+     (let* ((obs nil)
+            (r-inhibit
+             (let ((clear-message-function
+                    (lambda () (setq obs (list inhibit-redisplay inhibit-quit)) nil)))
+               (message nil)
+               obs))
+            (r-throw
+             (let ((clear-message-function (lambda () (throw 'f4-tag 'escaped))))
+               (catch 'f4-tag (message nil) 'swallowed)))
+            (r-abort
+             (let ((clear-message-function
+                    (lambda ()
+                      (let ((inhibit-redisplay nil)) (redisplay t))
+                      nil)))
+               (catch 'top-level (message nil) 'no-abort)))
+            (r-eval-inh
+             (let* ((called 0)
+                    (inhibit-eval-during-redisplay t)
+                    (clear-message-function (lambda () (setq called (1+ called)) nil)))
+               (message nil)
+               called)))
+       (list :f4 :inhibit r-inhibit :throw r-throw :abort r-abort :eval-inh r-eval-inh)))))"#;
+    let expect = expect_test::expect![[
+        r#""OK ((:f2 nil) (:f3 0 1) (:f4 :inhibit (t t) :throw escaped :abort nil :eval-inh 0))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

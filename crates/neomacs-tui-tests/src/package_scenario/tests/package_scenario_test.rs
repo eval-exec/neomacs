@@ -100,3 +100,49 @@ fn editor_identity_canonicalizes_symlink_aliases_before_comparison() {
     assert_eq!(alias, executable);
     assert!(validate_distinct_editor_identities(&executable, &alias, false).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn editor_launch_strips_host_dbus_session_env_for_both_editors() {
+    use neomacs_melpa_test_support::{EmacsRuntime, PreparedPackageSet};
+
+    let root = tempfile::tempdir().expect("create package scenario tempdir");
+    let package_dir = root.path().join("elpa/example-1.0.0");
+    fs::create_dir_all(&package_dir).expect("create package dir");
+    fs::write(package_dir.join("example.el"), "(provide 'example)\n")
+        .expect("write package source");
+    let packages =
+        PreparedPackageSet::from_package_dir(("example", "1.0.0"), "example.el", package_dir)
+            .expect("describe prepared package");
+    let startup = packages
+        .write_startup_file(root.path())
+        .expect("write startup file");
+    let sandbox =
+        MelpaSandbox::new_with_short_home("tui-dbus-isolation-contract").expect("create sandbox");
+    let display = SymmetricDisplayEnvironment::from(TerminalProfile::TrueColor);
+
+    for gnu in [true, false] {
+        let launch = super::editor_launch(
+            EmacsRuntime::new("fake-emacs", root.path().join("fake-emacs")),
+            &sandbox,
+            &packages,
+            &startup,
+            &display,
+            gnu,
+        );
+        for leak in [
+            "DBUS_SESSION_BUS_ADDRESS",
+            "DBUS_STARTER_ADDRESS",
+            "DBUS_STARTER_BUS_TYPE",
+        ] {
+            assert!(
+                launch
+                    .env_remove
+                    .iter()
+                    .any(|entry| entry.as_os_str() == OsStr::new(leak)),
+                "editor_launch (gnu={gnu}) must remove host D-Bus leak `{leak}`, env_remove={:?}",
+                launch.env_remove
+            );
+        }
+    }
+}

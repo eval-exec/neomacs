@@ -81,7 +81,7 @@ fn posn_at_point_via_posn_at_x_y_and_dx_dy_match_gnu_on_x11() {
     );
     let neo = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
         .start_session(&artifacts.join("session"))
         .unwrap();

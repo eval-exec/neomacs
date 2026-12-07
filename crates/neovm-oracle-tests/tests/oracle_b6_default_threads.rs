@@ -5,7 +5,7 @@
 //! oracle rows with `test(/thread|e6p1|e4p2|default_threads|signal|.../)` matched
 //! against the full test id, so every row here is reached through the module
 //! segment `oracle_b6_default_threads` -> the `default_threads` clause, by
-//! construction rather than by each row's own name. Rename this module and all 31
+//! construction rather than by each row's own name. Rename this module and all 32
 //! rows silently stop running - a row no filter reaches looks exactly like a row
 //! that passes. Before renaming, re-run the reachability check and update the
 //! gate alternation.
@@ -35,7 +35,7 @@
 //! never observed failing has no meaning.
 //!
 //! **Scope: the whole thread suite, one named exclusion.** This file replays
-//! every row of `oracle_default_threads.rs` with the era open — 31 of its 32
+//! every row of `oracle_default_threads.rs` with the era open — 32 of its 33
 //! rows, named `b6_<original>`, each keeping its original form and its
 //! original GNU expectation byte for byte. (The arm grew by #877's regression
 //! row after its scope was ratified; it is replayed here so the every-row
@@ -435,6 +435,25 @@ fn b6_e8s_thread_yield_in_main_and_worker() {
                                 "e8s-yielder")))
 "##,
         expect_test::expect![[r#""OK (nil after-yield)""#]],
+    );
+}
+
+#[test]
+fn b6_e8s_main_thread_yield_lets_a_worker_set_its_flag_within_a_bound() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_b6_thread_row(
+        r##"
+(progn
+  (defvar e8s-yield-flag nil)
+  (setq e8s-yield-flag nil)
+  (let ((th (make-thread (byte-compile
+                          '(lambda () (garbage-collect) (setq e8s-yield-flag t) 'flagged))
+                         "e8s-gc-flag"))
+        (k 0))
+    (while (and (not e8s-yield-flag) (< k 300000)) (thread-yield) (setq k (1+ k)))
+    (list e8s-yield-flag (< k 300000) (thread-join th))))
+"##,
+        expect_test::expect![[r#""OK (t t flagged)""#]],
     );
 }
 

@@ -384,7 +384,7 @@ fn e53a_q6a_unbridged_blocking_builtins_fail_loudly_in_serial_turn() {
                 assert!(start.elapsed() < BOUND);
                 std::thread::yield_now();
             }
-            let (grant, lend) = port.request_turn().ok().expect("peer granted turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("peer granted turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("peer begins turn");
@@ -494,7 +494,7 @@ fn e53a_row1_signal_during_owner_local_loop_delivers_on_normal_entry() {
         "e53a-row1-loop-signal",
         |_| {},
         move |state, port, home, control| {
-            let (grant, lend) = port.request_turn().ok().expect("setup turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("setup turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin setup turn");
@@ -515,7 +515,7 @@ fn e53a_row1_signal_during_owner_local_loop_delivers_on_normal_entry() {
                 std::thread::yield_now();
             }
 
-            let (grant, lend) = port.request_turn().ok().expect("delivery turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("delivery turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin delivery turn");
@@ -573,7 +573,7 @@ fn e53a_row1_newborn_empty_condition_stack_defers_signal_delivery() {
         "e53a-row1-newborn",
         |_| {},
         move |state, port, home, control| {
-            let (grant, lend) = port.request_turn().ok().expect("setup turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("setup turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin setup turn");
@@ -590,7 +590,7 @@ fn e53a_row1_newborn_empty_condition_stack_defers_signal_delivery() {
                 std::thread::yield_now();
             }
 
-            let (grant, lend) = port.request_turn().ok().expect("check turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("check turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin check turn");
@@ -647,7 +647,7 @@ fn e53a_row1_serial_unwind_turn_entry_does_not_deliver_pending_signal() {
         "e53a-row1-unwind",
         |_| {},
         move |state, port, home, control| {
-            let (grant, lend) = port.request_turn().ok().expect("setup turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("setup turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin setup turn");
@@ -664,7 +664,7 @@ fn e53a_row1_serial_unwind_turn_entry_does_not_deliver_pending_signal() {
                 std::thread::yield_now();
             }
 
-            let (grant, lend) = port.request_turn().ok().expect("check turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("check turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin check turn");
@@ -738,7 +738,7 @@ fn e53a_row2_parallel_sender_in_wait_condvar_delivers_own_pending_signal() {
                 assert!(start.elapsed() < BOUND);
                 std::thread::yield_now();
             }
-            let (grant, lend) = port.request_turn().ok().expect("peer granted turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("peer granted turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("peer begins turn");
@@ -848,7 +848,7 @@ fn e53a_row2_signal_wakes_parallel_owner_in_mutex_condition_and_join_waits() {
         "e53a-row2-park-signal",
         |_| {},
         move |state, port, home, control| {
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin");
@@ -874,7 +874,7 @@ fn e53a_row2_signal_wakes_parallel_owner_in_mutex_condition_and_join_waits() {
                 for (idx, (wait, label)) in waits.iter().enumerate() {
                     phase.store(idx + 1, Ordering::Release);
                     let (_k, outcome) = ev
-                        .parallel_park_in_turn(label, *wait, None)
+                        .parallel_park_in_turn(label, *wait, &(), None)
                         .expect("parked and resumed");
                     assert!(
                         matches!(outcome, ParallelWaitOutcome::Woken),
@@ -955,7 +955,7 @@ fn e53a_row3_native_and_host_waits_not_interrupted_by_signal_delivered_on_comple
         "e53a-row3-native-host",
         |_| {},
         move |state, port, home, control| {
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin");
@@ -975,6 +975,7 @@ fn e53a_row3_native_and_host_waits_not_interrupted_by_signal_delivered_on_comple
                         .parallel_park_in_turn(
                             "native-wait",
                             ParkWait::Native,
+                            &(),
                             Some(Box::new(move || {
                                 native_rel_rx
                                     .recv_timeout(BOUND)
@@ -996,6 +997,7 @@ fn e53a_row3_native_and_host_waits_not_interrupted_by_signal_delivered_on_comple
                         .parallel_park_in_turn(
                             "host-wait",
                             ParkWait::Host(hk),
+                            &(),
                             Some(Box::new(move || {
                                 host_rel_rx.recv_timeout(BOUND).expect("host wait released");
                                 hf.store(true, Ordering::Release);
@@ -1104,7 +1106,7 @@ fn e53a_row5_thread_yield_outside_turn_takes_no_ticket_and_inside_turn_releases_
         },
         move |state, port, home, control| {
             // Setup thread handle + ParallelOwnerControl.
-            let (grant, lend) = port.request_turn().ok().expect("setup turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("setup turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin");
@@ -1130,7 +1132,7 @@ fn e53a_row5_thread_yield_outside_turn_takes_no_ticket_and_inside_turn_releases_
             // (b) Inside serial turn via `with_world_parkable`: `(thread-yield)`
             // releases the ticket so Main interleaves, sets `e53a-r5-seen` and
             // signals us; we reacquire at the ring tail and catch the signal.
-            let (grant, lend) = port.request_turn().ok().expect("yield turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("yield turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin yield turn");
@@ -1223,7 +1225,7 @@ fn e53a_row6_mixed_deadlock_baton_and_parallel_both_parked_signals_deadlock() {
                 assert!(start.elapsed() < BOUND);
                 std::thread::yield_now();
             }
-            let (grant, lend) = port.request_turn().ok().expect("peer turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("peer turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin");
@@ -1249,6 +1251,7 @@ fn e53a_row6_mixed_deadlock_baton_and_parallel_both_parked_signals_deadlock() {
                     .parallel_park_in_turn(
                         "mutex-lock",
                         ParkWait::Mutex(MutexId::new(mx1_id.native_key())),
+                        &(),
                         None,
                     )
                     .expect("parked");
@@ -1485,7 +1488,7 @@ fn e53a_row6_parallel_active_or_native_wait_blocks_false_deadlock() {
             control.end_parallel_wait(key);
 
             // Now unlock the mutex in a serial turn so Baton finishes cleanly.
-            let (grant, lend) = port.request_turn().ok().expect("unlock turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("unlock turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin");
@@ -1615,8 +1618,9 @@ fn e53a_active_serial_park_scope_refuses_foreign_context_with_exact_identity() {
             _reply: (),
         ) {
         }
-        fn request_turn(
+        fn request_turn_rootless(
             &mut self,
+            _witness: &crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness,
         ) -> Result<
             (
                 crate::emacs_core::eval::parallel_entry::serial_park::Grant,
@@ -1679,7 +1683,7 @@ fn e53a_active_serial_park_scope_refuses_foreign_context_with_exact_identity() {
             generation: 0,
             epoch: 0,
         };
-        let grant = port.request_turn().ok().expect("grant");
+        let grant = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("grant");
         let mut live = begin_turn(&mut state, home, grant, &mut port, standalone)
             .ok()
             .expect("begin live serial turn");
@@ -1702,7 +1706,7 @@ fn e53a_active_serial_park_scope_refuses_foreign_context_with_exact_identity() {
             assert_eq!(ev.context_instance_id(), id_b);
 
             let err = ev
-                .parallel_park_in_turn("thread-yield", ParkWait::Yield, None)
+                .parallel_park_in_turn("thread-yield", ParkWait::Yield, &(), None)
                 .expect_err("same-address/same-heap foreign Context must be refused");
             let (_sym, data) = format_signal_data(&err);
             assert!(
@@ -1759,7 +1763,7 @@ fn e53a_blocker1_parked_stack_roots_survive_gc_across_all_six_park_kinds() {
             assert_eq!(eval(src, "(setq e53a-b1-yield-gc-done nil)"), "nil");
         },
         move |state, port, home, control| {
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin");
@@ -1874,7 +1878,7 @@ fn e53a_blocker1_parked_stack_roots_survive_gc_across_all_six_park_kinds() {
 
                         parked_step.store(step, Ordering::Release);
                         let (_k, outcome) = ev
-                            .parallel_park_in_turn(label, wait, body)
+                            .parallel_park_in_turn(label, wait, &(), body)
                             .expect("parked and resumed cleanly");
                         assert!(
                             matches!(outcome, ParallelWaitOutcome::Woken),
@@ -2135,8 +2139,9 @@ fn e53a_d8_enrolled_owners_exceeding_registered_parallel_blocks_parallel_deadloc
             _: (),
         ) {
         }
-        fn request_turn(
+        fn request_turn_rootless(
             &mut self,
+            _witness: &crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness,
         ) -> Result<
             (
                 crate::emacs_core::eval::parallel_entry::serial_park::Grant,
@@ -2216,8 +2221,9 @@ fn e53a_d8_baton_specifically_detects_mixed_deadlock() {
         ) {
             self.inner.give_back_to_collect(returned, reply);
         }
-        fn request_turn(
+        fn request_turn_rootless(
             &mut self,
+            _witness: &crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness,
         ) -> Result<
             (
                 crate::emacs_core::eval::parallel_entry::serial_park::Grant,
@@ -2225,7 +2231,7 @@ fn e53a_d8_baton_specifically_detects_mixed_deadlock() {
             ),
             crate::emacs_core::eval::parallel_entry::serial_park::PortRefusal,
         > {
-            self.inner.request_turn()
+            self.inner.request_turn_rootless(_witness)
         }
         fn refuse(
             &mut self,
@@ -2279,7 +2285,7 @@ fn e53a_d8_baton_specifically_detects_mixed_deadlock() {
                 assert!(start.elapsed() < BOUND);
                 std::thread::yield_now();
             }
-            let (grant, lend) = port.request_turn().ok().expect("peer turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("peer turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin");
@@ -2306,6 +2312,7 @@ fn e53a_d8_baton_specifically_detects_mixed_deadlock() {
                         .parallel_park_in_turn(
                             "mutex-lock",
                             ParkWait::Mutex(MutexId::new(mx1_id.native_key())),
+                            &(),
                             None,
                         )
                         .expect("parked");
@@ -2384,8 +2391,9 @@ fn e53a_blocker2_pre_detach_missing_epoch_rolls_back_wait_and_preserves_scope() 
         ) {
             self.inner.give_back_to_collect(r, reply);
         }
-        fn request_turn(
+        fn request_turn_rootless(
             &mut self,
+            _witness: &crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness,
         ) -> Result<
             (
                 crate::emacs_core::eval::parallel_entry::serial_park::Grant,
@@ -2393,7 +2401,7 @@ fn e53a_blocker2_pre_detach_missing_epoch_rolls_back_wait_and_preserves_scope() 
             ),
             crate::emacs_core::eval::parallel_entry::serial_park::PortRefusal,
         > {
-            self.inner.request_turn()
+            self.inner.request_turn_rootless(_witness)
         }
         fn refuse(
             &mut self,
@@ -2413,7 +2421,7 @@ fn e53a_blocker2_pre_detach_missing_epoch_rolls_back_wait_and_preserves_scope() 
         "e53a-b2-pre-detach",
         |_| {},
         move |state, port, home, control| {
-            let (grant, lend) = port.request_turn().ok().expect("turn");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin");
@@ -2424,7 +2432,12 @@ fn e53a_blocker2_pre_detach_missing_epoch_rolls_back_wait_and_preserves_scope() 
 
             with_world_parkable(&mut turn, &mut owner, &mut no_epoch, standalone, |ev| {
                 let err1 = ev
-                    .parallel_park_in_turn("mutex-lock", ParkWait::Mutex(MutexId::new(8201)), None)
+                    .parallel_park_in_turn(
+                        "mutex-lock",
+                        ParkWait::Mutex(MutexId::new(8201)),
+                        &(),
+                        None,
+                    )
                     .expect_err("MissingEpoch must refuse pre-detach");
                 assert!(format_signal_data(&err1).1.contains("MissingEpoch"));
                 assert_eq!(
@@ -2434,7 +2447,7 @@ fn e53a_blocker2_pre_detach_missing_epoch_rolls_back_wait_and_preserves_scope() 
                 );
                 // Scope must still be intact for a subsequent call (not unbridged).
                 let err2 = ev
-                    .parallel_park_in_turn("thread-yield", ParkWait::Yield, None)
+                    .parallel_park_in_turn("thread-yield", ParkWait::Yield, &(), None)
                     .expect_err("scope still installed after pre-detach refusal");
                 assert!(format_signal_data(&err2).1.contains("MissingEpoch"));
                 let _ = ev.threads.finish_thread(key.id(), Value::NIL);
@@ -2478,8 +2491,9 @@ fn e53a_blocker2_post_detach_poisoned_fails_closed_without_restoring_scope() {
         ) {
             self.inner.give_back_to_collect(r, reply);
         }
-        fn request_turn(
+        fn request_turn_rootless(
             &mut self,
+            _witness: &crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness,
         ) -> Result<
             (
                 crate::emacs_core::eval::parallel_entry::serial_park::Grant,
@@ -2522,7 +2536,7 @@ fn e53a_blocker2_post_detach_poisoned_fails_closed_without_restoring_scope() {
             let thread_key_ref = Arc::clone(&thread_key_slot);
 
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let (grant, lend) = port.request_turn().ok().expect("turn");
+                let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn");
                 let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                     .ok()
                     .expect("begin");
@@ -2574,7 +2588,7 @@ fn e53a_blocker2_post_detach_poisoned_fails_closed_without_restoring_scope() {
             // `state.reattach` retires the parked `RootBatchLease` from
             // `GreenRuntime::parked` before normal era teardown.
             let (grant2, lend2) = loop {
-                match port.request_turn() {
+                match port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()) {
                     Ok(granted) => break granted,
                     Err(
                         crate::emacs_core::eval::parallel_entry::serial_park::PortRefusal::Retry,
@@ -2652,7 +2666,7 @@ fn e54a_r3_identity_path1_with_world_parkable_entry_before_first_park() {
             // (and let Main run in between) so entering `with_world_parkable` in
             // Turn 2 starts with stale `current_thread_id == 0` if entry does not
             // establish `owner_key.id()`.
-            let (grant1, lend1) = port.request_turn().ok().expect("turn 1");
+            let (grant1, lend1) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn 1");
             let mut turn1 = begin_turn(state, home, (grant1, lend1), port, standalone)
                 .ok()
                 .expect("begin turn 1");
@@ -2682,7 +2696,7 @@ fn e54a_r3_identity_path1_with_world_parkable_entry_before_first_park() {
             // assert Main's blocker/wait_condvar remain clean across a join wait.
             let mut owner = ParallelOwnerControl::register(Arc::clone(control), peer_key);
             let (grant2, lend2) = loop {
-                match port.request_turn() {
+                match port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()) {
                     Ok(g) => break g,
                     Err(
                         crate::emacs_core::eval::parallel_entry::serial_park::PortRefusal::Retry,
@@ -2763,7 +2777,7 @@ fn e54a_r3_identity_path2_begin_turn_restores_saved_thread_id() {
         move |state, port, home, _control| {
             // Turn 1: enter peer thread id, lock `e54a-id2-held`, end turn 1
             // while holding peer's thread id (so `detach_serial_owner` saves it).
-            let (grant1, lend1) = port.request_turn().ok().expect("turn 1");
+            let (grant1, lend1) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn 1");
             let mut turn1 = begin_turn(state, home, (grant1, lend1), port, standalone)
                 .ok()
                 .expect("begin turn 1");
@@ -2786,7 +2800,7 @@ fn e54a_r3_identity_path2_begin_turn_restores_saved_thread_id() {
             // Turn 2: `begin_turn` alone (no `with_world_parkable`, no manual
             // `enter_thread`) must restore `peer_key.id()`.
             let (grant2, lend2) = loop {
-                match port.request_turn() {
+                match port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()) {
                     Ok(g) => break g,
                     Err(
                         crate::emacs_core::eval::parallel_entry::serial_park::PortRefusal::Retry,
@@ -2848,7 +2862,7 @@ fn e54a_r3_identity_path3_parked_serial_resume_restores_saved_thread_id() {
         },
         move |state, port, home, _control| {
             // Turn 1: enter peer id, lock `e54a-id3-held`, park via `LiveSerial::park`.
-            let (grant1, lend1) = port.request_turn().ok().expect("turn 1");
+            let (grant1, lend1) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn 1");
             let mut turn1 = begin_turn(state, home, (grant1, lend1), port, standalone)
                 .ok()
                 .expect("begin turn 1");
@@ -2957,7 +2971,7 @@ fn e54a_r3_identity_path4_with_world_collectible_restores_saved_thread_id() {
             //    is still 0), so `resume_ticket_for_collect` then calls
             //    `reattach_serial_owner` against stale current_thread == 0.
             let (grant, guard) = loop {
-                match self.inner.request_turn() {
+                match self.inner.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()) {
                     Ok(g) => break g,
                     Err(PortRefusal::Retry) => std::thread::yield_now(),
                     Err(e) => panic!("clobber collect requeue: {e:?}"),
@@ -2986,8 +3000,11 @@ fn e54a_r3_identity_path4_with_world_collectible_restores_saved_thread_id() {
             guard.disarm();
         }
 
-        fn request_turn(&mut self) -> Result<(Grant, Self::LendGuard), PortRefusal> {
-            self.inner.request_turn()
+        fn request_turn_rootless(
+            &mut self,
+            witness: &crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness,
+        ) -> Result<(Grant, Self::LendGuard), PortRefusal> {
+            self.inner.request_turn_rootless(witness)
         }
 
         fn refuse(&mut self, ticket: StoppedSerialTicket, reason: ReceiveReason) {
@@ -3016,7 +3033,7 @@ fn e54a_r3_identity_path4_with_world_collectible_restores_saved_thread_id() {
             );
         },
         move |state, port, home, _control| {
-            let (grant, lend) = port.request_turn().ok().expect("turn 1");
+            let (grant, lend) = port.request_turn_rootless(&crate::emacs_core::eval::parallel_entry::serial_park::RootlessTurnWitness::for_test()).ok().expect("turn 1");
             let mut turn = begin_turn(state, home, (grant, lend), port, standalone)
                 .ok()
                 .expect("begin turn 1");

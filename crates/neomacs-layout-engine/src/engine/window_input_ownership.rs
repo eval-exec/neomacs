@@ -123,11 +123,17 @@ pub(super) fn resolve_window_display_source_params_legacy(
                 ));
                 Some(start)
             }
-            WindowLayoutQueryScope::Pixels { start, height } => {
+            WindowLayoutQueryScope::Pixels { start, height }
+            | WindowLayoutQueryScope::PixelsGeometry { start, height } => {
                 params.measurement_pixels = Some(height);
                 Some(start)
             }
             WindowLayoutQueryScope::PixelsUntil {
+                start,
+                height,
+                stop_after,
+            }
+            | WindowLayoutQueryScope::PixelsGeometryUntil {
                 start,
                 height,
                 stop_after,
@@ -158,13 +164,12 @@ pub(super) fn resolve_window_display_source_params_legacy(
             params.vscroll = 0;
             params.previous_visible_end = None;
         }
-        if !params.window_system {
-            params.snapshot_content_kind = scope.tty_content_kind();
-        }
+        params.snapshot_content_kind = scope.content_kind(
+            neovm_core::window::WindowLayoutBackend::from_window_system(params.window_system),
+        );
     }
     params.space_image_catalog = evaluator
-        .display_host
-        .as_ref()
+        .local_display_host_ref()
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
     params.resolve_images_sync = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_));
@@ -300,11 +305,17 @@ pub(super) fn resolve_window_display_source_params(
                 ));
                 Some(start)
             }
-            WindowLayoutQueryScope::Pixels { start, height } => {
+            WindowLayoutQueryScope::Pixels { start, height }
+            | WindowLayoutQueryScope::PixelsGeometry { start, height } => {
                 params.measurement_pixels = Some(height);
                 Some(start)
             }
             WindowLayoutQueryScope::PixelsUntil {
+                start,
+                height,
+                stop_after,
+            }
+            | WindowLayoutQueryScope::PixelsGeometryUntil {
                 start,
                 height,
                 stop_after,
@@ -335,13 +346,12 @@ pub(super) fn resolve_window_display_source_params(
             params.vscroll = 0;
             params.previous_visible_end = None;
         }
-        if !params.window_system {
-            params.snapshot_content_kind = scope.tty_content_kind();
-        }
+        params.snapshot_content_kind = scope.content_kind(
+            neovm_core::window::WindowLayoutBackend::from_window_system(params.window_system),
+        );
     }
     params.space_image_catalog = evaluator
-        .display_host
-        .as_ref()
+        .local_display_host_ref()
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
     params.resolve_images_sync = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_));

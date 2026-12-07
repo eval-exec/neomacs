@@ -86,7 +86,7 @@ fn cursor_geometry_log_places_the_drawn_cursor_on_the_row_under_point() {
         .unwrap();
     let program = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
         .map(PathBuf::from)
-        .unwrap_or_else(|| root.join("target/release/neomacs"));
+        .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
     let run_dir = artifacts
         .join(backend.slug())
         .join(format!("run-{}", std::process::id()));

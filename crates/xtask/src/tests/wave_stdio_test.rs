@@ -258,6 +258,8 @@ elif mode == "ok-noisy":
     sys.exit(0)
 elif mode == "fail-loud":
     sys.stdout.write("P" * 65536 + "\n")
+    # Flush block-buffered stdout before the line-buffered stderr tail marker.
+    sys.stdout.flush()
     sys.stderr.write("ONLY_FAILING_WORKER_MARKER\n")
     sys.exit(7)
 else:

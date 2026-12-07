@@ -1,7 +1,7 @@
 ;;; cursor-effects-preview-test.el --- Preview Neomacs cursor effects -*- lexical-binding: t -*-
 
 ;; Run with:
-;;   ./target/release/neomacs -Q -l test/neomacs/cursor-effects-preview-test.el
+;;   ./target/release-fast/neomacs -Q -l test/neomacs/cursor-effects-preview-test.el
 
 (require 'cl-lib)
 (require 'term/neo-win nil t)

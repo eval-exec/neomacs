@@ -1,6 +1,7 @@
 //! Layout-input freshness records owned by the evaluator (stage-4 W2/E5).
 
 pub mod display_table_input;
+pub mod display_var_fingerprint;
 pub mod face_input;
 pub mod invisibility_input;
 pub mod pixel_input;
@@ -11,6 +12,11 @@ use neovm_edit::emacs_core::word_wrap::WordWrapPolicy;
 use neovm_value::symbol::SymbolPropertyRevision;
 
 use self::display_table_input::LayoutDisplayTableInput;
+pub use self::display_var_fingerprint::{
+    DISPLAY_VAR_FINGERPRINT_MAX_DEPTH, DISPLAY_VAR_FINGERPRINT_MAX_NODES,
+    DISPLAY_VAR_FINGERPRINT_MAX_STRING_BYTES, DisplayVarFingerprint, DisplayVarFingerprintMemo,
+    DisplayVarFingerprintMemoGuard, SkipDisplayVarFingerprint, fingerprint_display_var_value,
+};
 #[doc(hidden)]
 pub use self::invisibility_input::LayoutInvisibilityInput;
 use super::window_state::{
@@ -81,7 +87,7 @@ pub type WindowBufferLayoutInputState = BufferLayoutInputState<FontificationHook
 /// Construction and comparison live on `Context`; keeping these fields opaque
 /// prevents individual snapshot consumers from inventing partial freshness
 /// checks that drift apart.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WindowDisplaySnapshotFreshness {
     pub fontset_generation: u64,
     pub context_instance_id: u64,
@@ -90,7 +96,8 @@ pub struct WindowDisplaySnapshotFreshness {
     pub window: WindowLayoutInputState,
     pub buffer: WindowBufferLayoutInputState,
     pub face_change_count: u64,
-    pub display_var_change_count: u64,
+    pub display_vars: DisplayVarFingerprint,
+    pub window_display_table: DisplayVarFingerprint,
     pub redisplay_generation: u64,
     /// Body-only invalidation; see [`BodyRedisplayRevision`]. Unlike
     /// `redisplay_generation` this is NOT aligned away by scroll-surface

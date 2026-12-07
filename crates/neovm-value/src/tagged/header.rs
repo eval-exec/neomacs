@@ -2989,6 +2989,16 @@ pub struct ModuleFunctionObj {
     pub interactive_form: TaggedValue,
 }
 
+impl ModuleFunctionObj {
+    /// Return the docstring stored on this module function (a Lisp string or
+    /// `nil`), mirroring GNU `module_function_documentation`
+    /// (`emacs-module.c:1332`).
+    #[inline]
+    pub fn documentation(&self) -> TaggedValue {
+        self.documentation
+    }
+}
+
 #[cfg(all(test, feature = "sqlite"))]
 #[path = "header/tests/sqlite_finalizer_test.rs"]
 mod sqlite_finalizer_tests;

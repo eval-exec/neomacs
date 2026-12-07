@@ -408,25 +408,15 @@ fn message_echo_result(
         return Ok(EchoMessageSetResult::EchoArea(msg.clone()));
     }
 
-    // GNU xdisp.c `set_message` calls `set-message-function` through
-    // `dsafe_call1`: redisplay is inhibited, quit is inhibited, and hook
-    // errors are demoted instead of escaping from `message`.
-    let specpdl_count = ctx.specpdl.len();
-    ctx.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-redisplay"), Value::T)?;
-    ctx.try_specbind_or_unwind_to(specpdl_count, intern("inhibit-quit"), Value::T)?;
-    let result = ctx.funcall_general(set_message_function, vec![Value::heap_string(msg.clone())]);
-    let result = ctx.unbind_to_with_result(specpdl_count, result);
-
-    let result = match result {
-        Ok(result) => result,
-        Err(err) => {
-            tracing::warn!(
-                "set-message-function signaled while setting echo message: {:?}",
-                err
-            );
-            return Ok(EchoMessageSetResult::EchoArea(msg.clone()));
-        }
-    };
+    // GNU xdisp.c:13567-13569 `set_message` binds `inhibit-quit` and calls
+    // `set-message-function` through `dsafe_call1`: redisplay and quit are
+    // inhibited, signals are muted to `nil`, and non-local exits (including
+    // `top-level` after a nested redisplay) propagate.
+    let result = ctx.dsafe_call(
+        true,
+        set_message_function,
+        vec![Value::heap_string(msg.clone())],
+    )?;
     if result.is_nil() {
         return Ok(EchoMessageSetResult::EchoArea(msg.clone()));
     }
@@ -532,9 +522,10 @@ pub fn display_message_nolog(
             EchoMessageSetResult::EchoArea(displayed) => {
                 ctx.ensure_echo_area_buffers();
                 ctx.set_current_message(Some(displayed.clone()));
-                if ctx.gnu_redisplay_hooks_policy_enabled() {
-                    ctx.gnu_display_message_geometry_flow()?;
-                }
+                // GNU `message3_nolog` (`src/xdisp.c:12681, 12683`) calls
+                // `do_pending_window_change (false)` around echo-area display.
+                ctx.do_pending_window_change(false);
+                ctx.gnu_display_message_geometry_flow()?;
             }
             EchoMessageSetResult::LispHandled => ctx.discard_current_message_without_clear_hook(),
             EchoMessageSetResult::Inhibited => {}
@@ -602,11 +593,10 @@ fn clear_echo_area_and_report_to_stderr(ctx: &mut super::eval::Context) -> EvalR
         &neovm_value::heap_types::LispString::from_unibyte(Vec::new()),
         MessageLogTermination::FlushPendingFragment,
     );
-    let cleared = ctx.clear_echo_area_message();
+    let cleared = ctx.clear_echo_area_message()?;
     if !ctx.noninteractive() {
-        if ctx.gnu_redisplay_hooks_policy_enabled()
-            && cleared == super::eval::EchoMessageClearResult::ClearEchoArea
-        {
+        if cleared == super::eval::EchoMessageClearResult::ClearEchoArea {
+            ctx.do_pending_window_change(false);
             ctx.gnu_display_message_geometry_flow()?;
         }
         return Ok(Value::NIL);

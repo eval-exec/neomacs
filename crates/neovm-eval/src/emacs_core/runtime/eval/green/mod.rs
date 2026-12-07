@@ -41,10 +41,14 @@ pub(crate) use carried::{
     restore_current_thread_observations, stash_current_thread_observations,
 };
 pub(crate) use host_service::HostRequestKey;
+#[doc(hidden)]
+pub use host_service::{ParallelTarget, SerialTurnId};
 pub(crate) use root_registry::retire_transfer_publication_on_main;
+#[doc(hidden)]
+pub use scheduler::ThreadKey;
 pub(crate) use scheduler::{
     ConditionId, Control, EraCloseError, Lifecycle, MutexId, OwnerWake, ParallelWaitOutcome,
-    QuitClaim, SchedulerIndexInconsistency, SignalHint, ThreadKey, Wait,
+    QuitClaim, SchedulerIndexInconsistency, SignalHint, Wait,
 };
 #[doc(hidden)]
 pub use switch::{GreenSeat, SelectTurn};
@@ -141,6 +145,10 @@ pub(crate) struct GreenRuntime {
     /// cleanly by `green_teardown`.
     pub(crate) live_era:
         std::cell::RefCell<Option<super::parallel_entry::live_admission::LiveEraRuntime>>,
+    /// Phase 2 opt-in gate allowing a live parallel era inside a hosted
+    /// display/input session (`PARALLEL-IN-HOSTED-r6` §6; deleted wholesale in
+    /// Phase 5 alongside `LiveEraOpenError::HostedSession`).
+    pub(crate) allow_hosted_parallel_era: std::cell::Cell<bool>,
     /// Test-only observation hook invoked in `try_synthesize_quit_char_for_read_char`
     /// right before the idle-reader quit claim (on r4: between the gate read and
     /// the take). Absent from production layouts. The hook is `Send` so this
@@ -271,9 +279,11 @@ impl Context {
         let main_thread = std::thread::current().id();
         let bootstrap = GreenBootstrap::capture(self);
         let baton = self.issue_green_baton()?;
+        let control: std::sync::Arc<scheduler::Control> = Default::default();
+        control.attach_quit_request(self.quit_requested.clone());
         self.install_green_runtime(Box::new(GreenRuntime {
             bootstrap,
-            control: Default::default(),
+            control,
             parked: std::cell::RefCell::new(host_service::WorldRootRegistry::new(
                 self.tagged_heap.heap_identity(),
             )),
@@ -290,6 +300,9 @@ impl Context {
             carriers: carrier::CarrierPool::new(),
             parallel_admitted: Default::default(),
             live_era: Default::default(),
+            allow_hosted_parallel_era: std::cell::Cell::new(
+                std::env::var_os("NEOVM_PARALLEL_HOSTED").is_some_and(|v| v == "1" || v == "true"),
+            ),
             #[cfg(any(test, feature = "test-support"))]
             before_quit_claim: Default::default(),
         }));
@@ -589,6 +602,11 @@ impl Context {
         owner.setup_thread_locals();
         owner.republish_owner_mirrors();
         owner.unstow_serial_world_state();
+        // Adopt all 5 World frontend seams at construction (strictly AFTER
+        // `unstow_serial_world_state` sets `CarriedHolder::Held` so
+        // `world_held_here()` holds) so hosted parallel owners see the same
+        // frontend hooks as Green Baton owners (`PARALLEL-IN-HOSTED-r6` §2.4).
+        owner.adopt_frontend_seams_at_construction();
         owner
     }
 
@@ -799,6 +817,9 @@ impl GreenRuntime {
             carriers: carrier::CarrierPool::new(),
             parallel_admitted: Default::default(),
             live_era: Default::default(),
+            allow_hosted_parallel_era: std::cell::Cell::new(
+                std::env::var_os("NEOVM_PARALLEL_HOSTED").is_some_and(|v| v == "1" || v == "true"),
+            ),
             #[cfg(any(test, feature = "test-support"))]
             before_quit_claim: Default::default(),
         })
@@ -962,6 +983,11 @@ impl Context {
         owner.setup_thread_locals();
         owner.republish_owner_mirrors();
         owner.unstow_serial_world_state();
+        // Adopt all 5 World frontend seams at construction (strictly AFTER
+        // `unstow_serial_world_state` sets `CarriedHolder::Held` so
+        // `world_held_here()` holds) so hosted parallel owners see the same
+        // frontend hooks as Green Baton owners (`PARALLEL-IN-HOSTED-r6` §2.4).
+        owner.adopt_frontend_seams_at_construction();
         owner
     }
     /// Seat this main owner with an already-issued Baton (after

@@ -127,6 +127,11 @@ pub(crate) fn load_obarray_section(section: &[u8]) -> Result<DumpObarray, DumpEr
     })
 }
 
+/// Check the section contract without restoring runtime state.
+pub(crate) fn validate_section_header(section: &[u8]) -> Result<(), DumpError> {
+    read_header(section).map(|_| ())
+}
+
 fn read_header(section: &[u8]) -> Result<ObarrayHeader, DumpError> {
     if section.len() < HEADER_SIZE {
         return Err(DumpError::ImageFormatError(format!(

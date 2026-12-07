@@ -1,12 +1,11 @@
 //! Native Lisp declarations for the NS modifier policy.
 
 use super::set_modifier_policy;
-use neovm_eval::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+use neovm_eval::emacs_core::subr::SubrSpec;
 
 neovm_eval::emacs_core::subr::define_subrs! {
-    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
+    neovm_eval::emacs_core::subr::world_subr!(SubrSpec::fixed0(
         "neomacs-set-modifier-policy",
-        NativeFn::ContextVec(set_modifier_policy),
-        SubrArity::new(0, Some(0)),
+        |ctx| set_modifier_policy(ctx, ::std::vec![]),
     )),
 }

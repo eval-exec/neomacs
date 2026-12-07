@@ -154,8 +154,7 @@ mod tests {
                 && clipboard_driver
                     .contains("SelectionPhase::Routed | SelectionPhase::AwaitingRollback")
                 && clipboard_driver.contains("SelectionInstaller::OwnedRoutedWorker")
-                && clipboard_driver
-                    .contains("ctx.is_green_worker_owner() && ctx.in_hosted_green_session()")
+                && clipboard_driver.contains("ctx.host_route_tier().is_routed()")
                 && clipboard_driver
                     .matches("OwnedRoutedWorker => SelectionStep::Done(routed_")
                     .count()

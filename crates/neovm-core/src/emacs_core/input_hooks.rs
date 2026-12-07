@@ -57,6 +57,16 @@ const fn canonical_signal_wake() -> SignalWakeSource {
     }
 }
 
+fn poll_os_signal_for_leaf(
+    ctx: neovm_value::quit::LeafOsSignalContext<'_>,
+) -> neovm_value::quit::LeafOsSignalPoll {
+    crate::emacs_core::os_signal::poll_os_signal_for_leaf(ctx)
+}
+
+fn has_controlling_tty_emergency_escape() -> bool {
+    crate::emacs_core::terminal::pure::has_active_controlling_tty_emergency_escape()
+}
+
 fn try_controlling_tty_emergency_escape(ctx: &mut crate::emacs_core::eval::Context) -> bool {
     crate::emacs_core::terminal::pure::try_run_controlling_tty_emergency_escape(ctx)
 }
@@ -74,7 +84,9 @@ static CANONICAL_INPUT_HOOKS: InputHooks = InputHooks::new(
     os_signal_pending,
     take_termination_signal,
     drain_pending_os_signals,
+    poll_os_signal_for_leaf,
     canonical_signal_wake(),
+    has_controlling_tty_emergency_escape,
     try_controlling_tty_emergency_escape,
     write_fatal_abort_diagnostic,
     terminate_with_abort,

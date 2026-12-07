@@ -297,6 +297,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<(dyn std::any::Any + 'static)>: Send`
            which is required by `neovm_core::Context: std::marker::Sync`
+           `NonNull<[Op]>: std::marker::Sync`
+           which is required by `neovm_core::Context: std::marker::Sync`
            `*const (): Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `Rc<neovm_core::emacs_core::eval::data::face::FaceStorage>: std::marker::Sync`
@@ -350,8 +352,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `(dyn for<'a> FnMut(&'a mut neovm_core::Context, FrameId, WindowId, WindowLayoutQueryScope) -> WindowLayoutQueryOutcome + 'static): Send`
            which is required by `neovm_core::Context: std::marker::Sync`
            `NonNull<ByteCodeFunction>: std::marker::Sync`
-           which is required by `neovm_core::Context: std::marker::Sync`
-           `NonNull<[Op]>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`
            `Cell<usize>: std::marker::Sync`
            which is required by `neovm_core::Context: std::marker::Sync`

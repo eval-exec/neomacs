@@ -117,16 +117,20 @@ pub(crate) mod trampoline;
 use hof::HofInput;
 pub(crate) use hof::ParallelCompiledHofCode;
 #[cfg(feature = "jit")]
-pub(crate) use registry::NmjitLoopDispatch;
+pub(crate) use registry::{
+    DirectCallResolve, NmjitBcallProbe, NmjitBgMode, NmjitBgStats, NmjitLoopDispatch,
+    NmjitOsrProbe, OsrCacheKey,
+};
 pub(crate) use registry::{
     MAX_COMPILED_LOOPS, NmjitCodeRegistry, NmjitGraceReclaim, NmjitLeafId, NmjitRegistryError,
     NmjitRegistryStats, PinnedNativeAnchorGuard,
 };
 pub(crate) use runtime_v2::{
-    DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, InterleavedDepthGuard,
-    LeafCallGuard, MAX_DEOPT_SPILL_WORDS, MaterializedDeoptFrame, NativeAnchorScope,
-    NativeFrameAnchor, NmjitCallKind, NmjitDeoptOut, NmjitExecutionWitness, NmjitLoopExit,
-    NmjitPollContext, NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, SafepointEntry, WorldBases,
+    DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
+    InterleavedDepthGuard, LeafCallGuard, MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS,
+    MaterializedDeoptFrame, NativeAnchorScope, NativeFrameAnchor, NmjitCallKind, NmjitCallStatus,
+    NmjitDeoptOut, NmjitDirectCallEntry, NmjitExecutionWitness, NmjitLoopExit, NmjitPollContext,
+    NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, SafepointEntry, WorldBases,
     assert_not_in_nmjit_leaf_call, bump_itu_invalidation_seq, count_native_roots,
     itu_invalidation_seq, push_deopt_frames_to_context, push_native_roots, resolve_deopt_frames,
     resolve_deopt_frames_with_float_box, visit_native_root_slots_mut,

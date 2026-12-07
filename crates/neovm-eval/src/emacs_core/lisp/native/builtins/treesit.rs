@@ -789,7 +789,7 @@ fn make_node_value_for_parser(
         (parser.value(), parser.reparse_epoch())
     };
     let id = eval.treesit.insert_node(parser_id, node, reparse_epoch);
-    runtime::make_node_value(id, parser_value)
+    runtime::make_node_value(id, parser_value, reparse_epoch)
 }
 
 fn treesit_check_position(buf: &Buffer, value: Value) -> Result<i64, Flow> {
@@ -2619,20 +2619,27 @@ pub fn builtin_treesit_node_check(eval: &mut super::eval::Context, args: Vec<Val
         ));
     };
 
-    let handle = expect_node_handle(eval, "treesit-node-check", args[0])?;
-    let parser = eval
-        .treesit
-        .parser(handle.parser_id)
-        .ok_or_else(|| node_outdated_error(args[0]))?;
-
     if property == TreesitNodeProperty::Outdated {
-        return Ok(if parser.reparse_epoch() == handle.reparse_epoch {
+        // GNU compares the node's creation timestamp before checking raw-node
+        // freshness. Reparse can already have purged the corresponding TSNode.
+        // Neomacs safety invalidation can also retire raw nodes before reparse;
+        // a current node stays non-outdated while ordinary node access signals.
+        let metadata = runtime::node_metadata(args[0])
+            .ok_or_else(|| node_type_error("treesit-node-check", args[0]))?;
+        let parser_id =
+            runtime::parser_id(metadata.parser()).ok_or_else(|| node_outdated_error(args[0]))?;
+        let parser = eval
+            .treesit
+            .parser(parser_id)
+            .ok_or_else(|| node_outdated_error(args[0]))?;
+        return Ok(if parser.reparse_epoch() == metadata.reparse_epoch() {
             Value::NIL
         } else {
             Value::T
         });
     }
 
+    let handle = expect_node_handle(eval, "treesit-node-check", args[0])?;
     let node = ensure_current_node(eval, "treesit-node-check", args[0])?;
     let ts_node = unsafe { tree_sitter::Node::from_raw(node.raw) };
     let result = match property {

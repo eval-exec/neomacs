@@ -8,8 +8,8 @@ use vergen_gitcl::{Cargo, Emitter, Gitcl, Rustc};
 mod build_support;
 
 use build_support::{
-    CargoProfileName, HeadTarget, OwnedGitWorktree, git_output_line, git_provenance_watches,
-    rerun_if_changed_directive, tracked_file_paths,
+    CargoProfileName, HeadTarget, OwnedGitWorktree, PgoInstrumentation, git_output_line,
+    git_provenance_watches, rerun_if_changed_directive, tracked_file_paths,
 };
 
 // The full `neovm_jit_*` runtime-shim set an AOT preload `.so` imports
@@ -100,6 +100,24 @@ fn emit_build_provenance() -> Result<(), Box<dyn std::error::Error>> {
                 )
             })?;
     println!("cargo:rustc-env=NEOMACS_BUILD_PROFILE={}", profile.as_str());
+    // Source-owned profile semantics: release became the shipping fat-LTO
+    // profile in epoch 2. Never read an inherited epoch override; an older
+    // fast-release executable must not gain shipping admission from its name.
+    println!("cargo:rustc-env=NEOMACS_BUILD_PROFILE_EPOCH=2");
+    // The generation and consumer stages deliberately share a profile name.
+    // Derive instrumentation from the actual compiler flags, never an inherited
+    // metadata override or a directory/profile-name guess.
+    println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
+    let encoded_flags = match env::var("CARGO_ENCODED_RUSTFLAGS") {
+        Ok(flags) => Some(flags),
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let instrumentation = PgoInstrumentation::from_encoded_rustflags(encoded_flags.as_deref());
+    println!(
+        "cargo:rustc-env=NEOMACS_BUILD_PGO_INSTRUMENTATION={}",
+        instrumentation.transport_value()
+    );
     Ok(())
 }
 

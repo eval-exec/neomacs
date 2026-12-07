@@ -287,16 +287,20 @@ impl Context {
         let debugger = self
             .builtin_var_value(debugger_symbol())
             .unwrap_or(Value::NIL);
-        // eval.c:301-305: "Resetting redisplaying_p to 0 makes sure that debug
+        // eval.c:301-307: "Resetting redisplaying_p to 0 makes sure that debug
         // output is displayed if the debugger is invoked during redisplay."
-        // Not restored on return, as in GNU.
+        // Not restored on return, as in GNU. Capture `debug_while_redisplaying`
+        // and `redisplay_counter_before` so continuing after a nested redisplay
+        // aborts the interrupted pass to `top-level` (eval.c:326-330).
+        let debug_while_redisplaying = self.is_redisplaying_for_debugger();
+        let redisplay_counter_before = self.gnu_redisplay_counter();
         self.release_world_redisplay_marker();
         // GNU's four `specbind`s, in GNU's order (`src/eval.c:306-314`).
-        // `debugger-may-continue` is `debug_while_redisplaying ? Qnil : Qt`
-        // there; this port has no redisplay re-entry to detect, and in batch
-        // GNU answers `t` -- see the ledger for what a GUI probe would have to
-        // establish before the conditional is worth porting.
-        self.try_specbind_or_unwind_to(count, intern("debugger-may-continue"), Value::T)?;
+        self.try_specbind_or_unwind_to(
+            count,
+            intern("debugger-may-continue"),
+            Value::bool_val(!debug_while_redisplaying),
+        )?;
         // eval.c:308.  "Resetting redisplaying_p to 0 makes sure that debug
         // output is displayed if the debugger is invoked during redisplay":
         // the debugger must be able to draw even when its caller had display
@@ -312,6 +316,19 @@ impl Context {
         // debugger sets the match data in GNU and did not here.
         self.try_specbind_or_unwind_to(count, intern("inhibit-changing-match-data"), Value::NIL)?;
         let result = self.apply(debugger, arg);
+        let result = if result.is_ok()
+            && debug_while_redisplaying
+            && self.gnu_redisplay_counter() != redisplay_counter_before
+        {
+            // eval.c:326-330: abort interrupted redisplay to top-level.
+            Err(Flow::throw_with_symbols(
+                Value::symbol("top-level"),
+                Value::NIL,
+                self.symbol_mode(),
+            ))
+        } else {
+            result
+        };
         self.unbind_to_with_result(count, result)
     }
 

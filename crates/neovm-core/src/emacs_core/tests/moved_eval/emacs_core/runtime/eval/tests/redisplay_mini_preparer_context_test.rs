@@ -1,7 +1,6 @@
 //! The installed frontend preparer must preserve GNU's mini-only callback
 //! context. The exclusive Context owns each scope; this adds no runtime cache.
 use crate::emacs_core::Context;
-use crate::emacs_core::eval::RedisplayHookPolicyGuard;
 use crate::emacs_core::eval::data::window_state::Window;
 use crate::emacs_core::eval::redisplay_hooks::RedisplayMiniGeometrySource;
 use crate::window::DisplayFrameManagerExt;
@@ -12,7 +11,6 @@ use std::rc::Rc;
 #[test]
 fn selected_mini_only_frontend_preparer_keeps_caller_buffer_at_lisp_resize() {
     crate::test_utils::init_test_tracing();
-    let _policy = RedisplayHookPolicyGuard::gnu();
     let mut eval = crate::test_utils::new_context();
     let source = eval
         .edit

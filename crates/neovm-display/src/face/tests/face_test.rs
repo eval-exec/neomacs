@@ -881,6 +881,111 @@ fn parse_box_value_cons_pair_preserves_gnu_horizontal_line_width() {
 }
 
 #[test]
+fn parse_box_value_matches_gnu_rejections_and_improper_plists() {
+    crate::test_utils::init_test_tracing();
+    // GNU `merge_face_ref` (`src/xfaces.c:2894-2905`): reject `:box 0`, floats,
+    // vectors, and unknown symbols as `Unspecified` so inherited or earlier
+    // valid `:box` values are preserved.
+    assert_eq!(
+        parse_box_value(&Value::fixnum(0)),
+        FaceDecoration::Unspecified
+    );
+    assert_eq!(
+        parse_box_value(&Value::make_float(1.5)),
+        FaceDecoration::Unspecified
+    );
+    assert_eq!(
+        parse_box_value(&Value::symbol("bogus")),
+        FaceDecoration::Unspecified
+    );
+    assert_eq!(
+        parse_box_value(&Value::vector(vec![Value::fixnum(1)])),
+        FaceDecoration::Unspecified
+    );
+    assert_eq!(parse_box_value(&Value::NIL), FaceDecoration::Disabled);
+
+    // Inline plist preserves an earlier valid `:box` when followed by invalid `:box`.
+    for invalid in [
+        Value::fixnum(0),
+        Value::make_float(1.5),
+        Value::symbol("bogus"),
+    ] {
+        let items = vec![
+            Value::keyword(":box"),
+            Value::fixnum(4),
+            Value::keyword(":box"),
+            invalid,
+        ];
+        let face = Face::from_plist("test", &items);
+        let border = face
+            .box_border
+            .enabled()
+            .expect("invalid :box must not clobber earlier valid :box");
+        assert_eq!(border.vertical_width, 4);
+        assert_eq!(border.width, 4);
+    }
+    let disabled_items = vec![
+        Value::keyword(":box"),
+        Value::fixnum(4),
+        Value::keyword(":box"),
+        Value::NIL,
+    ];
+    assert_eq!(
+        Face::from_plist("test", &disabled_items).box_border,
+        FaceDecoration::Disabled
+    );
+
+    // GNU `realize_gui_face` (`src/xfaces.c:6430-6478`) walks `while (CONSP (box))`,
+    // parsing the valid prefix of an improper or odd-length plist before stopping.
+    let improper = Value::cons(
+        Value::keyword(":line-width"),
+        Value::cons(Value::fixnum(4), Value::symbol("bogus")),
+    );
+    let parsed_improper = parse_box_value(&improper);
+    let border = parsed_improper
+        .enabled()
+        .expect("improper :box plist prefix must parse");
+    assert_eq!(border.vertical_width, 4);
+    assert_eq!(border.width, 4);
+
+    let odd = Value::list(vec![
+        Value::keyword(":line-width"),
+        Value::fixnum(3),
+        Value::keyword(":color"),
+    ]);
+    let parsed_odd = parse_box_value(&odd);
+    let border = parsed_odd
+        .enabled()
+        .expect("odd-length :box plist prefix must parse");
+    assert_eq!(border.vertical_width, 3);
+    assert_eq!(border.width, 3);
+
+    // GNU `xfaces.c:6453-6461`: non-string `:color` does not clobber earlier string `:color`.
+    let color_then_nil = Value::list(vec![
+        Value::keyword(":color"),
+        Value::string("red"),
+        Value::keyword(":color"),
+        Value::NIL,
+    ]);
+    let parsed_color = parse_box_value(&color_then_nil);
+    let border = parsed_color.enabled().unwrap();
+    assert_eq!(border.color, Some(Color::rgb(255, 0, 0)));
+
+    // Cyclic cons list terminates cleanly without infinite looping.
+    let cyclic = Value::cons(
+        Value::keyword(":line-width"),
+        Value::cons(Value::fixnum(5), Value::NIL),
+    );
+    cyclic.cons_cdr().set_cdr(cyclic);
+    let parsed_cyclic = parse_box_value(&cyclic);
+    let border = parsed_cyclic
+        .enabled()
+        .expect("cyclic :box plist terminates cleanly");
+    assert_eq!(border.vertical_width, 5);
+    assert_eq!(border.width, 5);
+}
+
+#[test]
 fn face_merge_relative_height_over_absolute_becomes_absolute() {
     crate::test_utils::init_test_tracing();
     let mut base = Face::new("base");

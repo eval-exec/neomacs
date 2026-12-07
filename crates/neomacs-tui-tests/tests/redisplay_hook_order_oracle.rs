@@ -150,7 +150,10 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
           (let ((overlay (make-overlay (point-max) (point-max))))
             (overlay-put overlay 'after-string "\nfirst\nsecond\nthird\nfourth\nfifth")))
          (t (insert "first\nsecond\nthird\nfourth\nfifth")))
-        (redisplay t)
+        ;; Isolate recorded redisplay from GNU `Fredisplay' -> `swallow_events (true)'
+        ;; background timers (`src/dispnew.c:7028`, `src/keyboard.c:4675-4686').
+        (let ((timer-list nil) (timer-idle-list nil))
+          (redisplay t))
         (push (list 'observation 'mini-geometry
                     (window-total-height (minibuffer-window))
                     (window-start (minibuffer-window))
@@ -165,10 +168,15 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
   (let ((output (getenv "D5_HOOK_ORDER_OUT"))
         (scenario (getenv "D5_HOOK_ORDER_CASE")))
     (condition-case error-data
-        (let* ((buffer-a (d5-hook-order-buffer "hook-order-a"))
+        (let* ((_ (dolist (tm (copy-sequence timer-idle-list)) (cancel-timer tm)))
+               (buffer-a (d5-hook-order-buffer "hook-order-a"))
                (buffer-b (d5-hook-order-buffer "hook-order-b")))
           (delete-other-windows)
           (switch-to-buffer buffer-a)
+          ;; Flush GNU's delayed TTY `menu-bar-mode -1' frame resize
+          ;; (`src/frame.c:244-246') before any split so startup timing cannot
+          ;; shift the 39-line root height under load.
+          (redisplay t)
           (setq d5-hook-order-main (selected-window)
                 d5-hook-order-windows
                 (list (cons (selected-window) 0) (cons (minibuffer-window) 'mini))
@@ -207,7 +215,10 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
            ((equal scenario "resize") (enlarge-window 2))
            ((equal scenario "forced-state") (set-frame-window-state-change nil t))
            (t (error "Unknown hook-order scenario %S" scenario)))
-          (redisplay t)
+          ;; Isolate recorded redisplay from GNU `Fredisplay' -> `swallow_events (true)'
+          ;; background timers (`src/dispnew.c:7028`, `src/keyboard.c:4675-4686').
+          (let ((timer-list nil) (timer-idle-list nil))
+            (redisplay t))
           (when (member scenario '("echo-grow" "echo-clear"))
             (push (list 'observation 'echo-geometry
                         (window-total-height (minibuffer-window))
@@ -230,6 +241,9 @@ const PROBE_EL: &str = r##";;; -*- lexical-binding: t; -*-
       redisplay-dont-pause t)
 (when (fboundp 'menu-bar-mode) (menu-bar-mode -1))
 (when (fboundp 'tool-bar-mode) (tool-bar-mode -1))
+(when (fboundp 'show-paren-mode) (show-paren-mode -1))
+(when (fboundp 'global-eldoc-mode) (global-eldoc-mode -1))
+(when (fboundp 'blink-cursor-mode) (blink-cursor-mode -1))
 ;; Run after startup has entered the real command loop, not batch emulation.
 (run-with-timer 0.1 nil #'d5-hook-order-main)
 "##;
@@ -250,9 +264,6 @@ fn run_probe(name: &str, program: PathBuf, scenario: Scenario, extra: &[&str]) -
         .env("TMPDIR", home.path())
         .env("D5_HOOK_ORDER_CASE", scenario.name())
         .env("D5_HOOK_ORDER_OUT", &out);
-    if name == "Neomacs" {
-        launch = launch.env("NEOMACS_REDISPLAY_GNU_HOOKS", "on");
-    }
     let mut session = TuiSession::spawn_launch_on_terminal(
         launch,
         name,

@@ -27,6 +27,7 @@ pub use neomacs_display_protocol::{
 use neomacs_video_model::{PlaybackAction, VideoDiagnostics, VideoOpenRequest};
 use neovm_core::window::GuiFrameGeometryHints;
 use neovm_core::window::GuiResizeRequestId;
+pub use neovm_core::window::WindowMoveNotify;
 
 /// Selection addressed by a clipboard request.
 ///
@@ -175,10 +176,21 @@ pub enum InputEvent {
         x: i32,
         y: i32,
         emacs_frame_id: u64,
+        notify: WindowMoveNotify,
     },
     /// Native window fullscreen/maximized state changed externally or via WM.
     WindowFullscreenChanged {
         mode: WindowFullscreenMode,
+        emacs_frame_id: u64,
+    },
+    /// Native OS window decoration insets changed (in logical Emacs pixels:
+    /// e.g. macOS 32 px overlay title bar on decorated frames vs 0 on
+    /// undecorated or fullscreen frames).
+    WindowFrameInsetsChanged {
+        left: u32,
+        top: u32,
+        right: u32,
+        bottom: u32,
         emacs_frame_id: u64,
     },
     WindowClose {
@@ -417,6 +429,10 @@ pub enum WindowCommand {
     /// Show or hide the window manager's title bar and border -- the
     /// `undecorated` frame parameter.
     SetWindowDecorations { decorated: bool },
+    /// Show or hide the platform window's mouse pointer for a specific GUI
+    /// frame (`frame_make_pointer_invisible` / `frame_make_pointer_visible`,
+    /// GNU `src/frame.c:6973-6998`).
+    SetFramePointerVisible { frame: FrameRef, visible: bool },
     /// Apply the complete visibility state to a specific GUI frame window.
     SetWindowVisibility {
         frame: FrameRef,
@@ -1312,6 +1328,7 @@ impl RenderComms {
                 | InputEvent::WindowResizeRequestCompleted { .. }
                 | InputEvent::WindowMoved { .. }
                 | InputEvent::WindowFullscreenChanged { .. }
+                | InputEvent::WindowFrameInsetsChanged { .. }
                 | InputEvent::WindowClose { .. }
                 | InputEvent::ApplicationQuit { .. }
                 | InputEvent::WindowFocus { .. }
@@ -1337,6 +1354,7 @@ impl RenderComms {
             InputEvent::WindowResizeRequestCompleted { .. } => "window-resize-request-completed",
             InputEvent::WindowMoved { .. } => "window-moved",
             InputEvent::WindowFullscreenChanged { .. } => "window-fullscreen-changed",
+            InputEvent::WindowFrameInsetsChanged { .. } => "window-frame-insets-changed",
             InputEvent::WindowClose { .. } => "window-close",
             InputEvent::WindowFocus { .. } => "window-focus",
             InputEvent::MonitorsChanged { .. } => "monitors-changed",

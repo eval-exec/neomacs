@@ -176,14 +176,20 @@ fn set_modifier_policy(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     expect_args("neomacs-set-modifier-policy", &args, 0)?;
     let policy = modifier_policy_from_vars(eval)
         .map_err(|message| policy_error("neomacs-set-modifier-policy", message))?;
-    if let Some(host) = eval.display_host.as_mut() {
-        host.set_modifier_policy(policy)
-            .map_err(|message| policy_error("neomacs-set-modifier-policy", message))?;
-    } else if eval.has_frame_host_route() {
-        let request =
-            neovm_eval::emacs_core::eval::frame_host::set_modifier_policy_request(&policy)
+    match eval.host_route_tier() {
+        neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
+            eval.with_local_display_host(|_eval, host| host.set_modifier_policy(policy))
+                .expect("LocalMain has host")
                 .map_err(|message| policy_error("neomacs-set-modifier-policy", message))?;
-        eval.frame_host_for_function("neomacs-set-modifier-policy", request)?;
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::RoutedGreen(_)
+        | neovm_eval::emacs_core::eval::HostRouteTier::RoutedParallel(_) => {
+            let request =
+                neovm_eval::emacs_core::eval::frame_host::set_modifier_policy_request(&policy)
+                    .map_err(|message| policy_error("neomacs-set-modifier-policy", message))?;
+            eval.frame_host_for_function("neomacs-set-modifier-policy", request)?;
+        }
+        neovm_eval::emacs_core::eval::HostRouteTier::NoHost => {}
     }
     Ok(Value::NIL)
 }

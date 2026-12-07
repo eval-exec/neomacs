@@ -526,6 +526,11 @@ pub(crate) fn load_file_object_descriptors(
     Ok(descriptors)
 }
 
+/// Check the section contract without reading mapped object state.
+pub(crate) fn validate_section_header(section: &[u8]) -> Result<(), DumpError> {
+    object_extra_payload(section).map(|_| ())
+}
+
 fn object_extra_payload(section: &[u8]) -> Result<(usize, &[u8]), DumpError> {
     if section.len() < HEADER_SIZE {
         return Err(DumpError::ImageFormatError(

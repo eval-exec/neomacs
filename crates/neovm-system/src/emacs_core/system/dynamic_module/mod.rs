@@ -1100,7 +1100,9 @@ unsafe extern "C" fn module_intern(
             return std::ptr::null_mut();
         }
         let cstr = unsafe { CStr::from_ptr(name) };
-        let name = LispString::from_emacs_bytes(cstr.to_bytes().to_vec());
+        // GNU `module_intern` calls `intern (name)` (`emacs-module.c:711`),
+        // which routes through `intern_1` -> `make_unibyte_string` (`lread.c:4724`).
+        let name = LispString::from_unibyte(cstr.to_bytes().to_vec());
         let val = Value::from_sym_id(intern_lisp_string(&name));
         // SAFETY: `module_function_begin(env)` confirmed `env` is live with valid handle storage.
         unsafe { lisp_to_value(env, val) }
@@ -1292,6 +1294,132 @@ unsafe extern "C" fn module_make_float(env: *mut emacs_env, d: f64) -> emacs_val
 
 // --- String ---
 
+/// Upper bound on byte length for module-created strings, matching GNU
+/// `STRING_BYTES_BOUND` (`lisp.h:1621`).
+const STRING_BYTES_BOUND: isize = {
+    let max_fixnum = Value::MOST_POSITIVE_FIXNUM as i128;
+    let max_ptrdiff = (isize::MAX as i128) - 1;
+    if max_fixnum < max_ptrdiff {
+        max_fixnum as isize
+    } else {
+        max_ptrdiff as isize
+    }
+};
+
+/// Borrow the UTF-8 byte sequence of `ls` for `copy_string_contents`, matching
+/// GNU `encode_string_utf_8 (lisp_str, Qnil, true, Qnil, Qnil)`
+/// (`coding.c:9780-9865`, called from `emacs-module.c:806`).
+///
+/// - Any unibyte string (and any ASCII-only multibyte string) satisfies
+///   `SCHARS == SBYTES`, so GNU's `nocopy` fast path returns its raw bytes
+///   verbatim without inspecting or re-encoding high bytes.
+/// - Multibyte non-ASCII strings succeed when every character is a valid
+///   Unicode scalar or 3-byte surrogate (`len == 1`, `len == 3`, non-raw-byte
+///   `len == 2`, or `len == 4` with code `<= MAX_UNICODE_CHAR`), and return
+///   `None` on multibyte eight-bit raw-byte characters (`0xC0`/`0xC1` lead) or
+///   over-Unicode characters (`> #x10FFFF`).
+fn encode_module_string_utf8(ls: &LispString) -> Option<&[u8]> {
+    let bytes = ls.as_bytes();
+    if !ls.is_multibyte() || ls.schars() == ls.sbytes() {
+        return Some(bytes);
+    }
+
+    let mut nchars = ls.schars();
+    let mut pos = 0usize;
+    let pend = bytes.len();
+    while pos < pend {
+        if nchars == pend - pos {
+            // Remaining bytes are ASCII.
+            break;
+        }
+        let c = bytes[pos];
+        let len = neovm_value::emacs_char::bytes_by_char_head(c);
+        if pos + len > pend {
+            return None;
+        }
+        nchars = nchars.saturating_sub(1);
+        match len {
+            1 | 3 => {}
+            2 => {
+                // Reject multibyte eight-bit raw-byte chars (`CHAR_BYTE8_HEAD_P`).
+                if c == 0xC0 || c == 0xC1 {
+                    return None;
+                }
+            }
+            4 => {
+                let (ch, _) = neovm_value::emacs_char::string_char(&bytes[pos..]);
+                if ch.code() > neovm_value::emacs_char::MAX_UNICODE_CHAR {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        pos += len;
+    }
+    Some(bytes)
+}
+
+/// Validate `bytes` as UTF-8 for `module_make_string` and `module_make_function`
+/// docstrings, matching GNU `module_decode_utf_8` (`emacs-module.c:216-225`)
+/// while preserving Neomacs's well-formed multibyte `LispString` invariant:
+/// accepts 1/2/3/4-byte sequences up to `MAX_UNICODE_CHAR` (including 3-byte
+/// UTF-16 surrogates accepted by GNU `decode_string_utf_8`) and rejects raw
+/// bytes, overlong encodings, truncated sequences, and over-Unicode code points.
+fn decode_module_utf8(bytes: &[u8]) -> Option<LispString> {
+    if bytes.is_empty() {
+        return Some(LispString::from_utf8(""));
+    }
+    let mut chars = 0usize;
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        if bytes[pos] < 0x80 {
+            pos += 1;
+            chars += 1;
+            continue;
+        }
+        let len = neovm_value::emacs_char::multibyte_length(&bytes[pos..], false)?;
+        match len {
+            2 | 3 => {}
+            4 => {
+                let (ch, _) = neovm_value::emacs_char::string_char(&bytes[pos..]);
+                if ch.code() > neovm_value::emacs_char::MAX_UNICODE_CHAR {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        pos += len;
+        chars += 1;
+    }
+    Some(LispString::from_emacs_bytes_with_chars(
+        bytes.to_vec(),
+        chars,
+    ))
+}
+
+/// Build the multibyte error payload for `utf-8-string-p`, matching GNU
+/// `make_string_from_utf8` (`coding.c:6338`, `emacs-module.c:223`).
+fn make_string_from_utf8_for_module(bytes: &[u8]) -> LispString {
+    LispString::from_emacs_bytes(neovm_value::emacs_char::str_as_multibyte(bytes))
+}
+
+/// Decode `bytes` as a module UTF-8 string or record `(wrong-type-argument
+/// utf-8-string-p <multibyte>)` on `env`.
+unsafe fn module_decode_utf8(env: *mut emacs_env, bytes: &[u8]) -> Option<Value> {
+    if let Some(ls) = decode_module_utf8(bytes) {
+        return Some(Value::heap_string(ls));
+    }
+    set_pending_signal(
+        env,
+        "wrong-type-argument",
+        Value::list(vec![
+            Value::symbol("utf-8-string-p"),
+            Value::heap_string(make_string_from_utf8_for_module(bytes)),
+        ]),
+    );
+    None
+}
+
 unsafe extern "C" fn module_copy_string_contents(
     env: *mut emacs_env,
     value: emacs_value,
@@ -1305,42 +1433,25 @@ unsafe extern "C" fn module_copy_string_contents(
         }
         // SAFETY: handle was checked non-null above and belongs to the active module environment.
         let val = unsafe { value_to_lisp(value) };
-        let bytes = match val.as_lisp_string() {
-            Some(ls) => {
-                if !ls.is_multibyte() && !ls.as_bytes().is_ascii() {
-                    unsafe {
-                        set_pending_signal(
-                            env,
-                            "wrong-type-argument",
-                            Value::list(vec![Value::symbol("unicode-string-p"), val]),
-                        );
-                    }
-                    return false;
-                }
-                match std::str::from_utf8(ls.as_bytes()) {
-                    Ok(s) => s.as_bytes().to_vec(),
-                    Err(_) => {
-                        unsafe {
-                            set_pending_signal(
-                                env,
-                                "wrong-type-argument",
-                                Value::list(vec![Value::symbol("unicode-string-p"), val]),
-                            );
-                        }
-                        return false;
-                    }
-                }
+        let Some(ls) = val.as_lisp_string() else {
+            unsafe {
+                set_pending_signal(
+                    env,
+                    "wrong-type-argument",
+                    Value::list(vec![Value::symbol("stringp"), val]),
+                );
             }
-            None => {
-                unsafe {
-                    set_pending_signal(
-                        env,
-                        "wrong-type-argument",
-                        Value::list(vec![Value::symbol("stringp"), val]),
-                    );
-                }
-                return false;
+            return false;
+        };
+        let Some(bytes) = encode_module_string_utf8(ls) else {
+            unsafe {
+                set_pending_signal(
+                    env,
+                    "wrong-type-argument",
+                    Value::list(vec![Value::symbol("unicode-string-p"), val]),
+                );
             }
+            return false;
         };
         let required_len = bytes.len() as isize + 1;
 
@@ -1359,8 +1470,8 @@ unsafe extern "C" fn module_copy_string_contents(
                     env,
                     "memory-buffer-too-small",
                     Value::list(vec![
-                        Value::fixnum(buf_len as i64),
-                        Value::fixnum(required_len as i64),
+                        Value::make_int(buf_len as i64),
+                        Value::make_int(required_len as i64),
                     ]),
                 );
             }
@@ -1386,23 +1497,33 @@ unsafe extern "C" fn module_copy_string_contents(
     unsafe { module_guard(env, false, body) }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModuleInputBytesError {
+    Overflow,
+    NullPointer,
+}
+
 /// Bytes of a module string argument.
 ///
 /// # Safety
 ///
 /// When `len > 0`, `ptr` must address `len` initialized bytes that stay valid
 /// for `'a`. `len == 0` does not read `ptr` (GNU `emacs-module.c` returns the
-/// empty string without consulting `str`). A null `ptr` with `len > 0` is
-/// rejected and is not dereferenced.
-unsafe fn module_input_bytes<'a>(ptr: *const u8, len: isize) -> Result<&'a [u8], ()> {
-    if len < 0 {
-        return Err(());
+/// empty string without consulting `str`). Lengths outside
+/// `0..=STRING_BYTES_BOUND` return `Overflow` (matching GNU `overflow_error`).
+/// A null `ptr` with `len > 0` is rejected and is not dereferenced.
+unsafe fn module_input_bytes<'a>(
+    ptr: *const u8,
+    len: isize,
+) -> Result<&'a [u8], ModuleInputBytesError> {
+    if !(0..=STRING_BYTES_BOUND).contains(&len) {
+        return Err(ModuleInputBytesError::Overflow);
     }
     if len == 0 {
         return Ok(&[]);
     }
     if ptr.is_null() {
-        return Err(());
+        return Err(ModuleInputBytesError::NullPointer);
     }
     // SAFETY: the caller promised `ptr` addresses `len` initialized bytes for `'a`.
     Ok(unsafe { std::slice::from_raw_parts(ptr, len as usize) })
@@ -1422,33 +1543,19 @@ unsafe extern "C" fn module_make_string(
         // bytes, or `len == 0`, matching `module_make_string` in emacs-module.c.
         let bytes = match unsafe { module_input_bytes(str as *const u8, len) } {
             Ok(bytes) => bytes,
-            Err(()) => return std::ptr::null_mut(),
-        };
-        let s = match std::str::from_utf8(bytes) {
-            Ok(s) => s,
-            Err(_) => {
+            Err(ModuleInputBytesError::Overflow) => {
                 unsafe {
-                    set_pending_signal(
-                        env,
-                        "wrong-type-argument",
-                        Value::list(vec![
-                            Value::symbol("utf-8-string-p"),
-                            Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
-                                bytes.to_vec(),
-                            )),
-                        ]),
-                    );
+                    set_pending_signal(env, "overflow-error", Value::NIL);
                 }
                 return std::ptr::null_mut();
             }
+            Err(ModuleInputBytesError::NullPointer) => return std::ptr::null_mut(),
+        };
+        let Some(val) = (unsafe { module_decode_utf8(env, bytes) }) else {
+            return std::ptr::null_mut();
         };
         // SAFETY: `module_function_begin(env)` confirmed `env` is live with valid handle storage.
-        unsafe {
-            lisp_to_value(
-                env,
-                Value::heap_string(neovm_value::heap_types::LispString::from_utf8(s)),
-            )
-        }
+        unsafe { lisp_to_value(env, val) }
     };
     // SAFETY: `env` is either null or the live `emacs_env` vtable pointer
     // supplied by the dynamic-module caller for the duration of this FFI call.
@@ -1469,7 +1576,13 @@ unsafe extern "C" fn module_make_unibyte_string(
         // initialized bytes, or `len == 0`, matching emacs-module.c.
         let bytes = match unsafe { module_input_bytes(str as *const u8, len) } {
             Ok(bytes) => bytes,
-            Err(()) => return std::ptr::null_mut(),
+            Err(ModuleInputBytesError::Overflow) => {
+                unsafe {
+                    set_pending_signal(env, "overflow-error", Value::NIL);
+                }
+                return std::ptr::null_mut();
+            }
+            Err(ModuleInputBytesError::NullPointer) => return std::ptr::null_mut(),
         };
         // SAFETY: the module ABI runs this FFI entry on the evaluator thread that
         // owns the installed heap; pure arena allocation (`alloc_string`) never
@@ -2289,26 +2402,12 @@ unsafe extern "C" fn module_make_function(
             Value::NIL
         } else {
             let cstr = unsafe { CStr::from_ptr(docstring) };
-            match cstr.to_str() {
-                Ok(s) => Value::heap_string(neovm_value::heap_types::LispString::from_utf8(s)),
-                Err(_) => {
-                    unsafe {
-                        set_pending_signal(
-                            env,
-                            "wrong-type-argument",
-                            Value::list(vec![
-                                Value::symbol("utf-8-string-p"),
-                                Value::heap_string(
-                                    neovm_value::heap_types::LispString::from_unibyte(
-                                        cstr.to_bytes().to_vec(),
-                                    ),
-                                ),
-                            ]),
-                        );
-                    }
-                    return std::ptr::null_mut();
-                }
-            }
+            // GNU `module_make_function` decodes `docstring` with `module_decode_utf_8`
+            // (`emacs-module.c:616-618`).
+            let Some(val) = (unsafe { module_decode_utf8(env, cstr.to_bytes()) }) else {
+                return std::ptr::null_mut();
+            };
+            val
         };
         let alloc = |h: &mut neovm_value::tagged::gc::TaggedHeap| {
             // SAFETY: the emacs-module ABI passes `subr` as a live `emacs_function`
@@ -2350,6 +2449,15 @@ unsafe extern "C" fn module_funcall(
     let body = || {
         // SAFETY: `env` is either null or the live `emacs_env` pointer for this FFI call.
         if !unsafe { module_function_begin(env) } || func.is_null() {
+            return std::ptr::null_mut();
+        }
+        if nargs < 0 || nargs == isize::MAX {
+            unsafe {
+                set_pending_signal(env, "overflow-error", Value::NIL);
+            }
+            return std::ptr::null_mut();
+        }
+        if nargs > 0 && args.is_null() {
             return std::ptr::null_mut();
         }
         // SAFETY: handle was checked non-null above and belongs to the active module environment.
@@ -2834,7 +2942,157 @@ pub fn carrier_tls_fingerprint(h: &mut u64) {
 
 #[cfg(test)]
 mod module_string_tests {
-    use super::module_input_bytes;
+    use super::{
+        ActiveModuleEnv, LispString, Value, emacs_env, emacs_env_private, emacs_funcall_exit,
+        emacs_value, finalize_storage, initialize_environment, lisp_to_value,
+        module_copy_string_contents, module_funcall, module_input_bytes, module_intern,
+        module_make_function, module_make_string, module_make_unibyte_string,
+        module_non_local_exit_clear, module_non_local_exit_get, value_to_lisp,
+    };
+    use neovm_value::emacs_char;
+    use neovm_value::intern::resolve_sym_lisp_string;
+    use neovm_value::tagged::gc::{
+        TaggedHeap, clear_tagged_heap_if_installed, install_tagged_heap_root_refusing_foreign,
+    };
+    use neovm_value::tagged::value::SymbolMode;
+    use std::ffi::{c_char, c_void};
+    use std::ptr::NonNull;
+
+    unsafe extern "C" fn dummy_module_fn(
+        _env: *mut emacs_env,
+        _nargs: isize,
+        _args: *mut emacs_value,
+        _data: *mut c_void,
+    ) -> emacs_value {
+        std::ptr::null_mut()
+    }
+
+    struct ScopedTestHeap(Box<TaggedHeap>);
+
+    impl ScopedTestHeap {
+        fn new() -> Self {
+            let mut heap = Box::new(TaggedHeap::new());
+            let ptr = NonNull::from(&mut *heap);
+            // SAFETY: this test thread owns `heap` until `Drop`, which clears
+            // the TLS slot before `heap` is freed.
+            unsafe { install_tagged_heap_root_refusing_foreign(ptr) };
+            Self(heap)
+        }
+    }
+
+    impl Drop for ScopedTestHeap {
+        fn drop(&mut self) {
+            // SAFETY: pairs with `install_tagged_heap_root_refusing_foreign` above.
+            unsafe { clear_tagged_heap_if_installed(&self.0) };
+        }
+    }
+
+    fn with_test_env<R>(f: impl FnOnce(*mut emacs_env) -> R) -> R {
+        let _heap = ScopedTestHeap::new();
+        let mut env_priv = emacs_env_private::new_boxed();
+        let priv_ptr: *mut emacs_env_private = &mut *env_priv;
+        let mut env = Box::new(emacs_env {
+            size: 0,
+            private_members: std::ptr::null_mut(),
+            make_global_ref: None,
+            free_global_ref: None,
+            non_local_exit_check: None,
+            non_local_exit_clear: None,
+            non_local_exit_get: None,
+            non_local_exit_signal: None,
+            non_local_exit_throw: None,
+            make_function: None,
+            funcall: None,
+            intern: None,
+            type_of: None,
+            is_not_nil: None,
+            eq: None,
+            extract_integer: None,
+            make_integer: None,
+            extract_float: None,
+            make_float: None,
+            copy_string_contents: None,
+            make_string: None,
+            make_unibyte_string: None,
+            make_user_ptr: None,
+            get_user_ptr: None,
+            set_user_ptr: None,
+            get_user_finalizer: None,
+            set_user_finalizer: None,
+            vec_get: None,
+            vec_set: None,
+            vec_size: None,
+            should_quit: None,
+            process_input: None,
+            extract_time: None,
+            make_time: None,
+            extract_big_integer: None,
+            make_big_integer: None,
+            get_function_finalizer: None,
+            set_function_finalizer: None,
+            open_channel: None,
+            make_interactive: None,
+        });
+        let env_ptr: *mut emacs_env = &mut *env;
+        unsafe {
+            initialize_environment(env_ptr, priv_ptr);
+        }
+        let active = unsafe { ActiveModuleEnv::push(priv_ptr) };
+        let res = f(env_ptr);
+        drop(active);
+        finalize_storage(&mut env_priv.storage);
+        res
+    }
+
+    fn take_signal(env: *mut emacs_env) -> Option<(String, Value)> {
+        let mut sym: emacs_value = std::ptr::null_mut();
+        let mut data: emacs_value = std::ptr::null_mut();
+        let status = unsafe { module_non_local_exit_get(env, &mut sym, &mut data) };
+        unsafe { module_non_local_exit_clear(env) };
+        if status == emacs_funcall_exit::Signal {
+            let sym_val = unsafe { value_to_lisp(sym) };
+            let data_val = unsafe { value_to_lisp(data) };
+            let name = sym_val
+                .as_symbol_name(SymbolMode::Bare)
+                .expect("signal symbol should be a symbol")
+                .to_string();
+            Some((name, data_val))
+        } else {
+            assert_eq!(status, emacs_funcall_exit::Return);
+            None
+        }
+    }
+
+    fn probe_and_copy(env: *mut emacs_env, val: Value) -> Result<Vec<u8>, (String, Value)> {
+        let handle = unsafe { lisp_to_value(env, val) };
+        let mut required: isize = -1;
+        let ok_probe = unsafe {
+            module_copy_string_contents(env, handle, std::ptr::null_mut(), &mut required)
+        };
+        if !ok_probe {
+            return Err(take_signal(env).expect("failed probe must record a signal"));
+        }
+        assert!(take_signal(env).is_none());
+        assert!(required >= 1, "required size must include trailing NUL");
+
+        let mut buf = vec![0x5Au8; required as usize];
+        let mut written = required;
+        let ok_copy = unsafe {
+            module_copy_string_contents(env, handle, buf.as_mut_ptr() as *mut c_char, &mut written)
+        };
+        if !ok_copy {
+            return Err(take_signal(env).expect("failed copy must record a signal"));
+        }
+        assert!(take_signal(env).is_none());
+        assert_eq!(written, required);
+        assert_eq!(
+            *buf.last().unwrap(),
+            0,
+            "copy must NUL-terminate the buffer"
+        );
+        buf.pop();
+        Ok(buf)
+    }
 
     #[test]
     fn module_make_string_null_zero_is_empty_without_reading_the_pointer() {
@@ -2847,6 +3105,294 @@ mod module_string_tests {
     fn module_make_string_null_nonzero_is_rejected() {
         // SAFETY: a null pointer with a positive length is rejected before any read.
         assert!(unsafe { module_input_bytes(std::ptr::null(), 4) }.is_err());
+    }
+
+    #[test]
+    fn copy_string_contents_accepts_unibyte_high_bytes_and_utf8_bytes() {
+        with_test_env(|env| {
+            let cases: &[&[u8]] = &[
+                b"",
+                b"hello",
+                b"a\0b",
+                &[128],
+                &[233],
+                &[255],
+                &[0, 128, 233, 255, 0],
+                "◐".as_bytes(), // (encode-coding-string "◐" 'utf-8)
+            ];
+            for &raw in cases {
+                let s = Value::heap_string(LispString::from_unibyte(raw.to_vec()));
+                let copied = probe_and_copy(env, s).expect("unibyte string must copy verbatim");
+                assert_eq!(copied, raw);
+            }
+        });
+    }
+
+    #[test]
+    fn copy_string_contents_handles_multibyte_unicode_nul_surrogate_raw_and_over_uni() {
+        with_test_env(|env| {
+            // Empty multibyte, ASCII, embedded NUL, and Unicode.
+            for &text in &["", "hello", "a\0b", "◐", "héllo🌍"] {
+                let s = Value::heap_string(LispString::from_utf8(text));
+                let copied = probe_and_copy(env, s).expect("Unicode multibyte string must copy");
+                assert_eq!(copied, text.as_bytes());
+            }
+
+            // Surrogate U+D800: GNU encode_string_utf_8 accepts all 3-byte chars.
+            let mut surr_buf = [0u8; emacs_char::MAX_MULTIBYTE_LENGTH];
+            let surr_len = emacs_char::char_string(0xD800, &mut surr_buf);
+            let surr_bytes = surr_buf[..surr_len].to_vec();
+            let surr_val = Value::heap_string(LispString::from_emacs_bytes(surr_bytes.clone()));
+            let copied = probe_and_copy(env, surr_val)
+                .expect("GNU copy_string_contents accepts 3-byte surrogate code points");
+            assert_eq!(copied, surr_bytes);
+
+            // Multibyte raw-byte (#x3FFFFF, i.e. (decode-coding-string (unibyte-string 255) 'utf-8)
+            // and (string ?a #x3fffff ?b)): GNU encode_string_utf_8 returns nil -> unicode-string-p.
+            let raw255 = LispString::from_emacs_bytes(emacs_char::str_to_multibyte(&[255]));
+            let raw255_val = Value::heap_string(raw255);
+            let (sym, data) =
+                probe_and_copy(env, raw255_val).expect_err("multibyte raw byte must fail");
+            assert_eq!(sym, "wrong-type-argument");
+            assert_eq!(
+                data,
+                Value::list(vec![Value::symbol("unicode-string-p"), raw255_val])
+            );
+
+            let mixed_raw =
+                LispString::from_emacs_bytes(emacs_char::str_to_multibyte(&[b'a', 255, b'b']));
+            let mixed_raw_val = Value::heap_string(mixed_raw);
+            let (sym, data) =
+                probe_and_copy(env, mixed_raw_val).expect_err("mixed raw byte must fail");
+            assert_eq!(sym, "wrong-type-argument");
+            assert_eq!(
+                data,
+                Value::list(vec![Value::symbol("unicode-string-p"), mixed_raw_val])
+            );
+
+            // Over-Unicode (#x110000): GNU rejects with unicode-string-p.
+            let mut over_buf = [0u8; emacs_char::MAX_MULTIBYTE_LENGTH];
+            let over_len = emacs_char::char_string(0x11_0000, &mut over_buf);
+            let over_val =
+                Value::heap_string(LispString::from_emacs_bytes(over_buf[..over_len].to_vec()));
+            let (sym, data) =
+                probe_and_copy(env, over_val).expect_err("over-Unicode char must fail");
+            assert_eq!(sym, "wrong-type-argument");
+            assert_eq!(
+                data,
+                Value::list(vec![Value::symbol("unicode-string-p"), over_val])
+            );
+
+            // Non-string signals (wrong-type-argument stringp <val>).
+            let (sym, data) = probe_and_copy(env, Value::fixnum(42)).expect_err("int must fail");
+            assert_eq!(sym, "wrong-type-argument");
+            assert_eq!(
+                data,
+                Value::list(vec![Value::symbol("stringp"), Value::fixnum(42)])
+            );
+        });
+    }
+
+    #[test]
+    fn copy_string_contents_insufficient_buffer_writes_required_len_and_signals() {
+        with_test_env(|env| {
+            let val = Value::heap_string(LispString::from_utf8("hello"));
+            let handle = unsafe { lisp_to_value(env, val) };
+
+            let mut buf = [0x5Au8; 2];
+            let mut len: isize = 2;
+            let ok = unsafe {
+                module_copy_string_contents(env, handle, buf.as_mut_ptr() as *mut c_char, &mut len)
+            };
+            assert!(!ok);
+            assert_eq!(len, 6, "insufficient buffer must report required size");
+            assert_eq!(buf, [0x5Au8; 2], "buffer must remain untouched on error");
+            let (sym, data) = take_signal(env).expect("must signal memory-buffer-too-small");
+            assert_eq!(sym, "memory-buffer-too-small");
+            assert_eq!(data, Value::list(vec![Value::fixnum(2), Value::fixnum(6)]));
+        });
+    }
+
+    #[test]
+    fn copy_string_contents_handles_1mib_unibyte_and_multibyte_strings() {
+        with_test_env(|env| {
+            let one_mib = 1024 * 1024;
+            let raw_uni: Vec<u8> = (0..one_mib).map(|i| (i & 0xFF) as u8).collect();
+            let uni_val = Value::heap_string(LispString::from_unibyte(raw_uni.clone()));
+            assert_eq!(probe_and_copy(env, uni_val).unwrap(), raw_uni);
+
+            // 1 MiB multibyte UTF-8 ("◐" is 3 bytes; repeat to exceed 1 MiB).
+            let multi_str = "◐".repeat(one_mib / 3 + 1);
+            let multi_val = Value::heap_string(LispString::from_utf8(&multi_str));
+            assert_eq!(
+                probe_and_copy(env, multi_val).unwrap(),
+                multi_str.as_bytes()
+            );
+        });
+    }
+
+    #[test]
+    fn sibling_make_string_matches_gnu_utf8_surrogate_overflow_and_error_payload() {
+        with_test_env(|env| {
+            // Empty string (including null ptr with len == 0) is multibyte empty.
+            let empty_h = unsafe { module_make_string(env, std::ptr::null(), 0) };
+            assert!(!empty_h.is_null());
+            assert!(take_signal(env).is_none());
+            let empty_ls = unsafe { value_to_lisp(empty_h) };
+            let empty_ls = empty_ls.as_lisp_string().unwrap();
+            assert!(empty_ls.is_multibyte());
+            assert_eq!(empty_ls.sbytes(), 0);
+
+            // Surrogate U+D800 (ED A0 80) is accepted by GNU decode_string_utf_8.
+            let surr = [0xEDu8, 0xA0, 0x80];
+            let surr_h = unsafe { module_make_string(env, surr.as_ptr() as *const c_char, 3) };
+            assert!(!surr_h.is_null());
+            assert!(take_signal(env).is_none());
+            let surr_v = unsafe { value_to_lisp(surr_h) };
+            let surr_ls = surr_v.as_lisp_string().unwrap();
+            assert!(surr_ls.is_multibyte());
+            assert_eq!(surr_ls.schars(), 1);
+            assert_eq!(surr_ls.as_bytes(), &surr);
+
+            // Invalid raw byte 0xFF signals (wrong-type-argument utf-8-string-p <multibyte raw>).
+            let bad = [0xFFu8];
+            let bad_h = unsafe { module_make_string(env, bad.as_ptr() as *const c_char, 1) };
+            assert!(bad_h.is_null());
+            let (sym, data) = take_signal(env).expect("invalid UTF-8 must signal");
+            assert_eq!(sym, "wrong-type-argument");
+            let items = neovm_value::value::list_to_vec(&data).expect("error data list");
+            assert_eq!(items.len(), 2);
+            assert_eq!(items[0], Value::symbol("utf-8-string-p"));
+            let payload = items[1].as_lisp_string().expect("payload string");
+            assert!(
+                payload.is_multibyte(),
+                "GNU make_string_from_utf8 error payload is multibyte"
+            );
+            assert_eq!(payload.schars(), 1);
+            assert_eq!(payload.as_bytes(), &[0xC1, 0xBF]);
+
+            // Over-Unicode 4-byte F4 90 80 80 signals utf-8-string-p with multibyte #x110000 payload.
+            let over = [0xF4u8, 0x90, 0x80, 0x80];
+            let over_h = unsafe { module_make_string(env, over.as_ptr() as *const c_char, 4) };
+            assert!(over_h.is_null());
+            let (sym, data) = take_signal(env).expect("over-Unicode must signal");
+            assert_eq!(sym, "wrong-type-argument");
+            let items = neovm_value::value::list_to_vec(&data).unwrap();
+            assert_eq!(items[0], Value::symbol("utf-8-string-p"));
+            let payload = items[1].as_lisp_string().unwrap();
+            assert!(payload.is_multibyte());
+            assert_eq!(payload.schars(), 1);
+            assert_eq!(payload.as_bytes(), &over);
+
+            // Negative length signals (overflow-error).
+            let neg_h = unsafe { module_make_string(env, b"a".as_ptr() as *const c_char, -1) };
+            assert!(neg_h.is_null());
+            let (sym, data) = take_signal(env).expect("negative len must signal overflow-error");
+            assert_eq!(sym, "overflow-error");
+            assert_eq!(data, Value::NIL);
+        });
+    }
+
+    #[test]
+    fn sibling_make_unibyte_string_preserves_raw_bytes_and_signals_overflow() {
+        with_test_env(|env| {
+            let raw = [0u8, 128, 233, 255];
+            let h = unsafe {
+                module_make_unibyte_string(env, raw.as_ptr() as *const c_char, raw.len() as isize)
+            };
+            assert!(!h.is_null());
+            assert!(take_signal(env).is_none());
+            let v = unsafe { value_to_lisp(h) };
+            let ls = v.as_lisp_string().unwrap();
+            assert!(!ls.is_multibyte());
+            assert_eq!(ls.as_bytes(), &raw);
+
+            let neg_h =
+                unsafe { module_make_unibyte_string(env, b"a".as_ptr() as *const c_char, -1) };
+            assert!(neg_h.is_null());
+            let (sym, data) = take_signal(env).expect("negative len must signal overflow-error");
+            assert_eq!(sym, "overflow-error");
+            assert_eq!(data, Value::NIL);
+        });
+    }
+
+    #[test]
+    fn sibling_intern_creates_unibyte_symbol_names_like_gnu() {
+        with_test_env(|env| {
+            for &raw_cstr in &[
+                b"gh940-uni-\xc3\xa9\0".as_slice(),
+                b"gh940-raw-\xff\0".as_slice(),
+            ] {
+                let h = unsafe { module_intern(env, raw_cstr.as_ptr() as *const c_char) };
+                assert!(!h.is_null());
+                assert!(take_signal(env).is_none());
+                let v = unsafe { value_to_lisp(h) };
+                let sym_id = v
+                    .as_symbol_id(SymbolMode::Bare)
+                    .expect("intern must return symbol");
+                let name = resolve_sym_lisp_string(sym_id);
+                assert!(
+                    !name.is_multibyte(),
+                    "GNU intern(const char *) builds a unibyte symbol name"
+                );
+                assert_eq!(name.as_bytes(), &raw_cstr[..raw_cstr.len() - 1]);
+            }
+        });
+    }
+
+    #[test]
+    fn sibling_make_function_docstring_uses_module_decode_utf8() {
+        with_test_env(|env| {
+            // Surrogate docstring is accepted by GNU module_decode_utf_8.
+            let surr_doc = [0xEDu8, 0xA0, 0x80, 0];
+            let fn_h = unsafe {
+                module_make_function(
+                    env,
+                    0,
+                    0,
+                    dummy_module_fn,
+                    surr_doc.as_ptr() as *const c_char,
+                    std::ptr::null_mut(),
+                )
+            };
+            assert!(!fn_h.is_null());
+            assert!(take_signal(env).is_none());
+
+            // Invalid UTF-8 docstring signals utf-8-string-p with multibyte payload.
+            let bad_doc = [0xFFu8, 0];
+            let bad_h = unsafe {
+                module_make_function(
+                    env,
+                    0,
+                    0,
+                    dummy_module_fn,
+                    bad_doc.as_ptr() as *const c_char,
+                    std::ptr::null_mut(),
+                )
+            };
+            assert!(bad_h.is_null());
+            let (sym, data) = take_signal(env).expect("invalid docstring must signal");
+            assert_eq!(sym, "wrong-type-argument");
+            let items = neovm_value::value::list_to_vec(&data).unwrap();
+            assert_eq!(items[0], Value::symbol("utf-8-string-p"));
+            let payload = items[1].as_lisp_string().unwrap();
+            assert!(payload.is_multibyte());
+            assert_eq!(payload.as_bytes(), &[0xC1, 0xBF]);
+        });
+    }
+
+    #[test]
+    fn sibling_funcall_guards_negative_nargs() {
+        with_test_env(|env| {
+            let identity_sym =
+                unsafe { module_intern(env, b"identity\0".as_ptr() as *const c_char) };
+            // Negative nargs signals overflow-error without panicking on Vec::with_capacity.
+            let bad = unsafe { module_funcall(env, identity_sym, -1, std::ptr::null_mut()) };
+            assert!(bad.is_null());
+            let (sym, data) = take_signal(env).expect("negative nargs must signal overflow-error");
+            assert_eq!(sym, "overflow-error");
+            assert_eq!(data, Value::NIL);
+        });
     }
 }
 

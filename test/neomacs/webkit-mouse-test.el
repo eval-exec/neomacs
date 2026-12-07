@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 ;; Test script to verify mouse clicks work on inline WebKit views.
-;; Run with: DISPLAY=:0 ./target/release/neomacs -Q -l test/neomacs/webkit-mouse-test.el
+;; Run with: DISPLAY=:0 ./target/release-fast/neomacs -Q -l test/neomacs/webkit-mouse-test.el
 
 ;;; Code:
 

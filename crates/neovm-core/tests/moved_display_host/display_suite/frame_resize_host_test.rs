@@ -52,10 +52,8 @@ fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
     let requests = host.resized.clone();
     eval.set_display_host(Box::new(host));
     let realize_req = GuiFrameHostRequest::for_frame(eval.frame_manager().get(fid).unwrap());
-    eval.display_host
-        .as_mut()
+    eval.with_local_display_host(|_ctx, host| host.realize_gui_frame(realize_req))
         .unwrap()
-        .realize_gui_frame(realize_req)
         .unwrap();
     // Use a generous finite timeout so the unexpired assertion below cannot
     // race against slow CI runners, then deterministically pass the deadline.
@@ -829,6 +827,7 @@ fn window_moved_event_updates_frame_position_and_left_top_parameters() {
             x: 250,
             y: 190,
             emacs_frame_id: fixture.frame_id.0,
+            notify: neovm_core::window::WindowMoveNotify::DispatchMoveFrame,
         },
     )
     .unwrap();
@@ -858,6 +857,7 @@ fn window_moved_event_updates_frame_position_and_left_top_parameters() {
             x: -1440,
             y: 120,
             emacs_frame_id: fixture.frame_id.0,
+            notify: neovm_core::window::WindowMoveNotify::DispatchMoveFrame,
         },
     )
     .unwrap();
@@ -1101,20 +1101,20 @@ impl ChromeResizeFixture {
             )
         };
         self.eval
-            .display_host
-            .as_mut()
-            .unwrap()
-            .realize_gui_frame(GuiFrameHostRequest {
-                resize_request_id: None,
-                frame_id: self.frame_id,
-                width,
-                height,
-                title,
-                geometry_hints,
-                visibility,
-                decorated: true,
-                fullscreen: None,
+            .with_local_display_host(|_ctx, host| {
+                host.realize_gui_frame(GuiFrameHostRequest {
+                    resize_request_id: None,
+                    frame_id: self.frame_id,
+                    width,
+                    height,
+                    title,
+                    geometry_hints,
+                    visibility,
+                    decorated: true,
+                    fullscreen: None,
+                })
             })
+            .unwrap()
             .unwrap();
     }
 
@@ -2913,4 +2913,61 @@ fn late_untagged_resize_from_earlier_request_keeps_newer_sent_request_pending() 
         frame.pending_gui_resize.is_none(),
         "matching native Resize for N+1 must retire N+1"
     );
+}
+
+/// Phase 2 P1 Row 1 (`PARALLEL-IN-HOSTED-r6.md` §5 P1):
+/// `frame-after-make-frame` (`display_entries/mod.rs:418`) routes
+/// `FinishGuiFrameCreation` from a parallel owner onto Main's `DisplayHost`,
+/// and Lisp `(display-images-p)` (`lisp/frame.el:2761`, GNU `:2745`) +
+/// `(display-graphic-p)` return identical answers on Main and on a parallel owner.
+#[test]
+fn p1_row1_frame_after_make_frame_and_display_images_p_on_parallel_owner() {
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let buffer = eval.edit.buffers.create_buffer("*p1-fmf*");
+    eval.edit.buffers.set_current(buffer);
+    let fid = eval
+        .frame_manager_mut()
+        .create_frame("P1Root", 800, 600, buffer);
+    eval.frame_manager_mut().select_frame(fid);
+    eval.frame_manager_mut()
+        .get_mut(fid)
+        .unwrap()
+        .set_window_system(Some(Value::symbol("neo")));
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut eval)
+        .expect("green runtime starts");
+    let host = RecordingDisplayHost::new();
+    let finished = host.finished.clone();
+    eval.set_display_host(Box::new(host));
+    eval.set_allow_hosted_parallel_era(true);
+
+    let main_preds = eval
+        .eval_str("(list (display-graphic-p) (display-images-p))")
+        .expect("main display predicates from real lisp/frame.el");
+    let par_out = eval
+        .eval_str(
+            "(let* ((th (neomacs-make-parallel-thread
+                          (lambda ()
+                            (let ((after (frame-after-make-frame (selected-frame) t)))
+                              (list after (display-graphic-p) (display-images-p))))
+                          \"p1-fmf-par\"))
+                    (is-par (neomacs-thread-parallel-p th)))
+               (list is-par (thread-join th)))",
+        )
+        .expect("parallel frame-after-make-frame + display-images-p");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&par_out),
+        format!(
+            "(t (t {}))",
+            neovm_eval::emacs_core::print::print_value(&main_preds)
+                .trim_start_matches('(')
+                .trim_end_matches(')')
+        ),
+        "parallel owner must run frame-after-make-frame and match Main's display-graphic-p/display-images-p"
+    );
+    assert_eq!(
+        finished.borrow().len(),
+        1,
+        "frame-after-make-frame from parallel owner must route FinishGuiFrameCreation to Main's DisplayHost"
+    );
+    assert_eq!(finished.borrow()[0].frame_id, fid);
 }

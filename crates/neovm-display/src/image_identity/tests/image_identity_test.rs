@@ -94,3 +94,39 @@ fn image_identity_filters_gnu_animation_bookkeeping_keys_only() {
         "changing :index must still select a distinct frame identity"
     );
 }
+
+#[test]
+fn image_identity_keeps_animation_keyword_namesakes() {
+    let _unit = crate::test_utils::unit_context();
+    use neovm_value::intern::{WellKnown, make_uninterned_symbol};
+    use neovm_value::value::Value;
+    let base = vec![
+        Value::symbol("image"),
+        Value::from_sym_id(WellKnown::KeywordType.id()),
+        Value::symbol("gif"),
+        Value::from_sym_id(WellKnown::KeywordFile.id()),
+        Value::string("animation.gif"),
+    ];
+    let identity = ImageSpecIdentity::from_lisp_spec(&Value::list(base.clone())).unwrap();
+    for key in [
+        WellKnown::KeywordAnimateBuffer,
+        WellKnown::KeywordAnimateTardiness,
+        WellKnown::KeywordAnimatePosition,
+    ] {
+        let mut original = base.clone();
+        original.extend([Value::from_sym_id(key.id()), Value::fixnum(1)]);
+        assert_eq!(
+            ImageSpecIdentity::from_lisp_spec(&Value::list(original)).unwrap(),
+            identity
+        );
+        let mut namesake = base.clone();
+        namesake.extend([
+            Value::from_sym_id(make_uninterned_symbol(key.name())),
+            Value::fixnum(1),
+        ]);
+        assert_ne!(
+            ImageSpecIdentity::from_lisp_spec(&Value::list(namesake)).unwrap(),
+            identity
+        );
+    }
+}

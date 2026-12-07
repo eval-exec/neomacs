@@ -14,6 +14,7 @@ use neovm_eval::emacs_core::eval::data::window_layout_query::{
     LayoutQueryInstallError, WindowLayoutQueryAdapter,
 };
 use neovm_eval::emacs_core::eval::data::window_state::GnuWindowAccuracy;
+use neovm_value::error::Flow;
 use neovm_value::intern::WellKnown;
 use neovm_value::value::Value;
 
@@ -304,14 +305,14 @@ pub trait WindowDisplayContextExt {
         &mut self,
         frame_id: FrameId,
         window_id: WindowId,
-    ) -> crate::window::WindowLayoutQueryOutcome;
+    ) -> Result<crate::window::WindowLayoutQueryOutcome, Flow>;
 
     fn query_window_layout_scope(
         &mut self,
         frame_id: FrameId,
         window_id: WindowId,
         scope: crate::window::WindowLayoutQueryScope,
-    ) -> crate::window::WindowLayoutQueryOutcome;
+    ) -> Result<crate::window::WindowLayoutQueryOutcome, Flow>;
 
     fn publish_redisplay_window_start(
         &mut self,
@@ -319,6 +320,19 @@ pub trait WindowDisplayContextExt {
         window_id: WindowId,
         window_start_lisp: LispCharPos1,
     ) -> crate::window::WindowStartCommit;
+
+    /// Apply the result of GNU `compute_window_start_on_continuation_line`
+    /// (`src/xdisp.c:19805`, `:20580`, `:21016`): update `w->start` silently
+    /// without running `window-scroll-functions`, and set live `w->force_start`
+    /// when `set_force_start` is true (Call site 2) while preserving any
+    /// existing `w->force_start` when `set_force_start` is false (Call site 1).
+    fn commit_continuation_window_start(
+        &mut self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        window_start_lisp: LispCharPos1,
+        set_force_start: bool,
+    );
 
     fn publish_redisplay_window_end(
         &mut self,
@@ -378,6 +392,13 @@ pub trait WindowDisplayContextExt {
         buffer_id: BufferId,
     ) -> Option<&WindowDisplaySnapshot>;
 
+    fn fresh_window_display_snapshot_for(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        current: &WindowDisplaySnapshotFreshness,
+    ) -> Option<&WindowDisplaySnapshot>;
+
     fn fresh_viewport_display_snapshot(
         &self,
         frame_id: FrameId,
@@ -390,6 +411,13 @@ pub trait WindowDisplayContextExt {
         frame_id: FrameId,
         window_id: WindowId,
         buffer_id: BufferId,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
+
+    fn fresh_viewport_or_scroll_carried_snapshot_for(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        current: &WindowDisplaySnapshotFreshness,
     ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
 
     fn gnu_window_accuracy(
@@ -627,7 +655,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         frame_id: FrameId,
         window_id: WindowId,
-    ) -> crate::window::WindowLayoutQueryOutcome {
+    ) -> Result<crate::window::WindowLayoutQueryOutcome, Flow> {
         self.query_window_layout_scope(
             frame_id,
             window_id,
@@ -640,7 +668,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         frame_id: FrameId,
         window_id: WindowId,
         scope: crate::window::WindowLayoutQueryScope,
-    ) -> crate::window::WindowLayoutQueryOutcome {
+    ) -> Result<crate::window::WindowLayoutQueryOutcome, Flow> {
         self.sync_pending_resize_events();
         if let Some(buffer_id) = self
             .frame_manager()
@@ -672,7 +700,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             WindowLayoutQueryAdapter::Unavailable => {
                 take.put_previous(WindowLayoutQueryAdapter::Unavailable);
                 self.restore_window_layout_query(take);
-                return crate::window::WindowLayoutQueryOutcome::Unavailable;
+                return Ok(crate::window::WindowLayoutQueryOutcome::Unavailable);
             }
             WindowLayoutQueryAdapter::Running => {
                 // A position query can measure chrome whose :eval asks for
@@ -686,9 +714,9 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                     crate::window::WindowLayoutQueryScope::Position { .. }
                 ) && crate::emacs_core::xdisp::mode_line_display_active(self)
                 {
-                    return crate::window::WindowLayoutQueryOutcome::Unavailable;
+                    return Ok(crate::window::WindowLayoutQueryOutcome::Unavailable);
                 }
-                return crate::window::WindowLayoutQueryOutcome::LayoutBusy;
+                return Ok(crate::window::WindowLayoutQueryOutcome::LayoutBusy);
             }
             WindowLayoutQueryAdapter::Ready(query) => query,
         };
@@ -708,7 +736,14 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         }
         take.put_previous(WindowLayoutQueryAdapter::Ready(query));
         self.restore_window_layout_query(take);
-        record
+        // Drain both deferred display flow slots unconditionally for EVERY
+        // query outcome (`Ready`, `Unavailable`, `LayoutBusy`, `Failed`) so a
+        // throw from fontification, display `(when ...)`, or mode-line `:eval`
+        // can never leak past a synchronous layout query into a later command.
+        if let Some(flow) = self.take_deferred_display_flow() {
+            return Err(flow);
+        }
+        Ok(record)
     }
 
     #[must_use = "a committed window start owes window-scroll-functions a run"]
@@ -760,6 +795,36 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             update_window(mini);
         }
         commit
+    }
+
+    fn commit_continuation_window_start(
+        &mut self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        window_start_lisp: LispCharPos1,
+        set_force_start: bool,
+    ) {
+        let (frames, mut buffers) = self.frame_manager_and_buffer_view_mut();
+        let Some(frame) = frames.get_mut(frame_id) else {
+            return;
+        };
+        let mut update_window = |window: &mut Window| {
+            crate::window::window_markers::set_window_start_with_marker(
+                &mut buffers,
+                window,
+                window_start_lisp,
+            );
+            if set_force_start && let Window::Leaf { force_start, .. } = window {
+                *force_start = true;
+            }
+        };
+        if let Some(window) = frame.tree_mut().find_mut(window_id) {
+            update_window(window);
+        } else if let Some(ref mut mini) = frame.minibuffer_leaf
+            && mini.id() == window_id
+        {
+            update_window(mini);
+        }
     }
 
     /// Publish the final end record after the post-hook row walk completes.
@@ -962,7 +1027,8 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             window,
             buffer: self.buffer_layout_inputs(buffer_id)?,
             face_change_count: self.face_change_count(),
-            display_var_change_count: self.display_var_change_count(),
+            display_vars: self.buffer_display_var_fingerprint(buffer_id),
+            window_display_table: self.window_display_table_fingerprint(frame_id, window_id),
             redisplay_generation: self.redisplay_generation(),
             body_redisplay: self.body_redisplay_revision(window_id, buffer_id),
             media_generation: self.media_generation(),
@@ -1044,6 +1110,15 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         buffer_id: BufferId,
     ) -> Option<&WindowDisplaySnapshot> {
         let current = self.window_display_snapshot_freshness(frame_id, window_id, buffer_id)?;
+        self.fresh_window_display_snapshot_for(frame_id, window_id, &current)
+    }
+
+    fn fresh_window_display_snapshot_for(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        current: &WindowDisplaySnapshotFreshness,
+    ) -> Option<&WindowDisplaySnapshot> {
         let Some(snapshot) = self
             .frame_manager()
             .get(frame_id)?
@@ -1056,7 +1131,7 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         if let Some(recorded) = &snapshot.layout_freshness {
             tracing::trace!(target: "neovm_core::motion_geometry", ?frame_id, ?window_id,
                 ?recorded, ?current,
-                freshness_matches = recorded == &current,
+                freshness_matches = recorded == current,
                 fontset_matches = recorded.fontset_generation == current.fontset_generation,
                 context_matches = recorded.context_instance_id == current.context_instance_id,
                 topology_matches = recorded.window_topology_generation == current.window_topology_generation,
@@ -1067,12 +1142,14 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
                 presentation_matches = recorded.redisplay_generation == current.redisplay_generation,
                 body_matches = recorded.body_redisplay == current.body_redisplay,
                 faces_match = recorded.face_change_count == current.face_change_count,
-                display_vars_match = recorded.display_var_change_count == current.display_var_change_count,
+                display_vars_match = recorded.display_vars == current.display_vars,
+                window_display_table_match =
+                    recorded.window_display_table == current.window_display_table,
                 media_match = recorded.media_generation == current.media_generation,
                 functions_match = recorded.function_epoch == current.function_epoch,
                 symbol_properties_match = recorded.symbol_property_revision == current.symbol_property_revision,
                 "retained row freshness");
-            return (recorded == &current).then_some(snapshot);
+            return (recorded == current).then_some(snapshot);
         }
         if let Some(recorded_modiff) = snapshot.buffer_modiff
             && recorded_modiff != current.buffer.modified_tick
@@ -1112,17 +1189,32 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         window_id: WindowId,
         buffer_id: BufferId,
     ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
-        if let Some(snapshot) = self.fresh_viewport_display_snapshot(frame_id, window_id, buffer_id)
-        {
-            return Some(snapshot);
-        }
         let current = self.window_display_snapshot_freshness(frame_id, window_id, buffer_id)?;
-        let snapshot = self
-            .frame_manager()
-            .get(frame_id)?
-            .shared_scroll_carried_snapshot(window_id)?;
+        self.fresh_viewport_or_scroll_carried_snapshot_for(frame_id, window_id, &current)
+    }
+
+    fn fresh_viewport_or_scroll_carried_snapshot_for(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        current: &WindowDisplaySnapshotFreshness,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
+        let frame = self.frame_manager().get(frame_id)?;
+        if let Some(snapshot) = frame.shared_redisplay_snapshot(window_id) {
+            let fresh = if let Some(recorded) = &snapshot.layout_freshness {
+                recorded.same_viewport_rows(current)
+            } else {
+                snapshot
+                    .buffer_modiff
+                    .is_none_or(|recorded_modiff| recorded_modiff == current.buffer.modified_tick)
+            };
+            if fresh {
+                return Some(snapshot);
+            }
+        }
+        let snapshot = frame.shared_scroll_carried_snapshot(window_id)?;
         let recorded = snapshot.layout_freshness.as_ref()?;
-        recorded.same_viewport_rows(&current).then_some(snapshot)
+        recorded.same_viewport_rows(current).then_some(snapshot)
     }
 }
 

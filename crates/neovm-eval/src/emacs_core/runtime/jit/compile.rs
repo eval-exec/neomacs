@@ -1812,56 +1812,21 @@ pub(crate) struct SpecSite {
     kind: SpecCalleeKind,
 }
 
-/// Names eligible for the legacy vector-entry speculation arm at an
-/// `Op::Call(n)` site. Entries already migrated to typed `A0..A8` use the
-/// fixed-value arm instead; membership alone does not select a convention.
+/// Classify a compile-time function-cell binding for ordinary `Op::Call`
+/// speculation, or return `None` for the generic path.
 ///
-/// The armed stack path and the generic interpreter path share the same
-/// frozen entry metadata: finite widths through eight receive physical NIL
-/// slots, and genuine MANY entries retain the exact supplied prefix.
-/// `ManySlice` entries do not enter this legacy `SubrFn::Many` branch.
-const SUBR_MANY_ALLOWLIST: &[&str] = &[
-    "re-search-forward",
-    "looking-at",
-    "parse-partial-sexp",
-    "match-data",
-    "set-match-data",
-    "scan-sexps",
-    "intern-soft",
-    "line-end-position",
-    "syntax-table",
-    "set-syntax-table",
-    "put-text-property",
-    "get-text-property",
-];
-
-/// Classify a compile-time function-cell binding for SUBR speculation at an
-/// `Op::Call(nargs)` site on `site_sym`, or `None` when the site must stay on
-/// the generic path. Every clause is load-bearing:
+/// Only plain `Builtin` subrs qualify; special forms and context-callables
+/// have different protocols. Both the site and resolved names exclude
+/// `funcall`, `apply` and `eval` for reentry/depth/backtrace conservatism.
+/// After dedicated intrinsics, all typed `A0..A8` entries use the fixed-value
+/// arm, with `min_args <= nargs <= max_args`; wrong-arity calls stay generic.
+/// `vectorp`, `keywordp` and `symbolp` stay General because their observable
+/// answers require more than a tag test.
 ///
-/// * `subr_entry_from_value` + `dispatch_kind == Builtin` — only plain
-///   builtins; special forms / context-callables have different call
-///   protocols. Checked again at run time (fresh entry read) since entries
-///   are rewritten in place.
-/// * `funcall`/`apply`/`eval` excluded (both names) — re-entrant drivers;
-///   depth/backtrace conservatism (`eval` IS a fixed-arity A2).
-///
-/// Then one of two disjoint arms:
-///
-/// * FIXED-ARITY `A0..A8` (`subr_entry_uses_fixed_value_call`), the round-1
-///   surface. `min_args <= nargs <= max_args`, else a call that must signal
-///   wrong-number-of-arguments stays generic (byte-identical payload/frame).
-///   `vectorp` stays General (correct, just not a tag test): bool-vectors and
-///   sentinel char-tables are genuine `VecLikeType::Vector` objects that
-///   `builtin_vectorp_1` distinguishes semantically — an inline tag test would
-///   return `t` where the builtin returns `nil`. `keywordp`/`symbolp` stay
-///   General because their builtins consult `symbols-with-pos-enabled`.
-/// * ALLOWLISTED legacy `SubrFn::Many` ([`SUBR_MANY_ALLOWLIST`]):
-///   validate the original supplied count against the resolved entry, then
-///   use the same finite padding or MANY convention as generic dispatch.
-///   The site is cell-dispatched, so epoch and expected-value guards still
-///   deopt on advice/defalias/fset; GNU's name-canonical inline opcodes have
-///   their separate override-immune path.
+/// This expanded typed surface is specific to `Op::Call` and does not consult
+/// `CBSYM_SPECIAL_NAMES`. Those exclusions apply to name-canonical
+/// `Op::CallBuiltinSym` sites. Ordinary function-cell calls retain their epoch
+/// and expected-value guards, which deopt on advice, defalias and fset.
 fn subr_spec_kind(binding: Value, site_sym: SymId, nargs: usize) -> Option<SpecCalleeKind> {
     let (subr_sym, entry) = subr_entry_from_value(binding)?;
     if entry.dispatch_kind != SubrDispatchKind::Builtin {
@@ -1877,16 +1842,16 @@ fn subr_spec_kind(binding: Value, site_sym: SymId, nargs: usize) -> Option<SpecC
     }
     // Bitwise-arith intrinsic (`logand`/`logior`/`logxor`, 2 args) — a GC-free
     // native `&`/`|`/`^` via `neovm_jit_arith_spec`. Classified HERE, before the
-    // fixed-arity/`SubrFn::Many` branches, because these builtins are `ManySlice`
-    // variadics that both branches reject (they otherwise get full generic
+    // fixed-value branch, because these builtins are `ManySlice` variadics
+    // that the typed branch rejects (they otherwise get full generic
     // dispatch — the biggest, easiest win). Match on `resolved_name` (the subr the
     // cell points to) so an alias `(fset 'myand (symbol-function 'logand))` still
     // intrinsifies; the per-site epoch/expected-bits guard deopts on redefinition.
     if let Some(op) = arith_intrinsic_op_by_name(resolved_name, nargs) {
         return Some(SpecCalleeKind::ArithIntrinsic { op });
     }
-    // `cl-type-of` is a slice subr, which the fixed-arity branch below never
-    // sees; classify it by the subr's own name, as the bit-ops above.
+    // `cl-type-of` has a dedicated predicate intrinsic. Classify it by the
+    // subr's own name before the general typed branch, as for the bit-ops.
     if resolved_name == "cl-type-of" && nargs == 1 {
         return Some(SpecCalleeKind::PredClTypeOf);
     }
@@ -1906,31 +1871,18 @@ fn subr_spec_kind(binding: Value, site_sym: SymId, nargs: usize) -> Option<SpecC
             ("autoload-do-load", 1..=3) => SpecCalleeKind::PredAutoloadDoLoad,
             _ => SpecCalleeKind::SubrGeneral,
         })
-    } else if matches!(entry.function, Some(SubrFn::Many(_)))
-        && SUBR_MANY_ALLOWLIST.contains(&resolved_name)
-    {
-        if nargs < entry.min_args as usize {
-            return None;
-        }
-        // Some(max): enforce `nargs <= max`. None (`put-text-property`): the
-        // body self-enforces its real range, so permit any `nargs >= min`.
-        if entry.max_args.is_some_and(|max| nargs > max as usize) {
-            return None;
-        }
-        Some(SpecCalleeKind::SubrGeneral)
     } else {
         None
     }
 }
 
-/// The `dispatch_vm_builtin_unrooted` special names (vm.rs) — VM-internal
-/// bytecode operations that are NOT real Elisp subrs (they are handled by an
-/// explicit string switch BEFORE `funcall_general`). A CBSym site whose name is
-/// one of these must never be intrinsified: the fast shim funnels through
-/// `funcall_general`, which would resolve the name-canonical static subr
-/// entry — a DIFFERENT dispatch than the special-name arm. None of the R2 ship
-/// set collides with these (asserted by `cbsym_shipset_excludes_special_names`
-/// in the tests), but the classifier denylists them anyway for defence.
+/// `Op::CallBuiltinSym` specialization exclusions, independent of `Op::Call`.
+/// The three `%%` operations have exact internal operands rather than native
+/// declarations. The other names use registered native entries; their generic
+/// named facade captures the function and arity for the fixed-slot dispatcher.
+/// These name-canonical sites remain excluded even when a typed entry is
+/// eligible for ordinary function-cell `Op::Call` speculation. This does not
+/// enable callback/GC specialization on the CBSym path.
 const CBSYM_SPECIAL_NAMES: &[&str] = &[
     "call-interactively",
     "start-kbd-macro",
@@ -4447,6 +4399,10 @@ mod switch_inline_tests;
 #[cfg(test)]
 #[path = "tests/compile_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/fixed_slot_speculation_test.rs"]
+mod fixed_slot_speculation_tests;
 #[cfg(test)]
 #[path = "tests/thread_projection_test.rs"]
 mod thread_projection_tests;

@@ -9,9 +9,6 @@ use neovm_value::value::Value;
 
 /// A context with one frame showing a buffer of text, a counting
 /// `redisplay_fn`, and a recording `pre-redisplay-function`.
-/// This spy resets buffer revisions but never seals a GNU accepted frame.
-/// Counter fixtures explicitly select the legacy contract; the marker-value
-/// fixture keeps the ambient policy to exercise GNU ownership when enabled.
 fn idle_context() -> (Context, std::rc::Rc<std::cell::Cell<usize>>) {
     let mut eval = crate::test_utils::new_context();
     let buf_id = eval
@@ -40,6 +37,7 @@ fn idle_context() -> (Context, std::rc::Rc<std::cell::Cell<usize>>) {
         // A layout acknowledges the buffers it displayed (the engine's
         // `reset_unchanged_region`, GNU's `mark_window_display_accurate`).
         acknowledge_current_buffer(eval);
+        eval.accept_all_frames_for_test();
     }));
     (eval, layouts)
 }
@@ -57,23 +55,27 @@ fn prered_args(eval: &mut Context) -> String {
 
 #[test]
 fn an_idle_redisplay_skips_layout_but_runs_pre_redisplay_function() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, layouts) = idle_context();
     for _ in 0..3 {
         eval.eval_str("(redisplay)").expect("redisplay");
     }
     assert_eq!(layouts.get(), 1, "the idle redisplays skip layout");
     assert_eq!(prered_args(&mut eval), "(t nil nil)");
-    // Point moving is a change: t, and a layout.
+    // Point moving in the selected window triggers a layout while
+    // `pre-redisplay-function` receives nil (GNU xdisp.c:14239-14258:
+    // selected window only). A global mode-line update passes t.
     eval.eval_str("(progn (forward-char 1) (redisplay))")
         .expect("move");
     assert_eq!(layouts.get(), 2);
-    assert_eq!(prered_args(&mut eval), "(t nil nil t)");
+    assert_eq!(prered_args(&mut eval), "(t nil nil nil)");
+    eval.eval_str("(progn (force-mode-line-update t) (redisplay))")
+        .expect("force-mode-line-update");
+    assert_eq!(layouts.get(), 3);
+    assert_eq!(prered_args(&mut eval), "(t nil nil nil t)");
 }
 
 #[test]
 fn a_forced_idle_redisplay_lays_out_unless_the_idle_skip_is_on() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     neovm_display::test_support::authority::set_redisplay_idle_skip_for_test(Some(false));
     let (mut eval, layouts) = idle_context();
     eval.eval_str("(redisplay t)").expect("first");
@@ -112,7 +114,6 @@ fn window_old_point_follows_its_marker_across_redisplays() {
 /// next redisplay redisplays such a buffer, so a forced one must not skip.
 #[test]
 fn a_forced_idle_redisplay_lays_out_a_change_made_after_the_last_layout() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, layouts) = idle_context();
     let changed_after = std::rc::Rc::new(std::cell::Cell::new(false));
     let flag = changed_after.clone();
@@ -120,6 +121,7 @@ fn a_forced_idle_redisplay_lays_out_a_change_made_after_the_last_layout() {
     eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(move |eval| {
         counter.set(counter.get() + 1);
         acknowledge_current_buffer(eval);
+        eval.accept_all_frames_for_test();
         if !flag.replace(true) {
             eval.eval_str("(put-text-property 1 5 'face 'bold)")
                 .expect("post-layout change");
@@ -155,7 +157,6 @@ fn a_forced_idle_redisplay_lays_out_a_change_made_after_the_last_layout() {
 /// frozen idle signature must not pass it.
 #[test]
 fn category_symbol_writes_leave_idle_redisplay_idle() {
-    let _policy = RedisplayHookPolicyGuard::legacy();
     let (mut eval, layouts) = idle_context();
     eval.eval_str("(progn (put 'idle-category 'face '(:height 100)) (overlay-put (make-overlay 1 20) 'category 'idle-category) (redisplay))").unwrap();
     assert_eq!(layouts.get(), 1);

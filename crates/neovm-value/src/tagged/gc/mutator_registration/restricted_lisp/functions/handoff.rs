@@ -164,7 +164,16 @@ fn scenario<K, W>(
         stopped.trace(|_, _| Ok(())).unwrap();
         stopped.complete().unwrap();
         era.start_cons_storage().unwrap();
+        struct PoisonOnUnwind<'a>(&'a crate::tagged::gc::mutator_registration::Registry);
+        impl Drop for PoisonOnUnwind<'_> {
+            fn drop(&mut self) {
+                if thread::panicking() {
+                    self.0.poison();
+                }
+            }
+        }
         let (rounds, snapshots, finished, graphs) = thread::scope(|scope| {
+            let _poison = PoisonOnUnwind(era.registry());
             let permits: Vec<_> = (0..count)
                 .map(|index| {
                     era.register(
@@ -218,7 +227,21 @@ fn scenario<K, W>(
                     }
                 }
                 let before: Vec<_> = before.into_iter().map(Option::unwrap).collect();
-                let mut stopped = era.stop().unwrap();
+                let stop_deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                let mut stopped = loop {
+                    match era.stop() {
+                        Ok(stopped) => break stopped,
+                        Err(crate::tagged::gc::RendezvousError::Busy)
+                            if std::time::Instant::now() < stop_deadline =>
+                        {
+                            thread::yield_now()
+                        }
+                        Err(crate::tagged::gc::RendezvousError::Busy) => {
+                            panic!("function handoff stop timed out on Busy at phase {phase}")
+                        }
+                        Err(error) => panic!("function handoff stop: {error:?}"),
+                    }
+                };
                 era.return_cons_storage(&stopped).unwrap();
                 if phase == 0 {
                     graphs = vec![

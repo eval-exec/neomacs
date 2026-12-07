@@ -372,7 +372,7 @@ pub(crate) struct RowRouteRowStart<'a> {
 /// an over-wide line instead. Either way the routed render re-verifies with
 /// the same natural measurement the buffer pipeline uses before committing.
 /// The tab
-/// policy is the append surface's (buffer `tab-width` / `tab-stop-list`), so
+/// policy is the append surface's (buffer `tab-width`), so
 /// the classifier's tab expansion is the SAME `DisplayTabPolicy::advance_from`
 /// the pipeline's per-char advance resolves (GNU `gui_produce_glyphs`
 /// `next_tab_x`). `start_position` carries both the live screen-row pen and

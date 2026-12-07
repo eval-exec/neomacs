@@ -347,7 +347,7 @@ impl<'a> Fixture<'a> {
         .unwrap();
         let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target/release/neomacs"));
+            .unwrap_or_else(|| root.join("target/release-fast/neomacs"));
         let client_binary = std::env::var_os("NEOMACS_GUI_TEST_CLIENT_BINARY")
             .map(PathBuf::from)
             .unwrap_or_else(|| binary.with_file_name("neomacsclient"));

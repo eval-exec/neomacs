@@ -17,7 +17,11 @@ on:
         required: false
         type: string
       guard_baseline_editor:
-        description: Absolute path to the extracted immutable v0.0.21 Neomacs binary for org-editing-guard (overrides NEOMACS_PERF_V0021_BASELINE_EDITOR)
+        description: Optional preprovisioned v0.0.21-release binary (requires guard_baseline_manifest)
+        required: false
+        type: string
+      guard_baseline_manifest:
+        description: Optional manifest for that newly built release baseline; otherwise build pinned v0.0.21 using its original shipping release profile without an overlay
         required: false
         type: string
       cpu:
@@ -86,11 +90,11 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           cache-key: neomacs-perf-controlled-linux-x86_64
-          cache-shared-key: linux-x86_64-release-2
+          cache-shared-key: linux-x86_64-release-1
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build candidate
-        run: cargo xtask fresh-build --release
+        run: cargo xtask fresh-build --profile release
 
       - name: Run startup counters and thresholded standard suite
         shell: bash
@@ -133,13 +137,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-  # Informational until .github/perf-baselines/v0.0.21.json is re-pinned to a
-  # same-profile (`cargo xtask fresh-build --release`) v0.0.21 baseline built on
-  # the controlled runner (the official GitHub Release asset uses
-  # `--profile release-pgo`). Do NOT make this job a required check until
-  # apple-to-apple headroom is measured and recorded.
+  # Preserve the old release-pgo asset/manifest as historical evidence.
+  # This guard uses a newly built, source-attested release baseline and retains
+  # the existing calibrated +1.0% instruction budget and workload definitions.
   org-editing-guard:
-    name: Org-editing frozen-v0.0.21 instruction guard (+1.0%)
+    name: Org-editing frozen-v0.0.21-release instruction guard (+1.0%)
     needs: [standard]
     if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.suite != 'standard') }}
     runs-on: [self-hosted, linux, x64, neomacs-perf]
@@ -147,22 +149,21 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       RUST_BACKTRACE: "1"
-      PERF_GUARD_BASELINE: ${{ inputs.guard_baseline_editor || vars.NEOMACS_PERF_V0021_BASELINE_EDITOR }}
+      PERF_GUARD_BASELINE: ${{ inputs.guard_baseline_editor || vars.NEOMACS_PERF_RELEASE_BASELINE_EDITOR }}
+      PERF_GUARD_MANIFEST: ${{ inputs.guard_baseline_manifest || vars.NEOMACS_PERF_RELEASE_BASELINE_MANIFEST }}
       PERF_CPU: ${{ inputs.cpu || vars.NEOMACS_PERF_CPU }}
       PERF_GOVERNOR: ${{ inputs.governor || vars.NEOMACS_PERF_GOVERNOR }}
       PERF_SAMPLES: ${{ inputs.samples || vars.NEOMACS_PERF_SAMPLES || '9' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Verify frozen v0.0.21 baseline and host contract
         shell: bash
         run: |
           set -euo pipefail
-          scripts/ci/verify-perf-baseline.sh \
-            --manifest .github/perf-baselines/v0.0.21.json \
-            --env-var NEOMACS_PERF_V0021_BASELINE_EDITOR \
-            -- "$PERF_GUARD_BASELINE"
           test -n "$PERF_CPU"
           test -n "$PERF_GOVERNOR"
           command -v perf
@@ -174,11 +175,34 @@ jobs:
         uses: ./.github/actions/setup-rust
         with:
           cache-key: neomacs-perf-controlled-linux-x86_64
-          cache-shared-key: linux-x86_64-release-2
+          cache-shared-key: linux-x86_64-release-1
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Provision or verify a real release baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned=7b3fa9d698ba41fdbabccd9bd3e547a0afa7164a
+          if [ -n "$PERF_GUARD_BASELINE" ] || [ -n "$PERF_GUARD_MANIFEST" ]; then
+            if [ -z "$PERF_GUARD_BASELINE" ] || [ -z "$PERF_GUARD_MANIFEST" ]; then
+              echo "Set both release baseline binary and manifest, or neither to build the pinned baseline" >&2
+              exit 2
+            fi
+          else
+            # Rebuild rather than reusing an unkeyed historical binary/cache.
+            install="$RUNNER_TEMP/neomacs-perf-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            PERF_GUARD_MANIFEST="$RUNNER_TEMP/neomacs-perf-release-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+            scripts/ci/build-perf-baseline.sh --ref "$pinned" --profile release \
+              --version v0.0.21-release --out-dir "$install" --manifest "$PERF_GUARD_MANIFEST"
+            PERF_GUARD_BASELINE="$install/bin/neomacs"
+          fi
+          scripts/ci/verify-perf-baseline.sh --manifest "$PERF_GUARD_MANIFEST" \
+            --require-profile release --require-ref "$pinned" --require-rustc "$(rustc --version)" -- "$PERF_GUARD_BASELINE"
+          echo "PERF_GUARD_BASELINE=$PERF_GUARD_BASELINE" >> "$GITHUB_ENV"
+          echo "PERF_GUARD_MANIFEST=$PERF_GUARD_MANIFEST" >> "$GITHUB_ENV"
+
       - name: Build candidate
-        run: cargo xtask fresh-build --release
+        run: cargo xtask fresh-build --profile release
 
       - name: Run frozen-baseline org-editing instruction guard (+1.0% budget)
         shell: bash
@@ -194,7 +218,7 @@ jobs:
           done
           cargo xtask perf suite org-editing-guard \
             --baseline-editor "$PERF_GUARD_BASELINE" \
-            --baseline-manifest .github/perf-baselines/v0.0.21.json \
+            --baseline-manifest "$PERF_GUARD_MANIFEST" \
             --candidate-editor "$PWD/target/release/neomacs" \
             --samples "$PERF_SAMPLES" \
             --cpu "$PERF_CPU" \

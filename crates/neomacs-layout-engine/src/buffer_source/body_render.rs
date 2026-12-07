@@ -64,7 +64,7 @@ pub(crate) enum BufferSourceBodyRenderOutcome {
     SyncStateInvalid,
 }
 
-pub(crate) struct BufferSourceWalkSetupRequest<'a> {
+pub(crate) struct BufferSourceWalkSetupRequest {
     window_start: i64,
     content_x: f32,
     text_x: f32,
@@ -85,7 +85,6 @@ pub(crate) struct BufferSourceWalkSetupRequest<'a> {
     reserve_right_border_col: bool,
     reserve_right_special_col: bool,
     tab_width: i32,
-    tab_stop_list: &'a [i32],
     trailing_whitespace_enabled: bool,
     trailing_whitespace_bg: u32,
     image_scale_environment: ImageScaleEnvironment,
@@ -152,7 +151,7 @@ impl<'emit, FS: crate::neovm_bridge::FaceServices> BufferSourceWalkRenderState<'
     }
 }
 
-impl<'a> BufferSourceWalkSetupRequest<'a> {
+impl BufferSourceWalkSetupRequest {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         window_start: i64,
@@ -173,7 +172,6 @@ impl<'a> BufferSourceWalkSetupRequest<'a> {
         reserve_right_border_col: bool,
         reserve_right_special_col: bool,
         tab_width: i32,
-        tab_stop_list: &'a [i32],
         trailing_whitespace_enabled: bool,
         trailing_whitespace_bg: u32,
     ) -> Self {
@@ -198,7 +196,6 @@ impl<'a> BufferSourceWalkSetupRequest<'a> {
             reserve_right_border_col,
             reserve_right_special_col,
             tab_width,
-            tab_stop_list,
             trailing_whitespace_enabled,
             trailing_whitespace_bg,
             image_scale_environment: ImageScaleEnvironment::default(),
@@ -233,7 +230,7 @@ impl<'a> BufferSourceWalkSetupRequest<'a> {
 
     pub(crate) fn from_window_geometry(
         source: BufferWindowSource,
-        params: &'a WindowParams,
+        params: &WindowParams,
         geometry: &BufferWindowGeometry,
         local_display_policy: &BufferWindowLocalDisplayPolicy,
         default_face: &BufferSourceDefaultFacePlan,
@@ -267,7 +264,6 @@ impl<'a> BufferSourceWalkSetupRequest<'a> {
             reserve_right_border_col,
             reserve_right_special_col,
             params.tab_width,
-            &params.tab_stop_list,
             params.show_trailing_whitespace,
             params.trailing_ws_bg,
         )
@@ -334,7 +330,6 @@ impl<'a> BufferSourceWalkSetupRequest<'a> {
                 self.reserve_right_special_col,
                 self.metrics.char_width(),
                 self.tab_width,
-                self.tab_stop_list,
                 // The single point where GNU's `it->line_wrap` is resolved
                 // for a window's rows: `window__wrap_mode` is the effective
                 // truncate/wrap decision and `word-wrap` picks between GNU's

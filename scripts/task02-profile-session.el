@@ -5,7 +5,7 @@
 ;;
 ;; Run against a `vm-profile'-instrumented binary (see task 02 §3(a)):
 ;;
-;;   cargo xtask fresh-build --release --features vm-profile
+;;   cargo xtask fresh-build --profile release --features vm-profile
 ;;   NEOVM_JIT=0 target/release/neomacs --batch -l scripts/task02-profile-session.el
 ;;
 ;; NEOVM_JIT=0 is REQUIRED: a tiered-to-native body bypasses the interpreter's

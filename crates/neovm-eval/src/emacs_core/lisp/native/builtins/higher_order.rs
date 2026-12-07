@@ -383,12 +383,12 @@ mod map_resume_capture;
 
 #[inline]
 fn apply0(eval: &mut super::eval::Context, func: Value) -> EvalResult {
-    eval.apply(func, crate::emacs_core::eval::LispArgVec::new())
+    eval.apply_no_reentry_guard(func, crate::emacs_core::eval::LispArgVec::new())
 }
 
 #[inline(always)]
 fn apply1(eval: &mut super::eval::Context, func: Value, arg: Value) -> EvalResult {
-    eval.apply1(func, arg)
+    eval.apply1_no_reentry_guard(func, arg)
 }
 #[doc(hidden)]
 pub fn builtin_apply_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
@@ -587,7 +587,7 @@ pub fn builtin_mapconcat(eval: &mut super::eval::Context, args: Vec<Value>) -> E
     // anything -- `string-join' is exactly this call.
     let mapconcat_result =
         if func.as_symbol_id(symbol_mode) == Some(identity_symbol_id()) && sequence.is_cons() {
-            Ok(mapconcat_identity_list(sequence, &mut parts))
+            mapconcat_identity_list_with_quit(eval, sequence, &mut parts)
         } else {
             if native_callback_cache_enabled() {
                 let checked_epoch = eval.obarray.function_epoch();
@@ -635,17 +635,19 @@ pub fn builtin_mapconcat(eval: &mut super::eval::Context, args: Vec<Value>) -> E
     result
 }
 
+#[cfg(test)]
 #[inline]
 fn mapconcat_identity_list(sequence: Value, parts: &mut MapResultVec) -> usize {
     if !neovm_value::tagged::collection_reads::reads_need_observation() {
-        mapconcat_identity_list_scan::<false>(sequence, parts)
+        mapconcat_identity_list_scan_no_quit::<false>(sequence, parts)
     } else {
-        mapconcat_identity_list_scan::<true>(sequence, parts)
+        mapconcat_identity_list_scan_no_quit::<true>(sequence, parts)
     }
 }
 
+#[cfg(test)]
 #[inline]
-fn mapconcat_identity_list_scan<const OBSERVED: bool>(
+fn mapconcat_identity_list_scan_no_quit<const OBSERVED: bool>(
     sequence: Value,
     parts: &mut MapResultVec,
 ) -> usize {
@@ -663,6 +665,50 @@ fn mapconcat_identity_list_scan<const OBSERVED: bool>(
         };
     }
     parts.len()
+}
+
+#[inline]
+fn mapconcat_identity_list_with_quit(
+    eval: &mut super::eval::Context,
+    sequence: Value,
+    parts: &mut MapResultVec,
+) -> Result<usize, Flow> {
+    if !neovm_value::tagged::collection_reads::reads_need_observation() {
+        mapconcat_identity_list_scan::<false>(eval, sequence, parts)
+    } else {
+        mapconcat_identity_list_scan::<true>(eval, sequence, parts)
+    }
+}
+
+#[inline]
+fn mapconcat_identity_list_scan<const OBSERVED: bool>(
+    eval: &mut super::eval::Context,
+    sequence: Value,
+    parts: &mut MapResultVec,
+) -> Result<usize, Flow> {
+    let mut tail = sequence;
+    let mut count: usize = 0;
+    while tail.is_cons() {
+        // GNU's `Fmapconcat` identity-list fast path (`src/fns.c:3504-3518`)
+        // does not call `rarely_quit`; this 65,536-element poll is a Neomacs
+        // responsiveness safeguard so huge `string-join` calls remain
+        // interruptible by `C-g` and `SIGTERM`.
+        count = count.wrapping_add(1);
+        if (count & 0xFFFF) == 0 {
+            eval.maybe_quit()?;
+        }
+        parts.push(if OBSERVED {
+            tail.cons_car()
+        } else {
+            tail.cons_car_unobserved()
+        });
+        tail = if OBSERVED {
+            tail.cons_cdr()
+        } else {
+            tail.cons_cdr_unobserved()
+        };
+    }
+    Ok(parts.len())
 }
 
 #[doc(hidden)]

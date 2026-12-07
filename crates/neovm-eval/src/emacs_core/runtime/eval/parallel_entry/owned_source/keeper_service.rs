@@ -7,6 +7,7 @@
 //! lands in L6.5. The serial ring is L6.7. No production spawner exists yet.
 
 use super::super::super::world::{Baton, PreparedHeapTransferProductionEra};
+use super::super::owner_reserve_hub::{OwnerReserveHub, OwnerReserveStats};
 use super::bootstrap::{PreparedEraStart, ReturnedEraEnd};
 use neovm_value::tagged::gc::heap_transfer::{
     HeapTransferCompletion, RetainedTransferFailure, ScopedEraError, ScopedEraFailure,
@@ -17,7 +18,7 @@ use std::num::NonZeroU64;
 use crate::emacs_core::jit::parallel::{NmjitCodeRegistry, NmjitRegistryError};
 use neovm_value::tagged::gc::{
     AllStopped, CollectionError, CollectionReport, HeapIdentity, MutatorKey, MutatorPermit,
-    ParallelHeapEra, RegistrationError, RendezvousError, StopAttempt,
+    OwnerReservesDrained, ParallelHeapEra, RegistrationError, RendezvousError, StopAttempt,
 };
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -93,6 +94,24 @@ pub(crate) struct KeeperEra<'service, 'heap> {
     era: &'service ParallelHeapEra<'heap, Baton>,
     nmjit_registry: Arc<NmjitCodeRegistry>,
     grace_stats: Arc<EraGraceStats>,
+    /// Per-era production coordinator for owner cons reserve grants and
+    /// retired-book reclamation (ALLOCATION A2b).
+    owner_reserves: Arc<OwnerReserveHub>,
+    /// Last `AllStopped` epoch on which `reclaim_grace_stopped` already minted
+    /// a receipt and ran reclamation, preventing a single stop (e.g.
+    /// `collect_stopped` followed by `with_batch` on the same `AllStopped`)
+    /// from running a duplicate grace pass that would clear one-shot
+    /// `live_on_stopped_stacks` and double-count deferrals.
+    last_grace_reclaim_epoch: std::cell::Cell<Option<std::num::NonZeroU64>>,
+    /// Last `(AllStopped::epoch, after_collection)` serviced by
+    /// `service_owner_reserves_stopped`, preventing a single stop
+    /// (`collect_stopped` followed by `with_batch`) from servicing reserves
+    /// twice on the same stop. Note: in-ticket `(garbage-collect)` returns
+    /// `IntervalEnd::Collect` -> `Step::End(batch)` (`driver_core.rs:1389,1455`)
+    /// and collects in a fresh `AllStopped` epoch; storing the `after_collection`
+    /// flag ensures that even if a collection ever ran after a non-collecting
+    /// service in the same epoch, post-collection bookkeeping would still run.
+    last_reserve_service_epoch: std::cell::Cell<Option<(std::num::NonZeroU64, bool)>>,
 }
 
 impl<'service, 'heap> KeeperEra<'service, 'heap> {
@@ -102,7 +121,58 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
             era,
             nmjit_registry: Arc::new(NmjitCodeRegistry::for_era_heap(era.heap_identity())),
             grace_stats: Arc::new(EraGraceStats::default()),
+            owner_reserves: Arc::new(OwnerReserveHub::new()),
+            last_grace_reclaim_epoch: std::cell::Cell::new(None),
+            last_reserve_service_epoch: std::cell::Cell::new(None),
         }
+    }
+
+    /// Reclaim retired owner cons reserves (draining `OwnerReserveHub` after
+    /// all scoped owner threads have joined) and mint the
+    /// [`OwnerReservesDrained`] proof required by `with_production_era` ->
+    /// `era.finish_drained`.
+    pub(crate) fn drain_owner_reserves_for_finish(
+        &self,
+    ) -> Result<OwnerReservesDrained, RegistrationError> {
+        let retired = self.owner_reserves.drain_all_for_finish();
+        self.era.drain_owner_cons_reserves_for_finish(retired)
+    }
+
+    pub(crate) fn owner_reserves(&self) -> &Arc<OwnerReserveHub> {
+        &self.owner_reserves
+    }
+
+    pub(crate) fn owner_reserve_stats(&self) -> &Arc<OwnerReserveStats> {
+        self.owner_reserves.stats()
+    }
+
+    /// Single `Relaxed` load checking whether any owner cons reserve demand or
+    /// retired book awaits keeper work at this stop.
+    #[inline(always)]
+    pub(crate) fn has_pending_owner_reserve_work(&self) -> bool {
+        self.owner_reserves.has_pending_work()
+    }
+
+    /// Service pending owner cons reserve demands and retired books once per
+    /// `AllStopped` epoch (and never skipping post-collection bookkeeping if
+    /// `after_collection` escalates from `false` to `true` in the same epoch).
+    #[cold]
+    pub(crate) fn service_owner_reserves_stopped(
+        &self,
+        stopped: &AllStopped<'_>,
+        after_collection: bool,
+    ) {
+        let epoch = stopped.epoch();
+        if let Some((prev_epoch, prev_after_collection)) = self.last_reserve_service_epoch.get()
+            && prev_epoch == epoch
+            && (prev_after_collection || !after_collection)
+        {
+            return;
+        }
+        self.last_reserve_service_epoch
+            .set(Some((epoch, after_collection)));
+        self.owner_reserves
+            .service_stopped(self.era, stopped, after_collection);
     }
 
     pub(crate) fn nmjit_registry(&self) -> &Arc<NmjitCodeRegistry> {
@@ -129,6 +199,10 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
     ///   retained for a later stop;
     /// - `Poisoned` fails closed and retains all retired tables and mappings.
     pub(crate) fn reclaim_grace_stopped(&self, stopped: &mut AllStopped<'_>) {
+        let epoch = stopped.epoch();
+        if self.last_grace_reclaim_epoch.get() == Some(epoch) {
+            return;
+        }
         let mut receipt = match stopped.mint_grace_receipt() {
             Ok(receipt) => receipt,
             Err(RendezvousError::Busy) => {
@@ -153,6 +227,7 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
                 return;
             }
         };
+        self.last_grace_reclaim_epoch.set(Some(epoch));
         self.grace_stats
             .receipts_minted
             .fetch_add(1, Ordering::Relaxed);
@@ -384,6 +459,13 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
         self.era.owns_heap_word_for_test(stopped, proof)
     }
 
+    /// ALLOCATION A1 test grants: fill armed owners' test mailboxes at this
+    /// stop (`owner_book::test_grants`).
+    #[cfg(test)]
+    pub(crate) fn grant_test_owner_reserves(&self, stopped: &AllStopped<'_>) {
+        super::super::owner_book::test_grants::grant_pending(self.era, stopped);
+    }
+
     #[cfg(test)]
     pub(crate) fn grant_closed_owner_cons_lease_for_test(
         &self,
@@ -516,7 +598,9 @@ pub(crate) fn keeper_serve<R: HeapTransferCompletion>(
     let (transfer, result) = transfer
         .with_production_era(|era| {
             let keeper = KeeperEra::new(era);
-            body(&keeper)
+            let result = body(&keeper);
+            let drained = keeper.drain_owner_reserves_for_finish()?;
+            Ok((result, drained))
         })
         .map_err(KeeperStartFailure::Scoped)?;
     let end = ReturnedEraEnd::from_transfer(transfer).map_err(KeeperStartFailure::Return)?;

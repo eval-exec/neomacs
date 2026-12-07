@@ -109,3 +109,20 @@ fn commandp_distinguishes_gnu_docstring_references_from_oclosure_tags() {
         ) if closure.closure_doc_value() == Some(oclosure_tag)
     ));
 }
+
+/// GNU `syms_of_window` (`src/window.c:9195-9196`) puts `scroll-command` -> `t`
+/// on `scroll-up` and `scroll-down` before any Lisp loads so callers that
+/// invoke the C primitives directly preserve the scroll goal column when
+/// `last-command` is `'scroll-up` or `'scroll-down`.
+#[test]
+fn bootstrap_scroll_primitives_have_scroll_command_property() {
+    crate::test_utils::init_test_tracing();
+    let ev = Context::new(crate::test_utils::unit_runtime());
+    for sym in ["scroll-up", "scroll-down"] {
+        assert_eq!(
+            ev.obarray().get_property(sym, "scroll-command"),
+            Some(Value::T),
+            "`{sym}` must carry `(scroll-command . t)` from bootstrap (GNU src/window.c:9195-9196)"
+        );
+    }
+}

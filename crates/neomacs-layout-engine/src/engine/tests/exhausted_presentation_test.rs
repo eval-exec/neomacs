@@ -179,7 +179,6 @@ fn late_header_source_mutation_publishes_complete_live_output() {
 
 #[test]
 fn exhausted_request_quiesces_but_a_new_point_change_runs_the_real_producer() {
-    let _policy = neovm_core::emacs_core::eval::RedisplayHookPolicyGuard::gnu();
     let (mut eval, frame, _window) = changing_header_frame();
     let attempts = Rc::new(Cell::new(0));
     let observed = attempts.clone();
