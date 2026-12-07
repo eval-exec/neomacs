@@ -964,8 +964,8 @@ fn idle_first_visit_projected_text(
     if styled {
         eval.eval_str(
             "(progn
-            (put-text-property 1 70 'face '(:height 150 :family \"DejaVu Serif\"))
-            (put-text-property 277 690 'face '(:height 125 :weight bold))
+            (put-text-property 1 70 'face '(:height 1.5 :family \"DejaVu Serif\"))
+            (put-text-property 277 690 'face '(:height 1.25 :weight bold))
             (overlay-put (make-overlay 277 690) 'mouse-face 'highlight))",
         )
         .unwrap();

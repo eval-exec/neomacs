@@ -1468,24 +1468,20 @@ fn hidden_partial_edit_cursor_on_reused_rows_matches_fresh() {
     let last = *starts.last().expect("the 800x240 window has a body row");
     // `dirty_line` N inserts at the start of buffer line N+1 (`goto-char` N*4+1).
     let last_in_window = (last - origin) / 4;
-    assert!(
-        last_in_window < 14,
-        "buffer line 15 is below this window: body_starts={starts:?} rows={}",
-        starts.len()
-    );
+    let below_window = last_in_window + 2;
     assert!(
         last_in_window > 9,
         "dirty_line 9 must stay inside the window, and dedup must keep it distinct \
          from the last visible line: body_starts={starts:?}"
     );
-    // In-window lines replay as a partial edit. Line 15 (dirty_line 14) is
-    // below the matrix, so the edit is a full layout and still matches fresh.
+    // In-window lines replay as a partial edit. `below_window` is below the
+    // matrix, so the edit is a full layout and still matches fresh.
     let mut in_window = vec![2, 9, last_in_window];
     in_window.dedup();
     let cases = in_window
         .into_iter()
         .map(|line| (line, 1))
-        .chain(std::iter::once((14, 0)));
+        .chain(std::iter::once((below_window, 0)));
     for (dirty_line, edit_windows) in cases {
         let (mut eval, frame, buffer, window) = incr_editing_frame(&text, 800, 240);
         realize_test_gui_frame(&mut eval, frame);
@@ -1630,8 +1626,8 @@ fn retained_string_face_payload_mutation_matches_fresh_layout() {
 /// 31.1 a360712c9d. The pixel count is UNATTESTED: this is a GUI row, not a
 /// TTY probe.
 fn realized_relative_face_line_box(relative_height: f32) -> u32 {
-    let font_size =
-        crate::font::sizing::face_height_to_gnu_x11_fallback_pixels(100) * relative_height;
+    let font_size = crate::font::sizing::FontSizing::native_gui().face_height_to_layout_pixels(100)
+        * relative_height;
     let mut metrics = crate::font::metrics::test_catalog::metrics_service();
     let measured = metrics
         .vertical_metrics_for_realized_face_char(
@@ -1659,8 +1655,14 @@ fn realized_relative_face_line_box(relative_height: f32) -> u32 {
 /// test uses a 200px frame for a real start change.
 #[test]
 fn eighty_px_frame_scrolls_before_the_explicit_start_change() {
+    // Size the frame so row 0 (:height 2.0) fits under the mode line and echo
+    // area, while row 0 + row 1 (:height 1.5) overflows on every platform DPI.
+    let base = realized_relative_face_line_box(1.0);
+    let tall = realized_relative_face_line_box(2.0);
+    let short = realized_relative_face_line_box(1.5);
+    let frame_height = 2 * base + tall + short / 2;
     let (mut eval, frame, _, _window) =
-        incr_editing_frame("ab\ncd\nef\ngh\nij\nkl\nmn\nop\n", 800, 80);
+        incr_editing_frame("ab\ncd\nef\ngh\nij\nkl\nmn\nop\n", 800, frame_height);
     realize_test_gui_frame(&mut eval, frame);
     eval.buffer_manager_mut()
         .current_buffer_mut()
@@ -2216,10 +2218,7 @@ fn relative_default_line_spacing_uses_whole_pixels_without_moving_the_baseline()
 fn routed_row_keeps_tall_glyph_metrics_when_newline_returns_to_default_face() {
     let line = "tall text\n";
     let (mut eval, frame, buffer, _) = incr_editing_frame(&line.repeat(50), 800, 600);
-    eval.frame_manager_mut()
-        .get_mut(frame)
-        .unwrap()
-        .window_system = Some(Value::symbol("neomacs"));
+    realize_test_gui_frame(&mut eval, frame);
     eval.eval_str(&format!(
         "(put-text-property 1 {} 'face '(:height 150))",
         3 * line.len()

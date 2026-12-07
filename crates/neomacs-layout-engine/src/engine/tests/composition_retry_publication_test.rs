@@ -7,6 +7,12 @@ fn invisible_composition_retry_publishes_each_window_once() {
     let (mut eval, frame_id, _, selected) = incr_editing_frame("", 800, 480);
     realize_test_gui_frame(&mut eval, frame_id);
     crate::test_composition::install_rules(&mut eval);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    crate::font::metrics::test_catalog::enable_metrics(&mut engine);
+    // Realize the frame's GUI cell metrics before computing `screenful` so the
+    // folded composition lands strictly beyond the initial resolve range on
+    // every platform DPI.
+    engine.layout_frame_rust(&mut eval, frame_id);
     eval.eval_str(
         "(progn
            ;; The minimal evaluator has not loaded the GUI Lisp defaults.
@@ -24,8 +30,6 @@ fn invisible_composition_retry_publishes_each_window_once() {
              (goto-char (point-min))))",
     )
     .expect("issue #830 folded buffer");
-    let mut engine = crate::font::metrics::test_catalog::layout_engine();
-    crate::font::metrics::test_catalog::enable_metrics(&mut engine);
     for _ in 0..2 {
         let FrameLayoutAttempt::Prepared(output) =
             engine.redisplay_frame_attempt(&mut eval, frame_id)

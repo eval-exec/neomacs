@@ -39583,9 +39583,10 @@ fn inactive_echo_area_grows_a_sub_line_mini_window_to_one_line_of_the_font() {
             mini.height, unit,
             "a sub-line mini-window grows to exactly one line of the font"
         );
+        let expected_bottom = frame.height as f32 - frame.internal_border_width() as f32;
         assert_eq!(
             mini.y + mini.height,
-            430.0,
+            expected_bottom,
             "mini-window ends at the frame bottom"
         );
         assert_eq!(
@@ -42607,8 +42608,22 @@ fn issue_941_n2_wrapped_display_and_overlay_string_cursor_replay() {
         }
         let mut engine = crate::font::metrics::test_catalog::layout_engine();
         engine.layout_frame_rust(&mut eval, frame_id);
+        let first_row_cols = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .window_matrices[0]
+            .matrix
+            .rows[0]
+            .glyphs[GlyphArea::Text.index()]
+        .len();
+        assert!(
+            first_row_cols > 2 && first_row_cols < 32,
+            "30-char display string must wrap across two rows, got first_row_cols={first_row_cols}"
+        );
+        let wrapped_col = (32 - first_row_cols) as u16;
 
-        for (byte, expected_row, expected_col) in [(2, 0, 2), (3, 1, 14), (2, 0, 2)] {
+        for (byte, expected_row, expected_col) in [(2, 0, 2), (3, 1, wrapped_col), (2, 0, 2)] {
             eval.buffer_manager_mut()
                 .get_mut(buf_id)
                 .unwrap()
@@ -42653,8 +42668,26 @@ fn issue_941_n2_wrapped_display_and_overlay_string_cursor_replay() {
         }
         let mut engine = crate::font::metrics::test_catalog::layout_engine();
         engine.layout_frame_rust(&mut eval, frame_id);
+        let first_row_cols = engine
+            .last_frame_display_state
+            .as_ref()
+            .unwrap()
+            .window_matrices[0]
+            .matrix
+            .rows[0]
+            .glyphs[GlyphArea::Text.index()]
+        .len();
+        assert!(
+            first_row_cols > 2 && first_row_cols < 32,
+            "30-char overlay before-string must wrap across two rows, got first_row_cols={first_row_cols}"
+        );
+        let wrapped_col = (32 - first_row_cols) as u16;
 
-        for (byte, expected_row, expected_col) in [(2, 1, 14), (3, 1, 15), (2, 1, 14)] {
+        for (byte, expected_row, expected_col) in [
+            (2, 1, wrapped_col),
+            (3, 1, wrapped_col + 1),
+            (2, 1, wrapped_col),
+        ] {
             eval.buffer_manager_mut()
                 .get_mut(buf_id)
                 .unwrap()

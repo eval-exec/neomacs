@@ -4110,8 +4110,20 @@ fn test_realize_face_height_absolute() {
     let mut face = NeoFace::new("tall");
     face.height = Some(FaceHeight::Absolute(240)); // 24pt
     let realized = resolver.realize_face(&face);
-    let expected = crate::font::sizing::face_height_to_gnu_x11_fallback_pixels(240);
+    let expected = resolver.font_sizing().face_height_to_layout_pixels(240);
     assert!((realized.font_size - expected).abs() < 0.1);
+
+    let x11_resolver = FaceResolver::new_with_font_sizing(
+        &table,
+        0x00FFFFFF,
+        0x00000000,
+        14.0,
+        None,
+        crate::font::sizing::FontSizing::gnu_x11_fallback(),
+    );
+    let x11_realized = x11_resolver.realize_face(&face);
+    let x11_expected = crate::font::sizing::face_height_to_gnu_x11_fallback_pixels(240);
+    assert!((x11_realized.font_size - x11_expected).abs() < 0.1);
 }
 
 #[test]

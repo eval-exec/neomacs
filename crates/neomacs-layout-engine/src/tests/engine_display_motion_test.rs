@@ -4481,9 +4481,26 @@ fn tall_partially_visible_point_row_follows_gnu_scroll_and_publishes_cursor() {
             for ln in 1..=30 {
                 text.push_str(&format!("line {ln:02}\n"));
             }
-            // Small graphical window (~140 px text body); tall row (:height 10.0)
-            // is ~230 px > body height.
-            let (mut eval, frame, buffer, window) = incr_editing_frame(&text, 640, 160);
+            // Small graphical window (~7 lines of text body); tall row
+            // (:height 10.0) is strictly taller than the body and line 5 sits
+            // in the bottom half of the body on every platform DPI.
+            let base_px =
+                crate::font::sizing::FontSizing::native_gui().face_height_to_layout_pixels(100);
+            let mut probe_metrics = crate::font::metrics::test_catalog::metrics_service();
+            let base_line_h = probe_metrics
+                .vertical_metrics_for_realized_face_char(
+                    'X',
+                    crate::font::metrics::RealizedFaceFontSelection::new(
+                        "monospace",
+                        400,
+                        false,
+                        base_px,
+                    ),
+                )
+                .map(|m| m.line_height)
+                .unwrap_or(16.0);
+            let frame_height = (base_line_h * 9.0).round() as u32;
+            let (mut eval, frame, buffer, window) = incr_editing_frame(&text, 640, frame_height);
             realize_test_gui_frame(&mut eval, frame);
             let tall_start = ((tall_line - 1) * 8 + 1) as i64;
             let tall_end = tall_start + 8;
