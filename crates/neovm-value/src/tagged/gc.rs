@@ -1124,6 +1124,12 @@ pub struct TaggedHeap {
     /// Trailing, so no pinned offset in `store_layout.rs` moves.
     sweep_bool_vector_page_cursor: usize,
     sweep_bool_vector_page_end: usize,
+    /// Shared atomic pacing & pending-lease bridge attached while a parallel
+    /// era is open (`EraConsBlockPool::shared()`). Single source of truth for
+    /// remaining bytes until GC across Main and parallel owners, and lock-free
+    /// pending-lease visibility for `has_owner_cons_reserves()`.
+    /// Trailing, so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
+    era_pool_shared: Option<std::sync::Arc<era_cons_pool::EraPoolShared>>,
 }
 
 impl Default for TaggedHeap {
@@ -1327,6 +1333,7 @@ impl TaggedHeap {
             sweep_marker_page_end: 0,
             sweep_bignum_page_end: 0,
             sweep_bool_vector_page_end: 0,
+            era_pool_shared: None,
             sweep_cons_live_cells: 0,
             sweep_noncons_pending: std::ptr::null_mut(),
             sweep_noncons_live_bytes: 0,
@@ -1458,8 +1465,38 @@ impl TaggedHeap {
         self.write_tracking_mode
     }
 
+    /// Attach the open parallel era's shared atomic pacing & pending-lease
+    /// bridge so Main's allocation slow path, `should_collect()`, threshold
+    /// updates, and `has_owner_cons_reserves()` backstops share the single
+    /// source of truth with `EraConsBlockPool`.
+    pub(super) fn attach_era_pool_shared(
+        &mut self,
+        shared: std::sync::Arc<era_cons_pool::EraPoolShared>,
+    ) {
+        self.era_pool_shared = Some(shared);
+    }
+
+    /// Detach the parallel era's shared pacing bridge at era finish.
+    pub(super) fn detach_era_pool_shared(&mut self) {
+        self.era_pool_shared = None;
+    }
+
+    /// Remaining pacing bytes in the current GC cycle. Reads the shared atomic
+    /// countdown while a parallel era is open; falls back to the serial
+    /// `gc_threshold - bytes_since_gc` calculation outside an era.
+    #[inline(always)]
+    pub(super) fn pacing_budget_remaining(&self) -> usize {
+        if let Some(shared) = &self.era_pool_shared {
+            return shared.pacing_budget_remaining();
+        }
+        self.gc_threshold.saturating_sub(self.bytes_since_gc())
+    }
+
     #[inline(always)]
     pub fn should_collect(&self) -> bool {
+        if let Some(shared) = &self.era_pool_shared {
+            return shared.is_budget_exhausted();
+        }
         self.bytes_since_gc() >= self.gc_threshold
     }
 
@@ -1533,13 +1570,27 @@ impl TaggedHeap {
         self.non_cons_object_addrs.contains(&addr)
     }
 
+    fn update_gc_threshold_inner(&mut self, new_threshold: usize) {
+        let old_threshold = self.gc_threshold;
+        self.gc_threshold = new_threshold;
+        if let Some(shared) = &self.era_pool_shared {
+            if era_cons_pool::gc_stress_env_enabled() {
+                shared.store_budget_and_advance_generation(0);
+            } else if new_threshold > old_threshold {
+                shared.credit_threshold_increase(new_threshold - old_threshold, new_threshold);
+            } else if new_threshold < old_threshold {
+                shared.debit_bytes(old_threshold - new_threshold);
+            }
+        }
+    }
+
     /// Era follow-up row (peer 10:5xZ item 3): safe pacing knob for the
     /// re-homed fixtures. Assigns the threshold exactly and deliberately does
     /// not arm the runtime override flag, matching the former field write.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn set_gc_threshold_for_test(&mut self, threshold: usize) {
-        self.gc_threshold = threshold;
+        self.update_gc_threshold_inner(threshold);
     }
 
     /// Era follow-up row: copied read observer over the JIT cons window.
@@ -1558,13 +1609,13 @@ impl TaggedHeap {
     }
 
     pub fn set_gc_threshold(&mut self, threshold: usize) {
-        self.gc_threshold = threshold.max(1);
+        self.update_gc_threshold_inner(threshold.max(1));
         self.gc_threshold_overridden = true;
     }
 
     pub fn set_gc_threshold_from_runtime(&mut self, threshold: usize) {
         if !self.gc_threshold_overridden {
-            self.gc_threshold = threshold.max(1);
+            self.update_gc_threshold_inner(threshold.max(1));
         }
     }
 
@@ -1879,6 +1930,9 @@ impl TaggedHeap {
         // extra saturating add.
         // A plain add: a usize of allocated bytes cannot overflow.
         self.current_mutator_gc_mut().bytes_since_gc += bytes;
+        if let Some(shared) = &self.era_pool_shared {
+            shared.debit_bytes(bytes);
+        }
     }
 
     fn vector_storage_bytes<T>(values: &Vec<T>) -> usize {
@@ -2746,6 +2800,7 @@ pub(crate) use mutator_registration::{
 };
 
 mod alloc_region;
+mod era_cons_pool;
 mod owner_alloc_region;
 use alloc_region::RegionBook;
 #[cfg(not(feature = "test-support"))]
@@ -2758,6 +2813,8 @@ pub use alloc_region::owner_era_reserve::*;
 use alloc_region::{CONS_REGION_MAX_CELLS, ConsRegionSource, FLOAT_REGION_MAX_SLOTS};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use barrier_window::published_barrier_window;
+#[doc(hidden)]
+pub use era_cons_pool::{STOP_FREE_BATCH_CAP, StopFreeRefillOutcome};
 #[cfg_attr(not(feature = "jit"), allow(unused_imports))]
 #[doc(hidden)]
 pub use jit_state::{

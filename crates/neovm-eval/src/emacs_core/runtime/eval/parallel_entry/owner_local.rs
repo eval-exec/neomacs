@@ -135,6 +135,7 @@ impl<A> Drop for OwnerLocalSection<'_, '_, '_, '_, A> {
 fn new_owner_book(
     key: neovm_value::tagged::gc::MutatorKey,
     owner_reserves: Option<&Arc<OwnerReserveHub>>,
+    gc_stress: bool,
 ) -> OwnerAlloc {
     #[cfg(test)]
     if super::owner_book::test_grants::enabled() {
@@ -145,7 +146,7 @@ fn new_owner_book(
         return OwnerAlloc::for_owner(key);
     }
     if let Some(hub) = owner_reserves {
-        return OwnerAlloc::with_channel(key, hub.endpoint_for(key));
+        return OwnerAlloc::with_channel_and_stop_free(key, hub.endpoint_for(key), !gc_stress);
     }
     OwnerAlloc::for_owner(key)
 }
@@ -167,6 +168,17 @@ fn fail_closed(error: PostDetachParkError) -> ! {
 }
 
 impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
+    #[inline(always)]
+    fn alloc_cons_local(&mut self, car: Value, cdr: Value) -> Option<Value> {
+        match &self.phase {
+            Phase::Local(state) => {
+                self.book
+                    .alloc_cons_with_mutator(state.port.mutator_view(), car, cdr)
+            }
+            Phase::Serial => self.book.alloc_cons(car, cdr),
+        }
+    }
+
     /// Leave the ticket: detach, give back, run the Mutator. `Err` leaves the
     /// owner attached under its ticket with nothing changed.
     pub(super) fn enter(
@@ -196,7 +208,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             pending_quit_claim: None,
             stats,
             local_stats: LocalEscapeStats::default(),
-            book: new_owner_book(owner_key, owner_reserves),
+            book: new_owner_book(owner_key, owner_reserves, ev.gc_stress),
         };
         // The owner's first detach: no ticketed work has run, nothing is
         // held outside the Context.
@@ -1148,7 +1160,7 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
 
     #[inline(always)]
     fn alloc_cons(&mut self, car: Value, cdr: Value) -> Option<Value> {
-        self.section.borrow_mut().book.alloc_cons(car, cdr)
+        self.section.borrow_mut().alloc_cons_local(car, cdr)
     }
 
     fn lifecycle_closing(&mut self) -> bool {

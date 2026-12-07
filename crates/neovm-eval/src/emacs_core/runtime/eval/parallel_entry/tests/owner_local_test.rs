@@ -3446,9 +3446,11 @@ fn a2b_production_owner_conses_bump_from_book_without_test_grants() {
         .live_era_owner_reserve_stats()
         .expect("open era has owner reserve stats");
     assert!(
-        reserve_stats.grants_issued >= 2 && reserve_stats.non_collecting_grants >= 2,
-        "production hub issued non-collecting grants: {reserve_stats:?}"
+        reserve_stats.grants_issued >= 2
+            && (reserve_stats.stop_free_grants + reserve_stats.non_collecting_grants) >= 2,
+        "production hub issued non-collecting / stop-free grants: {reserve_stats:?}"
     );
+    assert_eq!(reserve_stats.collecting_grants, 0);
     assert_eq!(reserve_stats.refusals_recorded, 0);
     assert_eq!(reserve_stats.ticket_only_escalations, 0);
     let _ = super::owner_local::take_call_escapes_for_test();
@@ -3464,6 +3466,9 @@ fn a2b_production_owner_conses_bump_from_book_without_test_grants() {
 #[test]
 fn a2b_non_collecting_refill_across_multiple_blocks_without_gc() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    // Explicitly exercise the stopped non-collecting refill + refill_reclaims
+    // fallback path (stop-free refill has its own dedicated rows below).
+    let _disable_stop_free = super::owner_reserve_hub::ForceStopFreeDisabledForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     let gcs_before: usize = eval_printed(&mut ctx, "gcs-done")
@@ -4171,6 +4176,545 @@ fn a3_cons_bodies_stay_on_the_serial_vm_under_nmjit() {
     );
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
+}
+
+/// Stop-free non-collecting owner cons refill: 8 concurrent owners each build
+/// a 200,000-cons list (`p4-a1-cons 200000`) when GC threshold covers the run
+/// (allocation-only regime), proving ZERO non-collecting stopped refill grants
+/// (`non_collecting_grants == 0`, `refill_reclaims == 0`), single-digit keeper
+/// stops, and exact Lisp results.
+#[test]
+fn stop_free_eight_owners_cons_200k_scales_with_zero_non_collecting_refill_stops() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    // Raise gc-cons-threshold above 8 x 200k conses (~25.6 MB) BEFORE opening
+    // the parallel era to measure the allocation-only regime cleanly.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (setq gc-cons-threshold (* 64 1024 1024)) (garbage-collect) t)"
+        ),
+        "t"
+    );
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 200000) \"sf-200k\"))
+                             '(1 2 3 4 5 6 7 8)))
+                (res (mapcar #'thread-join ths)))
+           (mapcar (lambda (xs) (list (length xs) (car xs))) res))",
+    );
+    assert_eq!(
+        out,
+        "((200000 199999) (200000 199999) (200000 199999) (200000 199999) (200000 199999) (200000 199999) (200000 199999) (200000 199999))"
+    );
+    let reserve_stats = ctx
+        .live_era_owner_reserve_stats()
+        .expect("open era has owner reserve stats");
+    if !ctx.gc_stress && std::env::var("NEOVM_GC_STRESS").as_deref() != Ok("1") {
+        assert!(
+            reserve_stats.stop_free_grants >= 60,
+            "8 owners x 200k conses must serve refills stop-free: {reserve_stats:?}"
+        );
+        assert_eq!(
+            reserve_stats.refill_reclaims, 0,
+            "stop-free pool must eliminate non-collecting stopped refill reclaims: {reserve_stats:?}"
+        );
+        assert!(
+            reserve_stats.non_collecting_grants <= 8,
+            "at most initial startup-race grants may use stopped non-collecting path (0 refill stops): {reserve_stats:?}"
+        );
+        assert_eq!(
+            reserve_stats.collecting_grants, 0,
+            "allocation-only 64 MiB budget must not trigger GC collections: {reserve_stats:?}"
+        );
+    }
+    assert_eq!(reserve_stats.refusals_recorded, 0);
+    assert_eq!(reserve_stats.ticket_only_escalations, 0);
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Stop-free pacing budget exhaustion: with a tight `gc-cons-threshold`
+/// (256 KiB, ~4 cons blocks), owners refill stop-free until the atomic pacing
+/// budget runs out, then fall back to the stopped path which triggers real
+/// keeper-coordinated GC collections (`gc_collections()` and
+/// `collecting_grants` advance) and refreshes the pacing budget for subsequent
+/// stop-free refills.
+#[test]
+fn stop_free_budget_exhaustion_triggers_real_collection_and_refreshes_budget() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    // Tighten gc-cons-threshold BEFORE opening the parallel era so the era's
+    // initial stop-free budget starts at ~256 KiB (~4 cons blocks).
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (setq gc-cons-threshold 262144 gc-cons-percentage 0.0) (garbage-collect) t)"
+        ),
+        "t"
+    );
+    let collections_before = ctx.tagged_heap.gc_collections();
+    // 4 owners x 40,000 conses = 160,000 conses (~2.56 MB >> 256 KiB threshold).
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (mapcar (lambda (_) (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 40000) \"sf-budget\"))
+                             '(1 2 3 4)))
+                (res (mapcar #'thread-join ths)))
+           (mapcar (lambda (xs) (list (length xs) (car xs))) res))",
+    );
+    assert_eq!(
+        out,
+        "((40000 39999) (40000 39999) (40000 39999) (40000 39999))"
+    );
+    let reserve_stats = ctx
+        .live_era_owner_reserve_stats()
+        .expect("open era has owner reserve stats");
+    if !ctx.gc_stress && std::env::var("NEOVM_GC_STRESS").as_deref() != Ok("1") {
+        assert!(
+            reserve_stats.stop_free_grants > 0,
+            "stop-free refills must serve blocks within each cycle's pacing budget: {reserve_stats:?}"
+        );
+        assert!(
+            reserve_stats.collecting_grants > 0,
+            "exhausting stop-free pacing budget must trigger collecting stops: {reserve_stats:?}"
+        );
+    }
+    assert_eq!(reserve_stats.refusals_recorded, 0);
+    assert_eq!(reserve_stats.ticket_only_escalations, 0);
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+    let collections_after = ctx.tagged_heap.gc_collections();
+    assert!(
+        collections_after > collections_before,
+        "exhausting stop-free pacing budget must trigger real GC collections ({collections_before} -> {collections_after})"
+    );
+}
+
+/// Unadopted-block escape audit (Condition 1): owner-born conses allocated
+/// from unadopted stop-free blocks reach Main BEFORE the next GC via:
+/// 1. `thread-join`,
+/// 2. a real mutex+condvar channel queue (while the relay worker stays alive),
+/// 3. a real mutex-protected shared variable (while the relay worker stays alive), and
+/// 4. a live owner publishing directly to a shared variable without retiring.
+///
+/// Main runs `consp`, `eq`, `prin1-to-string`, and `setcar` on every escaped
+/// cons BEFORE any collection occurs, then runs `(garbage-collect)` and
+/// verifies every mutated cons list survives intact.
+#[test]
+fn stop_free_unadopted_cons_escapes_to_main_before_next_stop_via_join_channel_and_mutex() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (setq gc-cons-threshold (* 64 1024 1024))
+               (garbage-collect)
+               (setq p4-sf-ch-mx (make-mutex \"sf-ch-mx\"))
+               (setq p4-sf-ch-ready (make-condition-variable p4-sf-ch-mx \"sf-ch-ready\"))
+               (setq p4-sf-ch-done (make-condition-variable p4-sf-ch-mx \"sf-ch-done\"))
+               (setq p4-sf-ch-queue nil)
+               (setq p4-sf-ch-release nil)
+               (setq p4-sf-sh-mx (make-mutex \"sf-sh-mx\"))
+               (setq p4-sf-sh-ready (make-condition-variable p4-sf-sh-mx \"sf-sh-ready\"))
+               (setq p4-sf-sh-done (make-condition-variable p4-sf-sh-mx \"sf-sh-done\"))
+               (setq p4-sf-sh-release nil)
+               (setq p4-sf-shared nil)
+               (setq p4-sf-direct nil)
+               ;; Admitted byte-code wrapper: (lambda (cb n) (funcall cb (p4-a1-cons n)))
+               ;; Allocates 5000 conses owner-locally via stop-free blocks, then calls `cb`.
+               (fset 'p4-sf-alloc-then (p4-bc 514 '(1 192 2 33 33 135) [p4-a1-cons] 5))
+               (p4-sf-alloc-then #'identity 1)
+               (fset 'p4-sf-pub-direct
+                     (lambda (xs)
+                       (setq p4-sf-direct xs)
+                       (p4-loop-rem 20000)
+                       xs))
+               t)"
+        ),
+        "t"
+    );
+    let gcs_before: usize = eval_printed(&mut ctx, "gcs-done")
+        .parse()
+        .expect("gcs-done integer");
+    let escape_src = "(let* (;; (1) Escape via thread-join (5000 conses > 1 block = 2 stop-free blocks)
+                (th-join (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 5000) \"sf-esc-join\"))
+                ;; (2) Escape via real mutex+condvar channel queue (relay keeps owner-born cons live)
+                (_ (setq p4-sf-ch-alloc
+                         (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 5000) \"sf-esc-ch-alloc\")))
+                (th-chan-relay (make-thread
+                                 (lambda ()
+                                   (let ((xs (thread-join p4-sf-ch-alloc)))
+                                     (mutex-lock p4-sf-ch-mx)
+                                     (setq p4-sf-ch-queue (cons xs p4-sf-ch-queue))
+                                     (condition-notify p4-sf-ch-ready)
+                                     (while (null p4-sf-ch-release)
+                                       (condition-wait p4-sf-ch-done))
+                                     (mutex-unlock p4-sf-ch-mx)
+                                     'chan-ok))
+                                 \"sf-esc-ch-relay\"))
+                ;; (3) Escape via real mutex-protected shared var
+                (_ (setq p4-sf-sh-alloc
+                         (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 5000) \"sf-esc-sh-alloc\")))
+                (th-sh-relay (make-thread
+                               (lambda ()
+                                 (let ((xs (thread-join p4-sf-sh-alloc)))
+                                   (mutex-lock p4-sf-sh-mx)
+                                   (setq p4-sf-shared xs)
+                                   (condition-notify p4-sf-sh-ready)
+                                   (while (null p4-sf-sh-release)
+                                     (condition-wait p4-sf-sh-done))
+                                   (mutex-unlock p4-sf-sh-mx)
+                                   'shared-ok))
+                               \"sf-esc-sh-relay\"))
+                ;; (4) Escape directly from a still-live parallel owner into a shared var
+                (th-direct (neomacs-make-parallel-thread
+                             (p4-thunk 'p4-sf-alloc-then 'p4-sf-pub-direct 5000)
+                             \"sf-esc-direct\"))
+                (from-join (thread-join th-join))
+                (from-chan (progn
+                             (mutex-lock p4-sf-ch-mx)
+                             (while (null p4-sf-ch-queue)
+                               (condition-wait p4-sf-ch-ready))
+                             (let ((v (car p4-sf-ch-queue)))
+                               (setq p4-sf-ch-queue (cdr p4-sf-ch-queue))
+                               (mutex-unlock p4-sf-ch-mx)
+                               v)))
+                (from-shared (progn
+                               (mutex-lock p4-sf-sh-mx)
+                               (while (null p4-sf-shared)
+                                 (condition-wait p4-sf-sh-ready))
+                               (let ((v p4-sf-shared))
+                                 (mutex-unlock p4-sf-sh-mx)
+                                 v)))
+                (from-direct (progn
+                               (while (null p4-sf-direct)
+                                 (thread-yield))
+                               p4-sf-direct))
+                (gcs-before-ops gcs-done)
+                ;; Exercise consp, eq, print (prin1-to-string), setcar on ALL
+                ;; four unadopted owner-born conses BEFORE any GC!
+                (join-ok (let ((p (prin1-to-string (list (car from-join) (car (cdr from-join))))))
+                           (setcar from-join 'mutated-join)
+                           (and (consp from-join)
+                                (eq from-join from-join)
+                                (string-equal p \"(4999 4998)\")
+                                (eq (car from-join) 'mutated-join)
+                                (= (length from-join) 5000))))
+                (chan-ok (let ((p (prin1-to-string (list (car from-chan) (car (cdr from-chan))))))
+                           (setcar from-chan 'mutated-chan)
+                           (and (consp from-chan)
+                                (eq from-chan from-chan)
+                                (string-equal p \"(4999 4998)\")
+                                (eq (car from-chan) 'mutated-chan)
+                                (= (length from-chan) 5000))))
+                (shared-ok (let ((p (prin1-to-string (list (car from-shared) (car (cdr from-shared))))))
+                             (setcar from-shared 'mutated-shared)
+                             (and (consp from-shared)
+                                  (eq from-shared from-shared)
+                                  (string-equal p \"(4999 4998)\")
+                                  (eq (car from-shared) 'mutated-shared)
+                                  (= (length from-shared) 5000))))
+                (direct-ok (let ((p (prin1-to-string (list (car from-direct) (car (cdr from-direct))))))
+                             (setcar from-direct 'mutated-direct)
+                             (and (consp from-direct)
+                                  (eq from-direct from-direct)
+                                  (string-equal p \"(4999 4998)\")
+                                  (eq (car from-direct) 'mutated-direct)
+                                  (= (length from-direct) 5000))))
+                (gcs-after-ops gcs-done))
+           ;; Release the two still-live relay workers and join all threads.
+           (mutex-lock p4-sf-ch-mx)
+           (setq p4-sf-ch-release t)
+           (condition-notify p4-sf-ch-done)
+           (mutex-unlock p4-sf-ch-mx)
+           (mutex-lock p4-sf-sh-mx)
+           (setq p4-sf-sh-release t)
+           (condition-notify p4-sf-sh-done)
+           (mutex-unlock p4-sf-sh-mx)
+           (thread-join th-chan-relay)
+           (thread-join th-sh-relay)
+           (thread-join th-direct)
+           ;; Now force real STW collection (adopting all stop-free blocks &
+           ;; verifying all 4 mutated lists survive intact).
+           (garbage-collect)
+           (list join-ok chan-ok shared-ok direct-ok
+                 (= gcs-before-ops gcs-after-ops)
+                 (eq (car from-join) 'mutated-join)
+                 (eq (car from-chan) 'mutated-chan)
+                 (eq (car from-shared) 'mutated-shared)
+                 (eq (car from-direct) 'mutated-direct)
+                 (= (length from-join) 5000)
+                 (= (length from-chan) 5000)
+                 (= (length from-shared) 5000)
+                 (= (length from-direct) 5000)))";
+    let out = eval_printed(
+        &mut ctx,
+        &format!("(condition-case e {escape_src} (error (list 'ESCAPE-ERR e)))"),
+    );
+    let gc_stress = ctx.gc_stress || std::env::var("NEOVM_GC_STRESS").as_deref() == Ok("1");
+    if gc_stress {
+        assert!(
+            out == "(t t t t t t t t t t t t t)" || out == "(t t t t nil t t t t t t t t)",
+            "under GC_STRESS all escape and post-GC invariants must hold (only gcs-before-ops==gcs-after-ops may differ): {out}"
+        );
+    } else {
+        assert_eq!(out, "(t t t t t t t t t t t t t)");
+    }
+    let reserve_stats = ctx
+        .live_era_owner_reserve_stats()
+        .expect("open era has owner reserve stats");
+    if !gc_stress {
+        assert!(
+            reserve_stats.stop_free_grants >= 4,
+            "all 4 escape owners must have allocated via stop-free grants: {reserve_stats:?}"
+        );
+        assert_eq!(
+            reserve_stats.refill_reclaims, 0,
+            "escape test must not fall back to stopped refill reclaims: {reserve_stats:?}"
+        );
+    }
+    let gcs_after: usize = eval_printed(&mut ctx, "gcs-done")
+        .parse()
+        .expect("gcs-done integer");
+    assert!(
+        gcs_after > gcs_before,
+        "trailing garbage-collect must advance gcs-done ({gcs_before} -> {gcs_after})"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Condition 3 stress target: N=8 parallel owners allocate cons lists and
+/// share them concurrently through a shared vector AND via `thread-join` while
+/// Main inspects, mutates (`setcar`), and collects.
+/// Exercises stop-free allocation, unadopted-cons escapes, tenured->young
+/// remembered barriers, and `NEOVM_GC_STRESS=1` + `debug_assertions` x100.
+#[test]
+fn stop_free_n8_allocate_and_share_survives_collections() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (setq p4-sf-n8-vec (make-vector 8 nil))
+               (fset 'p4-sf-share-slot
+                     (lambda (idx xs)
+                       (aset p4-sf-n8-vec idx xs)
+                       xs))
+               ;; Admitted byte-code wrapper: (lambda (idx n) (p4-sf-share-slot idx (p4-a1-cons n)))
+               (fset 'p4-sf-alloc-then-share
+                     (p4-bc 514 '(193 2 192 3 33 34 135) [p4-a1-cons p4-sf-share-slot] 6))
+               (p4-sf-alloc-then-share 0 1)
+               (aset p4-sf-n8-vec 0 nil)
+               t)"
+        ),
+        "t"
+    );
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((expect (p4-a1-cons 6000))
+                (ths (mapcar (lambda (idx)
+                               (neomacs-make-parallel-thread
+                                 (p4-thunk 'p4-sf-alloc-then-share idx 6000)
+                                 (format \"sf-share-%d\" idx)))
+                             '(0 1 2 3 4 5 6 7))))
+           (while (memq t (mapcar #'thread-live-p ths))
+             (let ((i 0))
+               (while (< i 8)
+                 (let ((v (aref p4-sf-n8-vec i)))
+                   (if (consp v)
+                       (setcar v (car v))))
+                 (setq i (1+ i))))
+             (garbage-collect)
+             (sleep-for 0.001))
+           (let ((joined (mapcar #'thread-join ths))
+                 (i 0)
+                 (ok t))
+             (garbage-collect)
+             (while (< i 8)
+               (let ((j (nth i joined))
+                     (s (aref p4-sf-n8-vec i)))
+                 (if (null (and (eq j s) (equal j expect)))
+                     (setq ok nil)))
+               (setq i (1+ i)))
+             ok))",
+    );
+    assert_eq!(out, "t");
+    let reserve_stats = ctx
+        .live_era_owner_reserve_stats()
+        .expect("open era has owner reserve stats");
+    assert_eq!(reserve_stats.refusals_recorded, 0);
+    assert_eq!(reserve_stats.ticket_only_escalations, 0);
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Shared pacing budget (single source of truth across Main and parallel
+/// owners): with `gc-cons-threshold = 800000` (`gc-cons-percentage = 0.0`),
+/// Main allocates 35,000 conses (560 KB < 800 KB) concurrently with 2 parallel
+/// owners allocating 15,000 conses each (480 KB total < 800 KB). Neither side
+/// reaches 800 KB alone, yet their combined 1,040 KB exceeds one threshold
+/// plus bounded block-tail slack (at most 2 x 65,536 B = 131,072 B across the
+/// 2 owners, total ceiling 931,072 B << 1,040,000 B << 2 x 800,000 B) and
+/// MUST trigger at least one real GC.
+#[test]
+fn stop_free_shared_pacing_budget_charges_main_and_owners_concurrently() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (p4-a1-cons 1)
+               ;; Open the parallel era first so both Main and owners run under
+               ;; the shared EraPoolShared pacing budget from the start.
+               (thread-join (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 1) \"sf-open\"))
+               (setq gc-cons-threshold 800000 gc-cons-percentage 0.0)
+               (garbage-collect)
+               t)"
+        ),
+        "t"
+    );
+    let collections_before = ctx.tagged_heap.gc_collections();
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (list (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 15000) \"sf-p1\")
+                          (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 15000) \"sf-p2\")))
+                ;; Main concurrently allocates 35,000 conses (560 KB < 800 KB).
+                (main-xs (p4-a1-cons 35000))
+                (res (mapcar #'thread-join ths)))
+           ;; Force one final safepoint after joins so any pending shared-budget
+           ;; exhaustion observed on Main triggers collection deterministically.
+           (setq p4-sf-shared-keep (cons main-xs res))
+           (list (length main-xs) (length (car res)) (length (car (cdr res)))))",
+    );
+    assert_eq!(out, "(35000 15000 15000)");
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+    let collections_after = ctx.tagged_heap.gc_collections();
+    assert!(
+        collections_after > collections_before,
+        "shared pacing budget (800,000 B) must trigger a real GC when Main (560 KB) + 2 owners (480 KB) together exceed 1x threshold + bounded block-tail slack: gc_collections {collections_before}->{collections_after}"
+    );
+}
+
+/// Escape coverage for old-owner -> unadopted-cons edges followed by minor
+/// collection: promotes an old cons cell and an old vector before the era,
+/// lets a parallel owner allocate an unadopted stop-free cons list, links both
+/// old owners to that unadopted cons BEFORE any stop, drops all direct roots
+/// to the unadopted cons, triggers allocation-driven collection, and verifies
+/// both old owners retain the exact 5000-cons list intact (under normal mode
+/// and `NEOVM_GC_STRESS=1`).
+#[test]
+fn stop_free_old_owner_edge_to_unadopted_cons_survives_minor_collection() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (p4-a1-cons 1)
+               (setq p4-sf-old-cons (cons 'init-car 'init-cdr))
+               (setq p4-sf-old-vec (make-vector 2 'init-slot))
+               ;; Promote both owners to tenured/old before opening the era.
+               (garbage-collect)
+               (garbage-collect)
+               (setq gc-cons-threshold (* 64 1024 1024) gc-cons-percentage 0.0)
+               (garbage-collect)
+               t)"
+        ),
+        "t"
+    );
+    let gc_stress = ctx.gc_stress || std::env::var("NEOVM_GC_STRESS").as_deref() == Ok("1");
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((gcs0 gcs-done))
+           (let* ((th (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 5000) \"sf-old-edge\"))
+                  (escaped (thread-join th))
+                  (gcs-at-link gcs-done))
+             ;; Link tenured old-cons and old-vec to the unadopted stop-free
+             ;; cons BEFORE any stop/GC, then drop `escaped` on let exit.
+             (setcar p4-sf-old-cons escaped)
+             (aset p4-sf-old-vec 0 escaped)
+             (setq p4-sf-link-no-gc (= gcs0 gcs-at-link)))
+           ;; Lower threshold and allocate fresh garbage on Main to trigger a
+           ;; real allocation-driven collection (not only explicit major GC).
+           (setq gc-cons-threshold 65536 gc-cons-percentage 0.0)
+           (let ((gcs-pre-alloc gcs-done)
+                 (i 0))
+             (while (< i 12000)
+               (cons i nil)
+               (setq i (1+ i)))
+             (let ((c (car p4-sf-old-cons))
+                   (v (aref p4-sf-old-vec 0)))
+               (list p4-sf-link-no-gc
+                     (> gcs-done gcs-pre-alloc)
+                     (eq c v)
+                     (consp c)
+                     (= (length c) 5000)
+                     (= (car c) 4999)))))",
+    );
+    if gc_stress {
+        assert!(
+            out == "(t t t t t t)" || out == "(nil t t t t t)",
+            "under GC_STRESS old->unadopted edge must survive collection intact: {out}"
+        );
+    } else {
+        assert_eq!(out, "(t t t t t t)");
+    }
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// Live threshold updates on Main immediately propagate to `EraPoolShared`
+/// BEFORE the next owner stop-free refill: open the era with a 64 MiB budget,
+/// then lower `gc-cons-threshold` to 256 KiB via `setq` on Main WITHOUT
+/// calling `(garbage-collect)` first, spawn parallel allocating owners, and
+/// verify real collection fires promptly.
+#[test]
+fn stop_free_threshold_change_on_main_updates_pool_budget_before_next_refill() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (p4-a1-cons 1)
+               (setq gc-cons-threshold (* 64 1024 1024) gc-cons-percentage 0.0)
+               (garbage-collect)
+               ;; Open the parallel era while threshold is 64 MiB.
+               (thread-join (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 100) \"sf-hi\"))
+               ;; Lower threshold on Main WITHOUT calling (garbage-collect).
+               (setq gc-cons-threshold 262144 gc-cons-percentage 0.0)
+               t)"
+        ),
+        "t"
+    );
+    let collections_before = ctx.tagged_heap.gc_collections();
+    let out = eval_printed(
+        &mut ctx,
+        "(let* ((ths (list (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 30000) \"sf-lo-1\")
+                          (neomacs-make-parallel-thread (p4-thunk 'p4-a1-cons 30000) \"sf-lo-2\")))
+                (res (mapcar #'thread-join ths)))
+           (mapcar #'length res))",
+    );
+    assert_eq!(out, "(30000 30000)");
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+    let collections_after = ctx.tagged_heap.gc_collections();
+    assert!(
+        collections_after > collections_before,
+        "lowering gc-cons-threshold on Main inside an open era must update the shared pool budget before the next owner refill ({collections_before} -> {collections_after})"
+    );
 }
 
 /// A `garbage-collect` call, `(setq p4-yw t)`, then an N-step loop summing

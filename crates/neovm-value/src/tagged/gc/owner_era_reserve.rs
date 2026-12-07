@@ -35,6 +35,7 @@
 //! ```
 
 use super::super::cons_allocator::{OwnerConsLease, OwnerConsRange};
+use super::super::era_cons_pool::{StopFreeBlockMeta, UNADOPTED_BLOCK_INDEX};
 use super::super::*;
 use super::{CONS_REGION_MAX_CELLS, ConsRegionSource};
 use crate::tagged::gc::mutator_registration::{AllStopped, MutatorKey, RendezvousError};
@@ -828,6 +829,70 @@ impl OwnerEraReserve {
         Ok(())
     }
 
+    #[inline]
+    pub(in crate::tagged::gc) fn check_heap_identity(
+        &self,
+        expected: HeapIdentity,
+    ) -> Result<(), ReserveError> {
+        if self.heap.is_some_and(|heap| heap != expected) {
+            return Err(ReserveError::WrongHeap);
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(in crate::tagged::gc) fn owner_matches_key(&self, key: MutatorKey) -> bool {
+        match self.owner {
+            Some(ReserveOwner::Registered(expected)) => expected == key,
+            #[cfg(any(test, feature = "test-support"))]
+            Some(ReserveOwner::RawForTest(expected)) => expected == key.registration(),
+            None => false,
+        }
+    }
+
+    /// Detach an externally returned lease (e.g. reclaimed by a prior STW
+    /// collection) before attempting a fresh stop-free refill, returning any
+    /// still-live lease handle if the book already holds one.
+    pub(in crate::tagged::gc) fn prepare_stop_free_refill(
+        &mut self,
+    ) -> Result<Option<Arc<OwnerConsLease>>, ReserveError> {
+        if self.open_cons.is_some() {
+            return Err(ReserveError::RegionOpen);
+        }
+        if self.lease_returned_externally() {
+            self.cons = None;
+            self.heap = None;
+        }
+        Ok(self.cons.as_ref().map(Arc::clone))
+    }
+
+    /// Append newly handed-out stop-free block ranges to an existing live
+    /// lease while holding the pool's Phase-2 commit lock.
+    pub(in crate::tagged::gc) fn append_stop_free_ranges_to_lease(
+        lease: &OwnerConsLease,
+        metas: &[StopFreeBlockMeta],
+    ) {
+        let mut blocks = lock_blocks(lease);
+        blocks.extend(metas.iter().map(|meta| meta.into_range()));
+    }
+
+    /// Record a freshly minted stop-free lease on this reserve book.
+    pub(in crate::tagged::gc) fn install_stop_free_lease(
+        &mut self,
+        heap: HeapIdentity,
+        lease: Arc<OwnerConsLease>,
+    ) {
+        self.heap = Some(heap);
+        self.cons = Some(lease);
+        self.bump_generation();
+    }
+
+    /// Advance close generation after appending stop-free blocks to an
+    /// existing live lease so any pre-refill `ClosedBook` is invalidated.
+    pub(in crate::tagged::gc) fn note_stop_free_append(&mut self) {
+        self.bump_generation();
+    }
+
     fn check_heap(&self, heap: &TaggedHeap) -> Result<(), ReserveError> {
         if self
             .heap
@@ -1117,7 +1182,15 @@ fn return_cons_block(heap: &mut TaggedHeap, reserved: &ReservedCons) {
     if unused == 0 {
         return;
     }
-    let block = &mut heap.cons_blocks[reserved.block_index];
+    let block_index = if reserved.block_index == UNADOPTED_BLOCK_INDEX {
+        *heap
+            .cons_block_index_by_base
+            .get(&reserved.base)
+            .expect("stop-free cons block must be adopted into TaggedHeap before return")
+    } else {
+        reserved.block_index
+    };
+    let block = &mut heap.cons_blocks[block_index];
     if block.base_addr() == reserved.base && block.next_index() == reserved.limit {
         block.rewind_tail(reserved.carve_at);
         return;
@@ -1275,12 +1348,100 @@ mod detached_unit_tests {
 }
 
 impl TaggedHeap {
-    /// Cold lease predicate. The count lives outside the allocator mutex so
-    /// Drop can retain backing storage without locking or relying on a book's
-    /// destructor. A stopped return, including the keeper's lease-table walk,
-    /// is what discharges whole blocks.
+    /// Adopt whole cons blocks and newly created leases handed out stop-free
+    /// from `EraConsBlockPool` into `TaggedHeap` storage.
+    ///
+    /// Runs strictly on the keeper thread under `AllStopped` (or during era
+    /// teardown after all owners have retired). Registers each block in
+    /// `cons_allocator`, `cons_blocks`, `cons_block_index_by_base`,
+    /// `card_slots`, and `chunk_map`, credits `owner_reserved_blocks` 1:1 with
+    /// each adopted block, inserts each new lease into `owner_cons_leases`,
+    /// and queues each block base in `pending_young_cons_bases` for
+    /// [`Self::flush_pending_young_cons_bases`] as soon as the legacy
+    /// `YoungBlockLog` is restored.
+    #[cold]
+    pub(in crate::tagged::gc) fn adopt_stop_free_cons_blocks(
+        &mut self,
+        blocks: Vec<ConsBlock>,
+        leases: Vec<Arc<OwnerConsLease>>,
+    ) {
+        for mut block in blocks {
+            let block_base = block.base_addr();
+            let (first, n) = block.reserve_tail(CONS_BLOCK_SIZE);
+            debug_assert_eq!((first, n), (0, CONS_BLOCK_SIZE));
+            let cells_ptr = block.cells_ptr();
+            self.cons_allocator.register(&block);
+            self.cons_blocks.push(block);
+            let block_index = self.cons_blocks.len() - 1;
+            self.cons_block_index_by_base
+                .insert(block_base, block_index);
+            if let Some(slots) = self.card_slots_mut() {
+                slots.insert_block(block_base);
+            }
+            if let Some(map) = self.chunk_map.as_deref() {
+                map.set(block_base, ChunkEntry::new(ChunkClass::Cons, block_index));
+            }
+            self.cons_allocator
+                .push_pending_young_cons_base(ConsBlockBase::of_cell(cells_ptr));
+            self.cons_allocator.credit_owner_reserved_block();
+        }
+        for lease in leases {
+            self.cons_allocator.insert_owner_cons_lease(lease);
+        }
+    }
+
+    /// Record every adopted stop-free cons block into the restored legacy
+    /// `YoungBlockLog` so subsequent minor and major collections scan and
+    /// promote/sweep those young cons cells.
+    ///
+    /// Must be called immediately after `restore_legacy_for_collection` (in
+    /// `StoppedCollectorJob::run` before `capture_young`, in
+    /// `grant_owner_cons_reserves_stopped` before refreezing legacy, and in
+    /// `prepare_finish` before returning the serial collector).
+    #[cold]
+    pub(in crate::tagged::gc) fn flush_pending_young_cons_bases(
+        &mut self,
+    ) -> Result<(), ReserveError> {
+        let pending = self.cons_allocator.take_pending_young_cons_bases();
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let identity = self.heap_identity();
+        let mut failed_at = None;
+        for (idx, &base) in pending.iter().enumerate() {
+            let recorded = match self._satb_layout_reserve.current_young_log_mut() {
+                Ok(log) if log.id().heap_identity() != identity => {
+                    Err(young_registry::YoungRegistryError::WrongHeap)
+                }
+                Ok(log) => self.cons_allocator.note_carve(base, log).map(|_| ()),
+                Err(error) => Err(error),
+            };
+            if recorded.is_err() {
+                failed_at = Some(idx);
+                break;
+            }
+        }
+        if let Some(idx) = failed_at {
+            for &base in &pending[idx..] {
+                self.cons_allocator.push_pending_young_cons_base(base);
+            }
+            return Err(ReserveError::CollectorBusy);
+        }
+        Ok(())
+    }
+
+    /// Cold lease predicate. Checks BOTH adopted allocator leases
+    /// (`cons_allocator.owner_reserved_blocks()`) AND unadopted stop-free
+    /// pool leases (`era_pool_shared.has_pending_leases()`) lock-free so every
+    /// heap-level backstop (`facade_mark.rs`, `concurrent.rs`, `cons_storage.rs`,
+    /// `stopped_world_proof.rs`, `assert_no_owner_cons_reserves`) sees live
+    /// stop-free leases even before keeper adoption.
     pub(in crate::tagged::gc) fn has_owner_cons_reserves(&self) -> bool {
         self.cons_allocator.owner_reserved_blocks() != 0
+            || self
+                .era_pool_shared
+                .as_ref()
+                .is_some_and(|shared| shared.has_pending_leases())
     }
 
     /// Aggregate un-folded detached cons pacing bytes across active owner

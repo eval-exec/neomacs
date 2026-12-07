@@ -1187,6 +1187,9 @@ impl<'era> AllStopped<'era> {
         if completion.is_ok() {
             a8_probes::mark(a8_probes::KEEPER_COMPLETED, gate.rendezvous.completed, 0);
         }
+        if completion.is_ok() {
+            self.registry.era_cons_pool.unfreeze_after_stop();
+        }
         self.registry.park.wake.notify_all();
         completion
     }

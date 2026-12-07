@@ -14,4 +14,13 @@ fn main() {
         std::env::var("TARGET").expect("cargo sets TARGET for build scripts")
     );
     host_cfg::configure_all();
+    for cfg in [
+        "era_cons_pool_loom_harness",
+        "loom_negative_skip_frozen_recheck",
+        "loom_negative_non_atomic_budget_reserve",
+        "loom_negative_skip_budget_refund_on_freeze",
+        "loom_negative_skip_aba_generation_check",
+    ] {
+        println!("cargo::rustc-check-cfg=cfg({cfg})");
+    }
 }
