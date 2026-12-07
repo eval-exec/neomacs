@@ -133,21 +133,21 @@ logs=()
 
 if [ "$phase" = "both" ]; then
     echo "# whole oracle package: default profile, independently scheduled matrix arms"
-    cargo nextest run --cargo-profile release-fast --profile default --user-config-file none \
+    python3 scripts/with-oracle-zygotes.py cargo nextest run --cargo-profile release-fast --profile default --user-config-file none \
         -p neovm-oracle-tests --no-fail-fast -E 'package(neovm-oracle-tests)' \
         --final-status-level slow 2>&1 | tee "$logdir/phase1.log"
     rc1=${PIPESTATUS[0]}
     logs+=("$logdir/phase1.log")
 elif [ "$phase" = "1" ]; then
     echo "# legacy phase 1: non-matrix tests, default profile"
-    cargo nextest run --cargo-profile release-fast --profile default --user-config-file none \
+    python3 scripts/with-oracle-zygotes.py cargo nextest run --cargo-profile release-fast --profile default --user-config-file none \
         -p neovm-oracle-tests --no-fail-fast -E "not ($matrix_filter)" \
         --final-status-level slow 2>&1 | tee "$logdir/phase1.log"
     rc1=${PIPESTATUS[0]}
     logs+=("$logdir/phase1.log")
 else
     echo "# legacy phase 2: independent matrix arms, default profile"
-    cargo nextest run --cargo-profile release-fast --profile default --user-config-file none \
+    python3 scripts/with-oracle-zygotes.py cargo nextest run --cargo-profile release-fast --profile default --user-config-file none \
         -p neovm-oracle-tests --no-fail-fast -E "$matrix_filter" \
         --final-status-level all 2>&1 | tee "$logdir/phase2.log"
     rc2=${PIPESTATUS[0]}
