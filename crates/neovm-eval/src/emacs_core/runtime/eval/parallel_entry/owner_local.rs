@@ -322,7 +322,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         let started = Instant::now();
         *state.local_slot = Some(local);
         *state.active_slot = Some((seat, guard));
-        if let Err(refusal) = state.ops.reattach_with(|d, t| ev.reattach(d, t)) {
+        if let Err(refusal) = state.ops.reattach_with(|d, t| ev.reattach_mid_turn(d, t)) {
             fail_closed(PostDetachParkError::Reattach(refusal));
         }
         ev.threads.enter_thread(self.key.id());

@@ -652,6 +652,11 @@ impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
         self.turn.with_world(body)
     }
 
+    #[cfg(test)]
+    pub(crate) fn enter_turn_saw_occupied_for_test(&self) -> bool {
+        self.turn.enter_turn_saw_occupied_for_test()
+    }
+
     /// Detach this live turn (releasing the borrow on `OwnerSerialState`)
     /// while retaining the active serial ticket so the caller can move
     /// `OwnerSerialState` into [`HeldReleaseTicket::give_back_releasing`] and
@@ -991,7 +996,7 @@ where
             // Lisp on its own.
             state
                 .ops
-                .reattach_with(|d, t| ev.reattach(d, t))
+                .reattach_with(|d, t| ev.reattach_mid_turn(d, t))
                 .map_err(SerialCollectError::Reattach)?;
             self.put_state(state);
             Ok(report)

@@ -73,6 +73,12 @@ pub(crate) trait SerialHost {
     /// Default no-op body is for stand-in test hosts only; production hosts
     /// must override this hook paired 1:1 with [`SerialHost::enter_turn`].
     fn leave_turn(&mut self, _transition: HostTransition) {}
+    /// Test-only probe called between `reattach` and `enter_turn` so tests can
+    /// verify `reattach` left the active-turn marker clear without adding TLS.
+    #[cfg(test)]
+    fn has_active_turn_marker_for_test(&self) -> bool {
+        false
+    }
 }
 
 /// Permission to detach or reattach a [`SerialHost`]. The private field
@@ -177,6 +183,8 @@ pub(crate) struct SerialTurn<'turn, C: SerialHost, L: TicketOwner> {
     state: Option<&'turn mut OwnerSerialState<C, L>>,
     local: Option<L>,
     armed: Option<Armed>,
+    #[cfg(test)]
+    enter_turn_saw_occupied: bool,
     confined: Confined,
 }
 
@@ -219,11 +227,15 @@ impl<C: SerialHost, L: TicketOwner> OwnerSerialState<C, L> {
         if let Err(refusal) = self.dormant.attach() {
             return Err((local, TurnRefusal::Host(refusal)));
         }
+        #[cfg(test)]
+        let enter_turn_saw_occupied = self.dormant.context.has_active_turn_marker_for_test();
         self.dormant.context.enter_turn(HostTransition(()));
         Ok(SerialTurn {
             state: Some(self),
             local: Some(local),
             armed: Some(Armed(TURN_DROPPED)),
+            #[cfg(test)]
+            enter_turn_saw_occupied,
             confined: PhantomData,
         })
     }
@@ -237,6 +249,11 @@ impl<C: SerialHost, L: TicketOwner> OwnerSerialState<C, L> {
 
 #[allow(dead_code)] // Dormant E5.1; E6-P.2 builds the owner's Context.
 impl<'turn, C: SerialHost, L: TicketOwner> SerialTurn<'turn, C, L> {
+    #[cfg(test)]
+    pub(crate) fn enter_turn_saw_occupied_for_test(&self) -> bool {
+        self.enter_turn_saw_occupied
+    }
+
     /// Lend the owner's Context to BODY. No view outlives the call.
     ///
     /// BODY gets the whole `&mut C`, so it could also replace the Context
@@ -409,11 +426,15 @@ impl<'turn, C: SerialHost, L: TicketOwner, W> ParkedTurn<'turn, C, L, W> {
         }
         let ParkedTurn { state, armed, .. } = self;
         armed.disarm();
+        #[cfg(test)]
+        let enter_turn_saw_occupied = state.dormant.context.has_active_turn_marker_for_test();
         state.dormant.context.enter_turn(HostTransition(()));
         Ok(SerialTurn {
             state: Some(state),
             local: Some(local),
             armed: Some(Armed(TURN_DROPPED)),
+            #[cfg(test)]
+            enter_turn_saw_occupied,
             confined: PhantomData,
         })
     }

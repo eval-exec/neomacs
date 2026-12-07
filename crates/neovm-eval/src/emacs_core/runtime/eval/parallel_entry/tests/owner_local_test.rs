@@ -5984,3 +5984,283 @@ fn erroring_escaping_op_is_subtracted_from_dispatch_denominator_once() {
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
+
+#[test]
+fn fast_reattach_hits_on_same_world_escapes_without_gc() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Open the era and warm `p4-loop-expt` once.
+    assert_eq!(eval_printed(&mut ctx, "(p4-run 'p4-loop-expt 5)"), "(5 t)");
+
+    let (hits_before, fallbacks_before) = super::serial_detach::fast_reattach_counts_for_test();
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-run 'p4-loop-expt 100)"),
+        "(100 t)"
+    );
+    let (hits_after, fallbacks_after) = super::serial_detach::fast_reattach_counts_for_test();
+
+    let hits_delta = hits_after - hits_before;
+    let fallbacks_delta = fallbacks_after - fallbacks_before;
+    assert!(
+        hits_delta >= 100,
+        "100 escaping iterations on same World/carrier without GC must use fast reattach: hits={hits_delta}, fallbacks={fallbacks_delta}"
+    );
+    // Only the initial thread-entry attach (from `OwnerSerialState::begin`)
+    // takes the full path; every mid-turn escape reattach takes the fast path.
+    assert!(
+        fallbacks_delta <= 1,
+        "no mid-turn escape should fall back to full reset when no GC ran: hits={hits_delta}, fallbacks={fallbacks_delta}"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn fast_reattach_fails_closed_on_gc_between_escapes_and_invalidates_caches() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Open the era and define a two-phase escaping owner:
+    // 1. Escape to run regex/symbol-name/multibyte-string ops (populating
+    //    GC-sensitive carrier caches), set `fr-ready`, then spin owner-locally
+    //    waiting for Main to run `(garbage-collect)` and flip `fr-go`.
+    // 2. Escape again after GC and verify regex, symbol-name, and multibyte
+    //    indexing still produce exact GNU results.
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar fr-ready nil)
+           (defvar fr-go nil)
+           (defvar fr-str (copy-sequence \"a\\u00e9b\\u00e9c\"))
+           (fset 'fr-phase1 (lambda ()
+                              (let ((m (string-match \"b\\\\(é\\\\)c\" fr-str))
+                                    (n (symbol-name 'fr-phase1))
+                                    (c (aref fr-str 3)))
+                                (setq fr-ready t)
+                                (list m n c))))
+           (fset 'fr-check-go (lambda () fr-go))
+           (fset 'fr-phase2 (lambda ()
+                              (list (string-match \"b\\\\(é\\\\)c\" fr-str)
+                                    (symbol-name 'fr-phase2)
+                                    (aref fr-str 3))))
+           ;; Admitted owner-local loop: call fr-phase1, spin until fr-check-go, call fr-phase2.
+           ;; Bytes: Const0(fr-phase1) Call0 Dup
+           ;; loop: Const1(fr-check-go) Call0 GotoIfNil(loop)
+           ;; Const2(fr-phase2) Call0 Cons Return -> use Call2(list) instead of Cons so body stays admitted!
+           (fset 'fr-body
+                 (p4-bc 0 '(192 193 32 194 32 131 3 0 195 32 34 135)
+                        [list fr-phase1 fr-check-go fr-phase2] 5)))",
+    );
+    // Warm the era once.
+    assert_eq!(eval_printed(&mut ctx, "(p4-run 'p4-loop-rem 1)"), "(0 t)");
+    let (_, fallbacks_before) = super::serial_detach::fast_reattach_counts_for_test();
+
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (symbol-function 'fr-body) \"fr-gc\"))
+               (k 0))
+           (while (and (null fr-ready) (< k 200000))
+             (thread-yield)
+             (setq k (1+ k)))
+           ;; Force a real GC while the owner is detached/escaping, then let it finish.
+           (garbage-collect)
+           (setq fr-go t)
+           (list fr-ready (thread-join th) (neomacs-thread-parallel-p th)))",
+    );
+    let (hits_after, fallbacks_after) = super::serial_detach::fast_reattach_counts_for_test();
+    assert_eq!(
+        out, "(t ((2 \"fr-phase1\" 233) (2 \"fr-phase2\" 233)) t)",
+        "post-GC regex, symbol-name, and multibyte indexing must match GNU"
+    );
+    assert!(
+        hits_after >= 1,
+        "pre-GC escapes must still exercise fast reattach: hits={hits_after}"
+    );
+    assert!(
+        fallbacks_after - fallbacks_before >= 2,
+        "forcing GC between escapes must fail closed to full reset (entry + post-GC fallback >= 2, got {})",
+        fallbacks_after - fallbacks_before
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn fast_reattach_invalidates_string_pos_cache_on_width_changing_main_mutation() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Multibyte string "éa" (2 chars, 3 bytes: [0xc3, 0xa9, 0x61]):
+    // char 0 = ?é (2 bytes), char 1 = ?a (97, byte offset 2).
+    // Owner reads `(aref sp-str 1)` -> 97, caching (char_pos=1 -> byte_pos=2)
+    // in its thread-local `string_pos_cache`.
+    // Main mutates `sp-str` IN PLACE (exact same Value, `data` pointer, and
+    // `sbytes == 3`) to "aé" ([0x61, 0xc3, 0xa9]): char 1 is now ?é (233) at
+    // byte offset 1. Main's mutation bumps only Main's thread-local `EPOCH`.
+    // Owner fast-reattaches without GC and reads `(aref sp-str 1)` -> MUST get
+    // 233 (removing `reset_string_pos_cache()` in `carrier_tls.rs` fails this
+    // test RED because the owner reads the stale byte offset 2 = 0xa9).
+    let sp_str = ctx
+        .eval_str(
+            "(progn
+               (defvar sp-ready nil)
+               (defvar sp-go nil)
+               (defvar sp-str (copy-sequence \"\\u00e9a\"))
+               (fset 'sp-read (lambda () (aref sp-str 1)))
+               (fset 'sp-phase1 (lambda () (prog1 (sp-read) (setq sp-ready t))))
+               (fset 'sp-check-go (lambda () sp-go))
+               (fset 'sp-body
+                     (p4-bc 0 '(192 193 32 194 32 131 3 0 195 32 34 135)
+                            [list sp-phase1 sp-check-go sp-read] 5))
+               sp-str)",
+        )
+        .expect("setup sp-str");
+    assert_eq!(eval_printed(&mut ctx, "(p4-run 'p4-loop-rem 1)"), "(0 t)");
+    let gc_before = ctx.tagged_heap.gc_collections();
+    let (hits_before, _) = super::serial_detach::fast_reattach_counts_for_test();
+
+    let th = ctx
+        .eval_str("(neomacs-make-parallel-thread (symbol-function 'sp-body) \"sp-width\")")
+        .expect("spawn owner");
+    ctx.eval_str(
+        "(let ((k 0))
+           (while (and (null sp-ready) (< k 200000))
+             (thread-yield)
+             (setq k (1+ k))))",
+    )
+    .expect("wait for owner phase 1");
+
+    // Mutate `sp-str` in place on Main: same data pointer, same sbytes (3),
+    // shifted multibyte char boundaries ("éa" -> "aé"), zero GC.
+    let ptr_before = sp_str.as_lisp_string().expect("string").as_bytes().as_ptr();
+    let sbytes_before = sp_str.as_lisp_string().expect("string").sbytes();
+    assert_eq!(sbytes_before, 3);
+    sp_str.with_lisp_string_mut(|s| {
+        s.mutate_bytes(|bytes| {
+            bytes.clear();
+            bytes.extend_from_slice("aé".as_bytes());
+        });
+    });
+    assert_eq!(
+        sp_str.as_lisp_string().expect("string").as_bytes().as_ptr(),
+        ptr_before,
+        "in-place mutation must preserve data pointer so only string_pos_cache invalidation can save the owner"
+    );
+    assert_eq!(sp_str.as_lisp_string().expect("string").sbytes(), 3);
+
+    ctx.eval_str("(setq sp-go t)").expect("release owner");
+    let joined = ctx
+        .apply(neovm_value::value::Value::symbol("thread-join"), vec![th])
+        .expect("join owner");
+    let is_par = ctx
+        .apply(
+            neovm_value::value::Value::symbol("neomacs-thread-parallel-p"),
+            vec![th],
+        )
+        .expect("parallel-p");
+    let gc_after = ctx.tagged_heap.gc_collections();
+    let (hits_after, _) = super::serial_detach::fast_reattach_counts_for_test();
+
+    assert_eq!(
+        print_value(&joined),
+        "(97 233)",
+        "fast reattach must invalidate string_pos_cache so owner reads ?é (233), not stale byte offset 2"
+    );
+    assert_eq!(print_value(&is_par), "t");
+    assert_eq!(
+        gc_before, gc_after,
+        "test intends to cover non-GC mutation under fast reattach"
+    );
+    assert!(
+        hits_after > hits_before,
+        "fast reattach must have been taken during the non-GC width-changing mutation"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn fast_reattach_kept_caches_revalidate_across_main_mutations() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    // Covers all three kept carrier-TLS caches across same-World fast reattach
+    // with Main mutating between detach and reattach (zero GC):
+    // 1. Regex compiled pattern cache (`\\sw`) across Main's `modify-syntax-entry`;
+    // 2. `SUBR_BY_SYM` across Main's `unintern` (bumps `symbol_registry_epoch`);
+    // 3. JIT-inlined / cached callee across Main's `defalias`.
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar kc-ready nil)
+           (defvar kc-go nil)
+           (defvar kc-st (copy-syntax-table))
+           ;; Callee mutated by Main via `defalias` between owner's fast-reattach phases:
+           (fset 'kc-callee (p4-bc 257 '(137 192 92 135) [1] 3))
+           (fset 'kc-callee-v2 (p4-bc 257 '(137 192 92 135) [100] 3))
+           ;; Loop calling `kc-callee` (admitted; compiles under JIT):
+           (fset 'kc-call-loop
+                 (p4-bc 257 '(192 137 137 3 87 131 19 0 1 193 2 33 92 178 2 84 130 2 0 1 135)
+                        [0 kc-callee] 6))
+           (fset 'kc-unintern-probe-fn (lambda () (unintern 'kc-ephemeral-sym)))
+           (fset 'kc-phase1
+                 (lambda ()
+                   (set-syntax-table kc-st)
+                   (let ((r1 (string-match \"\\\\sw\" \"a\"))
+                         (s1 (car '(11 22)))
+                         (j1 (kc-call-loop 10)))
+                     (setq kc-ready t)
+                     (list r1 s1 j1))))
+           (fset 'kc-check-go (lambda () kc-go))
+           (fset 'kc-phase2
+                 (lambda ()
+                   (set-syntax-table kc-st)
+                   (let ((r2 (string-match \"\\\\sw\" \"a\"))
+                         (s2 (car '(33 44)))
+                         (j2 (kc-call-loop 10)))
+                     (list r2 s2 j2))))
+           (fset 'kc-body
+                 (p4-bc 0 '(192 193 32 194 32 131 3 0 195 32 34 135)
+                        [list kc-phase1 kc-check-go kc-phase2] 5)))",
+    );
+    // Warm `kc-call-loop` and open era before measuring.
+    assert_eq!(
+        eval_printed(&mut ctx, "(p4-run 'kc-call-loop 10)"),
+        "(55 t)"
+    );
+    let gc_before = ctx.tagged_heap.gc_collections();
+    let (hits_before, _) = super::serial_detach::fast_reattach_counts_for_test();
+
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((th (neomacs-make-parallel-thread (symbol-function 'kc-body) \"kc-mut\"))
+               (k 0))
+           (while (and (null kc-ready) (< k 200000))
+             (thread-yield)
+             (setq k (1+ k)))
+           ;; 1. Mutate syntax table (invalidates regex cache via SYNTAX_TABLE_MUTATION_EPOCH)
+           (modify-syntax-entry ?a \".\" kc-st)
+           ;; 2. Unintern a symbol (bumps symbol_registry_epoch, invalidating SUBR_BY_SYM)
+           (intern \"kc-temp-subr-epoch-bump\")
+           (unintern \"kc-temp-subr-epoch-bump\" obarray)
+           ;; 3. Redefine JIT/cached callee via defalias (bumps function_epoch)
+           (defalias 'kc-callee (symbol-function 'kc-callee-v2))
+           (setq kc-go t)
+           (list (thread-join th) (neomacs-thread-parallel-p th)))",
+    );
+    let gc_after = ctx.tagged_heap.gc_collections();
+    let (hits_after, _) = super::serial_detach::fast_reattach_counts_for_test();
+
+    // sum_{i=0..9} (i + 1) = 55; sum_{i=0..9} (i + 100) = 1045.
+    assert_eq!(
+        out, "(((0 11 55) (nil 33 1045)) t)",
+        "kept regex, SUBR_BY_SYM, and JIT/function-cell caches must all revalidate across Main mutations under fast reattach"
+    );
+    assert_eq!(
+        gc_before, gc_after,
+        "test intends to cover non-GC mutations under fast reattach"
+    );
+    assert!(
+        hits_after > hits_before,
+        "fast reattach must have been taken across Main's mutations"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}

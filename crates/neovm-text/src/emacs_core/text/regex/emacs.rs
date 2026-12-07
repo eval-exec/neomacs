@@ -12614,6 +12614,13 @@ pub fn reset_carrier_tls() {
     dfa::reset_carrier_tls();
 }
 
+/// Fast same-World reattach: invalidate the cached case-table ASCII fold
+/// without reallocating the reusable regex scratch buffers.
+#[doc(hidden)]
+pub fn reset_ascii_fold_cache() {
+    CHAR_TABLE_ASCII_FOLD.with(|slot| slot.set(None));
+}
+
 /// Debug-only carrier TLS fingerprint for this module's classified records.
 #[cfg(debug_assertions)]
 #[doc(hidden)]

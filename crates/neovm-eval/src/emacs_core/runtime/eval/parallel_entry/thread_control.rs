@@ -754,7 +754,7 @@ where
         *state.active_slot = Some((seat2, guard2));
         state
             .ops
-            .reattach_with(|d, t| ev.reattach(d, t))
+            .reattach_with(|d, t| ev.reattach_mid_turn(d, t))
             .map_err(|r| SerialParkFailure::PostDetach(PostDetachParkError::Reattach(r)))?;
         // Enforce this parallel owner's ThreadKey on resume (matching
         // `green/switch.rs:1000` and `reattach_serial_owner`).

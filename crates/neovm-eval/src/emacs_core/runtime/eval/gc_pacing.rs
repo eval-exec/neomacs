@@ -916,6 +916,10 @@ impl Context {
     #[inline(always)]
     #[doc(hidden)]
     pub fn setup_thread_locals_inner<const SNAPSHOT_TERMINAL_IDS: bool>(&mut self) {
+        // Any foreign Context installing its thread locals on this OS thread
+        // invalidates a parked same-World fast-reattach marker so the original
+        // owner fails closed to a full `reset_carrier_tls_for_resume`.
+        super::parallel_entry::serial_detach::clear_fast_reattach_marker();
         // Root-based install (see `AliasableBox`): the slot must survive
         // every later `&mut` reborrow this Context takes through its view.
         let already_current = neovm_value::tagged::gc::tagged_heap_is_current(&self.tagged_heap);
