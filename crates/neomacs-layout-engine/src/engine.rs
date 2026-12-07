@@ -3696,8 +3696,7 @@ impl LayoutEngine {
                     });
                     continue;
                 }
-                let cursor_only =
-                    self.build_cursor_only_replay(frame_id, params, key, evaluator);
+                let cursor_only = self.build_cursor_only_replay(frame_id, params, key, evaluator);
                 let wid = DisplayWindowId::new(params.window_id);
                 let core_wid = neovm_core::window::WindowId(params.window_id as u64);
                 let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
@@ -7946,14 +7945,7 @@ impl LayoutEngine {
                     },
                 ),
             crate::incremental_layout::mode_line_gate::ModeLineGate::Gnu => self
-                .gnu_edit_chrome_decision(
-                    frame_id,
-                    prev,
-                    curr_key,
-                    &mut replay,
-                    params,
-                    evaluator,
-                ),
+                .gnu_edit_chrome_decision(frame_id, prev, curr_key, &mut replay, params, evaluator),
         };
         if keep_chrome && let Some(chrome) = prev.retained_chrome() {
             crate::neovm_bridge::CHROME_ROWS_REUSED

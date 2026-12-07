@@ -2637,8 +2637,7 @@ impl FrameDisplayState {
                     }
                 }
             }
-            let mut horizontal_bands =
-                [(PresentedRegionKind::TextBody, regions.text_body); 8];
+            let mut horizontal_bands = [(PresentedRegionKind::TextBody, regions.text_body); 8];
             let mut horizontal_len = 1usize;
             for (kind, rect) in [
                 (PresentedRegionKind::LeftScrollBar, regions.left_scroll_bar),

@@ -742,10 +742,13 @@ fn position_queries_stop_after_target_row_and_skip_post_fold_fontification_like_
     };
 
     let (mut eval, frame, window) = position_query_fixture(&text, 360, 140);
-    eval.eval_str(&format!(r#"(setq buffer-invisibility-spec t) (put-text-property 7 {tail} 'invisible t)
+    eval.eval_str(&format!(
+        r#"(setq buffer-invisibility-spec t) (put-text-property 7 {tail} 'invisible t)
         (setq position-fontify-calls nil fontification-functions
             (list (lambda (start) (setq position-fontify-calls (cons start position-fontify-calls))
-                (put-text-property start (min (point-max) (+ start 80)) 'fontified t))))"#)).unwrap();
+                (put-text-property start (min (point-max) (+ start 80)) 'fontified t))))"#
+    ))
+    .unwrap();
     let pos_result = WindowLayoutQueryEngine::new_without_font_metrics()
         .query_window_layout(
             &mut eval,
@@ -781,7 +784,8 @@ fn position_queries_stop_after_target_row_and_skip_post_fold_fontification_like_
 }
 
 #[test]
-fn position_queries_fontify_target_row_and_keep_row_stop_when_display_conditions_install_fontification() {
+fn position_queries_fontify_target_row_and_keep_row_stop_when_display_conditions_install_fontification()
+ {
     // Attested GNU Emacs 31.1 oracle (`a360712c9d`, `linux-gtk3`): when a
     // `display (when ...)` form installs `fontification-functions` at char 1
     // during `(pos-visible-in-window-p 3 nil t)`, GNU invokes the hook on the

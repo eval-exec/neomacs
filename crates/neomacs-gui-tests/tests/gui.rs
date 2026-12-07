@@ -25,6 +25,9 @@ mod clatter_notification;
 #[path = "clear_face_cache_font_survival.rs"]
 mod clear_face_cache_font_survival;
 
+#[path = "position_query_fontification_extent.rs"]
+mod position_query_fontification_extent;
+
 #[path = "close_confirmation.rs"]
 mod close_confirmation;
 

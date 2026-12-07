@@ -768,8 +768,7 @@ pub(crate) fn reorder_row_bidi_with_direction(
             let Some(ch) = bidi_char_for_glyph(glyph) else {
                 return false;
             };
-            glyph.box_vertical_edges
-                == neomacs_display_protocol::face::BoxVerticalEdges::Unboxed
+            glyph.box_vertical_edges == neomacs_display_protocol::face::BoxVerticalEdges::Unboxed
                 && (paragraph_direction == ParagraphDirection::Off || ch < '\u{0590}')
         })
     {
