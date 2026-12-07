@@ -29,8 +29,23 @@ use crate::common::oracle_zygote::ZygoteProfile;
 // with every other harness.  This adapter owns only what is per case: the
 // form, the load root, the case directory and explicit overrides.
 
+/// Own the case and its ancestor's directory-local barrier together.
+///
+/// The barrier stays outside the directory exposed to probes.  Field order
+/// removes the case first, then the ancestor containing the barrier.
+pub(crate) struct OracleCaseDirectory {
+    case: TempDir,
+    _barrier_root: TempDir,
+}
+
+impl OracleCaseDirectory {
+    pub(crate) fn path(&self) -> &Path {
+        self.case.path()
+    }
+}
+
 pub(crate) struct OracleSandbox {
-    case_root: TempDir,
+    case_root: OracleCaseDirectory,
     /// Private temporary-file root for this case.
     ///
     /// The default child `TMPDIR` and `temporary-file-directory`.  It is
@@ -344,7 +359,7 @@ impl OracleSandbox {
         roots
     }
 
-    pub(crate) fn create_fixture_tempdir() -> Result<TempDir, String> {
+    pub(crate) fn create_fixture_tempdir() -> Result<OracleCaseDirectory, String> {
         create_case_tempdir_in(&project_root())
     }
 }
@@ -404,18 +419,6 @@ pub(crate) fn project_root() -> PathBuf {
     root.components().collect()
 }
 
-fn scratch_base(project_root: &Path) -> Result<PathBuf, String> {
-    let root = project_root.join("tmp/oracle");
-    fs::create_dir_all(&root).map_err(|error| {
-        format!(
-            "failed to create oracle scratch directory {}: {error}",
-            root.display()
-        )
-    })?;
-    ensure_dir_locals_barrier(&root)?;
-    Ok(root)
-}
-
 fn ensure_dir_locals_barrier(scratch_root: &Path) -> Result<(), String> {
     let barrier = scratch_root.join(".dir-locals.el");
     if barrier.is_file() {
@@ -439,19 +442,41 @@ fn ensure_dir_locals_barrier(scratch_root: &Path) -> Result<(), String> {
     }
 }
 
-fn create_case_tempdir_in(project_root: &Path) -> Result<TempDir, String> {
-    let scratch_base = scratch_base(project_root)?;
-    tempfile::Builder::new()
+fn create_case_tempdir_in(project_root: &Path) -> Result<OracleCaseDirectory, String> {
+    let base = project_root.join("tmp");
+    fs::create_dir_all(&base).map_err(|error| {
+        format!(
+            "failed to create oracle scratch base {}: {error}",
+            base.display()
+        )
+    })?;
+    let barrier_root = tempfile::Builder::new()
+        // Six random characters replace the old six-character `oracle`
+        // ancestor, preserving the path budget for relative Unix sockets.
+        .prefix("")
+        .tempdir_in(&base)
+        .map_err(|error| {
+            format!(
+                "failed to create oracle barrier directory in {}: {error}",
+                base.display()
+            )
+        })?;
+    ensure_dir_locals_barrier(barrier_root.path())?;
+    let case = tempfile::Builder::new()
         // Keep this deliberately short: some cases create relative Unix-domain
         // socket names inside this directory.
         .prefix("case-")
-        .tempdir_in(&scratch_base)
+        .tempdir_in(barrier_root.path())
         .map_err(|error| {
             format!(
                 "failed to create oracle case directory in {}: {error}",
-                scratch_base.display()
+                barrier_root.path().display()
             )
-        })
+        })?;
+    Ok(OracleCaseDirectory {
+        case,
+        _barrier_root: barrier_root,
+    })
 }
 
 fn write_form_file(case_root: &Path, form: &str) -> Result<PathBuf, String> {
@@ -489,5 +514,18 @@ mod tests {
             barrier.display()
         );
         assert_eq!(fs::read_dir(project.path().join("tmp")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn case_directory_keeps_the_dir_locals_barrier_above_the_exposed_root() {
+        crate::common::assert_oracle_parity_expect(
+            r#"(let* ((scratch (file-name-as-directory
+                               (getenv "NEOVM_ORACLE_SCRATCH_ROOT")))
+                      (parent (file-name-directory (directory-file-name scratch)))
+                      (found (locate-dominating-file scratch ".dir-locals.el")))
+                 (list (file-exists-p (expand-file-name ".dir-locals.el" scratch))
+                       (equal (and found (file-name-as-directory found)) parent)))"#,
+            expect_test::expect![[r#""OK (nil t)""#]],
+        );
     }
 }
