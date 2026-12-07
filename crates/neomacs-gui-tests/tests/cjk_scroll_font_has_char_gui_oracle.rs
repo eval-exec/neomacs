@@ -245,12 +245,11 @@ fn neo_binary(root: &Path) -> PathBuf {
 
 fn observe(
     root: &Path,
-    artifacts: &Path,
+    artifacts: &neomacs_test_env::TestScratchDir,
     binary: &Path,
     session_env: &[(String, String)],
     fontconfig_override: Option<&Path>,
 ) -> (BenchMetrics, String) {
-    let _ = fs::remove_dir_all(artifacts);
     fs::create_dir_all(artifacts).unwrap();
     let script_path = artifacts.join("cjk-scroll-oracle.el");
     fs::write(&script_path, BENCH_EL).unwrap();
@@ -347,7 +346,10 @@ fn assert_median_bounds(gnu: &BenchMetrics, neo: &BenchMetrics) {
 #[test]
 fn cjk_scroll_redisplay_stays_bounded_against_gnu_gui_x11() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/cjk-scroll-font-has-char");
+    let gnu_dir = neomacs_test_env::TestScratchDir::new("gui-cjk-scroll-gnu")
+        .expect("create owned GUI scratch");
+    let neo_dir = neomacs_test_env::TestScratchDir::new("gui-cjk-scroll-neo")
+        .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
@@ -356,11 +358,11 @@ fn cjk_scroll_redisplay_stays_bounded_against_gnu_gui_x11() {
     let neo = neo_binary(&root);
 
     let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
-        .start_session(&artifacts.join("gnu-session"))
+        .start_session(&gnu_dir.join("session"))
         .unwrap();
     let (gnu, _) = observe(
         &root,
-        &artifacts.join("gnu"),
+        &gnu_dir,
         &oracle.executable_path(),
         gnu_session.env(),
         None,
@@ -368,9 +370,9 @@ fn cjk_scroll_redisplay_stays_bounded_against_gnu_gui_x11() {
     drop(gnu_session);
 
     let neo_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
-        .start_session(&artifacts.join("neo-session"))
+        .start_session(&neo_dir.join("session"))
         .unwrap();
-    let (neo, _) = observe(&root, &artifacts.join("neo"), &neo, neo_session.env(), None);
+    let (neo, _) = observe(&root, &neo_dir, &neo, neo_session.env(), None);
     drop(neo_session);
 
     assert_eq!(
@@ -434,8 +436,8 @@ fn cjk_scroll_redisplay_stays_bounded_against_gnu_gui_x11() {
 #[test]
 fn vf_fallback_reuse_font_at_matches_gnu_gui_x11() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/vf-fallback-reuse-font-at");
-    let _ = fs::remove_dir_all(&artifacts);
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-vf-fallback-reuse-font-at")
+        .expect("create owned GUI scratch");
     let fonts_dir = artifacts.join("fonts");
     fs::create_dir_all(&fonts_dir).unwrap();
 
@@ -551,7 +553,8 @@ fn vf_fallback_reuse_font_at_matches_gnu_gui_x11() {
 "##;
 
     let run_probe = |label: &str, binary: &Path, script: &str| -> Vec<(usize, String)> {
-        let dir = artifacts.join(label);
+        let dir = neomacs_test_env::TestScratchDir::new(&format!("gui-vf-probe-{label}"))
+            .expect("create owned GUI scratch");
         fs::create_dir_all(&dir).unwrap();
         let script_path = dir.join("vf-probe.el");
         fs::write(&script_path, script).unwrap();

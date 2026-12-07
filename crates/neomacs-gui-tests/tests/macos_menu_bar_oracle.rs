@@ -126,7 +126,8 @@ fn neo_binary(root: &Path) -> PathBuf {
 }
 
 fn observe_mb(root: &Path, artifacts: &Path, binary: &Path) -> (Vec<MbSnap>, String) {
-    let dir = neomacs_gui_tests::fresh_artifact_dir(artifacts);
+    let dir = neomacs_test_env::TestScratchDir::new(&scratch_label(artifacts))
+        .expect("create owned GUI scratch");
     let script = dir.join("mb-probe.el");
     let result_path = dir.join("result.txt");
     fs::write(&script, GEOM_PROBE_EL).expect("write macOS menu-bar geometry probe");
@@ -279,7 +280,8 @@ mod native_nsmenu_e2e {
 "#;
 
     fn observe_gnu_event_shape(root: &Path, dir: &Path, gnu_bin: &Path) -> Vec<String> {
-        let dir = neomacs_gui_tests::fresh_artifact_dir(dir);
+        let dir = neomacs_test_env::TestScratchDir::new(&scratch_label(dir))
+            .expect("create owned GUI scratch");
         let script = dir.join("gnu-events.el");
         let out_path = dir.join("gnu-events.txt");
         fs::write(&script, GNU_EVENT_SHAPE_PROBE_EL).expect("write GNU event-shape probe");
@@ -516,10 +518,8 @@ mod native_nsmenu_e2e {
     #[test]
     fn macos_native_nsmenu_drives_selection_hooks_two_frames_and_sync_resize() {
         let root = neomacs_infra::workspace_root();
-        let dir = neomacs_gui_tests::fresh_artifact_dir(&root.join(format!(
-            "target/neomacs-gui-tests/macos-nsmenu-e2e-{}",
-            std::process::id()
-        )));
+        let dir = neomacs_test_env::TestScratchDir::new("gui-macos-nsmenu-e2e")
+            .expect("create owned GUI scratch");
         let script = dir.join("e2e.el");
         fs::write(&script, NSMENU_E2E_EL).expect("write macOS NSMenu e2e probe");
 
@@ -733,10 +733,8 @@ mod native_nsmenu_e2e {
     #[test]
     fn macos_native_nsmenu_hooks_do_not_reenter_geometry_or_redisplay() {
         let root = neomacs_infra::workspace_root();
-        let dir = neomacs_gui_tests::fresh_artifact_dir(&root.join(format!(
-            "target/neomacs-gui-tests/macos-nsmenu-b1-{}",
-            std::process::id()
-        )));
+        let dir = neomacs_test_env::TestScratchDir::new("gui-macos-nsmenu-b1")
+            .expect("create owned GUI scratch");
         let script = dir.join("e2e.el");
         fs::write(&script, NSMENU_E2E_EL).expect("write B1 probe");
 
@@ -796,10 +794,8 @@ mod native_nsmenu_e2e {
     #[test]
     fn macos_native_nsmenu_stale_pane_click_does_not_run_other_pane_command() {
         let root = neomacs_infra::workspace_root();
-        let dir = neomacs_gui_tests::fresh_artifact_dir(&root.join(format!(
-            "target/neomacs-gui-tests/macos-nsmenu-b2-{}",
-            std::process::id()
-        )));
+        let dir = neomacs_test_env::TestScratchDir::new("gui-macos-nsmenu-b2")
+            .expect("create owned GUI scratch");
         let script = dir.join("e2e.el");
         fs::write(&script, NSMENU_E2E_EL).expect("write B2 probe");
 
@@ -862,4 +858,15 @@ mod native_nsmenu_e2e {
             thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+/// Scratch label from the caller's artifact name. The owned scratch directory
+/// replaces the shared `target/` artifact path, so concurrent runs never
+/// share or delete each other's artifacts.
+fn scratch_label(artifacts: &Path) -> String {
+    let name = artifacts
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "artifacts".to_owned());
+    format!("gui-{name}")
 }

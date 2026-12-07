@@ -48,7 +48,8 @@ fn run_emacs_probe(
     script_body: &str,
     extra_env: &[(&str, String)],
 ) -> String {
-    let dir = neomacs_gui_tests::fresh_artifact_dir(artifacts);
+    let dir = neomacs_test_env::TestScratchDir::new(&scratch_label(artifacts))
+        .expect("create owned GUI scratch");
     let script = dir.join("probe.el");
     let result_path = dir.join("result.txt");
     fs::write(&script, script_body).expect("write macOS toolbar probe script");
@@ -1491,4 +1492,15 @@ fn macos_tool_bar_two_frames_and_stale_generation_rejected() {
         raw.contains("HITS-FINAL=(b1 a2)"),
         "live clicks on frame B and frame A must execute independently:\n{raw}"
     );
+}
+
+/// Scratch label from the caller's artifact name. The owned scratch directory
+/// replaces the shared `target/` artifact path, so concurrent runs never
+/// share or delete each other's artifacts.
+fn scratch_label(artifacts: &Path) -> String {
+    let name = artifacts
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "artifacts".to_owned());
+    format!("gui-{name}")
 }
