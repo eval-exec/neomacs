@@ -280,18 +280,35 @@ enum SpacingClass {
     Charcell,
 }
 
+/// Map generic family aliases to their canonical Fontconfig family name,
+/// matching GNU `ftfont_resolve_generic_family` (`src/ftfont.c:316-365`,
+/// `:3199-3222`), plus `"serif"` for Fontconfig alias rules.
+fn canonical_generic_family(family: &str) -> Option<&'static str> {
+    match family.trim().to_ascii_lowercase().as_str() {
+        "mono" | "monospace" => Some("monospace"),
+        "sans" | "sans serif" | "sans-serif" => Some("sans-serif"),
+        "serif" => Some("serif"),
+        _ => None,
+    }
+}
+
 /// Resolve a generic font family name through fontconfig.
 ///
-/// For generic names ("Monospace", "Serif", "Sans Serif"), queries fontconfig
-/// to find the concrete family name. Returns the original name unchanged for
-/// non-generic families or if fontconfig is unavailable.
+/// For generic names and their GNU Emacs aliases (`"Mono"`, `"Monospace"`,
+/// `"Serif"`, `"Sans"`, `"Sans Serif"`, `"Sans-Serif"`), queries fontconfig
+/// using the canonical Fontconfig family name (`"monospace"`, `"serif"`,
+/// `"sans-serif"`) and `FC_LANG = "en"` (`src/ftfont.c:323-357`). Returns the
+/// original name unchanged for non-generic families or if fontconfig is
+/// unavailable.
 pub fn resolve_family(
     #[cfg(all(test, unix))] owner: test_config::QueryOwner<'_>,
     generic_name: &str,
 ) -> String {
+    let Some(canonical) = canonical_generic_family(generic_name) else {
+        return generic_name.to_owned();
+    };
     #[cfg(all(test, unix))]
     let access = owner.acquire();
-    let lower = generic_name.to_lowercase();
     let cached = ({
         #[cfg(all(test, unix))]
         {
@@ -306,14 +323,14 @@ pub fn resolve_family(
     .unwrap_or_else(|poisoned| poisoned.into_inner())
     .aliases
     .as_ref()
-    .map(|aliases| aliases.get(&lower).cloned());
+    .map(|aliases| aliases.get(canonical).cloned());
     if let Some(resolved) = cached {
         return resolved.unwrap_or_else(|| generic_name.to_owned());
     }
 
     let aliases = {
         let mut map = HashMap::new();
-        for generic in &["monospace", "serif", "sans-serif", "sans serif"] {
+        for generic in &["monospace", "serif", "sans-serif"] {
             let matched = {
                 #[cfg(all(test, unix))]
                 {
@@ -327,13 +344,13 @@ pub fn resolve_family(
             if let Some(concrete) = matched {
                 // Resolver detail, not an event a user acts on (#883).
                 tracing::debug!("fontconfig: {} -> {}", generic, concrete);
-                map.insert(generic.to_string(), concrete);
+                map.insert((*generic).to_string(), concrete);
             }
         }
         map
     };
     let resolved = aliases
-        .get(&lower)
+        .get(canonical)
         .cloned()
         .unwrap_or_else(|| generic_name.to_owned());
     let mut caches = ({
@@ -824,12 +841,6 @@ impl Drop for FcCharSetGuard {
             unsafe { fontconfig_sys::FcCharSetDestroy(self.0) };
         }
     }
-}
-
-#[cfg(unix)]
-fn pattern_family(pattern: &Pattern<'_>) -> Option<String> {
-    let family = pattern.get_string(fontconfig::FC_FAMILY).ok()?.trim();
-    (!family.is_empty()).then(|| family.to_owned())
 }
 
 #[cfg(unix)]
@@ -1787,10 +1798,64 @@ fn parse_fontconfig_weight(raw: &str) -> Option<u16> {
 }
 
 #[cfg(unix)]
-/// Query Fontconfig for the concrete family name matching a generic family.
+/// Query Fontconfig for the concrete family name matching a canonical generic
+/// family, mirroring GNU `ftfont_resolve_generic_family` (`src/ftfont.c:333-364`):
+/// sets `FC_FAMILY` and `FC_LANG = "en"` (to avoid locale-dependent generic
+/// family drift), then runs `FcConfigSubstitute`, `FcDefaultSubstitute`, and
+/// `FcFontMatch`.
 fn fc_match_family(generic: &str) -> Option<String> {
-    let fc = fontconfig_handle()?;
-    with_matched_family_pattern(fc, generic, pattern_family)
+    let _fc = fontconfig_handle()?;
+    let family = CString::new(generic).ok()?;
+    // SAFETY: FcPatternCreate returns an owned pattern released by FcPatternGuard.
+    let pattern = FcPatternGuard(unsafe { fontconfig_sys::FcPatternCreate() });
+    if pattern.0.is_null() {
+        return None;
+    }
+    // SAFETY: pattern.0 is an exclusively owned live FcPattern and family is NUL-terminated.
+    if unsafe {
+        fontconfig_sys::FcPatternAddString(
+            pattern.0,
+            fontconfig::FC_FAMILY.as_ptr(),
+            family.as_ptr().cast(),
+        )
+    } == 0
+    {
+        return None;
+    }
+    // SAFETY: FcLangSetCreate returns an owned langset released by FcLangSetGuard.
+    let langset = FcLangSetGuard(unsafe { fontconfig_sys::FcLangSetCreate() });
+    if langset.0.is_null() {
+        return None;
+    }
+    // SAFETY: langset.0 and pattern.0 are live exclusively owned Fontconfig objects.
+    if unsafe { fontconfig_sys::FcLangSetAdd(langset.0, c"en".as_ptr().cast()) } == 0
+        || unsafe {
+            fontconfig_sys::FcPatternAddLangSet(pattern.0, fontconfig::FC_LANG.as_ptr(), langset.0)
+        } == 0
+    {
+        return None;
+    }
+    // SAFETY: Fontconfig is initialized via `fontconfig_handle()` and pattern.0 is live.
+    if unsafe {
+        fontconfig_sys::FcConfigSubstitute(
+            ptr::null_mut(),
+            pattern.0,
+            fontconfig_sys::FcMatchPattern,
+        )
+    } == 0
+    {
+        return None;
+    }
+    unsafe { fontconfig_sys::FcDefaultSubstitute(pattern.0) };
+    let mut result = fontconfig_sys::FcResultNoMatch;
+    // SAFETY: Fontconfig is initialized, pattern.0 is live, and the returned pattern is guarded.
+    let matched = FcPatternGuard(unsafe {
+        fontconfig_sys::FcFontMatch(ptr::null_mut(), pattern.0, &mut result)
+    });
+    let matched = matched.as_ref()?;
+    let concrete = raw_pattern_string(matched, fontconfig::FC_FAMILY)?;
+    let concrete = concrete.trim();
+    (!concrete.is_empty()).then(|| concrete.to_owned())
 }
 
 #[cfg(not(unix))]

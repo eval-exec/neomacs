@@ -342,10 +342,12 @@ impl FontBackend for TestFontCatalog {
     }
 
     fn resolve_family(&self, family: &str) -> String {
-        match family.to_ascii_lowercase().as_str() {
+        match family.trim().to_ascii_lowercase().as_str() {
             "serif" => self.0.serif_family.as_str().to_owned(),
-            "sans-serif" => self.0.sans_serif_family.as_str().to_owned(),
-            "monospace" | "cursive" | "fantasy" => self.0.primary_family.as_str().to_owned(),
+            "sans" | "sans serif" | "sans-serif" => self.0.sans_serif_family.as_str().to_owned(),
+            "mono" | "monospace" | "cursive" | "fantasy" => {
+                self.0.primary_family.as_str().to_owned()
+            }
             _ => family.to_owned(),
         }
     }

@@ -1153,3 +1153,27 @@ fn pattern_ref_borrows_live_guards_and_rejects_null_guards() {
         &['A' as u32]
     ));
 }
+
+#[cfg(unix)]
+#[test]
+fn generic_family_aliases_resolve_through_canonical_fontconfig_names() {
+    let config = native_fixture();
+    config.clear_caches();
+    let owner = super::test_config::QueryOwner::Fixture(&config);
+    let expected_mono = super::resolve_family(owner, "monospace");
+    let expected_sans = super::resolve_family(owner, "sans-serif");
+    let expected_serif = super::resolve_family(owner, "serif");
+
+    assert_ne!(
+        expected_sans, expected_mono,
+        "fixture must distinguish sans-serif from monospace"
+    );
+    assert_eq!(super::resolve_family(owner, "Mono"), expected_mono);
+    assert_eq!(super::resolve_family(owner, "Monospace"), expected_mono);
+    assert_eq!(super::resolve_family(owner, "Sans"), expected_sans);
+    assert_eq!(super::resolve_family(owner, "Sans Serif"), expected_sans);
+    assert_eq!(super::resolve_family(owner, "sans serif"), expected_sans);
+    assert_eq!(super::resolve_family(owner, "SANS-SERIF"), expected_sans);
+    assert_eq!(super::resolve_family(owner, "Serif"), expected_serif);
+    assert_eq!(super::resolve_family(owner, "DejaVu Sans"), "DejaVu Sans");
+}
