@@ -1,0 +1,71 @@
+error[E0277]: `Rc<()>` cannot be shared between threads safely
+ --> tests/host_effect_ui/shared_handle_not_send.rs:8:18
+  |
+8 |     type Value = Rc<()>;
+  |                  ^^^^^^ `Rc<()>` cannot be shared between threads safely
+  |
+  = help: the trait `std::marker::Sync` is not implemented for `Rc<()>`
+note: required by a bound in `neovm_core::host_effect::encoded::SharedHandlePayload::Value`
+ --> $WORKSPACE/crates/neovm-eval/src/host_effect/encoded.rs
+  |
+  |     type Value: std::any::Any + Clone + Eq + Send + Sync + 'static;
+  |                                                     ^^^^ required by this bound in `SharedHandlePayload::Value`
+
+error[E0277]: `Rc<()>` cannot be sent between threads safely
+ --> tests/host_effect_ui/shared_handle_not_send.rs:8:18
+  |
+8 |     type Value = Rc<()>;
+  |                  ^^^^^^ `Rc<()>` cannot be sent between threads safely
+  |
+  = help: the trait `Send` is not implemented for `Rc<()>`
+note: required by a bound in `neovm_core::host_effect::encoded::SharedHandlePayload::Value`
+ --> $WORKSPACE/crates/neovm-eval/src/host_effect/encoded.rs
+  |
+  |     type Value: std::any::Any + Clone + Eq + Send + Sync + 'static;
+  |                                              ^^^^ required by this bound in `SharedHandlePayload::Value`
+
+error[E0277]: `*const ()` cannot be shared between threads safely
+  --> tests/host_effect_ui/shared_handle_not_send.rs:12:18
+   |
+12 |     type Value = neovm_core::Value;
+   |                  ^^^^^^^^^^^^^^^^^ `*const ()` cannot be shared between threads safely
+   |
+   = help: within `TaggedValue`, the trait `std::marker::Sync` is not implemented for `*const ()`
+note: required because it appears within the type `PhantomData<*const ()>`
+  --> $RUST/core/src/marker.rs
+   |
+   | pub struct PhantomData<T: PointeeSized>;
+   |            ^^^^^^^^^^^
+note: required because it appears within the type `TaggedValue`
+  --> $WORKSPACE/crates/neovm-value/src/tagged/value.rs
+   |
+   | pub struct TaggedValue(pub(crate) usize, ThreadConfined);
+   |            ^^^^^^^^^^^
+note: required by a bound in `neovm_core::host_effect::encoded::SharedHandlePayload::Value`
+  --> $WORKSPACE/crates/neovm-eval/src/host_effect/encoded.rs
+   |
+   |     type Value: std::any::Any + Clone + Eq + Send + Sync + 'static;
+   |                                                     ^^^^ required by this bound in `SharedHandlePayload::Value`
+
+error[E0277]: `*const ()` cannot be sent between threads safely
+  --> tests/host_effect_ui/shared_handle_not_send.rs:12:18
+   |
+12 |     type Value = neovm_core::Value;
+   |                  ^^^^^^^^^^^^^^^^^ `*const ()` cannot be sent between threads safely
+   |
+   = help: within `TaggedValue`, the trait `Send` is not implemented for `*const ()`
+note: required because it appears within the type `PhantomData<*const ()>`
+  --> $RUST/core/src/marker.rs
+   |
+   | pub struct PhantomData<T: PointeeSized>;
+   |            ^^^^^^^^^^^
+note: required because it appears within the type `TaggedValue`
+  --> $WORKSPACE/crates/neovm-value/src/tagged/value.rs
+   |
+   | pub struct TaggedValue(pub(crate) usize, ThreadConfined);
+   |            ^^^^^^^^^^^
+note: required by a bound in `neovm_core::host_effect::encoded::SharedHandlePayload::Value`
+  --> $WORKSPACE/crates/neovm-eval/src/host_effect/encoded.rs
+   |
+   |     type Value: std::any::Any + Clone + Eq + Send + Sync + 'static;
+   |                                              ^^^^ required by this bound in `SharedHandlePayload::Value`

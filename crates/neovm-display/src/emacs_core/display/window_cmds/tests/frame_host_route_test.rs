@@ -409,22 +409,108 @@ fn a_workers_x_open_connection_matches_main() {
     assert_eq!(identities[0].0, "neo-test");
 }
 
-/// A daemon with a display-connected host. The connection's identity is
-/// shared native state that does not cross the hop, so only main can open
-/// the daemon's first graphical connection (initializing the graphical
-/// terminal); a worker asking first is refused explicitly and changes
-/// nothing. Once main has opened it, a worker answers as main does.
+/// S3b.3 class 3a: a hosted Green worker can open a daemon's first graphical
+/// connection over C4b `FrameHostRequest::GraphicalConnectionIdentity` +
+/// `SharedHandle<GraphicalDisplayIdentityPayload>`, transitioning
+/// `TERMINAL_ID` to `WindowSystem`, publishing the worker's own dynamic
+/// `x-resource-name`/`x-resource-class` without clobbering main's `let`,
+/// preserving exact `Arc<GraphicalConnection>` shared state, and matching
+/// GNU 31.1 `text-quoting-style` on foreign-display refusals.
 #[test]
-fn a_daemon_workers_connection_waits_for_mains_first_open() {
+fn a_daemon_workers_first_graphical_connection_opens_and_shares_identity() {
     use crate::emacs_core::terminal::pure::{
         TERMINAL_ID, TerminalOutputMethod, live_terminal_output_method_for_id,
         reset_terminal_thread_locals,
     };
+    let host_identity = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::Wayland,
+        "wayland-0",
+    )
+    .expect("valid display name");
+    let mut host = RecordingDisplayHost::new();
+    host.connection = Some(host_identity.clone());
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    reset_terminal_thread_locals();
+    ev.configure_daemon(None, None);
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+        .expect("green runtime starts");
+    ev.set_display_host(Box::new(host.clone()));
+
+    // Foreign display refusal matches GNU 31.1 across text-quoting-style
+    // settings and leaves TERMINAL_ID as Initial.
+    let foreign_curve = "(thread-join (make-thread (lambda () \
+                           (let ((text-quoting-style 'curve)) \
+                             (condition-case e (x-open-connection \":9999\") (error (car (cdr e))))))))";
+    let foreign_straight = "(thread-join (make-thread (lambda () \
+                              (let ((text-quoting-style 'straight)) \
+                                (condition-case e (x-open-connection \":9999\") (error (car (cdr e))))))))";
+    assert_eq!(
+        on_main(&mut ev, foreign_curve),
+        "\"Display :9999 can’t be opened\""
+    );
+    assert_eq!(
+        on_main(&mut ev, foreign_straight),
+        "\"Display :9999 can't be opened\""
+    );
+    assert_eq!(
+        live_terminal_output_method_for_id(TERMINAL_ID),
+        Some(TerminalOutputMethod::Initial),
+        "foreign display refusal left the initial terminal alone"
+    );
+
+    // Worker opens the daemon's FIRST graphical connection with its own
+    // dynamic x-resource-name/x-resource-class while main holds a distinct
+    // `let` binding (F9: caller bindings stay on caller, main's `let` intact).
+    let open_first = "(let ((x-resource-name \"main-app\")) \
+                        (list (thread-join (make-thread (lambda () \
+                                (let ((x-resource-name \"worker-app\") \
+                                      (x-resource-class \"WorkerClass\")) \
+                                  (x-open-connection \"wayland-0\"))))) \
+                              x-resource-name \
+                              baud-rate))";
+    assert_eq!(on_main(&mut ev, open_first), "(nil \"main-app\" 19200)");
+    assert_eq!(
+        live_terminal_output_method_for_id(TERMINAL_ID),
+        Some(TerminalOutputMethod::WindowSystem)
+    );
+    assert_eq!(
+        host.window_identities.borrow().as_slice(),
+        &[("worker-app".to_owned(), "WorkerClass".to_owned())]
+    );
+    assert_eq!(
+        on_main(&mut ev, "(list (terminal-name) (terminal-live-p nil))"),
+        "(\"wayland-0\" neo)"
+    );
+
+    // Subsequent open from main or another worker succeeds as a no-op.
+    assert_eq!(on_main(&mut ev, "(x-open-connection \"wayland-0\")"), "nil");
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(thread-join (make-thread (lambda () (x-open-connection \"wayland-0\"))))"
+        ),
+        "nil"
+    );
+}
+
+/// S3b.3 class 3a race guard: when two concurrent openers race on a daemon's
+/// first graphical connection (worker 1 parked right inside
+/// `publish_gui_window_identity`'s `SetWindowIdentity` hop while worker 2
+/// finishes initializing `TERMINAL_ID` and populates `input-decode-map`),
+/// worker 1's post-hop re-check must NOT call `initialize_graphical_terminal`
+/// a second time or wipe the live graphical keyboard's `input-decode-map`.
+#[test]
+fn concurrent_daemon_graphical_connection_opens_initialize_terminal_once() {
+    use crate::emacs_core::terminal::pure::{
+        TERMINAL_ID, TerminalOutputMethod, live_terminal_output_method_for_id,
+        reset_terminal_thread_locals,
+    };
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
     let mut host = RecordingDisplayHost::new();
     host.connection = Some(
         neomacs_display_protocol::GraphicalDisplayIdentity::named(
             neomacs_display_protocol::GraphicalBackend::Wayland,
-            "wayland-0",
+            "wayland-race",
         )
         .expect("valid display name"),
     );
@@ -434,23 +520,63 @@ fn a_daemon_workers_connection_waits_for_mains_first_open() {
     neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
         .expect("green runtime starts");
     ev.set_display_host(Box::new(host.clone()));
-    let open = "(condition-case e (x-open-connection \"wayland-0\") (error (car (cdr e))))";
-    let on_worker_thread = format!("(thread-join (make-thread (lambda () {open})))");
-    assert_eq!(
-        on_main(&mut ev, &on_worker_thread),
-        "\"Display wayland-0 can’t be opened\""
+    on_main(&mut ev, "(setq x-resource-name \"race-app\")");
+
+    // Hop 1: GraphicalConnectionIdentity. Worker 1 parks right after admission
+    // BEFORE flipping TERMINAL_ID to WindowSystem or sending SetWindowIdentity.
+    park_worker_at_next_host_call_return_for_test(
+        &mut ev,
+        "race-worker-1",
+        "(let ((x-resource-name \"loser-app\") (x-resource-class \"LoserClass\")) \
+           (x-open-connection \"wayland-race\"))",
     );
     assert_eq!(
         live_terminal_output_method_for_id(TERMINAL_ID),
         Some(TerminalOutputMethod::Initial),
-        "the worker left the initial terminal alone"
+        "worker 1 is parked right after GraphicalConnectionIdentity before terminal init"
     );
-    assert_eq!(on_main(&mut ev, open), "nil");
+    assert!(
+        host.window_identities.borrow().is_empty(),
+        "worker 1 has not published SetWindowIdentity yet"
+    );
+
+    // Main opens the connection first while worker 1 is still parked, publishes
+    // its own dynamic identity, and installs a sentinel binding on the new
+    // graphical terminal's `input-decode-map`.
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(progn \
+               (let ((x-resource-name \"winner-app\") (x-resource-class \"WinnerClass\")) \
+                 (x-open-connection \"wayland-race\")) \
+               (define-key input-decode-map [f19] 's3b3-race-sentinel) \
+               (lookup-key input-decode-map [f19]))"
+        ),
+        "s3b3-race-sentinel"
+    );
     assert_eq!(
         live_terminal_output_method_for_id(TERMINAL_ID),
         Some(TerminalOutputMethod::WindowSystem)
     );
-    assert_eq!(on_main(&mut ev, &on_worker_thread), "nil");
+    assert_eq!(
+        host.window_identities.borrow().as_slice(),
+        &[("winner-app".to_owned(), "WinnerClass".to_owned())]
+    );
+
+    // Now let worker 1 resume: it observes WindowSystem immediately and must
+    // skip BOTH `initialize_graphical_terminal` AND `SetWindowIdentity`, so
+    // both `input-decode-map` and the host's window identity stay on the winner.
+    assert_eq!(on_main(&mut ev, "(thread-join race-worker-1)"), "nil");
+    assert_eq!(
+        on_main(&mut ev, "(lookup-key input-decode-map [f19])"),
+        "s3b3-race-sentinel",
+        "concurrent loser must not re-run initialize_graphical_terminal or wipe input-decode-map"
+    );
+    assert_eq!(
+        host.window_identities.borrow().as_slice(),
+        &[("winner-app".to_owned(), "WinnerClass".to_owned())],
+        "concurrent loser must not overwrite host window_identities with its own dynamic x-resource-name"
+    );
 }
 
 /// S3b.1 hop-roots: `delete-frame` deletes a frame's child frames first and
@@ -638,20 +764,382 @@ fn a_workers_x_create_frame_with_a_font_matches_mains() {
     );
 }
 
-/// The first graphical frame adopts the host's defaults, which carry the
-/// native connection's identity; it does not cross the hop, so a worker is
-/// refused and the World is unchanged.
-#[test]
-fn a_workers_first_graphical_frame_is_refused() {
-    let host = RecordingDisplayHost::new();
-    let mut ev = hosted_on(host.clone());
-    let frames = on_main(&mut ev, "(length (frame-list))");
-    assert_eq!(
-        on_worker(&mut ev, "(x-create-frame '((name . \"opening\")))"),
-        "(err \"A first graphical frame must be created by the main thread\")"
+fn sample_initial_gui_defaults(
+    display_name: &str,
+) -> (
+    neomacs_display_protocol::GraphicalDisplayIdentity,
+    crate::emacs_core::display_host::InitialGuiFrameDefaults,
+) {
+    let display = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::Wayland,
+        display_name,
+    )
+    .expect("valid display name");
+    let font = crate::test_utils::window_cmds_host::resolved_frame_font(
+        "Initial Mono",
+        "InitialMono",
+        140,
+        neovm_eval::emacs_core::eval::FontPxProbeResult {
+            pixel_size: 18,
+            height: 22,
+            ascent: 17,
+            descent: 5,
+            max_width: 11,
+            space_width: 10,
+            average_width: 10,
+        },
     );
-    assert_eq!(on_main(&mut ev, "(length (frame-list))"), frames);
+    let defaults = crate::emacs_core::display_host::InitialGuiFrameDefaults {
+        display: display.clone(),
+        font,
+        size: neovm_eval::emacs_core::eval::GuiFrameHostSize {
+            width: 912,
+            height: 540,
+        },
+    };
+    (display, defaults)
+}
+
+/// S3b.3 class 3b: a hosted Green worker can create the opening first
+/// graphical frame, adopting `InitialGuiFrameDefaults` (display `Arc`,
+/// startup font, default size) over C4b `FrameHostRequest::PrepareInitialGuiFrame`,
+/// validating invalid `alpha` before querying the host, and matching main.
+#[test]
+fn a_workers_first_graphical_frame_adopts_host_defaults_and_matches_main() {
+    let (host_display, defaults) = sample_initial_gui_defaults("wayland-open");
+    let mut host = RecordingDisplayHost::new();
+    host.initial_gui_defaults = Some(defaults);
+    let mut ev = hosted_on(host.clone());
+    let frames_before = on_main(&mut ev, "(length (frame-list))");
+
+    // GNU error order: invalid `alpha` fails with `(wrong-type-argument numberp "bad")`
+    // BEFORE querying `prepare_initial_gui_frame` or allocating a frame.
+    let bad_alpha = "(thread-join (make-thread (lambda () \
+                       (condition-case e (x-create-frame '((alpha . \"bad\") (visibility . t))) \
+                         (error e)))))";
+    assert_eq!(
+        on_main(&mut ev, bad_alpha),
+        "(wrong-type-argument numberp \"bad\")"
+    );
+    assert_eq!(host.prepare_initial_calls.get(), 0);
+    assert_eq!(on_main(&mut ev, "(length (frame-list))"), frames_before);
     assert!(host.realized.borrow().is_empty());
+
+    // Worker creates the opening first graphical frame.
+    assert_eq!(
+        on_worker(
+            &mut ev,
+            "(setq new-frame (x-create-frame '((name . \"opening\") (visibility . t))))"
+        ),
+        "ok"
+    );
+    assert_eq!(host.prepare_initial_calls.get(), 1);
+    assert_eq!(host.realized.borrow().len(), 1);
+    assert_eq!(host.finished.borrow().len(), 1);
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(list (framep new-frame) (frame-live-p new-frame) \
+                   (frame-char-height new-frame) \
+                   (fontp (frame-parameter new-frame 'font-parameter)))"
+        ),
+        "(neo neo 22 t)"
+    );
+    // Exact Arc<GraphicalConnection> identity and pixel width preserved on the new frame.
+    let new_fid = crate::window::FrameId(
+        ev.eval_symbol("new-frame")
+            .expect("new-frame")
+            .as_frame_id()
+            .expect("frame id"),
+    );
+    let new_frame = ev.frame_manager().get(new_fid).expect("new frame exists");
+    assert_eq!((new_frame.width, new_frame.height), (912, 540));
+    let crate::window::FrameDisplayIdentity::Graphical(frame_identity) =
+        new_frame.display_identity().clone()
+    else {
+        panic!("frame must hold graphical display identity");
+    };
+    assert!(frame_identity.observe_opened_font_metrics(12, 4));
+    assert_eq!(host_display.smallest_opened_font_height(), 16);
+}
+
+/// S3b.3 class 3b (daemon reopen from TTY): when `opening_pending` is false
+/// (the primary GUI frame was already adopted and closed, leaving the initial
+/// TTY frame selected), a worker creating a top-level GUI frame adopts
+/// `InitialGuiFrameDefaults` over the C4b hop.
+#[test]
+fn a_workers_daemon_reopen_from_tty_frame_adopts_initial_gui_defaults() {
+    let (host_display, defaults) = sample_initial_gui_defaults("wayland-reopen");
+    let mut host = RecordingDisplayHost::new();
+    host.initial_gui_defaults = Some(defaults);
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    // Selected frame is a TTY frame (`window_system == None`).
+    let _tty_root = ev.frame_manager_mut().create_frame("F1", 80, 24, buf);
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+        .expect("green runtime starts");
+    ev.set_display_host(Box::new(host.clone()));
+    // Mark primary already adopted (`opening_gui_frame_pending() == false`
+    // because `host.realized` is non-empty, simulating reopen after close).
+    on_main(
+        &mut ev,
+        "(let ((f (x-create-frame '((name . \"first\") (visibility . t))))) \
+           (delete-frame f))",
+    );
+    let prepare_before = host.prepare_initial_calls.get();
+    let realized_before = host.realized.borrow().len();
+
+    assert_eq!(
+        on_worker(
+            &mut ev,
+            "(setq reopened (x-create-frame '((name . \"reopened\") (visibility . t))))"
+        ),
+        "ok"
+    );
+    assert_eq!(host.prepare_initial_calls.get(), prepare_before + 1);
+    assert_eq!(host.realized.borrow().len(), realized_before + 1);
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(list (framep reopened) (frame-char-height reopened))"
+        ),
+        "(neo 22)"
+    );
+    let fid = crate::window::FrameId(
+        ev.eval_symbol("reopened")
+            .expect("reopened")
+            .as_frame_id()
+            .expect("frame id"),
+    );
+    let reopened_frame = ev.frame_manager().get(fid).expect("reopened frame exists");
+    assert_eq!((reopened_frame.width, reopened_frame.height), (912, 540));
+    let crate::window::FrameDisplayIdentity::Graphical(frame_identity) =
+        reopened_frame.display_identity().clone()
+    else {
+        panic!("reopened frame must hold graphical display identity");
+    };
+    assert!(frame_identity.observe_opened_font_metrics(9, 4));
+    assert_eq!(host_display.smallest_opened_font_height(), 13);
+}
+
+/// S3b.3 classes 3a + 3b combined on a fresh display-connected daemon: a single
+/// worker `(x-create-frame ...)` opens the daemon's first graphical connection
+/// AND creates/realizes/finishes the opening GUI frame across forced exact GC.
+#[test]
+fn a_workers_daemon_first_x_create_frame_opens_connection_and_frame_across_gc() {
+    use crate::emacs_core::terminal::pure::{
+        TERMINAL_ID, TerminalOutputMethod, live_terminal_output_method_for_id,
+        reset_terminal_thread_locals,
+    };
+    use neovm_eval::test_support::authority::park_worker_at_next_host_call_return_for_test;
+    let (host_display, defaults) = sample_initial_gui_defaults("wayland-daemon-combo");
+    let mut host = RecordingDisplayHost::new();
+    host.connection = Some(host_display.clone());
+    host.initial_gui_defaults = Some(defaults);
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    reset_terminal_thread_locals();
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let _tty_root = ev.frame_manager_mut().create_frame("F1", 80, 24, buf);
+    ev.configure_daemon(None, None);
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+        .expect("green runtime starts");
+    ev.set_display_host(Box::new(host.clone()));
+
+    park_worker_at_next_host_call_return_for_test(
+        &mut ev,
+        "combo-worker",
+        "(setq combo-frame (x-create-frame (list (cons 'name (copy-sequence \"daemon-first\")) \
+                                                 '(visibility . t))))",
+    );
+    ev.gc_collect_exact();
+    on_main(
+        &mut ev,
+        "(let ((i 0) (acc nil)) \
+           (while (< i 4096) (setq acc (cons (cons 777 777) acc) i (1+ i))) nil)",
+    );
+    ev.gc_collect_exact();
+    on_main(&mut ev, "(thread-join combo-worker)");
+
+    assert_eq!(
+        live_terminal_output_method_for_id(TERMINAL_ID),
+        Some(TerminalOutputMethod::WindowSystem)
+    );
+    assert_eq!(host.prepare_initial_calls.get(), 1);
+    assert_eq!(host.realized.borrow().len(), 1);
+    assert_eq!(host.finished.borrow().len(), 1);
+    assert_eq!(
+        on_main(
+            &mut ev,
+            "(list (framep combo-frame) (frame-parameter combo-frame 'name) \
+                   (frame-char-height combo-frame) baud-rate)"
+        ),
+        "(neo \"daemon-first\" 22 19200)"
+    );
+    let fid = crate::window::FrameId(
+        ev.eval_symbol("combo-frame")
+            .expect("combo-frame")
+            .as_frame_id()
+            .expect("frame id"),
+    );
+    let combo_frame = ev.frame_manager().get(fid).expect("combo frame exists");
+    assert_eq!((combo_frame.width, combo_frame.height), (912, 540));
+    let crate::window::FrameDisplayIdentity::Graphical(frame_identity) =
+        combo_frame.display_identity().clone()
+    else {
+        panic!("combo frame must hold graphical display identity");
+    };
+    assert!(frame_identity.observe_opened_font_metrics(8, 3));
+    assert_eq!(host_display.smallest_opened_font_height(), 11);
+}
+
+/// S3b.3 3b race guard: Main `x-create-frame` and a parked worker
+/// `x-create-frame` racing for the host's single opening-frame slot must
+/// adopt and finish exactly ONE opening frame, leave `selected-frame` on that
+/// opening frame, realize the loser as an ordinary new frame, and publish
+/// `window_identities` once in terminal-opener order.
+#[test]
+fn main_and_parked_worker_racing_for_opening_frame_adopt_exactly_once() {
+    use crate::emacs_core::terminal::pure::reset_terminal_thread_locals;
+    use neovm_eval::test_support::authority::{
+        advance_parked_worker_to_next_host_call_return_for_test,
+        park_worker_at_next_host_call_return_for_test,
+    };
+    // Case A: worker claims the opening frame and parks before realizing; Main
+    // concurrently runs `x-create-frame` and must take the ordinary new-frame path.
+    {
+        let (host_display, defaults) = sample_initial_gui_defaults("wayland-opening-race");
+        let mut host = RecordingDisplayHost::new();
+        host.connection = Some(host_display);
+        host.initial_gui_defaults = Some(defaults);
+        let mut ev = Context::new(crate::test_utils::unit_runtime());
+        reset_terminal_thread_locals();
+        let buf = ev.edit.buffers.create_buffer("*scratch*");
+        ev.edit.buffers.set_current(buf);
+        let _tty_root = ev.frame_manager_mut().create_frame("F1", 80, 24, buf);
+        ev.configure_daemon(None, None);
+        neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev)
+            .expect("green runtime starts");
+        ev.set_display_host(Box::new(host.clone()));
+
+        // Start the worker and advance it past `ensure_daemon_graphical_connection`
+        // and `x-get-resource` up to the opening-frame claim hop, parking it
+        // before it builds or realizes its frame.
+        park_worker_at_next_host_call_return_for_test(
+            &mut ev,
+            "opening-racer",
+            "(let ((x-resource-name \"worker-app\") (x-resource-class \"WorkerClass\")) \
+               (setq worker-frame (x-create-frame '((name . \"worker-frame\") (visibility . t)))))",
+        );
+        for _ in 0..3 {
+            if host.prepare_initial_calls.get() > 0 {
+                break;
+            }
+            advance_parked_worker_to_next_host_call_return_for_test(&mut ev, "opening-racer");
+        }
+        assert!(
+            host.realized.borrow().is_empty(),
+            "worker must still be parked before realizing its frame"
+        );
+
+        // While the worker is parked, Main runs `x-create-frame` directly.
+        on_main(
+            &mut ev,
+            "(let ((x-resource-name \"main-app\") (x-resource-class \"MainClass\")) \
+               (setq main-frame (x-create-frame '((name . \"main-frame\") (visibility . t)))))",
+        );
+        // Resume the parked worker to completion.
+        on_main(&mut ev, "(thread-join opening-racer)");
+
+        let realized = host.realized.borrow();
+        let finished = host.finished.borrow();
+        let adopted = host.opening_adopted.borrow();
+        assert_eq!(realized.len(), 2, "both frames must be realized");
+        assert_eq!(
+            adopted.len(),
+            1,
+            "exactly ONE creator may adopt the opening primary window; got {:?}",
+            *adopted
+        );
+        assert_eq!(
+            finished.len(),
+            1,
+            "exactly ONE creator may win and finish the opening frame; got {:?}",
+            finished.iter().map(|r| r.frame_id).collect::<Vec<_>>()
+        );
+        let opening_fid = finished[0].frame_id;
+        assert_eq!(adopted[0], opening_fid);
+        let selected_fid = ev
+            .frame_manager()
+            .selected_frame()
+            .expect("selected frame")
+            .id;
+        assert_eq!(
+            selected_fid, opening_fid,
+            "selected-frame must remain on the single opening-frame winner"
+        );
+        assert_eq!(
+            host.window_identities.borrow().as_slice(),
+            &[("worker-app".to_owned(), "WorkerClass".to_owned())],
+            "window_identities must be published once in terminal-opener order"
+        );
+    }
+
+    // Case B: park worker BEFORE it claims the opening frame (right after
+    // GraphicalConnectionIdentity). Main then wins BOTH terminal init and the
+    // single opening-frame claim; the resumed worker takes the ordinary
+    // new-frame path without overwriting selected-frame or window_identities.
+    let (host_display_b, defaults_b) = sample_initial_gui_defaults("wayland-opening-race-b");
+    let mut host_b = RecordingDisplayHost::new();
+    host_b.connection = Some(host_display_b);
+    host_b.initial_gui_defaults = Some(defaults_b);
+    let mut ev_b = Context::new(crate::test_utils::unit_runtime());
+    reset_terminal_thread_locals();
+    let buf_b = ev_b.edit.buffers.create_buffer("*scratch*");
+    ev_b.edit.buffers.set_current(buf_b);
+    let _tty_root_b = ev_b.frame_manager_mut().create_frame("F1", 80, 24, buf_b);
+    ev_b.configure_daemon(None, None);
+    neovm_eval::test_support::authority::start_green_threads_for_test(&mut ev_b)
+        .expect("green runtime starts");
+    ev_b.set_display_host(Box::new(host_b.clone()));
+
+    park_worker_at_next_host_call_return_for_test(
+        &mut ev_b,
+        "opening-racer-b",
+        "(let ((x-resource-name \"worker-b\") (x-resource-class \"WorkerB\")) \
+           (setq worker-frame-b (x-create-frame '((name . \"worker-frame-b\") (visibility . t)))))",
+    );
+    on_main(
+        &mut ev_b,
+        "(let ((x-resource-name \"main-b\") (x-resource-class \"MainB\")) \
+           (setq main-frame-b (x-create-frame '((name . \"main-frame-b\") (visibility . t)))))",
+    );
+    on_main(&mut ev_b, "(thread-join opening-racer-b)");
+
+    let main_fid_b = crate::window::FrameId(
+        ev_b.eval_symbol("main-frame-b")
+            .expect("main-frame-b")
+            .as_frame_id()
+            .expect("frame id"),
+    );
+    assert_eq!(host_b.realized.borrow().len(), 2);
+    assert_eq!(host_b.opening_adopted.borrow().as_slice(), &[main_fid_b]);
+    assert_eq!(host_b.finished.borrow().len(), 1);
+    assert_eq!(host_b.finished.borrow()[0].frame_id, main_fid_b);
+    assert_eq!(
+        ev_b.frame_manager()
+            .selected_frame()
+            .expect("selected frame")
+            .id,
+        main_fid_b,
+        "Main won the opening frame; losing worker must not overwrite selected-frame"
+    );
+    assert_eq!(
+        host_b.window_identities.borrow().as_slice(),
+        &[("main-b".to_owned(), "MainB".to_owned())],
+        "Main initialized the terminal; losing worker must not overwrite window_identities"
+    );
 }
 
 /// x-create-frame conses default parameters onto its argument; the worker

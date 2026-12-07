@@ -1538,6 +1538,7 @@ struct PrimaryWindowDisplayHost {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PrimaryFrame {
     Awaiting,
+    Claimed(neovm_core::emacs_core::display_host::OpeningGuiFrameToken),
     Adopted(FrameId),
     Retired,
 }
@@ -1547,13 +1548,20 @@ impl PrimaryFrame {
         matches!(self, Self::Awaiting)
     }
 
+    fn is_awaiting_or_claimed(self) -> bool {
+        matches!(self, Self::Awaiting | Self::Claimed(_))
+    }
+
     fn id(self) -> Option<FrameId> {
         match self {
             Self::Adopted(frame) => Some(frame),
-            Self::Awaiting | Self::Retired => None,
+            Self::Awaiting | Self::Claimed(_) | Self::Retired => None,
         }
     }
 }
+
+static NEXT_OPENING_GUI_FRAME_CLAIM: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
 
 struct GuiStartupParameters {
     display: BootstrapDisplayConfig,
@@ -1856,6 +1864,98 @@ impl PrimaryWindowDisplayHost {
             .recv_timeout(CLIPBOARD_REPLY_TIMEOUT)
             .map_err(|err| format!("{operation}: {err}"))?
     }
+
+    fn realize_gui_frame_inner(
+        &mut self,
+        request: GuiFrameHostRequest,
+        adopt_primary: bool,
+    ) -> Result<(), String> {
+        let title_string = request.title.as_utf8_str().unwrap_or("Neomacs").to_owned();
+        tracing::debug!(
+            "PrimaryWindowDisplayHost::realize_gui_frame fid=0x{:x} adopt_primary={} size={}x{} title={}",
+            request.frame_id.0,
+            adopt_primary,
+            request.width,
+            request.height,
+            title_string
+        );
+        if adopt_primary {
+            self.primary_frame = PrimaryFrame::Adopted(request.frame_id);
+            let preparing = if let Some(startup) = &mut self.gui_startup
+                && startup.publisher.is_waiting()
+            {
+                *startup
+                    .primary_frame
+                    .lock()
+                    .map_err(|error| error.to_string())? = Some(request.frame_id);
+                startup.pending_request = Some(request.clone());
+                true
+            } else {
+                false
+            };
+            if !preparing {
+                self.send_render_command(
+                    RenderCommand::Window(WindowCommand::SetWindowTitle {
+                        title: title_string.clone(),
+                    }),
+                    "failed to update primary window title",
+                )?;
+                self.send_render_command(
+                    RenderCommand::Window(WindowCommand::SetFrameGeometryHints {
+                        frame: FrameRef::Primary,
+                        geometry_hints: request.geometry_hints,
+                    }),
+                    "failed to update primary window geometry hints",
+                )?;
+                self.send_render_command(
+                    RenderCommand::Window(WindowCommand::AdoptPrimaryFrame {
+                        frame: FrameRef::Frame(request.frame_id.0),
+                    }),
+                    "failed to adopt primary GUI frame",
+                )?;
+                if let Some(fullscreen) = request.fullscreen {
+                    self.send_render_command(
+                        RenderCommand::Window(WindowCommand::SetWindowFullscreen {
+                            frame: FrameRef::Primary,
+                            mode: render_fullscreen_mode(fullscreen),
+                        }),
+                        "failed to set primary GUI frame fullscreen mode",
+                    )?;
+                }
+            }
+        } else {
+            let fullscreen_frame = FrameRef::Frame(request.frame_id.0);
+            self.send_render_command(
+                RenderCommand::Window(WindowCommand::CreateWindow {
+                    frame: FrameRef::Frame(request.frame_id.0),
+                    width: request.width,
+                    height: request.height,
+                    title: title_string,
+                    geometry_hints: request.geometry_hints,
+                    visibility: request.visibility.into(),
+                }),
+                "failed to create additional GUI window",
+            )?;
+            if let Some(fullscreen) = request.fullscreen {
+                self.send_render_command(
+                    RenderCommand::Window(WindowCommand::SetWindowFullscreen {
+                        frame: fullscreen_frame,
+                        mode: render_fullscreen_mode(fullscreen),
+                    }),
+                    "failed to set GUI frame fullscreen mode",
+                )?;
+            }
+        }
+        self.last_window_titles
+            .lock()
+            .map_err(|err| format!("failed to cache GUI frame title: {err}"))?
+            .insert(request.frame_id, request.title);
+        self.last_geometry_hints
+            .lock()
+            .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
+            .insert(request.frame_id, request.geometry_hints);
+        Ok(())
+    }
 }
 
 fn render_fullscreen_mode(fullscreen: FrameFullscreen) -> WindowFullscreenMode {
@@ -1950,6 +2050,70 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 size: GuiFrameHostSize { width, height },
             },
         ))
+    }
+
+    fn prepare_or_claim_initial_gui_frame(
+        &mut self,
+        claim_opening: bool,
+        need_defaults_if_not_claimed: bool,
+    ) -> Result<neovm_core::emacs_core::display_host::OpeningGuiFrameClaim, String> {
+        if claim_opening && self.primary_frame.is_awaiting() {
+            let defaults = self.prepare_initial_gui_frame()?;
+            let primary_size = self.current_primary_window_size();
+            let raw =
+                NEXT_OPENING_GUI_FRAME_CLAIM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let token = neovm_core::emacs_core::display_host::OpeningGuiFrameToken::new(raw);
+            self.primary_frame = PrimaryFrame::Claimed(token);
+            return Ok(
+                neovm_core::emacs_core::display_host::OpeningGuiFrameClaim::Claimed {
+                    token,
+                    defaults,
+                    primary_size,
+                },
+            );
+        }
+        let defaults = if need_defaults_if_not_claimed {
+            self.prepare_initial_gui_frame()?
+        } else {
+            None
+        };
+        let primary_size = self.current_primary_window_size();
+        Ok(
+            neovm_core::emacs_core::display_host::OpeningGuiFrameClaim::NotClaimed {
+                defaults,
+                primary_size,
+            },
+        )
+    }
+
+    fn release_opening_gui_frame_claim(
+        &mut self,
+        token: neovm_core::emacs_core::display_host::OpeningGuiFrameToken,
+    ) {
+        if self.primary_frame == PrimaryFrame::Claimed(token) {
+            self.primary_frame = PrimaryFrame::Awaiting;
+        }
+    }
+
+    fn realize_gui_frame_with_claim(
+        &mut self,
+        request: GuiFrameHostRequest,
+        opening_claim: Option<neovm_core::emacs_core::display_host::OpeningGuiFrameToken>,
+    ) -> Result<(), String> {
+        let adopt_primary = match (self.primary_frame, opening_claim) {
+            (PrimaryFrame::Claimed(active), Some(token)) if active == token => true,
+            (PrimaryFrame::Awaiting, None) => true,
+            _ => false,
+        };
+        self.realize_gui_frame_inner(request, adopt_primary)
+    }
+
+    fn finish_gui_frame_creation_with_claim(
+        &mut self,
+        request: GuiFrameHostRequest,
+        _opening_claim: Option<neovm_core::emacs_core::display_host::OpeningGuiFrameToken>,
+    ) -> Result<(), String> {
+        self.finish_gui_frame_creation(request)
     }
 
     fn finish_gui_frame_creation(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
@@ -2115,91 +2279,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn realize_gui_frame(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
-        let title_string = request.title.as_utf8_str().unwrap_or("Neomacs").to_owned();
-        tracing::debug!(
-            "PrimaryWindowDisplayHost::realize_gui_frame fid=0x{:x} adopted={} size={}x{} title={}",
-            request.frame_id.0,
-            !self.primary_frame.is_awaiting(),
-            request.width,
-            request.height,
-            title_string
-        );
-        if self.primary_frame.is_awaiting() {
-            self.primary_frame = PrimaryFrame::Adopted(request.frame_id);
-            let preparing = if let Some(startup) = &mut self.gui_startup
-                && startup.publisher.is_waiting()
-            {
-                *startup
-                    .primary_frame
-                    .lock()
-                    .map_err(|error| error.to_string())? = Some(request.frame_id);
-                startup.pending_request = Some(request.clone());
-                true
-            } else {
-                false
-            };
-            if !preparing {
-                self.send_render_command(
-                    RenderCommand::Window(WindowCommand::SetWindowTitle {
-                        title: title_string.clone(),
-                    }),
-                    "failed to update primary window title",
-                )?;
-                self.send_render_command(
-                    RenderCommand::Window(WindowCommand::SetFrameGeometryHints {
-                        frame: FrameRef::Primary,
-                        geometry_hints: request.geometry_hints,
-                    }),
-                    "failed to update primary window geometry hints",
-                )?;
-                self.send_render_command(
-                    RenderCommand::Window(WindowCommand::AdoptPrimaryFrame {
-                        frame: FrameRef::Frame(request.frame_id.0),
-                    }),
-                    "failed to adopt primary GUI frame",
-                )?;
-                if let Some(fullscreen) = request.fullscreen {
-                    self.send_render_command(
-                        RenderCommand::Window(WindowCommand::SetWindowFullscreen {
-                            frame: FrameRef::Primary,
-                            mode: render_fullscreen_mode(fullscreen),
-                        }),
-                        "failed to set primary GUI frame fullscreen mode",
-                    )?;
-                }
-            }
-        } else {
-            let fullscreen_frame = FrameRef::Frame(request.frame_id.0);
-            self.send_render_command(
-                RenderCommand::Window(WindowCommand::CreateWindow {
-                    frame: FrameRef::Frame(request.frame_id.0),
-                    width: request.width,
-                    height: request.height,
-                    title: title_string,
-                    geometry_hints: request.geometry_hints,
-                    visibility: request.visibility.into(),
-                }),
-                "failed to create additional GUI window",
-            )?;
-            if let Some(fullscreen) = request.fullscreen {
-                self.send_render_command(
-                    RenderCommand::Window(WindowCommand::SetWindowFullscreen {
-                        frame: fullscreen_frame,
-                        mode: render_fullscreen_mode(fullscreen),
-                    }),
-                    "failed to set GUI frame fullscreen mode",
-                )?;
-            }
-        }
-        self.last_window_titles
-            .lock()
-            .map_err(|err| format!("failed to cache GUI frame title: {err}"))?
-            .insert(request.frame_id, request.title);
-        self.last_geometry_hints
-            .lock()
-            .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
-            .insert(request.frame_id, request.geometry_hints);
-        Ok(())
+        let adopt_primary = self.primary_frame.is_awaiting();
+        self.realize_gui_frame_inner(request, adopt_primary)
     }
 
     fn list_font_families(
@@ -2286,7 +2367,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn wait_for_initial_window_ready(&self) {
-        if self.primary_frame.is_awaiting() {
+        if self.primary_frame.is_awaiting_or_claimed() {
             return;
         }
         if self

@@ -1047,7 +1047,7 @@ pub struct FrameFontMatchWire {
 }
 
 impl FrameFontMatchWire {
-    fn from_resolved(resolved: &super::ResolvedFrameFont) -> Self {
+    pub(crate) fn from_resolved(resolved: &super::ResolvedFrameFont) -> Self {
         Self {
             font: OpenedFontWire::from_opened(&resolved.font),
             height_tenths: resolved.height_tenths,

@@ -3652,6 +3652,21 @@ pub fn builtin_x_display_set_last_user_time(
     x_optional_display_query_error_eval(eval, "x-display-set-last-user-time", query_args)
 }
 
+fn display_cannot_be_opened_error(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    display: &str,
+) -> Flow {
+    let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
+        eval.variables(),
+        eval.symbol_mode(),
+    );
+    let message = neovm_text::emacs_core::coding::requote_c_error_message(
+        &format!("Display {display} can't be opened"),
+        quoting,
+    );
+    signal("error", vec![Value::string(message)])
+}
+
 /// Check DISPLAY and a non-nil XRM-STRING before admitting a connection.
 ///
 /// GNU `Fx_open_connection` runs both `CHECK_STRING`s before `x_term_init`
@@ -3701,12 +3716,7 @@ pub fn builtin_x_open_connection(
             {
                 let requested_display = display_string_text(&args[0]).expect("checked string");
                 tracing::debug!(%requested_display, ?reason, "x-open-connection daemon refused admission");
-                signal(
-                    "error",
-                    vec![Value::string(format!(
-                        "Display {requested_display} can’t be opened"
-                    ))],
-                )
+                display_cannot_be_opened_error(eval, &requested_display)
             } else {
                 reason
             }
@@ -3734,7 +3744,7 @@ pub fn builtin_x_open_connection(
         // (S3b.1 class 3a).
         use neovm_eval::emacs_core::eval::frame_host::{ConnectionAdmission, FrameHostRequest};
         let admitted_backend = match eval.graphical_connection_admission(host_display)? {
-            ConnectionAdmission::Admitted { backend } => Some(backend),
+            ConnectionAdmission::Admitted(identity) => Some(identity.backend()),
             ConnectionAdmission::Refused(reason) => {
                 tracing::debug!(%requested_display, %reason, "x-open-connection host refused admission");
                 None
@@ -3756,12 +3766,7 @@ pub fn builtin_x_open_connection(
             return Ok(Value::NIL);
         }
     }
-    Err(signal(
-        "error",
-        vec![Value::string(format!(
-            "Display {requested_display} can’t be opened"
-        ))],
-    ))
+    Err(display_cannot_be_opened_error(eval, &requested_display))
 }
 
 /// Validate a daemon's requested native display before changing terminal state
@@ -3793,50 +3798,38 @@ pub(crate) fn ensure_daemon_graphical_connection(
             )],
         )
     };
-    if eval.host_route_tier().is_routed() {
-        // A hosted Green worker or parallel owner (S3b.1 class 3a) learns the
-        // admission over the frame hop. The connection's identity is shared
-        // native state that does not cross the hop, so only main initializes
-        // the graphical terminal; once it has, a worker needs nothing more.
-        use neovm_eval::emacs_core::eval::frame_host::ConnectionAdmission;
-        match eval.graphical_connection_admission(display.as_deref())? {
-            ConnectionAdmission::Admitted { .. } => {}
-            ConnectionAdmission::Refused(message) => {
-                return Err(signal("error", vec![Value::string(message)]));
-            }
-            ConnectionAdmission::NoConnection | ConnectionAdmission::NoHost => {
-                return Err(refusal());
-            }
+    // Main asks its local DisplayHost; Green workers and parallel owners
+    // (S3b.3 class 3a) route the same read-only identity query over C4b
+    // FrameHostRequest + SharedHandle<GraphicalDisplayIdentityPayload>,
+    // preserving the exact Arc<GraphicalConnection> while keeping caller
+    // dynamic bindings (`x-resource-name`, `x-resource-class`, `baud-rate`)
+    // on the calling thread.
+    use neovm_eval::emacs_core::eval::frame_host::ConnectionAdmission;
+    let identity = match eval.graphical_connection_admission(display.as_deref())? {
+        ConnectionAdmission::Admitted(identity) => identity,
+        ConnectionAdmission::Refused(message) => {
+            return Err(signal("error", vec![Value::string(message)]));
         }
-        if super::terminal::pure::live_terminal_output_method_for_id(TERMINAL_ID)
-            != Some(super::terminal::pure::TerminalOutputMethod::WindowSystem)
-        {
-            return Err(signal(
-                "error",
-                vec![Value::string(
-                    "A daemon's first graphical connection must be opened by the main thread",
-                )],
-            ));
+        ConnectionAdmission::NoConnection | ConnectionAdmission::NoHost => {
+            return Err(refusal());
         }
-        return Ok(());
-    }
-    let identity = eval
-        .local_display_host_ref()
-        .map(|host| host.graphical_connection_identity(display.as_deref()))
-        .transpose()
-        .map_err(|message| signal("error", vec![Value::string(message)]))?
-        .flatten()
-        .ok_or_else(refusal)?;
+    };
     // Reopening frames must not reset a live graphical keyboard's forwarded
     // variables. The initial terminal remains selected while its daemon opens
     // the first real display connection, as it does in GNU x_term_init.
     if super::terminal::pure::live_terminal_output_method_for_id(TERMINAL_ID)
         != Some(super::terminal::pure::TerminalOutputMethod::WindowSystem)
     {
-        publish_gui_window_identity(eval, identity.backend())?;
+        let backend = identity.backend();
+        // Flip TERMINAL_ID to WindowSystem synchronously BEFORE hopping to
+        // `SetWindowIdentity`: nothing parks between the check and this flip,
+        // so a concurrent opener immediately observes WindowSystem and never
+        // sends a second `SetWindowIdentity` with its own dynamic
+        // `x-resource-name`/`x-resource-class`.
         eval.initialize_graphical_terminal(identity);
         eval.set_variable("baud-rate", Value::fixnum(19200));
         eval.sync_keyboard_terminal_owner();
+        publish_gui_window_identity(eval, backend)?;
     }
     Ok(())
 }

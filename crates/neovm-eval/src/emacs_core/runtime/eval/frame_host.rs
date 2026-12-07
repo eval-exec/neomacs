@@ -18,9 +18,11 @@
 
 use super::Context;
 use super::green::ThreadKey;
-use super::protocol::DisplayHost;
+use super::protocol::{DisplayHost, OpeningGuiFrameClaim, OpeningGuiFrameToken};
 pub use crate::host_effect::frame_host::{
-    FrameFullscreenMode, FrameHostReply, FrameHostRequest, FrameVisibilityMode, GuiFrameResize,
+    FrameFullscreenMode, FrameHostReply, FrameHostRequest, FrameVisibilityMode,
+    GraphicalDisplayIdentityPayload, GuiFrameResize, InitialGuiDefaultsReply,
+    PrepareInitialGuiFrameReply, SharedHandle,
 };
 use neovm_value::display_vocab::{FrameFullscreen, FrameId, FrameVisibility};
 use neovm_value::error::{Flow, signal};
@@ -175,9 +177,13 @@ pub(crate) fn perform_frame_host(
             };
             host.set_gui_frame_title(FrameId(frame), title)
         }
-        FrameHostRequest::Realize(resize) => host.realize_gui_frame(gui_frame_request(resize)),
+        FrameHostRequest::Realize(resize) => {
+            let claim = resize.opening_claim.map(OpeningGuiFrameToken::new);
+            host.realize_gui_frame_with_claim(gui_frame_request(resize), claim)
+        }
         FrameHostRequest::FinishGuiFrameCreation(resize) => {
-            host.finish_gui_frame_creation(gui_frame_request(resize))
+            let claim = resize.opening_claim.map(OpeningGuiFrameToken::new);
+            host.finish_gui_frame_creation_with_claim(gui_frame_request(resize), claim)
         }
         FrameHostRequest::GeometryHints { frame, hints } => {
             host.set_gui_frame_geometry_hints(FrameId(frame), geometry_hints_from(hints))
@@ -195,13 +201,75 @@ pub(crate) fn perform_frame_host(
                     .map(|size| (size.width, size.height)),
             );
         }
-        FrameHostRequest::ConnectionAdmitted { display } => {
+        FrameHostRequest::GraphicalConnectionIdentity { display } => {
             return match host.graphical_connection_identity(display.as_deref()) {
-                Ok(identity) => FrameHostReply::Admitted(
-                    identity.map(|identity| <&'static str>::from(identity.backend()).to_owned()),
+                Ok(identity) => FrameHostReply::ConnectionIdentity(
+                    identity.map(crate::host_effect::encoded::encode_shared_handle),
                 ),
                 Err(message) => FrameHostReply::HostError(message),
             };
+        }
+        FrameHostRequest::PrepareInitialGuiFrame {
+            claim_opening,
+            need_defaults_if_not_claimed,
+        } => {
+            let encode_defaults =
+                |defaults: Option<super::protocol::InitialGuiFrameDefaults>| -> Result<Option<InitialGuiDefaultsReply>, String> {
+                    match defaults {
+                        Some(defaults) => {
+                            let wire =
+                                super::font_host::FrameFontMatchWire::from_resolved(&defaults.font);
+                            let font = crate::host_effect::encoded::encode(&wire)?;
+                            Ok(Some(InitialGuiDefaultsReply {
+                                display: crate::host_effect::encoded::encode_shared_handle(
+                                    defaults.display,
+                                ),
+                                font,
+                                width: defaults.size.width,
+                                height: defaults.size.height,
+                            }))
+                        }
+                        None => Ok(None),
+                    }
+                };
+            return match host
+                .prepare_or_claim_initial_gui_frame(claim_opening, need_defaults_if_not_claimed)
+            {
+                Ok(OpeningGuiFrameClaim::Claimed {
+                    token,
+                    defaults,
+                    primary_size,
+                }) => match encode_defaults(defaults) {
+                    Ok(defaults) => FrameHostReply::InitialGuiFramePrepared(
+                        PrepareInitialGuiFrameReply::Claimed {
+                            token: token.raw(),
+                            defaults,
+                            primary_size: primary_size.map(|s| (s.width, s.height)),
+                        },
+                    ),
+                    Err(message) => {
+                        host.release_opening_gui_frame_claim(token);
+                        FrameHostReply::HostError(message)
+                    }
+                },
+                Ok(OpeningGuiFrameClaim::NotClaimed {
+                    defaults,
+                    primary_size,
+                }) => match encode_defaults(defaults) {
+                    Ok(defaults) => FrameHostReply::InitialGuiFramePrepared(
+                        PrepareInitialGuiFrameReply::NotClaimed {
+                            defaults,
+                            primary_size: primary_size.map(|s| (s.width, s.height)),
+                        },
+                    ),
+                    Err(message) => FrameHostReply::HostError(message),
+                },
+                Err(message) => FrameHostReply::HostError(message),
+            };
+        }
+        FrameHostRequest::ReleaseOpeningGuiFrameClaim { token } => {
+            host.release_opening_gui_frame_claim(OpeningGuiFrameToken::new(token));
+            Ok(())
         }
         FrameHostRequest::SetVisualConfig(encoded) => crate::host_effect::encoded::decode(&encoded)
             .and_then(|config| host.set_visual_config(config)),
@@ -289,8 +357,11 @@ pub fn resize_request(request: super::GuiFrameHostRequest) -> FrameHostRequest {
 }
 
 /// REQUEST as a new frame's realization (S3b.1 class 3b).
-pub fn realize_request(request: super::GuiFrameHostRequest) -> FrameHostRequest {
-    FrameHostRequest::Realize(gui_frame_resize(request))
+pub fn realize_request(
+    request: super::GuiFrameHostRequest,
+    opening_claim: Option<OpeningGuiFrameToken>,
+) -> FrameHostRequest {
+    FrameHostRequest::Realize(gui_frame_resize_with_claim(request, opening_claim))
 }
 
 /// FRAME's native window TITLE as a host request (GNU `x_set_name` / `x_set_title`).
@@ -395,6 +466,13 @@ fn geometry_hints_from(
 }
 
 fn gui_frame_resize(request: super::GuiFrameHostRequest) -> GuiFrameResize {
+    gui_frame_resize_with_claim(request, None)
+}
+
+fn gui_frame_resize_with_claim(
+    request: super::GuiFrameHostRequest,
+    opening_claim: Option<OpeningGuiFrameToken>,
+) -> GuiFrameResize {
     let hints = request.geometry_hints;
     GuiFrameResize {
         frame: request.frame_id.0,
@@ -414,6 +492,7 @@ fn gui_frame_resize(request: super::GuiFrameHostRequest) -> GuiFrameResize {
         visibility: visibility_mode(request.visibility),
         decorated: request.decorated,
         fullscreen: request.fullscreen.map(fullscreen_mode),
+        opening_claim: opening_claim.map(OpeningGuiFrameToken::raw),
     }
 }
 
@@ -455,10 +534,8 @@ fn gui_frame_request(resize: GuiFrameResize) -> super::GuiFrameHostRequest {
 /// What the display host says about a graphical connection name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionAdmission {
-    /// The host has that connection, on BACKEND.
-    Admitted {
-        backend: neomacs_display_protocol::GraphicalBackend,
-    },
+    /// The host has that connection, carrying its shared native identity handle.
+    Admitted(neomacs_display_protocol::GraphicalDisplayIdentity),
     /// The host hosts no graphical connection.
     NoConnection,
     /// The host refuses the name.
@@ -570,9 +647,20 @@ impl Context {
         &mut self,
         request: super::GuiFrameHostRequest,
     ) -> Result<FrameHostOutcome, Flow> {
-        self.frame_host(FrameHostRequest::FinishGuiFrameCreation(gui_frame_resize(
-            request,
-        )))
+        self.finish_gui_frame_creation_with_claim_where_hosted(request, None)
+    }
+
+    /// Finish native GUI frame creation with an explicit opening-frame claim
+    /// token (S3b.3 class 3b).
+    #[doc(hidden)]
+    pub fn finish_gui_frame_creation_with_claim_where_hosted(
+        &mut self,
+        request: super::GuiFrameHostRequest,
+        opening_claim: Option<OpeningGuiFrameToken>,
+    ) -> Result<FrameHostOutcome, Flow> {
+        self.frame_host(FrameHostRequest::FinishGuiFrameCreation(
+            gui_frame_resize_with_claim(request, opening_claim),
+        ))
     }
 
     /// Run one GUI frame native-window change where the display host is.
@@ -600,7 +688,8 @@ impl Context {
             FrameHostReply::HostError(message) => {
                 Err(signal("error", vec![Value::string(message)]))
             }
-            FrameHostReply::Admitted(_)
+            FrameHostReply::ConnectionIdentity(_)
+            | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_)
             | FrameHostReply::SurfaceId(_) => Err(signal(
@@ -643,7 +732,8 @@ impl Context {
                 "error",
                 vec![Value::string(format!("{function}: {message}"))],
             )),
-            FrameHostReply::Admitted(_)
+            FrameHostReply::ConnectionIdentity(_)
+            | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_)
             | FrameHostReply::SurfaceId(_) => Err(signal(
@@ -685,7 +775,8 @@ impl Context {
                 Err(signal("error", vec![Value::string(message)]))
             }
             FrameHostReply::Done
-            | FrameHostReply::Admitted(_)
+            | FrameHostReply::ConnectionIdentity(_)
+            | FrameHostReply::InitialGuiFramePrepared(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_) => Err(signal(
                 "error",
@@ -804,10 +895,10 @@ impl Context {
         result
     }
 
-    /// Whether the display host has the graphical connection DISPLAY names
-    /// (S3b.1 class 3a), wherever the host is. The connection's identity
-    /// object (shared native state) never crosses the hop: a worker learns
-    /// only the admission, as `x-open-connection` needs.
+    /// Resolve the display host's shared `GraphicalDisplayIdentity` for DISPLAY
+    /// (S3b.3 class 3a), wherever the host lives (Main, Green worker, or
+    /// parallel owner). Preserves exact `Arc<GraphicalConnection>` pointer
+    /// identity via [`SharedHandle<GraphicalDisplayIdentityPayload>`].
     pub fn graphical_connection_admission(
         &mut self,
         display: Option<&str>,
@@ -816,9 +907,7 @@ impl Context {
             HostRouteTier::LocalMain => {
                 let host = self.display_host.as_deref().expect("LocalMain has host");
                 return Ok(match host.graphical_connection_identity(display) {
-                    Ok(Some(identity)) => ConnectionAdmission::Admitted {
-                        backend: identity.backend(),
-                    },
+                    Ok(Some(identity)) => ConnectionAdmission::Admitted(identity),
                     Ok(None) => ConnectionAdmission::NoConnection,
                     Err(reason) => ConnectionAdmission::Refused(reason),
                 });
@@ -827,26 +916,22 @@ impl Context {
             HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {}
         }
         Ok(
-            match self.green_host_frame(FrameHostRequest::ConnectionAdmitted {
+            match self.green_host_frame(FrameHostRequest::GraphicalConnectionIdentity {
                 display: display.map(str::to_owned),
             })? {
-                FrameHostReply::Admitted(Some(label)) => {
-                    use strum::IntoEnumIterator;
-                    match neomacs_display_protocol::GraphicalBackend::iter()
-                        .find(|backend| <&'static str>::from(*backend) == label)
-                    {
-                        Some(backend) => ConnectionAdmission::Admitted { backend },
-                        None => ConnectionAdmission::Refused(format!(
-                            "unknown graphical backend {label}"
-                        )),
+                FrameHostReply::ConnectionIdentity(Some(handle)) => {
+                    match crate::host_effect::encoded::decode_shared_handle(&handle) {
+                        Ok(identity) => ConnectionAdmission::Admitted(identity),
+                        Err(reason) => ConnectionAdmission::Refused(reason),
                     }
                 }
-                FrameHostReply::Admitted(None) => ConnectionAdmission::NoConnection,
+                FrameHostReply::ConnectionIdentity(None) => ConnectionAdmission::NoConnection,
                 FrameHostReply::StaleFrame(frame) => {
                     ConnectionAdmission::Refused(HostFrameError::StaleFrame(frame).to_string())
                 }
                 FrameHostReply::HostError(reason) => ConnectionAdmission::Refused(reason),
                 FrameHostReply::Done
+                | FrameHostReply::InitialGuiFramePrepared(_)
                 | FrameHostReply::Pending(_)
                 | FrameHostReply::Size(_)
                 | FrameHostReply::SurfaceId(_) => {
@@ -854,6 +939,124 @@ impl Context {
                 }
             },
         )
+    }
+
+    /// Atomically arbitrate the display host's single opening-frame slot and
+    /// resolve initial GUI frame defaults (`display`, startup `font`, default
+    /// `size`, and optional primary window size), wherever the host lives
+    /// (S3b.3 class 3b: Main, Green worker, or parallel owner).
+    pub fn prepare_or_claim_initial_gui_frame_where_hosted(
+        &mut self,
+        claim_opening: bool,
+        need_defaults_if_not_claimed: bool,
+    ) -> Result<OpeningGuiFrameClaim, Flow> {
+        match self.host_route_tier() {
+            HostRouteTier::LocalMain => {
+                let host = self
+                    .display_host
+                    .as_deref_mut()
+                    .expect("LocalMain has host");
+                return host
+                    .prepare_or_claim_initial_gui_frame(claim_opening, need_defaults_if_not_claimed)
+                    .map_err(|message| signal("error", vec![Value::string(message)]));
+            }
+            HostRouteTier::NoHost => {
+                return Ok(OpeningGuiFrameClaim::NotClaimed {
+                    defaults: None,
+                    primary_size: None,
+                });
+            }
+            HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {}
+        }
+        let decode_defaults = |reply: Option<InitialGuiDefaultsReply>| -> Result<
+            Option<super::protocol::InitialGuiFrameDefaults>,
+            Flow,
+        > {
+            match reply {
+                Some(reply) => {
+                    let display = crate::host_effect::encoded::decode_shared_handle(&reply.display)
+                        .map_err(|message| signal("error", vec![Value::string(message)]))?;
+                    let wire = crate::host_effect::encoded::decode(&reply.font)
+                        .map_err(|message| signal("error", vec![Value::string(message)]))?;
+                    let font = wire.into_resolved().ok_or_else(|| {
+                        signal(
+                            "error",
+                            vec![Value::string(
+                                "host protocol error: damaged initial GUI frame font payload",
+                            )],
+                        )
+                    })?;
+                    Ok(Some(super::protocol::InitialGuiFrameDefaults {
+                        display,
+                        font,
+                        size: super::GuiFrameHostSize {
+                            width: reply.width,
+                            height: reply.height,
+                        },
+                    }))
+                }
+                None => Ok(None),
+            }
+        };
+        match self.green_host_frame(FrameHostRequest::PrepareInitialGuiFrame {
+            claim_opening,
+            need_defaults_if_not_claimed,
+        })? {
+            FrameHostReply::InitialGuiFramePrepared(PrepareInitialGuiFrameReply::Claimed {
+                token,
+                defaults,
+                primary_size,
+            }) => {
+                let token = OpeningGuiFrameToken::new(token);
+                let defaults = match decode_defaults(defaults) {
+                    Ok(defaults) => defaults,
+                    Err(err) => {
+                        let _ = self.release_opening_gui_frame_claim_where_hosted(token);
+                        return Err(err);
+                    }
+                };
+                Ok(OpeningGuiFrameClaim::Claimed {
+                    token,
+                    defaults,
+                    primary_size: primary_size
+                        .map(|(width, height)| super::GuiFrameHostSize { width, height }),
+                })
+            }
+            FrameHostReply::InitialGuiFramePrepared(PrepareInitialGuiFrameReply::NotClaimed {
+                defaults,
+                primary_size,
+            }) => Ok(OpeningGuiFrameClaim::NotClaimed {
+                defaults: decode_defaults(defaults)?,
+                primary_size: primary_size
+                    .map(|(width, height)| super::GuiFrameHostSize { width, height }),
+            }),
+            FrameHostReply::StaleFrame(frame) => Err(signal(
+                "error",
+                vec![Value::string(HostFrameError::StaleFrame(frame).to_string())],
+            )),
+            FrameHostReply::HostError(message) => {
+                Err(signal("error", vec![Value::string(message)]))
+            }
+            FrameHostReply::Done
+            | FrameHostReply::ConnectionIdentity(_)
+            | FrameHostReply::Pending(_)
+            | FrameHostReply::Size(_)
+            | FrameHostReply::SurfaceId(_) => Err(signal(
+                "error",
+                vec![Value::string("unexpected frame host reply")],
+            )),
+        }
+    }
+
+    /// Release an opening-frame claim token if frame creation aborts before
+    /// realizing the frame (S3b.3 class 3b).
+    pub fn release_opening_gui_frame_claim_where_hosted(
+        &mut self,
+        token: OpeningGuiFrameToken,
+    ) -> Result<(), Flow> {
+        let _ =
+            self.frame_host(FrameHostRequest::ReleaseOpeningGuiFrameClaim { token: token.raw() })?;
+        Ok(())
     }
 
     /// Refresh platform-live monitor workareas from the active display host

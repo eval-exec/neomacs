@@ -60,6 +60,7 @@ pub mod window_cmds_host {
         pub primary_size: Option<GuiFrameHostSize>,
         pub resolved_frame_font: Option<ResolvedFrameFont>,
         pub initial_gui_defaults: Option<crate::emacs_core::display_host::InitialGuiFrameDefaults>,
+        pub prepare_initial_calls: Rc<Cell<usize>>,
         pub finished: Rc<RefCell<Vec<GuiFrameHostRequest>>>,
         pub positions: Rc<RefCell<Vec<(crate::window::FrameId, i32, i32)>>>,
         /// Frames whose opacity state the host released.
@@ -72,6 +73,12 @@ pub mod window_cmds_host {
         pub frame_font_queries: Rc<RefCell<Vec<neovm_eval::emacs_core::eval::FrameFontQuery>>>,
         /// The graphical connection the host hosts (`None`: no connection).
         pub connection: Option<neomacs_display_protocol::GraphicalDisplayIdentity>,
+        /// Single-arbiter opening-frame state (S3b.3 3b): `None` = awaiting,
+        /// `Some(Ok(token))` = claimed in-flight, `Some(Err(fid))` = adopted.
+        pub opening_state: Rc<Cell<Option<Result<u64, crate::window::FrameId>>>>,
+        pub next_opening_token: Rc<Cell<u64>>,
+        /// Frames that adopted the opening primary window on realize.
+        pub opening_adopted: Rc<RefCell<Vec<crate::window::FrameId>>>,
     }
 
     impl RecordingDisplayHost {
@@ -129,7 +136,69 @@ pub mod window_cmds_host {
             &mut self,
         ) -> Result<Option<crate::emacs_core::display_host::InitialGuiFrameDefaults>, String>
         {
+            self.prepare_initial_calls
+                .set(self.prepare_initial_calls.get() + 1);
             Ok(self.initial_gui_defaults.clone())
+        }
+
+        fn prepare_or_claim_initial_gui_frame(
+            &mut self,
+            claim_opening: bool,
+            need_defaults_if_not_claimed: bool,
+        ) -> Result<neovm_eval::emacs_core::eval::OpeningGuiFrameClaim, String> {
+            if claim_opening && self.opening_gui_frame_pending() {
+                let defaults = self.prepare_initial_gui_frame()?;
+                let primary_size = self.current_primary_window_size();
+                let raw = self.next_opening_token.get().max(1);
+                self.next_opening_token.set(raw + 1);
+                self.opening_state.set(Some(Ok(raw)));
+                return Ok(
+                    neovm_eval::emacs_core::eval::OpeningGuiFrameClaim::Claimed {
+                        token: neovm_eval::emacs_core::eval::OpeningGuiFrameToken::new(raw),
+                        defaults,
+                        primary_size,
+                    },
+                );
+            }
+            let defaults = if need_defaults_if_not_claimed {
+                self.prepare_initial_gui_frame()?
+            } else {
+                None
+            };
+            let primary_size = self.current_primary_window_size();
+            Ok(
+                neovm_eval::emacs_core::eval::OpeningGuiFrameClaim::NotClaimed {
+                    defaults,
+                    primary_size,
+                },
+            )
+        }
+
+        fn release_opening_gui_frame_claim(
+            &mut self,
+            token: neovm_eval::emacs_core::eval::OpeningGuiFrameToken,
+        ) {
+            if self.opening_state.get() == Some(Ok(token.raw())) {
+                self.opening_state.set(None);
+            }
+        }
+
+        fn realize_gui_frame_with_claim(
+            &mut self,
+            request: GuiFrameHostRequest,
+            opening_claim: Option<neovm_eval::emacs_core::eval::OpeningGuiFrameToken>,
+        ) -> Result<(), String> {
+            let adopt = match (self.opening_state.get(), opening_claim) {
+                (Some(Ok(active)), Some(token)) if active == token.raw() => true,
+                (None, None) if self.realized.borrow().is_empty() => true,
+                _ => false,
+            };
+            if adopt {
+                self.opening_state.set(Some(Err(request.frame_id)));
+                self.opening_adopted.borrow_mut().push(request.frame_id);
+            }
+            self.realized.borrow_mut().push(request);
+            Ok(())
         }
 
         fn finish_gui_frame_creation(
@@ -138,6 +207,17 @@ pub mod window_cmds_host {
         ) -> Result<(), String> {
             self.finished.borrow_mut().push(request);
             Ok(())
+        }
+
+        fn finish_gui_frame_creation_with_claim(
+            &mut self,
+            request: GuiFrameHostRequest,
+            opening_claim: Option<neovm_eval::emacs_core::eval::OpeningGuiFrameToken>,
+        ) -> Result<(), String> {
+            if opening_claim.is_some() && self.opening_state.get() != Some(Err(request.frame_id)) {
+                return Ok(());
+            }
+            self.finish_gui_frame_creation(request)
         }
         fn attach_frame_alpha_lower_limit(
             &mut self,
@@ -250,7 +330,7 @@ pub mod window_cmds_host {
         }
 
         fn opening_gui_frame_pending(&self) -> bool {
-            self.realized.borrow().is_empty()
+            self.opening_state.get().is_none() && self.realized.borrow().is_empty()
         }
 
         fn destroy_gui_frame(&mut self, frame_id: crate::window::FrameId) -> Result<(), String> {

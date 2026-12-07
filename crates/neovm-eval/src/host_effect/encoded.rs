@@ -11,10 +11,10 @@ use super::contracts::{
     CharFontMatchPayload, CharFontRequestPayload, CoverageRequestPayload, Encoded,
     EntityMetricsPayload, EntityMetricsRequestPayload, FontListRequestPayload,
     FontSpecMatchPayload, FontSpecRequestPayload, FrameFontMatchPayload, FrameFontRequestPayload,
-    GlyphMetricsRequestPayload, ImageInvalidationRequestPayload, ImageLookupPayload,
-    ImageResolveRequestPayload, ImageSyncResolutionPayload, ListedFontsPayload,
+    GlyphMetricsRequestPayload, GraphicalDisplayIdentityPayload, ImageInvalidationRequestPayload,
+    ImageLookupPayload, ImageResolveRequestPayload, ImageSyncResolutionPayload, ListedFontsPayload,
     ModifierPolicyPayload, OpenedEntityPayload, PopupMenuRequestPayload, ResolvedFontPayload,
-    ShaderSurfaceCreatePayload, ShowTooltipRequestPayload, VisualConfigPayload,
+    ShaderSurfaceCreatePayload, SharedHandle, ShowTooltipRequestPayload, VisualConfigPayload,
 };
 
 /// The value type behind a contract marker. `PartialEq` lets the encoder
@@ -136,6 +136,47 @@ pub fn decode<P: EncodedPayload>(encoded: &Encoded<P>) -> Result<P::Value, Strin
         .map_err(|error| format!("host reply decoding failed: {error}"))
 }
 
+/// The shared `Send + Sync` handle type behind a [`SharedHandle`] marker
+/// (S3b.3 3a/3b).
+pub trait SharedHandlePayload {
+    type Value: std::any::Any + Clone + Eq + Send + Sync + 'static;
+}
+
+impl SharedHandlePayload for GraphicalDisplayIdentityPayload {
+    type Value = neomacs_display_protocol::GraphicalDisplayIdentity;
+}
+
+static_assertions::assert_impl_all!(
+    neomacs_display_protocol::GraphicalDisplayIdentity: Send,
+    Sync,
+    Clone
+);
+static_assertions::assert_impl_all!(
+    SharedHandle<GraphicalDisplayIdentityPayload>: Send,
+    Sync,
+    Clone
+);
+
+/// Wrap a shared handle on the host side, preserving its exact `Arc` identity.
+pub fn encode_shared_handle<P: SharedHandlePayload>(value: P::Value) -> SharedHandle<P> {
+    SharedHandle::from_typed(value)
+}
+
+/// Downcast a [`SharedHandle<P>`] on the requesting owner.
+///
+/// A downcast failure indicates a host-protocol bug (mismatched marker/type)
+/// and returns a typed `Err(String)` rather than panicking in production.
+pub fn decode_shared_handle<P: SharedHandlePayload>(
+    handle: &SharedHandle<P>,
+) -> Result<P::Value, String> {
+    handle.downcast_ref::<P::Value>().cloned().ok_or_else(|| {
+        format!(
+            "host protocol error: shared handle payload mismatch for {}",
+            std::any::type_name::<P>()
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +259,45 @@ mod tests {
     fn a_damaged_payload_is_an_error_not_a_value() {
         let damaged: Encoded<ResolvedFontPayload> = Encoded::from_encoded_bytes(b"{".to_vec());
         assert!(decode(&damaged).is_err());
+    }
+
+    #[test]
+    fn shared_handle_preserves_exact_graphical_connection_arc_identity() {
+        use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
+
+        let host_identity =
+            GraphicalDisplayIdentity::named(GraphicalBackend::Wayland, "wayland-s3b3")
+                .expect("valid display name");
+        let handle = encode_shared_handle::<GraphicalDisplayIdentityPayload>(host_identity.clone());
+        let handle_again =
+            encode_shared_handle::<GraphicalDisplayIdentityPayload>(host_identity.clone());
+        // Two separate SharedHandle wrappers around clones of the same
+        // GraphicalDisplayIdentity must compare equal (inner-identity PartialEq).
+        assert_eq!(handle, handle_again);
+        let other_identity =
+            GraphicalDisplayIdentity::named(GraphicalBackend::Wayland, "wayland-other")
+                .expect("valid display name");
+        let other_handle = encode_shared_handle::<GraphicalDisplayIdentityPayload>(other_identity);
+        assert_ne!(handle, other_handle);
+        let decoded = decode_shared_handle(&handle).expect("decode shared identity");
+        assert_eq!(decoded, host_identity);
+        // Mutating shared atomic font-height state via the decoded handle must
+        // be observed immediately on the host's handle (same Arc<GraphicalConnection>).
+        assert!(decoded.observe_opened_font_metrics(10, 4));
+        assert_eq!(host_identity.smallest_opened_font_height(), 14);
+        assert!(decoded.observe_opened_font_metrics(6, 3));
+        assert_eq!(host_identity.smallest_opened_font_height(), 9);
+    }
+
+    #[test]
+    fn shared_handle_downcast_mismatch_returns_typed_error_without_panicking() {
+        let wrong_payload: SharedHandle<GraphicalDisplayIdentityPayload> =
+            SharedHandle::from_typed(42_u64);
+        let err = decode_shared_handle(&wrong_payload)
+            .expect_err("mismatched payload must return typed error, never panic");
+        assert!(
+            err.contains("host protocol error: shared handle payload mismatch"),
+            "unexpected error: {err}"
+        );
     }
 }
