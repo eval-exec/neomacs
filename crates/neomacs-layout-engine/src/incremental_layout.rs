@@ -684,6 +684,12 @@ pub struct RetainedWindowMatrix {
     /// GNU `w->start_at_line_beg` (`src/xdisp.c:20993, 21421`): whether the
     /// committed `window_start` began at `BEGV` or immediately after `\n`.
     pub(crate) start_at_line_beg: bool,
+    /// Lazily cached sorted distinct non-default `FaceId`s referenced by
+    /// enabled body rows of `matrix` (shared across cursor-only replays).
+    pub(crate) cached_body_face_ids: std::sync::OnceLock<std::sync::Arc<[FaceId]>>,
+    /// Lazily cached sorted distinct non-default `FaceId`s referenced by all
+    /// enabled rows (body + chrome) of `matrix` for `GnuNoRedisplaySkip`.
+    pub(crate) cached_all_face_ids: std::sync::OnceLock<std::sync::Arc<[FaceId]>>,
 }
 
 /// Why a window could not take the cursor-only fast path.
@@ -732,6 +738,10 @@ pub struct CursorOnlyReplay {
     /// row, installed verbatim (cursor decoration stripped, re-applied for the
     /// new point).
     pub body_rows: Vec<(usize, MatrixRow)>,
+    /// Precomputed sorted distinct non-default `FaceId`s referenced by
+    /// `body_rows`, carried from `RetainedWindowMatrix::cached_body_face_ids`
+    /// so `extend_retained_face_ids` is O(distinct faces) instead of O(glyphs).
+    pub(crate) body_face_ids: std::sync::Arc<[FaceId]>,
     /// Retained body `DisplayRowSnapshot`s (point-independent) to seed the
     /// emitter so `finish_and_install` rebuilds an identical window snapshot.
     pub body_row_snapshots: Vec<DisplayRowSnapshot>,
@@ -1006,6 +1016,7 @@ pub(crate) struct GnuNoRedisplaySkip {
     pub(crate) matrix_nrows: usize,
     pub(crate) matrix_ncols: usize,
     pub(crate) rows: Vec<(usize, MatrixRow)>,
+    pub(crate) cached_face_ids: std::sync::Arc<[FaceId]>,
     pub(crate) display_snapshot: std::sync::Arc<neovm_core::window::WindowDisplaySnapshot>,
     pub(crate) presented_cursor: Option<PhysCursor>,
     pub(crate) retained_key: RetainedWindowKey,
@@ -1017,13 +1028,11 @@ pub(crate) struct GnuNoRedisplaySkip {
 
 impl GnuNoRedisplaySkip {
     pub(crate) fn extend_retained_face_ids(&self, ids: &mut std::collections::BTreeSet<FaceId>) {
-        extend_referenced_face_ids(self.rows.iter().map(|(_, row)| &**row), ids);
+        ids.extend(self.cached_face_ids.iter().copied());
     }
 
     pub(crate) fn retained_face_ids(&self) -> Vec<FaceId> {
-        let mut ids = std::collections::BTreeSet::new();
-        self.extend_retained_face_ids(&mut ids);
-        ids.into_iter().collect()
+        self.cached_face_ids.to_vec()
     }
 }
 
@@ -1215,22 +1224,17 @@ fn chrome_face_ids<'a>(
 impl CursorOnlyReplay {
     #[inline]
     pub(crate) fn extend_retained_face_ids(&self, ids: &mut std::collections::BTreeSet<FaceId>) {
+        ids.extend(self.body_face_ids.iter().copied());
         extend_referenced_face_ids(
-            self.body_rows
-                .iter()
-                .map(|(_, row)| row.as_ref())
-                .chain(chrome_face_ids(
-                    self.chrome.as_ref(),
-                    self.chrome_memo.as_ref(),
-                )),
+            chrome_face_ids(self.chrome.as_ref(), self.chrome_memo.as_ref()),
             ids,
         );
     }
 
     pub(crate) fn retained_face_ids(&self) -> Vec<FaceId> {
-        referenced_face_ids(self.body_rows.iter().map(|(_, row)| row.as_ref()).chain(
-            chrome_face_ids(self.chrome.as_ref(), self.chrome_memo.as_ref()),
-        ))
+        let mut ids = std::collections::BTreeSet::new();
+        self.extend_retained_face_ids(&mut ids);
+        ids.into_iter().collect()
     }
 }
 
@@ -1382,10 +1386,15 @@ impl RetainedWindowMatrix {
         if rows.is_empty() {
             return None;
         }
+        let cached_face_ids =
+            std::sync::Arc::clone(self.cached_all_face_ids.get_or_init(|| {
+                referenced_face_ids(rows.iter().map(|(_, row)| row.as_ref())).into()
+            }));
         Some(GnuNoRedisplaySkip {
             matrix_nrows: self.matrix.nrows.max(self.matrix.rows.len()),
             matrix_ncols: self.matrix.ncols,
             rows,
+            cached_face_ids,
             display_snapshot: self.display_snapshot.clone(),
             presented_cursor: self.presented_cursor.clone(),
             retained_key: self.key.clone(),
@@ -1901,8 +1910,12 @@ impl RetainedWindowMatrix {
             .filter(|snapshot| body_indices.contains(&(snapshot.row as usize)))
             .cloned()
             .collect();
+        let body_face_ids = std::sync::Arc::clone(self.cached_body_face_ids.get_or_init(|| {
+            referenced_face_ids(body_rows.iter().map(|(_, row)| row.as_ref())).into()
+        }));
         Ok(CursorOnlyReplay {
             body_rows,
+            body_face_ids,
             body_row_snapshots,
             points: self.display_snapshot.points.clone(),
             point_rows: self.display_snapshot.point_rows.clone(),

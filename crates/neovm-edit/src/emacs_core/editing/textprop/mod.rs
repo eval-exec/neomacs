@@ -3447,12 +3447,34 @@ pub fn first_unfontified_position_in_state<'a, Vars: EditVariableRead<'a>>(
         return FontificationScanAdmission::UseGeneric;
     }
     let range = CharRange::new(position.to_char_pos(), end.to_char_pos());
+    if buffer.is_verified_fontified_in_char_range(range) {
+        return FontificationScanAdmission::Raw(None);
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    FONTIFICATION_RAW_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let first = buffer.text_props_first_char_pos_where_in_char_range(range, |plist| {
         plist_get_value(plist, fontified)
             .unwrap_or(Value::NIL)
             .is_nil()
     });
+    match first {
+        None => buffer.record_verified_fontified_char_range(range),
+        Some(pos) if pos > range.start() => {
+            buffer.record_verified_fontified_char_range(CharRange::new(range.start(), pos));
+        }
+        Some(_) => {}
+    }
     FontificationScanAdmission::Raw(first.map(CharPos0::to_lisp))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+static FONTIFICATION_RAW_SCANS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn take_fontification_raw_scans() -> usize {
+    FONTIFICATION_RAW_SCANS.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Exact bounded fontification request over the current buffer. No Lisp or

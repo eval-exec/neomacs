@@ -2062,6 +2062,14 @@ impl BufferTextSnapshot {
         self.text.text_props_tree_present()
     }
 
+    pub fn is_verified_fontified_in_char_range(&self, range: CharRange) -> bool {
+        self.text.is_verified_fontified_in_char_range(range)
+    }
+
+    pub fn record_verified_fontified_char_range(&self, range: CharRange) {
+        self.text.record_verified_fontified_char_range(range);
+    }
+
     pub fn text_prop_at_emacs_byte_pos(&self, pos: EmacsBytePos, name: Value) -> Option<Value> {
         self.text
             .text_props_get_property_at_emacs_byte_pos(pos, name)
@@ -4450,6 +4458,14 @@ impl Buffer {
     /// on this state (`src/indent.c:365-370`).
     pub fn text_props_tree_present(&self) -> bool {
         self.text.text_props_tree_present()
+    }
+
+    pub fn is_verified_fontified_in_char_range(&self, range: CharRange) -> bool {
+        self.text.is_verified_fontified_in_char_range(range)
+    }
+
+    pub fn record_verified_fontified_char_range(&self, range: CharRange) {
+        self.text.record_verified_fontified_char_range(range);
     }
 
     pub fn text_props_snapshot(&self) -> TextPropertyTable {

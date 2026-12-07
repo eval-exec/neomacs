@@ -1191,6 +1191,8 @@ enum LeafLayoutAttempt {
         /// Attempt-owned geometry; retries cannot publish a candidate.
         snapshot: Option<WindowPresentationSnapshot>,
         produced_key: Option<RetainedWindowKey>,
+        /// Carried body `FaceId` list when a `CursorOnlyReplay` ran unchanged.
+        reused_body_face_ids: Option<std::sync::Arc<[FaceId]>>,
     },
     Effect(LayoutEffect),
     /// A Lisp callback inside the leaf (e.g. `fontification-functions`) exited
@@ -2909,6 +2911,7 @@ impl LayoutEngine {
             frame_params,
             curr_window_infos,
             retained_keys,
+            mut carried_body_face_ids,
             accepted_window_chrome_metrics,
             mut frame_display_state,
             face_seal,
@@ -3393,6 +3396,10 @@ impl LayoutEngine {
                     )
                 })
                 .collect();
+            let mut carried_body_face_ids: rustc_hash::FxHashMap<
+                DisplayWindowId,
+                std::sync::Arc<[FaceId]>,
+            > = rustc_hash::FxHashMap::default();
 
             // --- Phase A (single-threaded gather, spec §4.5) ---
             //
@@ -4345,6 +4352,7 @@ impl LayoutEngine {
                 let capture_chrome_for_exhaustion = attempt_mode == FrameAttemptMode::Converging
                     && layout_coordinator.retry_count() > 0;
                 let completed_row_key;
+                let completed_body_face_ids;
                 let window_layout = loop {
                     // A leaf hook/visibility continuation can re-enter this
                     // loop without visiting the outer transaction restart.
@@ -4425,8 +4433,10 @@ impl LayoutEngine {
                             window_end_attempt,
                             snapshot,
                             produced_key,
+                            reused_body_face_ids,
                         } => {
                             completed_row_key = produced_key;
+                            completed_body_face_ids = reused_body_face_ids;
                             if accepted {
                                 self.window_snapshots.extend(snapshot);
                             }
@@ -4873,6 +4883,10 @@ impl LayoutEngine {
                         RetainedWindowKey::from_params(params, accepted_layout_box, evaluator)
                     }),
                 );
+                if let Some(body_face_ids) = completed_body_face_ids {
+                    carried_body_face_ids
+                        .insert(DisplayWindowId::new(params.window_id), body_face_ids);
+                }
 
                 if let Some(snapshot) = self
                     .window_snapshots
@@ -5532,6 +5546,7 @@ impl LayoutEngine {
                 frame_params,
                 curr_window_infos,
                 retained_keys,
+                carried_body_face_ids,
                 accepted_window_chrome_metrics,
                 frame_display_state,
                 face_seal,
@@ -5820,6 +5835,26 @@ impl LayoutEngine {
                     } else {
                         None
                     };
+                    let carried_body_faces = if gnu_skipped {
+                        self.retained_window_matrices
+                            .get(&window_id)
+                            .and_then(|prev| prev.cached_body_face_ids.get().cloned())
+                    } else {
+                        carried_body_face_ids.remove(&window_id)
+                    };
+                    let cached_body_face_ids = std::sync::OnceLock::new();
+                    if let Some(ids) = carried_body_faces {
+                        let _ = cached_body_face_ids.set(ids);
+                    }
+                    let cached_all_face_ids = std::sync::OnceLock::new();
+                    if gnu_skipped
+                        && let Some(ids) = self
+                            .retained_window_matrices
+                            .get(&window_id)
+                            .and_then(|prev| prev.cached_all_face_ids.get().cloned())
+                    {
+                        let _ = cached_all_face_ids.set(ids);
+                    }
                     let displayed_window_start = displayed_key.window_start;
                     let displayed_buffer_id = displayed_key.buffer_id;
                     retained.insert(
@@ -5910,6 +5945,8 @@ impl LayoutEngine {
                                             ) == Some(b'\n')
                                     })
                             },
+                            cached_body_face_ids,
+                            cached_all_face_ids,
                         },
                     );
                 }
@@ -8513,6 +8550,7 @@ impl LayoutEngine {
                     window_end_attempt: None,
                     snapshot: window_snapshot,
                     produced_key: None,
+                    reused_body_face_ids: None,
                 };
             }
         };
@@ -8874,6 +8912,9 @@ impl LayoutEngine {
                 }
             }
         };
+        let candidate_cursor_only_body_face_ids = cursor_only_replay
+            .as_ref()
+            .map(|replay| std::sync::Arc::clone(&replay.body_face_ids));
         let render_outcome = render_request.render_into(
             BufferSourceRenderAttemptContext::from_frame_output_owner(
                 &mut self.frame_output,
@@ -8894,6 +8935,13 @@ impl LayoutEngine {
             cursor_only_replay,
             scroll_replay,
             &mut self.pass_records,
+        );
+        let cursor_only_replay_finished = matches!(
+            &render_outcome,
+            BufferSourceRenderAttemptOutcome::Finished {
+                cursor_only: true,
+                ..
+            }
         );
 
         // GNU's composition width comes from the shaped gstring, never from
@@ -9513,6 +9561,7 @@ impl LayoutEngine {
                     window_end_attempt: None,
                     snapshot: window_snapshot,
                     produced_key: None,
+                    reused_body_face_ids: None,
                 };
             }
             BufferSourceRenderAttemptOutcome::Skipped
@@ -9559,6 +9608,7 @@ impl LayoutEngine {
                     window_end_attempt,
                     snapshot: window_snapshot,
                     produced_key: None,
+                    reused_body_face_ids: None,
                 };
             }
             BufferSourceRenderAttemptOutcome::ReplayMispredicted
@@ -9950,6 +10000,11 @@ impl LayoutEngine {
             window_end_attempt,
             snapshot: window_snapshot,
             produced_key: completed_body_key,
+            reused_body_face_ids: if cursor_only_replay_finished {
+                candidate_cursor_only_body_face_ids
+            } else {
+                None
+            },
         }
     }
 

@@ -112,6 +112,8 @@ fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
         chrome_modified_flag: false,
         chrome_fingerprints: None,
         start_at_line_beg: true,
+        cached_body_face_ids: std::sync::OnceLock::new(),
+        cached_all_face_ids: std::sync::OnceLock::new(),
     }
 }
 
@@ -923,4 +925,84 @@ fn font_capacity_changes_refuse_cursor_and_scroll_reuse() {
         assert!(retained.cursor_only_replay(&cursor).is_err());
         assert!(retained.scroll_replay(&scrolled).is_none());
     }
+}
+
+/// GH #840 Wave 3 (W3-3b): `CursorOnlyReplay` and `GnuNoRedisplaySkip` reuse
+/// lazily cached `FaceId` slices from `RetainedWindowMatrix` instead of
+/// rescanning every glyph on every replay frame, matching the raw glyph scan
+/// bit-for-bit.
+#[test]
+fn cursor_only_and_gnu_skip_cached_face_ids_match_raw_glyph_scan() {
+    let mut retained = synthetic_matrix(0, 4);
+    for (row_idx, face_id) in [(0, 3u32), (1, 7u32), (2, 3u32), (3, 11u32)] {
+        let row = MatrixRow::make_mut(&mut retained.matrix.rows[row_idx]);
+        row.glyphs[GlyphArea::Text.index()].push(
+            neomacs_display_protocol::glyph_matrix::Glyph::char(
+                'a',
+                FaceId::new(face_id),
+                row.start_charpos,
+            ),
+        );
+    }
+    // Mode-line row carries a distinct face (19) not present in body rows.
+    let ml = MatrixRow::make_mut(&mut retained.matrix.rows[4]);
+    ml.glyphs[GlyphArea::Text.index()].push(neomacs_display_protocol::glyph_matrix::Glyph::char(
+        '-',
+        FaceId::new(19),
+        0,
+    ));
+
+    let replay1 = retained
+        .cursor_only_replay(&retained.key)
+        .expect("cursor_only_replay 1");
+    let replay2 = retained
+        .cursor_only_replay(&retained.key)
+        .expect("cursor_only_replay 2");
+    assert!(
+        std::sync::Arc::ptr_eq(&replay1.body_face_ids, &replay2.body_face_ids),
+        "repeated cursor-only replays must share the cached body_face_ids Arc"
+    );
+    let mut cached_ids = std::collections::BTreeSet::new();
+    replay1.extend_retained_face_ids(&mut cached_ids);
+    assert_eq!(
+        cached_ids.into_iter().collect::<Vec<_>>(),
+        vec![FaceId::new(3), FaceId::new(7), FaceId::new(11)],
+        "cursor-only body face IDs must match distinct non-default body glyph faces"
+    );
+    assert_eq!(
+        replay1.retained_face_ids(),
+        vec![FaceId::new(3), FaceId::new(7), FaceId::new(11)]
+    );
+
+    // GnuNoRedisplaySkip must include both body and mode-line face IDs.
+    std::sync::Arc::make_mut(&mut retained.display_snapshot).regions_materialized = true;
+    retained.gnu_accuracy = Some(neovm_core::window::GnuWindowAccuracy {
+        buffer_id: neovm_core::buffer::BufferId(1),
+        modified_tick: 1,
+        overlay_modified_tick: 0,
+        accessible_chars: neovm_core::buffer::CharRange::new(
+            neovm_core::buffer::CharPos0::ZERO,
+            neovm_core::buffer::CharPos0::new(40),
+        ),
+        redisplay_optimizations: neovm_core::window::RedisplayOptimizationsRevision::default(),
+    });
+    let skip1 = retained
+        .gnu_no_redisplay_skip()
+        .expect("gnu_no_redisplay_skip 1");
+    let skip2 = retained
+        .gnu_no_redisplay_skip()
+        .expect("gnu_no_redisplay_skip 2");
+    assert!(
+        std::sync::Arc::ptr_eq(&skip1.cached_face_ids, &skip2.cached_face_ids),
+        "repeated gnu_no_redisplay_skip calls must share the cached all_face_ids Arc"
+    );
+    assert_eq!(
+        skip1.retained_face_ids(),
+        vec![
+            FaceId::new(3),
+            FaceId::new(7),
+            FaceId::new(11),
+            FaceId::new(19)
+        ]
+    );
 }

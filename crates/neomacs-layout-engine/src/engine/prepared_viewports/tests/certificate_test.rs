@@ -196,6 +196,8 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
         chrome_modified_flag: false,
         chrome_fingerprints: None,
         start_at_line_beg: true,
+        cached_body_face_ids: std::sync::OnceLock::new(),
+        cached_all_face_ids: std::sync::OnceLock::new(),
     };
     // The joined matrix is judged as the current window, including its point.
     retained.key.point = current.point;
