@@ -3,6 +3,17 @@
 use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
 #[test]
+fn oracle_network_connection_type_error_precedes_invalid_name() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    crate::common::assert_oracle_parity_expect(
+        r#"(condition-case data
+               (make-network-process :name 17 :type 'bogus)
+             (error data))"#,
+        expect_test::expect![[r#""OK (error \"Unsupported connection type\")""#]],
+    );
+}
+
+#[test]
 fn oracle_tcp_server_default_reuseaddr_and_portable_options() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     crate::common::assert_oracle_parity_expect(
