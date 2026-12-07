@@ -781,3 +781,110 @@ fn narrow_query_seeded_composition_advances_invalidate_on_edit_face_and_text_sca
         "text-scale (face-remapping-alist) change after narrow query must re-resolve composition advances, got {scale_misses} misses"
     );
 }
+
+#[test]
+fn merge_query_composition_advances_evicts_distant_entries_instead_of_starving_new_spans() {
+    let mut retained = rustc_hash::FxHashMap::default();
+    let viewport_anchor = 100usize;
+    // Seed 50 hot viewport spans near `viewport_anchor` and distant spans to
+    // reach the 4096 cap.
+    for i in 0..50usize {
+        retained.insert((viewport_anchor + i * 2, viewport_anchor + i * 2 + 2), 10.0);
+    }
+    let remaining = MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES - retained.len();
+    for i in 0..remaining {
+        let pos = 200_000 + i * 2;
+        retained.insert((pos, pos + 2), 11.0);
+    }
+    assert_eq!(
+        retained.len(),
+        MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES
+    );
+
+    // Merging a brand-new span at 50_000 when already at capacity must evict
+    // distant entries and retain BOTH the new span AND hot viewport spans.
+    let mut resolved = rustc_hash::FxHashMap::default();
+    resolved.insert(50_000usize, 12.5f32);
+    merge_query_composition_advances_in_place(
+        &mut retained,
+        std::iter::once((50_000, 50_002)),
+        &resolved,
+        viewport_anchor,
+    );
+
+    assert_eq!(
+        retained.get(&(50_000, 50_002)),
+        Some(&12.5),
+        "new query span must not be starved at the 4096 cap"
+    );
+    assert!(
+        retained.len() <= MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES,
+        "retained map must remain bounded: len={}",
+        retained.len()
+    );
+    for i in 0..50usize {
+        assert_eq!(
+            retained.get(&(viewport_anchor + i * 2, viewport_anchor + i * 2 + 2)),
+            Some(&10.0),
+            "viewport span {i} near anchor must survive distant eviction"
+        );
+    }
+}
+
+#[test]
+fn text_extent_foreign_buffer_check_compares_against_window_buffer_not_cache_entry() {
+    let (mut eval, frame_id, window_id, _) =
+        setup_composition_query_fixture("composition-foreign-buf", 10, 0);
+    let window = DisplayWindowId::new(window_id.0 as i64);
+    let buf_a = eval.buffer_manager().current_buffer().expect("buf_a").id();
+    let buf_b = eval.buffer_manager_mut().create_buffer("*foreign-comp-b*");
+    eval.buffer_manager_mut()
+        .get_mut(buf_b)
+        .expect("buf_b")
+        .insert("cafe\u{0301} na\u{0308}ive\n");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // Case A: window displays `buf_a` with NO cached entry yet. Running
+    // `TextExtent` on foreign `buf_b` must NOT pollute `window`'s cache slot.
+    assert!(engine.retained_composition_advances.get(&window).is_none());
+    let text_extent_b = neovm_core::window::WindowLayoutQueryScope::TextExtent {
+        buffer: buf_b,
+        start: neovm_core::buffer::LispCharPos1::new(1),
+        end: neovm_core::buffer::LispCharPos1::new(12),
+        width: None,
+        height: None,
+    };
+    engine
+        .query_window_layout(&mut eval, frame_id, window_id, text_extent_b)
+        .expect("foreign TextExtent query must succeed");
+    assert!(
+        engine.retained_composition_advances.get(&window).is_none(),
+        "foreign TextExtent on empty window cache must not pollute window slot with foreign buffer"
+    );
+
+    // Case B: lay out `buf_a` so cache holds `buf_a`, then switch the window to
+    // display `buf_b`. Now `TextExtent` on `buf_b` IS the window's own buffer
+    // and must replace the stale `buf_a` cache entry rather than preserving it.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        engine
+            .retained_composition_advances
+            .get(&window)
+            .map(|c| c.buffer_id),
+        Some(buf_a)
+    );
+    eval.eval_str("(set-window-buffer nil \"*foreign-comp-b*\")")
+        .expect("switch window buffer to buf_b");
+    engine
+        .query_window_layout(&mut eval, frame_id, window_id, text_extent_b)
+        .expect("own-buffer TextExtent query must succeed");
+    assert_eq!(
+        engine
+            .retained_composition_advances
+            .get(&window)
+            .map(|c| c.buffer_id),
+        Some(buf_b),
+        "TextExtent on the window's newly displayed buffer must update the stale prior-buffer cache"
+    );
+}

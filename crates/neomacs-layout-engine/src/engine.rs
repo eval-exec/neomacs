@@ -1658,28 +1658,55 @@ fn retained_composition_advances_for_spans(
 }
 
 const MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES: usize = 4096;
+const TRANSIENT_QUERY_EVICT_TARGET: usize =
+    MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES * 3 / 4;
+
+fn evict_farthest_composition_advances(
+    retained: &mut rustc_hash::FxHashMap<(usize, usize), f32>,
+    viewport_anchor: usize,
+    target_len: usize,
+) {
+    if retained.len() <= target_len {
+        return;
+    }
+    let mut by_distance: Vec<((usize, usize), usize)> = retained
+        .keys()
+        .map(|&span| (span, span.0.abs_diff(viewport_anchor)))
+        .collect();
+    let keep = target_len.min(by_distance.len());
+    by_distance.select_nth_unstable_by_key(keep, |&(_, dist)| dist);
+    for &(span, _) in &by_distance[keep..] {
+        retained.remove(&span);
+    }
+}
 
 /// Merge newly resolved automatic-composition widths from a transient
 /// synchronous query (`vertical-motion`, `window-end`, `posn-at-point`, etc.)
-/// into the displayed viewport's already-validated `seeded` map without
-/// evicting cached viewport spans that fell outside the query's narrow
-/// snapshot.
-fn merge_query_composition_advances(
+/// into the displayed viewport's already-validated map in place without
+/// cloning or evicting cached viewport spans. When at capacity, evicts the
+/// entries farthest from `viewport_anchor` down to `TRANSIENT_QUERY_EVICT_TARGET`
+/// so later query spans are never starved.
+fn merge_query_composition_advances_in_place(
+    retained: &mut rustc_hash::FxHashMap<(usize, usize), f32>,
     spans: impl Iterator<Item = (usize, usize)>,
     resolved: &rustc_hash::FxHashMap<usize, f32>,
-    seeded: &rustc_hash::FxHashMap<(usize, usize), f32>,
-) -> rustc_hash::FxHashMap<(usize, usize), f32> {
-    let mut retained = seeded.clone();
+    viewport_anchor: usize,
+) {
     for (start, end) in spans {
-        if let Some(&width) = resolved.get(&start) {
-            if retained.len() < MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES
-                || retained.contains_key(&(start, end))
-            {
-                retained.insert((start, end), width);
-            }
+        let Some(&width) = resolved.get(&start) else {
+            continue;
+        };
+        if retained.len() >= MAX_TRANSIENT_QUERY_RETAINED_COMPOSITION_ADVANCES
+            && !retained.contains_key(&(start, end))
+        {
+            evict_farthest_composition_advances(
+                retained,
+                viewport_anchor,
+                TRANSIENT_QUERY_EVICT_TARGET,
+            );
         }
+        retained.insert((start, end), width);
     }
-    retained
 }
 
 /// Drop parked advances for windows the accepted frame no longer has.
@@ -8588,31 +8615,37 @@ impl LayoutEngine {
                     "composition cache inputs"
                 );
             }
-            let seeded_composition_advances = self
+            let mut existing_cache = self
                 .retained_composition_advances
-                .get(&composition_window)
-                .filter(|cache| {
-                    cache.is_current_for(
-                        buf_id,
-                        composition_buffer_modiff,
-                        composition_overlay_modified_tick,
-                        composition_face_change_count,
-                        composition_display_vars,
-                        composition_window_display_table,
-                        composition_body_redisplay,
-                        composition_fontset_generation,
-                        composition_window_parameters_generation,
-                        composition_char_width_bits,
-                    )
-                })
-                .map(|cache| cache.advances.clone())
-                .unwrap_or_default();
+                .remove(&composition_window);
+            let existing_is_current = existing_cache.as_ref().is_some_and(|cache| {
+                cache.is_current_for(
+                    buf_id,
+                    composition_buffer_modiff,
+                    composition_overlay_modified_tick,
+                    composition_face_change_count,
+                    composition_display_vars,
+                    composition_window_display_table,
+                    composition_body_redisplay,
+                    composition_fontset_generation,
+                    composition_window_parameters_generation,
+                    composition_char_width_bits,
+                )
+            });
+            let empty_seeded = rustc_hash::FxHashMap::default();
+            let seeded_ref = if existing_is_current {
+                existing_cache
+                    .as_ref()
+                    .map_or(&empty_seeded, |cache| &cache.advances)
+            } else {
+                &empty_seeded
+            };
             let composition_resolve_started = std::time::Instant::now();
             let _composition_resolve_misses = layout_buffer.resolve_automatic_composition_advances(
                 evaluator,
                 buf_id,
                 resolve_start..resolve_end,
-                &seeded_composition_advances,
+                seeded_ref,
             );
             #[cfg(test)]
             {
@@ -8621,32 +8654,42 @@ impl LayoutEngine {
             tracing::debug!(
                 target: "neomacs_layout_engine::composition_resolver",
                 micros = composition_resolve_started.elapsed().as_micros() as u64,
-                seeded = seeded_composition_advances.len(),
+                seeded = seeded_ref.len(),
                 resolve_start,
                 resolve_end,
                 "composition resolve timing"
             );
             let resolved_advances = layout_buffer.resolved_automatic_composition_advances();
+            let window_buffer_id = evaluator
+                .frame_manager()
+                .get(frame_id)
+                .and_then(|frame| frame.find_window(window_id))
+                .and_then(|window| window.buffer_id());
             let preserve_foreign_buffer_cache = position_publication
                 == WindowPositionPublication::SynchronousQueryTextExtent
-                && self
-                    .retained_composition_advances
-                    .get(&composition_window)
-                    .is_some_and(|existing| existing.buffer_id != buf_id);
-            if !preserve_foreign_buffer_cache {
-                let retained_advances = if position_publication.is_transient_query() {
-                    merge_query_composition_advances(
+                && window_buffer_id != Some(buf_id);
+            if preserve_foreign_buffer_cache {
+                if let Some(existing) = existing_cache {
+                    self.retained_composition_advances
+                        .insert(composition_window, existing);
+                }
+            } else if position_publication.is_transient_query() && existing_is_current {
+                if let Some(mut existing) = existing_cache.take() {
+                    merge_query_composition_advances_in_place(
+                        &mut existing.advances,
                         layout_buffer.automatic_composition_span_ranges(),
                         &resolved_advances,
-                        &seeded_composition_advances,
-                    )
-                } else {
-                    retained_composition_advances_for_spans(
-                        layout_buffer.automatic_composition_span_ranges(),
-                        &resolved_advances,
-                        &seeded_composition_advances,
-                    )
-                };
+                        params.window_start.max(0) as usize,
+                    );
+                    self.retained_composition_advances
+                        .insert(composition_window, existing);
+                }
+            } else {
+                let retained_advances = retained_composition_advances_for_spans(
+                    layout_buffer.automatic_composition_span_ranges(),
+                    &resolved_advances,
+                    seeded_ref,
+                );
                 self.retained_composition_advances.insert(
                     composition_window,
                     RetainedCompositionAdvances {
