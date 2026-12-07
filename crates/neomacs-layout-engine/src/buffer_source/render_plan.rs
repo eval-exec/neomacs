@@ -1657,14 +1657,16 @@ impl BufferSourceOutputSetup {
                     above_bottom_margin && below_top_margin
                 };
                 let point_row_on_screen = match cursor_status {
-                    // The cursor snapshot is text-area relative. A settled
+                    // `output_emitter.phys_cursor().y` is window-top relative
+                    // (including any header/tab line height `text_top`), so the
+                    // text area spans `[text_top, visible_bottom]`. A settled
                     // tall row at window-absolute vpos 0 (no header-line above
                     // it) cannot be scrolled any higher (GNU xdisp.c:19333), so
                     // replay accepts it without forcing ReplayMispredicted.
                     TextWindowCursorPublishStatus::Published => {
                         output_emitter.phys_cursor().is_some_and(|cursor| {
-                            let rel_y = cursor.y as f32;
-                            ((cursor.y + cursor.height) as f32 <= geometry.text_height + 0.5
+                            let rel_y = (cursor.y as f32) - text_top;
+                            ((cursor.y + cursor.height) as f32 <= visible_bottom + 0.5
                                 && outside_scroll_margin(rel_y))
                                 || (cursor.row == 0
                                     && cursor.y >= 0
@@ -2167,8 +2169,10 @@ impl BufferSourceOutputSetup {
             // of the row reaching `window_box_height / 2`. `RetryPointIntoWindow`
             // clears `force_start` (matching `w->force_start = false` at :20725),
             // so this executes at most once and never mutates point during
-            // synchronous queries.
-            if !self.position_publication.is_synchronous_query()
+            // renderer-inert snapshots (hidden frames), inactive echo areas, or
+            // synchronous queries (`uses_exact_window_start()` / `retry_budget == 0`).
+            if retry_budget > 0
+                && !self.position_publication.uses_exact_window_start()
                 && let Some(point_charpos) = retry_plan
                     .forced_start_point_target()
                     .filter(|target| *target != tail_context.params.point_charpos().get())
