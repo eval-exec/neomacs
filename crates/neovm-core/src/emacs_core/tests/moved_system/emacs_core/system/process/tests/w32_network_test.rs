@@ -56,8 +56,7 @@ fn windows_network_unsupported_types_keep_gnu_error_precedence() {
                    (error error-data))"#,
         ));
         assert_eq!(
-            result,
-            r#"OK (error "Unsupported connection type")"#,
+            result, r#"OK (error "Unsupported connection type")"#,
             "{socket_type}"
         );
     }
