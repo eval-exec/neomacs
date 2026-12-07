@@ -2,6 +2,21 @@
 
 use crate::common::return_if_neovm_enable_oracle_proptest_not_set;
 
+#[cfg(target_os = "linux")]
+#[test]
+fn oracle_network_socket_option_os_error_preserves_gnu_error_data() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    crate::common::assert_oracle_parity_expect(
+        r#"(condition-case data
+               (make-network-process :name "issue944-error" :type 'datagram
+                :server t :family 'ipv4 :host 'local :service t :nodelay t :noquery t)
+             (error data))"#,
+        expect_test::expect![[
+            r#""OK (file-error \"Cannot set network option\" \"Protocol not available\" :nodelay t)""#
+        ]],
+    );
+}
+
 #[test]
 fn oracle_network_connection_type_error_precedes_invalid_name() {
     return_if_neovm_enable_oracle_proptest_not_set!();
