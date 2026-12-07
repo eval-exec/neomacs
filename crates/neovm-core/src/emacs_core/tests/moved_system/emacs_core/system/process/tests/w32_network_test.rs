@@ -64,15 +64,14 @@ fn windows_network_unsupported_types_keep_gnu_error_precedence() {
     }
 }
 
-/// Each constructor sets one of GNU's seven WinSock options explicitly.
-/// The setter then exercises the existing-socket path as well. Keeping
-/// these in one loop catches an advertised option with no backend handler.
+/// The six options WinSock accepts on TCP exercise constructor and setter.
+/// SO_BROADCAST is recognized but rejected by the TCP provider with an OS
+/// error, including when the setter's NO-ERROR argument is non-nil.
 #[cfg(windows)]
 #[test]
 fn windows_network_supported_options_work_in_constructor_and_setter() {
     crate::test_utils::init_test_tracing();
     for (option, value) in [
-        (":broadcast", "t"),
         (":dontroute", "t"),
         (":keepalive", "t"),
         (":linger", "0"),
@@ -97,6 +96,28 @@ fn windows_network_supported_options_work_in_constructor_and_setter() {
         ));
         assert_eq!(result, format!("OK (listen {value} t nil)"), "{option}");
     }
+    let result = eval_network_form(
+        r#"(let ((p nil))
+             (unwind-protect
+                 (list
+                  (condition-case data
+                      (make-network-process :name "issue944-broadcast-ctor"
+                       :server t :family 'ipv4 :host 'local :service t
+                       :broadcast t :noquery t)
+                    (file-error (list (car data) (nth 1 data) (nth 3 data) (nth 4 data))))
+                  (progn
+                    (setq p (make-network-process :name "issue944-broadcast-set"
+                             :server t :family 'ipv4 :host 'local :service t :noquery t))
+                    (condition-case data
+                        (set-network-process-option p :broadcast t t)
+                      (file-error (list (car data) (nth 1 data) (nth 3 data) (nth 4 data)))))
+                  (process-contact p :broadcast))
+               (if p (delete-process p))))"#,
+    );
+    assert_eq!(
+        result,
+        r#"OK ((file-error "Cannot set network option" :broadcast t) (file-error "Cannot set network option" :broadcast t) nil)"#
+    );
 }
 
 #[cfg(windows)]

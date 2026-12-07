@@ -2387,7 +2387,7 @@ pub fn signal_file_action_error_value(err: std::io::Error, action: &str, path: V
     get_file_errno_data(&err, action, vec![path])
 }
 
-fn signal_file_action_error_pair_values(
+pub(crate) fn signal_file_action_error_pair_values(
     err: std::io::Error,
     action: &str,
     left: Value,
