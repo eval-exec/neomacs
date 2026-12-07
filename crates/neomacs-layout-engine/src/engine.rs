@@ -5762,12 +5762,17 @@ impl LayoutEngine {
                 if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
                     continue;
                 }
-                // Probe-pass exclusion: a window that laid out <=1 enabled row
-                // is the scroll-off hazard (spec §4.1); never retain it as a
-                // clean reusable matrix. The mini-window is one row by nature,
-                // not by a probe (see Phase A).
-                if enabled_body + enabled_chrome <= 1
-                    && !(mini_windows_stand_still && is_mini_window)
+                // A window that laid out zero enabled rows cannot be replayed
+                // or skipped. Mini-windows are retained only when
+                // `mini_windows_stand_still` is enabled (see Phase A). Regular
+                // 1-row windows (empty or 1-line chrome-free buffers, or
+                // 1-row-tall windows) MUST be retained so `GnuNoRedisplaySkip`
+                // matches GNU `needs_no_redisplay` (`src/xdisp.c:14220`); the
+                // degenerate 1-row-tall scroll-off hazard is guarded in
+                // `window_source.rs`/`window_render.rs` (`max_rows <= 1`), and
+                // `RetainedWindowKey` rejects reuse whenever geometry grows.
+                if enabled_body + enabled_chrome == 0
+                    || (is_mini_window && !mini_windows_stand_still)
                 {
                     continue;
                 }
@@ -6099,12 +6104,15 @@ impl LayoutEngine {
         }
         self.last_frame_display_state = Some(sealed);
         // Acknowledge the chrome dirty flag for exactly the windows whose
-        // chrome this layout GENERATED — GNU's `mark_window_display_accurate_1`.
-        // A blanket clear (what P5.2(a) did, correct while nothing skipped)
-        // would now eat two kinds of outstanding flag: a window that skipped
-        // its chrome this frame, and every window on a frame this layout never
-        // visited.
+        // chrome this layout GENERATED or confirmed empty — GNU's
+        // `mark_window_display_accurate_1` (`src/xdisp.c:18371`). A blanket
+        // clear (what P5.2(a) did, correct while nothing skipped) would eat
+        // two kinds of outstanding flag: a window that skipped its chrome this
+        // frame, and every window on a frame this layout never visited.
         for (window_id, _) in self.pass_records.chrome_generation() {
+            evaluator.note_chrome_generated(neovm_core::window::WindowId(window_id as u64));
+        }
+        for window_id in self.pass_records.zero_chrome_acknowledged() {
             evaluator.note_chrome_generated(neovm_core::window::WindowId(window_id as u64));
         }
 

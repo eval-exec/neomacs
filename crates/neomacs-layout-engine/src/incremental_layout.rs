@@ -637,7 +637,7 @@ impl RetainedWindowKey {
 /// One window's retained layout, owned across cycles by `LayoutEngine`.
 ///
 /// Committed at the accepted `break` only — never on a retry-loop `continue`
-/// (mini/tab-bar resize) or a ≤1-row probe pass (the scroll-off hazard). Phase
+/// (mini/tab-bar resize), an exhaustion snapshot, or a zero-row pass. Phase
 /// 0a writes it; nothing reads it yet.
 #[derive(Clone, Debug)]
 pub struct RetainedWindowMatrix {

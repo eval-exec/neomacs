@@ -462,31 +462,65 @@ fn invisible_frame_and_one_row_window_marks_restore_idle_fast_exit() {
         "invisible-frame window mark must not disable idle fast-exit"
     );
 
-    // (b) Make w2 a <=1-row non-retained window (empty buffer, no mode-line ->
-    // enabled_body + enabled_chrome <= 1, so engine.rs skips retaining it in
-    // `retained_window_matrices`). Mark it, paint once, and confirm the next
-    // idle redisplay takes the fast-exit again.
+    // (b) Confirm both a 1-row zero-chrome editing window (now retained so
+    // `GnuNoRedisplaySkip` works on it) and a genuinely non-retained window
+    // (the minibuffer window with `mini_window_still` disabled) acknowledge
+    // pending redisplay marks on layout so the next idle redisplay takes the
+    // fast-exit again.
     eval.eval_str(
         r#"(save-current-buffer
              (set-buffer "*f4-b2*")
              (erase-buffer)
              (setq mode-line-format nil))"#,
     )
-    .expect("make b2 single-row non-retained");
+    .expect("make b2 single-row zero-chrome");
     let _ = b2;
+    struct RestoreMiniStill;
+    impl Drop for RestoreMiniStill {
+        fn drop(&mut self) {
+            crate::incremental_layout::set_mini_window_still_for_test(None);
+        }
+    }
+    crate::incremental_layout::set_mini_window_still_for_test(Some(false));
+    let _restore_mini_still = RestoreMiniStill;
     assert_eq!(
         run_counted_redisplay_pass(&mut eval, &engine, frame_id, true),
         1
     );
     let w2_disp = DisplayWindowId::new(w2.0 as i64);
     assert!(
-        !engine
+        engine
             .borrow()
             .retained_window_matrices
             .contains_key(&w2_disp),
-        "confirm w2 exercised the <=1-row non-retained path"
+        "single-row zero-chrome editing window is retained for GnuNoRedisplaySkip"
     );
     eval.gnu_mark_window_redisplay(w2);
+    assert_eq!(
+        run_counted_redisplay_pass(&mut eval, &engine, frame_id, false),
+        1,
+        "marked single-row editing window triggers one redisplay"
+    );
+    assert_eq!(
+        run_counted_redisplay_pass(&mut eval, &engine, frame_id, false),
+        0,
+        "single-row editing window mark was acknowledged so idle fast-exit returns"
+    );
+
+    let mini_wid = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|f| f.minibuffer_window)
+        .expect("minibuffer window");
+    let mini_disp = DisplayWindowId::new(mini_wid.0 as i64);
+    assert!(
+        !engine
+            .borrow()
+            .retained_window_matrices
+            .contains_key(&mini_disp),
+        "confirm minibuffer window exercised the non-retained path"
+    );
+    eval.gnu_mark_window_redisplay(mini_wid);
     assert_eq!(
         run_counted_redisplay_pass(&mut eval, &engine, frame_id, false),
         1,
@@ -632,5 +666,171 @@ fn identical_overlay_rebuild_reuses_body_while_matching_gnu_mode_line_scope() {
     assert!(
         engine.borrow().gnu_skipped_window_ids.contains(&w1_disp),
         "untouched w1 with display-when sites must take GnuNoRedisplaySkip"
+    );
+}
+
+/// Regression (LOCAL-ISSUES.md:1463): windows with all chrome formats `nil`
+/// (including multi-line, 1-line, empty, and 1-row-tall windows) must
+/// acknowledge `chrome_dirty` on layout (GNU `mark_window_display_accurate_1`,
+/// `src/xdisp.c:18371`) and retain their matrix so `GnuNoRedisplaySkip` skips
+/// them when another buffer changes default `header-line-format` /
+/// `mode-line-format` / `tab-line-format`.
+#[test]
+fn zero_chrome_and_single_row_windows_take_gnu_no_redisplay_skip() {
+    let (mut eval, frame_id, _w1, w2, _b1, _b2) = split_two_window_eval();
+    let w2_disp = DisplayWindowId::new(w2.0 as i64);
+    let engine = Rc::new(RefCell::new(
+        crate::font::metrics::test_catalog::layout_engine(),
+    ));
+
+    // Also attach `set-buffer-redisplay` to `mode-line-format` as `lisp/frame.el` does.
+    eval.eval_str(
+        r#"(progn
+             (add-variable-watcher 'mode-line-format (symbol-function 'set-buffer-redisplay))
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (kill-local-variable 'mode-line-format)
+               (kill-local-variable 'header-line-format)
+               (kill-local-variable 'tab-line-format))
+             (save-current-buffer
+               (set-buffer "*f4-b2*")
+               (kill-local-variable 'mode-line-format)
+               (kill-local-variable 'header-line-format)
+               (kill-local-variable 'tab-line-format))
+             (set-default 'mode-line-format nil)
+             (set-default 'header-line-format nil)
+             (set-default 'tab-line-format nil))"#,
+    )
+    .expect("clear all chrome formats");
+
+    // 1. Multi-line zero-chrome w2 acknowledges chrome_dirty and skips on set-default HL.
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+    assert!(
+        !eval.chrome_dirty().is_dirty(w2),
+        "laid-out zero-chrome w2 must clear chrome_dirty (GNU mark_window_display_accurate_1)"
+    );
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-hl1 0 f4u-hl2 0)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (set-default 'header-line-format
+                            '((:eval (progn
+                                       (if (eq (current-buffer) (get-buffer "*f4-b1*"))
+                                           (setq f4u-hl1 (1+ f4u-hl1))
+                                         (setq f4u-hl2 (1+ f4u-hl2)))
+                                       " HL "))))))"#,
+    )
+    .expect("set-default header-line-format from b1");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-hl1"), 1);
+    assert_eq!(
+        counter(&mut eval, "f4u-hl2"),
+        0,
+        "zero-chrome multi-line w2 must skip default header-line-format from b1"
+    );
+    assert!(
+        engine.borrow().gnu_skipped_window_ids.contains(&w2_disp),
+        "zero-chrome multi-line w2 must take GnuNoRedisplaySkip"
+    );
+
+    // 2. (force-mode-line-update t) wakes zero-chrome w2.
+    eval.eval_str("(progn (setq f4u-hl1 0 f4u-hl2 0) (force-mode-line-update t))")
+        .expect("force-mode-line-update t");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-hl1"), 1);
+    assert_eq!(counter(&mut eval, "f4u-hl2"), 1);
+
+    // 3. Empty buffer and 1-line no-newline buffer with zero chrome are retained and skipped.
+    for (label, text, var) in [
+        ("empty-hl", "", "header-line-format"),
+        ("empty-ml", "", "mode-line-format"),
+        ("one-line-hl", "only-line", "header-line-format"),
+        ("one-line-ml", "only-line", "mode-line-format"),
+    ] {
+        eval.eval_str(&format!(
+            r#"(progn
+                 (set-default 'header-line-format nil)
+                 (set-default 'mode-line-format nil)
+                 (set-default 'tab-line-format nil)
+                 (save-current-buffer
+                   (set-buffer "*f4-b2*")
+                   (erase-buffer)
+                   (insert {text:?})
+                   (goto-char (point-min)))
+                 (force-mode-line-update t))"#
+        ))
+        .expect("reset single-row zero-chrome case");
+        run_redisplay_pass(&mut eval, &engine, frame_id, true);
+        assert!(
+            engine
+                .borrow()
+                .retained_window_matrices
+                .contains_key(&w2_disp),
+            "{label}: 1-row zero-chrome editing window must be retained"
+        );
+        assert!(
+            !eval.chrome_dirty().is_dirty(w2),
+            "{label}: zero-chrome w2 must clear chrome_dirty"
+        );
+        eval.eval_str(&format!(
+            r#"(progn
+                 (setq f4u-hl1 0 f4u-hl2 0)
+                 (save-current-buffer
+                   (set-buffer "*f4-b1*")
+                   (set-default '{var}
+                                '((:eval (progn
+                                           (if (eq (current-buffer) (get-buffer "*f4-b1*"))
+                                               (setq f4u-hl1 (1+ f4u-hl1))
+                                             (setq f4u-hl2 (1+ f4u-hl2)))
+                                           " C "))))))"#
+        ))
+        .expect("set-default chrome from b1");
+        run_redisplay_pass(&mut eval, &engine, frame_id, false);
+        assert_eq!(counter(&mut eval, "f4u-hl1"), 1, "{label}: w1 evaluated");
+        assert_eq!(
+            counter(&mut eval, "f4u-hl2"),
+            0,
+            "{label}: w2 must be skipped"
+        );
+        assert!(
+            engine.borrow().gnu_skipped_window_ids.contains(&w2_disp),
+            "{label}: w2 must take GnuNoRedisplaySkip"
+        );
+    }
+
+    // 4. Sibling `:eval` calling `(force-mode-line-update t)` mid-pass wakes zero-chrome w2.
+    eval.eval_str(
+        r#"(progn
+             (set-default 'header-line-format nil)
+             (set-default 'mode-line-format nil)
+             (force-mode-line-update t))"#,
+    )
+    .expect("reset before sibling wake");
+    run_redisplay_pass(&mut eval, &engine, frame_id, true);
+    eval.eval_str(
+        r#"(progn
+             (setq f4u-hl1 0 f4u-hl2 0 f4u-wake-once t)
+             (save-current-buffer
+               (set-buffer "*f4-b1*")
+               (set-default 'header-line-format
+                            '((:eval (progn
+                                       (if (eq (current-buffer) (get-buffer "*f4-b1*"))
+                                           (progn
+                                             (setq f4u-hl1 (1+ f4u-hl1))
+                                             (if f4u-wake-once
+                                                 (progn
+                                                   (setq f4u-wake-once nil)
+                                                   (force-mode-line-update t))))
+                                         (setq f4u-hl2 (1+ f4u-hl2)))
+                                       " HLW "))))))"#,
+    )
+    .expect("arm sibling wake on zero-chrome w2");
+    run_redisplay_pass(&mut eval, &engine, frame_id, false);
+    assert_eq!(counter(&mut eval, "f4u-hl1"), 1);
+    assert_eq!(
+        counter(&mut eval, "f4u-hl2"),
+        1,
+        "mid-pass sibling force-mode-line-update must wake zero-chrome w2"
     );
 }

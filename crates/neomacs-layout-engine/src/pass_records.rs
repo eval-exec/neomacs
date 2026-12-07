@@ -11,23 +11,33 @@
 use crate::display_row::measured_state::WindowChromeKind;
 use crate::display_status_line::ChromeGenerationRecord;
 use crate::incremental_layout::chrome_memo::ChromeRowFingerprint;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
 /// Records produced by one presentation pass, read at its commit.
 #[derive(Default)]
 pub(crate) struct PassRecords {
     chrome_generation: FxHashMap<i64, ChromeGenerationRecord>,
+    /// Windows that ran chrome layout with zero active chrome rows
+    /// (`mode-line-format`, `header-line-format`, and `tab-line-format` all
+    /// inactive) while `chrome_dirty` was set. Kept separate from
+    /// `chrome_generation` so `last_pass_generated_chrome_for` still reports
+    /// only actual status-line generation while frame commit acknowledges
+    /// `chrome_dirty` per GNU `mark_window_display_accurate_1`
+    /// (`src/xdisp.c:18371`).
+    zero_chrome_acknowledged: FxHashSet<i64>,
     fingerprints: FxHashMap<i64, Vec<ChromeRowFingerprint>>,
 }
 
 impl PassRecords {
     pub(crate) fn reset_chrome_generation(&mut self) {
         self.chrome_generation.clear();
+        self.zero_chrome_acknowledged.clear();
     }
 
     pub(crate) fn reset_fingerprints(&mut self) {
         self.fingerprints.clear();
+        self.zero_chrome_acknowledged.clear();
     }
 
     /// Record that `window_id`'s chrome generated this layout, and whether it
@@ -38,6 +48,12 @@ impl PassRecords {
         entry.uses_column |= uses_column;
     }
 
+    /// Record that `window_id` completed chrome layout with zero chrome rows
+    /// while `chrome_dirty` was pending, so commit clears its dirty flag.
+    pub(crate) fn record_zero_chrome_acknowledged(&mut self, window_id: i64) {
+        self.zero_chrome_acknowledged.insert(window_id);
+    }
+
     /// The windows whose chrome was generated this layout, with what they
     /// established. Read once at layout commit.
     pub(crate) fn chrome_generation(&self) -> Vec<(i64, ChromeGenerationRecord)> {
@@ -45,6 +61,12 @@ impl PassRecords {
             .iter()
             .map(|(window_id, record)| (*window_id, *record))
             .collect()
+    }
+
+    /// The zero-chrome windows whose pending `chrome_dirty` flag was serviced
+    /// on the accepted attempt.
+    pub(crate) fn zero_chrome_acknowledged(&self) -> Vec<i64> {
+        self.zero_chrome_acknowledged.iter().copied().collect()
     }
 
     /// Whether `window_id` generated chrome during the last layout pass.

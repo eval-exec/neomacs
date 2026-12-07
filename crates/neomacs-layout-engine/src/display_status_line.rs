@@ -620,7 +620,29 @@ impl<'face, 'params> WindowChromeRowsRenderRequest<'face, 'params> {
                 WindowChromeKind::ModeLine,
             ]
         };
-        self.render_in_order(state, &row_order)
+        let window_id = self.params.window_id;
+        let has_no_chrome = self.params.tab_line_height <= 0.0
+            && self.params.header_line_height <= 0.0
+            && self.params.mode_line_height <= 0.0;
+        let outcome = self.render_in_order(state, &row_order);
+        // When a non-skipped window has all chrome formats inactive, none of
+        // the format evaluators above ran, yet GNU `mark_window_display_accurate_1`
+        // (`src/xdisp.c:18371`) still clears `w->update_mode_line`. Record the
+        // acknowledgment only when `chrome_dirty` was pending for this window so
+        // an already-clean zero-chrome window cannot swallow a later sibling's
+        // mid-pass `(force-mode-line-update t)`.
+        if has_no_chrome
+            && matches!(outcome, WindowChromeRowsRenderOutcome::Rendered { .. })
+            && state
+                .evaluator
+                .chrome_dirty()
+                .is_dirty(WindowId(window_id as u64))
+        {
+            state
+                .pass_records
+                .record_zero_chrome_acknowledged(window_id);
+        }
+        outcome
     }
 
     /// GNU pos_visible_p measures mode, tab, header before start_display,

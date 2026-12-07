@@ -58,6 +58,7 @@
 (defvar wskip-tl2 0)
 (defvar wskip-ml1 0)
 (defvar wskip-ml2 0)
+(defvar wskip-wh2 0)
 (defvar wskip-wake-once nil)
 
 (defun wskip-reset-counts ()
@@ -519,7 +520,96 @@
                             :ml (list wskip-ml1 wskip-ml2)
                             :hh (list (window-header-line-height w1)
                                       (window-header-line-height w2)))
-                      res)))))
+                      res)
+
+                ;; Case 27: zero-chrome multi-line w2 (mode-line-format nil,
+                ;; header-line-format nil, tab-line-format nil) must still skip
+                ;; when b1 sets default header-line-format (LOCAL-ISSUES:1463).
+                (let ((old-ml (default-value 'mode-line-format)))
+                  (unwind-protect
+                      (progn
+                        (with-current-buffer b1
+                          (kill-local-variable 'mode-line-format)
+                          (kill-local-variable 'header-line-format)
+                          (kill-local-variable 'tab-line-format))
+                        (with-current-buffer b2
+                          (kill-local-variable 'mode-line-format)
+                          (kill-local-variable 'header-line-format)
+                          (kill-local-variable 'tab-line-format))
+                        (setq-default mode-line-format nil)
+                        (setq-default header-line-format nil)
+                        (setq-default tab-line-format nil)
+                        (force-mode-line-update t)
+                        (redisplay t)
+                        (wskip-reset-counts)
+                        (with-current-buffer b1
+                          (setq-default header-line-format
+                                        '((:eval (progn
+                                                   (if (eq (current-buffer)
+                                                           (get-buffer "*wskip-b1*"))
+                                                       (setq wskip-hl1 (1+ wskip-hl1))
+                                                     (setq wskip-hl2 (1+ wskip-hl2)))
+                                                   " HL-ZC ")))))
+                        (redisplay)
+                        (push (list :zero-chrome-multi-line-hl
+                                    :hl (list wskip-hl1 wskip-hl2))
+                              res)
+
+                        ;; Case 28: zero-chrome empty buffer in w2 (1 body row,
+                        ;; 0 chrome rows) must still retain & skip on setq-default HL.
+                        (setq-default header-line-format nil)
+                        (with-current-buffer b2 (erase-buffer))
+                        (force-mode-line-update t)
+                        (redisplay t)
+                        (wskip-reset-counts)
+                        (with-current-buffer b1
+                          (setq-default header-line-format
+                                        '((:eval (progn
+                                                   (if (eq (current-buffer)
+                                                           (get-buffer "*wskip-b1*"))
+                                                       (setq wskip-hl1 (1+ wskip-hl1))
+                                                     (setq wskip-hl2 (1+ wskip-hl2)))
+                                                   " HL-EMPTY ")))))
+                        (redisplay)
+                        (push (list :zero-chrome-empty-hl
+                                    :hl (list wskip-hl1 wskip-hl2))
+                              res)
+
+                        ;; Case 29: 1-row-tall zero-chrome w2 with display (when ...)
+                        ;; must still retain & skip on setq-default HL from b1.
+                        (let ((window-min-height 1))
+                          (setq wskip-wh2 0)
+                          (setq-default header-line-format nil)
+                          (with-current-buffer b2
+                            (erase-buffer)
+                            (insert "ab\ncd\nef\n")
+                            (goto-char (point-min))
+                            (put-text-property
+                             1 3 'display
+                             '(when (progn (setq wskip-wh2 (1+ wskip-wh2)) t) . "XX")))
+                          (select-window w1)
+                          (delete-other-windows)
+                          (let ((w2-1r (split-window-below -1)))
+                            (set-window-buffer w2-1r b2)
+                            (force-mode-line-update t)
+                            (redisplay t)
+                            (wskip-reset-counts)
+                            (setq wskip-wh2 0)
+                            (with-current-buffer b1
+                              (setq-default header-line-format
+                                            '((:eval (progn
+                                                       (if (eq (current-buffer)
+                                                               (get-buffer "*wskip-b1*"))
+                                                           (setq wskip-hl1 (1+ wskip-hl1))
+                                                         (setq wskip-hl2 (1+ wskip-hl2)))
+                                                       " HL-1R ")))))
+                            (redisplay)
+                            (push (list :zero-chrome-one-row-tall-when
+                                        :w2-h (window-body-height w2-1r)
+                                        :hl (list wskip-hl1 wskip-hl2)
+                                        :wh2 wskip-wh2)
+                                  res))))
+                    (setq-default mode-line-format old-ml)))))))
       (setq-default header-line-format old-hl)
       (setq-default tab-line-format old-tl)
       (setq-default truncate-lines old-tr))
