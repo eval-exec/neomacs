@@ -22,6 +22,9 @@ mod child_frame_sizing;
 #[path = "clatter_notification.rs"]
 mod clatter_notification;
 
+#[path = "clear_face_cache_font_survival.rs"]
+mod clear_face_cache_font_survival;
+
 #[path = "close_confirmation.rs"]
 mod close_confirmation;
 
