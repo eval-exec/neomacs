@@ -8,7 +8,7 @@
 //! an inherent impl on a type defined here after the crate move).
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, Ordering as AtomicOrdering};
 
 use crate::heap_types::LispString;
 use crate::tagged::value::ValueKind;
@@ -94,6 +94,12 @@ pub struct LazyGnuCode {
     /// before it runs the instructions. Unlike the set-once cells above it can
     /// be overwritten, by a newer generation's answer.
     pub(crate) owner_admission: AtomicU8,
+    /// Memoized escape class for an unadmitted GNU byte-code body, stamped
+    /// with the same [`OwnerAdmissionGeneration`] as `owner_admission`: `0` =
+    /// never computed, else `((generation as u16) << 8) | (class_u8 as u16)`.
+    /// Fits in the trailing padding after `owner_admission` (`#[repr(C)]`, zero
+    /// size growth). Stored with `Release`, loaded with `Acquire`.
+    pub(crate) owner_escape_class: AtomicU16,
 }
 
 /// The generation of the upper owner-local admission policy a memoized
@@ -143,6 +149,7 @@ impl LazyGnuCode {
             iterative_admission: OnceLock::new(),
             nmjit_ssa_memo: std::sync::atomic::AtomicU8::new(Self::NMJIT_SSA_MEMO_UNKNOWN),
             owner_admission: AtomicU8::new(0),
+            owner_escape_class: AtomicU16::new(0),
         }
     }
 
@@ -246,6 +253,26 @@ impl LazyGnuCode {
     ) {
         self.owner_admission
             .store(generation.stamp(admitted), AtomicOrdering::Release);
+    }
+
+    /// SEAL read: the memoized escape-class tag (`TicketEscapeClass as u8`)
+    /// for an unadmitted body computed under `generation`, or `None` when not
+    /// yet computed or computed under another generation.
+    #[inline]
+    #[doc(hidden)]
+    pub fn peek_owner_escape_class(&self, generation: OwnerAdmissionGeneration) -> Option<u8> {
+        let stamp = self.owner_escape_class.load(AtomicOrdering::Acquire);
+        ((stamp >> 8) == u16::from(generation.get())).then_some((stamp & 0xFF) as u8)
+    }
+
+    /// Store the memoized escape-class tag (`TicketEscapeClass as u8`) for an
+    /// unadmitted body under `generation`.
+    #[inline]
+    #[doc(hidden)]
+    pub fn store_owner_escape_class(&self, generation: OwnerAdmissionGeneration, class_tag: u8) {
+        let stamp = (u16::from(generation.get()) << 8) | u16::from(class_tag);
+        self.owner_escape_class
+            .store(stamp, AtomicOrdering::Release);
     }
 
     /// Layout pin. The field stays `pub(crate)`.

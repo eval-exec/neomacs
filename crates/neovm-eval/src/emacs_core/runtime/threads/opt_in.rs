@@ -138,8 +138,24 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
 /// The headline metric of PARALLEL-DEFAULT §3.2. Keys: `:tickets-granted`,
 /// `:ticket-hold-ns-total`, `:ticket-hold-ns-max`, `:ticket-hold-buckets`
 /// (a 7-vector: `<= 10us, <= 100us, <= 1ms, <= 10ms, <= 100ms, <= 1s, > 1s`),
-/// `:world-turns-lent`, `:owner-local-dispatches`, `:escapes`, and
-/// `:turn-free-share` (a float, or nil when nothing was dispatched).
+/// `:world-turns-lent`, `:owner-local-dispatches`, `:escapes`,
+/// `:turn-free-share` (a float, or nil when nothing was dispatched),
+/// `:owner-run-ns-total`, `:escape-class-counts`, `:escape-class-ns-total`,
+/// `:escape-class-wait-ns-total`, `:escape-class-hold-ns-total`, and
+/// `:unadmitted-callee-escapes`.
+///
+/// Notes on escape-attribution fields:
+/// - `:escape-class-wait-ns-total` is keeper ticket wait-to-grant time
+///   (`RequestToGrant` on ticketed escapes; `request_turn_rootless` wait on
+///   `:host-route`; `0` on entry refusals).
+/// - `:escape-class-hold-ns-total` is active escape time excluding wait-to-grant
+///   and any nested detached parks/host-routes (covers book-close, root build,
+///   receive, reattach, attached execution, detach/give-back, enter-running).
+/// - `:escape-class-ns-total` is derived in the snapshot as `wait + hold`.
+/// - `:host-route` and whole-body entry refusals are attributed in
+///   `:escape-class-*` without incrementing VM `:escapes`.
+/// - Counters use lock-free `Relaxed` atomics: mid-run snapshots across active
+///   owners are approximate; post-`thread-join` snapshots are exact.
 /// Neomacs-only; GNU has no parallel era.
 #[doc(hidden)]
 pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> EvalResult {

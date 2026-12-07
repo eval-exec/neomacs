@@ -320,12 +320,24 @@ pub(crate) fn classify_subr_name(name: &str) -> TicketEscapeClass {
     }
 }
 
-/// Inspect a byte-code function that was not admitted to owner-local execution
-/// and return the dominant domain class among its non-admitted opcodes.
+#[cfg(test)]
+static BYTECODE_ESCAPE_CLASS_SCANS_FOR_TEST: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn bytecode_escape_class_scans_for_test() -> u64 {
+    BYTECODE_ESCAPE_CLASS_SCANS_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Scan decoded instructions of an unadmitted byte-code function and return
+/// the dominant domain class among its non-admitted opcodes.
 #[cold]
-fn classify_bytecode_unadmitted(bc: &ByteCodeFunction) -> TicketEscapeClass {
-    let ops = ready_bytecode_ops(bc).unwrap_or_else(|| bc.ops());
-    let constants = bc.constants().as_slice();
+pub(crate) fn classify_bytecode_ops_unadmitted(
+    ops: &[Op],
+    constants: &[Value],
+) -> TicketEscapeClass {
+    #[cfg(test)]
+    BYTECODE_ESCAPE_CLASS_SCANS_FOR_TEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut best = TicketEscapeClass::OtherWorld;
     let mut best_rank = 0u8;
     for op in ops {
@@ -341,6 +353,29 @@ fn classify_bytecode_unadmitted(bc: &ByteCodeFunction) -> TicketEscapeClass {
         }
     }
     best
+}
+
+/// Inspect a byte-code function that was not admitted to owner-local execution
+/// and return the dominant domain class among its non-admitted opcodes.
+///
+/// Cached per `ByteCodeFunction` in `LazyGnuCode::owner_escape_class` keyed by
+/// `owner_admission_policy()`, so repeated calls to the same unadmitted callee
+/// are O(1) (one Acquire load, zero body scan while holding the ticket).
+#[cold]
+fn classify_bytecode_unadmitted(bc: &ByteCodeFunction) -> TicketEscapeClass {
+    let policy_gen = crate::emacs_core::eval::parallel_exec::owner_ports::owner_admission_policy();
+    if let Some(lazy) = bc.lazy_gnu_code().as_ref()
+        && let Some(tag) = lazy.peek_owner_escape_class(policy_gen)
+        && let Some(class) = TicketEscapeClass::from_u8(tag)
+    {
+        return class;
+    }
+    let ops = ready_bytecode_ops(bc).unwrap_or_else(|| bc.ops());
+    let class = classify_bytecode_ops_unadmitted(ops, bc.constants().as_slice());
+    if let Some(lazy) = bc.lazy_gnu_code().as_ref() {
+        lazy.store_owner_escape_class(policy_gen, class as u8);
+    }
+    class
 }
 
 /// Classify a call-site escape while attached to `ctx` under a ticket.

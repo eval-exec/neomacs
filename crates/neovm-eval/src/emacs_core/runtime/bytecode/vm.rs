@@ -2827,6 +2827,11 @@ pub struct Vm<'a> {
     /// Dispatches that ended up escaping to a ticket (subtracted on flush so
     /// `owner_local_dispatches` counts only turn-free opcodes, matching `VmExec`).
     owner_escaped_dispatches: u64,
+    /// Local dispatch sequence number of the last opcode charged to
+    /// `owner_escaped_dispatches`, so a single dispatched opcode that takes a
+    /// ticket twice (e.g. `vm_try!` or serial `Op::Call` followed by
+    /// `resume_flow!` on a signaled error) is subtracted at most once.
+    owner_last_escaped_dispatch: u64,
     owner_escapes: u64,
     /// Owner mode's one-entry call cache (S2b); never read or written by
     /// Main's monomorph.
@@ -3318,6 +3323,7 @@ impl<'a> Vm<'a> {
             owner_attached: false,
             owner_dispatches: 0,
             owner_escaped_dispatches: 0,
+            owner_last_escaped_dispatch: 0,
             owner_escapes: 0,
             owner_recent_call: None,
         }
@@ -3385,6 +3391,7 @@ impl<'a> Vm<'a> {
         carried: &R,
         attribution: crate::emacs_core::eval::parallel_entry::driver_core::EscapeAttribution,
         counts_as_retry: bool,
+        dispatch_seq: u64,
     ) {
         // Idempotent: a path that took the ticket early (an allocating cold
         // arm before its nonlocal flow) is not counted or requested twice.
@@ -3392,8 +3399,10 @@ impl<'a> Vm<'a> {
             return;
         }
         self.owner_escapes += 1;
-        if !counts_as_retry {
+        if !counts_as_retry && dispatch_seq != 0 && self.owner_last_escaped_dispatch != dispatch_seq
+        {
             self.owner_escaped_dispatches += 1;
+            self.owner_last_escaped_dispatch = dispatch_seq;
         }
         if let Some(port) = &mut self.owner {
             let mut values = Vec::new();
@@ -3410,6 +3419,7 @@ impl<'a> Vm<'a> {
     >(
         &mut self,
         carried: &R,
+        dispatch_seq: u64,
     ) {
         use crate::emacs_core::eval::parallel_entry::driver_core::{
             EscapeAttribution, TicketEscapeClass,
@@ -3418,6 +3428,7 @@ impl<'a> Vm<'a> {
             carried,
             EscapeAttribution::per_op(TicketEscapeClass::OtherWorld),
             false,
+            dispatch_seq,
         );
     }
 
@@ -3439,6 +3450,7 @@ impl<'a> Vm<'a> {
             carried,
             EscapeAttribution::per_op(TicketEscapeClass::OtherWorld),
             true,
+            0,
         );
     }
 
@@ -3451,6 +3463,7 @@ impl<'a> Vm<'a> {
         carried: &R,
         op: Option<&Op>,
         constants: &[Value],
+        dispatch_seq: u64,
     ) {
         use crate::emacs_core::eval::parallel_entry::driver_core::{
             EscapeAttribution, TicketEscapeClass,
@@ -3459,7 +3472,12 @@ impl<'a> Vm<'a> {
         let class = op.map_or(TicketEscapeClass::OtherWorld, |op| {
             classify_opcode_escape(op, constants)
         });
-        self.owner_ticket_begin_attributed(carried, EscapeAttribution::per_op(class), false);
+        self.owner_ticket_begin_attributed(
+            carried,
+            EscapeAttribution::per_op(class),
+            false,
+            dispatch_seq,
+        );
     }
 
     #[cold]
@@ -3560,9 +3578,17 @@ impl<'a> Vm<'a> {
     fn owner_flush_counters(&mut self) {
         let dispatches = std::mem::take(&mut self.owner_dispatches);
         let escaped_dispatches = std::mem::take(&mut self.owner_escaped_dispatches);
+        self.owner_last_escaped_dispatch = 0;
         let escapes = std::mem::take(&mut self.owner_escapes);
+        debug_assert!(
+            escaped_dispatches <= dispatches,
+            "owner_escaped_dispatches ({escaped_dispatches}) exceeded owner_dispatches ({dispatches})"
+        );
+        let turn_free = dispatches
+            .checked_sub(escaped_dispatches)
+            .expect("owner_escaped_dispatches exceeded owner_dispatches");
         if let Some(port) = &mut self.owner {
-            port.note_run(dispatches.saturating_sub(escaped_dispatches), escapes);
+            port.note_run(turn_free, escapes);
         }
     }
 
@@ -6574,7 +6600,7 @@ impl<'a> Vm<'a> {
                     // request holds nothing else outside the published prefix.
                     // An exit leaves the owner attached; a resume gives it back.
                     if OWNER {
-                        self.owner_ticket_begin(&());
+                        self.owner_ticket_begin(&(), owner_dispatches);
                     }
                     let flow: Flow = $flow;
                     match self.resume_flow_out_of_line(
@@ -6648,7 +6674,7 @@ impl<'a> Vm<'a> {
                             // Owner mode: `Return` popped VALUE off the
                             // published prefix; the request carries it.
                             if OWNER {
-                                self.owner_ticket_begin(&value);
+                                self.owner_ticket_begin(&value, owner_dispatches);
                             }
                             match self.complete_interpreter_frame_chain(
                                 callers,
@@ -6744,6 +6770,7 @@ impl<'a> Vm<'a> {
                             &(),
                             ops.get(pc_local.saturating_sub(1)),
                             func.constants().as_slice(),
+                            owner_dispatches,
                         );
                     }
                     let result = $expr;
@@ -7580,7 +7607,7 @@ impl<'a> Vm<'a> {
                                     owner_arm_tickets_for_test::DEPTH
                                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                     publish_phase!();
-                                    self.owner_ticket_begin(&callee_held[..]);
+                                    self.owner_ticket_begin(&callee_held[..], owner_dispatches);
                                     rejoin_phase_raw!();
                                 }
                                 match self.check_live_bytecode_call_depth() {
@@ -7652,7 +7679,7 @@ impl<'a> Vm<'a> {
                                     owner_arm_tickets_for_test::BUDGET
                                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                     publish_phase!();
-                                    self.owner_ticket_begin(&[callee_value][..]);
+                                    self.owner_ticket_begin(&[callee_value][..], owner_dispatches);
                                     rejoin_phase_raw!();
                                 }
                                 let flow = self.reject_bytecode_frame_for_budget(backtrace);
@@ -7794,7 +7821,7 @@ impl<'a> Vm<'a> {
                                 None => {
                                     self.owner_note_call_escape(escape);
                                     publish_phase!();
-                                    self.owner_ticket_begin(&[func_val][..]);
+                                    self.owner_ticket_begin(&[func_val][..], owner_dispatches);
                                     self.owner_attribute_call_escape(func_val, escape);
                                     let outcome =
                                         self.owner_serial_stack_call(func_val, args_start, n);

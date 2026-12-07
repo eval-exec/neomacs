@@ -969,11 +969,19 @@ fn host_route_escapes_are_attributed_in_parallel_stats() {
         stats.escape_class_count[hr], 3,
         "clipboard set + clipboard get + display reset = 3 HostRoute hops: {stats:?}"
     );
-    assert!(stats.escape_class_ns_total[hr] > 0, "{stats:?}");
-    assert_eq!(
-        stats.escape_class_ns_total[hr],
-        stats.escape_class_wait_ns_total[hr] + stats.escape_class_hold_ns_total[hr],
-        "{stats:?}"
+    assert!(
+        stats.escape_class_wait_ns_total[hr] > 0,
+        "HostRoute re-grant wait must be > 0: {stats:?}"
+    );
+    assert!(
+        stats.escape_class_hold_ns_total[hr] > 0,
+        "HostRoute active/settlement duration must be > 0: {stats:?}"
+    );
+    let class_ns_sum: u64 = stats.escape_class_ns_total.iter().sum();
+    assert!(
+        class_ns_sum <= stats.owner_run_ns_total,
+        "sum of escape_class_ns_total ({class_ns_sum}) must not exceed owner_run_ns_total ({}): {stats:?}",
+        stats.owner_run_ns_total
     );
     let plist_hr = ctx
         .eval_str(
@@ -983,11 +991,70 @@ fn host_route_escapes_are_attributed_in_parallel_stats() {
                     (w (plist-get s :escape-class-wait-ns-total))
                     (h (plist-get s :escape-class-hold-ns-total)))
                (list (plist-get c :host-route)
-                     (> (plist-get ns :host-route) 0)
+                     (> (plist-get w :host-route) 0)
+                     (> (plist-get h :host-route) 0)
                      (= (plist-get ns :host-route)
                         (+ (plist-get w :host-route) (plist-get h :host-route)))))",
         )
         .expect("neomacs-parallel-stats plist check");
-    assert_eq!(print_value(&plist_hr), "(3 t t)");
+    assert_eq!(print_value(&plist_hr), "(3 t t t)");
+    ctx.green_teardown();
+}
+
+#[test]
+fn nested_host_route_and_mutex_park_are_not_double_counted_in_enclosing_escape() {
+    use crate::emacs_core::eval::parallel_entry::driver_core::TicketEscapeClass;
+    let _watchdog = Watchdog::arm("nested_host_route_and_mutex_park_accounting");
+    let (mut ctx, _recorded) = hosted_parallel();
+
+    // Parallel owner runs an unadmitted body (enclosing escape) that:
+    // 1. Waits ~25 ms parked on a mutex held by Main (detached during wait),
+    // 2. Performs 3 routed DisplayHost calls (clipboard set/get + display reset).
+    let result = ctx
+        .eval_str(
+            "(progn
+               (setq acc-mtx (make-mutex \"acc-mtx\")
+                     acc-waiting nil)
+               (mutex-lock acc-mtx)
+               (let* ((th (neomacs-make-parallel-thread
+                            (lambda ()
+                              (setq acc-waiting t)
+                              (mutex-lock acc-mtx)
+                              (unwind-protect
+                                  (list (p1-test-clipboard-roundtrip)
+                                        (p1-test-display-reset))
+                                (mutex-unlock acc-mtx)))
+                            \"acc-nested\"))
+                      (is-par (neomacs-thread-parallel-p th)))
+                 (while (null acc-waiting)
+                   (thread-yield))
+                 (sleep-for 0.025)
+                 (mutex-unlock acc-mtx)
+                 (list is-par (thread-join th))))",
+        )
+        .expect("nested mutex park + routed host calls must complete");
+    assert_eq!(print_value(&result), "(t (\"from-parallel-owner\" t))");
+
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era has turn stats");
+    let hr = TicketEscapeClass::HostRoute as usize;
+    let ow = TicketEscapeClass::OtherWorld as usize;
+    assert_eq!(stats.escape_class_count[hr], 3, "{stats:?}");
+    let class_ns_sum: u64 = stats.escape_class_ns_total.iter().sum();
+    assert!(
+        class_ns_sum <= stats.owner_run_ns_total,
+        "sum of escape_class_ns_total ({class_ns_sum}) must not exceed owner_run_ns_total ({}) when HostRoute is nested inside an escape: {stats:?}",
+        stats.owner_run_ns_total
+    );
+    // The owner spent >= 25 ms detached in mutex-lock; the enclosing escape's
+    // hold/total time must subtract detached park time rather than charging
+    // the 25 ms sleep as ticket-held work.
+    assert!(
+        stats.escape_class_hold_ns_total[ow] + 15_000_000 <= stats.owner_run_ns_total,
+        "enclosing OtherWorld hold ({}) must exclude the ~25 ms detached mutex-lock wait (owner_run_ns_total={}): {stats:?}",
+        stats.escape_class_hold_ns_total[ow],
+        stats.owner_run_ns_total
+    );
     ctx.green_teardown();
 }

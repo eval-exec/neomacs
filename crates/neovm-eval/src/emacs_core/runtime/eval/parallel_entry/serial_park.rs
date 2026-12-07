@@ -824,6 +824,12 @@ pub(super) struct SerialRebindState<'g, 'p, G: LendGuard, P: KeeperPort<LendGuar
 /// as a typed `Option` instead of a `RefCell` borrow panic.
 pub(super) struct SerialRebindFrame<'g, 'p, G: LendGuard, P: KeeperPort<LendGuard = G>, A> {
     state: std::cell::Cell<Option<SerialRebindState<'g, 'p, G, P, A>>>,
+    /// Monotonic nanoseconds spent detached inside nested `ParkWait` cycles
+    /// (`HostRoute`, `Mutex`, `Condition`, `Join`, `Select`, `Yield`, `Native`)
+    /// on this frame. Enclosing escape timers subtract deltas of this counter
+    /// so detached park/wait time (and nested `:host-route` time) is never
+    /// double-counted in the enclosing escape's `:escape-class-hold-ns-total`.
+    detached_park_ns: std::cell::Cell<u64>,
 }
 
 impl<'g, 'p, G: LendGuard, P: KeeperPort<LendGuard = G>, A> SerialRebindFrame<'g, 'p, G, P, A> {
@@ -836,6 +842,17 @@ impl<'g, 'p, G: LendGuard, P: KeeperPort<LendGuard = G>, A> SerialRebindFrame<'g
     pub(super) fn put_state(&self, state: SerialRebindState<'g, 'p, G, P, A>) {
         let prev = self.state.replace(Some(state));
         debug_assert!(prev.is_none(), "SerialRebindFrame state put twice");
+    }
+
+    #[inline]
+    pub(super) fn detached_park_ns(&self) -> u64 {
+        self.detached_park_ns.get()
+    }
+
+    #[inline]
+    pub(super) fn add_detached_park_ns(&self, ns: u64) {
+        self.detached_park_ns
+            .set(self.detached_park_ns.get().saturating_add(ns));
     }
 }
 
@@ -1033,6 +1050,7 @@ impl<'t, G: LendGuard> LiveSerial<'t, super::super::Context, G> {
                     port,
                     activate: &mut activate,
                 })),
+                detached_park_ns: std::cell::Cell::new(0),
             };
             body(ctx, &frame)
         })

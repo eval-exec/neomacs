@@ -5523,8 +5523,8 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
            ;; Unadmitted bytecode callees for each domain:
            ;; (lambda () attr-dyn) => VarRef(0), Return
            (fset 'attr-bc-specials (p4-bc 0 '(8 135) [attr-dyn] 2))
-           ;; (lambda () (save-current-buffer (point))) => SaveCurrentBuffer(114), Bpoint(96), Unbind(17), Return
-           (fset 'attr-bc-buffer (p4-bc 0 '(114 96 17 135) [] 2))
+           ;; (lambda () (save-current-buffer (point))) => SaveCurrentBuffer(114), Bpoint(96), Unbind(1)=41, Return(135)
+           (fset 'attr-bc-buffer (p4-bc 0 '(114 96 41 135) [] 2))
            ;; (lambda () (cons 1 2)) => Const0, Const1, Cons(66), Return
            (fset 'attr-bc-cons (p4-bc 0 '(192 193 66 135) [1 2] 3))
            ;; (lambda () (aref [10 20] 1)) => Const0, Const1, Aref(72), Return
@@ -5542,13 +5542,95 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
            (fset 'attr-perop-other
                  (p4-bc 257 '(192 1 33 135) [number-to-string] 3))
            ;; Wrapper thunks (0-arg admitted bytecode calling a 0-arg callee):
-           (fset 'attr-call0 (lambda (fn) (p4-bc 0 '(192 32 135) (vector fn) 2))))",
+           (fset 'attr-call0 (lambda (fn) (p4-bc 0 '(192 32 135) (vector fn) 2)))
+           ;; Fresh cold admitted 1-arg callee (identity) for ColdAdmission/Retry check:
+           (fset 'attr-cold-callee (p4-bc 257 '(0 135) [] 2))
+           ;; Fresh unadmitted 2-arg callee (VarRef) + admitted 50-iter loop for O(1) cache proof:
+           (fset 'attr-cached-unadmitted (p4-bc 514 '(8 135) [attr-dyn] 3))
+           (fset 'attr-loop-unadmitted
+                 (p4-bc 257 '(192 137 137 3 87 131 20 0 1 193 2 194 34 92 178 2 84 130 2 0 1 135)
+                        [0 attr-cached-unadmitted 0] 7)))",
     );
+
+    // Warm the unadmitted callees' admission cells once so single-call checks
+    // below measure exact deterministic post-warm counts (1 escape per call,
+    // zero ColdAdmission retries).
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (let ((th (neomacs-make-parallel-thread (attr-call0 'attr-bc-specials) \"w1\"))) (thread-join th))
+           (let ((th (neomacs-make-parallel-thread (attr-call0 'attr-bc-buffer) \"w2\"))) (thread-join th))
+           (let ((th (neomacs-make-parallel-thread (attr-call0 'attr-bc-cons) \"w3\"))) (thread-join th))
+           (let ((th (neomacs-make-parallel-thread (attr-call0 'attr-bc-vector) \"w4\"))) (thread-join th))
+           (let ((th (neomacs-make-parallel-thread (attr-call0 'attr-bc-setcar) \"w5\"))) (thread-join th))
+           (p4-run 'attr-perop-hash attr-ht)
+           (p4-run 'attr-perop-gethash attr-ht)
+           (p4-run 'attr-perop-other 123)
+           (p4-run 'attr-loop-unadmitted 0))",
+    );
+
+    // 1. ColdAdmission / Retry attribution: first call to a cold admitted callee
+    //    takes 1 OtherWorld retry ticket with unadmitted_callee_escapes == 0;
+    //    second call takes 0 tickets.
+    {
+        let before = ctx.parallel_turn_stats_snapshot().unwrap();
+        let out = eval_printed(
+            &mut ctx,
+            "(let ((th (neomacs-make-parallel-thread (p4-thunk 'attr-cold-callee 7) \"cold1\")))
+               (list (thread-join th) (neomacs-thread-parallel-p th)))",
+        );
+        assert_eq!(out, "(7 t)");
+        let after = ctx.parallel_turn_stats_snapshot().unwrap();
+        assert_eq!(
+            after.escapes - before.escapes,
+            1,
+            "cold admission takes 1 retry escape"
+        );
+        assert_eq!(
+            after.unadmitted_callee_escapes - before.unadmitted_callee_escapes,
+            0,
+            "ColdAdmission retry must not increment unadmitted_callee_escapes"
+        );
+        for class in TicketEscapeClass::ALL {
+            let idx = class as usize;
+            let expected = u64::from(class == TicketEscapeClass::OtherWorld);
+            assert_eq!(
+                after.escape_class_count[idx] - before.escape_class_count[idx],
+                expected,
+                "ColdAdmission retry class {class:?} count mismatch"
+            );
+        }
+        let ow = TicketEscapeClass::OtherWorld as usize;
+        assert!(after.escape_class_wait_ns_total[ow] > before.escape_class_wait_ns_total[ow]);
+        assert!(after.escape_class_hold_ns_total[ow] > before.escape_class_hold_ns_total[ow]);
+
+        let before2 = after;
+        let out2 = eval_printed(
+            &mut ctx,
+            "(let ((th (neomacs-make-parallel-thread (p4-thunk 'attr-cold-callee 9) \"cold2\")))
+               (list (thread-join th) (neomacs-thread-parallel-p th)))",
+        );
+        assert_eq!(out2, "(9 t)");
+        let after2 = ctx.parallel_turn_stats_snapshot().unwrap();
+        assert_eq!(
+            after2.escapes - before2.escapes,
+            0,
+            "warm admitted callee takes 0 escapes"
+        );
+        for class in TicketEscapeClass::ALL {
+            let idx = class as usize;
+            assert_eq!(
+                after2.escape_class_count[idx] - before2.escape_class_count[idx],
+                0
+            );
+        }
+    }
 
     let run_checked = |ctx: &mut Context,
                        thunk_expr: &str,
                        expected_class: TicketEscapeClass,
-                       expect_unadmitted: bool| {
+                       expect_unadmitted: bool,
+                       expect_ticket_wait: bool| {
         let before = ctx.parallel_turn_stats_snapshot().unwrap_or_default();
         let out = eval_printed(
             ctx,
@@ -5568,41 +5650,54 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
             after.escape_class_hold_ns_total[idx] - before.escape_class_hold_ns_total[idx];
         let unadmitted_delta = after.unadmitted_callee_escapes - before.unadmitted_callee_escapes;
         let run_delta = after.owner_run_ns_total - before.owner_run_ns_total;
-        assert!(
-            count_delta >= 1,
-            "{thunk_expr} expected {expected_class:?} count >= 1, got delta={count_delta} (before={before:?} after={after:?})"
-        );
-        assert!(
-            ns_delta > 0,
-            "{thunk_expr} expected {expected_class:?} ns > 0"
-        );
         assert_eq!(
-            ns_delta,
-            wait_delta + hold_delta,
-            "{thunk_expr} total must equal wait + hold"
+            count_delta, 1,
+            "{thunk_expr} expected exact {expected_class:?} count == 1, got {count_delta} (before={before:?} after={after:?})"
         );
+        // Every other class must be 0 — this also proves `owner_attribute_call_escape`
+        // overwrote `owner_ticket_begin`'s initial `OtherWorld` attribution.
+        for other in TicketEscapeClass::ALL {
+            if other != expected_class {
+                let oi = other as usize;
+                assert_eq!(
+                    after.escape_class_count[oi] - before.escape_class_count[oi],
+                    0,
+                    "{thunk_expr} unexpected count on {other:?} (expected only {expected_class:?})"
+                );
+            }
+        }
+        assert!(
+            hold_delta > 0,
+            "{thunk_expr} expected {expected_class:?} hold_ns > 0"
+        );
+        if expect_ticket_wait {
+            assert!(
+                wait_delta > 0,
+                "{thunk_expr} expected ticketed {expected_class:?} wait_ns > 0"
+            );
+        } else {
+            assert_eq!(
+                wait_delta, 0,
+                "{thunk_expr} entry refusal runs under initial ticket so wait_ns must be 0"
+            );
+        }
         assert!(
             run_delta >= ns_delta,
             "{thunk_expr} owner_run_ns_total delta ({run_delta}) must cover escape duration ({ns_delta})"
         );
-        if expect_unadmitted {
-            assert!(
-                unadmitted_delta >= 1,
-                "{thunk_expr} expected unadmitted_callee_escapes >= 1, got {unadmitted_delta}"
-            );
-        } else {
-            assert_eq!(
-                unadmitted_delta, 0,
-                "{thunk_expr} per-op escape must not increment unadmitted_callee_escapes"
-            );
-        }
+        assert_eq!(
+            unadmitted_delta,
+            u64::from(expect_unadmitted),
+            "{thunk_expr} unadmitted_callee_escapes delta mismatch"
+        );
     };
 
-    // Unadmitted callees:
+    // Unadmitted callees (warmed -> exact 1 escape of expected class, 0 OtherWorld):
     run_checked(
         &mut ctx,
         "(attr-call0 'attr-bc-specials)",
         TicketEscapeClass::Specials,
+        true,
         true,
     );
     run_checked(
@@ -5610,11 +5705,13 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
         "(attr-call0 'attr-bc-buffer)",
         TicketEscapeClass::Buffer,
         true,
+        true,
     );
     run_checked(
         &mut ctx,
         "(attr-call0 'attr-bc-cons)",
         TicketEscapeClass::ConsAlloc,
+        true,
         true,
     );
     run_checked(
@@ -5622,44 +5719,81 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
         "(attr-call0 'attr-bc-vector)",
         TicketEscapeClass::Vector,
         true,
+        true,
     );
     run_checked(
         &mut ctx,
         "(attr-call0 'attr-bc-setcar)",
         TicketEscapeClass::SetcarWrite,
         true,
+        true,
     );
-    // Unadmitted direct entry function (runs via `admitted_entry` refusal path):
+    // Unadmitted direct entry function (runs via `admitted_entry` refusal path, wait == 0):
     run_checked(
         &mut ctx,
         "(symbol-function 'attr-bc-specials)",
         TicketEscapeClass::Specials,
         true,
+        false,
     );
-    // Per-op escapes inside admitted bytecode (warm once, then check unadmitted == 0):
-    let _ = eval_printed(&mut ctx, "(p4-run 'attr-perop-hash attr-ht)");
-    let _ = eval_printed(&mut ctx, "(p4-run 'attr-perop-gethash attr-ht)");
-    let _ = eval_printed(&mut ctx, "(p4-run 'attr-perop-other 123)");
+    // Per-op escapes inside admitted bytecode (exact 1 escape, 0 unadmitted, 0 OtherWorld for Hash):
     run_checked(
         &mut ctx,
         "(p4-thunk 'attr-perop-hash attr-ht)",
         TicketEscapeClass::Hash,
         false,
+        true,
     );
     run_checked(
         &mut ctx,
         "(p4-thunk 'attr-perop-gethash attr-ht)",
         TicketEscapeClass::Hash,
         false,
+        true,
     );
     run_checked(
         &mut ctx,
         "(p4-thunk 'attr-perop-other 123)",
         TicketEscapeClass::OtherWorld,
         false,
+        true,
     );
 
-    // Check `neomacs-parallel-stats` plist exposure and wait+hold==total for every class:
+    // 2. O(1) cached unadmitted bytecode callee classification: 50 calls to
+    //    `attr-cached-unadmitted` must scan its ops exactly ONCE (at cold
+    //    admission warm), then serve all 50 classifications from the memo.
+    {
+        let scans_before = super::escape_class::bytecode_escape_class_scans_for_test();
+        let before = ctx.parallel_turn_stats_snapshot().unwrap();
+        assert_eq!(
+            eval_printed(&mut ctx, "(p4-run 'attr-loop-unadmitted 50)"),
+            "(2100 t)"
+        );
+        let after = ctx.parallel_turn_stats_snapshot().unwrap();
+        let scans_after = super::escape_class::bytecode_escape_class_scans_for_test();
+        assert_eq!(
+            scans_after - scans_before,
+            1,
+            "50 calls to one unadmitted bytecode callee must scan its ops only once (O(1) memo)"
+        );
+        let sp = TicketEscapeClass::Specials as usize;
+        let ow = TicketEscapeClass::OtherWorld as usize;
+        assert_eq!(
+            after.escape_class_count[sp] - before.escape_class_count[sp],
+            50
+        );
+        assert_eq!(
+            after.unadmitted_callee_escapes - before.unadmitted_callee_escapes,
+            50
+        );
+        assert_eq!(
+            after.escape_class_count[ow] - before.escape_class_count[ow],
+            1,
+            "exactly 1 ColdAdmission warm ticket on the first call"
+        );
+    }
+
+    // Check `neomacs-parallel-stats` plist exposure and owner_run_ns_total coverage:
     let stats = ctx.parallel_turn_stats_snapshot().unwrap();
     let total_escape_ns: u64 = stats.escape_class_ns_total.iter().sum();
     assert!(
@@ -5668,14 +5802,6 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
         stats.owner_run_ns_total,
         total_escape_ns
     );
-    for class in TicketEscapeClass::ALL {
-        let i = class as usize;
-        assert_eq!(
-            stats.escape_class_ns_total[i],
-            stats.escape_class_wait_ns_total[i] + stats.escape_class_hold_ns_total[i],
-            "class {class:?}: total != wait + hold"
-        );
-    }
     let plist_check = eval_printed(
         &mut ctx,
         "(let* ((s (neomacs-parallel-stats))
@@ -5692,10 +5818,169 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
                  (> (plist-get counts :vector) 0)
                  (> (plist-get counts :setcar-write) 0)
                  (> (plist-get counts :other-world) 0)
+                 (> (plist-get wait :hash) 0)
+                 (> (plist-get hold :hash) 0)
                  (= (plist-get ns :hash) (+ (plist-get wait :hash) (plist-get hold :hash)))))",
     );
-    assert_eq!(plist_check, "(t t t t t t t t t t)");
+    assert_eq!(plist_check, "(t t t t t t t t t t t t)");
 
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn erroring_escaping_op_is_subtracted_from_dispatch_denominator_once() {
+    let mut ctx = with_prelude();
+    eval_printed(
+        &mut ctx,
+        "(progn
+           ;; Const0(1), Const1(0), Div(165), Return(135): 2 turn-free ops before
+           ;; signaling `arith-error` (vm_try! ticket #1 + resume_flow! ticket #2).
+           (fset 'p4-div-zero (p4-bc 0 '(192 193 165 135) [1 0] 3))
+           ;; Const0(signal), Const1(error), Const2((\"boom\")), Call(2)=34, Return(135): 3 turn-free
+           ;; ops before signaling `error` (serial Op::Call ticket #1 + resume_flow! ticket #2).
+           (fset 'p4-call-signal (p4-bc 0 '(192 193 194 34 135) [signal error (\"boom\")] 4))
+           ;; Admitted countdown loop running (/ 10 n) for n = 10..0: 10 successful
+           ;; iterations followed by arith-error on n = 0.
+           (fset 'p4-loop-div-zero
+                 (p4-bc 257 '(192 1 193 86 131 21 0 137 194 3 165 92 178 1 1 83 178 2 130 1 0 135)
+                        [0 -1 10] 5)))",
+    );
+    // Open the era and warm `p4-rec` once so both engines run identical warm paths.
+    assert_eq!(eval_printed(&mut ctx, "(p4-run 'p4-loop-rem 1)"), "(0 t)");
+    assert_eq!(eval_printed(&mut ctx, "(p4-run 'p4-rec 2)"), "(2 t)");
+
+    let measure_parity = |ctx: &mut Context,
+                          label: &str,
+                          thunk_expr: &str,
+                          expected_err_sym: &str,
+                          exact_expected: Option<u64>| {
+        let serial_before = ctx.parallel_turn_stats_snapshot().unwrap();
+        {
+            let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+            let out = eval_printed(
+                ctx,
+                &format!(
+                    "(let ((th (neomacs-make-parallel-thread {thunk_expr} \"{label}-s\")))
+                       (list (thread-join th)
+                             (car (thread-last-error))
+                             (neomacs-thread-parallel-p th)))"
+                ),
+            );
+            assert_eq!(out, format!("(nil {expected_err_sym} t)"), "{label} serial");
+        }
+        let serial_after = ctx.parallel_turn_stats_snapshot().unwrap();
+        let serial_dispatches =
+            serial_after.owner_local_dispatches - serial_before.owner_local_dispatches;
+
+        let vmexec_before = ctx.parallel_turn_stats_snapshot().unwrap();
+        super::owner_local::force_vmexec_for_test(true);
+        let out = eval_printed(
+            ctx,
+            &format!(
+                "(let ((th (neomacs-make-parallel-thread {thunk_expr} \"{label}-v\")))
+                   (list (thread-join th)
+                         (car (thread-last-error))
+                         (neomacs-thread-parallel-p th)))"
+            ),
+        );
+        super::owner_local::force_vmexec_for_test(false);
+        assert_eq!(out, format!("(nil {expected_err_sym} t)"), "{label} vmexec");
+        let vmexec_after = ctx.parallel_turn_stats_snapshot().unwrap();
+        let vmexec_dispatches =
+            vmexec_after.owner_local_dispatches - vmexec_before.owner_local_dispatches;
+
+        if let Some(exact) = exact_expected {
+            assert_eq!(
+                serial_dispatches, exact,
+                "{label}: expected exact {exact} turn-free dispatches on serial VM"
+            );
+        } else {
+            assert!(
+                serial_dispatches > 0,
+                "{label}: expected positive turn-free dispatches before unwind"
+            );
+        }
+        assert_eq!(
+            serial_dispatches, vmexec_dispatches,
+            "{label}: serial VM ({serial_dispatches}) and VmExec ({vmexec_dispatches}) must agree"
+        );
+    };
+
+    // 1. Direct vm_try! + resume_flow! signaling op:
+    measure_parity(
+        &mut ctx,
+        "div0",
+        "(symbol-function 'p4-div-zero)",
+        "arith-error",
+        Some(2),
+    );
+    // 2. Direct serial Op::Call + resume_flow! signaling op:
+    measure_parity(
+        &mut ctx,
+        "call-sig",
+        "(symbol-function 'p4-call-signal)",
+        "error",
+        Some(3),
+    );
+    // 3. Multi-iteration admitted loop ending in signaling Div by 0:
+    measure_parity(
+        &mut ctx,
+        "loop-div0",
+        "(p4-thunk 'p4-loop-div-zero 10)",
+        "arith-error",
+        None,
+    );
+    // 4. Depth-overflow unwind path (`p4-rec` exceeding `max-lisp-eval-depth`):
+    //    Thunk (3 ops: Const, Const, Call) + (max_depth - 2) frames * 8 ops +
+    //    final overflowing frame (7 ops before Call escapes for depth overflow).
+    //    Serial VM runs all frames up to `max-lisp-eval-depth` (1600) owner-locally
+    //    and subtracts the overflowing Call exactly once (`3 + 1598*8 + 7 = 12794`);
+    //    VmExec hits its 32-frame arena cap on frame 31 (`3 + 30*8 + 7 = 250`) and
+    //    finishes the overflow under a ticket.
+    {
+        let max_depth = ctx.max_depth as u64;
+        let expected_serial_depth_ops = 3 + (max_depth - 2) * 8 + 7;
+
+        let serial_before = ctx.parallel_turn_stats_snapshot().unwrap();
+        {
+            let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+            let out = eval_printed(
+                &mut ctx,
+                "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-rec 5000) \"depth-s\")))
+                   (list (thread-join th)
+                         (car (thread-last-error))
+                         (neomacs-thread-parallel-p th)))",
+            );
+            assert_eq!(out, "(nil error t)", "depth-unwind serial");
+        }
+        let serial_after = ctx.parallel_turn_stats_snapshot().unwrap();
+        let serial_dispatches =
+            serial_after.owner_local_dispatches - serial_before.owner_local_dispatches;
+        assert_eq!(
+            serial_dispatches, expected_serial_depth_ops,
+            "serial VM depth-overflow unwind must subtract the overflowing Call once"
+        );
+    }
+    // 5. Repeated erroring escaping op caught in a `condition-case` loop:
+    {
+        let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+        let out = eval_printed(
+            &mut ctx,
+            "(let ((th (neomacs-make-parallel-thread
+                         (lambda ()
+                           (let ((caught 0) (i 0))
+                             (while (< i 50)
+                               (condition-case nil
+                                   (p4-div-zero)
+                                 (arith-error (setq caught (1+ caught))))
+                               (setq i (1+ i)))
+                             caught))
+                         \"cc-div0\")))
+               (list (thread-join th) (neomacs-thread-parallel-p th)))",
+        );
+        assert_eq!(out, "(50 t)");
+    }
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }

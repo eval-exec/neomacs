@@ -556,12 +556,16 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
             ));
         }
         let started = Instant::now();
+        let park_ns_before = self.frame.detached_park_ns();
         let wait = self.request_and_reattach(ctx, roots, closed);
         let (attribution, result) = f(ctx);
         let env = call_env_now(ctx);
         let detached = self.detach_again(ctx, &result);
         let total = started.elapsed();
-        let hold = total.saturating_sub(wait);
+        let nested_park = std::time::Duration::from_nanos(
+            self.frame.detached_park_ns().saturating_sub(park_ns_before),
+        );
+        let hold = total.saturating_sub(wait).saturating_sub(nested_park);
         if let Some(stats) = &self.stats {
             stats.record_escape_class(attribution, wait, hold);
         }
@@ -733,6 +737,7 @@ struct ActiveSerialEscape {
     attribution: EscapeAttribution,
     started: Instant,
     wait: std::time::Duration,
+    park_ns_before: u64,
 }
 
 /// The serial VM's owner-mode port over the owner's section (INTERPRETER-r0
@@ -817,7 +822,13 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     fn finish_active_escape(&mut self) {
         if let Some(active) = self.active_escape.take() {
             let total = active.started.elapsed();
-            let hold = total.saturating_sub(active.wait);
+            let park_ns_after = self.section.borrow().frame.detached_park_ns();
+            let nested_park = std::time::Duration::from_nanos(
+                park_ns_after.saturating_sub(active.park_ns_before),
+            );
+            let hold = total
+                .saturating_sub(active.wait)
+                .saturating_sub(nested_park);
             if let Some(stats) = &self.stats {
                 stats.record_escape_class(active.attribution, active.wait, hold);
             }
@@ -903,6 +914,7 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         let started = Instant::now();
         let heap = self.heap();
         let mut section = self.section.borrow_mut();
+        let park_ns_before = section.frame.detached_park_ns();
         let closed = section
             .close_owner_book()
             .unwrap_or_else(|error| fail_closed_book(error, "ticket begin"));
@@ -912,6 +924,7 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
             attribution,
             started,
             wait,
+            park_ns_before,
         });
     }
 
@@ -1702,9 +1715,14 @@ pub(super) fn run_owner_thread_function<A>(
     let Ok(bc) = admitted_entry(function) else {
         let attribution = classify_entry_refusal(ev, function);
         let started = Instant::now();
+        let park_ns_before = frame.detached_park_ns();
         let result = ev.apply(function, vec![]);
         if let Some(stats) = stats {
-            stats.record_escape_class(attribution, std::time::Duration::ZERO, started.elapsed());
+            let nested_park = std::time::Duration::from_nanos(
+                frame.detached_park_ns().saturating_sub(park_ns_before),
+            );
+            let hold = started.elapsed().saturating_sub(nested_park);
+            stats.record_escape_class(attribution, std::time::Duration::ZERO, hold);
         }
         return result;
     };
@@ -1730,13 +1748,14 @@ pub(super) fn run_owner_thread_function<A>(
         Err(_refusal) => {
             let attribution = classify_entry_refusal(ev, function);
             let started = Instant::now();
+            let park_ns_before = frame.detached_park_ns();
             let result = ev.apply(function, vec![]);
             if let Some(stats) = stats {
-                stats.record_escape_class(
-                    attribution,
-                    std::time::Duration::ZERO,
-                    started.elapsed(),
+                let nested_park = std::time::Duration::from_nanos(
+                    frame.detached_park_ns().saturating_sub(park_ns_before),
                 );
+                let hold = started.elapsed().saturating_sub(nested_park);
+                stats.record_escape_class(attribution, std::time::Duration::ZERO, hold);
             }
             return result;
         }

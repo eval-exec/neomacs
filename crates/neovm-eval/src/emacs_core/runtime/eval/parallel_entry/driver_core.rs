@@ -712,17 +712,27 @@ pub(crate) struct TurnStats {
     /// Call transitions (`on_call`) observed from compiled `nmjit` frames.
     pub(crate) nmjit_call_transitions: sync::atomic::AtomicU64,
     /// Opcodes and primitive calls an owner escaped to a ticket for.
+    /// Does not include routed `:host-route` hops or whole-body entry refusals
+    /// (which are attributed in `escape_class_count` below).
     pub(crate) escapes: sync::atomic::AtomicU64,
-    /// Attributed escape counts by [`TicketEscapeClass`].
+    /// Attributed escape counts by [`TicketEscapeClass`]. Includes owner-local
+    /// VM escapes, routed `:host-route` hops, and whole-body entry refusals.
+    ///
+    /// Consistency: every per-class counter is updated with lock-free `Relaxed`
+    /// atomics (never blocking concurrent owners). Live mid-run snapshots may
+    /// observe slight cross-field skew; post-`thread-join` snapshots are exact.
     pub(crate) escape_class_count: [sync::atomic::AtomicU64; TicketEscapeClass::COUNT],
-    /// Sum of attributed escape durations (wait-to-grant + hold/execution), in
-    /// nanoseconds, by [`TicketEscapeClass`].
-    pub(crate) escape_class_ns_total: [sync::atomic::AtomicU64; TicketEscapeClass::COUNT],
     /// Sum of attributed ticket wait-to-grant durations, in nanoseconds, by
-    /// [`TicketEscapeClass`].
+    /// [`TicketEscapeClass`] (`RequestToGrant` on ticketed escapes;
+    /// `request_turn_rootless` wait on `:host-route`; `0` on entry refusals).
     pub(crate) escape_class_wait_ns_total: [sync::atomic::AtomicU64; TicketEscapeClass::COUNT],
-    /// Sum of attributed escape hold/execution durations (excluding ticket
-    /// wait-to-grant), in nanoseconds, by [`TicketEscapeClass`].
+    /// Sum of attributed active escape durations excluding wait-to-grant and
+    /// any nested detached parks/host-routes, in nanoseconds, by
+    /// [`TicketEscapeClass`]. Includes book-close, root publication, receive,
+    /// reattach, serial body execution while attached, detach/give-back, and
+    /// enter-running; nested `ParkWait` (mutex/condvar/join/select/yield/
+    /// native/host-route) time is subtracted so it is never double-counted.
+    /// `TurnStatsSnapshot::escape_class_ns_total` is derived as `wait + hold`.
     pub(crate) escape_class_hold_ns_total: [sync::atomic::AtomicU64; TicketEscapeClass::COUNT],
     /// Escapes that serialized an entire unadmitted callee or entry function
     /// (subset of `escape_class_count`).
@@ -782,6 +792,20 @@ impl TicketEscapeClass {
         Self::OtherWorld,
         Self::HostRoute,
     ];
+
+    pub(crate) const fn from_u8(tag: u8) -> Option<Self> {
+        match tag {
+            0 => Some(Self::Specials),
+            1 => Some(Self::Buffer),
+            2 => Some(Self::Hash),
+            3 => Some(Self::ConsAlloc),
+            4 => Some(Self::Vector),
+            5 => Some(Self::SetcarWrite),
+            6 => Some(Self::OtherWorld),
+            7 => Some(Self::HostRoute),
+            _ => None,
+        }
+    }
 
     pub(crate) const fn keyword_name(self) -> &'static str {
         match self {
@@ -915,7 +939,8 @@ impl TurnStats {
     }
 
     /// Record one attributed escape event with separate ticket wait-to-grant
-    /// duration and hold/execution duration.
+    /// duration and active escape duration (excluding wait-to-grant and any
+    /// nested detached parks/host-routes).
     pub(crate) fn record_escape_class(
         &self,
         attribution: EscapeAttribution,
@@ -925,12 +950,10 @@ impl TurnStats {
         use sync::atomic::Ordering::Relaxed;
         let wait_ns = u64::try_from(wait.as_nanos()).unwrap_or(u64::MAX);
         let hold_ns = u64::try_from(hold.as_nanos()).unwrap_or(u64::MAX);
-        let total_ns = wait_ns.saturating_add(hold_ns);
         let index = attribution.class as usize;
         self.escape_class_count[index].fetch_add(1, Relaxed);
         self.escape_class_wait_ns_total[index].fetch_add(wait_ns, Relaxed);
         self.escape_class_hold_ns_total[index].fetch_add(hold_ns, Relaxed);
-        self.escape_class_ns_total[index].fetch_add(total_ns, Relaxed);
         if attribution.unadmitted_callee {
             self.unadmitted_callee_escapes.fetch_add(1, Relaxed);
         }
@@ -954,6 +977,14 @@ impl TurnStats {
 
     pub(crate) fn snapshot(&self) -> TurnStatsSnapshot {
         use sync::atomic::Ordering::Relaxed;
+        let escape_class_wait_ns_total = TicketEscapeClass::ALL
+            .map(|class| self.escape_class_wait_ns_total[class as usize].load(Relaxed));
+        let escape_class_hold_ns_total = TicketEscapeClass::ALL
+            .map(|class| self.escape_class_hold_ns_total[class as usize].load(Relaxed));
+        let escape_class_ns_total = TicketEscapeClass::ALL.map(|class| {
+            let i = class as usize;
+            escape_class_wait_ns_total[i].saturating_add(escape_class_hold_ns_total[i])
+        });
         TurnStatsSnapshot {
             tickets_granted: self.tickets_granted.load(Relaxed),
             ticket_hold_ns_total: self.ticket_hold_ns_total.load(Relaxed),
@@ -976,12 +1007,9 @@ impl TurnStats {
             escapes: self.escapes.load(Relaxed),
             escape_class_count: TicketEscapeClass::ALL
                 .map(|class| self.escape_class_count[class as usize].load(Relaxed)),
-            escape_class_ns_total: TicketEscapeClass::ALL
-                .map(|class| self.escape_class_ns_total[class as usize].load(Relaxed)),
-            escape_class_wait_ns_total: TicketEscapeClass::ALL
-                .map(|class| self.escape_class_wait_ns_total[class as usize].load(Relaxed)),
-            escape_class_hold_ns_total: TicketEscapeClass::ALL
-                .map(|class| self.escape_class_hold_ns_total[class as usize].load(Relaxed)),
+            escape_class_ns_total,
+            escape_class_wait_ns_total,
+            escape_class_hold_ns_total,
             unadmitted_callee_escapes: self.unadmitted_callee_escapes.load(Relaxed),
             owner_run_ns_total: self.owner_run_ns_total.load(Relaxed),
             escape_phase_ns_total: EscapePhase::ALL
