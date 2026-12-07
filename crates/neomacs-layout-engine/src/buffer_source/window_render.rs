@@ -308,7 +308,9 @@ where
         scroll: Option<crate::incremental_layout::ScrollReplay>,
         pass_records: &mut crate::pass_records::PassRecords,
     ) -> BufferSourceRenderAttemptOutcome {
-        if let Some(mode) = self.viewport_source_read_mode(scroll.is_none()) {
+        if cursor_only.is_none()
+            && let Some(mode) = self.viewport_source_read_mode(scroll.is_none())
+        {
             // A live visibility/point retry re-enters the producer without
             // finishing the discarded attempt's window; its open grid was
             // never published, and the retaken body replaces it. Drop it so
@@ -722,7 +724,9 @@ where
             None => source_request,
         };
 
-        let text_source = if scroll.is_some() {
+        let text_source = if cursor_only.is_some() {
+            source_request.metadata_without_read(resolved_window_start, &buf_access)
+        } else if scroll.is_some() {
             source_request.read_exact_into(&buf_access, text_buf)
         } else {
             source_request.read_resolved_into(resolved_window_start, &buf_access, text_buf)

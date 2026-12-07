@@ -916,6 +916,7 @@ fn cursor_only_replay_skips_category_composition_and_no_sites_display_when_scans
     // skipped, so check deltas across cursor-only moves on the selected window.)
     crate::neovm_bridge::CATEGORY_PLIST_SCANS.store(0, Ordering::Relaxed);
     crate::display_when::DISPLAY_WHEN_SCANS.store(0, Ordering::Relaxed);
+    crate::buffer_source::window_source::WINDOW_SOURCE_READ_CALLS.store(0, Ordering::Relaxed);
     engine.composition_resolve_calls = 0;
 
     for _ in 0..5 {
@@ -942,6 +943,11 @@ fn cursor_only_replay_skips_category_composition_and_no_sites_display_when_scans
         crate::display_when::DISPLAY_WHEN_SCANS.load(Ordering::Relaxed),
         0,
         "CursorOnlyReplay with unchanged DisplayWhenRecord::NoSites must not scan for display-when sites"
+    );
+    assert_eq!(
+        crate::buffer_source::window_source::WINDOW_SOURCE_READ_CALLS.load(Ordering::Relaxed),
+        0,
+        "CursorOnlyReplay must not scan preserved newlines or copy buffer text via read_resolved_into"
     );
 
     // Invalidation check: adding a `display (when ...)` text property MUST
