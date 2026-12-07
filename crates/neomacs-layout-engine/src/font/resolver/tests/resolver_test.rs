@@ -2648,13 +2648,42 @@ fn opened_identity_cache_separates_matched_entity_from_standalone_file_probe() {
     let matched_metrics = resolver
         .open_matched_entity_metrics(&matched, 16, None)
         .expect("matched entity metrics from design_metrics");
-    let file_metrics = resolver
-        .probe_file_entity_metrics(&path, 16, None)
-        .expect("standalone file metrics from FreeType");
-    assert_ne!(
-        matched_metrics, file_metrics,
-        "probe_file_entity_metrics must not receive cached design_metrics from open_matched_entity_metrics"
-    );
+    let file_metrics = resolver.probe_file_entity_metrics(&path, 16, None);
+    #[cfg(target_os = "linux")]
+    {
+        let file_metrics = file_metrics.expect("standalone file metrics from FreeType");
+        assert_ne!(
+            matched_metrics, file_metrics,
+            "probe_file_entity_metrics must not receive cached design_metrics from open_matched_entity_metrics"
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Targets without the Fontconfig/FreeType probe return `None` from
+        // `probe_file_entity_metrics` (`probe.rs:265-266, 975-982`); receiving
+        // `Some(matched_metrics)` would prove cache aliasing.
+        assert_eq!(
+            file_metrics, None,
+            "probe_file_entity_metrics must not receive cached design_metrics from open_matched_entity_metrics"
+        );
+    }
+
+    // Reverse order: populating `StandaloneFile` first (whether `Some(ft)` on
+    // Linux or `None` on macOS/Windows) must never shadow `MatchedEntity`.
+    let reverse_resolver = FontResolver::new(Box::new(EntityCachingBackend {
+        version: Arc::clone(&version),
+        list_calls: Arc::new(AtomicUsize::new(0)),
+        match_calls: Arc::new(AtomicUsize::new(0)),
+        metric_probes: Arc::new(AtomicUsize::new(0)),
+        missing_family: "Never".to_owned(),
+        include_missing_from_version: 0,
+    }));
+    let first_file_metrics = reverse_resolver.probe_file_entity_metrics(&path, 16, None);
+    assert_eq!(first_file_metrics, file_metrics);
+    let second_matched_metrics = reverse_resolver
+        .open_matched_entity_metrics(&matched, 16, None)
+        .expect("open_matched_entity_metrics must not receive cached standalone-file entry");
+    assert_eq!(second_matched_metrics, matched_metrics);
 }
 
 struct DirectWriteFixtureBackend {
