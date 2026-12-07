@@ -11,7 +11,12 @@ pub(super) const HELM_PYDOC_TUI_PRELUDE: &str = r####"
   path)
 
 (defun neomacs-helm-pydoc-tui-setup ()
-  (require 'helm-pydoc)
+  ;; Scope a higher `gc-cons-threshold' strictly to `(require 'helm-pydoc)'
+  ;; so loading Helm + Python `.el` sources does not trigger dozens of
+  ;; stop-the-world GCs under GNU's 800 KB default; restored immediately
+  ;; before any interactive command runs.
+  (let ((gc-cons-threshold (* 64 1024 1024)))
+    (require 'helm-pydoc))
   (let* ((root (file-name-as-directory (getenv "HOME")))
          (project (expand-file-name "release workspace/" root))
          (python (expand-file-name "venv/bin/python" project))

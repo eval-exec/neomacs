@@ -60,7 +60,13 @@ const MAGIT_STATUS_FIXTURE: GitFixtureSpec = GitFixtureSpec {
 /// absolute for the same reason the commits are pinned -- the screen may not
 /// depend on when it was rendered.
 const MAGIT_TUI_COMMON: &str = r#"
-(require 'magit)
+;; Loading Magit's ~125 `.el` files under GNU's default 800 KB
+;; `gc-cons-threshold` triggers >110 stop-the-world GCs during startup
+;; (~1.3-3.3 s idle, >20 s under heavy parallel load).  Scope a higher
+;; threshold strictly to `(require 'magit)` so both editors restore the
+;; default threshold before any Magit command or screen capture runs.
+(let ((gc-cons-threshold (* 64 1024 1024)))
+  (require 'magit))
 (defun neomacs-magit-tui-display-same-window (buffer)
   (display-buffer-same-window buffer nil))
 (defun neomacs-magit-tui-stabilize-window ()
