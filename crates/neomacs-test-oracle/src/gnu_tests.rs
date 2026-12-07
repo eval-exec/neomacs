@@ -1,28 +1,11 @@
 use super::*;
 use std::process::{Command, Output};
 
-struct TestDirectory(PathBuf);
+struct TestDirectory(neomacs_test_env::TestScratchDir);
 
 impl TestDirectory {
     fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let root = manifest_path()
-            .parent()
-            .unwrap()
-            .join("tmp/oracle-resolver-tests");
-        let path = root.join(format!(
-            "{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl ::std::ops::Drop for TestDirectory {
-    fn drop(&mut self) {
-        let _ = ::std::fs::remove_dir_all(&self.0);
+        Self(neomacs_test_env::TestScratchDir::new("oracle-resolver").unwrap())
     }
 }
 
