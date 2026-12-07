@@ -528,7 +528,11 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
             TtyIdentity::from_stdout(),
         )?;
         let mut request: Vec<u8> = Vec::new();
-        push_arg_command(&mut request, "-auth", &config.auth_key);
+        // GNU emacsclient.c:1115-1118 sends the authentication prefix raw;
+        // server.el compares it before decoding quoted command arguments.
+        push_command(&mut request, "-auth");
+        request.extend_from_slice(config.auth_key.as_bytes());
+        request.push(b' ');
         request.extend_from_slice(&plan.request);
         #[cfg(unix)]
         let lifecycle = plan

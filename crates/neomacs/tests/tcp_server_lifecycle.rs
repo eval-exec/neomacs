@@ -98,6 +98,7 @@ fn real_tcp_server_auth_file_accepts_native_client_eval() {
 (let* ((directory (getenv "NEOMACS_TCP_TEST_DIR"))
        (server-auth-dir (expand-file-name "auth" directory))
        (server-name "issue944")
+       (server-auth-key (concat "-" (make-string 63 ?&)))
        (server-use-tcp t)
        (server-host nil)
        (server-port nil)
