@@ -1097,6 +1097,38 @@ pub struct LayoutEngine {
         CachedGuiMenuBarKey,
         neomacs_display_protocol::frame_chrome::MenuBarContent,
     )>,
+    /// Cached shaped GUI compact-bar content (menu headings + tool items) for
+    /// steady-state frames when `compact-bar-mode` is active.
+    cached_gui_compact_bar: Option<(
+        CachedGuiCompactBarKey,
+        neomacs_display_protocol::frame_chrome::CompactBarContent,
+    )>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct CachedGuiCompactBarKey {
+    menu_items: Vec<neomacs_display_protocol::MenuBarItem>,
+    tool_items: Vec<neomacs_display_protocol::ToolBarItem>,
+    width_bits: u32,
+    height_bits: u32,
+    menu_fg_pixel: u32,
+    menu_bg_pixel: u32,
+    tool_fg_pixel: u32,
+    tool_bg_pixel: u32,
+    char_width_bits: u32,
+    font_family: String,
+    font_foundry: Option<String>,
+    font_weight: u16,
+    font_slant: neovm_core::face::FontSlant,
+    font_width: neovm_core::face::FontWidth,
+    font_size_bits: u32,
+    font_stamp: Option<(
+        neomacs_display_protocol::font::FontCatalogGeneration,
+        Option<neomacs_display_protocol::DesktopFontRenderOptions>,
+        u64,
+        u32,
+        u64,
+    )>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -2037,6 +2069,7 @@ impl LayoutEngine {
         self.last_frame_display_state = None;
         self.retained_frame_body_fonts = None;
         self.cached_gui_menu_bar = None;
+        self.cached_gui_compact_bar = None;
         self.scroll_preview_coverage.clear();
         self.auxiliary_base = None;
         for retained in self.retained_by_frame.values_mut() {
@@ -2352,6 +2385,7 @@ impl LayoutEngine {
             pass_records: crate::pass_records::PassRecords::default(),
             bar_item_caches: BarItemCaches::default(),
             cached_gui_menu_bar: None,
+            cached_gui_compact_bar: None,
         }
     }
 
@@ -2411,6 +2445,7 @@ impl LayoutEngine {
             pass_records: crate::pass_records::PassRecords::default(),
             bar_item_caches: BarItemCaches::default(),
             cached_gui_menu_bar: None,
+            cached_gui_compact_bar: None,
         }
     }
 
@@ -5605,26 +5640,56 @@ impl LayoutEngine {
                     let menu_face = face_resolver.resolve_named_face_without_inverse_video("menu");
                     let tool_face = face_resolver
                         .resolve_fixed_face(neovm_core::emacs_core::intern::WellKnown::ToolBar);
-                    let mut metrics = match self.font_metrics.as_mut() {
-                        Some(service) => crate::gui_chrome::MenuHeadingMetrics::Pixels {
-                            service,
-                            face: &menu_face,
-                        },
-                        None => {
-                            crate::gui_chrome::MenuHeadingMetrics::Cells(frame_params.char_width)
-                        }
+                    let cache_key = CachedGuiCompactBarKey {
+                        menu_items: menu_items.clone(),
+                        tool_items: tool_items.clone(),
+                        width_bits: frame_params.width.to_bits(),
+                        height_bits: frame_params.compact_bar_height.to_bits(),
+                        menu_fg_pixel: menu_face.fg,
+                        menu_bg_pixel: menu_face.bg,
+                        tool_fg_pixel: tool_face.fg,
+                        tool_bg_pixel: tool_face.bg,
+                        char_width_bits: frame_params.char_width.to_bits(),
+                        font_family: menu_face.font_family.as_ref().to_string(),
+                        font_foundry: menu_face.font_foundry.as_deref().map(str::to_string),
+                        font_weight: menu_face.font_weight,
+                        font_slant: menu_face.font_slant,
+                        font_width: menu_face.font_width,
+                        font_size_bits: menu_face.font_size.to_bits(),
+                        font_stamp: self
+                            .font_metrics
+                            .as_ref()
+                            .map(FontMetricsService::font_resolution_stamp),
                     };
-                    let content = layout_gui_compact_bar_content(
-                        menu_items.clone(),
-                        tool_items.clone(),
-                        frame_params.width,
-                        frame_params.compact_bar_height,
-                        &mut metrics,
-                        pixel_to_color(menu_face.fg),
-                        pixel_to_color(menu_face.bg),
-                        pixel_to_color(tool_face.fg),
-                        pixel_to_color(tool_face.bg),
-                    );
+                    let content = if let Some((cached_key, cached_content)) =
+                        self.cached_gui_compact_bar.as_ref()
+                        && *cached_key == cache_key
+                    {
+                        cached_content.clone()
+                    } else {
+                        let mut metrics = match self.font_metrics.as_mut() {
+                            Some(service) => crate::gui_chrome::MenuHeadingMetrics::Pixels {
+                                service,
+                                face: &menu_face,
+                            },
+                            None => crate::gui_chrome::MenuHeadingMetrics::Cells(
+                                frame_params.char_width,
+                            ),
+                        };
+                        let built = layout_gui_compact_bar_content(
+                            menu_items.clone(),
+                            tool_items.clone(),
+                            frame_params.width,
+                            frame_params.compact_bar_height,
+                            &mut metrics,
+                            pixel_to_color(menu_face.fg),
+                            pixel_to_color(menu_face.bg),
+                            pixel_to_color(tool_face.fg),
+                            pixel_to_color(tool_face.bg),
+                        );
+                        self.cached_gui_compact_bar = Some((cache_key, built.clone()));
+                        built
+                    };
                     self.frame_output
                         .add_frame_chrome_band(ChromeBandRequest::new(
                             ProtocolFrameChromeKind::CompactBar,

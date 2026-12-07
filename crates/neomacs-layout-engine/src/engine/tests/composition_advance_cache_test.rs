@@ -1096,4 +1096,36 @@ fn cursor_only_replay_dedupes_retained_key_builds_and_caches_menu_bar_shapes() {
         menu_shapes, 0,
         "unchanged GUI menu-bar headings must hit cache instead of re-shaping every frame (shaped {menu_shapes})"
     );
+
+    // Same invariant when compact-bar-mode is active (default Neomacs GUI bar):
+    eval.eval_str(
+        "(progn
+           (setq compact-bar-mode t)
+           (modify-frame-parameters nil '((menu-bar-lines . 1) (tool-bar-lines . 1) (compact-bar-lines . 1))))",
+    )
+    .expect("enable compact bar");
+    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+        frame.menu_bar_height = 0;
+        frame.tool_bar_height = 0;
+        frame.compact_bar_height = 28;
+    }
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+
+    crate::gui_chrome::GUI_MENU_HEADING_SHAPES.store(0, Ordering::Relaxed);
+    for _ in 0..5 {
+        eval.eval_str("(progn (forward-line 1) (set-window-point nil (point)))")
+            .expect("move point down one line in compact bar mode");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        activate_last_engine_presentation(&mut eval, &engine, frame_id);
+        assert!(
+            engine.cursor_only_window_ids.contains(&window),
+            "point-only move inside viewport must take CursorOnlyReplay in compact bar mode"
+        );
+    }
+    let compact_shapes = crate::gui_chrome::GUI_MENU_HEADING_SHAPES.load(Ordering::Relaxed);
+    assert_eq!(
+        compact_shapes, 0,
+        "unchanged compact-bar headings must hit cache instead of re-shaping every frame (shaped {compact_shapes})"
+    );
 }
