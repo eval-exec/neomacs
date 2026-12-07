@@ -3191,9 +3191,9 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         pixel_size: u32,
         wght: Option<f32>,
     ) -> Result<Option<neovm_core::emacs_core::eval::FontPxProbeResult>, String> {
-        let metrics = neomacs_layout_engine::font::probe::probe_font_px_metrics(
-            file, face_index, pixel_size, wght,
-        );
+        let metrics = self
+            .synchronized_font_metrics()
+            .probe_font_px_metrics(file, face_index, pixel_size, wght);
         if let Some(metrics) = metrics {
             self.synchronized_font_metrics()
                 .observe_opened_font_metrics(metrics.ascent, metrics.descent);

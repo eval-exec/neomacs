@@ -1098,6 +1098,10 @@ pub struct FontMetricsService {
     /// Number of times `open_face_font` resolved/opened a face font on cache miss.
     #[cfg(test)]
     n_open_face_font_misses: usize,
+    /// Number of times `realize_frame_char_fonts` missed its realized char-glyph
+    /// cache and had to encode a glyph through swash/FreeType + measure advance.
+    #[cfg(test)]
+    n_realized_char_glyph_misses: usize,
     /// Shared GNU-compatible fontset policy and scoring over the active
     /// platform candidate backend (design §7).
     font_resolver: crate::font::resolver::FontResolver,
@@ -1140,6 +1144,29 @@ pub struct FontMetricsService {
     /// Cached `.notdef` materialization + advance width per realized face style
     /// for characters proven absent from both the native backend and `fontdb`.
     notdef_fallback_cache: HashMap<RealizedFaceFontCacheKey, (Option<LayoutFontHandle>, f32)>,
+    /// Cache: face style attrs → 128-slot ASCII table of realized frame
+    /// `ResolvedCharGlyph` entries for `realize_frame_char_fonts`. ASCII
+    /// selection and width depend only on face style (never fontsets or
+    /// `symbol_font_policy`). Cleared by `clear_measurement_caches`.
+    realized_ascii_char_glyph_cache: HashMap<
+        MetricsCacheKey,
+        Box<[Option<Option<neomacs_display_protocol::font::ResolvedCharGlyph>>; 128]>,
+    >,
+    /// Cache: (realized face/fontset selection, non-ASCII char) → realized
+    /// `ResolvedCharGlyph` stamped with `FallbackAnswerStamp`. Cleared by
+    /// `clear_measurement_caches` and `drop_local_fontsets`.
+    realized_non_ascii_char_glyph_cache: HashMap<
+        (RealizedFaceFontCacheKey, char),
+        OrderStamped<Option<neomacs_display_protocol::font::ResolvedCharGlyph>>,
+    >,
+    /// Lookup from `ResolvedFontId` to `ResolvedFont` for entries cached in
+    /// `realized_ascii_char_glyph_cache` / `realized_non_ascii_char_glyph_cache`,
+    /// avoiding per-frame `ResolvedFont` clones when `state.fonts` already has
+    /// the id. Cleared by `clear_measurement_caches`.
+    realized_fonts_by_id: HashMap<
+        neomacs_display_protocol::font::ResolvedFontId,
+        neomacs_display_protocol::font::ResolvedFont,
+    >,
     /// Cache: (face attrs, char) → GNU `text_extents` (unshaped ink box,
     /// advance, ascent, descent).  Automatic composition fills its gstring
     /// with these before any rule runs; only combining marks and other rare
@@ -1484,6 +1511,8 @@ impl FontMetricsService {
             n_shape_calls: 0,
             #[cfg(test)]
             n_open_face_font_misses: 0,
+            #[cfg(test)]
+            n_realized_char_glyph_misses: 0,
             font_resolver,
             shaper: crate::text_shaper::default_text_shaper(),
             resolved_face_font_cache: HashMap::default(),
@@ -1495,6 +1524,9 @@ impl FontMetricsService {
             probed_px_metrics_cache: std::cell::RefCell::new(HashMap::default()),
             fontdb_coverage: None,
             notdef_fallback_cache: HashMap::default(),
+            realized_ascii_char_glyph_cache: HashMap::default(),
+            realized_non_ascii_char_glyph_cache: HashMap::default(),
+            realized_fonts_by_id: HashMap::default(),
             text_extents_cache: HashMap::default(),
             resolved_cluster_cache: HashMap::default(),
             primary_pin_cache: HashMap::default(),
@@ -1560,6 +1592,8 @@ impl FontMetricsService {
             .retain(|(key, _), _| !drop_fontset(&key.fontset));
         self.resolved_char_font_cache
             .retain(|(key, _), _| !drop_fontset(&key.fontset));
+        self.realized_non_ascii_char_glyph_cache
+            .retain(|(key, _), _| !drop_fontset(&key.fontset));
         self.text_extents_cache
             .retain(|(_, key), _| !drop_fontset(&key.fontset));
         self.resolved_cluster_cache
@@ -1589,7 +1623,12 @@ impl FontMetricsService {
             .resolved_char_font_cache
             .iter()
             .filter(|((key, _), _)| at(&key.fontset))
-            .count();
+            .count()
+            + self
+                .realized_non_ascii_char_glyph_cache
+                .iter()
+                .filter(|((key, _), _)| at(&key.fontset))
+                .count();
         let extents = self
             .text_extents_cache
             .iter()
@@ -1607,6 +1646,7 @@ impl FontMetricsService {
     pub(crate) fn realized_fontset_cache_len(&self) -> usize {
         self.char_cache.len()
             + self.resolved_char_font_cache.len()
+            + self.realized_non_ascii_char_glyph_cache.len()
             + self.text_extents_cache.len()
             + self.resolved_cluster_cache.len()
             + self.font_resolver.realized_fontset_cache_len()
@@ -2518,8 +2558,10 @@ impl FontMetricsService {
         )
     }
 
-    /// Native probes borrow the selected catalog's rendering-policy authority.
-    fn probe_font_px_metrics(
+    /// Native probes borrow the selected catalog's rendering-policy authority
+    /// (reusing `FontResolver::render_options_cache` instead of repeating
+    /// uncached `FcFontMatch` queries).
+    pub fn probe_font_px_metrics(
         &self,
         file: &str,
         selector: u32,
@@ -5612,6 +5654,9 @@ impl FontMetricsService {
         self.probed_px_metrics_cache.borrow_mut().clear();
         self.fontdb_coverage = None;
         self.notdef_fallback_cache.clear();
+        self.realized_ascii_char_glyph_cache.clear();
+        self.realized_non_ascii_char_glyph_cache.clear();
+        self.realized_fonts_by_id.clear();
         self.text_extents_cache.clear();
         self.resolved_cluster_cache.clear();
         self.primary_pin_cache.clear();
@@ -5633,6 +5678,390 @@ impl FontMetricsService {
     #[cfg(test)]
     pub(crate) fn open_face_font_misses(&self) -> usize {
         self.n_open_face_font_misses
+    }
+
+    #[cfg(test)]
+    pub(crate) fn realized_char_glyph_misses(&self) -> usize {
+        self.n_realized_char_glyph_misses
+    }
+
+    /// Encode one character through an already-materialized font handle without
+    /// locking the global foundry table. Mirrors `select_font_for_realized_face_char`.
+    fn encode_char_for_materialized(
+        font_system: &mut FontSystem,
+        materialized: &LayoutFontHandle,
+        ch: char,
+    ) -> Option<u32> {
+        match &materialized.source {
+            LayoutFontSource::Swash(fontdb_id) => font_system
+                .get_font(*fontdb_id, fontdb::Weight(materialized.font.weight))
+                .and_then(|font| {
+                    let glyph = font.as_swash().charmap().map(ch);
+                    (glyph != 0).then_some(u32::from(glyph))
+                }),
+            LayoutFontSource::FreeTypeBitmap(font) => {
+                font.glyph_for_char(ch).map(|glyph| glyph.get())
+            }
+        }
+    }
+
+    /// Stamp a face's primary `ResolvedFontId` and insert its `ResolvedFont`
+    /// into `frame_fonts` only when absent, avoiding per-frame `ResolvedFont`
+    /// clones when hitting `face_metrics_mru` / `resolved_face_font_cache`.
+    fn realize_face_primary_font_into_frame(
+        &mut self,
+        face: &mut neomacs_display_protocol::face::Face,
+        frame_fonts: &mut neomacs_display_protocol::font::ResolvedFontTable,
+    ) -> bool {
+        let primary_family = if face.font_family.trim().is_empty() {
+            "monospace"
+        } else {
+            face.font_family.as_ref()
+        };
+        let slant = face
+            .font_slant
+            .and_then(FontSlant::from_gnu_numeric)
+            .unwrap_or(if face.is_italic() {
+                FontSlant::Italic
+            } else {
+                FontSlant::Normal
+            });
+        let width = face
+            .font_width
+            .and_then(FontWidth::from_gnu_numeric)
+            .unwrap_or(FontWidth::Normal);
+        let font_size = face.font_size.max(1.0);
+        let foundry = face.font_foundry.as_deref();
+        let generation = self.font_resolver.active_fontset_generation();
+        let style_selection = RealizedFaceFontSelection {
+            family: primary_family,
+            foundry,
+            weight: face.font_weight,
+            italic: slant.is_italic(),
+            slant,
+            width,
+            font_size,
+            fontset: crate::font::fallback_order::FaceFontsetId::default(),
+        };
+        if let Some(idx) = self.face_metrics_mru.iter().position(|slot| {
+            slot.key
+                .matches_realized_selection(style_selection, self.device_scale, generation)
+        }) {
+            if idx > 0 {
+                self.face_metrics_mru[..=idx].rotate_right(1);
+            }
+            if let Some(cached) = self
+                .resolved_face_font_cache
+                .get(&self.face_metrics_mru[0].key)
+            {
+                let Some(handle) = cached.as_ref() else {
+                    return false;
+                };
+                face.default_resolved_font_id = Some(handle.font.id);
+                if face.font_file_path.is_none() {
+                    face.font_file_path = handle
+                        .font
+                        .identity
+                        .file_path
+                        .as_deref()
+                        .map(std::sync::Arc::from);
+                }
+                if !frame_fonts.contains_key(&handle.font.id) {
+                    frame_fonts.insert(handle.font.id, handle.font.clone());
+                }
+                return true;
+            }
+        }
+        let Some(handle) = self.materialized_font_for_face_style(
+            primary_family,
+            foundry,
+            face.font_weight,
+            slant,
+            width,
+            font_size,
+        ) else {
+            return false;
+        };
+        face.default_resolved_font_id = Some(handle.font.id);
+        if face.font_file_path.is_none() {
+            face.font_file_path = handle
+                .font
+                .identity
+                .file_path
+                .as_deref()
+                .map(std::sync::Arc::from);
+        }
+        if !frame_fonts.contains_key(&handle.font.id) {
+            frame_fonts.insert(handle.font.id, handle.font);
+        }
+        true
+    }
+
+    /// Resolve all visible ASCII characters for one realized face in one pass,
+    /// hitting `realized_ascii_char_glyph_cache` in O(1) per set bit in
+    /// `ascii_mask` without re-encoding or locking the foundry table.
+    fn realize_face_ascii_char_glyphs(
+        &mut self,
+        selection: RealizedFaceFontSelection<'_>,
+        ascii_mask: [u64; 2],
+        by_char: &mut rustc_hash::FxHashMap<
+            char,
+            neomacs_display_protocol::font::ResolvedCharGlyph,
+        >,
+        frame_fonts: &mut neomacs_display_protocol::font::ResolvedFontTable,
+    ) {
+        let family = if selection.family.trim().is_empty() {
+            "monospace"
+        } else {
+            selection.family
+        };
+        let generation = self.font_resolver.active_fontset_generation();
+        let style_selection = RealizedFaceFontSelection {
+            family,
+            foundry: selection.foundry,
+            weight: selection.weight,
+            italic: selection.slant.is_italic(),
+            slant: selection.slant,
+            width: selection.width,
+            font_size: selection.font_size,
+            fontset: crate::font::fallback_order::FaceFontsetId::default(),
+        };
+        // Fast path: check `face_metrics_mru` first to avoid allocating a
+        // `MetricsCacheKey` String on steady-state frames.
+        let mru_key = self
+            .face_metrics_mru
+            .iter()
+            .find(|slot| {
+                slot.key
+                    .matches_realized_selection(style_selection, self.device_scale, generation)
+            })
+            .map(|slot| &slot.key);
+
+        let all_hit = if let Some(key) = mru_key
+            && let Some(table) = self.realized_ascii_char_glyph_cache.get(key)
+        {
+            let mut missing_any = false;
+            for word_idx in 0..2 {
+                let mut bits = ascii_mask[word_idx];
+                while bits != 0 {
+                    let tz = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let cp = word_idx * 64 + tz;
+                    if table[cp].is_none() {
+                        missing_any = true;
+                        break;
+                    }
+                }
+                if missing_any {
+                    break;
+                }
+            }
+            if !missing_any {
+                for word_idx in 0..2 {
+                    let mut bits = ascii_mask[word_idx];
+                    while bits != 0 {
+                        let tz = bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        let cp = word_idx * 64 + tz;
+                        let ch = char::from(cp as u8);
+                        if let Some(Some(glyph)) = table[cp] {
+                            by_char.entry(ch).or_insert(glyph);
+                            if !frame_fonts.contains_key(&glyph.resolved_font_id)
+                                && let Some(font) =
+                                    self.realized_fonts_by_id.get(&glyph.resolved_font_id)
+                            {
+                                frame_fonts.insert(glyph.resolved_font_id, font.clone());
+                            }
+                        }
+                    }
+                }
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if all_hit {
+            return;
+        }
+
+        // Slow/cold path: resolve missing ASCII slots once for the entire face.
+        let style_key = MetricsCacheKey::new_at_fontset_generation(
+            family,
+            selection.weight,
+            selection.slant.is_italic(),
+            selection.font_size,
+            self.device_scale,
+            generation,
+        )
+        .with_face_style(selection.foundry, selection.slant, selection.width);
+
+        // Compute which bits are missing from the cached table.
+        let mut missing_mask = [0u64; 2];
+        if let Some(table) = self.realized_ascii_char_glyph_cache.get(&style_key) {
+            for word_idx in 0..2 {
+                let mut bits = ascii_mask[word_idx];
+                while bits != 0 {
+                    let tz = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    if table[word_idx * 64 + tz].is_none() {
+                        missing_mask[word_idx] |= 1u64 << tz;
+                    }
+                }
+            }
+        } else {
+            missing_mask = ascii_mask;
+        }
+
+        if (missing_mask[0] | missing_mask[1]) != 0 {
+            let materialized = self.materialized_font_for_face_style(
+                family,
+                selection.foundry,
+                selection.weight,
+                selection.slant,
+                selection.width,
+                selection.font_size,
+            );
+            let valid_handle = materialized.filter(|h| h.px_metrics.is_some());
+            let ascii_widths = valid_handle
+                .as_ref()
+                .map(|_| self.resolved_face_ascii_metrics(selection).ascii_widths);
+            let swash_font = valid_handle.as_ref().and_then(|h| match &h.source {
+                LayoutFontSource::Swash(fontdb_id) => self
+                    .font_system
+                    .get_font(*fontdb_id, fontdb::Weight(h.font.weight)),
+                LayoutFontSource::FreeTypeBitmap(_) => None,
+            });
+            if let Some(ref handle) = valid_handle {
+                self.realized_fonts_by_id
+                    .entry(handle.font.id)
+                    .or_insert_with(|| handle.font.clone());
+            }
+            let table = self
+                .realized_ascii_char_glyph_cache
+                .entry(style_key.clone())
+                .or_insert_with(|| Box::new([None; 128]));
+            for word_idx in 0..2 {
+                let mut bits = missing_mask[word_idx];
+                while bits != 0 {
+                    let tz = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let cp = word_idx * 64 + tz;
+                    let ch = char::from(cp as u8);
+                    #[cfg(test)]
+                    {
+                        self.n_realized_char_glyph_misses += 1;
+                    }
+                    let resolved_glyph = valid_handle.as_ref().and_then(|handle| {
+                        let glyph_code = match &handle.source {
+                            LayoutFontSource::Swash(_) => swash_font.as_ref().and_then(|font| {
+                                let glyph = font.as_swash().charmap().map(ch);
+                                (glyph != 0).then_some(u32::from(glyph))
+                            }),
+                            LayoutFontSource::FreeTypeBitmap(font) => {
+                                font.glyph_for_char(ch).map(|glyph| glyph.get())
+                            }
+                        }?;
+                        let advance_px = ascii_widths.as_ref()?[cp];
+                        Some(neomacs_display_protocol::font::ResolvedCharGlyph {
+                            resolved_font_id: handle.font.id,
+                            glyph_id: neomacs_display_protocol::font::ResolvedGlyphId::new(
+                                glyph_code,
+                            ),
+                            advance_px,
+                        })
+                    });
+                    table[cp] = Some(resolved_glyph);
+                }
+            }
+        }
+
+        if let Some(table) = self.realized_ascii_char_glyph_cache.get(&style_key) {
+            for word_idx in 0..2 {
+                let mut bits = ascii_mask[word_idx];
+                while bits != 0 {
+                    let tz = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let cp = word_idx * 64 + tz;
+                    let ch = char::from(cp as u8);
+                    if let Some(Some(glyph)) = table[cp] {
+                        by_char.entry(ch).or_insert(glyph);
+                        if !frame_fonts.contains_key(&glyph.resolved_font_id)
+                            && let Some(font) =
+                                self.realized_fonts_by_id.get(&glyph.resolved_font_id)
+                        {
+                            frame_fonts.insert(glyph.resolved_font_id, font.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Resolve one visible non-ASCII character for a realized face, caching the
+    /// encoded `ResolvedCharGlyph` stamped with its `FallbackAnswerStamp`.
+    fn realize_face_non_ascii_char_glyph(
+        &mut self,
+        ch: char,
+        selection: RealizedFaceFontSelection<'_>,
+        by_char: &mut rustc_hash::FxHashMap<
+            char,
+            neomacs_display_protocol::font::ResolvedCharGlyph,
+        >,
+        frame_fonts: &mut neomacs_display_protocol::font::ResolvedFontTable,
+    ) {
+        if by_char.contains_key(&ch) {
+            return;
+        }
+        let face_key = self.realized_face_font_cache_key(selection);
+        let cache_key = (face_key, ch);
+        if let Some(cached) = self.realized_non_ascii_char_glyph_cache.get_mut(&cache_key)
+            && fallback_stamp_holds(&mut cached.fallback)
+        {
+            if let Some(glyph) = cached.value {
+                by_char.insert(ch, glyph);
+                if !frame_fonts.contains_key(&glyph.resolved_font_id)
+                    && let Some(font) = self.realized_fonts_by_id.get(&glyph.resolved_font_id)
+                {
+                    frame_fonts.insert(glyph.resolved_font_id, font.clone());
+                }
+            }
+            return;
+        }
+
+        #[cfg(test)]
+        {
+            self.n_realized_char_glyph_misses += 1;
+        }
+        let value = self
+            .materialized_font_for_realized_face_char(ch, selection)
+            .and_then(|materialized| {
+                materialized.px_metrics?;
+                let glyph_code =
+                    Self::encode_char_for_materialized(&mut self.font_system, &materialized, ch)?;
+                let advance_px = self.char_width_for_realized_face(ch, selection);
+                let font_id = materialized.font.id;
+                self.realized_fonts_by_id
+                    .entry(font_id)
+                    .or_insert(materialized.font);
+                Some(neomacs_display_protocol::font::ResolvedCharGlyph {
+                    resolved_font_id: font_id,
+                    glyph_id: neomacs_display_protocol::font::ResolvedGlyphId::new(glyph_code),
+                    advance_px,
+                })
+            });
+        let fallback = self.cached_char_fallback(&cache_key.0, ch);
+        self.realized_non_ascii_char_glyph_cache
+            .insert(cache_key, OrderStamped { value, fallback });
+        if let Some(glyph) = value {
+            by_char.insert(ch, glyph);
+            if !frame_fonts.contains_key(&glyph.resolved_font_id)
+                && let Some(font) = self.realized_fonts_by_id.get(&glyph.resolved_font_id)
+            {
+                frame_fonts.insert(glyph.resolved_font_id, font.clone());
+            }
+        }
     }
 
     /// Lower the `shaped_run_cache` entry cap so tests can exercise the
@@ -5669,22 +6098,17 @@ pub fn realize_frame_fonts(
         let Some(face) = state.faces.get_mut(&face_id) else {
             continue;
         };
-        match realize_face_font(face, svc) {
-            Some(font) => {
-                state.fonts.entry(font.id).or_insert(font);
-            }
-            None => {
-                // Phase 0 divergence instrumentation: this face will reach
-                // the render thread without a resolved identity and trigger
-                // its independent semantic fallback.
-                tracing::warn!(
-                    target: "font_boundary",
-                    face_id = face_id.get(),
-                    family = %face.font_family,
-                    weight = face.font_weight,
-                    "GUI face has no resolvable primary font; renderer will re-select"
-                );
-            }
+        if !svc.realize_face_primary_font_into_frame(face, &mut state.fonts) {
+            // Phase 0 divergence instrumentation: this face will reach
+            // the render thread without a resolved identity and trigger
+            // its independent semantic fallback.
+            tracing::warn!(
+                target: "font_boundary",
+                face_id = face_id.get(),
+                family = %face.font_family,
+                weight = face.font_weight,
+                "GUI face has no resolvable primary font; renderer will re-select"
+            );
         }
     }
 
@@ -5782,18 +6206,25 @@ fn realize_frame_char_fonts(
     use neomacs_display_protocol::glyph_matrix::{GlyphRow, GlyphType};
 
     // Pass 1: collect the (face, repr char) pairs and composed clusters on
-    // screen. Bounded by the number of distinct non-ASCII chars/clusters
-    // visible, not by grid size.
-    let mut wanted: Vec<(FaceId, char)> = Vec::new();
+    // screen. ASCII glyphs (the overwhelming majority) are tracked in a small
+    // per-face 128-bit bitmask with an inline last-face fast path — zero
+    // hashing per glyph. Non-ASCII scalars and composed clusters fall back to
+    // lazily populated sets.
+    let mut ascii_by_face: Vec<(FaceId, [u64; 2])> = Vec::with_capacity(state.faces.len().min(32));
+    let mut wanted_non_ascii: Vec<(FaceId, char)> = Vec::new();
     let mut wanted_clusters: Vec<(FaceId, Box<str>)> = Vec::new();
     {
-        let mut seen: rustc_hash::FxHashSet<(FaceId, char)> = rustc_hash::FxHashSet::default();
+        let mut seen_non_ascii: rustc_hash::FxHashSet<(FaceId, char)> =
+            rustc_hash::FxHashSet::default();
         let mut seen_clusters: rustc_hash::FxHashSet<(FaceId, &str)> =
             rustc_hash::FxHashSet::default();
+        let mut last_ascii_face: Option<(FaceId, usize)> = None;
         fn collect_row<'a>(
             row: &'a GlyphRow,
-            seen: &mut rustc_hash::FxHashSet<(FaceId, char)>,
-            wanted: &mut Vec<(FaceId, char)>,
+            ascii_by_face: &mut Vec<(FaceId, [u64; 2])>,
+            last_ascii_face: &mut Option<(FaceId, usize)>,
+            seen_non_ascii: &mut rustc_hash::FxHashSet<(FaceId, char)>,
+            wanted_non_ascii: &mut Vec<(FaceId, char)>,
             seen_clusters: &mut rustc_hash::FxHashSet<(FaceId, &'a str)>,
             wanted_clusters: &mut Vec<(FaceId, Box<str>)>,
         ) {
@@ -5807,6 +6238,26 @@ fn realize_frame_char_fonts(
                     }
                     let repr = match &glyph.glyph_type {
                         GlyphType::Char { ch } => {
+                            if (*ch as u32) < 128 {
+                                let cp = *ch as usize;
+                                let idx = match *last_ascii_face {
+                                    Some((fid, i)) if fid == glyph.face_id => i,
+                                    _ => {
+                                        let i = ascii_by_face
+                                            .iter()
+                                            .position(|(fid, _)| *fid == glyph.face_id)
+                                            .unwrap_or_else(|| {
+                                                let i = ascii_by_face.len();
+                                                ascii_by_face.push((glyph.face_id, [0u64; 2]));
+                                                i
+                                            });
+                                        *last_ascii_face = Some((glyph.face_id, i));
+                                        i
+                                    }
+                                };
+                                ascii_by_face[idx].1[cp >> 6] |= 1u64 << (cp & 63);
+                                continue;
+                            }
                             if crate::composition::is_composition_joiner(*ch) {
                                 continue;
                             }
@@ -5824,8 +6275,26 @@ fn realize_frame_char_fonts(
                         }
                         _ => continue,
                     };
-                    if seen.insert((glyph.face_id, repr)) {
-                        wanted.push((glyph.face_id, repr));
+                    if (repr as u32) < 128 {
+                        let cp = repr as usize;
+                        let idx = match *last_ascii_face {
+                            Some((fid, i)) if fid == glyph.face_id => i,
+                            _ => {
+                                let i = ascii_by_face
+                                    .iter()
+                                    .position(|(fid, _)| *fid == glyph.face_id)
+                                    .unwrap_or_else(|| {
+                                        let i = ascii_by_face.len();
+                                        ascii_by_face.push((glyph.face_id, [0u64; 2]));
+                                        i
+                                    });
+                                *last_ascii_face = Some((glyph.face_id, i));
+                                i
+                            }
+                        };
+                        ascii_by_face[idx].1[cp >> 6] |= 1u64 << (cp & 63);
+                    } else if seen_non_ascii.insert((glyph.face_id, repr)) {
+                        wanted_non_ascii.push((glyph.face_id, repr));
                     }
                 }
             }
@@ -5834,8 +6303,10 @@ fn realize_frame_char_fonts(
             for row in &entry.matrix.rows {
                 collect_row(
                     row,
-                    &mut seen,
-                    &mut wanted,
+                    &mut ascii_by_face,
+                    &mut last_ascii_face,
+                    &mut seen_non_ascii,
+                    &mut wanted_non_ascii,
                     &mut seen_clusters,
                     &mut wanted_clusters,
                 );
@@ -5847,8 +6318,10 @@ fn realize_frame_char_fonts(
             {
                 collect_row(
                     content.row(),
-                    &mut seen,
-                    &mut wanted,
+                    &mut ascii_by_face,
+                    &mut last_ascii_face,
+                    &mut seen_non_ascii,
+                    &mut wanted_non_ascii,
                     &mut seen_clusters,
                     &mut wanted_clusters,
                 );
@@ -5856,45 +6329,25 @@ fn realize_frame_char_fonts(
         }
     }
 
-    // Pass 2: resolve and publish. Steady state is one cache-hit per pair.
-    for (face_id, repr) in wanted {
-        if state
-            .char_fonts
-            .get(&face_id)
-            .is_some_and(|by_char| by_char.contains_key(&repr))
-        {
-            continue;
-        }
+    // Pass 2a: resolve and publish ASCII chars grouped by FaceId (one cache
+    // lookup per face in steady state, zero foundry locks or swash re-encodes).
+    for (face_id, ascii_mask) in ascii_by_face {
         let Some(face) = state.faces.get(&face_id) else {
             continue;
         };
         let selection = protocol_face_font_selection(svc, face_id, face);
-        match svc.select_font_for_realized_face_char(repr, selection) {
-            Some(selected) => {
-                let Some(glyph_code) = selected.glyph_code else {
-                    continue;
-                };
-                let advance_px = svc.char_width_for_realized_face(repr, selection);
-                let font = selected.resolved;
-                state.char_fonts.entry(face_id).or_default().insert(
-                    repr,
-                    neomacs_display_protocol::font::ResolvedCharGlyph {
-                        resolved_font_id: font.id,
-                        glyph_id: neomacs_display_protocol::font::ResolvedGlyphId::new(glyph_code),
-                        advance_px,
-                    },
-                );
-                state.fonts.entry(font.id).or_insert(font);
-            }
-            None => {
-                tracing::trace!(
-                    target: "font_boundary",
-                    face_id = face_id.get(),
-                    ch = %repr,
-                    "no per-char fallback font resolved; renderer will re-select"
-                );
-            }
-        }
+        let by_char = state.char_fonts.entry(face_id).or_default();
+        svc.realize_face_ascii_char_glyphs(selection, ascii_mask, by_char, &mut state.fonts);
+    }
+
+    // Pass 2b: resolve and publish non-ASCII chars via fallback-stamped cache.
+    for (face_id, repr) in wanted_non_ascii {
+        let Some(face) = state.faces.get(&face_id) else {
+            continue;
+        };
+        let selection = protocol_face_font_selection(svc, face_id, face);
+        let by_char = state.char_fonts.entry(face_id).or_default();
+        svc.realize_face_non_ascii_char_glyph(repr, selection, by_char, &mut state.fonts);
     }
 
     // Pass 3: shape composed clusters and publish their exact glyphs so the
