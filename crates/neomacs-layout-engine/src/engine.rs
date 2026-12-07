@@ -8916,6 +8916,9 @@ impl LayoutEngine {
                     super::neovm_bridge::LayoutBufferSnapshot::for_cursor_only_replay(
                         buffer,
                         evaluator.variables(),
+                        neovm_core::buffer::CharPos0::new(
+                            resolved_window_start.get().max(0) as usize
+                        ),
                         display_target,
                         evaluator.symbol_mode(),
                         &evaluator.owned_root_retainer(),

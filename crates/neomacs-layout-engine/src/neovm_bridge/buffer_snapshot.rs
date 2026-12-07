@@ -128,7 +128,7 @@ pub(crate) struct LayoutBufferSnapshot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SnapshotCaptureMode {
     Full,
-    CursorOnlyReplay,
+    CursorOnlyReplay { window_start: CharPos0 },
 }
 
 impl LayoutBufferSnapshot {
@@ -330,6 +330,7 @@ impl LayoutBufferSnapshot {
     pub fn for_cursor_only_replay(
         buffer: &Buffer,
         vars: VariableView<'_>,
+        window_start: CharPos0,
         target: crate::display_property::DisplayPropertyTarget,
         symbol_mode: SymbolMode,
         root_retainer: &OwnedRootRetainer,
@@ -344,7 +345,7 @@ impl LayoutBufferSnapshot {
             symbol_mode,
             Some(root_retainer),
             overlay_source,
-            SnapshotCaptureMode::CursorOnlyReplay,
+            SnapshotCaptureMode::CursorOnlyReplay { window_start },
         )
     }
 
@@ -370,36 +371,66 @@ impl LayoutBufferSnapshot {
             overlay_source,
         );
         snapshot.display_target = target;
-        if capture_mode == SnapshotCaptureMode::Full {
-            snapshot.category_symbol_plists = match &snapshot.overlays {
-                SnapshotOverlays::Captured(overlays) => {
-                    capture_layout_category_symbol_plists_from_overlays(
-                        buffer,
-                        &**overlays,
-                        obarray,
-                        snapshot.overlay_view_span,
-                    )
-                }
-                SnapshotOverlays::Live(live) => {
-                    capture_layout_category_symbol_plists_from_overlays(
-                        buffer,
-                        live,
-                        obarray,
-                        snapshot.overlay_view_span,
-                    )
-                }
-            };
-            let (spans, capture_end) = capture_automatic_composition_spans(
-                buffer,
-                vars,
-                &snapshot.vars,
-                visible,
-                symbol_mode,
-            );
-            snapshot.automatic_composition_spans = spans;
-            snapshot.automatic_composition_capture_end = capture_end;
-            snapshot.string_composition_rules =
-                capture_string_composition_rules(buffer, vars, symbol_mode);
+        match capture_mode {
+            SnapshotCaptureMode::Full => {
+                snapshot.category_symbol_plists = match &snapshot.overlays {
+                    SnapshotOverlays::Captured(overlays) => {
+                        capture_layout_category_symbol_plists_from_overlays(
+                            buffer,
+                            &**overlays,
+                            obarray,
+                            snapshot.overlay_view_span,
+                        )
+                    }
+                    SnapshotOverlays::Live(live) => {
+                        capture_layout_category_symbol_plists_from_overlays(
+                            buffer,
+                            live,
+                            obarray,
+                            snapshot.overlay_view_span,
+                        )
+                    }
+                };
+                let (spans, capture_end) = capture_automatic_composition_spans(
+                    buffer,
+                    vars,
+                    &snapshot.vars,
+                    visible,
+                    symbol_mode,
+                );
+                snapshot.automatic_composition_spans = spans;
+                snapshot.automatic_composition_capture_end = capture_end;
+                snapshot.string_composition_rules =
+                    capture_string_composition_rules(buffer, vars, symbol_mode);
+            }
+            SnapshotCaptureMode::CursorOnlyReplay { window_start } => {
+                // `shorter_face_line_at_window_start` probes the face (including
+                // category-inherited faces) at `window_start` to size the body
+                // matrix before installing retained or prepared rows. Capture
+                // only the O(1) category plists at that single position rather
+                // than scanning text-property runs or the full overlay list.
+                let start_byte = snapshot.layout_char_pos_to_emacs_byte_pos(window_start);
+                snapshot.category_symbol_plists = match &snapshot.overlays {
+                    SnapshotOverlays::Captured(overlays) => {
+                        capture_layout_category_symbol_plists_at_position(
+                            buffer,
+                            &**overlays,
+                            obarray,
+                            window_start,
+                            start_byte,
+                        )
+                    }
+                    SnapshotOverlays::Live(live) => {
+                        capture_layout_category_symbol_plists_at_position(
+                            buffer,
+                            live,
+                            obarray,
+                            window_start,
+                            start_byte,
+                        )
+                    }
+                };
+            }
         }
         // Capture helpers above do not call Lisp or collect. Register the
         // captured versions now, before fontification can replace the live
@@ -616,6 +647,44 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
         }
     }
 
+    plists
+}
+
+/// O(1) category-plist capture at a single buffer position (`window_start`),
+/// sufficient for `shorter_face_line_at_window_start` during `CursorOnlyReplay`
+/// without scanning text-property runs or walking the buffer's full overlay list.
+fn capture_layout_category_symbol_plists_at_position<O: OverlayRead + ?Sized>(
+    buffer: &Buffer,
+    overlays: &O,
+    obarray: &Obarray,
+    pos: CharPos0,
+    byte_pos: EmacsBytePos,
+) -> FxHashMap<SymId, Value> {
+    fn remember(category: Value, obarray: &Obarray, plists: &mut FxHashMap<SymId, Value>) {
+        if let Some(category_id) = category.as_bare_symbol_id() {
+            neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(category_id);
+            plists
+                .entry(category_id)
+                .or_insert_with(|| obarray.symbol_plist_id(category_id));
+        }
+    }
+
+    let category_property = Value::symbol(&crate::fixed_symbols::CATEGORY);
+    let mut plists = FxHashMap::default();
+    if pos < buffer.total_char_end_pos()
+        && buffer.text_props_property_name_presence(category_property)
+            != PropertyNamePresence::DefinitelyAbsent
+        && let Some(category) = buffer.text_props_get_property_at_char_pos(pos, category_property)
+    {
+        remember(category, obarray, &mut plists);
+    }
+    if overlays.may_contain_property(category_property) {
+        for overlay in overlays.iter_overlays_at_emacs_byte_pos(byte_pos).take(32) {
+            if let Some(category) = overlays.overlay_get_named(overlay, category_property) {
+                remember(category, obarray, &mut plists);
+            }
+        }
+    }
     plists
 }
 

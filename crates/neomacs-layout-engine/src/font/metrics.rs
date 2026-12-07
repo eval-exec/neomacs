@@ -1586,9 +1586,13 @@ impl FontMetricsService {
     pub(crate) fn prune_dead_frame_fontsets(&mut self, live: impl Fn(u64) -> bool) {
         let before = self.keyed_frames.len();
         self.keyed_frames.retain(|frame| live(*frame));
+        let drop_fontset = |fontset: &crate::font::fallback_order::FaceFontsetId| {
+            fontset.frame != 0 && !live(fontset.frame)
+        };
         if self.keyed_frames.len() < before {
-            self.drop_realized_fontsets(&|fontset| fontset.frame != 0 && !live(fontset.frame));
+            self.drop_local_fontsets(&drop_fontset);
         }
+        crate::font::fallback_order::prune_fallback_orders(&drop_fontset);
     }
 
     fn drop_local_fontsets(
@@ -1607,14 +1611,6 @@ impl FontMetricsService {
             .retain(|(key, _), _| !drop_fontset(&key.fontset));
         self.font_resolver.prune_realized_fontsets(drop_fontset);
         self.realized_cache_epoch = self.realized_cache_epoch.wrapping_add(1);
-    }
-
-    fn drop_realized_fontsets(
-        &mut self,
-        drop_fontset: &impl Fn(&crate::font::fallback_order::FaceFontsetId) -> bool,
-    ) {
-        self.drop_local_fontsets(drop_fontset);
-        crate::font::fallback_order::prune_fallback_orders(drop_fontset);
     }
 
     #[cfg(test)]
