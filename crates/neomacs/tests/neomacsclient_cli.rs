@@ -106,7 +106,7 @@ fn neomacsclient_sends_gnu_server_request_over_local_socket() {
 
     assert!(output.status.success(), "{output:?}");
     let request = server.join().expect("server thread should finish");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "OK&done");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "OK&done\n");
     assert!(request.starts_with("-dir "));
     assert!(request.contains(" -nowait "));
     assert!(request.contains(" -current-frame "));
@@ -246,9 +246,10 @@ fn neomacsclient_create_frame_requests_window_system_without_display_arg() {
     }
     drop(master);
     assert!(output.status.success(), "{output:?}");
+    // GNU's EOF newline passes through the PTY's output LF-to-CRLF mapping.
     assert_eq!(
         String::from_utf8_lossy(&reply),
-        "FRAME_OK",
+        "FRAME_OK\r\n",
         "the client's stdout (the PTY) must carry the server's -print reply"
     );
     // GNU emacsclient sends the creating client's environment before `-dir',
@@ -776,7 +777,7 @@ fn neomacsclient_sends_gnu_auth_for_tcp_server_file() {
 
     let request = server.join().expect("server thread should finish");
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "TCP_OK");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "TCP_OK\n");
     assert!(request.starts_with(&format!("-auth {auth_key} -dir ")));
     assert!(request.contains(" -current-frame "));
     assert!(request.contains(" -eval (+&_1&_2) "));
@@ -786,6 +787,13 @@ fn neomacsclient_sends_gnu_auth_for_tcp_server_file() {
 /// A bounded wire receiver: a parser rejection must fail the assertion, not
 /// leave the fixture blocked forever waiting for a connection that never came.
 fn spawn_tcp_config_receiver(listener: std::net::TcpListener) -> std::thread::JoinHandle<Vec<u8>> {
+    spawn_tcp_reply_receiver(listener, b"-print 42\n")
+}
+
+fn spawn_tcp_reply_receiver(
+    listener: std::net::TcpListener,
+    reply: &'static [u8],
+) -> std::thread::JoinHandle<Vec<u8>> {
     use std::io::{Read, Write};
     use std::time::{Duration, Instant};
 
@@ -821,9 +829,56 @@ fn spawn_tcp_config_receiver(listener: std::net::TcpListener) -> std::thread::Jo
                 break;
             }
         }
-        stream.write_all(b"-print 42\n").expect("config reply");
+        stream.write_all(reply).expect("TCP reply");
         request
     })
+}
+
+fn assert_client_print_reply(reply: &'static [u8], expected: &[u8]) {
+    let (dir, _) = socket_tempdir("nv-client-print-");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("TCP fixture");
+    let port = listener.local_addr().unwrap().port();
+    let config = dir.path().join("server-auth");
+    std::fs::write(
+        &config,
+        format!("127.0.0.1:{port} 12345\n{}", "a".repeat(64)),
+    )
+    .expect("print config fixture");
+    let receiver = spawn_tcp_reply_receiver(listener, reply);
+    let output = Command::new(env!("CARGO_BIN_EXE_neomacsclient"))
+        .arg("--server-file")
+        .arg(config)
+        .args(["--timeout", "2", "--eval", "42"])
+        .env_remove("ALTERNATE_EDITOR")
+        .env_remove("EMACS_SOCKET_NAME")
+        .output()
+        .expect("print reply client");
+    let request = receiver.join().expect("bounded print receiver");
+    assert!(output.status.success(), "{output:?}");
+    assert!(!request.is_empty(), "client never sent its request");
+    assert_eq!(output.stdout, expected);
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+/// GNU starts with skiplf=true: the first -print has no separator, the next
+/// -print inserts one if the preceding payload did not end in a newline.
+/// The EOF path adds the final newline (emacsclient.c:2294-2317,2353-2354).
+#[test]
+fn neomacsclient_print_unquotes_payload_with_gnu_newline_separators() {
+    assert_client_print_reply(
+        b"-print prefix\n-print one&ntwo&&\n",
+        b"prefix\none\ntwo&\n",
+    );
+}
+
+/// -print-nonl continues the preceding payload without -print's separator;
+/// it still updates skiplf, so EOF supplies a missing final newline.
+#[test]
+fn neomacsclient_print_nonl_unquotes_payload_without_a_separator() {
+    assert_client_print_reply(
+        b"-print prefix\n-print-nonl one&ntwo&&\n",
+        b"prefixone\ntwo&\n",
+    );
 }
 
 /// get_server_config (GNU emacsclient.c:1026-1037) treats the header as
@@ -850,7 +905,7 @@ fn neomacsclient_tcp_config_accepts_non_utf8_header_metadata() {
         .expect("client with raw header");
     let request = receiver.join().expect("bounded config receiver");
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, b"42");
+    assert_eq!(output.stdout, b"42\n");
     assert!(request.starts_with(format!("-auth {key} -dir ").as_bytes()));
 }
 
@@ -888,7 +943,7 @@ fn neomacsclient_windows_tcp_config_uses_appdata_for_default_and_relative_names(
         let output = command.output().expect("APPDATA config client");
         let request = receiver.join().expect("bounded APPDATA receiver");
         assert!(output.status.success(), "{relative_name:?}: {output:?}");
-        assert_eq!(output.stdout, b"42");
+        assert_eq!(output.stdout, b"42\n");
         assert!(request.starts_with(format!("-auth {key} -dir ").as_bytes()));
     }
 }
