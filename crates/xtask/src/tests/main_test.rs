@@ -2587,8 +2587,8 @@ fn generated_custom_finder_source_files_match_gnu_autogen_scope() {
 fn custom_and_finder_dirs_follow_gnu_subdir_filters() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
+    fs::create_dir_all(&lisp_root).unwrap();
     for dir in [
-        "",
         "calendar",
         "leim",
         "leim/quail",
@@ -2631,8 +2631,8 @@ fn custom_and_finder_dirs_follow_gnu_subdir_filters() {
 fn loaddefs_dirs_follow_gnu_subdirs_almost_filter() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
+    fs::create_dir_all(&lisp_root).unwrap();
     for dir in [
-        "",
         "calendar",
         "obsolete",
         "obsolete/child",
@@ -2663,8 +2663,8 @@ fn loaddefs_dirs_follow_gnu_subdirs_almost_filter() {
 fn subdirs_update_dirs_follow_gnu_subdirs_subdirs_filter() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
+    fs::create_dir_all(&lisp_root).unwrap();
     for dir in [
-        "",
         "cedet",
         "cedet/semantic",
         "cedet-extra",
