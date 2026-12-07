@@ -335,6 +335,17 @@ impl OutputFrameBuildState {
         self.cursors.push(request.cursor_item());
     }
 
+    pub(crate) fn clear_window_cursors(&mut self, window_id: DisplayWindowId) {
+        self.cursors.retain(|cursor| cursor.window_id != window_id);
+        if self
+            .phys_cursor
+            .as_ref()
+            .is_some_and(|cursor| cursor.window_id == window_id)
+        {
+            self.phys_cursor = None;
+        }
+    }
+
     pub(crate) fn install_frame_state(&mut self, request: OutputFrameStateInstallRequest) {
         match request {
             OutputFrameStateInstallRequest::Identity(identity) => {

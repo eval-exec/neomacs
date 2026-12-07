@@ -1048,6 +1048,11 @@ pub struct LayoutEngine {
     /// resolution.
     #[cfg(test)]
     composition_resolve_calls: usize,
+    /// Per-window `layout_window_rust` attempt count during the most recent
+    /// frame layout pass (used by regression tests to verify single-pass vs
+    /// retry behavior).
+    #[cfg(test)]
+    last_frame_window_layout_attempts: rustc_hash::FxHashMap<neovm_core::window::WindowId, usize>,
     prepared_viewports: PreparedViewports,
     scroll_coverage: scroll_coverage::ScrollCoverage,
     /// Every OTHER frame's retained state, parked while this one is laid out.
@@ -1402,6 +1407,10 @@ enum LeafLayoutAttempt {
     /// non-locally and deferred its `Flow` via `defer_redisplay_hook_flow`.
     /// Abort the frame walk immediately without visiting later stops or windows.
     AbortedByFlow,
+    /// `force_start` clamped point and `pre-redisplay-function` dirtied buffer
+    /// or window inputs. Re-collect live inputs with `force_start` cleared and
+    /// retry this window once (GNU `src/xdisp.c:20891-20903`).
+    ForceStartHookDirtied,
     /// The attempt unwound and asks the window loop to re-enter with these
     /// inputs instead of nesting another `layout_window_rust` frame.  The
     /// visibility retry budget must consume *iterations*, never Rust stack:
@@ -2408,6 +2417,8 @@ impl LayoutEngine {
             composition_resolve_misses: 0,
             #[cfg(test)]
             composition_resolve_calls: 0,
+            #[cfg(test)]
+            last_frame_window_layout_attempts: rustc_hash::FxHashMap::default(),
             prepared_viewports: PreparedViewports::default(),
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
             retained_by_frame: rustc_hash::FxHashMap::default(),
@@ -2468,6 +2479,8 @@ impl LayoutEngine {
             composition_resolve_misses: 0,
             #[cfg(test)]
             composition_resolve_calls: 0,
+            #[cfg(test)]
+            last_frame_window_layout_attempts: rustc_hash::FxHashMap::default(),
             prepared_viewports: PreparedViewports::default(),
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
             retained_by_frame: rustc_hash::FxHashMap::default(),
@@ -2615,6 +2628,17 @@ impl LayoutEngine {
     /// during the most recent frame layout pass.
     pub fn last_pass_generated_chrome_for(&self, window: neovm_core::window::WindowId) -> bool {
         self.pass_records.generated_chrome_for(window.0 as i64)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn last_frame_window_layout_attempts(
+        &self,
+        window: neovm_core::window::WindowId,
+    ) -> usize {
+        self.last_frame_window_layout_attempts
+            .get(&window)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Run one renderer-facing redisplay attempt.
@@ -2990,6 +3014,8 @@ impl LayoutEngine {
         // resolved from Lisp, say -- so a failure cannot sit unlogged just
         // because it happened between frames.
         self.report_image_failures(evaluator);
+        #[cfg(test)]
+        self.last_frame_window_layout_attempts.clear();
         let query_window = purpose.query_window();
         // Layout Lisp can enter a nested command reader. Capture completion
         // before gathering pixels, never from commands that finish mid-layout.
@@ -3913,6 +3939,7 @@ impl LayoutEngine {
                         DisplayWindowId::new(params.window_id),
                         key,
                         reused,
+                        params.force_start,
                     ) {
                         if let Some(sources) = sources {
                             lisp_ledger
@@ -4827,6 +4854,75 @@ impl LayoutEngine {
                             visibility_retry_budget = retry.remaining_visibility_retries;
                             viewport_retry_phase = retry.viewport_resolution;
                             is_edit = false;
+                        }
+                        LeafLayoutAttempt::ForceStartHookDirtied => {
+                            if evaluator.has_mode_line_display_flow()
+                                || evaluator.redisplay_hook_flow_pending()
+                            {
+                                frame_window_end_attempts.reject_all(evaluator);
+                                evaluator.retire_interaction_presentation(presentation_id);
+                                return FrameLayoutInnerOutcome::Aborted {
+                                    settle_no_safe: false,
+                                };
+                            }
+                            let current_topology_generation =
+                                evaluator.frame_manager().window_topology_generation();
+                            if current_topology_generation != attempt_topology_generation {
+                                let request = FrameRelayoutRequest::WindowTopologyChanged {
+                                    before: attempt_topology_generation,
+                                    after: current_topology_generation,
+                                };
+                                request_frame_relayout!('frame_layout, request);
+                            }
+                            let Some(mut current) = collect_live_window_layout_inputs(
+                                evaluator,
+                                frame_id,
+                                window_id,
+                                window_path,
+                                default_metrics.map(|metrics| metrics.ascent),
+                                self.font_sizing,
+                                &window_chrome_metrics,
+                                layout_walk_purpose,
+                                face_resolver.gui_distant_cache(),
+                            ) else {
+                                let request = FrameRelayoutRequest::LogicalInputsChanged {
+                                    window_id: DisplayWindowId::new(live_inputs.window.window_id),
+                                };
+                                request_frame_relayout!('frame_layout, request);
+                            };
+                            // `force_start` has been consumed by this clamp
+                            // (GNU `w->force_start = false`, src/xdisp.c:20725).
+                            consumed_force_start = false;
+                            current.window.force_start = false;
+                            live_inputs = current;
+                            window_geometry = WindowFrameGeometryRequest::new(
+                                &live_inputs.window,
+                                &live_inputs.frame,
+                                live_inputs.main_area_bottom,
+                                live_inputs.divider_corner,
+                            )
+                            .resolve();
+                            layout_box = WindowLayoutBox::resolve(
+                                &live_inputs.window,
+                                WindowChromeMetrics::from_params(&live_inputs.window),
+                                WindowDividerLayout::resolve(
+                                    &live_inputs.window,
+                                    &live_inputs.frame,
+                                    window_geometry,
+                                ),
+                            );
+                            position_publication = window_position_publication(
+                                evaluator,
+                                &live_inputs.window,
+                                layout_walk_purpose,
+                                live_inputs.source,
+                            );
+                            cursor_only_replay = None;
+                            scroll_replay = None;
+                            is_edit = false;
+                            visibility_retry_budget = visibility_retry_budget.saturating_sub(1);
+                            viewport_retry_phase = ViewportResolutionPhase::Resolve;
+                            tall_point_row_settled = true;
                         }
                         LeafLayoutAttempt::OverlayViewUnusable(reason) => match reason {
                             crate::neovm_bridge::OverlayViewUnusable::Exhausted
@@ -8447,6 +8543,13 @@ impl LayoutEngine {
         prepass_recollect: &mut PrepassRecollectState,
         precomputed_key: Option<RetainedWindowKey>,
     ) -> LeafLayoutAttempt {
+        #[cfg(test)]
+        {
+            *self
+                .last_frame_window_layout_attempts
+                .entry(neovm_core::window::WindowId(params.window_id as u64))
+                .or_insert(0) += 1;
+        }
         // A row walk may finish before coverage, freshness or viewport checks
         // reject it. Keep its sole snapshot local until Completed transfers it
         // to the frame coordinator; all other returns drop the candidate.
@@ -10242,34 +10345,47 @@ impl LayoutEngine {
                     tall_point_row_settled,
                 }));
             }
-            BufferSourceRenderAttemptOutcome::RetryPointIntoWindow { point_charpos } => {
+            BufferSourceRenderAttemptOutcome::RetryPointIntoWindow {
+                point_charpos,
+                point_already_applied,
+                re_collect_live_inputs,
+            } => {
                 if let Some(attempt) = window_end_attempt.take() {
                     evaluator.reject_redisplay_window_end_attempt(attempt);
                 }
-                // GNU redisplay_window force_start branch (src/xdisp.c:20774-20873):
+                if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending()
+                {
+                    return LeafLayoutAttempt::AbortedByFlow;
+                }
+                // GNU redisplay_window force_start branch (src/xdisp.c:20774-20904):
                 // the explicitly set window start stays, and POINT moves to the
                 // start of the row reaching `window_box_height / 2`. Update the
-                // real buffer point + window point marker so Lisp-visible state
-                // matches what the retry lays out.
-                let point_lisp = neovm_core::buffer::LispCharPos1::new(point_charpos + 1);
-                let window_id = neovm_core::window::WindowId(params.window_id as u64);
-                let buffer_id = neovm_core::buffer::BufferId(params.buffer_id);
-                let window_selected = evaluator
-                    .frame_manager()
-                    .get(frame_id)
-                    .is_some_and(|frame| frame.selected_window == window_id);
-                if window_selected {
-                    let byte_pos = evaluator
-                        .buffer_manager()
-                        .get(buffer_id)
-                        .map(|buffer| buffer.lisp_pos_to_emacs_byte_pos(point_lisp));
-                    if let Some(byte_pos) = byte_pos {
-                        let _ = evaluator
-                            .buffer_manager_view_mut()
-                            .goto_buffer_emacs_byte_pos(buffer_id, byte_pos);
+                // real buffer point + window point marker when not already
+                // applied before `pre-redisplay-function`.
+                if !point_already_applied {
+                    let point_lisp = neovm_core::buffer::LispCharPos1::new(point_charpos + 1);
+                    let window_id = neovm_core::window::WindowId(params.window_id as u64);
+                    let buffer_id = neovm_core::buffer::BufferId(params.buffer_id);
+                    let window_selected = evaluator
+                        .frame_manager()
+                        .get(frame_id)
+                        .is_some_and(|frame| frame.selected_window == window_id);
+                    if window_selected {
+                        let byte_pos = evaluator
+                            .buffer_manager()
+                            .get(buffer_id)
+                            .map(|buffer| buffer.lisp_pos_to_emacs_byte_pos(point_lisp));
+                        if let Some(byte_pos) = byte_pos {
+                            let _ = evaluator
+                                .buffer_manager_view_mut()
+                                .goto_buffer_emacs_byte_pos(buffer_id, byte_pos);
+                        }
                     }
+                    evaluator.set_window_point_for_redisplay(frame_id, window_id, point_lisp);
                 }
-                evaluator.set_window_point_for_redisplay(frame_id, window_id, point_lisp);
+                if re_collect_live_inputs {
+                    return LeafLayoutAttempt::ForceStartHookDirtied;
+                }
                 let mut retry_params = params.clone();
                 retry_params.point = point_charpos;
                 retry_params.force_start = false;

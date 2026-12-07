@@ -502,3 +502,186 @@ fn forced_start_scroll_down_off_bottom_moves_point_to_middle_row_start_21151() {
         "force_start with point inside top scroll-margin must drop force_start and scroll up: {margin_start} vs {start_line_60}"
     );
 }
+
+#[test]
+fn forced_start_point_clamp_single_pass_vs_dirty_retry() {
+    // GH #914 RC1 (GNU `src/xdisp.c:20862-20904`):
+    // When `force_start` moves point to the middle visible row because point
+    // fell outside the laid-out viewport:
+    // 1. Plain buffer with non-dirtying `pre-redisplay-function`: completes in
+    //    ONE `layout_window_rust` pass, placing both logical and physical
+    //    cursors on the clamped row and updating chrome (`header-line-format`
+    //    `:eval`) with the new `(point)`.
+    // 2. `pre-redisplay-function` dirtying the buffer/window: runs with
+    //    `(list window)` observing the clamped `(point)` and triggers a 2nd
+    //    layout pass so the edit is rendered.
+    // 3. `display-line-numbers = 'relative`: triggers a 2nd layout pass so
+    //    relative line numbers reflect the clamped point row.
+    let mut text = String::new();
+    for i in 0..200usize {
+        text.push_str(&format!("line-{i:03}-abcdefghijklmnopqrstuvwxyz\n"));
+    }
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(&text, 640, 400);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame);
+
+    let initial_rows = text_rows(&eval, frame, window);
+    let visible_count = initial_rows.len();
+    assert!(visible_count >= 10);
+    let line_len = "line-000-abcdefghijklmnopqrstuvwxyz\n".len() as i64;
+    let start_line_60 = 60 * line_len + 1;
+    let off_bottom = (60 + visible_count as i64 + 2) * line_len + 1;
+
+    // 1. Plain buffer + header-line `:eval` reading `(point)`: single pass!
+    // Establish the header-line once first so its chrome height is reserved.
+    eval.eval_str("(setq header-line-format '(:eval (format \"PT=%d\" (point))))")
+        .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    eval.eval_str(&format!(
+        "(progn
+           (setq rc1-hook-calls nil)
+           (setq pre-redisplay-function
+                 (lambda (wins)
+                   (setq rc1-hook-calls (cons (list wins (point)) rc1-hook-calls))))
+           (set-window-start nil {start_line_60})
+           (goto-char {off_bottom}))"
+    ))
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+
+    let attempts_plain = engine.last_frame_window_layout_attempts(window);
+    assert_eq!(
+        attempts_plain, 1,
+        "plain force_start point clamp must complete in 1 layout pass (GNU xdisp.c:20862-20904), got {attempts_plain}"
+    );
+    let clamped_point = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+    assert!(
+        clamped_point >= start_line_60 && clamped_point < off_bottom,
+        "point must clamp inside visible viewport, got {clamped_point}"
+    );
+    let hook_saw_point = eval
+        .eval_str("(car (cdr (car rc1-hook-calls)))")
+        .unwrap()
+        .as_fixnum()
+        .unwrap();
+    assert_eq!(
+        hook_saw_point, clamped_point,
+        "pre-redisplay-function must run after force_start clamp with clamped (point)"
+    );
+    let phys_cursor = engine
+        .last_frame_display_state
+        .as_ref()
+        .and_then(|s| s.phys_cursor.as_ref())
+        .expect("phys_cursor must be placed on clamped row");
+    assert_eq!(
+        phys_cursor.charpos as i64 + 1,
+        clamped_point,
+        "phys_cursor charpos must match clamped point"
+    );
+    // Header line must reflect the NEW clamped point, not the old off-bottom point.
+    let header_text: String = engine
+        .last_frame_display_state
+        .as_ref()
+        .and_then(|s| {
+            s.window_matrices
+                .iter()
+                .find(|m| m.window_id.get() as u64 == window.0)
+        })
+        .and_then(|m| {
+            m.matrix
+                .rows
+                .iter()
+                .find(|r| r.role == neomacs_display_protocol::GlyphRowRole::HeaderLine)
+        })
+        .map(|row| {
+            row.glyphs
+                .iter()
+                .flatten()
+                .filter_map(|g| match g.glyph_type {
+                    neomacs_display_protocol::GlyphType::Char { ch } => Some(ch),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(
+        header_text.contains(&format!("PT={clamped_point}")),
+        "header-line :eval must see clamped point PT={clamped_point}, got {header_text:?}"
+    );
+
+    // 2. `pre-redisplay-function` dirtying the buffer MUST trigger a 2nd pass!
+    eval.eval_str("(setq header-line-format nil pre-redisplay-function nil)")
+        .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    let start_line_40 = 40 * line_len + 1;
+    let off_bottom_2 = (40 + visible_count as i64 + 2) * line_len + 1;
+    eval.eval_str(&format!(
+        "(progn
+           (setq rc1-dirty-ran nil)
+           (setq pre-redisplay-function
+                 (lambda (_wins)
+                   (if (null rc1-dirty-ran)
+                       (progn
+                         (setq rc1-dirty-ran t)
+                         (save-excursion
+                           (insert \"MARK:\"))))))
+           (set-window-start nil {start_line_40})
+           (goto-char {off_bottom_2}))"
+    ))
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+
+    let attempts_dirty = engine.last_frame_window_layout_attempts(window);
+    assert_eq!(
+        attempts_dirty, 2,
+        "dirtying pre-redisplay-function must trigger a 2nd pass, got {attempts_dirty}"
+    );
+    let clamped_row_text: String = engine
+        .last_frame_display_state
+        .as_ref()
+        .and_then(|s| {
+            s.window_matrices
+                .iter()
+                .find(|m| m.window_id.get() as u64 == window.0)
+        })
+        .map(|m| {
+            m.matrix
+                .rows
+                .iter()
+                .map(|row| {
+                    row.glyphs
+                        .iter()
+                        .flatten()
+                        .filter_map(|g| match g.glyph_type {
+                            neomacs_display_protocol::GlyphType::Char { ch } => Some(ch),
+                            _ => None,
+                        })
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    assert!(
+        clamped_row_text.contains("MARK:"),
+        "2nd pass after dirtying pre-redisplay-function must render inserted MARK:"
+    );
+
+    // 3. `display-line-numbers = 'relative` MUST trigger a 2nd pass!
+    let start_line_20 = 20 * line_len + 1;
+    let off_bottom_3 = (20 + visible_count as i64 + 2) * line_len + 1;
+    eval.eval_str(&format!(
+        "(progn
+           (setq pre-redisplay-function nil)
+           (setq display-line-numbers 'relative)
+           (set-window-start nil {start_line_20})
+           (goto-char {off_bottom_3}))"
+    ))
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    let attempts_rel = engine.last_frame_window_layout_attempts(window);
+    assert_eq!(
+        attempts_rel, 2,
+        "display-line-numbers = 'relative must trigger a 2nd pass on force_start clamp, got {attempts_rel}"
+    );
+}

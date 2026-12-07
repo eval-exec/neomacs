@@ -345,6 +345,12 @@ impl OutputWindowBuildState {
         }
     }
 
+    pub(crate) fn clear_current_window_row_cursors(&mut self) {
+        if let Some(grid) = self.current_row_grid.as_mut() {
+            grid.clear_row_cursors();
+        }
+    }
+
     pub(crate) fn window_content_height_px(
         &self,
         window_id: i64,
@@ -920,6 +926,16 @@ impl OutputWindowRowGrid {
         };
         row.cursor_col = Some(col);
         row.cursor_type = Some(style);
+    }
+
+    pub(crate) fn clear_row_cursors(&mut self) {
+        for slot in &mut self.matrix.rows {
+            if slot.cursor_col.is_some() || slot.cursor_type.is_some() {
+                let row = MatrixRow::make_mut(slot);
+                row.cursor_col = None;
+                row.cursor_type = None;
+            }
+        }
     }
 
     pub(crate) fn replace_row(&mut self, row: usize, source: GlyphRow) {

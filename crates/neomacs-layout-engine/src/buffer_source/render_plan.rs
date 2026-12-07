@@ -2162,23 +2162,103 @@ impl BufferSourceOutputSetup {
         } else {
             remaining_visibility_retries
         };
+        let mut forced_start_in_place_clamp: Option<
+            crate::display_text_window_row_lifecycle::ForcedStartPointTarget,
+        > = None;
         if params.force_start && retry_plan.point_outside_visible_rows() {
             // GNU `w->force_start` (`redisplay_window` force_start branch,
-            // src/xdisp.c:20774-20873): when point did not appear in the
+            // src/xdisp.c:20774-20904): when point did not appear in the
             // laid-out rows, keep the forced start and move POINT to the start
-            // of the row reaching `window_box_height / 2`. `RetryPointIntoWindow`
-            // clears `force_start` (matching `w->force_start = false` at :20725),
-            // so this executes at most once and never mutates point during
-            // renderer-inert snapshots (hidden frames), inactive echo areas, or
-            // synchronous queries (`uses_exact_window_start()` / `retry_budget == 0`).
+            // of the row reaching `window_box_height / 2`, place the cursor
+            // onto that already-laid-out row, and run `pre-redisplay-function`
+            // for `(list window)`. Re-walk the window ONLY when the hook
+            // dirtied the window/buffer or layout inputs (e.g. overlays/text),
+            // or when row rendering depends on point (`display-line-numbers`,
+            // `hscroll`, `display` `when`, string cursor overrides, static
+            // composition, or a partially clipped target row).
             if retry_budget > 0
                 && !self.position_publication.uses_exact_window_start()
-                && let Some(point_charpos) = retry_plan
+                && let Some(target) = retry_plan
                     .forced_start_point_target()
-                    .filter(|target| *target != tail_context.params.point_charpos().get())
+                    .filter(|target| target.charpos != tail_context.params.point_charpos().get())
             {
-                output.restore_retry_checkpoint(retry_checkpoint);
-                return BufferSourceRenderAttemptOutcome::RetryPointIntoWindow { point_charpos };
+                let overlay_view_ok = buffer
+                    .layout_overlay_view_unusable(neovm_core::buffer::CharPos0::new(
+                        walk_setup.charpos.max(0) as usize,
+                    ))
+                    .is_none();
+                if !overlay_view_ok {
+                    output.restore_retry_checkpoint(retry_checkpoint);
+                    return BufferSourceRenderAttemptOutcome::RetryPointIntoWindow {
+                        point_charpos: target.charpos,
+                        point_already_applied: false,
+                        re_collect_live_inputs: false,
+                    };
+                }
+                let point_charpos = target.charpos;
+                let point_lisp = neovm_core::buffer::LispCharPos1::new(point_charpos + 1);
+                let frame_id = publish_request.frame_id();
+                let window_id = neovm_core::window::WindowId(params.window_id as u64);
+                let evaluator = output.evaluator_mut();
+                let window_selected = evaluator
+                    .frame_manager()
+                    .get(frame_id)
+                    .is_some_and(|frame| frame.selected_window == window_id);
+                if window_selected {
+                    let byte_pos = evaluator
+                        .buffer_manager()
+                        .get(buffer_id)
+                        .map(|buf| buf.lisp_pos_to_emacs_byte_pos(point_lisp));
+                    if let Some(byte_pos) = byte_pos {
+                        let _ = evaluator
+                            .buffer_manager_view_mut()
+                            .goto_buffer_emacs_byte_pos(buffer_id, byte_pos);
+                    }
+                }
+                evaluator.set_window_point_for_redisplay(frame_id, window_id, point_lisp);
+                let hook_dirtied = {
+                    let _cursor_source_pause = crate::cursor_source_dependencies::pause();
+                    match evaluator
+                        .gnu_run_pre_redisplay_for_force_start_clamp(window_id, buffer_id)
+                    {
+                        Ok(dirtied) => dirtied,
+                        Err(flow) => {
+                            evaluator.defer_redisplay_hook_flow(flow);
+                            true
+                        }
+                    }
+                };
+                let freshness_matches = !hook_dirtied
+                    && evaluator
+                        .window_layout_attempt_freshness(frame_id, window_id, buffer_id)
+                        .is_some_and(|after| {
+                            body_completion
+                                .matches_after_force_start_point_clamp(&after, point_lisp)
+                        });
+                let can_complete_in_place = freshness_matches
+                    && target.row_fully_visible
+                    && params.display_line_numbers == crate::types::DisplayLineNumbersMode::Off
+                    && params.hscroll == 0
+                    && buffer.layout_display_when_conditions().allows_body_reuse()
+                    && body_completion.is_ordinary_cursor_source()
+                    && crate::neovm_bridge::valid_static_composition_at(
+                        buffer,
+                        neovm_core::buffer::CharPos0::new(point_charpos as usize),
+                        Some(neovm_core::buffer::CharPos0::new(point_charpos as usize)),
+                        true,
+                    )
+                    .is_none();
+                if can_complete_in_place {
+                    body_completion.advance_for_force_start_point_clamp(point_charpos, point_lisp);
+                    forced_start_in_place_clamp = Some(target);
+                } else {
+                    output.restore_retry_checkpoint(retry_checkpoint);
+                    return BufferSourceRenderAttemptOutcome::RetryPointIntoWindow {
+                        point_charpos,
+                        point_already_applied: true,
+                        re_collect_live_inputs: hook_dirtied || !freshness_matches,
+                    };
+                }
             }
         } else if let Some(decision) = retry_plan.viewport_resolution(retry_budget) {
             // Includes `force_start` when point IS visible but on a partially
@@ -2304,6 +2384,65 @@ impl BufferSourceOutputSetup {
         ) {
             arrows.install(output.builder(), &walk_setup.row_flags);
         }
+        if let Some(target) = forced_start_in_place_clamp {
+            // GNU `set_cursor_from_row` (`src/xdisp.c:20879`): clear any
+            // pre-clamp boundary cursor (e.g. when the old point sat at
+            // `visible_end`) and decorate the already-laid-out target row in
+            // place instead of re-walking the window. Any failure falls back
+            // to a full 2nd layout pass.
+            output
+                .builder()
+                .clear_current_window_cursors(DisplayWindowId::new(output_window_id as i64));
+            output_emitter.clear_cursors();
+            let cursor_row = geometry.display_text_row_base + target.body_row_idx;
+            let point = target.charpos as usize;
+            let logical_ok = publish_canonical_logical_cursor(
+                &mut output,
+                &mut output_emitter,
+                output_window_id,
+                cursor_row,
+                point,
+                walk_setup.text_area_left,
+                geometry.char_width,
+            );
+            let physical_ok = if logical_ok {
+                if let Some(style) = cursor_style_for_window(params) {
+                    try_decorate_window_cursor(
+                        &mut output,
+                        &mut output_emitter,
+                        output_window_id,
+                        cursor_row,
+                        point,
+                        buf_access.byte_at(buf_access.charpos_to_bytepos(target.charpos))
+                            == Some(b'\n'),
+                        style,
+                        params,
+                        walk_setup.text_area_left,
+                        walk_setup.window_top,
+                        geometry.char_width,
+                        default_face.char_width(),
+                        geometry.char_height,
+                        window_metrics.ascent(),
+                        default_face.measurement_policy(),
+                    )
+                } else {
+                    true
+                }
+            } else {
+                false
+            };
+            if !physical_ok {
+                crate::window_output::restore_text_window_retry_checkpoint(
+                    output.reborrow(),
+                    retry_checkpoint,
+                );
+                return BufferSourceRenderAttemptOutcome::RetryPointIntoWindow {
+                    point_charpos: target.charpos,
+                    point_already_applied: true,
+                    re_collect_live_inputs: false,
+                };
+            }
+        }
         // GNU `display_mode_line` returns the laid-out row's height into
         // `w->mode_line_height`; the chrome render likewise hands back the
         // *measured* chrome heights so the window snapshot reports the real
@@ -2329,7 +2468,8 @@ impl BufferSourceOutputSetup {
             // query.  This result is discarded rather than presented, so no
             // chrome rows need to be emitted.
             WindowChromeRowSource::PreserveReservedMetrics(WindowChromeMetrics::from_params(params))
-        } else if let Some(ref carry) = full_walk_retained_chrome
+        } else if forced_start_in_place_clamp.is_none()
+            && let Some(ref carry) = full_walk_retained_chrome
             && carry.expected_window_start == source.window_start()
             && !evaluator
                 .chrome_dirty()

@@ -650,6 +650,15 @@ pub enum WindowLayoutLispAdmission {
 }
 
 impl WindowLayoutAttemptFreshness {
+    /// Return a copy of this freshness token with `window.point` updated after
+    /// GNU's `force_start` branch clamped an off-viewport point into the
+    /// already-laid-out rows (`src/xdisp.c:20862-20891`).
+    pub fn with_clamped_window_point(&self, point: LispCharPos1) -> Self {
+        let mut updated = self.clone();
+        updated.window.point = point;
+        updated
+    }
+
     /// Whether `after` may still publish rows produced from `self` across the
     /// given GNU redisplay boundary.
     ///

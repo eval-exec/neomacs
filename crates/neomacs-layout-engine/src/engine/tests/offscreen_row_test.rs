@@ -1737,7 +1737,7 @@ fn worker_keeps_complete_prefix_before_unsupported_rows() {
         key.point = key.window_start;
         let (prefix, _, _) = engine
             .prepared_viewports
-            .scroll_replay(frame, owner, &key, 0)
+            .scroll_replay(frame, owner, &key, 0, false)
             .unwrap();
         assert_eq!(prefix.reused_rows.len(), 2, "{boundary}");
         assert_eq!(

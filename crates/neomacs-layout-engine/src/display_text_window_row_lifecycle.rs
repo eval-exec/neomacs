@@ -417,6 +417,13 @@ impl TextWindowFinishOutput {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ForcedStartPointTarget {
+    pub(crate) charpos: i64,
+    pub(crate) body_row_idx: usize,
+    pub(crate) row_fully_visible: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TextWindowVisibilityRetryOutcome {
     /// The start the rows behind this outcome were laid out from: the
@@ -425,7 +432,7 @@ pub(crate) struct TextWindowVisibilityRetryOutcome {
     visible_end_lisp: Option<LispCharPos1>,
     visible_progress: i64,
     point_beyond_visible_span: bool,
-    forced_start_point_charpos: Option<i64>,
+    forced_start_point_target: Option<ForcedStartPointTarget>,
     scroll_down: ViewportDecision,
     point_row_window_start: Option<i64>,
     point_line_window_start: Option<i64>,
@@ -1207,14 +1214,14 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
             )
         };
 
-        let forced_start_point_charpos = self.forced_start_middle_row_start();
+        let forced_start_point_target = self.forced_start_middle_row_start();
 
         TextWindowVisibilityRetryOutcome {
             start,
             visible_end_lisp,
             visible_progress,
             point_beyond_visible_span,
-            forced_start_point_charpos,
+            forced_start_point_target,
             scroll_down,
             point_row_window_start,
             point_line_window_start,
@@ -1228,7 +1235,7 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
     /// and ALREADY includes tab-line + header-line height (`text_area_top`). Walk
     /// from the first text row while `MATRIX_ROW_BOTTOM_Y (row) < new_vpos &&
     /// !row->ends_at_zv_p`, and move point to `MATRIX_ROW_START_CHARPOS (row)`.
-    fn forced_start_middle_row_start(&self) -> Option<i64> {
+    fn forced_start_middle_row_start(&self) -> Option<ForcedStartPointTarget> {
         if self.rows.is_empty() {
             return None;
         }
@@ -1240,17 +1247,29 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
         {
             idx += 1;
         }
-        self.rows
+        let (matched_idx, start_pos) = self
+            .rows
             .get(idx)
-            .and_then(|row| row.start_buffer_pos)
+            .and_then(|row| row.start_buffer_pos.map(|pos| (idx, pos)))
             .or_else(|| {
                 self.rows[..=idx]
                     .iter()
+                    .enumerate()
                     .rev()
-                    .find_map(|row| row.start_buffer_pos)
+                    .find_map(|(row_idx, row)| row.start_buffer_pos.map(|pos| (row_idx, pos)))
             })
-            .or_else(|| self.rows.iter().find_map(|row| row.start_buffer_pos))
-            .map(crate::coords::lisp_char_pos_to_layout_i64)
+            .or_else(|| {
+                self.rows
+                    .iter()
+                    .enumerate()
+                    .find_map(|(row_idx, row)| row.start_buffer_pos.map(|pos| (row_idx, pos)))
+            })?;
+        let row = &self.rows[matched_idx];
+        Some(ForcedStartPointTarget {
+            charpos: crate::coords::lisp_char_pos_to_layout_i64(start_pos),
+            body_row_idx: matched_idx,
+            row_fully_visible: row.y.saturating_add(row.height) <= self.text_area_bottom,
+        })
     }
 
     /// New window start when point laid out below the bottom scroll margin —
@@ -1568,8 +1587,8 @@ impl TextWindowVisibilityRetryOutcome {
         self.point_beyond_visible_span
     }
 
-    pub(crate) fn forced_start_point_charpos(&self) -> Option<i64> {
-        self.forced_start_point_charpos
+    pub(crate) fn forced_start_point_target(&self) -> Option<ForcedStartPointTarget> {
+        self.forced_start_point_target
     }
 
     pub(crate) fn scroll_down_window_start(&self) -> Option<i64> {

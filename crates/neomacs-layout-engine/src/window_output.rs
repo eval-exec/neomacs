@@ -3174,6 +3174,13 @@ impl WindowOutputEmitter {
         self.phys_cursor = Some(cursor);
     }
 
+    /// Discard any pre-clamp cursor captured for this window before
+    /// installing a relocated cursor in place.
+    pub(crate) fn clear_cursors(&mut self) {
+        self.logical_cursor = None;
+        self.phys_cursor = None;
+    }
+
     /// The physical cursor published for this window so far, if any.
     pub(crate) fn phys_cursor(&self) -> Option<&WindowCursorSnapshot> {
         self.phys_cursor.as_ref()

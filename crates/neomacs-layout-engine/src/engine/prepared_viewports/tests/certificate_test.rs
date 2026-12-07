@@ -371,7 +371,7 @@ fn historical_rows_keep_original_string_authority_after_a_newer_capture() {
         .unwrap()
         .start_charpos as i64;
     let (_, _, shifted_sources) = prepared
-        .scroll_replay(entry.frame, entry.window, &shifted_key, 0)
+        .scroll_replay(entry.frame, entry.window, &shifted_key, 0, false)
         .unwrap();
     let latest = capture(&context, b);
     context.eval_str("(aset prepared-source-a 0 ?Z)").unwrap();
@@ -395,7 +395,7 @@ fn historical_rows_keep_original_string_authority_after_a_newer_capture() {
     );
     assert!(
         prepared
-            .scroll_replay(entry.frame, entry.window, &shifted_key, 0)
+            .scroll_replay(entry.frame, entry.window, &shifted_key, 0, false)
             .is_none()
     );
     prepared.retire_invalid_dependencies();
