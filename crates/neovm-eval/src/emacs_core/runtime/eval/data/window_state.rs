@@ -8080,7 +8080,7 @@ pub fn frame_config_scroll_bar_width(frame: &Frame) -> i32 {
         .and_then(|v| v.as_int())
         .and_then(|value| i32::try_from(value).ok())
         .filter(|value| *value > 0)
-        .unwrap_or(GUI_SCROLL_BAR_DEFAULT_WIDTH_PX as i32)
+        .unwrap_or_else(|| frame_default_scroll_bar_width_px(frame) as i32)
 }
 
 #[doc(hidden)]
@@ -8109,7 +8109,7 @@ pub fn frame_config_scroll_bar_height(frame: &Frame) -> i32 {
         .and_then(|v| v.as_int())
         .and_then(|value| i32::try_from(value).ok())
         .filter(|value| *value > 0)
-        .unwrap_or(GUI_SCROLL_BAR_DEFAULT_WIDTH_PX as i32)
+        .unwrap_or_else(|| frame_default_scroll_bar_width_px(frame) as i32)
 }
 
 #[doc(hidden)]
@@ -8145,6 +8145,21 @@ pub fn frame_has_horizontal_scroll_bar(frame: &Frame) -> bool {
 /// native window was a fraction of a column too narrow and the first frame
 /// came up one column short of the requested grid.
 pub const GUI_SCROLL_BAR_DEFAULT_WIDTH_PX: u32 = 16;
+
+/// Effective default scroll-bar thickness in pixels for a GUI frame that does
+/// not specify an explicit `scroll-bar-width` / `scroll-bar-height`, reading
+/// the native toolkit width recorded on the frame's display connection (e.g.
+/// macOS AppKit `[NSScroller scrollerWidthForControlSize:scrollerStyle:]`,
+/// GNU `src/nsterm.m:10586-10608` and `src/nsfns.m:2526-2542`) before falling
+/// back to [`GUI_SCROLL_BAR_DEFAULT_WIDTH_PX`].
+pub fn frame_default_scroll_bar_width_px(frame: &Frame) -> u32 {
+    match frame.display_identity() {
+        FrameDisplayIdentity::Graphical(display) => display
+            .default_scroll_bar_width_px()
+            .unwrap_or(GUI_SCROLL_BAR_DEFAULT_WIDTH_PX),
+        FrameDisplayIdentity::None => GUI_SCROLL_BAR_DEFAULT_WIDTH_PX,
+    }
+}
 
 // --- E5-K2 data accessors (stage-4 W2/E5) ---
 

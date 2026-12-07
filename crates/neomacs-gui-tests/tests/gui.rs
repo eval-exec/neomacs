@@ -282,6 +282,8 @@ mod ligature_compose;
 
 #[path = "macos_native_menus.rs"]
 mod macos_native_menus;
+#[path = "macos_startup_geometry_oracle.rs"]
+mod macos_startup_geometry_oracle;
 
 #[path = "macos_menu_bar_oracle.rs"]
 mod macos_menu_bar_oracle;

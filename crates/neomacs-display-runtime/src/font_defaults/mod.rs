@@ -113,6 +113,15 @@ pub fn observe_font_defaults(backend: GraphicalBackend) -> std::io::Result<FontD
     }
 }
 
+/// Query the native toolkit's default scroll-bar thickness in pixels on the
+/// calling main thread (GNU `macos-ns`: `[NSScroller scrollerWidthForControlSize:scrollerStyle:]`).
+pub fn native_scroll_bar_default_width_px() -> Option<u32> {
+    cfg_select! {
+        target_os = "macos" => macos::default_scroll_bar_width_px(),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

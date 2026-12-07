@@ -432,6 +432,12 @@ fn finish_gui_connection(
             .map_err(|error| format!("failed to observe desktop fonts: {error}"))?;
     #[cfg(target_os = "linux")]
     identity.observe_font_render_options(font_observer.initial_raster_options().desktop_options());
+    #[cfg(target_os = "macos")]
+    if let Some(width) =
+        neomacs_display_runtime::font_defaults::native_scroll_bar_default_width_px()
+    {
+        identity.observe_default_scroll_bar_width_px(width);
+    }
     // Native Wayland consumes logical text DPI from the same settings owner
     // that discovered the desktop fonts. Backing scale remains frame-local.
     let observation = match (host.observation(), font_observer.initial_text_dpi()) {
@@ -1067,6 +1073,52 @@ impl BootstrapDisplayConfig {
     }
 }
 
+fn startup_dimensions_for_gui(
+    frame_metrics: BootstrapFrameMetrics,
+    scroll_bar_width_px: u32,
+) -> (u32, u32) {
+    // GNU gui_figure_window_size (frame.c) seeds the first GUI frame from
+    // an 80x36 text grid, then adds the scroll bar, fringes, menu bar and
+    // tool bar *outside* that text area. The window we request here is later
+    // divided into chrome + text, so we must reserve BOTH the side and top
+    // chrome up front — otherwise the scroll bar/fringes eat into the columns
+    // (frame 78 wide) and the menu/tool bars eat into the lines (frame 33).
+    //
+    // The text grid is 36 lines, minibuffer included: frame.c
+    // gui_figure_window_size seeds `text_height = 36 * FRAME_LINE_HEIGHT`,
+    // and FRAME_TEXT_HEIGHT covers the root and minibuffer windows. The
+    // pinned 31.1 oracle under the GUI test harness reports
+    // frame-text-height 612 at a 17 px line (root 595 + minibuffer 17)
+    // and frame-height 36, on X11. An earlier 35 here matched a 31.0.90
+    // run on a live desktop, whose window manager can trim the frame.
+    let cols = 80u32;
+    let text_rows = 36u32;
+    // Side chrome the layout reserves outside the text columns: the
+    // default vertical scroll bar plus the two 8px fringes plus the two
+    // internal borders. GNU's gui_figure_window_size adds
+    // FRAME_SCROLL_BAR_AREA_WIDTH, the toolkit default (16 px on GTK3,
+    // `[NSScroller scrollerWidthForControlSize:scrollerStyle:]` on Cocoa),
+    // not a character cell; sharing the display's default keeps the
+    // requested window and the text area the layout reserves in agreement.
+    const DEFAULT_FRINGE_PX: f32 = 8.0;
+    let border = 2.0 * neovm_core::window::GUI_DEFAULT_INTERNAL_BORDER_WIDTH as f32;
+    let side_chrome = scroll_bar_width_px as f32 + 2.0 * DEFAULT_FRINGE_PX + border;
+    // Top chrome reserved above the text lines for a default GUI frame: a
+    // one-line menu bar (char_height) plus the icon-height tool bar plus
+    // the top/bottom internal borders. Both bars default on under -Q; if a
+    // user disables either this slightly over-reserves — the same
+    // default-configuration assumption the side chrome makes for the scroll
+    // bar. The tool-bar height mirrors GNU's image + margin + relief model
+    // (window::default_gui_tool_bar_line_height).
+    let menu_bar = frame_metrics.char_height;
+    let tool_bar =
+        neovm_core::window::default_gui_tool_bar_line_height(frame_metrics.font_pixel_size) as f32;
+    let top_chrome = menu_bar + tool_bar + border;
+    let width = (cols as f32 * frame_metrics.char_width + side_chrome).round() as u32;
+    let height = (text_rows as f32 * frame_metrics.char_height + top_chrome).round() as u32;
+    (width.max(200), height.max(100))
+}
+
 fn startup_dimensions(
     frontend: FrontendKind,
     frame_metrics: BootstrapFrameMetrics,
@@ -1074,50 +1126,10 @@ fn startup_dimensions(
     daemon: bool,
 ) -> (u32, u32) {
     match frontend {
-        FrontendKind::Gui => {
-            // GNU gui_figure_window_size (frame.c) seeds the first GUI frame from
-            // an 80x36 text grid, then adds the scroll bar, fringes, menu bar and
-            // tool bar *outside* that text area. The window we request here is later
-            // divided into chrome + text, so we must reserve BOTH the side and top
-            // chrome up front — otherwise the scroll bar/fringes eat into the columns
-            // (frame 78 wide) and the menu/tool bars eat into the lines (frame 33).
-            //
-            // The text grid is 36 lines, minibuffer included: frame.c
-            // gui_figure_window_size seeds `text_height = 36 * FRAME_LINE_HEIGHT`,
-            // and FRAME_TEXT_HEIGHT covers the root and minibuffer windows. The
-            // pinned 31.1 oracle under the GUI test harness reports
-            // frame-text-height 612 at a 17 px line (root 595 + minibuffer 17)
-            // and frame-height 36, on X11. An earlier 35 here matched a 31.0.90
-            // run on a live desktop, whose window manager can trim the frame.
-            let cols = 80u32;
-            let text_rows = 36u32;
-            // Side chrome the layout reserves outside the text columns: the
-            // default vertical scroll bar plus the two 8px fringes.  GNU's
-            // gui_figure_window_size adds FRAME_SCROLL_BAR_AREA_WIDTH, the
-            // toolkit default (16 px, src/xfns.c:2393-2438), not a character
-            // cell; sharing the layout's constant keeps the requested window
-            // and the text area the layout reserves in agreement.  Reserving
-            // one cell here made the first frame come up one column short
-            // whenever the font's cell was not 16 pixels (13 px DejaVu Sans
-            // Mono: 1069 requested, 79 columns realized).
-            const DEFAULT_FRINGE_PX: f32 = 8.0;
-            let side_chrome = neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX as f32
-                + 2.0 * DEFAULT_FRINGE_PX;
-            // Top chrome reserved above the text lines for a default GUI frame: a
-            // one-line menu bar (char_height) plus the icon-height tool bar. Both
-            // default on under -Q; if a user disables either this slightly
-            // over-reserves — the same default-configuration assumption the side
-            // chrome makes for the scroll bar. The tool-bar height mirrors GNU's
-            // image + margin + relief model (window::default_gui_tool_bar_line_height).
-            let menu_bar = frame_metrics.char_height;
-            let tool_bar =
-                neovm_core::window::default_gui_tool_bar_line_height(frame_metrics.font_pixel_size)
-                    as f32;
-            let top_chrome = menu_bar + tool_bar;
-            let width = (cols as f32 * frame_metrics.char_width + side_chrome).round() as u32;
-            let height = (text_rows as f32 * frame_metrics.char_height + top_chrome).round() as u32;
-            (width.max(200), height.max(100))
-        }
+        FrontendKind::Gui => startup_dimensions_for_gui(
+            frame_metrics,
+            neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX,
+        ),
         FrontendKind::Tty => {
             // GNU `make_frame` seeds the initial non-window frame with total
             // size 80x25. A daemon never reaches `init_tty`
@@ -2031,15 +2043,18 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             let error = startup_frame::StartupFrameError::NoUsableFont.to_string();
             return Err(error);
         };
-        let (width, height) = startup_dimensions(FrontendKind::Gui, font.metrics(), false, false);
+        let BootstrapDisplayKind::Gui { identity, .. } = &startup.display.kind else {
+            return Err("initial GUI frame requires a graphical connection".into());
+        };
+        let scroll_bar_width_px = identity
+            .default_scroll_bar_width_px()
+            .unwrap_or(neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX);
+        let (width, height) = startup_dimensions_for_gui(font.metrics(), scroll_bar_width_px);
         let selected = font.into_selected();
         let height_tenths = startup
             .display
             .font_sizing()
             .face_height_tenths_for_layout_pixels(selected.metrics.pixel_size.max(1));
-        let BootstrapDisplayKind::Gui { identity, .. } = &startup.display.kind else {
-            return Err("initial GUI frame requires a graphical connection".into());
-        };
         Ok(Some(
             neovm_core::emacs_core::display_host::InitialGuiFrameDefaults {
                 display: identity.clone(),
