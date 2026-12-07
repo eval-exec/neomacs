@@ -690,6 +690,11 @@ pub struct RetainedWindowMatrix {
     /// Lazily cached sorted distinct non-default `FaceId`s referenced by all
     /// enabled rows (body + chrome) of `matrix` for `GnuNoRedisplaySkip`.
     pub(crate) cached_all_face_ids: std::sync::OnceLock<std::sync::Arc<[FaceId]>>,
+    /// Monotonic identity for this window's enabled text-body rows, minted on
+    /// non-cursor-only body walks and carried verbatim across `CursorOnlyReplay`
+    /// and `GnuNoRedisplaySkip` so `realize_frame_fonts_with_body_cache` can
+    /// reuse resolved body font tables without rescanning body glyphs.
+    pub(crate) body_content_id: u64,
 }
 
 /// Why a window could not take the cursor-only fast path.

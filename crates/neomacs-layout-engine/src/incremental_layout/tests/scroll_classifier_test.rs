@@ -114,6 +114,7 @@ fn synthetic_matrix(base: i64, n_body: usize) -> RetainedWindowMatrix {
         start_at_line_beg: true,
         cached_body_face_ids: std::sync::OnceLock::new(),
         cached_all_face_ids: std::sync::OnceLock::new(),
+        body_content_id: 0,
     }
 }
 

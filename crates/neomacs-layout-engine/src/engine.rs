@@ -944,6 +944,12 @@ pub struct LayoutEngine {
     /// current-matrix tab/header/mode-line heights.  They seed the next
     /// speculative layout and are replaced only by a sealed frame.
     retained_window_chrome_metrics: rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>,
+    /// Monotonic counter minting distinct `body_content_id`s for newly laid-out
+    /// text-window bodies so `retained_frame_body_fonts` can verify body reuse.
+    next_body_content_id: u64,
+    /// Cached resolved body font tables across `CursorOnlyReplay` /
+    /// `GnuNoRedisplaySkip` frames.
+    retained_frame_body_fonts: Option<crate::font::metrics::FrameBodyFontCache>,
     /// Windows that took the Phase 1 cursor-only fast path this frame (their body
     /// rows were reused, not relaid). Populated as each window is laid out, read
     /// by the commit path to attribute rows to `reused_rows` and classify the
@@ -2051,21 +2057,63 @@ impl LayoutEngine {
 
     fn finish_frame_output(
         &mut self,
+        frame_id: neovm_core::window::FrameId,
+        face_epoch: crate::frame_face_arena::FaceEpoch,
         frame_params: &FrameParams,
         table: crate::frame_face_arena::FrameFaceTableAttempt,
     ) -> Result<
         (
             neomacs_display_protocol::glyph_matrix::FrameDisplayState,
             crate::frame_face_arena::FrameFaceSeal,
+            rustc_hash::FxHashMap<DisplayWindowId, u64>,
         ),
         crate::display_frame_output::FrameOutputFinishError,
     > {
         let (mut state, seal) = self.frame_output.finish(frame_params, table)?;
+        let mut window_body_id_map = rustc_hash::FxHashMap::default();
+        let mut window_bodies = Vec::new();
+        for entry in &state.window_matrices {
+            // Only cache multi-row text bodies (the retainable window set);
+            // <=1-row windows such as the minibuffer are not retained in
+            // `retained_window_matrices` and would mint a fresh ID each frame
+            // while costing ~0 glyphs to scan on the non-cached pass.
+            let text_row_count = entry
+                .matrix
+                .rows
+                .iter()
+                .filter(|row| {
+                    row.enabled
+                        && row.role == neomacs_display_protocol::frame_glyphs::GlyphRowRole::Text
+                })
+                .count();
+            if text_row_count < 2 {
+                continue;
+            }
+            let body_id = if self.cursor_only_window_ids.contains(&entry.window_id)
+                && let Some(prev) = self.retained_window_matrices.get(&entry.window_id)
+                && prev.body_content_id != 0
+            {
+                prev.body_content_id
+            } else {
+                self.next_body_content_id = self.next_body_content_id.wrapping_add(1).max(1);
+                self.next_body_content_id
+            };
+            window_body_id_map.insert(entry.window_id, body_id);
+            window_bodies.push((entry.window_id, body_id));
+        }
+        window_bodies.sort_unstable_by_key(|(wid, _)| *wid);
         // Publish exact resolved font identities for every realized face so
         // the render thread rasterizes the same fonts layout measured with
         // (font realization / render boundary design, Phase 1).
-        crate::font::metrics::realize_frame_fonts(&mut state, &mut self.font_metrics);
-        Ok((state, seal))
+        crate::font::metrics::realize_frame_fonts_with_body_cache(
+            &mut state,
+            &mut self.font_metrics,
+            frame_id,
+            face_epoch,
+            &window_bodies,
+            &mut self.retained_frame_body_fonts,
+        );
+        Ok((state, seal, window_body_id_map))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2169,6 +2217,8 @@ impl LayoutEngine {
             retained_by_frame: rustc_hash::FxHashMap::default(),
             retained_frame: None,
             retained_window_chrome_metrics: rustc_hash::FxHashMap::default(),
+            next_body_content_id: 0,
+            retained_frame_body_fonts: None,
             cursor_only_window_ids: rustc_hash::FxHashSet::default(),
             gnu_skipped_window_ids: rustc_hash::FxHashSet::default(),
             prepared_window_ids: rustc_hash::FxHashSet::default(),
@@ -2225,6 +2275,8 @@ impl LayoutEngine {
             retained_by_frame: rustc_hash::FxHashMap::default(),
             retained_frame: None,
             retained_window_chrome_metrics: rustc_hash::FxHashMap::default(),
+            next_body_content_id: 0,
+            retained_frame_body_fonts: None,
             cursor_only_window_ids: rustc_hash::FxHashSet::default(),
             gnu_skipped_window_ids: rustc_hash::FxHashSet::default(),
             prepared_window_ids: rustc_hash::FxHashSet::default(),
@@ -2936,6 +2988,7 @@ impl LayoutEngine {
             curr_window_infos,
             retained_keys,
             mut carried_body_face_ids,
+            window_body_content_ids,
             accepted_window_chrome_metrics,
             mut frame_display_state,
             face_seal,
@@ -5481,18 +5534,19 @@ impl LayoutEngine {
             // Publication requires the exclusive table owner. The output
             // builder drops its own handle; release the last producer here.
             drop(face_attempt);
-            let (frame_display_state, face_seal) =
-                match self.finish_frame_output(&frame_params, face_table) {
-                    Ok(output) => output,
-                    Err(error) => {
-                        tracing::error!(%error, "rejecting invalid frame chrome snapshot");
-                        frame_window_end_attempts.reject_all(evaluator);
-                        evaluator.retire_interaction_presentation(presentation_id);
-                        return FrameLayoutInnerOutcome::Aborted {
-                            settle_no_safe: purpose == LayoutPurpose::Redisplay,
-                        };
-                    }
-                };
+            let (frame_display_state, face_seal, window_body_content_ids) = match self
+                .finish_frame_output(frame_id, frame_face_epoch, &frame_params, face_table)
+            {
+                Ok(output) => output,
+                Err(error) => {
+                    tracing::error!(%error, "rejecting invalid frame chrome snapshot");
+                    frame_window_end_attempts.reject_all(evaluator);
+                    evaluator.retire_interaction_presentation(presentation_id);
+                    return FrameLayoutInnerOutcome::Aborted {
+                        settle_no_safe: purpose == LayoutPurpose::Redisplay,
+                    };
+                }
+            };
             let Some(current_smallest_font_height) = evaluator
                 .frame_manager()
                 .get(frame_id)
@@ -5571,6 +5625,7 @@ impl LayoutEngine {
                 curr_window_infos,
                 retained_keys,
                 carried_body_face_ids,
+                window_body_content_ids,
                 accepted_window_chrome_metrics,
                 frame_display_state,
                 face_seal,
@@ -5971,6 +6026,10 @@ impl LayoutEngine {
                             },
                             cached_body_face_ids,
                             cached_all_face_ids,
+                            body_content_id: window_body_content_ids
+                                .get(&window_id)
+                                .copied()
+                                .unwrap_or(0),
                         },
                     );
                 }

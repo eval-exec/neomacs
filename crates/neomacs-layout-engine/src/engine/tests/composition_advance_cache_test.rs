@@ -967,3 +967,72 @@ fn cursor_only_replay_skips_category_composition_and_no_sites_display_when_scans
         "newly added display-when form must be evaluated"
     );
 }
+
+/// GH #840 Wave 3 (W3-5): On steady-state `CursorOnlyReplay` frames, body rows
+/// are reused verbatim, so `realize_frame_fonts` must hit the cached body font
+/// realization instead of re-scanning all ~30 body rows per frame while
+/// producing bit-for-bit identical `fonts`, `char_fonts`, and `shaped_clusters`.
+#[test]
+fn cursor_only_replay_reuses_cached_body_font_realization_bit_for_bit() {
+    use std::sync::atomic::Ordering;
+
+    let (mut eval, frame_id, window_id, _) =
+        setup_composition_query_fixture("cursor-only-body-fonts", 25, 0);
+    let window = DisplayWindowId::new(window_id.0 as i64);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // Cold pass builds the retained matrix and populates the body font cache.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+
+    crate::font::metrics::REALIZE_FRAME_CHAR_FONT_ROWS_SCANNED.store(0, Ordering::Relaxed);
+    for _ in 0..5 {
+        eval.eval_str("(progn (forward-line 1) (set-window-point nil (point)))")
+            .expect("move point down one line");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        activate_last_engine_presentation(&mut eval, &engine, frame_id);
+        assert!(
+            engine.cursor_only_window_ids.contains(&window),
+            "point-only move inside viewport must take CursorOnlyReplay"
+        );
+    }
+
+    let scanned =
+        crate::font::metrics::REALIZE_FRAME_CHAR_FONT_ROWS_SCANNED.load(Ordering::Relaxed);
+    // With 25 body rows x 5 frames, uncached scanning visits >100 rows.
+    // With body font realization cached, only chrome + uncached minibuffer rows
+    // (<= 3 per frame = <= 15 total) should be scanned.
+    assert!(
+        scanned <= 15,
+        "CursorOnlyReplay must not re-scan retained body rows in realize_frame_char_fonts (scanned {scanned} rows across 5 frames)"
+    );
+
+    // Bit-for-bit parity check against a fresh uncached realize_frame_fonts pass
+    // on the exact same final FrameDisplayState.
+    let cached_state = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("sealed frame state")
+        .state()
+        .clone();
+    let mut uncached_state = cached_state.clone();
+    uncached_state.fonts.clear();
+    uncached_state.char_fonts.clear();
+    uncached_state.shaped_clusters.clear();
+    for face in uncached_state.faces.values_mut() {
+        face.default_resolved_font_id = None;
+    }
+    crate::font::metrics::realize_frame_fonts(&mut uncached_state, &mut engine.font_metrics);
+    assert_eq!(
+        cached_state.fonts, uncached_state.fonts,
+        "fonts must match uncached realize_frame_fonts bit-for-bit"
+    );
+    assert_eq!(
+        cached_state.char_fonts, uncached_state.char_fonts,
+        "char_fonts must match uncached realize_frame_fonts bit-for-bit"
+    );
+    assert_eq!(
+        cached_state.shaped_clusters, uncached_state.shaped_clusters,
+        "shaped_clusters must match uncached realize_frame_fonts bit-for-bit"
+    );
+}
