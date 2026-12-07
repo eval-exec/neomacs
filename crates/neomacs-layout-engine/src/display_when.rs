@@ -810,6 +810,10 @@ impl WhenScanProperty {
     }
 }
 
+#[cfg(test)]
+pub(crate) static DISPLAY_WHEN_SCANS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 fn collect_when_form_run_sites(
     buffer: &Buffer,
     window_id: Option<u64>,
@@ -818,6 +822,8 @@ fn collect_when_form_run_sites(
     default_prefixes: &[Value],
     end_boundary: DisplayWhenEndBoundary,
 ) -> Vec<DisplayWhenRunSite> {
+    #[cfg(test)]
+    DISPLAY_WHEN_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut sites = Vec::new();
     let buffer_object = Value::make_buffer(buffer.id());
     let to = to.min(buffer.layout_point_max_char_pos()).max(from);

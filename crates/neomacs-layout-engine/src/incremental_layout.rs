@@ -1386,10 +1386,11 @@ impl RetainedWindowMatrix {
         if rows.is_empty() {
             return None;
         }
-        let cached_face_ids =
-            std::sync::Arc::clone(self.cached_all_face_ids.get_or_init(|| {
-                referenced_face_ids(rows.iter().map(|(_, row)| row.as_ref())).into()
-            }));
+        let cached_face_ids = std::sync::Arc::clone(self.cached_all_face_ids.get_or_init(|| {
+            let mut ids = std::collections::BTreeSet::new();
+            extend_referenced_face_ids(rows.iter().map(|(_, row)| row.as_ref()), &mut ids);
+            ids.into_iter().collect::<Vec<_>>().into()
+        }));
         Some(GnuNoRedisplaySkip {
             matrix_nrows: self.matrix.nrows.max(self.matrix.rows.len()),
             matrix_ncols: self.matrix.ncols,
@@ -1911,7 +1912,9 @@ impl RetainedWindowMatrix {
             .cloned()
             .collect();
         let body_face_ids = std::sync::Arc::clone(self.cached_body_face_ids.get_or_init(|| {
-            referenced_face_ids(body_rows.iter().map(|(_, row)| row.as_ref())).into()
+            let mut ids = std::collections::BTreeSet::new();
+            extend_referenced_face_ids(body_rows.iter().map(|(_, row)| row.as_ref()), &mut ids);
+            ids.into_iter().collect::<Vec<_>>().into()
         }));
         Ok(CursorOnlyReplay {
             body_rows,

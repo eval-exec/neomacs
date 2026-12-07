@@ -29,6 +29,8 @@ pub(crate) use divider_corners::{
 mod borrowed_buffer;
 mod buffer_snapshot;
 pub(crate) use borrowed_buffer::BorrowedLayoutBuffer;
+#[cfg(test)]
+pub(crate) use buffer_snapshot::CATEGORY_PLIST_SCANS;
 use buffer_snapshot::capture_string_composition_rules;
 pub(crate) use buffer_snapshot::{LayoutBufferSnapshot, OverlaySourceMode, overlay_source_mode};
 

@@ -915,6 +915,10 @@ pub struct LayoutEngine {
     /// `find_composition_internal`.
     #[cfg(test)]
     composition_resolve_misses: usize,
+    /// Count of window layout attempts that ran automatic-composition advance
+    /// resolution.
+    #[cfg(test)]
+    composition_resolve_calls: usize,
     prepared_viewports: PreparedViewports,
     scroll_coverage: scroll_coverage::ScrollCoverage,
     /// Every OTHER frame's retained state, parked while this one is laid out.
@@ -1536,6 +1540,22 @@ fn chrome_reuse_context(
     }
 }
 
+/// How a `CursorOnlyReplay` attempt handles the pre-walk `display (when ...)`
+/// scan and preserves the window's settled [`crate::display_when::DisplayWhenRecord`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DisplayWhenPrewalkReuse {
+    /// Run the normal pre-walk `display (when ...)` scan and evaluation.
+    None,
+    /// Previous accepted frame proved `DisplayWhenRecord::NoSites` and neither
+    /// text properties, overlays, buffer bounds, window start, nor display vars
+    /// changed; skip scanning and preserve `DisplayWhenRecord::NoSites`.
+    NoSitesUnchanged,
+    /// Previous accepted frame evaluated `DisplayWhenRecord::Known` sites and
+    /// GNU `try_cursor_movement` reuse holds; skip evaluation and preserve
+    /// `DisplayWhenRecord::Known`.
+    KnownSitesReused,
+}
+
 /// Phase-A reuse strategy selected for a non-minibuffer window.
 enum WindowReuseChoice {
     /// GNU `needs_no_redisplay(w)` (`src/xdisp.c:20479-20480`): preserve the
@@ -2142,6 +2162,8 @@ impl LayoutEngine {
             retained_composition_advances: rustc_hash::FxHashMap::default(),
             #[cfg(test)]
             composition_resolve_misses: 0,
+            #[cfg(test)]
+            composition_resolve_calls: 0,
             prepared_viewports: PreparedViewports::default(),
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
             retained_by_frame: rustc_hash::FxHashMap::default(),
@@ -2196,6 +2218,8 @@ impl LayoutEngine {
             retained_composition_advances: rustc_hash::FxHashMap::default(),
             #[cfg(test)]
             composition_resolve_misses: 0,
+            #[cfg(test)]
+            composition_resolve_calls: 0,
             prepared_viewports: PreparedViewports::default(),
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
             retained_by_frame: rustc_hash::FxHashMap::default(),
@@ -6979,6 +7003,48 @@ impl LayoutEngine {
             && scroll_coverage::inactive_overlay_arrows(evaluator, Some(buf_id))
     }
 
+    /// Whether a `CursorOnlyReplay` window whose previous accepted frame proved
+    /// [`crate::display_when::DisplayWhenRecord::NoSites`] can skip re-scanning
+    /// text properties and overlays for `(when ...)` forms.
+    ///
+    /// `CursorOnlyReplay` already verified `RetainedWindowKey` (pinning
+    /// `display_vars` including `line-prefix`/`wrap-prefix`, `begv`, `zv`, and
+    /// `buffer_size`). Here we additionally pin `props_modified_tick` and
+    /// `overlay_modified_tick` (which identical-overlay replay allows to
+    /// advance) so any text-property or overlay change triggers a fresh scan.
+    fn can_skip_no_sites_display_when_scan(
+        &self,
+        frame_id: neovm_core::window::FrameId,
+        buf_id: neovm_core::buffer::BufferId,
+        params: &WindowParams,
+        evaluator: &neovm_core::emacs_core::Context,
+    ) -> bool {
+        let wid = DisplayWindowId::new(params.window_id);
+        if self.prepared_window_ids.contains(&wid) {
+            return false;
+        }
+        let Some(retention) = self
+            .frame_visual_histories
+            .get(frame_id)
+            .and_then(|history| history.display_when_for(wid))
+        else {
+            return false;
+        };
+        if retention.record != crate::display_when::DisplayWhenRecord::NoSites {
+            return false;
+        }
+        let Some(prev) = self.retained_window_matrices.get(&wid) else {
+            return false;
+        };
+        let Some(buffer) = evaluator.buffer_manager().get(buf_id) else {
+            return false;
+        };
+        prev.key.buffer_id == params.buffer_id
+            && prev.key.window_start == params.window_start
+            && prev.key.props_modified_tick == buffer.props_modified_tick()
+            && prev.key.overlay_modified_tick == buffer.overlay_modified_tick()
+    }
+
     fn build_cursor_only_replay(
         &self,
         frame_id: neovm_core::window::FrameId,
@@ -8253,7 +8319,7 @@ impl LayoutEngine {
             (
                 neovm_core::emacs_core::xdisp::RedisplayFontificationOutcome::Unchanged,
                 crate::display_when::DisplayWhenConditions::Structural,
-                false,
+                DisplayWhenPrewalkReuse::None,
                 None,
                 None,
                 false,
@@ -8342,20 +8408,31 @@ impl LayoutEngine {
                     .and_then(|history| {
                         history.display_when_for(DisplayWindowId::new(params.window_id))
                     });
-            let display_when_reuse = run_prewalk_display_when
+            let display_when_reuse = if run_prewalk_display_when
                 && cursor_only_replay.is_some()
                 && !position_publication.is_synchronous_query()
                 && !matches!(
                     &viewport_resolution,
                     ViewportResolutionPhase::Measure(_)
                         | ViewportResolutionPhase::ContinuationSnap(_)
-                )
-                && self.can_reuse_display_when_without_eval(
+                ) {
+                if self.can_reuse_display_when_without_eval(
                     frame_id, window_id, buf_id, params, evaluator,
-                );
+                ) {
+                    DisplayWhenPrewalkReuse::KnownSitesReused
+                } else if self
+                    .can_skip_no_sites_display_when_scan(frame_id, buf_id, params, evaluator)
+                {
+                    DisplayWhenPrewalkReuse::NoSitesUnchanged
+                } else {
+                    DisplayWhenPrewalkReuse::None
+                }
+            } else {
+                DisplayWhenPrewalkReuse::None
+            };
             let display_when = if let Some(carried) = carried_display_when {
                 carried
-            } else if display_when_reuse {
+            } else if display_when_reuse != DisplayWhenPrewalkReuse::None {
                 crate::display_when::DisplayWhenConditions::reused_without_evaluation(
                     neovm_core::emacs_core::value::Value::make_buffer(buf_id),
                 )
@@ -8404,7 +8481,7 @@ impl LayoutEngine {
                     retention.record == crate::display_when::DisplayWhenRecord::Unknown
                 });
             let (cursor_only_replay, scroll_replay, is_edit, full_walk_retained_chrome) =
-                if display_when_reuse {
+                if display_when_reuse != DisplayWhenPrewalkReuse::None {
                     (cursor_only_replay, None, false, None)
                 } else if display_when.allows_body_reuse() && !retained_rows_unverified {
                     (cursor_only_replay, scroll_replay, is_edit, None)
@@ -8506,24 +8583,36 @@ impl LayoutEngine {
         // fontification and incremental classification.
         let mut layout_buffer = match evaluator.buffer_manager().get(buf_id) {
             Some(buffer) => {
-                let overlay_span = if overlay_view_full {
-                    None
-                } else {
-                    self.overlay_view_char_span_for(params, buffer)
-                };
                 let overlay_source =
                     self.effective_overlay_source_mode(overlay_view_force_captured);
-                super::neovm_bridge::LayoutBufferSnapshot::from_buffer_for_window_with_symbols_and_source(
-                    buffer,
-                    evaluator.variables(),
-                    Some(visible_char_bound(params)),
-                    overlay_span,
-                    display_target,
-                    evaluator.symbol_mode(),
-                    &evaluator.owned_root_retainer(),
-                    overlay_source,
-                )
-                .with_display_when(display_when)
+                if cursor_only_replay.is_some() {
+                    super::neovm_bridge::LayoutBufferSnapshot::for_cursor_only_replay(
+                        buffer,
+                        evaluator.variables(),
+                        display_target,
+                        evaluator.symbol_mode(),
+                        &evaluator.owned_root_retainer(),
+                        overlay_source,
+                    )
+                    .with_display_when(display_when)
+                } else {
+                    let overlay_span = if overlay_view_full {
+                        None
+                    } else {
+                        self.overlay_view_char_span_for(params, buffer)
+                    };
+                    super::neovm_bridge::LayoutBufferSnapshot::from_buffer_for_window_with_symbols_and_source(
+                        buffer,
+                        evaluator.variables(),
+                        Some(visible_char_bound(params)),
+                        overlay_span,
+                        display_target,
+                        evaluator.symbol_mode(),
+                        &evaluator.owned_root_retainer(),
+                        overlay_source,
+                    )
+                    .with_display_when(display_when)
+                }
             }
             None => {
                 tracing::debug!("layout_window_rust: buffer {} not found", params.buffer_id);
@@ -8576,10 +8665,13 @@ impl LayoutEngine {
         // widens/retries instead of letting the row measure the raw text,
         // which is exactly the pre-fix wrong advance.
         let mut resolved_composition_range: Option<std::ops::Range<usize>> = None;
-        if matches!(
-            display_target,
-            crate::display_property::DisplayPropertyTarget::Graphical
-        ) {
+        if cursor_only_replay.is_none()
+            && params.accessible_start_charpos() < params.walk_end_charpos()
+            && matches!(
+                display_target,
+                crate::display_property::DisplayPropertyTarget::Graphical
+            )
+        {
             let rows = params.source_interpretation_rows();
             let cols = (params.text_bounds.width / params.char_width.max(1.0)).ceil() as usize;
             let screenful = rows.saturating_mul(cols).max(1);
@@ -8699,6 +8791,7 @@ impl LayoutEngine {
             );
             #[cfg(test)]
             {
+                self.composition_resolve_calls += 1;
                 self.composition_resolve_misses += _composition_resolve_misses;
             }
             tracing::debug!(
@@ -9421,6 +9514,7 @@ impl LayoutEngine {
                         // A reuse without evaluation keeps the rows, and so the
                         // record, it reused.
                         let record = if display_when_reuse
+                            == DisplayWhenPrewalkReuse::KnownSitesReused
                             && record == crate::display_when::DisplayWhenRecord::NoSites
                         {
                             crate::display_when::DisplayWhenRecord::Known
@@ -9428,7 +9522,7 @@ impl LayoutEngine {
                             record
                         };
                         tracing::trace!(target: "neomacs_layout_engine::display_when",
-                            window = window_id.0, ?record, display_when_reuse,
+                            window = window_id.0, ?record, ?display_when_reuse,
                             "walk's `when' record settled");
                         // The record lives with the frame attempt's display-when
                         // ledger (a stack local), not in LayoutEngine: it must not

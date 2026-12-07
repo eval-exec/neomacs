@@ -888,3 +888,82 @@ fn text_extent_foreign_buffer_check_compares_against_window_buffer_not_cache_ent
         "TextExtent on the window's newly displayed buffer must update the stale prior-buffer cache"
     );
 }
+
+/// GH #840 Wave 3 (W3-4): A `CursorOnlyReplay` reuses the retained body rows
+/// verbatim without walking a single buffer character. It must NOT scan the
+/// buffer/overlays for `category` plists, resolve automatic composition
+/// advances, or scan text properties/overlays for `display (when ...)` sites
+/// when the prior frame already proved `DisplayWhenRecord::NoSites` and no
+/// property/overlay/display-var input changed.
+#[test]
+fn cursor_only_replay_skips_category_composition_and_no_sites_display_when_scans() {
+    use std::sync::atomic::Ordering;
+
+    let (mut eval, frame_id, window_id, _) =
+        setup_composition_query_fixture("cursor-only-skip-scans", 25, 0);
+    let window = DisplayWindowId::new(window_id.0 as i64);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // First pass: full layout establishes retained matrix, composition cache,
+    // and `DisplayWhenRecord::NoSites`.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+
+    // Move point down 5 lines inside the visible viewport; each frame must
+    // take `CursorOnlyReplay` on `window` and perform ZERO category plist
+    // scans, ZERO composition advance resolutions, and ZERO display-when scans
+    // for the replayed window. (The minibuffer may run its own layout if not
+    // skipped, so check deltas across cursor-only moves on the selected window.)
+    crate::neovm_bridge::CATEGORY_PLIST_SCANS.store(0, Ordering::Relaxed);
+    crate::display_when::DISPLAY_WHEN_SCANS.store(0, Ordering::Relaxed);
+    engine.composition_resolve_calls = 0;
+
+    for _ in 0..5 {
+        eval.eval_str("(progn (forward-line 1) (set-window-point nil (point)))")
+            .expect("move point down one line");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        activate_last_engine_presentation(&mut eval, &engine, frame_id);
+        assert!(
+            engine.cursor_only_window_ids.contains(&window),
+            "point-only move inside viewport must take CursorOnlyReplay"
+        );
+    }
+
+    assert_eq!(
+        engine.composition_resolve_calls, 0,
+        "CursorOnlyReplay must not run automatic-composition advance resolution"
+    );
+    assert_eq!(
+        crate::neovm_bridge::CATEGORY_PLIST_SCANS.load(Ordering::Relaxed),
+        0,
+        "CursorOnlyReplay must not scan buffer/overlays for category plists"
+    );
+    assert_eq!(
+        crate::display_when::DISPLAY_WHEN_SCANS.load(Ordering::Relaxed),
+        0,
+        "CursorOnlyReplay with unchanged DisplayWhenRecord::NoSites must not scan for display-when sites"
+    );
+
+    // Invalidation check: adding a `display (when ...)` text property MUST
+    // invalidate `NoSites` and run the display-when scan + evaluation.
+    eval.eval_str(
+        "(progn
+           (defvar w34-when-ran 0)
+           (put-text-property 1 5 'display '(when (progn (setq w34-when-ran (1+ w34-when-ran)) t) . \"REPL\")))",
+    )
+    .expect("install display-when property");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+    assert!(
+        crate::display_when::DISPLAY_WHEN_SCANS.load(Ordering::Relaxed) >= 1,
+        "adding a display-when property must re-scan for display-when sites"
+    );
+    assert!(
+        eval.eval_str("w34-when-ran")
+            .expect("read counter")
+            .as_fixnum()
+            .unwrap_or(0)
+            >= 1,
+        "newly added display-when form must be evaluated"
+    );
+}

@@ -123,6 +123,14 @@ pub(crate) struct LayoutBufferSnapshot {
     string_composition_rules: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
 }
 
+/// Controls whether a [`LayoutBufferSnapshot`] captures full body-walk
+/// metadata or the minimal subset needed by [`crate::incremental_layout::CursorOnlyReplay`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SnapshotCaptureMode {
+    Full,
+    CursorOnlyReplay,
+}
+
 impl LayoutBufferSnapshot {
     #[cfg(test)]
     pub fn from_buffer(buffer: &Buffer) -> Self {
@@ -256,6 +264,7 @@ impl LayoutBufferSnapshot {
             SymbolMode::Bare,
             None,
             overlay_source_mode(),
+            SnapshotCaptureMode::Full,
         )
     }
 
@@ -282,6 +291,7 @@ impl LayoutBufferSnapshot {
             symbol_mode,
             Some(root_retainer),
             overlay_source_mode(),
+            SnapshotCaptureMode::Full,
         )
     }
 
@@ -307,6 +317,34 @@ impl LayoutBufferSnapshot {
             symbol_mode,
             Some(root_retainer),
             overlay_source,
+            SnapshotCaptureMode::Full,
+        )
+    }
+
+    /// Minimal capture for a [`crate::incremental_layout::CursorOnlyReplay`]
+    /// attempt. The replay installs retained body rows verbatim without walking
+    /// buffer text, so category-plist scanning, automatic-composition span
+    /// extraction, and string-composition rule cloning are skipped. If the
+    /// replay later mispredicts, the engine retries with
+    /// [`Self::from_buffer_for_window_with_symbols_and_source`].
+    pub fn for_cursor_only_replay(
+        buffer: &Buffer,
+        vars: VariableView<'_>,
+        target: crate::display_property::DisplayPropertyTarget,
+        symbol_mode: SymbolMode,
+        root_retainer: &OwnedRootRetainer,
+        overlay_source: OverlaySourceMode,
+    ) -> Self {
+        Self::capture_window_with_symbols(
+            buffer,
+            vars,
+            None,
+            None,
+            target,
+            symbol_mode,
+            Some(root_retainer),
+            overlay_source,
+            SnapshotCaptureMode::CursorOnlyReplay,
         )
     }
 
@@ -320,6 +358,7 @@ impl LayoutBufferSnapshot {
         symbol_mode: SymbolMode,
         root_retainer: Option<&OwnedRootRetainer>,
         overlay_source: OverlaySourceMode,
+        capture_mode: SnapshotCaptureMode,
     ) -> Self {
         let obarray = vars.obarray();
         let mut snapshot = Self::capture_buffer(
@@ -331,28 +370,37 @@ impl LayoutBufferSnapshot {
             overlay_source,
         );
         snapshot.display_target = target;
-        snapshot.category_symbol_plists = match &snapshot.overlays {
-            SnapshotOverlays::Captured(overlays) => {
-                capture_layout_category_symbol_plists_from_overlays(
-                    buffer,
-                    &**overlays,
-                    obarray,
-                    snapshot.overlay_view_span,
-                )
-            }
-            SnapshotOverlays::Live(live) => capture_layout_category_symbol_plists_from_overlays(
+        if capture_mode == SnapshotCaptureMode::Full {
+            snapshot.category_symbol_plists = match &snapshot.overlays {
+                SnapshotOverlays::Captured(overlays) => {
+                    capture_layout_category_symbol_plists_from_overlays(
+                        buffer,
+                        &**overlays,
+                        obarray,
+                        snapshot.overlay_view_span,
+                    )
+                }
+                SnapshotOverlays::Live(live) => {
+                    capture_layout_category_symbol_plists_from_overlays(
+                        buffer,
+                        live,
+                        obarray,
+                        snapshot.overlay_view_span,
+                    )
+                }
+            };
+            let (spans, capture_end) = capture_automatic_composition_spans(
                 buffer,
-                live,
-                obarray,
-                snapshot.overlay_view_span,
-            ),
-        };
-        let (spans, capture_end) =
-            capture_automatic_composition_spans(buffer, vars, &snapshot.vars, visible, symbol_mode);
-        snapshot.automatic_composition_spans = spans;
-        snapshot.automatic_composition_capture_end = capture_end;
-        snapshot.string_composition_rules =
-            capture_string_composition_rules(buffer, vars, symbol_mode);
+                vars,
+                &snapshot.vars,
+                visible,
+                symbol_mode,
+            );
+            snapshot.automatic_composition_spans = spans;
+            snapshot.automatic_composition_capture_end = capture_end;
+            snapshot.string_composition_rules =
+                capture_string_composition_rules(buffer, vars, symbol_mode);
+        }
         // Capture helpers above do not call Lisp or collect. Register the
         // captured versions now, before fontification can replace the live
         // sources. A cloned snapshot shares these roots until its final drop.
@@ -501,6 +549,10 @@ fn capture_layout_category_symbol_plists(
     capture_layout_category_symbol_plists_from_overlays(buffer, buffer.overlays(), obarray, None)
 }
 
+#[cfg(test)]
+pub(crate) static CATEGORY_PLIST_SCANS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// Capture the category plists a layout walk can read. `overlays` is the
 /// walk's own view, so a window snapshot only visits the overlays it copied
 /// rather than every overlay in the buffer.
@@ -510,6 +562,8 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
     obarray: &Obarray,
     span: Option<(CharPos0, CharPos0)>,
 ) -> FxHashMap<SymId, Value> {
+    #[cfg(test)]
+    CATEGORY_PLIST_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     fn remember(category: Value, obarray: &Obarray, plists: &mut FxHashMap<SymId, Value>) {
         if let Some(category_id) = category.as_bare_symbol_id() {
             neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(category_id);
