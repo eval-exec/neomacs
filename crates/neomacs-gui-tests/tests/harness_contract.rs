@@ -439,8 +439,22 @@ fn svg_package_defaults_are_checkout_relative_and_preserve_explicit_overrides() 
 #[cfg(target_os = "linux")]
 #[test]
 fn wayland_session_owns_runtime_below_long_artifact_root() {
-    let root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
-        .expect("create owned GUI scratch");
+    let parent = neomacs_test_env::TestScratchDir::new("gui-long-contract")
+        .expect("create owned GUI scratch parent");
+    let long_base = parent.join(
+        ::neomacs_test_env::RelativeTestPath::new(format!(
+            "long-wayland-{}-{}",
+            std::process::id(),
+            "x".repeat(100)
+        ))
+        .expect("relative long artifact component"),
+    );
+    let root = neomacs_test_env::TestScratchDir::new_in(&long_base, "gui-session")
+        .expect("create owned long GUI scratch");
+    assert!(
+        root.as_os_str().len() > 108,
+        "fixture must exceed the Linux Unix-domain socket path limit"
+    );
     let session = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
         .start_session(&root)
         .expect("owned Wayland session tolerates a long checkout path");
