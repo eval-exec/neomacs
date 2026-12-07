@@ -273,4 +273,4 @@ jobs:
             nextest-network-*.txt
             network-runtime.sha256
             network-runtime-after.txt
-            target/release-fast/neomacs.fresh-build-stamp
+            target/release-fast/neomacs.exe.fresh-build-stamp
