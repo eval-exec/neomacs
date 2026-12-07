@@ -742,7 +742,12 @@ fn neomacsclient_sends_gnu_auth_for_tcp_server_file() {
     // never receive the quoting used for subsequent protocol arguments.
     let auth_key = format!("-{}", "&".repeat(63));
     let auth_file = dir.path().join("server-auth");
-    fs::write(&auth_file, format!("127.0.0.1:{port} 12345\n{auth_key}")).expect("write auth file");
+    // fread reads the first 64 authentication bytes and ignores a suffix.
+    fs::write(
+        &auth_file,
+        format!("127.0.0.1:{port} 12345\n{auth_key}ignored suffix"),
+    )
+    .expect("write auth file");
 
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("accept client");
