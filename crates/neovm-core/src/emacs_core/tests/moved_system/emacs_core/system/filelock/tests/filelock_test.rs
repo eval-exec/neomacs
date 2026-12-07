@@ -9,18 +9,9 @@ use std::path::Path;
 #[test]
 fn first_text_change_locks_a_clean_file_visiting_buffer_like_gnu() {
     crate::test_utils::init_test_tracing();
-    let root = std::env::current_dir()
-        .expect("workspace directory")
-        .join("tmp/neovm-core-test-artifacts")
-        .join(
-            ::neomacs_test_env::RelativeTestPath::new(format!(
-                "first-change-lock-{}",
-                std::process::id()
-            ))
-            .expect("relative test fixture path"),
-        );
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).expect("create workspace-local fixture directory");
+    let scratch = neomacs_test_env::TestScratchDir::new("first-change-lock")
+        .expect("create owned file-lock fixture directory");
+    let root = scratch.path();
     let visited = root.join("visited.txt");
     let lock = root.join(".#visited.txt");
     fs::write(&visited, b"before\n").expect("write visited file");
@@ -55,7 +46,6 @@ fn first_text_change_locks_a_clean_file_visiting_buffer_like_gnu() {
     );
 
     let _ = fs::remove_file(&lock);
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
