@@ -941,3 +941,53 @@ fn p1_main_mutex_lock_serves_mid_hop_owner_host_request_without_deadlock() {
     }
     ctx.green_teardown();
 }
+
+#[test]
+fn host_route_escapes_are_attributed_in_parallel_stats() {
+    use crate::emacs_core::eval::parallel_entry::driver_core::TicketEscapeClass;
+    let _watchdog = Watchdog::arm("host_route_escapes_attributed");
+    let (mut ctx, _recorded) = hosted_parallel();
+
+    let result = ctx
+        .eval_str(
+            "(let* ((th (neomacs-make-parallel-thread
+                          (lambda ()
+                            (list (p1-test-clipboard-roundtrip)
+                                  (p1-test-display-reset)))
+                          \"host-route-attr\"))
+                    (is-par (neomacs-thread-parallel-p th)))
+               (list is-par (thread-join th)))",
+        )
+        .expect("routed host calls must complete");
+    assert_eq!(print_value(&result), "(t (\"from-parallel-owner\" t))");
+
+    let stats = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era has turn stats");
+    let hr = TicketEscapeClass::HostRoute as usize;
+    assert_eq!(
+        stats.escape_class_count[hr], 3,
+        "clipboard set + clipboard get + display reset = 3 HostRoute hops: {stats:?}"
+    );
+    assert!(stats.escape_class_ns_total[hr] > 0, "{stats:?}");
+    assert_eq!(
+        stats.escape_class_ns_total[hr],
+        stats.escape_class_wait_ns_total[hr] + stats.escape_class_hold_ns_total[hr],
+        "{stats:?}"
+    );
+    let plist_hr = ctx
+        .eval_str(
+            "(let* ((s (neomacs-parallel-stats))
+                    (c (plist-get s :escape-class-counts))
+                    (ns (plist-get s :escape-class-ns-total))
+                    (w (plist-get s :escape-class-wait-ns-total))
+                    (h (plist-get s :escape-class-hold-ns-total)))
+               (list (plist-get c :host-route)
+                     (> (plist-get ns :host-route) 0)
+                     (= (plist-get ns :host-route)
+                        (+ (plist-get w :host-route) (plist-get h :host-route)))))",
+        )
+        .expect("neomacs-parallel-stats plist check");
+    assert_eq!(print_value(&plist_hr), "(3 t t)");
+    ctx.green_teardown();
+}

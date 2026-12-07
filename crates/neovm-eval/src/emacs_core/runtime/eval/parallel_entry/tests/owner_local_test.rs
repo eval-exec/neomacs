@@ -2246,25 +2246,34 @@ fn s2c_dispatches(ctx: &mut Context, body: &str, n: u64) -> u64 {
 /// INTERPRETER step (2) S2c: the owner dispatch counter is a driver local
 /// added to the Vm's count at every exit of the driver, and the count stays
 /// exact (lead #18037 T8: count or do not report). One owner run of a loop
-/// of n iterations dispatches `a + b*n` opcodes, b being the loop body's
-/// opcode count: 12 for `p4-loop-rem`, 13 for `p4-loop-expt`, whose `expt`
-/// call takes a ticket every iteration (the serial call runs in a fresh
-/// `Vm` and is not an owner dispatch). The rows check the slope between
-/// n = 1000, 2000 and 3000. A count lost at an exit (the run's top-level
-/// `Return` is one) reads 0; a count lost across a ticket breaks the slope.
+/// of n iterations dispatches `a + b*n` turn-free opcodes, b being the loop
+/// body's non-escaping opcode count: 12 for `p4-loop-rem`, 12 for
+/// `p4-loop-expt` (13 opcodes per iteration minus the 1 escaping `expt` call,
+/// matching `VmExec`'s turn-free denominator). The rows check the slope between
+/// n = 1000, 2000 and 3000 for both `owner_local_dispatches` and `escapes`.
 #[test]
 fn s2c_owner_dispatch_count_is_exact_across_exits_and_tickets() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
-    for (body, per_iteration) in [("p4-loop-rem", 12), ("p4-loop-expt", 13)] {
+    for (body, turn_free_per_iter, escapes_per_iter) in
+        [("p4-loop-rem", 12, 0), ("p4-loop-expt", 12, 1)]
+    {
         // Warm the owner memos: the cold first call's escape is not part of
         // the measured runs.
         let _ = s2c_dispatches(&mut ctx, body, 10);
+        let before1 = ctx.parallel_turn_stats_snapshot().unwrap();
         let d1 = s2c_dispatches(&mut ctx, body, 1000);
+        let e1 = ctx.parallel_turn_stats_snapshot().unwrap().escapes - before1.escapes;
+        let before2 = ctx.parallel_turn_stats_snapshot().unwrap();
         let d2 = s2c_dispatches(&mut ctx, body, 2000);
+        let e2 = ctx.parallel_turn_stats_snapshot().unwrap().escapes - before2.escapes;
+        let before3 = ctx.parallel_turn_stats_snapshot().unwrap();
         let d3 = s2c_dispatches(&mut ctx, body, 3000);
-        assert_eq!(d2 - d1, 1000 * per_iteration, "{body}: {d1} {d2} {d3}");
-        assert_eq!(d3 - d2, 1000 * per_iteration, "{body}: {d1} {d2} {d3}");
+        let e3 = ctx.parallel_turn_stats_snapshot().unwrap().escapes - before3.escapes;
+        assert_eq!(d2 - d1, 1000 * turn_free_per_iter, "{body}: {d1} {d2} {d3}");
+        assert_eq!(d3 - d2, 1000 * turn_free_per_iter, "{body}: {d1} {d2} {d3}");
+        assert_eq!(e2 - e1, 1000 * escapes_per_iter, "{body}: {e1} {e2} {e3}");
+        assert_eq!(e3 - e2, 1000 * escapes_per_iter, "{body}: {e1} {e2} {e3}");
     }
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
@@ -5455,4 +5464,238 @@ fn a_funcall_through_the_symbol_does_not_retire_a_bound_leaf() {
 #[test]
 fn a_funcall_through_the_function_object_does_not_retire_a_bound_leaf() {
     funcall_to_a_bound_leaf_keeps_it("the function object", "(symbol-function 'p4-fc-leaf)");
+}
+
+#[test]
+fn serial_vm_and_vmexec_agree_on_dispatch_denominator() {
+    let mut ctx = with_prelude();
+    // Warm the callee admission memo once so both measured runs execute the
+    // exact same warm bytecode loop (`p4-loop-expt`, 12 turn-free ops + 1
+    // escaping `expt` call per iteration).
+    let _ = eval_printed(&mut ctx, "(p4-run 'p4-loop-expt 10)");
+
+    let serial_before = ctx.parallel_turn_stats_snapshot().unwrap();
+    {
+        let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+        assert_eq!(
+            eval_printed(&mut ctx, "(p4-run 'p4-loop-expt 1000)"),
+            "(1000 t)"
+        );
+    }
+    let serial_after = ctx.parallel_turn_stats_snapshot().unwrap();
+    let serial_dispatches =
+        serial_after.owner_local_dispatches - serial_before.owner_local_dispatches;
+    let serial_escapes = serial_after.escapes - serial_before.escapes;
+
+    let vmexec_before = ctx.parallel_turn_stats_snapshot().unwrap();
+    super::owner_local::force_vmexec_for_test(true);
+    let vmexec_out = eval_printed(&mut ctx, "(p4-run 'p4-loop-expt 1000)");
+    super::owner_local::force_vmexec_for_test(false);
+    assert_eq!(vmexec_out, "(1000 t)");
+    let vmexec_after = ctx.parallel_turn_stats_snapshot().unwrap();
+    let vmexec_dispatches =
+        vmexec_after.owner_local_dispatches - vmexec_before.owner_local_dispatches;
+    let vmexec_escapes = vmexec_after.escapes - vmexec_before.escapes;
+
+    assert_eq!(
+        serial_dispatches, vmexec_dispatches,
+        "serial VM and VmExec must report identical turn-free owner_local_dispatches"
+    );
+    assert_eq!(
+        serial_escapes, vmexec_escapes,
+        "serial VM and VmExec must report identical escape counts"
+    );
+    assert_eq!(serial_escapes, 1000);
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+#[test]
+fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist() {
+    use super::driver_core::TicketEscapeClass;
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    eval_printed(
+        &mut ctx,
+        "(progn
+           (defvar attr-dyn 42)
+           (defvar attr-ht (make-hash-table :test 'eql))
+           ;; Unadmitted bytecode callees for each domain:
+           ;; (lambda () attr-dyn) => VarRef(0), Return
+           (fset 'attr-bc-specials (p4-bc 0 '(8 135) [attr-dyn] 2))
+           ;; (lambda () (save-current-buffer (point))) => SaveCurrentBuffer(114), Bpoint(96), Unbind(17), Return
+           (fset 'attr-bc-buffer (p4-bc 0 '(114 96 17 135) [] 2))
+           ;; (lambda () (cons 1 2)) => Const0, Const1, Cons(66), Return
+           (fset 'attr-bc-cons (p4-bc 0 '(192 193 66 135) [1 2] 3))
+           ;; (lambda () (aref [10 20] 1)) => Const0, Const1, Aref(72), Return
+           (fset 'attr-bc-vector (p4-bc 0 '(192 193 72 135) [[10 20] 1] 3))
+           ;; (lambda () (setcar (cons 1 2) 9)) => Const0, Const1, Cons(66), Const2, Setcar(160), Return
+           ;; Contains both Cons and Setcar; SetcarWrite must win.
+           (fset 'attr-bc-setcar (p4-bc 0 '(192 193 66 194 160 135) [1 2 9] 4))
+           ;; Admitted owner-local bytecode calling per-op hash subrs (puthash + gethash):
+           ;; (lambda (ht) (puthash 1 99 ht) (gethash 1 ht))
+           (fset 'attr-perop-hash
+                 (p4-bc 257 '(192 193 194 3 35 135) [puthash 1 99] 5))
+           (fset 'attr-perop-gethash
+                 (p4-bc 257 '(192 193 2 34 135) [gethash 1] 4))
+           ;; Admitted owner-local bytecode calling per-op OtherWorld subr (number-to-string):
+           (fset 'attr-perop-other
+                 (p4-bc 257 '(192 1 33 135) [number-to-string] 3))
+           ;; Wrapper thunks (0-arg admitted bytecode calling a 0-arg callee):
+           (fset 'attr-call0 (lambda (fn) (p4-bc 0 '(192 32 135) (vector fn) 2))))",
+    );
+
+    let run_checked = |ctx: &mut Context,
+                       thunk_expr: &str,
+                       expected_class: TicketEscapeClass,
+                       expect_unadmitted: bool| {
+        let before = ctx.parallel_turn_stats_snapshot().unwrap_or_default();
+        let out = eval_printed(
+            ctx,
+            &format!(
+                "(let ((th (neomacs-make-parallel-thread {thunk_expr} \"attr\")))
+                   (list (thread-join th) (neomacs-thread-parallel-p th)))"
+            ),
+        );
+        assert!(out.ends_with(" t)"), "{thunk_expr}: {out}");
+        let after = ctx.parallel_turn_stats_snapshot().unwrap();
+        let idx = expected_class as usize;
+        let count_delta = after.escape_class_count[idx] - before.escape_class_count[idx];
+        let ns_delta = after.escape_class_ns_total[idx] - before.escape_class_ns_total[idx];
+        let wait_delta =
+            after.escape_class_wait_ns_total[idx] - before.escape_class_wait_ns_total[idx];
+        let hold_delta =
+            after.escape_class_hold_ns_total[idx] - before.escape_class_hold_ns_total[idx];
+        let unadmitted_delta = after.unadmitted_callee_escapes - before.unadmitted_callee_escapes;
+        let run_delta = after.owner_run_ns_total - before.owner_run_ns_total;
+        assert!(
+            count_delta >= 1,
+            "{thunk_expr} expected {expected_class:?} count >= 1, got delta={count_delta} (before={before:?} after={after:?})"
+        );
+        assert!(
+            ns_delta > 0,
+            "{thunk_expr} expected {expected_class:?} ns > 0"
+        );
+        assert_eq!(
+            ns_delta,
+            wait_delta + hold_delta,
+            "{thunk_expr} total must equal wait + hold"
+        );
+        assert!(
+            run_delta >= ns_delta,
+            "{thunk_expr} owner_run_ns_total delta ({run_delta}) must cover escape duration ({ns_delta})"
+        );
+        if expect_unadmitted {
+            assert!(
+                unadmitted_delta >= 1,
+                "{thunk_expr} expected unadmitted_callee_escapes >= 1, got {unadmitted_delta}"
+            );
+        } else {
+            assert_eq!(
+                unadmitted_delta, 0,
+                "{thunk_expr} per-op escape must not increment unadmitted_callee_escapes"
+            );
+        }
+    };
+
+    // Unadmitted callees:
+    run_checked(
+        &mut ctx,
+        "(attr-call0 'attr-bc-specials)",
+        TicketEscapeClass::Specials,
+        true,
+    );
+    run_checked(
+        &mut ctx,
+        "(attr-call0 'attr-bc-buffer)",
+        TicketEscapeClass::Buffer,
+        true,
+    );
+    run_checked(
+        &mut ctx,
+        "(attr-call0 'attr-bc-cons)",
+        TicketEscapeClass::ConsAlloc,
+        true,
+    );
+    run_checked(
+        &mut ctx,
+        "(attr-call0 'attr-bc-vector)",
+        TicketEscapeClass::Vector,
+        true,
+    );
+    run_checked(
+        &mut ctx,
+        "(attr-call0 'attr-bc-setcar)",
+        TicketEscapeClass::SetcarWrite,
+        true,
+    );
+    // Unadmitted direct entry function (runs via `admitted_entry` refusal path):
+    run_checked(
+        &mut ctx,
+        "(symbol-function 'attr-bc-specials)",
+        TicketEscapeClass::Specials,
+        true,
+    );
+    // Per-op escapes inside admitted bytecode (warm once, then check unadmitted == 0):
+    let _ = eval_printed(&mut ctx, "(p4-run 'attr-perop-hash attr-ht)");
+    let _ = eval_printed(&mut ctx, "(p4-run 'attr-perop-gethash attr-ht)");
+    let _ = eval_printed(&mut ctx, "(p4-run 'attr-perop-other 123)");
+    run_checked(
+        &mut ctx,
+        "(p4-thunk 'attr-perop-hash attr-ht)",
+        TicketEscapeClass::Hash,
+        false,
+    );
+    run_checked(
+        &mut ctx,
+        "(p4-thunk 'attr-perop-gethash attr-ht)",
+        TicketEscapeClass::Hash,
+        false,
+    );
+    run_checked(
+        &mut ctx,
+        "(p4-thunk 'attr-perop-other 123)",
+        TicketEscapeClass::OtherWorld,
+        false,
+    );
+
+    // Check `neomacs-parallel-stats` plist exposure and wait+hold==total for every class:
+    let stats = ctx.parallel_turn_stats_snapshot().unwrap();
+    let total_escape_ns: u64 = stats.escape_class_ns_total.iter().sum();
+    assert!(
+        stats.owner_run_ns_total >= total_escape_ns,
+        "owner_run_ns_total ({}) must cover sum of escape_class_ns_total ({})",
+        stats.owner_run_ns_total,
+        total_escape_ns
+    );
+    for class in TicketEscapeClass::ALL {
+        let i = class as usize;
+        assert_eq!(
+            stats.escape_class_ns_total[i],
+            stats.escape_class_wait_ns_total[i] + stats.escape_class_hold_ns_total[i],
+            "class {class:?}: total != wait + hold"
+        );
+    }
+    let plist_check = eval_printed(
+        &mut ctx,
+        "(let* ((s (neomacs-parallel-stats))
+                (counts (plist-get s :escape-class-counts))
+                (ns (plist-get s :escape-class-ns-total))
+                (wait (plist-get s :escape-class-wait-ns-total))
+                (hold (plist-get s :escape-class-hold-ns-total)))
+           (list (> (plist-get s :owner-run-ns-total) 0)
+                 (> (plist-get s :unadmitted-callee-escapes) 0)
+                 (> (plist-get counts :specials) 0)
+                 (> (plist-get counts :buffer) 0)
+                 (> (plist-get counts :hash) 0)
+                 (> (plist-get counts :cons-alloc) 0)
+                 (> (plist-get counts :vector) 0)
+                 (> (plist-get counts :setcar-write) 0)
+                 (> (plist-get counts :other-world) 0)
+                 (= (plist-get ns :hash) (+ (plist-get wait :hash) (plist-get hold :hash)))))",
+    );
+    assert_eq!(plist_check, "(t t t t t t t t t t)");
+
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
 }

@@ -615,6 +615,7 @@ where
         //    calls that supply an explicit `native_body` still register via
         //    `begin_parallel_wait` and run `native_body` to completion.
         let is_routed_host_wait = matches!(wait, ParkWait::Host(_)) && native_body.is_none();
+        let host_route_started = is_routed_host_wait.then(std::time::Instant::now);
         let registered_wait = !matches!(wait, ParkWait::Yield) && !is_routed_host_wait;
         match wait {
             ParkWait::Yield => {}
@@ -706,6 +707,7 @@ where
         // 5. Re-request a fresh serial turn at the ring tail and reattach
         //    (reattach retires the `RootBatchLease`, restores JIT pins, and
         //    restores `DetachedOwner::saved_thread_id`).
+        let host_route_settled = host_route_started.map(|_| std::time::Instant::now());
         #[cfg(test)]
         invoke_before_park_regrant_hook_for_test();
         let witness = RootlessTurnWitness::parked_in_transport_table(park_token);
@@ -721,6 +723,7 @@ where
                 }
             }
         };
+        let host_route_regranted = host_route_started.map(|_| std::time::Instant::now());
         let (seat2, local2, guard2) = match receive::<P, std::convert::Infallible, A>(
             state.home,
             grant,
@@ -756,6 +759,24 @@ where
         // Enforce this parallel owner's ThreadKey on resume (matching
         // `green/switch.rs:1000` and `reattach_serial_owner`).
         ev.threads.enter_thread(owner_key.id());
+        if let (Some(started), Some(settled), Some(regranted)) =
+            (host_route_started, host_route_settled, host_route_regranted)
+        {
+            let ended = std::time::Instant::now();
+            let wait = regranted.saturating_duration_since(settled);
+            let hold = settled
+                .saturating_duration_since(started)
+                .saturating_add(ended.saturating_duration_since(regranted));
+            if let Some(stats) = ev.parallel_turn_stats() {
+                stats.record_escape_class(
+                    super::driver_core::EscapeAttribution::per_op(
+                        super::driver_core::TicketEscapeClass::HostRoute,
+                    ),
+                    wait,
+                    hold,
+                );
+            }
+        }
         frame.put_state(state);
         Ok(outcome)
     };

@@ -2159,6 +2159,15 @@ impl Context {
         })
     }
 
+    pub(crate) fn parallel_turn_stats(&self) -> Option<Arc<TurnStats>> {
+        self.green_runtime_ref().as_ref().and_then(|rt| {
+            rt.live_era
+                .borrow()
+                .as_ref()
+                .map(|era| Arc::clone(&era.turn_stats))
+        })
+    }
+
     pub(crate) fn is_thread_parallel_admitted(&self, thread_id: u64) -> bool {
         self.green_runtime_ref()
             .as_ref()

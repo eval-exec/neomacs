@@ -49,6 +49,8 @@ use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::bytecode::vm::ResolvedBuiltinCallee;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, Op, Vm};
 use crate::emacs_core::eval::Context;
+use crate::emacs_core::eval::parallel_entry::driver_core::{EscapeAttribution, TicketEscapeClass};
+use crate::emacs_core::eval::parallel_entry::escape_class::classify_callee_escape;
 use crate::emacs_core::eval::parallel_entry::owner_book::RegionClosed;
 use crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots;
 use crate::emacs_core::eval::world::poll::{
@@ -127,7 +129,7 @@ pub(crate) trait OwnerSerial {
         ctx: &mut Context,
         roots: &[SharedRoot],
         closed: &RegionClosed,
-        f: impl FnOnce(&mut Context) -> R,
+        f: impl FnOnce(&mut Context) -> (EscapeAttribution, R),
     ) -> Result<(R, CallEnv), Flow>;
 
     /// Whether an interrupt may be pending for this owner: loads only, no
@@ -460,7 +462,7 @@ impl<S: OwnerSerial> OwnerEscape<S> {
         &mut self,
         ctx: &mut Context,
         arena: &FrameArena,
-        f: impl FnOnce(&mut Context) -> R,
+        f: impl FnOnce(&mut Context) -> (EscapeAttribution, R),
     ) -> Result<R, Flow> {
         let mut section = self.section.borrow_mut();
         let roots = Self::roots_or_flow(&*section, arena)?;
@@ -557,12 +559,20 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
                 let designator = segment[start];
                 let args: Vec<Value> = segment[start + 1..].to_vec();
                 let cold = request.call_escape == Some(CallEscape::ColdAdmission);
+                let call_escape = request.call_escape;
                 match self.serial(ctx, arena, |ev| {
                     if cold && warm_cold_callee(ev, designator, *n) {
-                        return CallOutcome::Retry;
+                        return (
+                            EscapeAttribution::per_op(TicketEscapeClass::OtherWorld),
+                            CallOutcome::Retry,
+                        );
                     }
-                    CallOutcome::Done(
-                        ev.with_lisp_eval_depth_offset(depth, |ev| ev.apply(designator, args)),
+                    let attribution = classify_callee_escape(ev, designator, call_escape);
+                    (
+                        attribution,
+                        CallOutcome::Done(
+                            ev.with_lisp_eval_depth_offset(depth, |ev| ev.apply(designator, args)),
+                        ),
                     )
                 }) {
                     Ok(CallOutcome::Retry) => EscapeCompletion::Retry,
@@ -585,7 +595,10 @@ impl<S: OwnerSerial> VmEscape for OwnerEscape<S> {
                 let args: Vec<Value> = segment[start..].to_vec();
                 let consumed = static_stack_effect(op).consumed;
                 match self.serial(ctx, arena, |ev| {
-                    ev.with_lisp_eval_depth_offset(depth, |ev| arith_builtin(ev, kind, &args))
+                    (
+                        EscapeAttribution::per_op(TicketEscapeClass::OtherWorld),
+                        ev.with_lisp_eval_depth_offset(depth, |ev| arith_builtin(ev, kind, &args)),
+                    )
                 }) {
                     Ok(Ok(value)) => Self::completed(consumed, value),
                     Ok(Err(flow)) | Err(flow) => EscapeCompletion::Flow(flow),

@@ -181,6 +181,20 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
     #[cfg(not(feature = "jit"))]
     let (direct_call_compiles, direct_call_evictions) = (0usize, 0usize);
     let usize_count = |n: usize| Value::fixnum(i64::try_from(n).unwrap_or(i64::MAX));
+    let class_plist = |values: &[u64; crate::emacs_core::eval::parallel_entry::driver_core::TicketEscapeClass::COUNT]| {
+        let mut items = Vec::with_capacity(
+            crate::emacs_core::eval::parallel_entry::driver_core::TicketEscapeClass::COUNT * 2,
+        );
+        for class in crate::emacs_core::eval::parallel_entry::driver_core::TicketEscapeClass::ALL {
+            items.push(Value::keyword_by_name(class.keyword_name()));
+            items.push(count(values[class as usize]));
+        }
+        Value::list(items)
+    };
+    let escape_class_counts = class_plist(&stats.escape_class_count);
+    let escape_class_ns_total = class_plist(&stats.escape_class_ns_total);
+    let escape_class_wait_ns_total = class_plist(&stats.escape_class_wait_ns_total);
+    let escape_class_hold_ns_total = class_plist(&stats.escape_class_hold_ns_total);
     Ok(Value::list(vec![
         Value::keyword_by_name(":tickets-granted"),
         count(stats.tickets_granted),
@@ -222,6 +236,18 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         count(stats.stop_ns_total),
         Value::keyword_by_name(":stop-ns-max"),
         count(stats.stop_ns_max),
+        Value::keyword_by_name(":owner-run-ns-total"),
+        count(stats.owner_run_ns_total),
+        Value::keyword_by_name(":escape-class-counts"),
+        escape_class_counts,
+        Value::keyword_by_name(":escape-class-ns-total"),
+        escape_class_ns_total,
+        Value::keyword_by_name(":escape-class-wait-ns-total"),
+        escape_class_wait_ns_total,
+        Value::keyword_by_name(":escape-class-hold-ns-total"),
+        escape_class_hold_ns_total,
+        Value::keyword_by_name(":unadmitted-callee-escapes"),
+        count(stats.unadmitted_callee_escapes),
     ]))
 }
 

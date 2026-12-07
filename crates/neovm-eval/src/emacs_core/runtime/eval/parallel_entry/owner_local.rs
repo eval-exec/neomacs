@@ -33,7 +33,8 @@ use super::super::parallel_exec::owner_ports::{
     peek_callee_admission,
 };
 use super::super::parallel_exec::vm::{CallEnv, CallEscape, VmEntry, VmExec, VmOutcome};
-use super::driver_core::{EscapePhase, TurnStats};
+use super::driver_core::{EscapeAttribution, EscapePhase, TurnStats};
+use super::escape_class::classify_entry_refusal;
 use super::keeper_custody::CarriedRoots;
 use super::keeper_driver::{ChannelLend, ChannelPort};
 use super::owner_book::{BookCloseError, OwnerAlloc, OwnerRoots, RegionClosed};
@@ -274,15 +275,16 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     /// receive, reattach, re-enter the thread, put the state back.
     /// CLOSED: the book closed before ROOTS were walked (ALLOCATION A1); the
     /// request publishes them for the stop that lends the ticket.
+    /// Returns the wait-to-grant duration (`RequestToGrant`).
     fn request_and_reattach(
         &mut self,
         ev: &mut Context,
         roots: &[SharedRoot],
         _closed: &RegionClosed,
-    ) {
+    ) -> std::time::Duration {
         assert_not_in_nmjit_leaf_call("OwnerLocalSection::request_and_reattach");
         let Phase::Local(mut state) = std::mem::replace(&mut self.phase, Phase::Serial) else {
-            return;
+            return std::time::Duration::ZERO;
         };
         let started = Instant::now();
         let (grant, guard) = loop {
@@ -293,7 +295,8 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
                 Err(PortRefusal::Failed) => fail_closed(PostDetachParkError::Failed),
             }
         };
-        self.record(EscapePhase::RequestToGrant, started.elapsed());
+        let wait_to_grant = started.elapsed();
+        self.record(EscapePhase::RequestToGrant, wait_to_grant);
         let started = Instant::now();
         let (seat, local, guard) = match receive::<ChannelPort<'era>, std::convert::Infallible, A>(
             state.home,
@@ -325,6 +328,7 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         ev.threads.enter_thread(self.key.id());
         self.frame.put_state(*state);
         self.record(EscapePhase::Reattach, started.elapsed());
+        wait_to_grant
     }
 
     fn record(&self, phase: EscapePhase, took: std::time::Duration) {
@@ -541,7 +545,7 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
         ctx: &mut Context,
         roots: &[SharedRoot],
         closed: &RegionClosed,
-        f: impl FnOnce(&mut Context) -> R,
+        f: impl FnOnce(&mut Context) -> (EscapeAttribution, R),
     ) -> Result<(R, CallEnv), Flow> {
         if !self.is_local() {
             return Err(signal(
@@ -551,10 +555,17 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
                 )],
             ));
         }
-        self.request_and_reattach(ctx, roots, closed);
-        let result = f(ctx);
+        let started = Instant::now();
+        let wait = self.request_and_reattach(ctx, roots, closed);
+        let (attribution, result) = f(ctx);
         let env = call_env_now(ctx);
-        self.detach_again(ctx, &result)?;
+        let detached = self.detach_again(ctx, &result);
+        let total = started.elapsed();
+        let hold = total.saturating_sub(wait);
+        if let Some(stats) = &self.stats {
+            stats.record_escape_class(attribution, wait, hold);
+        }
+        detached?;
         Ok((result, env))
     }
 
@@ -718,6 +729,12 @@ pub(super) fn vmexec_knob() -> bool {
     owner_interpreter_knob() == OwnerInterpreterKnob::VmExec
 }
 
+struct ActiveSerialEscape {
+    attribution: EscapeAttribution,
+    started: Instant,
+    wait: std::time::Duration,
+}
+
 /// The serial VM's owner-mode port over the owner's section (INTERPRETER-r0
 /// §1: the protocol VmExec contributed, re-pointed at the serial VM's
 /// hooks): the poll words, the stop and the interrupt at a poll edge, the
@@ -735,6 +752,9 @@ struct SerialOwnerPort<'f, 'g, 'p, 'era, A> {
     /// can detach, so the driver's per-`Call` read borrows nothing.
     detached: DetachedSnapshot,
     stats: Option<Arc<TurnStats>>,
+    /// In-flight escape bracket started by `ticket_begin` and finished on
+    /// `ticket_end` (or `note_run` / `Drop` when an error exits attached).
+    active_escape: Option<ActiveSerialEscape>,
     /// The era's `nmjit` runner, when the era runs `nmjit` for its owners
     /// (INTERPRETER step (3) S3b): the serial owner's `Call` arm enters a
     /// compiled loop through it, as VmExec's `step_call` does.
@@ -774,6 +794,7 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
             code: OwnerCode::new(ObarrayCells(obarray)),
             detached,
             stats,
+            active_escape: None,
             #[cfg(feature = "jit")]
             nmjit: None,
             #[cfg(feature = "jit")]
@@ -791,6 +812,22 @@ impl<'f, 'g, 'p, 'era, A> SerialOwnerPort<'f, 'g, 'p, 'era, A> {
 
     fn heap(&self) -> HeapIdentity {
         self.section.borrow().heap()
+    }
+
+    fn finish_active_escape(&mut self) {
+        if let Some(active) = self.active_escape.take() {
+            let total = active.started.elapsed();
+            let hold = total.saturating_sub(active.wait);
+            if let Some(stats) = &self.stats {
+                stats.record_escape_class(active.attribution, active.wait, hold);
+            }
+        }
+    }
+}
+
+impl<A> Drop for SerialOwnerPort<'_, '_, '_, '_, A> {
+    fn drop(&mut self) {
+        self.finish_active_escape();
     }
 }
 
@@ -857,20 +894,39 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
         }
     }
 
-    fn ticket_begin(&mut self, ctx: &mut Context, carried: &[Value]) {
+    fn ticket_begin(
+        &mut self,
+        ctx: &mut Context,
+        carried: &[Value],
+        attribution: EscapeAttribution,
+    ) {
+        let started = Instant::now();
         let heap = self.heap();
         let mut section = self.section.borrow_mut();
         let closed = section
             .close_owner_book()
             .unwrap_or_else(|error| fail_closed_book(error, "ticket begin"));
         let roots = OwnerRoots::new(ctx, heap, carried, &closed);
-        section.request_and_reattach(ctx, roots.as_slice(), &closed);
+        let wait = section.request_and_reattach(ctx, roots.as_slice(), &closed);
+        self.active_escape = Some(ActiveSerialEscape {
+            attribution,
+            started,
+            wait,
+        });
+    }
+
+    fn set_active_escape_attribution(&mut self, attribution: EscapeAttribution) {
+        if let Some(active) = &mut self.active_escape {
+            active.attribution = attribution;
+        }
     }
 
     fn ticket_end(&mut self, ctx: &mut Context, carried: &[Value]) -> Result<(), Flow> {
         let mut section = self.section.borrow_mut();
         let ended = section.detach_again(ctx, carried);
         self.detached = section.detached;
+        drop(section);
+        self.finish_active_escape();
         ended
     }
 
@@ -910,6 +966,7 @@ impl<A> OwnerVmPort for SerialOwnerPort<'_, '_, '_, '_, A> {
     }
 
     fn note_run(&mut self, dispatches: u64, escapes: u64) {
+        self.finish_active_escape();
         #[cfg(feature = "jit")]
         let nmjit_dispatches = std::mem::take(&mut self.nmjit_dispatches);
         if let Some(stats) = &self.stats {
@@ -1626,8 +1683,30 @@ pub(super) fn run_owner_thread_function<A>(
     nmjit_registry: Option<&Arc<NmjitCodeRegistry>>,
     owner_reserves: Option<&Arc<OwnerReserveHub>>,
 ) -> EvalResult {
+    struct OwnerRunTimerGuard<'a> {
+        started: Instant,
+        stats: Option<&'a Arc<TurnStats>>,
+    }
+    impl Drop for OwnerRunTimerGuard<'_> {
+        fn drop(&mut self) {
+            if let Some(stats) = self.stats {
+                stats.record_owner_run(self.started.elapsed());
+            }
+        }
+    }
+    let _run_timer = OwnerRunTimerGuard {
+        started: Instant::now(),
+        stats,
+    };
+
     let Ok(bc) = admitted_entry(function) else {
-        return ev.apply(function, vec![]);
+        let attribution = classify_entry_refusal(ev, function);
+        let started = Instant::now();
+        let result = ev.apply(function, vec![]);
+        if let Some(stats) = stats {
+            stats.record_escape_class(attribution, std::time::Duration::ZERO, started.elapsed());
+        }
+        return result;
     };
     // INTERPRETER-r0 step 1: the serial VM's owner mode runs the admitted
     // function (verified body: the owner driver is the verified monomorph;
@@ -1648,7 +1727,19 @@ pub(super) fn run_owner_thread_function<A>(
         owner_reserves,
     ) {
         Ok(section) => Rc::new(RefCell::new(section)),
-        Err(_refusal) => return ev.apply(function, vec![]),
+        Err(_refusal) => {
+            let attribution = classify_entry_refusal(ev, function);
+            let started = Instant::now();
+            let result = ev.apply(function, vec![]);
+            if let Some(stats) = stats {
+                stats.record_escape_class(
+                    attribution,
+                    std::time::Duration::ZERO,
+                    started.elapsed(),
+                );
+            }
+            return result;
+        }
     };
     let obarray = section.borrow().obarray;
     // The one dispatch on the engine (see `OwnerEngine`).

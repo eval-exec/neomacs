@@ -2824,6 +2824,9 @@ pub struct Vm<'a> {
     owner_attached: bool,
     /// Owner-mode run counters, flushed to the port once per `run_loop`.
     owner_dispatches: u64,
+    /// Dispatches that ended up escaping to a ticket (subtracted on flush so
+    /// `owner_local_dispatches` counts only turn-free opcodes, matching `VmExec`).
+    owner_escaped_dispatches: u64,
     owner_escapes: u64,
     /// Owner mode's one-entry call cache (S2b); never read or written by
     /// Main's monomorph.
@@ -3314,6 +3317,7 @@ impl<'a> Vm<'a> {
             owner: None,
             owner_attached: false,
             owner_dispatches: 0,
+            owner_escaped_dispatches: 0,
             owner_escapes: 0,
             owner_recent_call: None,
         }
@@ -3374,11 +3378,13 @@ impl<'a> Vm<'a> {
     /// (`EscapeRoots`, no fallback impl). Counted as an escape.
     #[cold]
     #[inline(never)]
-    fn owner_ticket_begin<
+    fn owner_ticket_begin_attributed<
         R: crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots + ?Sized,
     >(
         &mut self,
         carried: &R,
+        attribution: crate::emacs_core::eval::parallel_entry::driver_core::EscapeAttribution,
+        counts_as_retry: bool,
     ) {
         // Idempotent: a path that took the ticket early (an allocating cold
         // arm before its nonlocal flow) is not counted or requested twice.
@@ -3386,11 +3392,87 @@ impl<'a> Vm<'a> {
             return;
         }
         self.owner_escapes += 1;
+        if !counts_as_retry {
+            self.owner_escaped_dispatches += 1;
+        }
         if let Some(port) = &mut self.owner {
             let mut values = Vec::new();
             carried.escape_roots(&mut values);
-            port.ticket_begin(self.ctx, &values);
+            port.ticket_begin(self.ctx, &values, attribution);
             self.owner_attached = true;
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn owner_ticket_begin<
+        R: crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots + ?Sized,
+    >(
+        &mut self,
+        carried: &R,
+    ) {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{
+            EscapeAttribution, TicketEscapeClass,
+        };
+        self.owner_ticket_begin_attributed(
+            carried,
+            EscapeAttribution::per_op(TicketEscapeClass::OtherWorld),
+            false,
+        );
+    }
+
+    /// Cold-admission warm ticket that retries the same `Op::Call` right after
+    /// returning to owner mode: counted as an escape, without subtracting the
+    /// retried opcode from `owner_local_dispatches` (matches `VmExec`'s `Retry`).
+    #[cold]
+    #[inline(never)]
+    fn owner_ticket_begin_retry<
+        R: crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots + ?Sized,
+    >(
+        &mut self,
+        carried: &R,
+    ) {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{
+            EscapeAttribution, TicketEscapeClass,
+        };
+        self.owner_ticket_begin_attributed(
+            carried,
+            EscapeAttribution::per_op(TicketEscapeClass::OtherWorld),
+            true,
+        );
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn owner_ticket_begin_for_op<
+        R: crate::emacs_core::eval::parallel_entry::owner_local::EscapeRoots + ?Sized,
+    >(
+        &mut self,
+        carried: &R,
+        op: Option<&Op>,
+        constants: &[Value],
+    ) {
+        use crate::emacs_core::eval::parallel_entry::driver_core::{
+            EscapeAttribution, TicketEscapeClass,
+        };
+        use crate::emacs_core::eval::parallel_entry::escape_class::classify_opcode_escape;
+        let class = op.map_or(TicketEscapeClass::OtherWorld, |op| {
+            classify_opcode_escape(op, constants)
+        });
+        self.owner_ticket_begin_attributed(carried, EscapeAttribution::per_op(class), false);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn owner_attribute_call_escape(
+        &mut self,
+        func_val: Value,
+        escape: crate::emacs_core::eval::parallel_exec::vm::CallEscape,
+    ) {
+        use crate::emacs_core::eval::parallel_entry::escape_class::classify_callee_escape;
+        let attribution = classify_callee_escape(self.ctx, func_val, Some(escape));
+        if let Some(port) = &mut self.owner {
+            port.set_active_escape_attribution(attribution);
         }
     }
 
@@ -3477,9 +3559,10 @@ impl<'a> Vm<'a> {
     #[inline(never)]
     fn owner_flush_counters(&mut self) {
         let dispatches = std::mem::take(&mut self.owner_dispatches);
+        let escaped_dispatches = std::mem::take(&mut self.owner_escaped_dispatches);
         let escapes = std::mem::take(&mut self.owner_escapes);
         if let Some(port) = &mut self.owner {
-            port.note_run(dispatches, escapes);
+            port.note_run(dispatches.saturating_sub(escaped_dispatches), escapes);
         }
     }
 
@@ -6657,7 +6740,11 @@ impl<'a> Vm<'a> {
                     // Owner mode: the operation's operands are on the
                     // published prefix; nothing else is held.
                     if OWNER {
-                        self.owner_ticket_begin(&());
+                        self.owner_ticket_begin_for_op(
+                            &(),
+                            ops.get(pc_local.saturating_sub(1)),
+                            func.constants().as_slice(),
+                        );
                     }
                     let result = $expr;
                     let result = if OWNER {
@@ -7412,7 +7499,7 @@ impl<'a> Vm<'a> {
                                 crate::emacs_core::eval::parallel_exec::vm::CallEscape::ColdAdmission,
                             );
                             publish_phase!();
-                            self.owner_ticket_begin(&[func_val][..]);
+                            self.owner_ticket_begin_retry(&[func_val][..]);
                             self.owner_warm_callee(func_val, n);
                             let ended = self.owner_ticket_end(&());
                             rejoin_phase_checked!();
@@ -7708,6 +7795,7 @@ impl<'a> Vm<'a> {
                                     self.owner_note_call_escape(escape);
                                     publish_phase!();
                                     self.owner_ticket_begin(&[func_val][..]);
+                                    self.owner_attribute_call_escape(func_val, escape);
                                     let outcome =
                                         self.owner_serial_stack_call(func_val, args_start, n);
                                     let outcome = self.owner_ticket_end(&outcome).and(outcome);

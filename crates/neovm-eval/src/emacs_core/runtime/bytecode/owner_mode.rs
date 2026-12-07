@@ -42,6 +42,7 @@
 
 use super::chunk::ByteCodeFunction;
 use crate::emacs_core::eval::Context;
+use crate::emacs_core::eval::parallel_entry::driver_core::EscapeAttribution;
 use crate::emacs_core::eval::parallel_exec::fixnum_kernel::PrimitiveArm;
 use crate::emacs_core::eval::parallel_exec::owner_ports::CalleeAdmission;
 use crate::emacs_core::eval::parallel_exec::vm::CallEscape;
@@ -122,7 +123,17 @@ pub(crate) trait OwnerVmPort {
     /// prepared callee). The owner is collected against the request's roots
     /// until the grant. The VM fills it through `EscapeRoots`
     /// (`Vm::owner_ticket_begin`). The next operation runs attached.
-    fn ticket_begin(&mut self, ctx: &mut Context, carried: &[Value]);
+    fn ticket_begin(
+        &mut self,
+        ctx: &mut Context,
+        carried: &[Value],
+        attribution: EscapeAttribution,
+    );
+
+    /// Refine the active escape's attribution while attached under the ticket
+    /// (used by `Op::Call` after acquiring the ticket so callee symbol
+    /// resolution reads the World only while attached).
+    fn set_active_escape_attribution(&mut self, attribution: EscapeAttribution);
 
     /// Give the ticket back and detach again, carrying CARRIED: the values
     /// the ticket's work returned into Rust locals, which the returned ticket
