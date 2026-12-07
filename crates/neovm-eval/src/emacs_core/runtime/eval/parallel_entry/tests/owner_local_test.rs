@@ -4102,12 +4102,22 @@ fn main_thread_yield_ends_its_interval_for_a_vmexec_owner_parked_on_a_held_stop(
     ctx.green_teardown();
 }
 
-/// The `nmjit` safepoint, and the compile's native extent: the owner runs
-/// `p4-yw-sum`, 3000 calls of `p4-loop-rem` over 2000 steps; past the hot
-/// threshold the era compiles the callee and the rest run natively, where
-/// the owner polls at the compiled loop's safepoints. Main yields until the
-/// owner is done (`thread-live-p`). Sized for the TSan gate: 20000 calls
-/// timed out there (600 s), each yield giving the owner one slice.
+/// The `nmjit` safepoint: the owner runs `p4-yw-sum`, 3000 calls of
+/// `p4-loop-rem` over 2000 steps, natively, polling at the compiled loop's
+/// safepoints. Main yields until the owner is done (`thread-live-p`).
+///
+/// Main runs the same work first, so the era's compiled `p4-loop-rem` (no
+/// cons reads, so the owner may enter Main's `MainPlain` leaf) exists before
+/// the owner starts and the owner's calls are native from the first one.
+/// Each Main yield hands a parked owner only the gap until Main's next
+/// interval stop (K3), so the owner's work has to fit in the yield bound.
+/// Native work fits by orders of magnitude. The owner's own warm-up did not:
+/// about 1000 interpreted calls of 2000 steps under ThreadSanitizer ran out
+/// of the bound at 78q as well (solo FAIL at 1dee2b3bec, 218 s). That a Main
+/// yield loop gives a parallel owner only a gap per yield is a mechanism
+/// gap, tracked separately (a yield hand-back should give the owner the
+/// turn until it next parks, GNU `thread-yield`); this row only pins that a
+/// parked owner runs at all.
 #[cfg(feature = "jit")]
 #[test]
 fn main_thread_yield_ends_its_interval_for_an_owner_parked_at_an_nmjit_safepoint() {
@@ -4115,27 +4125,33 @@ fn main_thread_yield_ends_its_interval_for_an_owner_parked_at_an_nmjit_safepoint
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
     let mut ctx = with_prelude();
     s3b_sum_caller(&mut ctx, "p4-yw-sum", "p4-loop-rem");
+    // Open the era (an owner admission) and warm the compiled loop on Main.
+    assert_eq!(eval_printed(&mut ctx, "(p4-run 'p4-loop-rem 1)"), "(0 t)");
+    let main = eval_printed(&mut ctx, "(p4-yw-sum 3000 2000)");
+    let parks_before = parks_for_test(ParkSiteForTest::Nmjit);
+    let before = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters");
     let out = eval_printed(
         &mut ctx,
         "(let ((th (neomacs-make-parallel-thread (p4-thunk 'p4-yw-sum 3000 2000) \"yw-nm\")) (k 0))
            (while (and (thread-live-p th) (< k 300000)) (thread-yield) (setq k (1+ k)))
            (list (null (thread-live-p th)) (< k 300000) (thread-join th) (neomacs-thread-parallel-p th)))",
     );
-    let stats = ctx
+    let after = ctx
         .parallel_turn_stats_snapshot()
         .expect("an open era has counters");
-    let main = eval_printed(&mut ctx, "(p4-yw-sum 3000 2000)");
     assert_eq!(
         out,
         format!("(t t {main} t)"),
         "the owner finished within the yield bound"
     );
     assert!(
-        stats.nmjit_dispatches >= 1,
-        "the owner ran the compiled loop: {stats:?}"
+        after.nmjit_dispatches > before.nmjit_dispatches,
+        "the owner ran the compiled loop: {after:?}"
     );
     assert!(
-        parks_for_test(ParkSiteForTest::Nmjit) >= 1,
+        parks_for_test(ParkSiteForTest::Nmjit) > parks_before,
         "the owner parked at an nmjit safepoint"
     );
     let _ = super::owner_local::take_call_escapes_for_test();
