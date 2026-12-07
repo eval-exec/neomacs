@@ -135,6 +135,20 @@ jobs:
             --no-tests=fail 2>&1 | tee nextest-w32-serial.txt
           grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-serial.txt
 
+      # GitHub #944: advertised transports and options must share the
+      # backend's GNU-compatible platform capabilities. These bare-context
+      # rows exercise real sockets without loading the generated Lisp tree.
+      - name: Test Windows network capabilities and TCP server defaults
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run -p neovm-core --lib \
+            -E 'test(process_tests_w32_network_test_rs::windows_network_) | test(windows_forced_local_family) | test(make_network_process_tcp_server_works_without_explicit_reuseaddr) | test(make_network_process_validates_connection_type_before_name) | test(process_finite_domains_match_gnu_symbols)' \
+            --no-tests=fail 2>&1 | tee nextest-w32-network.txt
+          grep -E 'Summary \[.*\] 7 tests run:' nextest-w32-network.txt
+
       # GitHub #915 & #917: Win32 ERROR_PATH_NOT_FOUND (3) must translate to
       # POSIX ENOENT (never ESRCH), and Win32 ERROR_NOT_SAME_DEVICE (17) on
       # cross-drive rename-file must translate to EXDEV and take the copy
