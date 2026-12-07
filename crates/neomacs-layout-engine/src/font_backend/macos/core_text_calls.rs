@@ -51,9 +51,12 @@ pub(super) fn available_family_names() -> Vec<String> {
 }
 
 pub(super) fn resolve_generic_family(family: &str) -> Option<String> {
+    // GNU Emacs 31.1 macos-ns uses `mac-ct` (`src/macfont.m:1119-1160`), which
+    // does not alias "Sans Serif" / "sans-serif" / "sans" to Helvetica
+    // (`CTFontUIFontType::User`), allowing `face-font-family-alternatives`
+    // (`lisp/faces.el:136`) to select Tahoma for `variable-pitch` / `tab-line`.
     let kind = match family.trim().to_ascii_lowercase().as_str() {
         "fixed" | "mono" | "monospace" => CTFontUIFontType::UserFixedPitch,
-        "sans" | "sans-serif" | "sans serif" => CTFontUIFontType::User,
         _ => return None,
     };
     // SAFETY: `None` is explicitly accepted for the optional language and the
