@@ -1065,6 +1065,7 @@ pub struct FontMetricsService {
     /// misses). Lets tests prove the measure/render double-shape is deduped.
     n_shape_calls: usize,
     /// Number of times `open_face_font` resolved/opened a face font on cache miss.
+    #[cfg(test)]
     n_open_face_font_misses: usize,
     /// Shared GNU-compatible fontset policy and scoring over the active
     /// platform candidate backend (design §7).
@@ -1408,6 +1409,7 @@ impl FontMetricsService {
             shaped_run_cache: HashMap::default(),
             shaped_run_cache_cap: SHAPED_RUN_CACHE_CAP,
             n_shape_calls: 0,
+            #[cfg(test)]
             n_open_face_font_misses: 0,
             font_resolver,
             shaper: crate::text_shaper::default_text_shaper(),
@@ -2096,7 +2098,10 @@ impl FontMetricsService {
         if let Some(cached) = self.opened_face_font_cache.get(&key) {
             return cached.clone();
         }
-        self.n_open_face_font_misses += 1;
+        #[cfg(test)]
+        {
+            self.n_open_face_font_misses += 1;
+        }
         let result = self
             .font_resolver
             .resolve_face_policy(

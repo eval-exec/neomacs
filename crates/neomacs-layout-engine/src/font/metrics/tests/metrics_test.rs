@@ -6904,4 +6904,49 @@ fn open_face_font_caches_steady_state_queries_and_invalidates_on_clear() {
         )
         .expect("open Monospace bold 16px");
     assert_eq!(svc.open_face_font_misses(), 4);
+
+    // Slant, width, foundry, and family changes must each change the realized face key and miss.
+    let _italic = svc.open_face_font(
+        "Monospace",
+        None,
+        400,
+        FontSlant::Italic,
+        FontWidth::Normal,
+        16,
+    );
+    assert_eq!(svc.open_face_font_misses(), 5);
+
+    let _condensed = svc.open_face_font(
+        "Monospace",
+        None,
+        400,
+        FontSlant::Normal,
+        FontWidth::Condensed,
+        16,
+    );
+    assert_eq!(svc.open_face_font_misses(), 6);
+
+    let _foundry = svc.open_face_font(
+        "Monospace",
+        Some("unknown-foundry"),
+        400,
+        FontSlant::Normal,
+        FontWidth::Normal,
+        16,
+    );
+    assert_eq!(svc.open_face_font_misses(), 7);
+
+    let _sans = svc.open_face_font("Sans", None, 400, FontSlant::Normal, FontWidth::Normal, 16);
+    assert_eq!(svc.open_face_font_misses(), 8);
+
+    // Repeating an already-cached distinct attribute tuple must hit without adding a miss.
+    let _italic_again = svc.open_face_font(
+        "Monospace",
+        None,
+        400,
+        FontSlant::Italic,
+        FontWidth::Normal,
+        16,
+    );
+    assert_eq!(svc.open_face_font_misses(), 8);
 }

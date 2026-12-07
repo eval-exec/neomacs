@@ -913,6 +913,7 @@ pub struct LayoutEngine {
         rustc_hash::FxHashMap<DisplayWindowId, RetainedCompositionAdvances>,
     /// Count of automatic-composition spans that missed `seeded` and ran
     /// `find_composition_internal`.
+    #[cfg(test)]
     composition_resolve_misses: usize,
     prepared_viewports: PreparedViewports,
     scroll_coverage: scroll_coverage::ScrollCoverage,
@@ -2110,6 +2111,7 @@ impl LayoutEngine {
             face_tty_realization: None,
             retained_window_matrices: rustc_hash::FxHashMap::default(),
             retained_composition_advances: rustc_hash::FxHashMap::default(),
+            #[cfg(test)]
             composition_resolve_misses: 0,
             prepared_viewports: PreparedViewports::default(),
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
@@ -2163,6 +2165,7 @@ impl LayoutEngine {
             face_tty_realization: None,
             retained_window_matrices: rustc_hash::FxHashMap::default(),
             retained_composition_advances: rustc_hash::FxHashMap::default(),
+            #[cfg(test)]
             composition_resolve_misses: 0,
             prepared_viewports: PreparedViewports::default(),
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
@@ -8605,13 +8608,16 @@ impl LayoutEngine {
                 .map(|cache| cache.advances.clone())
                 .unwrap_or_default();
             let composition_resolve_started = std::time::Instant::now();
-            self.composition_resolve_misses += layout_buffer
-                .resolve_automatic_composition_advances(
-                    evaluator,
-                    buf_id,
-                    resolve_start..resolve_end,
-                    &seeded_composition_advances,
-                );
+            let _composition_resolve_misses = layout_buffer.resolve_automatic_composition_advances(
+                evaluator,
+                buf_id,
+                resolve_start..resolve_end,
+                &seeded_composition_advances,
+            );
+            #[cfg(test)]
+            {
+                self.composition_resolve_misses += _composition_resolve_misses;
+            }
             tracing::debug!(
                 target: "neomacs_layout_engine::composition_resolver",
                 micros = composition_resolve_started.elapsed().as_micros() as u64,

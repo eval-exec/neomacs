@@ -503,13 +503,16 @@ fn multi_window_display_var_fingerprint_isolates_unrelated_window_and_fails_clos
     );
 }
 
-/// GH #840 R1: a transient synchronous layout query (`vertical-motion` /
-/// `next-line` `WindowLayoutQueryScope::Rows`) snapshots only a narrow band
-/// around point. It must NOT evict the displayed viewport's validated
-/// `RetainedCompositionAdvances`, which would otherwise force the following
-/// redisplay to re-resolve every dropped composition span from scratch.
-#[test]
-fn narrow_synchronous_query_preserves_retained_viewport_composition_advances() {
+fn setup_composition_query_fixture(
+    frame_name: &str,
+    line_count: usize,
+    probe_line: usize,
+) -> (
+    neovm_core::emacs_core::Context,
+    neovm_core::window::FrameId,
+    neovm_core::window::WindowId,
+    usize,
+) {
     struct CompositionQueryFontHost;
     impl neovm_core::emacs_core::display_host::DisplayHost for CompositionQueryFontHost {
         fn realize_gui_frame(
@@ -606,10 +609,10 @@ fn narrow_synchronous_query_preserves_retained_viewport_composition_advances() {
         .expect("current buffer")
         .id();
     let mut text = String::new();
-    let mut line_15_char_pos = 0usize;
-    for i in 0..45usize {
-        if i == 15 {
-            line_15_char_pos = text.chars().count();
+    let mut probe_char_pos = 0usize;
+    for i in 0..line_count {
+        if i == probe_line {
+            probe_char_pos = text.chars().count();
         }
         text.push_str(&format!(
             "Line {i:02}: cafe\u{0301} na\u{0308}ive re\u{0301}sume\u{0301} entry padding text here\n"
@@ -619,15 +622,27 @@ fn narrow_synchronous_query_preserves_retained_viewport_composition_advances() {
         .get_mut(buf_id)
         .expect("buffer")
         .insert(&text);
-    let frame_id =
-        eval.frame_manager_mut()
-            .create_frame("composition-query-preserve", 800, 720, buf_id);
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame(frame_name, 800, 720, buf_id);
     let window_id = eval
         .frame_manager()
         .get(frame_id)
         .expect("frame")
         .selected_window;
     realize_test_gui_frame(&mut eval, frame_id);
+    (eval, frame_id, window_id, probe_char_pos)
+}
+
+/// GH #840 R1: a transient synchronous layout query (`vertical-motion` /
+/// `next-line` `WindowLayoutQueryScope::Rows`) snapshots only a narrow band
+/// around point. It must NOT evict the displayed viewport's validated
+/// `RetainedCompositionAdvances`, which would otherwise force the following
+/// redisplay to re-resolve every dropped composition span from scratch.
+#[test]
+fn narrow_synchronous_query_preserves_retained_viewport_composition_advances() {
+    let (mut eval, frame_id, window_id, line_15_char_pos) =
+        setup_composition_query_fixture("composition-query-preserve", 45, 15);
     let window = DisplayWindowId::new(window_id.0 as i64);
 
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
@@ -675,5 +690,94 @@ fn narrow_synchronous_query_preserves_retained_viewport_composition_advances() {
     assert_eq!(
         redisplay_misses, 0,
         "full redisplay after narrow Rows query must not re-resolve evicted composition spans"
+    );
+}
+
+#[test]
+fn narrow_query_seeded_composition_advances_invalidate_on_edit_face_and_text_scale() {
+    // 200 lines (~11K chars) puts line 150 well past the initial screenful
+    // resolve horizon (~4.6K chars), so the narrow query genuinely resolves and
+    // seeds brand-new advances into the retained set.
+    let (mut eval, frame_id, window_id, line_150_char_pos) =
+        setup_composition_query_fixture("composition-query-invalidate", 200, 150);
+    let window = DisplayWindowId::new(window_id.0 as i64);
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let run_narrow_query = |engine: &mut LayoutEngine,
+                            eval: &mut neovm_core::emacs_core::Context| {
+        let before_count = engine
+            .retained_composition_advances
+            .get(&window)
+            .expect("retained advances before narrow query")
+            .advances
+            .len();
+        engine
+            .query_window_layout(
+                eval,
+                frame_id,
+                window_id,
+                neovm_core::window::WindowLayoutQueryScope::Rows {
+                    start: neovm_core::buffer::LispCharPos1::new((line_150_char_pos + 1) as i64),
+                    count: std::num::NonZeroUsize::new(2).expect("non-zero"),
+                },
+            )
+            .expect("narrow Rows query must succeed");
+        let after_count = engine
+            .retained_composition_advances
+            .get(&window)
+            .expect("retained advances after narrow query")
+            .advances
+            .len();
+        assert!(
+            after_count > before_count,
+            "narrow Rows query at offscreen line 150 must seed new advances: {before_count} -> {after_count}"
+        );
+    };
+
+    // Row 1: buffer edit after narrow query must invalidate merged retained advances.
+    run_narrow_query(&mut engine, &mut eval);
+    eval.eval_str(r#"(save-excursion (goto-char (point-min)) (insert "x"))"#)
+        .expect("insert x");
+    let before_edit_redisplay = engine.composition_resolve_misses;
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let edit_misses = engine.composition_resolve_misses - before_edit_redisplay;
+    assert!(
+        edit_misses > 0,
+        "buffer edit after narrow query must re-resolve composition advances, got {edit_misses} misses"
+    );
+
+    // Steady-state follow-up must hit again.
+    let before_steady = engine.composition_resolve_misses;
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        engine.composition_resolve_misses - before_steady,
+        0,
+        "steady-state redisplay after edit must reuse retained composition advances"
+    );
+
+    // Row 2: face attribute change after narrow query must invalidate merged retained advances.
+    run_narrow_query(&mut engine, &mut eval);
+    eval.eval_str("(internal-set-lisp-face-attribute 'default :height 200 (selected-frame))")
+        .expect("set default face :height 200");
+    let before_face_redisplay = engine.composition_resolve_misses;
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let face_misses = engine.composition_resolve_misses - before_face_redisplay;
+    assert!(
+        face_misses > 0,
+        "face attribute change after narrow query must re-resolve composition advances, got {face_misses} misses"
+    );
+
+    // Row 3: text-scale / face-remapping-alist change after narrow query must invalidate merged advances.
+    run_narrow_query(&mut engine, &mut eval);
+    eval.eval_str("(set (make-local-variable 'face-remapping-alist) '((default (:height 1.5))))")
+        .expect("set buffer-local face-remapping-alist");
+    let before_scale_redisplay = engine.composition_resolve_misses;
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let scale_misses = engine.composition_resolve_misses - before_scale_redisplay;
+    assert!(
+        scale_misses > 0,
+        "text-scale (face-remapping-alist) change after narrow query must re-resolve composition advances, got {scale_misses} misses"
     );
 }
