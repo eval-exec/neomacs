@@ -7556,7 +7556,7 @@ fn gui_row_geometry_only_matches_full_presentation_on_all_20934_edge_cases() {
 fn gui_scroll_preserve_goal_x_survives_long_wrapped_line_beyond_32_rows_20934() {
     use neovm_core::window::WindowLayoutQueryScope;
 
-    let run_scenario = |force_full_presentation: bool| -> Vec<(i64, i64, i64)> {
+    let run_scenario = |force_full_presentation: bool| -> (i64, Vec<(i64, i64, i64)>) {
         let (mut eval, frame, window) = position_query_fixture("", 640, 320);
         eval.eval_str(
             r##"(progn
@@ -7568,7 +7568,7 @@ fn gui_scroll_preserve_goal_x_survives_long_wrapped_line_beyond_32_rows_20934() 
                        scroll-preserve-screen-position t)
                  ;; One physical line spanning > 100 wrapped visual rows in a 640px window (> 32-row cap).
                  (let ((i 0))
-                   (while (< i 900)
+                   (while (< i 1200)
                      (insert (format "word%03d__" i))
                      (setq i (1+ i))))
                  (insert "\n")
@@ -7610,16 +7610,38 @@ fn gui_scroll_preserve_goal_x_survives_long_wrapped_line_beyond_32_rows_20934() 
         display.layout_frame_rust(&mut eval, frame);
         activate_last_engine_presentation(&mut eval, &display, frame);
 
-        // Move deep past the 32-row cap (~row 40+) and place point mid-row.
+        // Scroll deep past the 32-row cap using the actual wrapped visual-row count
+        // (independent of host font metrics) and place point mid-row.
+        let mut rows_past_line_start = 0_i64;
+        for _ in 0..20 {
+            eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+                .expect("scroll down into wrapped line");
+            display.layout_frame_rust(&mut eval, frame);
+            activate_last_engine_presentation(&mut eval, &display, frame);
+            rows_past_line_start = eval
+                .eval_str(
+                    "(save-excursion
+                       (let ((target (window-start))
+                             (rows 0))
+                         (goto-char (point-min))
+                         (while (and (< (point) target)
+                                     (> (vertical-motion 1) 0))
+                           (setq rows (1+ rows)))
+                         rows))",
+                )
+                .expect("count wrapped visual rows past line start")
+                .as_fixnum()
+                .unwrap();
+            if rows_past_line_start > 32 {
+                break;
+            }
+        }
         eval.eval_str(
-            "(let ((noninteractive nil))
-               (scroll-up nil)
-               (scroll-up nil)
-               (scroll-up nil)
+            "(progn
                (goto-char (window-start))
                (vertical-motion '(20 . 4)))",
         )
-        .expect("position deep inside wrapped line");
+        .expect("position mid-row inside wrapped line");
         display.layout_frame_rust(&mut eval, frame);
         activate_last_engine_presentation(&mut eval, &display, frame);
 
@@ -7652,14 +7674,22 @@ fn gui_scroll_preserve_goal_x_survives_long_wrapped_line_beyond_32_rows_20934() 
             activate_last_engine_presentation(&mut eval, &display, frame);
             trace.push(snap_state(&mut eval));
         }
-        trace
+        (rows_past_line_start, trace)
     };
 
-    let want = run_scenario(true);
-    let got = run_scenario(false);
+    let (want_rows, want) = run_scenario(true);
+    let (got_rows, got) = run_scenario(false);
+    assert_eq!(
+        got_rows, want_rows,
+        "initial wrapped-row depth must match between GuiRowGeometryOnly and FullPresentation"
+    );
     assert!(
-        want[0].0 > 2000 && want[0].2 > 80,
-        "precondition: must be deep past 32-row cap and mid-row: want={want:?}"
+        want_rows > 32 && want[0].2 > 0,
+        "precondition: must be deep past 32-row cap and mid-row: rows={want_rows} want={want:?}"
+    );
+    assert!(
+        want[1].0 > want[0].0 && want[2].0 > want[1].0 && want[3].0 < want[2].0,
+        "precondition: scroll steps must advance and retreat within the wrapped line: want={want:?}"
     );
     assert_eq!(
         got, want,
@@ -7667,7 +7697,7 @@ fn gui_scroll_preserve_goal_x_survives_long_wrapped_line_beyond_32_rows_20934() 
     );
     for (step, &(_, _, x)) in got.iter().enumerate() {
         assert!(
-            x > 80,
+            x > 0,
             "step {step} lost horizontal goal_x on long wrapped line: trace={got:?}"
         );
     }
