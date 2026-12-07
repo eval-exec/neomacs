@@ -1426,6 +1426,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_rows() {
                         start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
                         end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
                         end_source: Default::default(),
+                        leading_skip: Default::default(),
                         fringe: Default::default(),
                     },
                     crate::window::DisplayRowSnapshot {
@@ -1441,6 +1442,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_rows() {
                         start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(40)),
                         end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(40)),
                         end_source: Default::default(),
+                        leading_skip: Default::default(),
                         fringe: Default::default(),
                     },
                     crate::window::DisplayRowSnapshot {
@@ -1456,6 +1458,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_rows() {
                         start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(80)),
                         end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(80)),
                         end_source: Default::default(),
+                        leading_skip: Default::default(),
                         fringe: Default::default(),
                     },
                 ],
@@ -1549,6 +1552,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_goal_column() {
                         start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
                         end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
                         end_source: Default::default(),
+                        leading_skip: Default::default(),
                         fringe: Default::default(),
                     },
                     crate::window::DisplayRowSnapshot {
@@ -1564,6 +1568,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_goal_column() {
                         start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(40)),
                         end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(45)),
                         end_source: Default::default(),
+                        leading_skip: Default::default(),
                         fringe: Default::default(),
                     },
                 ],
@@ -1639,6 +1644,7 @@ fn test_vertical_motion_goal_column_past_row_end_lands_on_the_row_end_like_gnu()
                     start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
                     end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(12)),
                     end_source: Default::default(),
+                    leading_skip: Default::default(),
                     fringe: Default::default(),
                 }],
                 ..crate::window::WindowDisplaySnapshot::default()

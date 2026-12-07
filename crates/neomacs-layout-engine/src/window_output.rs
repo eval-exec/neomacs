@@ -2138,7 +2138,7 @@ impl WindowOutputEmitter {
             }
         }
         if let Some(pos) = first_buffer_pos {
-            self.geometry.note_row_walk_start(pos);
+            self.geometry.note_row_hscroll_start(pos);
         }
         if let Some((pos, x, col, height)) = hidden_query {
             if let Some(clip) = self.canonical_graphical_hscroll.as_mut() {
@@ -2674,6 +2674,22 @@ impl WindowOutputEmitter {
 
     pub(crate) fn note_row_walk_start(&mut self, buffer_pos: LispCharPos1) {
         self.geometry.note_row_walk_start(buffer_pos)
+    }
+
+    pub(crate) fn note_row_hscroll_start(&mut self, buffer_pos: LispCharPos1) {
+        self.geometry.note_row_hscroll_start(buffer_pos)
+    }
+
+    pub(crate) fn note_row_invisible_prefix_start(&mut self, buffer_pos: LispCharPos1) {
+        self.geometry.note_row_invisible_prefix_start(buffer_pos)
+    }
+
+    pub(crate) fn note_invisible_fontification_stop(
+        &mut self,
+        start: LispCharPos1,
+        end: LispCharPos1,
+    ) {
+        self.geometry.note_invisible_fontification_stop(start, end)
     }
 
     pub(crate) fn note_row_terminator(&mut self, terminator: DisplayRowTerminator) {
@@ -3252,6 +3268,7 @@ impl WindowOutputEmitter {
             line_number_row_capacity: prepared_rows.line_number_row_capacity,
             buffer_modiff,
             layout_freshness,
+            invisible_entry_starts: prepared_rows.invisible_entry_starts,
             window_end_record: None,
             ..Default::default()
         };

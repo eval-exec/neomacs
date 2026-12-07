@@ -677,45 +677,115 @@ fn position_queries_preserve_end_of_buffer_insertion_rows() {
 }
 
 #[test]
-fn position_queries_keep_full_sparse_fontification_callback_extent() {
+fn position_query_in_fontified_font_lock_buffer_stops_after_target_row() {
+    use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
+    let (mut eval, frame, window) = position_query_fixture(&"ordinary row\n".repeat(40), 400, 320);
+    eval.eval_str(
+        r#"(progn
+             (put-text-property (point-min) (point-max) 'fontified t)
+             (setq fontification-functions
+                   (list (lambda (start)
+                           (put-text-property start (min (point-max) (+ start 80)) 'fontified t)))))"#,
+    )
+    .unwrap();
+    let result = WindowLayoutQueryEngine::new_without_font_metrics()
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::Position {
+                target: LispCharPos1::new(2),
+            },
+        )
+        .unwrap();
+    let rows = result.geometry().unwrap().rows.len();
+    assert_eq!(
+        rows, 1,
+        "GNU pos_visible_p (src/xdisp.c:1773) stops after target's row even with fontification-functions set; got {rows} rows"
+    );
+}
+
+#[test]
+fn position_queries_stop_after_target_row_and_skip_post_fold_fontification_like_gnu() {
+    // GNU `pos_visible_p` (src/xdisp.c:1772-1774, 1824) runs `move_it_to` with
+    // `MOVE_TO_POS | MOVE_TO_Y` and completes only the target row. Attested GNU
+    // Emacs 31.1 oracle (`a360712c9d`, `linux-gtk3`) on this exact folded
+    // buffer with `(pos-visible-in-window-p 2 nil t)` and `(posn-at-point 2)`:
+    // `calls=(1)` and `(get-text-property tail 'fontified)` stays `nil`.
     use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
     let hidden = "hidden\n".repeat(2000);
     let text = format!("first\n{hidden}TAIL\n");
     let tail = 7 + hidden.len();
-    let mut observations = Vec::new();
-    for scope in [
-        WindowLayoutQueryScope::Viewport,
-        WindowLayoutQueryScope::Position {
-            target: LispCharPos1::new(2),
-        },
-    ] {
-        let (mut eval, frame, window) = position_query_fixture(&text, 360, 140);
-        eval.eval_str(&format!(r#"(setq buffer-invisibility-spec t) (put-text-property 7 {tail} 'invisible t)
+
+    let vp_first_row = {
+        let (mut eval_vp, frame_vp, window_vp) = position_query_fixture(&text, 360, 140);
+        eval_vp.eval_str(&format!(r#"(setq buffer-invisibility-spec t) (put-text-property 7 {tail} 'invisible t)
             (setq position-fontify-calls nil fontification-functions
                 (list (lambda (start) (setq position-fontify-calls (cons start position-fontify-calls))
                     (put-text-property start (min (point-max) (+ start 80)) 'fontified t))))"#)).unwrap();
-        let result = WindowLayoutQueryEngine::new_without_font_metrics()
-            .query_window_layout(&mut eval, frame, window, scope)
-            .unwrap();
-        let calls = eval
-            .eval_str("(prin1-to-string position-fontify-calls)")
-            .unwrap()
-            .as_runtime_string_owned()
-            .unwrap();
-        let tail_fontified = eval
-            .eval_str(&format!("(get-text-property {tail} 'fontified)"))
+        let vp_result = WindowLayoutQueryEngine::new_without_font_metrics()
+            .query_window_layout(
+                &mut eval_vp,
+                frame_vp,
+                window_vp,
+                WindowLayoutQueryScope::Viewport,
+            )
             .unwrap();
         assert!(
-            tail_fontified.is_t(),
-            "post-fold callback was omitted: {scope:?}"
+            eval_vp
+                .eval_str(&format!("(get-text-property {tail} 'fontified)"))
+                .unwrap()
+                .is_t(),
+            "Viewport query must still fontify visible text after the fold"
         );
-        observations.push((result.geometry().unwrap().rows.clone(), calls));
-    }
-    assert_eq!(observations[0], observations[1]);
+        vp_result.geometry().unwrap().rows[0].clone()
+    };
+
+    let (mut eval, frame, window) = position_query_fixture(&text, 360, 140);
+    eval.eval_str(&format!(r#"(setq buffer-invisibility-spec t) (put-text-property 7 {tail} 'invisible t)
+        (setq position-fontify-calls nil fontification-functions
+            (list (lambda (start) (setq position-fontify-calls (cons start position-fontify-calls))
+                (put-text-property start (min (point-max) (+ start 80)) 'fontified t))))"#)).unwrap();
+    let pos_result = WindowLayoutQueryEngine::new_without_font_metrics()
+        .query_window_layout(
+            &mut eval,
+            frame,
+            window,
+            WindowLayoutQueryScope::Position {
+                target: LispCharPos1::new(2),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        pos_result.geometry().unwrap().rows.len(),
+        1,
+        "Position query must stop after target row like GNU pos_visible_p"
+    );
+    assert_eq!(
+        pos_result.geometry().unwrap().rows[0],
+        vp_first_row,
+        "target row geometry must match Viewport"
+    );
+    assert!(
+        eval.eval_str("(get-text-property 1 'fontified)")
+            .unwrap()
+            .is_t(),
+        "target row must be fontified"
+    );
+    assert!(
+        eval.eval_str(&format!("(get-text-property {tail} 'fontified)"))
+            .unwrap()
+            .is_nil(),
+        "post-fold tail beyond target row must stay unfontified like GNU pos_visible_p"
+    );
 }
 
 #[test]
-fn position_queries_disable_the_row_stop_when_display_conditions_install_fontification() {
+fn position_queries_fontify_target_row_and_keep_row_stop_when_display_conditions_install_fontification() {
+    // Attested GNU Emacs 31.1 oracle (`a360712c9d`, `linux-gtk3`): when a
+    // `display (when ...)` form installs `fontification-functions` at char 1
+    // during `(pos-visible-in-window-p 3 nil t)`, GNU invokes the hook on the
+    // target row (`f3=t`) and stops after row 1 (`f50=nil`).
     use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
     let (mut eval, frame, window) = position_query_fixture(&"ordinary row\n".repeat(100), 400, 240);
     eval.eval_str(r#"(setq fontification-functions nil position-fontify-calls nil)
@@ -725,7 +795,7 @@ fn position_queries_disable_the_row_stop_when_display_conditions_install_fontifi
                     (setq fontification-functions
                         (list (lambda (start)
                             (setq position-fontify-calls (cons start position-fontify-calls))
-                            (put-text-property start (min (point-max) (+ start 80)) 'fontified t)))))
+                            (put-text-property start (min (point-max) (+ start 20)) 'fontified t)))))
                 nil) . "unused"))"#).unwrap();
     let prefix = WindowLayoutQueryEngine::new_without_font_metrics()
         .query_window_layout(
@@ -737,22 +807,32 @@ fn position_queries_disable_the_row_stop_when_display_conditions_install_fontifi
             },
         )
         .unwrap();
-    let full = WindowLayoutQueryEngine::new_without_font_metrics()
-        .query_window_layout(&mut eval, frame, window, WindowLayoutQueryScope::Viewport)
-        .unwrap();
-    assert!(
-        prefix.geometry().unwrap().rows.len() > 1,
-        "callbacks installed during preparation left a prefix stop"
-    );
     assert_eq!(
-        prefix.geometry().unwrap().rows,
-        full.geometry().unwrap().rows
+        prefix.geometry().unwrap().rows.len(),
+        1,
+        "Position query must stop after target row like GNU pos_visible_p"
     );
     assert!(!eval.eval_str("position-fontify-calls").unwrap().is_nil());
+    assert!(
+        eval.eval_str("(get-text-property 3 'fontified)")
+            .unwrap()
+            .is_t(),
+        "target position must be fontified by callbacks installed during preparation"
+    );
+    assert!(
+        eval.eval_str("(get-text-property 50 'fontified)")
+            .unwrap()
+            .is_nil(),
+        "later rows beyond target must stay unfontified like GNU pos_visible_p"
+    );
 }
 
 #[test]
 fn position_query_cache_observes_newly_enabled_existing_fontification_hooks() {
+    // Attested GNU Emacs 31.1 oracle (`a360712c9d`, `linux-gtk3`): enabling
+    // `fontification-functions` after a callback-free query must bypass the
+    // cached prefix so row 1 is fontified (`f1=t`), while still stopping after
+    // row 1 (`ftail=nil`).
     use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
     let hidden = "hidden\n".repeat(2000);
     let tail = 7 + hidden.len();
@@ -787,15 +867,22 @@ fn position_query_cache_observes_newly_enabled_existing_fontification_hooks() {
         let second = query
             .query_window_layout(&mut eval, frame, window, scope)
             .unwrap();
+        assert_eq!(
+            second.geometry().unwrap().rows.len(),
+            1,
+            "Position query must stop after target row like GNU pos_visible_p"
+        );
         assert!(
-            second.geometry().unwrap().rows.len() > 1,
+            eval.eval_str("(get-text-property 1 'fontified)")
+                .unwrap()
+                .is_t(),
             "cached prefix bypassed newly installed hooks"
         );
         assert!(
             eval.eval_str(&format!("(get-text-property {tail} 'fontified)"))
                 .unwrap()
-                .is_t(),
-            "cached prefix omitted the post-fold callback"
+                .is_nil(),
+            "post-fold tail beyond target row must stay unfontified like GNU pos_visible_p"
         );
         assert!(!eval.eval_str("position-fontify-calls").unwrap().is_nil());
     }

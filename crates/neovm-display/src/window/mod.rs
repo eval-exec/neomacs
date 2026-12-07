@@ -519,7 +519,7 @@ pub use neomacs_display_protocol::posn_object_extent::PosnPointRole as DisplayPo
 
 pub use neovm_eval::emacs_core::eval::data::window_state::{
     CompletedEobOverlayMotionExtent, DisplayPointSnapshot, DisplayRowEndSource,
-    DisplayRowSnapshot, EobOverlayMotionCoverage, FringeBitmapIndex,
+    DisplayRowLeadingSkip, DisplayRowSnapshot, EobOverlayMotionCoverage, FringeBitmapIndex,
     GeometrySnapshotDetail, PresentedBodyRowSnapshot, PresentedDisplayStringGlyph,
     PresentedWindowChromeString, PresentedWindowChromeStrings, PresentedWindowDisplayStrings,
     RowFringeBitmaps, RowOverlayArrowBitmap, SnapshotContentKind, SnapshotDisplayWhenStatus,

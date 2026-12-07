@@ -619,6 +619,90 @@ fn window_source_has_fontification_callbacks(
     .is_some_and(|value| !value.is_nil())
 }
 
+fn position_query_span_may_have_invisible(
+    evaluator: &neovm_core::emacs_core::Context,
+    buf_id: neovm_core::buffer::BufferId,
+    from: neovm_core::buffer::CharPos0,
+    to: neovm_core::buffer::CharPos0,
+) -> bool {
+    use crate::neovm_bridge::LayoutBufferView;
+    // If `buffer-invisibility-spec` is nil, no `invisible` property hides text.
+    let spec_non_nil = crate::neovm_bridge::visible_display_value(
+        evaluator,
+        buf_id,
+        neovm_core::emacs_core::intern::WellKnown::BufferInvisibilitySpec.id(),
+    )
+    .is_none_or(|value| !value.is_nil());
+    if !spec_non_nil {
+        return false;
+    }
+    let Some(buffer) = evaluator.buffer_manager().get(buf_id) else {
+        return true;
+    };
+    let invisible_id = neovm_core::emacs_core::intern::WellKnown::Invisible.id();
+    let invisible_key = neovm_core::emacs_core::value::Value::from_sym_id(invisible_id);
+    if buffer.text_props_property_name_presence(invisible_key)
+        != neovm_core::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
+        || buffer.overlays().may_contain_property(invisible_key)
+    {
+        return true;
+    }
+    // Narrow `category`: ordinary button/link categories (such as
+    // `make-text-button`'s `default-button`) do not supply `invisible` on their
+    // symbol plist and should not disable speculative prepass.
+    let category_key = neovm_core::emacs_core::value::Value::from_sym_id(
+        neovm_core::emacs_core::intern::WellKnown::Category.id(),
+    );
+    let category_supplies_invisible = |cat: neovm_core::emacs_core::value::Value| -> bool {
+        cat.as_symbol_id(evaluator.symbol_mode())
+            .is_some_and(|sym_id| {
+                evaluator
+                    .obarray()
+                    .get_property_id(sym_id, invisible_id)
+                    .is_some_and(|val| !val.is_nil())
+            })
+    };
+    let accessible_end = buffer.layout_point_max_char_pos();
+    let scan_start = from.min(accessible_end);
+    let scan_end = to.min(accessible_end);
+    if buffer.text_props_property_name_presence(category_key)
+        != neovm_core::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
+    {
+        let mut pos = scan_start;
+        while pos < scan_end {
+            let bytepos = buffer.layout_char_pos_to_emacs_byte_pos(pos);
+            if buffer
+                .layout_text_prop_at_emacs_byte_pos(bytepos, category_key)
+                .is_some_and(category_supplies_invisible)
+            {
+                return true;
+            }
+            let next =
+                buffer.next_watched_property_change_at_char_pos(pos, scan_end, &[category_key]);
+            if next <= pos {
+                break;
+            }
+            pos = next;
+        }
+    }
+    if buffer.overlays().may_contain_property(category_key) {
+        let overlays = buffer.overlays();
+        let from_byte = buffer.layout_char_pos_to_emacs_byte_pos(scan_start);
+        let to_byte = buffer.layout_char_pos_to_emacs_byte_pos(scan_end);
+        for overlay in overlays.overlays_in_emacs_byte_range(
+            neovm_core::buffer::EmacsByteRange::new(from_byte, to_byte),
+        ) {
+            if overlays
+                .overlay_get_named(overlay, category_key)
+                .is_some_and(category_supplies_invisible)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Canonical live inputs for one leaf at a Lisp-visible layout boundary.
 ///
 /// Phase A is an optimization snapshot. Earlier siblings and the current
@@ -8354,6 +8438,32 @@ impl LayoutEngine {
         let mut fontify_end = window_start
             .saturating_add(max_rows.saturating_mul(200))
             .min(prepass_walk_end);
+        // GNU `pos_visible_p` (src/xdisp.c:1772-1774) stops at `charpos` (plus
+        // completing that row in `line_bottom_y`). Do not speculatively
+        // prepass-fontify rows beyond `query_target`; any unfontified tail of
+        // the target row itself is still caught by the walk's coverage pass.
+        // When the buffer has non-nil `buffer-invisibility-spec` and may carry
+        // `invisible` text/overlay properties (or a `category` symbol whose
+        // plist carries `invisible`), skip speculative prepass altogether and
+        // let the visibility-aware coverage pass invoke `fontification-functions`
+        // at visible stops plus the first char of each skipped invisible run
+        // (GNU `it_props`, `src/xdisp.c:1012-1022`: `handle_fontified_prop`,
+        // `src/xdisp.c:4667-4688`, runs BEFORE `handle_invisible_prop`,
+        // `src/xdisp.c:5206-5244`).
+        if let Some(target) = params.query_target {
+            let target_end = target.get().saturating_add(1).min(walk_end);
+            let may_have_invisible = position_query_span_may_have_invisible(
+                evaluator,
+                buf_id,
+                neovm_core::buffer::CharPos0::new(window_start.max(0) as usize),
+                neovm_core::buffer::CharPos0::new(target_end.max(0) as usize),
+            );
+            if may_have_invisible {
+                fontify_end = window_start;
+            } else {
+                fontify_end = fontify_end.min(target_end);
+            }
+        }
         let Some(freshness_before_fontification) =
             evaluator.window_layout_attempt_freshness(frame_id, window_id, buf_id)
         else {
@@ -8616,22 +8726,6 @@ impl LayoutEngine {
                 full_walk_retained_chrome,
                 freshness_after_fontification,
             )
-        };
-
-        // Conditional display can install fontification callbacks during
-        // preparation. Check the final callback state before bounding rows.
-        let callback_params;
-        let params = if params.query_target.is_some()
-            && window_source_has_fontification_callbacks(evaluator, params.buffer_id)
-        {
-            callback_params = {
-                let mut resolved = params.clone();
-                resolved.query_target = None;
-                resolved
-            };
-            &callback_params
-        } else {
-            params
         };
 
         let scroll_dvpos = scroll_replay

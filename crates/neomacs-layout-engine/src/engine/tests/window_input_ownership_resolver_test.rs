@@ -211,14 +211,20 @@ fn source_resolution_every_query_scope_matches_legacy_with_independent_budgets()
 }
 
 #[test]
-fn source_resolution_position_query_keeps_fontification_callback_extent() {
+fn source_resolution_position_query_keeps_target_stop_with_fontification_callbacks() {
     let (mut eval, _, params) = resolver_fixture();
     let purpose = WindowLayoutWalkPurpose::SynchronousQuery(WindowLayoutQueryScope::Position {
         target: LispCharPos1::new(19),
     });
+    // GNU `pos_visible_p` (src/xdisp.c:1772-1774) always passes MOVE_TO_POS
+    // for `charpos`, stopping after the target row even when
+    // `fontification-functions` is non-nil.
     eval.store_variable_by_name("fontification-functions", Value::T);
     let (callbacks, _) = paired_resolve(&mut eval, &params, purpose);
-    assert!(callbacks.query_target.is_none());
+    assert_eq!(
+        callbacks.query_target,
+        Some(crate::types::LayoutCharPos0::new(18))
+    );
     eval.buffer_manager_mut()
         .get_mut(BufferId(params.buffer_id))
         .expect("buffer")

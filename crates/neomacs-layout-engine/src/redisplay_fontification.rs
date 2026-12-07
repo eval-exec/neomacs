@@ -222,7 +222,7 @@ impl VisibleFontificationCoverage {
                     pos = run_end;
                 }
             }
-        } else {
+        } else if snapshot.invisible_entry_starts.is_empty() {
             for point in snapshot.iter_points() {
                 #[cfg(test)]
                 crate::incremental_layout::edit_sync::fontify_coverage_test_support::note_point(
@@ -243,6 +243,60 @@ impl VisibleFontificationCoverage {
                 if !already_fontified {
                     plan.push(charpos);
                 }
+            }
+        } else {
+            // Merge drawn points with the entry charpos of each skipped
+            // contiguous invisible span in ascending buffer order so
+            // `fontification-functions` runs at the first char of an
+            // unfontified invisible run before the run is skipped, matching
+            // GNU `it_props` (`src/xdisp.c:1012-1022`: `handle_fontified_prop`
+            // precedes `handle_invisible_prop`).
+            let mut invisible_entries: Vec<CharPos0> = snapshot
+                .invisible_entry_starts
+                .iter()
+                .filter_map(|pos| {
+                    let charpos = CharPos0::new(pos.as_i64().saturating_sub(1) as usize);
+                    (charpos >= contiguous_prepass_end && charpos < accessible_end)
+                        .then_some(charpos)
+                })
+                .collect();
+            invisible_entries.sort_unstable();
+            invisible_entries.dedup();
+            let mut inv_idx = 0usize;
+            let mut inspect_char = |charpos: CharPos0| {
+                #[cfg(test)]
+                crate::incremental_layout::edit_sync::fontify_coverage_test_support::note_query(
+                    admitted_edit_sync_attempt,
+                );
+                let bytepos = buffer.layout_char_pos_to_emacs_byte_pos(charpos);
+                let already_fontified = buffer
+                    .layout_text_prop_at_emacs_byte_pos(bytepos, fontified)
+                    .is_some_and(|value| !value.is_nil());
+                if !already_fontified {
+                    plan.push(charpos);
+                }
+            };
+            for point in snapshot.iter_points() {
+                #[cfg(test)]
+                crate::incremental_layout::edit_sync::fontify_coverage_test_support::note_point(
+                    admitted_edit_sync_attempt,
+                );
+                let charpos = CharPos0::new(point.buffer_pos.as_i64().saturating_sub(1) as usize);
+                if charpos < contiguous_prepass_end || charpos >= accessible_end {
+                    continue;
+                }
+                while inv_idx < invisible_entries.len() && invisible_entries[inv_idx] <= charpos {
+                    let inv_pos = invisible_entries[inv_idx];
+                    inv_idx += 1;
+                    if inv_pos < charpos {
+                        inspect_char(inv_pos);
+                    }
+                }
+                inspect_char(charpos);
+            }
+            while inv_idx < invisible_entries.len() {
+                inspect_char(invisible_entries[inv_idx]);
+                inv_idx += 1;
             }
         }
 

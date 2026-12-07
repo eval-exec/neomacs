@@ -1429,6 +1429,23 @@ pub struct DisplayPointSnapshot {
     pub col: i64,
 }
 
+/// Why `start_buffer_pos` precedes the first drawn glyph on a row, when a
+/// leading source range produced no glyph.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DisplayRowLeadingSkip {
+    /// Row starts at its first drawn glyph (no leading hscroll or invisible skip).
+    #[default]
+    None,
+    /// Horizontal scroll clipped characters off the left edge.
+    /// `position_hidden_by_hscroll` returns `true` and `point_for_buffer_pos`
+    /// returns `None` so callers re-walk for the left-of-text-area coordinate.
+    Hscroll,
+    /// Leading characters were hidden by invisibility (not hscroll).
+    /// GNU `pos_visible_p` (`src/xdisp.c:1808-1813`) overshoots the
+    /// invisible run to the first visible glyph on the row.
+    Invisible,
+}
+
 /// Result of the display `(when FORM . SPEC)` walk for a published snapshot.
 ///
 /// Motion and position queries use this 3-state record to decide whether bare
@@ -1484,6 +1501,9 @@ pub struct DisplayRowSnapshot {
     /// Whether the row ended in buffer text or in pushed display text. A
     /// newline or wrap in a display string does not consume its buffer anchor.
     pub end_source: DisplayRowEndSource,
+    /// Why `start_buffer_pos` precedes the first drawn glyph on this row,
+    /// if a leading source range produced no glyph.
+    pub leading_skip: DisplayRowLeadingSkip,
     /// Fringe bitmaps redisplay laid out on this row.
     pub fringe: RowFringeBitmaps,
 }
@@ -3500,7 +3520,20 @@ pub struct WindowDisplaySnapshot {
     /// cannot leave query-visible layout stale. `None` is reserved for
     /// synthetic test fixtures that intentionally install trusted rows.
     pub layout_freshness: Option<WindowDisplaySnapshotFreshness>,
+    /// Settled `(when FORM . SPEC)` display-spec status from the walk that
+    /// produced this snapshot. `NoSites` allows point-ignoring reuse,
+    /// `HasSitesOrUnknown` always denies it (never overridden by a buffer
+    /// property scan), and `NotWalked` (default for synthetic snapshots) falls
+    /// back to a conservative buffer source scan.
     pub display_when_status: SnapshotDisplayWhenStatus,
+    /// First buffer charpos of each contiguous invisible span skipped during
+    /// this walk, in walk order. GNU `it_props` (`src/xdisp.c:1012-1022`) runs
+    /// `handle_fontified_prop` (`src/xdisp.c:4667-4688`) BEFORE
+    /// `handle_invisible_prop` (`src/xdisp.c:5206-5244`), so
+    /// `fontification-functions` is invoked at the first char of an unfontified
+    /// invisible run even though the run itself emits no drawn glyphs. Empty
+    /// (zero heap allocation) for walks that skip no invisible spans.
+    pub invisible_entry_starts: Vec<LispCharPos1>,
     /// Numeric matrix facts produced with this snapshot. Only the retained
     /// accepted output is current-matrix state; a query snapshot has no
     /// publication authority. Immutable Arc data is safe for concurrent readers.
@@ -4951,7 +4984,8 @@ impl WindowDisplaySnapshot {
     /// under hscroll 3: (-1 1), `posn-point' nil; GNU 31.1).
     pub fn position_hidden_by_hscroll(&self, pos: LispCharPos1) -> bool {
         self.rows.iter().any(|row| {
-            row.start_buffer_pos.is_some_and(|start| start <= pos)
+            row.leading_skip == DisplayRowLeadingSkip::Hscroll
+                && row.start_buffer_pos.is_some_and(|start| start <= pos)
                 && self
                     .iter_row_points(row.row)
                     .find(|point| point.role.is_position())
@@ -5056,6 +5090,12 @@ impl WindowDisplaySnapshot {
             .last();
         match (previous, next) {
             (Some(_), Some(next)) => Some(next),
+            // Leading invisible prefix (not hscroll): GNU `pos_visible_p`
+            // (`src/xdisp.c:1808-1813`) overshoots the invisible run to the
+            // first visible glyph on the row.
+            (None, Some(next)) if row.leading_skip == DisplayRowLeadingSkip::Invisible => {
+                Some(next)
+            }
             _ => None,
         }
     }
@@ -5418,6 +5458,7 @@ impl PartialEq for WindowDisplaySnapshot {
             && self.buffer_modiff == other.buffer_modiff
             && self.layout_freshness == other.layout_freshness
             && self.display_when_status == other.display_when_status
+            && self.invisible_entry_starts == other.invisible_entry_starts
             && self.window_end_record == other.window_end_record
             && self.content_kind == other.content_kind
             && self.posn_matrix == other.posn_matrix
@@ -5453,6 +5494,7 @@ impl Default for WindowDisplaySnapshot {
             buffer_modiff: None,
             layout_freshness: None,
             display_when_status: SnapshotDisplayWhenStatus::NotWalked,
+            invisible_entry_starts: Vec::new(),
             posn_matrix: None,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode: None,
