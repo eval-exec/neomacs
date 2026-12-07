@@ -469,6 +469,7 @@ fn run_unix_client(prog: &str, options: Options) -> Result<(), ClientError> {
     // client's tty too (GNU `init_signals` at emacsclient.c:2110-2112).
     let mut lifecycle: Option<TtyLifecycle> = None;
     let mut retry: Option<FrameTransport> = None;
+    let mut skip_line_feed = true;
     loop {
         let display = effective_display(&options);
         let attempt = resolve_attempt(&options, display.is_some(), retry);
@@ -497,6 +498,7 @@ fn run_unix_client(prog: &str, options: Options) -> Result<(), ClientError> {
             lifecycle.as_ref(),
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
+            &mut skip_line_feed,
         )? {
             ReplyOutcome::Done => return Ok(()),
             // Retry on this terminal, on the same connection the server kept
@@ -537,6 +539,7 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
         .map_err(|err| format!("failed to set socket timeout: {err}"))?;
 
     let mut retry: Option<FrameTransport> = None;
+    let mut skip_line_feed = true;
     loop {
         let display = effective_display(&options);
         let attempt = resolve_attempt(&options, display.is_some(), retry);
@@ -584,6 +587,7 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
             lifecycle.as_ref(),
             &mut io::stdout().lock(),
             &mut io::stderr().lock(),
+            &mut skip_line_feed,
         )? {
             ReplyOutcome::Done => return Ok(()),
             ReplyOutcome::WindowSystemUnsupported => retry = Some(FrameTransport::Tty),
@@ -1069,12 +1073,31 @@ enum ReplyOutcome {
     WindowSystemUnsupported,
 }
 
+/// GNU process_grouping (emacsclient.c:1183-1195): a background tty client
+/// leaves the cursor alone at EOF; foreground clients and redirected stdout
+/// finish an unterminated printed line.
+fn stdout_allows_final_line_feed() -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: these read-only calls accept the stdout descriptor and
+        // require no memory or process-ownership invariants. A non-tty/closed
+        // descriptor returns an error, which GNU treats as grouping zero.
+        let foreground = unsafe { libc::tcgetpgrp(libc::STDOUT_FILENO) };
+        foreground < 0 || foreground == unsafe { libc::getpgrp() }
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 fn read_responses(
     stream: &mut impl Read,
     options: &Options,
     lifecycle: Option<&TtyLifecycle>,
     out: &mut impl Write,
     err: &mut impl Write,
+    skip_line_feed: &mut bool,
 ) -> Result<ReplyOutcome, String> {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
@@ -1108,14 +1131,34 @@ fn read_responses(
         let completed = line.trim_end_matches(['\r', '\n']);
         if let Some(value) = completed.strip_prefix("-print ") {
             if !options.suppress_output {
-                let _ = write!(out, "{}", unquote_argument(value));
+                let value = unquote_argument(value);
+                // GNU inserts a separator BEFORE -print, not after each
+                // message. Its skiplf state survives terminal retries.
+                if !*skip_line_feed {
+                    let _ = writeln!(out);
+                }
+                let _ = write!(out, "{value}");
+                if !value.is_empty() {
+                    *skip_line_feed = value.ends_with('\n');
+                }
             }
         } else if let Some(value) = completed.strip_prefix("-print-nonl ") {
             if !options.suppress_output {
-                let _ = write!(out, "{}", unquote_argument(value));
+                let value = unquote_argument(value);
+                let _ = write!(out, "{value}");
+                if !value.is_empty() {
+                    *skip_line_feed = value.ends_with('\n');
+                }
             }
         } else if let Some(value) = completed.strip_prefix("-error ") {
-            let _ = writeln!(err, "*ERROR*: {}", unquote_argument(value));
+            let value = unquote_argument(value);
+            if !*skip_line_feed {
+                let _ = writeln!(out);
+            }
+            let _ = writeln!(err, "*ERROR*: {value}");
+            if !value.is_empty() {
+                *skip_line_feed = value.ends_with('\n');
+            }
             ok = false;
         } else if let Some(value) = completed.strip_prefix("-emacs-pid ") {
             if let (Some(lifecycle), Ok(pid)) = (lifecycle, value.trim().parse::<i32>()) {
@@ -1124,6 +1167,10 @@ fn read_responses(
         } else if completed.starts_with("-suspend ")
             && let Some(lifecycle) = lifecycle
         {
+            if !*skip_line_feed {
+                let _ = writeln!(out);
+            }
+            *skip_line_feed = true;
             lifecycle.stop_from_server();
         } else if completed.starts_with("-window-system-unsupported") {
             // The server keeps the connection open for the retry: GNU answers
@@ -1132,6 +1179,12 @@ fn read_responses(
             return Ok(ReplyOutcome::WindowSystemUnsupported);
         }
         line.clear();
+    }
+
+    // GNU emacsclient.c:2353-2354 finishes the last unquoted line for both
+    // -print and -print-nonl. Quiet does not suppress values; -u does above.
+    if !*skip_line_feed && stdout_allows_final_line_feed() {
+        let _ = writeln!(out);
     }
 
     if ok {
