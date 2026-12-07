@@ -435,6 +435,14 @@ pub trait WindowDisplayContextExt {
         current: &WindowDisplaySnapshotFreshness,
     ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
 
+    fn fresh_scroll_carried_snapshot_for_motion(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+        current: &WindowDisplaySnapshotFreshness,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
+
     fn retained_position_rows_fresh_ignoring_point(
         &self,
         frame_id: FrameId,
@@ -442,7 +450,6 @@ pub trait WindowDisplayContextExt {
         buffer_id: BufferId,
         current: &WindowDisplaySnapshotFreshness,
     ) -> bool;
-
     fn gnu_window_accuracy(
         &self,
         frame_id: FrameId,
@@ -1293,6 +1300,33 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         let snapshot = frame.shared_scroll_carried_snapshot(window_id)?;
         let recorded = snapshot.layout_freshness.as_ref()?;
         matches(&snapshot, recorded).then_some(snapshot)
+    }
+
+    fn fresh_scroll_carried_snapshot_for_motion(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+        current: &WindowDisplaySnapshotFreshness,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
+        let frame = self.frame_manager().get(frame_id)?;
+        let snapshot = frame.shared_scroll_carried_snapshot(window_id)?;
+        let recorded = snapshot.layout_freshness.as_ref()?;
+        let point_affects_body_geometry = point_move_affects_body_geometry(self, buffer_id, true);
+        let mut not_walked_lacks_display_when = None;
+        let allow_ignore_point = !point_affects_body_geometry
+            && snapshot_display_when_allows_point_ignore(
+                self,
+                buffer_id,
+                snapshot.display_when_status,
+                &mut not_walked_lacks_display_when,
+            );
+        let fresh = if allow_ignore_point {
+            same_viewport_rows_ignoring_point(recorded, current)
+        } else {
+            recorded.same_viewport_rows(current)
+        };
+        fresh.then_some(snapshot)
     }
 
     fn retained_position_rows_fresh_ignoring_point(

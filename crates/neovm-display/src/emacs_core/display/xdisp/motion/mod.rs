@@ -1226,7 +1226,7 @@ fn vertical_motion_on_rows(
     } else {
         target_idx as i64 - current_idx as i64
     };
-    if request.goal_column.is_some() && !snapshot.content_kind.has_points() {
+    if request.goal_column.is_some() && !snapshot.row_has_points(rows.at(target_idx).row) {
         let Some(viewport_anchor) = rows.first().and_then(|r| r.start_buffer_pos) else {
             return RowMotion::NeedsPoints;
         };

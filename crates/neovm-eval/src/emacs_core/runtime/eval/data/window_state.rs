@@ -1468,6 +1468,20 @@ pub enum SnapshotDisplayWhenStatus {
     HasSitesOrUnknown,
 }
 
+impl SnapshotDisplayWhenStatus {
+    /// Combine provenance when splicing rows from multiple snapshots into a
+    /// carried viewport snapshot: `NoSites` holds only when every contributing
+    /// snapshot settled `NoSites`.
+    #[inline]
+    pub const fn combine_for_splice(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::HasSitesOrUnknown, _) | (_, Self::HasSitesOrUnknown) => Self::HasSitesOrUnknown,
+            (Self::NoSites, Self::NoSites) => Self::NoSites,
+            _ => Self::NotWalked,
+        }
+    }
+}
+
 /// Per-row metrics from the last redisplay of a window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DisplayRowSnapshot {
@@ -3534,6 +3548,11 @@ pub struct WindowDisplaySnapshot {
     /// invisible run even though the run itself emits no drawn glyphs. Empty
     /// (zero heap allocation) for walks that skip no invisible spans.
     pub invisible_entry_starts: Vec<LispCharPos1>,
+    /// For a spliced scroll-carried snapshot combining geometry-only prefix
+    /// rows with `FullPresentation` suffix rows, the first row index whose
+    /// `points` were preserved verbatim from a `FullPresentation` source.
+    /// When `content_kind.has_points()` is true, every row has points.
+    pub full_points_from_row: Option<i64>,
     /// Numeric matrix facts produced with this snapshot. Only the retained
     /// accepted output is current-matrix state; a query snapshot has no
     /// publication authority. Immutable Arc data is safe for concurrent readers.
@@ -4784,6 +4803,14 @@ impl WindowDisplaySnapshotFreshness {
 }
 
 impl WindowDisplaySnapshot {
+    /// Whether this snapshot carries complete per-character display points for
+    /// `row` (either because the whole snapshot has points, or because `row`
+    /// belongs to a spliced `FullPresentation` suffix).
+    #[inline]
+    pub fn row_has_points(&self, row: i64) -> bool {
+        self.content_kind.has_points()
+            || self.full_points_from_row.is_some_and(|start| row >= start)
+    }
     /// Iterate canonical source order without materializing shared row cells.
     pub fn iter_points(&self) -> impl ExactSizeIterator<Item = DisplayPointSnapshot> + '_ {
         super::point_rows::WindowDisplayPointIter::new(&self.points, self.point_rows.as_ref())
@@ -5446,6 +5473,7 @@ impl PartialEq for WindowDisplaySnapshot {
             && self.layout_freshness == other.layout_freshness
             && self.display_when_status == other.display_when_status
             && self.invisible_entry_starts == other.invisible_entry_starts
+            && self.full_points_from_row == other.full_points_from_row
             && self.window_end_record == other.window_end_record
             && self.content_kind == other.content_kind
             && self.posn_matrix == other.posn_matrix
@@ -5482,6 +5510,7 @@ impl Default for WindowDisplaySnapshot {
             layout_freshness: None,
             display_when_status: SnapshotDisplayWhenStatus::NotWalked,
             invisible_entry_starts: Vec::new(),
+            full_points_from_row: None,
             posn_matrix: None,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode: None,

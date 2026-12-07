@@ -1211,7 +1211,14 @@ fn finish_eob_scroll_check(
     accessible_end: LispCharPos1,
     end_rows: &SnapshotTextRows<'_>,
 ) -> Result<Option<ScrollPlan>, Flow> {
-    if let Some((first, last)) = end_rows.first().zip(end_rows.last())
+    let first = end_rows.first();
+    let last_visible = first.and_then(|first| {
+        end_rows
+            .iter()
+            .take_while(|row| row.y - first.y - hidden_top < height)
+            .last()
+    });
+    if let Some((first, last)) = first.zip(last_visible)
         && last.end_buffer_pos == Some(accessible_end)
     {
         let top = last.y - first.y - hidden_top;
@@ -1463,9 +1470,16 @@ pub(super) fn build_spliced_carried_snapshot<'a>(
     rows: impl IntoIterator<Item = (&'a WindowDisplaySnapshot, &'a DisplayRowSnapshot, i64)>,
 ) -> WindowDisplaySnapshot {
     let mut spliced_rows = Vec::new();
+    let mut spliced_body_rows = Vec::new();
     let mut spliced_points = Vec::new();
     let mut last_eob_motion = base.eob_overlay_motion;
     let mut content_kind = base.content_kind;
+    let mut combined_display_when: Option<crate::window::SnapshotDisplayWhenStatus> = None;
+    let mut full_points_start: Option<i64> = None;
+    let plain_top_chrome = base.header_line_height == 0 && base.tab_line_height == 0;
+    let preserve_regions = base.regions_materialized
+        && plain_top_chrome
+        && base.display_strings == crate::window::PresentedWindowDisplayStrings::default();
     for (idx, (source_snap, row, top)) in rows.into_iter().enumerate() {
         let new_row_idx = idx as i64;
         let dy = top.saturating_sub(row.y);
@@ -1473,31 +1487,81 @@ pub(super) fn build_spliced_carried_snapshot<'a>(
         cloned_row.row = new_row_idx;
         cloned_row.y = top;
         spliced_rows.push(cloned_row);
+        if preserve_regions {
+            spliced_body_rows.push(crate::window::PresentedBodyRowSnapshot {
+                output_row: new_row_idx,
+                body_row: new_row_idx,
+                body_y: top,
+            });
+        }
         content_kind = content_kind.combine_for_splice(source_snap.content_kind);
-        if content_kind.has_points() {
+        combined_display_when = Some(match combined_display_when {
+            Some(prev) => prev.combine_for_splice(source_snap.display_when_status),
+            None => source_snap.display_when_status,
+        });
+        if source_snap.row_has_points(row.row) {
+            if full_points_start.is_none() {
+                full_points_start = Some(new_row_idx);
+            }
             for mut pt in source_snap.iter_row_points(row.row) {
                 pt.row = new_row_idx;
                 pt.y = pt.y.saturating_add(dy);
                 spliced_points.push(pt);
             }
+        } else {
+            // Only a contiguous suffix of rows with complete points can be
+            // indexed via `full_points_from_row`.
+            full_points_start = None;
+            spliced_points.clear();
         }
         last_eob_motion = source_snap.eob_overlay_motion;
     }
-    if content_kind.has_points() {
+    let full_points_from_row = if content_kind.has_points() {
         spliced_points.sort_by_key(|pt| pt.buffer_pos);
+        None
+    } else if full_points_start.is_some() {
+        spliced_points.sort_by_key(|pt| pt.buffer_pos);
+        full_points_start
     } else {
         spliced_points.clear();
-    }
+        None
+    };
     WindowDisplaySnapshot {
         window_id,
         content_kind,
+        cell_origin: base.cell_origin,
+        regions: if preserve_regions {
+            base.regions
+        } else {
+            crate::window::PresentedWindowRegions::default()
+        },
+        regions_materialized: preserve_regions,
+        body_rows: spliced_body_rows,
         text_area_left_offset: base.text_area_left_offset,
+        mode_line_height: if preserve_regions {
+            base.mode_line_height
+        } else {
+            0
+        },
+        header_line_height: if preserve_regions {
+            base.header_line_height
+        } else {
+            0
+        },
+        tab_line_height: if preserve_regions {
+            base.tab_line_height
+        } else {
+            0
+        },
         points: spliced_points,
         rows: spliced_rows,
         eob_overlay_motion: last_eob_motion,
+        trailing_newline_ascent: base.trailing_newline_ascent,
         line_number_cols: base.line_number_cols,
         line_number_row_capacity: base.line_number_row_capacity,
         buffer_modiff: base.buffer_modiff,
+        display_when_status: combined_display_when.unwrap_or_default(),
+        full_points_from_row,
         ..WindowDisplaySnapshot::default()
     }
 }
@@ -1784,8 +1848,15 @@ fn resolve_candidate_point_from_spliced_snapshots(
             let entry = &entries[idx];
             entry.top >= margin && entry.top + entry.row.height <= height - margin
         });
+        let carried_prefix = (!entries.is_empty()).then(|| {
+            build_spliced_carried_snapshot(
+                window_id,
+                snapshot,
+                entries.iter().map(|e| (e.snapshot, e.row, e.top)),
+            )
+        });
         if point_in_known_visible && preserve != PreservePoint::Always {
-            return Some((CandidatePointResolution::Resolved(point), None));
+            return Some((CandidatePointResolution::Resolved(point), carried_prefix));
         }
         // Only decide without measuring the newly exposed bottom strip when
         // `point` cannot possibly land inside that unmeasured strip.
@@ -1810,14 +1881,14 @@ fn resolve_candidate_point_from_spliced_snapshots(
                 .unwrap_or(first);
             return Some((
                 resolve_goal_x_candidate(target.snapshot, target.row, target.top, goal.x),
-                None,
+                carried_prefix,
             ));
         }
         if point < new_start || delta >= 0 {
             return first
                 .row
                 .start_buffer_pos
-                .map(|pos| (CandidatePointResolution::Resolved(pos), None));
+                .map(|pos| (CandidatePointResolution::Resolved(pos), carried_prefix));
         }
         return None;
     }
@@ -1912,12 +1983,16 @@ fn resolve_candidate_point_from_spliced_snapshots(
         return None;
     }
     let current_base_y = rows[0].y;
+    let mut lookahead_rows = Vec::new();
     for row in rows.iter() {
         let top = exposed_height.saturating_add(row.y - current_base_y);
-        if top >= height {
+        if top < height {
+            entries.push(CandidateRow { row, top, snapshot });
+        } else if lookahead_rows.len() < 2 {
+            lookahead_rows.push(CandidateRow { row, top, snapshot });
+        } else {
             break;
         }
-        entries.push(CandidateRow { row, top, snapshot });
     }
     let last = entries.last()?;
     if last.top + last.row.height < height && last.row.end_buffer_pos != Some(accessible.end_lisp())
@@ -1927,7 +2002,10 @@ fn resolve_candidate_point_from_spliced_snapshots(
     let carried = build_spliced_carried_snapshot(
         window_id,
         snapshot,
-        entries.iter().map(|e| (e.snapshot, e.row, e.top)),
+        entries
+            .iter()
+            .chain(lookahead_rows.iter())
+            .map(|e| (e.snapshot, e.row, e.top)),
     );
     Some((
         select_candidate_point(
