@@ -11,14 +11,14 @@ use super::super::{
     BOOTSTRAP_CORE_FEATURES, BootstrapDisplayConfig, DumpImageKind, EarlyCliAction, FontSizing,
     FrontendKind, Interactivity, PrimaryFrame, PrimaryWindowDisplayHost, PrimaryWindowSize,
     RuntimeMode, StartupOptions, adopt_existing_primary_gui_frame, bootstrap_buffers,
-    bootstrap_frame_metrics, bootstrap_frame_metrics_for_font_sizing,
-    bootstrap_frame_metrics_for_frontend, bootstrap_gui_display_config,
+    bootstrap_frame_metrics, bootstrap_frame_metrics_for_font_sizing, bootstrap_gui_display_config,
     bootstrap_tty_display_config, classify_early_cli_action, configure_gnu_startup_state,
     gui_frame_font_scale_from_observation, load_neomacs_gui_term_layer, parse_startup_options,
     publish_gui_frame, raw_dump_loadup_invocation, raw_loadup_command_line,
     render_fingerprint_text, render_help_text, render_startup_image_error, render_version_text,
     run_gnu_startup, runtime_mode_from_program_name, source_bootstrap_loadup_invocation,
-    startup_dimensions, sync_live_gui_frame_titles, sync_selected_gui_chrome_state,
+    startup_dimensions_for_gui, startup_dimensions_for_tty, sync_live_gui_frame_titles,
+    sync_selected_gui_chrome_state,
 };
 #[cfg(feature = "video")]
 use neomacs_display_protocol::VideoId;
@@ -7742,7 +7742,8 @@ fn bootstrap_buffers_seed_frame_with_renderer_metrics() {
 #[test]
 fn startup_dimensions_gui_matches_gnu_default_text_grid() {
     let metrics = bootstrap_frame_metrics();
-    let (width, height) = startup_dimensions(FrontendKind::Gui, metrics, false, false);
+    let default_display = gui_display_identity();
+    let (width, height) = startup_dimensions_for_gui(metrics, &default_display);
     // GNU's default GUI frame is an 80x36 text grid, minibuffer included
     // (frame.c gui_figure_window_size). The requested window reserves the
     // scroll bar + both 8px fringes on the sides and the menu + tool bars on
@@ -7767,6 +7768,18 @@ fn startup_dimensions_gui_matches_gnu_default_text_grid() {
         height,
         (36.0 * metrics.char_height + top_chrome).round() as u32
     );
+
+    // An observed connection scroll-bar width (e.g. macOS 26 NSScroller = 17)
+    // routes through the same `startup_dimensions_for_gui` path.
+    let observed = neomacs_display_protocol::GraphicalDisplayIdentity::named(
+        neomacs_display_protocol::GraphicalBackend::Cocoa,
+        "cocoa-observed-17",
+    )
+    .expect("display identity");
+    observed.observe_default_scroll_bar_width_px(17);
+    let (observed_width, observed_height) = startup_dimensions_for_gui(metrics, &observed);
+    assert_eq!(observed_width, width + 1);
+    assert_eq!(observed_height, height);
 }
 
 #[test]
@@ -7827,23 +7840,15 @@ fn per_display_default_scroll_bar_width_is_isolated_between_connections() {
 
 #[test]
 fn startup_dimensions_noninteractive_tty_matches_gnu_initial_frame() {
-    let metrics = bootstrap_frame_metrics_for_frontend(FrontendKind::Tty);
-    assert_eq!(
-        startup_dimensions(FrontendKind::Tty, metrics, true, false),
-        (80, 25)
-    );
+    assert_eq!(startup_dimensions_for_tty(true, false), (80, 25));
 }
 
 #[test]
 fn startup_dimensions_daemon_skips_the_initial_tty_fatal_checks() {
-    let metrics = bootstrap_frame_metrics_for_frontend(FrontendKind::Tty);
     assert!(!initial_tty_fatal_checks_apply(false, true));
     assert!(!initial_tty_fatal_checks_apply(true, false));
     assert!(initial_tty_fatal_checks_apply(false, false));
-    assert_eq!(
-        startup_dimensions(FrontendKind::Tty, metrics, false, true),
-        (80, 25)
-    );
+    assert_eq!(startup_dimensions_for_tty(false, true), (80, 25));
 }
 
 #[test]

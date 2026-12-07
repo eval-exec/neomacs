@@ -23,11 +23,13 @@
          (unless (and (> (frame-char-width) 0) (> (frame-char-height) 0)
                       (fontp (face-attribute 'default :font)))
            (error "Initial frame has no opened default font"))
-         ;; GNU has no system-monospace preference subscription on these hosts.
+         ;; GNU defines `font-get-system-font' / `font-get-system-normal-font'
+         ;; only where xsettings.c (X11/Linux) or haikufont.c is built, never
+         ;; on macOS (NS) or Windows (w32).
          (when (memq system-type '(darwin windows-nt))
-           (unless (and (null (font-get-system-font))
-                        (null (font-get-system-normal-font)))
-             (error "Platform fallback was exposed as a system preference")))
+           (unless (and (not (fboundp 'font-get-system-font))
+                        (not (fboundp 'font-get-system-normal-font)))
+             (error "System font preference subrs must not be bound on %S" system-type)))
          (let ((old-height (frame-native-height))
                (deadline (+ (float-time) 12)))
            (set-frame-width nil 91)

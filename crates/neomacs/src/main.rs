@@ -1073,10 +1073,16 @@ impl BootstrapDisplayConfig {
     }
 }
 
+/// Authoritative initial window sizing for GUI frames, always routing
+/// through the graphical connection's `GraphicalDisplayIdentity` so the
+/// requested width agrees with `frame_config_scroll_bar_width`.
 fn startup_dimensions_for_gui(
     frame_metrics: BootstrapFrameMetrics,
-    scroll_bar_width_px: u32,
+    display: &neomacs_display_protocol::GraphicalDisplayIdentity,
 ) -> (u32, u32) {
+    let scroll_bar_width_px = display
+        .default_scroll_bar_width_px()
+        .unwrap_or(neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX);
     // GNU gui_figure_window_size (frame.c) seeds the first GUI frame from
     // an 80x36 text grid, then adds the scroll bar, fringes, menu bar and
     // tool bar *outside* that text area. The window we request here is later
@@ -1119,42 +1125,29 @@ fn startup_dimensions_for_gui(
     (width.max(200), height.max(100))
 }
 
-fn startup_dimensions(
-    frontend: FrontendKind,
-    frame_metrics: BootstrapFrameMetrics,
-    noninteractive: bool,
-    daemon: bool,
-) -> (u32, u32) {
-    match frontend {
-        FrontendKind::Gui => startup_dimensions_for_gui(
-            frame_metrics,
-            neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX,
-        ),
-        FrontendKind::Tty => {
-            // GNU `make_frame` seeds the initial non-window frame with total
-            // size 80x25. A daemon never reaches `init_tty`
-            // (`dispnew.c:7222-7237`), so it uses that seed too.
-            if !tty_init::initial_tty_fatal_checks_apply(noninteractive, daemon) {
-                return (80, 25);
-            }
-            // TTY frames use 1x1 character cells (GNU Emacs frame.c:1184-1185),
-            // so frame dimensions are in character cells, not pixels.
-            // GNU `init_tty` (term.c:4805-4814) replaces an ioctl side `<= 0`
-            // with termcap `co`/`li`, and `vfatal`s below 3×3. The initial
-            // terminal is the fatal call (dispnew.c:7348). `make-terminal-frame`
-            // does not use this size. The same call opens `/dev/tty` first
-            // and fatals if that open fails (term.c:4464-4470).
-            if let Some(diagnostic) = tty_init::initial_tty_open_failure() {
-                eprintln!("emacs: {diagnostic}");
-                std::process::exit(1);
-            }
-            match tty_init::initial_tty_startup_cells() {
-                Ok(cells) => cells,
-                Err(error) => {
-                    eprintln!("emacs: {error}");
-                    std::process::exit(1);
-                }
-            }
+fn startup_dimensions_for_tty(noninteractive: bool, daemon: bool) -> (u32, u32) {
+    // GNU `make_frame` seeds the initial non-window frame with total
+    // size 80x25. A daemon never reaches `init_tty`
+    // (`dispnew.c:7222-7237`), so it uses that seed too.
+    if !tty_init::initial_tty_fatal_checks_apply(noninteractive, daemon) {
+        return (80, 25);
+    }
+    // TTY frames use 1x1 character cells (GNU Emacs frame.c:1184-1185),
+    // so frame dimensions are in character cells, not pixels.
+    // GNU `init_tty` (term.c:4805-4814) replaces an ioctl side `<= 0`
+    // with termcap `co`/`li`, and `vfatal`s below 3×3. The initial
+    // terminal is the fatal call (dispnew.c:7348). `make-terminal-frame`
+    // does not use this size. The same call opens `/dev/tty` first
+    // and fatals if that open fails (term.c:4464-4470).
+    if let Some(diagnostic) = tty_init::initial_tty_open_failure() {
+        eprintln!("emacs: {diagnostic}");
+        std::process::exit(1);
+    }
+    match tty_init::initial_tty_startup_cells() {
+        Ok(cells) => cells,
+        Err(error) => {
+            eprintln!("emacs: {error}");
+            std::process::exit(1);
         }
     }
 }
@@ -2046,10 +2039,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let BootstrapDisplayKind::Gui { identity, .. } = &startup.display.kind else {
             return Err("initial GUI frame requires a graphical connection".into());
         };
-        let scroll_bar_width_px = identity
-            .default_scroll_bar_width_px()
-            .unwrap_or(neovm_core::window::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX);
-        let (width, height) = startup_dimensions_for_gui(font.metrics(), scroll_bar_width_px);
+        let (width, height) = startup_dimensions_for_gui(font.metrics(), identity);
         let selected = font.into_selected();
         let height_tenths = startup
             .display
@@ -6135,13 +6125,8 @@ pub unsafe fn run(mode: RuntimeMode) {
     let interactivity =
         Interactivity::from_noninteractive(startup.noninteractive || startup.daemon.is_some());
     let bootstrap_display = bootstrap_tty_display_config(interactivity);
-    let frame_metrics = BootstrapFrameMetrics::TTY;
-    let (width, height) = startup_dimensions(
-        startup.frontend,
-        frame_metrics,
-        startup.noninteractive,
-        startup.daemon.is_some(),
-    );
+    let (width, height) =
+        startup_dimensions_for_tty(startup.noninteractive, startup.daemon.is_some());
 
     // 2. Initialize the evaluator from the canonical bootstrap surface.
     //    GNU loads the dumped bootstrap image here, then lets the outer
@@ -6622,8 +6607,7 @@ mod batch_zygote_arg_tests {
 pub(crate) fn bootstrap_tty_batch_evaluator(evaluator: &mut Context) {
     let interactivity = Interactivity::from_noninteractive(true);
     let bootstrap_display = bootstrap_tty_display_config(interactivity);
-    let frame_metrics = BootstrapFrameMetrics::TTY;
-    let (width, height) = startup_dimensions(FrontendKind::Tty, frame_metrics, true, false);
+    let (width, height) = startup_dimensions_for_tty(true, false);
 
     evaluator.setup_thread_locals();
     reset_terminal_host();
@@ -7018,19 +7002,6 @@ fn bootstrap_frame_metrics_for_font_sizing(font_sizing: FontSizing) -> Bootstrap
         char_width: metrics.char_width.max(1.0),
         char_height: metrics.line_height.max(1.0),
         font_pixel_size,
-    }
-}
-
-#[cfg(test)]
-fn bootstrap_frame_metrics_for_frontend(frontend: FrontendKind) -> BootstrapFrameMetrics {
-    if frontend == FrontendKind::Tty {
-        BootstrapFrameMetrics {
-            char_width: 1.0,
-            char_height: 1.0,
-            font_pixel_size: 16.0,
-        }
-    } else {
-        bootstrap_frame_metrics()
     }
 }
 

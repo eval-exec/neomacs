@@ -168,3 +168,97 @@ fn macos_startup_frame_native_width_and_scroll_bar_match_gnu() {
     assert_eq!(neo.native_w, gnu.native_w, "frame-native-width\n{diag}");
     assert_eq!(neo.native_h, gnu.native_h, "frame-native-height\n{diag}");
 }
+
+#[test]
+fn macos_native_display_contract_matches_gnu_system_font_fboundp_and_resizes() {
+    let root = neomacs_infra::workspace_root();
+    let base = root.join(format!(
+        "target/neomacs-gui-tests/macos-native-display-contract-{}",
+        std::process::id()
+    ));
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+    assert!(
+        oracle.is_attested(),
+        "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+    );
+    let neomacs_bin = neo_binary(&root);
+
+    // 1. Live GNU 31.1 macos-ns oracle: font-get-system-font and
+    //    font-get-system-normal-font are xsettings.c (X11/Linux) / haikufont.c
+    //    only and must be unbound (nil) on macOS.
+    let fbound_dir = neomacs_gui_tests::fresh_artifact_dir(&base.join("gnu-fboundp"));
+    let fbound_script = fbound_dir.join("fboundp.el");
+    let fbound_out = fbound_dir.join("out.txt");
+    fs::write(
+        &fbound_script,
+        r#"(run-at-time 0.2 nil (lambda ()
+  (with-temp-file (getenv "NEOMACS_SYSFONT_FBOUNDP_OUT")
+    (insert (format "%S %S\n" (fboundp 'font-get-system-font) (fboundp 'font-get-system-normal-font))))
+  (kill-emacs 0)))"#,
+    )
+    .expect("write fboundp probe");
+    let gnu_res = GuiTestPlan::new(
+        GuiBackend::Macos,
+        &root,
+        &fbound_dir,
+        GuiScenario::new("gnu-sysfont-fboundp", &fbound_script),
+    )
+    .without_paint_proof()
+    .with_program(oracle.executable_path())
+    .with_args([
+        "-Q".to_string(),
+        "-l".to_string(),
+        fbound_script.display().to_string(),
+    ])
+    .with_env(
+        "NEOMACS_SYSFONT_FBOUNDP_OUT",
+        fbound_out.to_string_lossy().into_owned(),
+    )
+    .run_with(
+        &mut ProcessGuiCommandRunner,
+        GuiRunOptions::with_timeout(Duration::from_secs(30)),
+    )
+    .unwrap();
+    assert!(
+        !gnu_res.timed_out && gnu_res.exit_code == Some(0),
+        "{gnu_res:#?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&fbound_out).unwrap().trim(),
+        "nil nil",
+        "GNU 31.1 macos-ns must not bind font-get-system-font / font-get-system-normal-font"
+    );
+
+    // 2. Run the native-display-contract.el fixture on Neomacs (without
+    //    requiring locked-console PNG readback) to verify initial 80-col
+    //    geometry, unbound system-font predicates, 91-col resize, and font
+    //    height resize end to end.
+    let neo_dir = neomacs_gui_tests::fresh_artifact_dir(&base.join("neo-contract"));
+    let fixture = root.join("crates/neomacs-gui-tests/fixtures/native-display-contract.el");
+    let result = GuiTestPlan::new(
+        GuiBackend::Macos,
+        &root,
+        &neo_dir,
+        GuiScenario::new("native-display-contract", &fixture),
+    )
+    .without_paint_proof()
+    .with_program(neomacs_bin)
+    .run_with(
+        &mut ProcessGuiCommandRunner,
+        GuiRunOptions::with_timeout(Duration::from_secs(30)),
+    )
+    .unwrap();
+    let stdout = fs::read_to_string(&result.artifacts.stdout).unwrap_or_default();
+    let stderr = fs::read_to_string(&result.artifacts.stderr).unwrap_or_default();
+    assert!(
+        !result.timed_out && result.exit_code == Some(0),
+        "native-display-contract.el failed on macOS:\n{result:#?}\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let state: serde_json::Value =
+        serde_json::from_slice(&fs::read(&result.artifacts.gui_state).unwrap()).unwrap();
+    assert_eq!(state["columns"], 91);
+    assert_eq!(state["contract"], "native-display");
+    let snapshot: serde_json::Value =
+        serde_json::from_slice(&fs::read(&result.artifacts.frame_snapshot_json).unwrap()).unwrap();
+    assert!(snapshot.is_object());
+}

@@ -113,6 +113,8 @@ impl GraphicalDisplayIdentity {
     /// `[NSScroller scrollerWidthForControlSize:scrollerStyle:]`, GNU
     /// `src/nsterm.m:10586-10608` and `src/nsfns.m:2526-2542`).
     pub fn observe_default_scroll_bar_width_px(&self, width: u32) {
+        // Relaxed is sound because this store runs once in `finish_gui_connection`,
+        // before any frame exists and before startup publishes this identity.
         self.connection
             .default_scroll_bar_width_px
             .store(width, Ordering::Relaxed);
@@ -121,6 +123,7 @@ impl GraphicalDisplayIdentity {
     /// Native toolkit default scroll-bar thickness recorded for this graphical
     /// connection, if any.
     pub fn default_scroll_bar_width_px(&self) -> Option<u32> {
+        // Paired with the pre-publication store in `finish_gui_connection`.
         let width = self
             .connection
             .default_scroll_bar_width_px
