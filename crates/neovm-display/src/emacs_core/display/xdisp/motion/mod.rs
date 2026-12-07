@@ -689,9 +689,12 @@ pub(crate) fn resolve_with_snapshot_min_rows(
         {
             return Ok(Some((motion, None)));
         }
-        if let Some(snapshot) =
-            eval.fresh_viewport_or_scroll_carried_snapshot_for(frame_id, window_id, &current)
-        {
+        if let Some(snapshot) = eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(
+            frame_id,
+            window_id,
+            request.buffer,
+            &current,
+        ) {
             match vertical_motion_on_rows(&snapshot, request, accessible, wrap) {
                 RowMotion::Complete(motion) | RowMotion::AccessibleBoundary(motion) => {
                     return Ok(Some((motion, None)));

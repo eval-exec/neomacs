@@ -420,6 +420,14 @@ pub trait WindowDisplayContextExt {
         current: &WindowDisplaySnapshotFreshness,
     ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
 
+    fn fresh_viewport_or_scroll_carried_snapshot_for_motion(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+        current: &WindowDisplaySnapshotFreshness,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>>;
+
     fn gnu_window_accuracy(
         &self,
         frame_id: FrameId,
@@ -1215,6 +1223,52 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         let snapshot = frame.shared_scroll_carried_snapshot(window_id)?;
         let recorded = snapshot.layout_freshness.as_ref()?;
         recorded.same_viewport_rows(current).then_some(snapshot)
+    }
+
+    fn fresh_viewport_or_scroll_carried_snapshot_for_motion(
+        &self,
+        frame_id: FrameId,
+        window_id: WindowId,
+        buffer_id: BufferId,
+        current: &WindowDisplaySnapshotFreshness,
+    ) -> Option<std::sync::Arc<WindowDisplaySnapshot>> {
+        let point_affects_geometry = self.edit.buffers.get(buffer_id).map_or(true, |buffer| {
+            // `display-line-numbers` can alter gutter width/height when
+            // point moves (relative/visual counts or current-line face).
+            let has_line_numbers = self
+                .variable_value_in_buffer_inline(Some(buffer), WellKnown::DisplayLineNumbers.id())
+                .is_some_and(|value| !value.is_nil());
+            // GNU `composition_valid_p` / `valid_static_composition_at`
+            // uncomposes a static `composition` property when point enters
+            // its interior.
+            has_line_numbers
+                || buffer.text_props_has_property_anywhere(Value::from_sym_id(
+                    WellKnown::Composition.id(),
+                ))
+        });
+        let matches = |recorded: &WindowDisplaySnapshotFreshness| {
+            if point_affects_geometry {
+                recorded.same_viewport_rows(current)
+            } else {
+                recorded.same_viewport_rows_ignoring_point(current)
+            }
+        };
+        let frame = self.frame_manager().get(frame_id)?;
+        if let Some(snapshot) = frame.shared_redisplay_snapshot(window_id) {
+            let fresh = if let Some(recorded) = &snapshot.layout_freshness {
+                matches(recorded)
+            } else {
+                snapshot
+                    .buffer_modiff
+                    .is_none_or(|recorded_modiff| recorded_modiff == current.buffer.modified_tick)
+            };
+            if fresh {
+                return Some(snapshot);
+            }
+        }
+        let snapshot = frame.shared_scroll_carried_snapshot(window_id)?;
+        let recorded = snapshot.layout_freshness.as_ref()?;
+        matches(recorded).then_some(snapshot)
     }
 }
 

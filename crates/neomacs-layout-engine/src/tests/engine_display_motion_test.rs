@@ -8053,3 +8053,125 @@ fn gui_scroll_preserve_x_and_next_line_on_long_wrapped_line_avoids_pos1_rewalk_2
         "scroll-down + vm FullPresentation row work must stay bounded to viewport (got {down_full_rows} rows): {down_queries:?}"
     );
 }
+
+/// GH #840 Wave 3 (W3-3a): `line-move-visual` (`next-line`) calls
+/// `vertical-motion` twice per command, moving `window.point` between the two
+/// calls while the viewport rows are completely unchanged.
+/// Reusing the fresh viewport snapshot across bare `window.point` moves must
+/// settle `vertical-motion` with ZERO synchronous layout queries when neither
+/// `display-line-numbers` nor static `composition` text properties are active,
+/// while still failing closed (re-querying) when either guard is active.
+#[test]
+fn vertical_motion_after_point_move_reuses_fresh_viewport_snapshot_zero_queries() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (mut eval, frame, _window) = position_query_fixture("", 640, 360);
+    eval.eval_str(
+        r##"(progn
+             (erase-buffer)
+             (setq truncate-lines nil
+                   mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   display-line-numbers nil)
+             (let ((i 0))
+               (while (< i 40)
+                 (insert (format "line-%02d: The quick brown fox jumps over the lazy dog.\n" i))
+                 (setq i (1+ i))))
+             (goto-char (point-min))
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"##,
+    )
+    .expect("setup 40-line viewport buffer");
+
+    let query_count = Arc::new(AtomicUsize::new(0));
+    let query_count_cb = Arc::clone(&query_count);
+    let mut query_engine = LayoutEngine::new();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        query_count_cb.fetch_add(1, Ordering::Relaxed);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install counting gui layout query");
+
+    let mut display = LayoutEngine::new();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+
+    // Simulate 10 `line-move-visual` steps inside the visible viewport:
+    // each step moves point (and window-point) and runs `vertical-motion`
+    // without a fresh redisplay in between.
+    let mut visited_lines = Vec::new();
+    for _ in 0..10 {
+        let moved = eval
+            .eval_str(
+                "(let ((noninteractive nil))
+                   (vertical-motion 0)
+                   (set-window-point nil (point))
+                   (let ((n (vertical-motion 1)))
+                     (set-window-point nil (point))
+                     (list n (line-number-at-pos))))",
+            )
+            .expect("vertical-motion after point move");
+        visited_lines.push(neovm_core::emacs_core::print::print_value(&moved));
+    }
+    assert_eq!(
+        visited_lines,
+        (2..=11).map(|n| format!("(1 {n})")).collect::<Vec<_>>(),
+        "vertical-motion must advance one line per step"
+    );
+    assert_eq!(
+        query_count.load(Ordering::Relaxed),
+        0,
+        "vertical-motion inside a fresh viewport after bare window.point changes must run 0 layout queries"
+    );
+
+    // Guard 1: when `display-line-numbers` is active, point movement can
+    // alter line-number gutter width/height, so we MUST fail closed and re-query.
+    eval.eval_str("(set (make-local-variable 'display-line-numbers) 'visual)")
+        .expect("enable visual display-line-numbers");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+    eval.eval_str(
+        "(let ((noninteractive nil))
+           (forward-char 1)
+           (set-window-point nil (point))
+           (vertical-motion 1))",
+    )
+    .expect("vertical-motion with display-line-numbers visual");
+    assert!(
+        query_count.load(Ordering::Relaxed) >= 1,
+        "display-line-numbers active must fail closed and re-query after point move"
+    );
+
+    // Guard 2: when a static `composition` text property is present anywhere
+    // in the buffer, moving point into its interior can uncompose it, so we
+    // MUST fail closed and re-query.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'display-line-numbers) nil)
+           (goto-char (point-min))
+           (compose-region-internal 1 5 \"X\")
+           (set-window-point nil (point-min)))",
+    )
+    .expect("install static composition property");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+    eval.eval_str(
+        "(let ((noninteractive nil))
+           (goto-char 3)
+           (set-window-point nil 3)
+           (vertical-motion 1))",
+    )
+    .expect("vertical-motion with static composition property");
+    assert!(
+        query_count.load(Ordering::Relaxed) >= 1,
+        "buffer with static composition property must fail closed and re-query after point move"
+    );
+}
