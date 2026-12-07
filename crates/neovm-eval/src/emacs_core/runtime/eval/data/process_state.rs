@@ -1610,7 +1610,8 @@ pub enum NetworkSocketOption {
 pub enum NetworkSocketType {
     Stream,
     // Kept on Windows for the internal UDP backend; public availability is
-    // determined by NETWORK_PROCESS_CAPABILITIES, as in GNU process.c.
+    // guarded by NETWORK_PROCESS_CAPABILITIES before Lisp reaches dispatch,
+    // as in GNU process.c and Windows BROKEN_DATAGRAM_SOCKETS.
     Datagram,
     #[cfg(unix)]
     Seqpacket,

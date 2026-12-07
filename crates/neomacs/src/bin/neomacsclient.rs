@@ -1,9 +1,11 @@
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{CStr, OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
-use std::path::{Path, PathBuf};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::process::{self, Command};
 use std::time::Duration;
 
@@ -419,7 +421,14 @@ fn run_client(prog: &str, options: Options) -> Result<(), ClientError> {
         run_unix_client(prog, options)
     }
 
-    #[cfg(not(unix))]
+    // Native GNU Windows has no local-socket branch and tries the implicit
+    // server file (emacsclient.c:1710-1718).
+    #[cfg(windows)]
+    {
+        run_tcp_client(prog, options, "server")
+    }
+
+    #[cfg(not(any(unix, windows)))]
     {
         Err(ClientError::Message(format!(
             "{prog}: local socket mode is unsupported on this platform; use --server-file"
@@ -500,9 +509,19 @@ fn run_unix_client(prog: &str, options: Options) -> Result<(), ClientError> {
 fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(), ClientError> {
     let config = match read_tcp_server_config(server_file) {
         Ok(config) => config,
-        Err(err) => return fail_or_alternate(prog, &options, &err).map_err(ClientError::Message),
+        Err(TcpConfigError::Unavailable(message)) => {
+            return fail_or_alternate(prog, &options, &message).map_err(ClientError::Message);
+        }
+        Err(TcpConfigError::InvalidConfiguration) => {
+            return Err(ClientError::GnuFatal("invalid configuration info".into()));
+        }
+        Err(TcpConfigError::AuthenticationRead) => {
+            return Err(ClientError::GnuFatal(
+                "cannot read authentication info".into(),
+            ));
+        }
     };
-    let mut stream = match TcpStream::connect((&*config.host, config.port)) {
+    let mut stream = match TcpStream::connect(SocketAddrV4::new(config.host, config.port)) {
         Ok(stream) => stream,
         Err(err) => {
             return fail_or_alternate(
@@ -575,80 +594,127 @@ fn run_tcp_client(prog: &str, options: Options, server_file: &str) -> Result<(),
 const AUTH_KEY_LENGTH: usize = 64;
 
 struct TcpServerConfig {
-    host: String,
+    host: Ipv4Addr,
     port: u16,
     auth_key: [u8; AUTH_KEY_LENGTH],
 }
 
-fn read_tcp_server_config(server_file: &str) -> Result<TcpServerConfig, String> {
-    let path = resolve_tcp_server_file(server_file)
-        .ok_or_else(|| format!("can't find server file: {server_file}"))?;
-    let contents = fs::read(&path)
-        .map_err(|err| format!("cannot read server file {}: {err}", path.display()))?;
-    let (header, authentication) = match contents.iter().position(|byte| *byte == b'\n') {
-        Some(newline) => (&contents[..newline], &contents[newline + 1..]),
-        None => (contents.as_slice(), &[][..]),
-    };
-    let endpoint = std::str::from_utf8(header)
-        .ok()
-        .and_then(|line| line.split_whitespace().next())
-        .ok_or_else(|| format!("invalid server file: {}", path.display()))?;
-    let (host, port) = endpoint
-        .rsplit_once(':')
-        .ok_or_else(|| format!("invalid server address in {}", path.display()))?;
-    let port = port
-        .parse::<u16>()
-        .map_err(|_| format!("invalid server port in {}", path.display()))?;
-    // GNU get_server_config uses fread(AUTH_KEY_LENGTH) after the header:
-    // authentication is exactly 64 bytes, regardless of later file contents.
-    let auth_key = authentication
-        .get(..AUTH_KEY_LENGTH)
-        .and_then(|bytes| bytes.try_into().ok())
-        .ok_or_else(|| format!("cannot read authentication info from {}", path.display()))?;
+/// Only an unavailable configuration can fall through to the alternate editor.
+/// GNU exits directly for malformed headers and short keys (emacsclient.c:
+/// 1022-1045), before set_tcp_socket returns to the fallback policy.
+enum TcpConfigError {
+    Unavailable(String),
+    InvalidConfiguration,
+    AuthenticationRead,
+}
 
+fn read_tcp_server_config(server_file: &str) -> Result<TcpServerConfig, TcpConfigError> {
+    let file = open_tcp_server_file(server_file).ok_or_else(|| {
+        TcpConfigError::Unavailable(format!("can't find server file: {server_file}"))
+    })?;
+    let mut reader = BufReader::new(file);
+    let mut header = Vec::new();
+    reader
+        .read_until(b'\n', &mut header)
+        .map_err(|_| TcpConfigError::InvalidConfiguration)?;
+    // getline consumes the entire byte line, but strchr sees only the prefix
+    // before its first NUL. Neither operation requires UTF-8.
+    let visible = header
+        .iter()
+        .position(|byte| *byte == 0)
+        .unwrap_or(header.len());
+    let colon = header[..visible]
+        .iter()
+        .position(|byte| *byte == b':')
+        .ok_or(TcpConfigError::InvalidConfiguration)?;
+    header[colon] = 0;
+    header.push(0);
+    // SAFETY: the port suffix ends in the NUL appended above. GNU uses atoi,
+    // including its leading whitespace/sign, suffix and u16 conversion rules.
+    let port = unsafe { libc::atoi(header[colon + 1..].as_ptr().cast()) } as u16;
+    let mut auth_key = [0; AUTH_KEY_LENGTH];
+    reader
+        .read_exact(&mut auth_key)
+        .map_err(|_| TcpConfigError::AuthenticationRead)?;
+    let host = CStr::from_bytes_with_nul(&header[..=colon])
+        .map_err(|_| TcpConfigError::InvalidConfiguration)?;
+    let host = tcp_config_ipv4_address(host)
+        .map_err(|err| TcpConfigError::Unavailable(format!("cannot initialize socket: {err}")))?;
     Ok(TcpServerConfig {
-        host: host.to_string(),
+        host,
         port,
         auth_key,
     })
 }
 
-fn resolve_tcp_server_file(server_file: &str) -> Option<PathBuf> {
+#[cfg(not(windows))]
+fn tcp_config_ipv4_address(host: &CStr) -> io::Result<Ipv4Addr> {
+    unsafe extern "C" {
+        fn inet_addr(address: *const libc::c_char) -> u32;
+    }
+    // SAFETY: the byte header was split by replacing its first visible colon
+    // with NUL. inet_addr reads that terminated host without retaining it.
+    let address = unsafe { inet_addr(host.as_ptr().cast()) };
+    Ok(Ipv4Addr::from(address.to_ne_bytes()))
+}
+
+#[cfg(windows)]
+fn tcp_config_ipv4_address(host: &CStr) -> io::Result<Ipv4Addr> {
+    use windows_sys::Win32::Networking::WinSock::{WSACleanup, WSADATA, WSAStartup, inet_addr};
+    let mut data = std::mem::MaybeUninit::<WSADATA>::uninit();
+    // SAFETY: WSAStartup writes this correctly sized WSADATA. Its return value
+    // is the error code; no WSAGetLastError call is needed.
+    let status = unsafe { WSAStartup(0x0202, data.as_mut_ptr()) };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status));
+    }
+    // SAFETY: the host is NUL-terminated, Winsock is initialized, and these
+    // synchronous calls retain no pointer or socket. Release exactly the
+    // startup reference acquired here; std's later TcpStream owns its own.
+    let address = unsafe {
+        let address = inet_addr(host.as_ptr().cast());
+        WSACleanup();
+        address
+    };
+    Ok(Ipv4Addr::from(address.to_ne_bytes()))
+}
+
+fn open_tcp_server_file(server_file: &str) -> Option<fs::File> {
     let path = Path::new(server_file);
     if path.is_absolute() {
-        return path.exists().then(|| path.to_path_buf());
+        return fs::File::open(path).ok();
     }
+    let home = env::var_os("HOME");
+    let xdg = env::var_os("XDG_CONFIG_HOME");
+    let config = open_tcp_server_file_in(home.as_deref(), xdg.as_deref(), server_file);
+    #[cfg(windows)]
+    let config = config.or_else(|| {
+        let appdata = env::var_os("APPDATA");
+        open_tcp_server_file_in(appdata.as_deref(), xdg.as_deref(), server_file)
+    });
+    config
+}
 
-    if let Some(home) = env::var_os("HOME") {
-        let emacs_d = PathBuf::from(&home)
-            .join(".emacs.d")
-            .join("server")
-            .join(server_file);
-        if emacs_d.exists() {
-            return Some(emacs_d);
-        }
+/// GNU open_config (emacsclient.c:969-998), called first for HOME, then on
+/// Windows for APPDATA if neither HOME/XDG candidate could be opened.
+fn open_tcp_server_file_in(
+    home: Option<&OsStr>,
+    xdg: Option<&OsStr>,
+    name: &str,
+) -> Option<fs::File> {
+    let open = |root: &OsStr, suffix: &str| {
+        let mut path = root.to_os_string();
+        path.push(suffix);
+        path.push(name);
+        fs::File::open(path).ok()
+    };
+    if let Some(file) = home.and_then(|home| open(home, "/.emacs.d/server/")) {
+        return Some(file);
     }
-
-    if let Some(xdg) = env::var_os("XDG_CONFIG_HOME") {
-        let xdg_path = PathBuf::from(xdg)
-            .join("emacs")
-            .join("server")
-            .join(server_file);
-        if xdg_path.exists() {
-            return Some(xdg_path);
-        }
-    } else if let Some(home) = env::var_os("HOME") {
-        let config_path = PathBuf::from(home)
-            .join(".config")
-            .join("emacs")
-            .join("server")
-            .join(server_file);
-        if config_path.exists() {
-            return Some(config_path);
-        }
+    match xdg {
+        Some(xdg) => open(xdg, "/emacs/server/"),
+        None => home.and_then(|home| open(home, "/.config/emacs/server/")),
     }
-
-    None
 }
 
 #[cfg(unix)]

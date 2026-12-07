@@ -212,3 +212,64 @@ jobs:
         run: >-
           cargo nextest run -p neovm-core --no-default-features
           -E 'test(disabled_build_exposes_only_gnu_capability_probes)'
+
+  windows-network-server:
+    name: Windows TCP server and native client lifecycle
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      CARGO_TERM_COLOR: never
+      RUST_BACKTRACE: 1
+      RUST_LOG: warn
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/install-build-deps
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-file-notify-ert-windows-msvc-x86_64
+          cache-shared-key: windows-msvc-x86_64-release-fast
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          install-nextest: true
+
+      # Compile first: a later Cargo build can replace the patched editor and
+      # invalidate its matching dump. Execute the saved test binaries afterward.
+      - name: Compile server and client integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo nextest list --locked -p neovm-core --cargo-profile release-fast --lib --list-type binaries-only --message-format json > "$RUNNER_TEMP/network-core-binaries.json"
+          cargo nextest list --locked -p neomacs --cargo-profile release-fast --features release-pdump-tests --test neomacs_integration --list-type binaries-only --message-format json > "$RUNNER_TEMP/network-client-binaries.json"
+          cargo metadata --locked --format-version 1 --features neomacs/release-pdump-tests > "$RUNNER_TEMP/network-cargo.json"
+
+      - name: Build matching fresh Windows runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask fresh-build --profile release-fast
+          sha256sum target/release-fast/neomacs.exe target/release-fast/neomacsclient.exe target/release-fast/neomacs.pdump | tee network-runtime.sha256
+
+      - name: Test server.el Windows defaults and authentication file
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo nextest run --binaries-metadata "$RUNNER_TEMP/network-core-binaries.json" --cargo-metadata "$RUNNER_TEMP/network-cargo.json" -E 'test(windows_server_el_defaults_to_tcp_without_a_local_socket_directory) | test(server_el_tcp_start_writes_authentication_file_and_reports_running)' --no-tests=fail 2>&1 | tee nextest-network-server.txt
+          grep -E 'Summary \[.*\] 2 tests run:' nextest-network-server.txt
+
+      - name: Test native client discovery, authentication and real server exchange
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NEOMACS_GUI_TEST_BINARY="$(pwd -W)/target/release-fast/neomacs.exe"
+          cargo nextest run --binaries-metadata "$RUNNER_TEMP/network-client-binaries.json" --cargo-metadata "$RUNNER_TEMP/network-cargo.json" -E 'test(real_tcp_server_auth_file_accepts_native_client_eval) | test(neomacsclient_sends_gnu_auth_for_tcp_server_file) | test(neomacsclient_tcp_config_) | test(neomacsclient_windows_tcp_config_)' --no-tests=fail 2>&1 | tee nextest-network-client.txt
+          grep -E 'Summary \[.*\] 6 tests run:' nextest-network-client.txt
+          sha256sum --check network-runtime.sha256 | tee network-runtime-after.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows-network-server-lifecycle
+          path: |
+            nextest-network-*.txt
+            network-runtime.sha256
+            network-runtime-after.txt
+            target/release-fast/neomacs.fresh-build-stamp
