@@ -202,13 +202,28 @@ fn initialized_redisplay_test_frame(
         .initial = false;
 
     super::super::frame_layout::install_window_layout_query_fn(&mut eval);
-    let initial = super::super::frame_layout::layout_frame_display_state(
-        &mut eval,
-        frame_id,
-        super::super::frame_layout::FrameLayoutPurpose::Redisplay,
-    )
-    .expect("initial layout");
-    let _ = initial.discard(&mut eval);
+    // Run the initial layout through `redisplay_with_force(true)` so the
+    // startup `windows_or_buffers_changed` (`PendingScope::All`) obligation is
+    // cleared just like GNU's initial `(redisplay t)` (`src/xdisp.c:18158`).
+    // Leaving `PendingScope::All` uncleared causes subsequent single-window
+    // `(set-window-start selected-window POS)` tests to spuriously trigger GNU
+    // Call site 1 (`src/xdisp.c:20575-20580`, `windows_or_buffers_changed != 0`),
+    // whereas GNU `wset_redisplay` (`src/xdisp.c:870-876`) does NOT raise
+    // `windows_or_buffers_changed` for the selected window.
+    eval.redisplay_fn = Some(neovm_core::emacs_core::eval::redisplay_painting(
+        move |eval| {
+            let initial = super::super::frame_layout::layout_frame_display_state(
+                eval,
+                frame_id,
+                super::super::frame_layout::FrameLayoutPurpose::Redisplay,
+            )
+            .expect("initial layout");
+            let _ = initial.discard(eval);
+        },
+    ));
+    eval.redisplay_with_force(true)
+        .expect("initial settled redisplay");
+    eval.redisplay_fn = None;
     (eval, buffer_id, frame_id, window_id)
 }
 
@@ -557,10 +572,19 @@ fn scroll_hook_window_tree_mutation_restarts_the_frame_plan() {
             .as_fixnum(),
         Some(1)
     );
-    let expected_start = eval
+    // `"scroll hook topology fixture\n"` is 29 chars × 300 lines (point-max = 8701),
+    // so `neomacs-topology-resume-start = (- (point-max) 5) = 8696` sits mid-line
+    // on line 300 (`8672..8701`). Because `(select-window w2)` and
+    // `(delete-window-internal w1)` set `windows_or_buffers_changed != 0`, GNU's
+    // Call site 1 (`compute_window_start_on_continuation_line`, `src/xdisp.c:20575-20580`)
+    // rereads the hook-written `8696` on restart and snaps it to line 300's BOL `8672`
+    // (attested GNU 31.1 `a360712c9d` linux-gtk3:
+    // `(row2-exact :resume-start 8696 :hook-count 1 :hook-starts (117) :final-ws 8672 :final-pt 8696)`).
+    let expected_mid_line = eval
         .eval_str("neomacs-topology-resume-start")
         .expect("hook-selected resume start")
         .as_fixnum();
+    assert_eq!(expected_mid_line, Some(8696));
     assert_eq!(
         eval.eval_form(Value::list(vec![
             Value::symbol("window-start"),
@@ -568,8 +592,8 @@ fn scroll_hook_window_tree_mutation_restarts_the_frame_plan() {
         ]))
         .expect("post-hook surviving window start")
         .as_fixnum(),
-        expected_start,
-        "GNU rereads the hook-updated start before reacting to the topology mutation"
+        Some(8672),
+        "GNU rereads the hook-updated mid-line start (8696) and snaps it to BOL (8672) on topology mutation"
     );
     assert!(
         redisplay
