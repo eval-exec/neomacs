@@ -3567,6 +3567,21 @@ pub(super) fn apply_network_socket_options(
     Ok(())
 }
 
+fn apply_server_socket_options(
+    socket: &Socket,
+    options: &[NetworkSocketOptionSpec],
+) -> Result<(), Flow> {
+    apply_network_socket_options(socket, options)?;
+    // GNU process.c applies the implicit server default after caller options,
+    // with a separate report_file_error action and an empty NAME tail.
+    if !network_socket_options_include(options, NetworkSocketOption::Reuseaddr) {
+        socket.set_reuse_address(true).map_err(|err| {
+            network_socket_io_error("Cannot set reuse option on server socket", err)
+        })?;
+    }
+    Ok(())
+}
+
 pub(super) fn apply_network_socket_option_to_process(
     proc: &mut Process,
     spec: NetworkSocketOptionSpec,
@@ -3647,7 +3662,7 @@ pub(super) fn bind_tcp_listener_socket(
 ) -> Result<TcpListener, Flow> {
     let socket = Socket::new(tcp_socket_domain(addr), Type::STREAM, Some(Protocol::TCP))
         .map_err(|err| network_socket_io_error("Cannot create server socket", err))?;
-    apply_network_socket_options(&socket, options)?;
+    apply_server_socket_options(&socket, options)?;
     let sock_addr = SockAddr::from(addr);
     socket
         .bind(&sock_addr)
@@ -3726,13 +3741,17 @@ pub(super) fn start_pending_tcp_stream_connect(
     Ok(PendingNetworkConnectStart::Failed(last_error_code))
 }
 
-pub(super) fn bind_udp_socket(
+pub(super) fn bind_udp_server_socket(
     addr: SocketAddr,
     options: &[NetworkSocketOptionSpec],
 ) -> Result<UdpSocket, Flow> {
     let socket = Socket::new(tcp_socket_domain(addr), Type::DGRAM, Some(Protocol::UDP))
         .map_err(|err| network_socket_io_error("Cannot create datagram socket", err))?;
-    apply_network_socket_options(&socket, options)?;
+    apply_server_socket_options(&socket, options)?;
+    bind_udp_socket(socket, addr)
+}
+
+fn bind_udp_socket(socket: Socket, addr: SocketAddr) -> Result<UdpSocket, Flow> {
     let sock_addr = SockAddr::from(addr);
     socket
         .bind(&sock_addr)
@@ -3768,7 +3787,11 @@ pub(super) fn bind_udp_client_socket(
     remote: SocketAddr,
     options: &[NetworkSocketOptionSpec],
 ) -> Result<UdpSocket, Flow> {
-    bind_udp_socket(udp_unspecified_addr_for(remote), options)
+    let addr = udp_unspecified_addr_for(remote);
+    let socket = Socket::new(tcp_socket_domain(addr), Type::DGRAM, Some(Protocol::UDP))
+        .map_err(|err| network_socket_io_error("Cannot create datagram socket", err))?;
+    apply_network_socket_options(&socket, options)?;
+    bind_udp_socket(socket, addr)
 }
 
 pub(super) fn network_socket_type_addrinfo_socktype(socket_type: NetworkSocketType) -> i32 {
@@ -3919,7 +3942,7 @@ pub(super) fn nowait_tcp_immediate_addrs(
     family_matches.then_some(vec![SocketAddr::new(ip, port)])
 }
 
-pub(super) fn bind_udp_socket_host(
+pub(super) fn bind_udp_server_socket_host(
     host: &str,
     service: &str,
     family: NetworkProcessFamily,
@@ -3927,7 +3950,7 @@ pub(super) fn bind_udp_socket_host(
 ) -> Result<UdpSocket, Flow> {
     let mut last_error = None;
     for addr in resolve_network_socket_addrs(host, service, family, NetworkSocketType::Datagram)? {
-        match bind_udp_socket(addr, options) {
+        match bind_udp_server_socket(addr, options) {
             Ok(socket) => return Ok(socket),
             Err(err) => last_error = Some(err),
         }
@@ -4003,20 +4026,6 @@ pub(super) fn connect_tcp_stream_host(
             vec![Value::string("make client process failed")],
         )
     }))
-}
-
-pub(super) fn tcp_server_socket_options(
-    options: &[NetworkSocketOptionSpec],
-) -> Vec<NetworkSocketOptionSpec> {
-    let mut effective = options.to_vec();
-    if !network_socket_options_include(&effective, NetworkSocketOption::Reuseaddr) {
-        effective.push(NetworkSocketOptionSpec {
-            keyword: ProcessKeyword::Reuseaddr,
-            option: NetworkSocketOption::Reuseaddr,
-            value: Value::T,
-        });
-    }
-    effective
 }
 
 #[cfg(unix)]
