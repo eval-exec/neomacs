@@ -417,7 +417,10 @@ fn opened_font_has_char_matches_list_candidates_for_identity_across_ci_fonts() {
         }
     }
     assert!(verified_non_vf > 0, "expected non-VF fonts in CI catalog");
-    let _ = verified_vf_fix;
+    assert!(
+        verified_vf_fix > 0,
+        "expected at least one variable-font named instance in CI catalog to verify VF reuse fix"
+    );
 
     // 4. `advance_catalog_generation` invalidates `opened_charsets`: re-running
     //    re-snapshots each unique `(file, selector)` once, then 0 on repeat.
@@ -631,6 +634,123 @@ fn coretext_opened_font_has_char_matches_list_candidates_for_identity() {
 
     backend.advance_catalog_generation();
     assert!(backend.opened_font_has_char(&matched, 'A'));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn coretext_variable_family_single_char_and_opened_has_char_match_unfiltered() {
+    use super::FontBackend as _;
+
+    let mut backend = super::CoreTextBackend::default();
+
+    // Find a real macOS system variable-font family (not Menlo): prefer
+    // well-known Apple VF families first, then scan available families.
+    let probe_families: Vec<super::FontFamilyName> = ["Skia", "SF Pro", "New York", "SF Compact"]
+        .into_iter()
+        .filter_map(super::FontFamilyName::new)
+        .chain(backend.list_families())
+        .collect();
+
+    let mut chosen_family = None;
+    let mut chosen_vf_candidates = Vec::new();
+    for family in probe_families {
+        let base_query = super::FontCandidateQuery {
+            scope: super::FontCandidateScope::Family(family.clone()),
+            required: super::RequiredFontCoverage::Any,
+            charset_ranges: Vec::new(),
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: neovm_core::face::FontSlant::Normal,
+            requested_width: neovm_core::face::FontWidth::Normal,
+            direction: super::TextDirection::LeftToRight,
+        };
+        let all = backend.candidates_for_query_uncached(&base_query);
+        let vf_instances: Vec<_> = all
+            .into_iter()
+            .filter(|candidate| !candidate.matched.identity.variation_coords.is_empty())
+            .collect();
+        if !vf_instances.is_empty() {
+            chosen_family = Some(family);
+            chosen_vf_candidates = vf_instances;
+            break;
+        }
+    }
+
+    let family = chosen_family.expect("expected at least one macOS system variable-font family");
+    assert!(
+        !chosen_vf_candidates.is_empty(),
+        "expected named VF instances for {}",
+        family.as_str()
+    );
+
+    // 1. `Family + Character` fast path must retain the exact same candidate
+    //    identities (including every VF named instance) and order as the
+    //    unfiltered `CoverageFilter` path.
+    for ch in ['A', 'é', '中', '\u{0378}'] {
+        let query = super::FontCandidateQuery {
+            scope: super::FontCandidateScope::Family(family.clone()),
+            required: super::RequiredFontCoverage::Character(ch),
+            charset_ranges: Vec::new(),
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: neovm_core::face::FontSlant::Normal,
+            requested_width: neovm_core::face::FontWidth::Normal,
+            direction: super::TextDirection::for_char(ch),
+        };
+        let fast_ids: Vec<_> = backend
+            .list_candidates(&query)
+            .into_iter()
+            .map(|c| c.matched.identity)
+            .collect();
+        let unfiltered_ids: Vec<_> = backend
+            .candidates_for_query_uncached(&query)
+            .into_iter()
+            .map(|c| c.matched.identity)
+            .collect();
+        assert_eq!(
+            fast_ids,
+            unfiltered_ids,
+            "CoreText Family+Character fast path diverged from unfiltered CoreText on VF family {} for U+{:04X}",
+            family.as_str(),
+            u32::from(ch)
+        );
+    }
+
+    // 2. Clear caches so `opened_font_has_char` must open directly via
+    //    `font_coverage_bitmap` (without prior `list_family_base_candidates`
+    //    seeding) and verify parity with `list_candidates_for_identity` on a
+    //    finalized VF named instance.
+    backend.advance_catalog_generation();
+    let finalized_vf = chosen_vf_candidates
+        .into_iter()
+        .find_map(|candidate| backend.finalize_match(candidate.matched))
+        .expect("finalized macOS VF named instance");
+    for ch in ['A', ' ', 'é', '中', '\u{0378}'] {
+        let fast = backend.opened_font_has_char(&finalized_vf, ch);
+        let old_path = backend
+            .list_candidates_for_identity(
+                &super::FontCandidateQuery {
+                    scope: super::FontCandidateScope::Family(family.clone()),
+                    required: super::RequiredFontCoverage::Character(ch),
+                    charset_ranges: Vec::new(),
+                    languages: Vec::new(),
+                    requested_weight: finalized_vf.weight().unwrap_or(400),
+                    requested_slant: finalized_vf.slant(),
+                    requested_width: neovm_core::face::FontWidth::Normal,
+                    direction: super::TextDirection::for_char(ch),
+                },
+                &finalized_vf.identity,
+            )
+            .iter()
+            .any(|candidate| candidate.matched.identity == finalized_vf.identity);
+        assert_eq!(
+            fast,
+            old_path,
+            "CoreText opened_font_has_char disagreed on VF named instance {} for U+{:04X}",
+            finalized_vf.identity.stable_key,
+            u32::from(ch)
+        );
+    }
 }
 
 #[cfg(windows)]

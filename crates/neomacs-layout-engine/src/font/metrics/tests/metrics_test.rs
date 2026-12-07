@@ -7249,9 +7249,11 @@ fn notdef_shortcut_caches_uncovered_cjk_but_bypasses_unicode_spaces_and_decompos
         .with_fontset(88_613, 1, 1);
 
     // Warm `notdef_fallback_cache` with uncovered CJK Extension H chars (not
-    // covered by the bundled standard catalog) on `cached_svc`.
+    // covered by the bundled standard catalog) on `cached_svc`, and verify the
+    // cached notdef width matches a fresh uncached service bit-for-bit.
     let w_cjk_1 = cached_svc.char_width_for_realized_face('\u{31350}', selection);
     let w_cjk_2 = cached_svc.char_width_for_realized_face('\u{31351}', selection);
+    let w_cjk_fresh = fresh_svc.char_width_for_realized_face('\u{31351}', selection);
     assert!(
         !cached_svc.notdef_fallback_cache.is_empty(),
         "uncovered CJK Extension H must populate notdef_fallback_cache"
@@ -7260,6 +7262,11 @@ fn notdef_shortcut_caches_uncovered_cjk_but_bypasses_unicode_spaces_and_decompos
         w_cjk_1.to_bits(),
         w_cjk_2.to_bits(),
         "cached uncovered CJK Extension H must share exact notdef width"
+    );
+    assert_eq!(
+        w_cjk_2.to_bits(),
+        w_cjk_fresh.to_bits(),
+        "cached CJK notdef width ({w_cjk_2}) must match a fresh uncached service ({w_cjk_fresh})"
     );
 
     // Unicode spaces and precomposed Vietnamese characters must bypass

@@ -14,10 +14,14 @@
 //!    cold-scroll **median** relative to same-run steady-state scroll median
 //!    and GNU's cold-scroll median (no `max` assertions and no absolute floor).
 //! 2. `vf_fallback_reuse_font_at_matches_gnu_gui_x11`: pins a hermetic
-//!    `FONTCONFIG_FILE` with `DejaVu Sans Mono` + `Noto Sans CJK` variable
-//!    font (named instances) and asserts exact `font-at` family + weight
-//!    parity with live GNU Emacs 31.1 across initial and scrolled CJK lines
-//!    after the VF fallback has been opened and reused via `opened_font_has_char`.
+//!    `FONTCONFIG_FILE` with `Hack` (frame monospace Regular/Bold/Italic),
+//!    `DejaVu Sans Mono Bold Oblique` (higher-scoring `'bold-italic` fallback
+//!    `Y` covering `U+1D02` only), and `Noto Sans` variable font (upright
+//!    non-default `wght=700` bold named instance `X` covering both `U+1D00`
+//!    and `U+1D02`). Proves on live GNU Emacs 31.1 and Neomacs that `Y` wins
+//!    fresh selection for `U+1D02` alone, while opening `X` on `U+1D00` first
+//!    causes `U+1D02` to reuse `X` via `opened_font_has_char` instead of
+//!    falling back to `Y`.
 #![cfg(target_os = "linux")]
 
 use neomacs_gui_tests::{
@@ -409,14 +413,24 @@ fn cjk_scroll_redisplay_stays_bounded_against_gnu_gui_x11() {
     assert_median_bounds(&gnu, &neo);
 }
 
-/// Hermetic GNU 31.1 VERIFY `font-at` oracle for variable-font named-instance
-/// fallback reuse (`#612` / GNU `fontset_find_font` + `font_has_char`):
-/// `DejaVu Sans Mono` covers ASCII/Latin only; `Noto Sans Devanagari` (a
-/// single-family variable font with named instances) supplies Devanagari
-/// (`U+0915..=U+0939`). Opening the VF named instance on the first Devanagari
-/// character and reusing it via `opened_font_has_char` on subsequent
-/// Devanagari characters not covered by named families must produce the exact
-/// same `(family, weight)` as GNU Emacs 31.1.
+/// Hermetic two-font GNU 31.1 VERIFY `font-at` oracle for variable-font
+/// named-instance fallback reuse (`#612` / GNU `fontset_find_font` +
+/// `font_has_char`):
+/// - Frame default font: `Hack` (Regular/Bold/Italic) covers ASCII, neither
+///   `U+1D00` (`ᴀ`) nor `U+1D02` (`ᴂ`).
+/// - Font `Y`: `DejaVu Sans Mono Bold Oblique` covers `U+1D02` (`B`), does NOT
+///   cover `U+1D00` (`A`), and strictly outscores upright `Noto Sans` on
+///   `'bold-italic` fresh selection.
+/// - VF `X`: `Noto Sans` variable font (non-default `wght=700` bold named
+///   instance, upright only) covers BOTH `U+1D00` (`A`) and `U+1D02` (`B`).
+///
+/// Two fresh-session sub-probes distinguish genuine VF reuse from fresh
+/// selection:
+/// 1. `B-only` (`U+1D02` alone, `'bold-italic`): both GNU and Neomacs pick `Y`
+///    (`DejaVu Sans Mono:bold:oblique`), proving `Y` outscores `X`.
+/// 2. `A-then-B` (`U+1D00` then `U+1D02`, `'bold-italic`): `A` opens non-default
+///    VF named instance `X` (`Noto Sans:bold:normal`), and `B` must **reuse**
+///    VF `X` (matching GNU `font_has_char`) rather than falling through to `Y`.
 #[test]
 fn vf_fallback_reuse_font_at_matches_gnu_gui_x11() {
     let root = neomacs_infra::workspace_root();
@@ -426,12 +440,12 @@ fn vf_fallback_reuse_font_at_matches_gnu_gui_x11() {
     fs::create_dir_all(&fonts_dir).unwrap();
 
     let dejavu = neomacs_test_fonts::dejavu_2_37();
-    let devanagari_vf = neomacs_test_fonts::noto_sans_devanagari_variable();
     for src in [
-        dejavu.mono_regular(),
-        dejavu.mono_bold(),
-        dejavu.sans_regular(),
-        devanagari_vf,
+        neomacs_test_fonts::hack_regular_3_003(),
+        neomacs_test_fonts::hack_bold_3_003(),
+        neomacs_test_fonts::hack_italic_3_003(),
+        dejavu.mono_bold_oblique(),
+        neomacs_test_fonts::noto_sans_variable(),
     ] {
         let name = src.file_name().expect("font filename");
         fs::copy(src, fonts_dir.join(name)).unwrap();
@@ -445,8 +459,8 @@ fn vf_fallback_reuse_font_at_matches_gnu_gui_x11() {
              <fontconfig>\n\
                <dir>{}</dir>\n\
                <cachedir>{}</cachedir>\n\
-               <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>\n\
-               <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>\n\
+               <alias><family>monospace</family><prefer><family>Hack</family></prefer></alias>\n\
+               <alias><family>sans-serif</family><prefer><family>Noto Sans</family></prefer></alias>\n\
              </fontconfig>\n",
             fonts_dir.display(),
             artifacts.join("fc-cache").display(),
@@ -454,33 +468,30 @@ fn vf_fallback_reuse_font_at_matches_gnu_gui_x11() {
     )
     .unwrap();
 
-    const VF_PROBE_EL: &str = r##";;; -*- lexical-binding: t -*-
+    const VF_PROBE_B_ONLY_EL: &str = r##";;; -*- lexical-binding: t -*-
 (defun gh612-vf-font-at (pos)
   (let ((f (ignore-errors (font-at pos))))
     (if (fontp f)
-        (format "%s:%s"
+        (format "%s:%s:%s"
                 (or (font-get f :family) "unknown")
-                (or (font-get f :weight) "unknown"))
+                (or (font-get f :weight) "unknown")
+                (or (font-get f :slant) "unknown"))
       "nil")))
 
 (defun gh612-vf-run ()
-  (let ((buf (get-buffer-create "*gh612-vf*"))
+  (set-fontset-font nil (cons #x1D00 #x1D0F) (font-spec :registry "iso10646-1"))
+  (let ((buf (get-buffer-create "*gh612-vf-b*"))
         (out (getenv "NEOMACS_COMMIT_RESULT_FILE")))
     (with-current-buffer buf
       (erase-buffer)
-      (insert "ASCII prefix\n")
-      ;; First Devanagari char opens the variable-font named instance fallback.
-      ;; Subsequent distinct Devanagari chars are uncovered by DejaVu Sans Mono
-      ;; and exercise `reuse_opened` -> `opened_font_has_char` on the VF instance.
-      (insert "क ख ग घ च छ ज झ ट ठ ड ढ\n")
+      (insert (propertize (concat "A\n" (string #x1D02) "\n") 'face 'bold-italic))
       (goto-char (point-min)))
     (switch-to-buffer buf)
     (redisplay t)
-    (let ((samples nil))
-      (dolist (pos '(1 14 16 18 20 22 24))
-        (push (cons pos (gh612-vf-font-at pos)) samples))
+    (let ((samples (list (cons 1 (gh612-vf-font-at 1))
+                         (cons 3 (gh612-vf-font-at 3)))))
       (with-temp-file out
-        (dolist (entry (nreverse samples))
+        (dolist (entry samples)
           (insert (format "FONT-AT %d %s\n" (car entry) (cdr entry))))
         (insert "COMMIT-EDITING-PASS\n")))))
 
@@ -495,11 +506,55 @@ fn vf_fallback_reuse_font_at_matches_gnu_gui_x11() {
      (kill-emacs 0))))
 "##;
 
-    let run_probe = |label: &str, binary: &Path| -> Vec<(usize, String)> {
+    const VF_PROBE_A_THEN_B_EL: &str = r##";;; -*- lexical-binding: t -*-
+(defun gh612-vf-font-at (pos)
+  (let ((f (ignore-errors (font-at pos))))
+    (if (fontp f)
+        (format "%s:%s:%s"
+                (or (font-get f :family) "unknown")
+                (or (font-get f :weight) "unknown")
+                (or (font-get f :slant) "unknown"))
+      "nil")))
+
+(defun gh612-vf-run ()
+  (set-fontset-font nil (cons #x1D00 #x1D0F) (font-spec :registry "iso10646-1"))
+  (let ((buf (get-buffer-create "*gh612-vf-ab*"))
+        (out (getenv "NEOMACS_COMMIT_RESULT_FILE")))
+    (with-current-buffer buf
+      (erase-buffer)
+      ;; U+1D00 (A) is covered only by Noto Sans VF (X); U+1D02 (B) is covered
+      ;; by both Noto Sans VF (X) and higher-scoring DejaVu Sans Mono Oblique
+      ;; (Y). Opening X on A must cause B to reuse X.
+      (insert (propertize
+               (concat "A\n" (string #x1D00) "\n" (string #x1D02) "\n")
+               'face 'bold-italic))
+      (goto-char (point-min)))
+    (switch-to-buffer buf)
+    (redisplay t)
+    (let ((samples (list (cons 1 (gh612-vf-font-at 1))
+                         (cons 3 (gh612-vf-font-at 3))
+                         (cons 5 (gh612-vf-font-at 5)))))
+      (with-temp-file out
+        (dolist (entry samples)
+          (insert (format "FONT-AT %d %s\n" (car entry) (cdr entry))))
+        (insert "COMMIT-EDITING-PASS\n")))))
+
+(run-with-timer
+ 0.2 nil
+ (lambda ()
+   (unwind-protect
+       (condition-case err (gh612-vf-run)
+         (error
+          (with-temp-file (getenv "NEOMACS_COMMIT_RESULT_FILE")
+            (insert (format "ERROR: %S\n" err)))))
+     (kill-emacs 0))))
+"##;
+
+    let run_probe = |label: &str, binary: &Path, script: &str| -> Vec<(usize, String)> {
         let dir = artifacts.join(label);
         fs::create_dir_all(&dir).unwrap();
         let script_path = dir.join("vf-probe.el");
-        fs::write(&script_path, VF_PROBE_EL).unwrap();
+        fs::write(&script_path, script).unwrap();
         let result_path = dir.join("probe-result.txt");
         let session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
             .start_session(&dir.join("session"))
@@ -508,7 +563,7 @@ fn vf_fallback_reuse_font_at_matches_gnu_gui_x11() {
             GuiBackend::LinuxX11,
             &root,
             &dir,
-            GuiScenario::new("vf-fallback-reuse-font-at", &script_path),
+            GuiScenario::new(label, &script_path),
         )
         .without_paint_proof()
         .with_program(binary.to_path_buf())
@@ -560,26 +615,35 @@ fn vf_fallback_reuse_font_at_matches_gnu_gui_x11() {
     );
     let neo = neo_binary(&root);
 
-    let gnu_samples = run_probe("gnu", &oracle.executable_path());
-    let neo_samples = run_probe("neo", &neo);
+    // 1. Control (`B-only`): prove Y (`DejaVu Sans Mono:regular:oblique`)
+    //    strictly outscores VF X (`Noto Sans`) on fresh selection for U+1D02.
+    let gnu_b_only = run_probe("gnu-b-only", &oracle.executable_path(), VF_PROBE_B_ONLY_EL);
+    let neo_b_only = run_probe("neo-b-only", &neo, VF_PROBE_B_ONLY_EL);
+    assert_eq!(gnu_b_only.len(), 2, "gnu B-only samples: {gnu_b_only:?}");
+    assert!(
+        gnu_b_only[1].1.starts_with("DejaVu Sans Mono:"),
+        "expected Y (DejaVu Sans Mono Oblique) to win fresh selection for U+1D02 in GNU: {gnu_b_only:?}"
+    );
+    assert_eq!(
+        neo_b_only, gnu_b_only,
+        "fresh selection control (B-only) drifted from GNU 31.1: neo={neo_b_only:?} gnu={gnu_b_only:?}"
+    );
 
-    assert_eq!(
-        gnu_samples.len(),
-        7,
-        "expected 7 font-at samples: {gnu_samples:?}"
+    // 2. Reuse (`A-then-B`): opening VF X (`Noto Sans`) on U+1D00 must cause
+    //    U+1D02 to reuse VF X in both GNU and Neomacs instead of picking Y.
+    let gnu_ab = run_probe(
+        "gnu-a-then-b",
+        &oracle.executable_path(),
+        VF_PROBE_A_THEN_B_EL,
     );
+    let neo_ab = run_probe("neo-a-then-b", &neo, VF_PROBE_A_THEN_B_EL);
+    assert_eq!(gnu_ab.len(), 3, "gnu A-then-B samples: {gnu_ab:?}");
     assert!(
-        gnu_samples.iter().all(|(_, f)| f != "nil"),
-        "expected non-nil fonts in GNU: {gnu_samples:?}"
-    );
-    assert!(
-        gnu_samples[1..]
-            .iter()
-            .all(|(_, f)| f.contains("Devanagari")),
-        "expected Noto Sans Devanagari VF for Devanagari chars in GNU: {gnu_samples:?}"
+        gnu_ab[1].1.starts_with("Noto Sans:") && gnu_ab[2].1 == gnu_ab[1].1,
+        "expected GNU to open Noto Sans VF on U+1D00 and reuse it for U+1D02: {gnu_ab:?}"
     );
     assert_eq!(
-        neo_samples, gnu_samples,
-        "VF fallback reuse font-at (family:weight) drifted from GNU Emacs 31.1: neo={neo_samples:?} gnu={gnu_samples:?}"
+        neo_ab, gnu_ab,
+        "VF fallback reuse (A-then-B) drifted from GNU Emacs 31.1: neo={neo_ab:?} gnu={gnu_ab:?}"
     );
 }

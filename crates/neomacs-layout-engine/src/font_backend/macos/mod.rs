@@ -30,12 +30,24 @@ use std::sync::{Arc, Mutex};
 /// coordinates.
 type CoreTextCoverageKey = (Option<String>, u32, Option<String>);
 
+/// Cached face-index table for a local font file read by `CoreTextBackend`.
+///
+/// A single-face file (including single-file variable fonts like `Skia.ttf`
+/// whose named instances have distinct PostScript names) always maps every
+/// instance to face index `0`, independent of which PostScript name was queried
+/// first. Multi-face collections map each face's PostScript name to its index.
+#[derive(Debug)]
+enum CachedFileFaces {
+    SingleFace,
+    Collection(HashMap<String, u32>),
+}
+
 /// CoreText adapter for native macOS family matching and cascade fallback.
 #[derive(Debug, Default)]
 pub struct CoreTextBackend {
     catalog: catalog::CoreTextCatalogMonitor,
     native_assets: NativeFontAssetCache,
-    file_faces: Mutex<HashMap<PathBuf, HashMap<String, u32>>>,
+    file_faces: Mutex<HashMap<PathBuf, CachedFileFaces>>,
     /// Per-backend `CFCharacterSet` bitmap snapshots for opened fonts, keyed by
     /// `(file_path, file_face_index, postscript_name)` (without variation
     /// coords) and cleared on every catalog generation bump.
@@ -219,12 +231,91 @@ impl CoreTextBackend {
             requested_width: neovm_core::face::FontWidth::Normal,
             direction: super::TextDirection::LeftToRight,
         };
-        let candidates = self.candidates_for_identity(&base_query, None);
+        let mut candidates = Vec::new();
+        let mut coverage_entries = Vec::new();
+        for (raw, bitmap) in core_text_calls::candidates_with_coverage(&base_query) {
+            if let Some(built) = self.build_font_candidate(raw) {
+                let coverage_key: CoreTextCoverageKey = (
+                    built.matched.identity.file_path.clone(),
+                    built.matched.identity.file_face_index(),
+                    built.matched.identity.postscript_name.clone(),
+                );
+                coverage_entries.push((coverage_key, bitmap.map(Arc::new)));
+                candidates.push(built);
+            }
+        }
+        {
+            let mut opened = self
+                .opened_charsets
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for (coverage_key, bitmap) in coverage_entries {
+                opened.entry(coverage_key).or_insert(bitmap);
+            }
+        }
         self.family_candidates
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(key, candidates.clone());
         candidates
+    }
+
+    #[cfg(test)]
+    pub(crate) fn candidates_for_query_uncached(
+        &self,
+        query: &FontCandidateQuery,
+    ) -> Vec<FontCandidate> {
+        self.candidates_for_identity(query, None)
+    }
+
+    fn build_font_candidate(&self, candidate: core_text_calls::Candidate) -> Option<FontCandidate> {
+        let metadata = PlatformFontMetadata {
+            foundry: None,
+            family: candidate.family,
+            weight: Some(candidate.weight),
+            slant: candidate.slant,
+            width: Some(candidate.width),
+            spacing: Some(candidate.spacing),
+            design_metrics: None,
+            // CoreText is the authority for the macOS catalog. Every
+            // candidate it exposes is replayed as an outline/color
+            // font through its file or copied SFNT tables; unsupported
+            // legacy bitmap files never enter the candidate set.
+            size: super::PlatformFontSize::Scalable,
+        };
+        let file_face = candidate.path.as_ref().and_then(|path| {
+            self.file_face_index_for_postscript_name(path, &candidate.postscript_name)
+                .map(|face_index| (path.clone(), face_index))
+        });
+        let matched = if let Some((path, face_index)) = file_face {
+            PlatformFontCandidate::from_platform_file(
+                FontBackendKind::CoreText,
+                &path,
+                face_index,
+                Some(candidate.postscript_name),
+                candidate.variation_coords,
+                metadata,
+            )?
+        } else {
+            // A CoreText URL is only a usable cross-thread identity
+            // when its exact collection face can be proven. If the
+            // container is opaque to ttf-parser, retain the native
+            // identity and copy the selected face's SFNT tables after
+            // shared policy chooses it.
+            let stable_key = format!("coretext:{}#0", candidate.postscript_name);
+            PlatformFontCandidate {
+                identity: ResolvedFontIdentity::from_native_with_variations(
+                    FontBackendKind::CoreText,
+                    stable_key,
+                    0,
+                    Some(candidate.postscript_name),
+                    candidate.variation_coords,
+                ),
+                locator: PlatformFontCandidateLocator::Native,
+                metadata,
+            }
+        };
+        Some(FontCandidate { matched })
     }
 
     /// Enumerate candidates that can produce the requested stable key before
@@ -241,55 +332,7 @@ impl CoreTextBackend {
                 identity
                     .is_none_or(|identity| Self::candidate_may_match_identity(candidate, identity))
             })
-            .filter_map(|candidate| {
-                let metadata = PlatformFontMetadata {
-                    foundry: None,
-                    family: candidate.family,
-                    weight: Some(candidate.weight),
-                    slant: candidate.slant,
-                    width: Some(candidate.width),
-                    spacing: Some(candidate.spacing),
-                    design_metrics: None,
-                    // CoreText is the authority for the macOS catalog. Every
-                    // candidate it exposes is replayed as an outline/color
-                    // font through its file or copied SFNT tables; unsupported
-                    // legacy bitmap files never enter the candidate set.
-                    size: super::PlatformFontSize::Scalable,
-                };
-                let file_face = candidate.path.as_ref().and_then(|path| {
-                    self.file_face_index_for_postscript_name(path, &candidate.postscript_name)
-                        .map(|face_index| (path.clone(), face_index))
-                });
-                let matched = if let Some((path, face_index)) = file_face {
-                    PlatformFontCandidate::from_platform_file(
-                        FontBackendKind::CoreText,
-                        &path,
-                        face_index,
-                        Some(candidate.postscript_name),
-                        candidate.variation_coords,
-                        metadata,
-                    )?
-                } else {
-                    // A CoreText URL is only a usable cross-thread identity
-                    // when its exact collection face can be proven. If the
-                    // container is opaque to ttf-parser, retain the native
-                    // identity and copy the selected face's SFNT tables after
-                    // shared policy chooses it.
-                    let stable_key = format!("coretext:{}#0", candidate.postscript_name);
-                    PlatformFontCandidate {
-                        identity: ResolvedFontIdentity::from_native_with_variations(
-                            FontBackendKind::CoreText,
-                            stable_key,
-                            0,
-                            Some(candidate.postscript_name),
-                            candidate.variation_coords,
-                        ),
-                        locator: PlatformFontCandidateLocator::Native,
-                        metadata,
-                    }
-                };
-                Some(FontCandidate { matched })
-            })
+            .filter_map(|candidate| self.build_font_candidate(candidate))
             .collect()
     }
 
@@ -334,18 +377,21 @@ impl CoreTextBackend {
                 .file_faces
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(faces) = cache.get(path) {
-                return faces.get(postscript_name).copied();
+            if let Some(cached) = cache.get(path) {
+                return match cached {
+                    CachedFileFaces::SingleFace => Some(0),
+                    CachedFileFaces::Collection(faces) => faces.get(postscript_name).copied(),
+                };
             }
         }
 
         let data = std::fs::read(path).ok()?;
         let face_count = ttf_parser::fonts_in_collection(&data).unwrap_or(1);
-        let mut faces = HashMap::new();
-        if face_count == 1 {
+        let (cached, selected) = if face_count == 1 {
             ttf_parser::Face::parse(&data, 0).ok()?;
-            faces.insert(postscript_name.to_string(), 0);
+            (CachedFileFaces::SingleFace, Some(0))
         } else {
+            let mut faces = HashMap::new();
             for face_index in 0..face_count {
                 let name = ttf_parser::Face::parse(&data, face_index)
                     .ok()
@@ -362,12 +408,13 @@ impl CoreTextBackend {
                     faces.insert(name, face_index);
                 }
             }
-        }
-        let selected = faces.get(postscript_name).copied();
+            let selected = faces.get(postscript_name).copied();
+            (CachedFileFaces::Collection(faces), selected)
+        };
         self.file_faces
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(path.to_path_buf(), faces);
+            .insert(path.to_path_buf(), cached);
         selected
     }
 }
