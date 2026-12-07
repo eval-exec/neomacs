@@ -1429,6 +1429,28 @@ pub struct DisplayPointSnapshot {
     pub col: i64,
 }
 
+/// Result of the display `(when FORM . SPEC)` walk for a published snapshot.
+///
+/// Motion and position queries use this 3-state record to decide whether bare
+/// point movement can reuse retained rows without re-evaluating point-dependent
+/// `when` forms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SnapshotDisplayWhenStatus {
+    /// Snapshot was not produced by a settled `display_when` walk (for example,
+    /// synthetic test snapshots or structural/fallback walks). Callers may only
+    /// allow point-ignoring reuse if a conservative buffer source scan proves no
+    /// property, overlay string, variable, or alias can supply `(when ...)`.
+    #[default]
+    NotWalked,
+    /// The display walk settled `DisplayWhenRecord::NoSites`: no `(when ...)`
+    /// display spec was reached anywhere in the walked window.
+    NoSites,
+    /// The display walk saw at least one `(when ...)` site (`Known`) or
+    /// remained unsettled (`Unknown`). Point-ignoring reuse is ALWAYS denied; a
+    /// buffer property-name scan MUST NOT override this state.
+    HasSitesOrUnknown,
+}
+
 /// Per-row metrics from the last redisplay of a window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DisplayRowSnapshot {
@@ -3478,6 +3500,7 @@ pub struct WindowDisplaySnapshot {
     /// cannot leave query-visible layout stale. `None` is reserved for
     /// synthetic test fixtures that intentionally install trusted rows.
     pub layout_freshness: Option<WindowDisplaySnapshotFreshness>,
+    pub display_when_status: SnapshotDisplayWhenStatus,
     /// Numeric matrix facts produced with this snapshot. Only the retained
     /// accepted output is current-matrix state; a query snapshot has no
     /// publication authority. Immutable Arc data is safe for concurrent readers.
@@ -5394,6 +5417,7 @@ impl PartialEq for WindowDisplaySnapshot {
             && self.line_number_cols == other.line_number_cols
             && self.buffer_modiff == other.buffer_modiff
             && self.layout_freshness == other.layout_freshness
+            && self.display_when_status == other.display_when_status
             && self.window_end_record == other.window_end_record
             && self.content_kind == other.content_kind
             && self.posn_matrix == other.posn_matrix
@@ -5428,6 +5452,7 @@ impl Default for WindowDisplaySnapshot {
             line_number_row_capacity: 0,
             buffer_modiff: None,
             layout_freshness: None,
+            display_when_status: SnapshotDisplayWhenStatus::NotWalked,
             posn_matrix: None,
             #[cfg(any(test, feature = "redisplay-test-policy"))]
             test_posn_object_extent_mode: None,

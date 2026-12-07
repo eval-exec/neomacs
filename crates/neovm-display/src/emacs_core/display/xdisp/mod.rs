@@ -8073,10 +8073,19 @@ fn selected_line_pixel_height(
                 .map_or(point.height, |row| row.height),
         )
     };
-    if let Some(snapshot) = eval.fresh_window_display_snapshot(fid, wid, buffer_id)
-        && let Some(height) = row_height(snapshot)
+    if let Some(current) = eval.window_display_snapshot_freshness_at_live_point(fid, wid, buffer_id)
     {
-        return Ok(Some(height));
+        if let Some(snapshot) = eval.fresh_window_display_snapshot_for(fid, wid, &current)
+            && let Some(height) = row_height(snapshot)
+        {
+            return Ok(Some(height));
+        }
+        if let Some(snapshot) =
+            eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buffer_id, &current)
+            && let Some(height) = row_height(&snapshot)
+        {
+            return Ok(Some(height));
+        }
     }
     let measured = motion::screen_line_height_at(eval, fid, wid, buffer_id, pos)?;
     // The frame's line height answers only when no frontend can lay the
@@ -11592,8 +11601,12 @@ fn retained_rows_answer_for_live_window(
     let Some(buffer_id) = frame.find_window(wid).and_then(|window| window.buffer_id()) else {
         return Ok(true);
     };
+    let Some(current) = eval.window_display_snapshot_freshness_at_live_point(fid, wid, buffer_id)
+    else {
+        return Ok(false);
+    };
     if eval
-        .fresh_window_display_snapshot(fid, wid, buffer_id)
+        .fresh_window_display_snapshot_for(fid, wid, &current)
         .is_some()
     {
         return Ok(true);
@@ -11606,15 +11619,7 @@ fn retained_rows_answer_for_live_window(
     {
         return Ok(false);
     }
-    let Some(current) = eval.window_display_snapshot_freshness(fid, wid, buffer_id) else {
-        return Ok(false);
-    };
-    Ok(eval
-        .frame_manager()
-        .get(fid)
-        .and_then(|frame| frame.redisplay_snapshot(wid))
-        .and_then(|snapshot| snapshot.layout_freshness.as_ref())
-        .is_some_and(|recorded| recorded.same_position_rows_ignoring_point(&current)))
+    Ok(eval.retained_position_rows_fresh_ignoring_point(fid, wid, buffer_id, &current))
 }
 
 /// Whether line numbering is proven not to change geometry when point moves.

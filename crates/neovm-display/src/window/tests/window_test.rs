@@ -4654,6 +4654,7 @@ fn positions_left_of_a_rows_first_glyph_are_hidden_by_hscroll() {
             end_buffer_pos: Some(LispCharPos1::new(215)),
             truncated_end_buffer_pos: None,
             end_source: Default::default(),
+            leading_skip: crate::window::DisplayRowLeadingSkip::Hscroll,
             fringe: Default::default(),
         }],
         ..WindowDisplaySnapshot::default()
@@ -4674,6 +4675,57 @@ fn positions_left_of_a_rows_first_glyph_are_hidden_by_hscroll() {
             !snapshot.position_hidden_by_hscroll(LispCharPos1::new(pos)),
             "pos {pos}"
         );
+    }
+}
+
+/// A leading invisible prefix (not hscroll) is NOT hidden by hscroll:
+/// GNU `pos_visible_p` (`src/xdisp.c:1808-1813`) overshoots the invisible
+/// span to the row's first visible glyph.
+#[test]
+fn leading_invisible_prefix_resolves_to_first_visible_glyph() {
+    let glyph = |pos: i64, col: i64| DisplayPointSnapshot {
+        role: DisplayPointRole::Glyph,
+        buffer_pos: LispCharPos1::new(pos),
+        x: col,
+        y: 17,
+        width: 8,
+        height: 17,
+        row: 1,
+        col,
+    };
+    let points: Vec<DisplayPointSnapshot> = (0..4).map(|i| glyph(14007 + i, i)).collect();
+    let snapshot = WindowDisplaySnapshot {
+        point_rows: None,
+        window_id: WindowId(11),
+        points,
+        rows: vec![DisplayRowSnapshot {
+            row: 1,
+            y: 17,
+            height: 17,
+            extra_line_spacing: 0,
+            start_x: 0,
+            start_col: 0,
+            end_x: 32,
+            end_col: 4,
+            start_buffer_pos: Some(LispCharPos1::new(7)),
+            end_buffer_pos: Some(LispCharPos1::new(14010)),
+            truncated_end_buffer_pos: None,
+            end_source: Default::default(),
+            leading_skip: crate::window::DisplayRowLeadingSkip::Invisible,
+            fringe: Default::default(),
+        }],
+        ..WindowDisplaySnapshot::default()
+    };
+    for pos in [7, 100, 14006] {
+        assert!(
+            !snapshot.position_hidden_by_hscroll(LispCharPos1::new(pos)),
+            "pos {pos} is invisible, not hscrolled"
+        );
+        let resolved = snapshot
+            .point_for_buffer_pos(LispCharPos1::new(pos))
+            .unwrap_or_else(|| panic!("pos {pos} should resolve to first visible glyph"));
+        assert_eq!(resolved.buffer_pos, LispCharPos1::new(14007));
+        assert_eq!((resolved.x, resolved.y), (0, 17));
     }
 }
 
@@ -4728,5 +4780,213 @@ fn split_window_resets_new_leaf_glyph_matrix_row_scale() {
             .glyph_matrix_row_scale
             .row_scale(),
         std::num::NonZeroU32::MIN
+    );
+}
+
+#[test]
+fn display_row_leading_skip_none_default_is_neither_hscroll_nor_invisible() {
+    let glyph = |pos: i64, col: i64| DisplayPointSnapshot {
+        role: DisplayPointRole::Glyph,
+        buffer_pos: LispCharPos1::new(pos),
+        x: col * 8,
+        y: 0,
+        width: 8,
+        height: 17,
+        row: 0,
+        col,
+    };
+    let snapshot = WindowDisplaySnapshot {
+        point_rows: None,
+        window_id: WindowId(13),
+        points: vec![glyph(10, 0), glyph(11, 1)],
+        rows: vec![DisplayRowSnapshot {
+            row: 0,
+            y: 0,
+            height: 17,
+            extra_line_spacing: 0,
+            start_x: 0,
+            start_col: 0,
+            end_x: 16,
+            end_col: 2,
+            start_buffer_pos: Some(LispCharPos1::new(5)),
+            end_buffer_pos: Some(LispCharPos1::new(11)),
+            truncated_end_buffer_pos: None,
+            end_source: Default::default(),
+            leading_skip: Default::default(),
+            fringe: Default::default(),
+        }],
+        ..WindowDisplaySnapshot::default()
+    };
+    assert_eq!(
+        snapshot.rows[0].leading_skip,
+        crate::window::DisplayRowLeadingSkip::None
+    );
+    assert!(!snapshot.position_hidden_by_hscroll(LispCharPos1::new(7)));
+    assert!(
+        snapshot
+            .point_for_buffer_pos(LispCharPos1::new(7))
+            .is_none()
+    );
+}
+
+#[test]
+fn motion_and_position_gate_honors_three_state_display_when_and_point_sensitive_modes() {
+    use crate::window::SnapshotDisplayWhenStatus;
+    use crate::window::display::WindowDisplayContextExt;
+
+    let (mut eval, buf_id, fid, wid) =
+        crate::test_utils::upper_layer_helpers::attempt_freshness_projections(
+            neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime()),
+        );
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("line1\nline2\nline3\n");
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
+    eval.set_window_point_for_redisplay(fid, wid, LispCharPos1::new(1));
+
+    let install_snapshot = |eval: &mut neovm_eval::emacs_core::eval::Context,
+                            status: SnapshotDisplayWhenStatus| {
+        let freshness = eval
+            .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+            .expect("freshness");
+        eval.frame_manager_mut()
+            .get_mut(fid)
+            .expect("frame")
+            .commit_redisplay_cache_for_test(vec![WindowDisplaySnapshot {
+                window_id: wid,
+                layout_freshness: Some(freshness),
+                display_when_status: status,
+                ..WindowDisplaySnapshot::default()
+            }]);
+    };
+
+    // Record snapshot at point 1, then move live buffer point to 10 (without
+    // syncing window.point, exactly as `goto-char` does before redisplay).
+    install_snapshot(&mut eval, SnapshotDisplayWhenStatus::HasSitesOrUnknown);
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(9));
+
+    let live = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("live freshness");
+    assert_eq!(live.window.point, LispCharPos1::new(10));
+    assert!(
+        eval.fresh_window_display_snapshot_for(fid, wid, &live)
+            .is_none(),
+        "exact-point freshness must reject snapshot recorded at point 1 when live point is 10"
+    );
+
+    // Item 3: HasSitesOrUnknown MUST deny point-ignoring reuse in BOTH motion
+    // and position queries even when the buffer has no display/prefix/category
+    // text properties (the scan must NEVER override HasSitesOrUnknown).
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &live)
+            .is_none(),
+        "HasSitesOrUnknown must deny motion point-ignoring reuse"
+    );
+    assert!(
+        !eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &live),
+        "HasSitesOrUnknown must deny position point-ignoring reuse"
+    );
+
+    // NoSites allows point-ignoring reuse when no point-sensitive mode is active.
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(0));
+    install_snapshot(&mut eval, SnapshotDisplayWhenStatus::NoSites);
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(9));
+    let live = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("live freshness");
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &live)
+            .is_some(),
+        "NoSites should allow motion point-ignoring reuse on plain buffer"
+    );
+    assert!(
+        eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &live),
+        "NoSites should allow position point-ignoring reuse on plain buffer"
+    );
+
+    // Item 8: `composition-break-at-point = t` denies BOTH motion and position
+    // point-ignoring reuse.
+    eval.eval_str("(setq composition-break-at-point t)")
+        .expect("set composition-break-at-point");
+    let live = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("live freshness");
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &live)
+            .is_none(),
+        "composition-break-at-point must deny motion point-ignoring reuse"
+    );
+    assert!(
+        !eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &live),
+        "composition-break-at-point must deny position point-ignoring reuse"
+    );
+    eval.eval_str("(setq composition-break-at-point nil)")
+        .expect("clear composition-break-at-point");
+
+    // Item 8: `auto-hscroll-mode = 'current-line` denies BOTH motion and
+    // position point-ignoring reuse.
+    eval.eval_str("(setq auto-hscroll-mode 'current-line)")
+        .expect("set auto-hscroll-mode");
+    let live = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("live freshness");
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &live)
+            .is_none(),
+        "auto-hscroll-mode='current-line must deny motion point-ignoring reuse"
+    );
+    assert!(
+        !eval.retained_position_rows_fresh_ignoring_point(fid, wid, buf_id, &live),
+        "auto-hscroll-mode='current-line must deny position point-ignoring reuse"
+    );
+    eval.eval_str("(setq auto-hscroll-mode t)")
+        .expect("restore auto-hscroll-mode");
+
+    // Item 2: when `display-line-numbers` is enabled and live point has NOT
+    // moved, live-point freshness STILL hits `same_viewport_rows` (unlike using
+    // `request.origin = window-start`), while moving live point rejects it.
+    eval.eval_str("(setq display-line-numbers t)")
+        .expect("set display-line-numbers");
+    eval.set_window_point_for_redisplay(fid, wid, LispCharPos1::new(10));
+    install_snapshot(&mut eval, SnapshotDisplayWhenStatus::NoSites);
+    let live_same = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("live freshness at point 10");
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &live_same)
+            .is_some(),
+        "live-point freshness must hit same_viewport_rows with display-line-numbers when point did not move"
+    );
+    eval.edit
+        .buffers
+        .get_mut(buf_id)
+        .expect("buffer")
+        .goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(3));
+    let live_moved = eval
+        .window_display_snapshot_freshness_at_live_point(fid, wid, buf_id)
+        .expect("live freshness at point 4");
+    assert!(
+        eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buf_id, &live_moved)
+            .is_none(),
+        "moving live point with display-line-numbers must reject stale snapshot"
     );
 }

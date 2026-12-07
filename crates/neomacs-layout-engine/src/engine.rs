@@ -9895,6 +9895,17 @@ impl LayoutEngine {
                 if let Some(snapshot) = window_snapshot.as_mut() {
                     let snapshot = snapshot.display_snapshot_mut();
                     snapshot.layout_freshness = body.freshness.into_freshness();
+                    snapshot.display_when_status =
+                        match lisp_ledger.display_when.settled_for(window_id) {
+                            Some(crate::display_when::DisplayWhenRecord::NoSites) => {
+                                neovm_core::window::SnapshotDisplayWhenStatus::NoSites
+                            }
+                            Some(
+                                crate::display_when::DisplayWhenRecord::Known
+                                | crate::display_when::DisplayWhenRecord::Unknown,
+                            ) => neovm_core::window::SnapshotDisplayWhenStatus::HasSitesOrUnknown,
+                            None => neovm_core::window::SnapshotDisplayWhenStatus::NotWalked,
+                        };
                     snapshot.buffer_modiff = Some(body.buffer_modiff);
                 }
                 lisp_ledger.completed_body_inputs.insert(

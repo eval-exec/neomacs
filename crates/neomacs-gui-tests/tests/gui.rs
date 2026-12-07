@@ -483,3 +483,7 @@ mod image_first_property_gui_oracle;
 #[cfg(target_os = "linux")]
 #[path = "window_skip_needs_no_redisplay_gui_oracle.rs"]
 mod window_skip_needs_no_redisplay_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "motion_display_when_point_dependency.rs"]
+mod motion_display_when_point_dependency;

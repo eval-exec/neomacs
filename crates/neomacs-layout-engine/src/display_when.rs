@@ -527,6 +527,15 @@ impl DisplayWhenReplayLedger {
         self.windows.entry(window).or_default().settled = Some(record);
     }
 
+    /// What this frame pass's walk settled for WINDOW, if any.
+    #[inline]
+    pub(crate) fn settled_for(
+        &self,
+        window: neovm_core::window::WindowId,
+    ) -> Option<DisplayWhenRecord> {
+        self.windows.get(&window).and_then(|carry| carry.settled)
+    }
+
     /// Every record this frame pass settled, in no particular order, for the
     /// accepted-frame dependency map.
     pub(crate) fn settled_entries(

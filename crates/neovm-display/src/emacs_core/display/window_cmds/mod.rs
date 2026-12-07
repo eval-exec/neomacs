@@ -7720,7 +7720,9 @@ fn capture_line_based_scroll_goal(
         };
         Some((hpos, vpos))
     };
-    if let Some(snapshot) = eval.fresh_viewport_or_scroll_carried_snapshot(fid, wid, buffer_id)
+    if let Some(current) = eval.window_display_snapshot_freshness_at_live_point(fid, wid, buffer_id)
+        && let Some(snapshot) =
+            eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(fid, wid, buffer_id, &current)
         && let Some(goal) = snapshot_goal(&snapshot)
     {
         return Ok((goal, None));

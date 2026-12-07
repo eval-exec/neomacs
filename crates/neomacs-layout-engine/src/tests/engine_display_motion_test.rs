@@ -8175,3 +8175,113 @@ fn vertical_motion_after_point_move_reuses_fresh_viewport_snapshot_zero_queries(
         "buffer with static composition property must fail closed and re-query after point move"
     );
 }
+
+/// GH #840 Wave 3 (W3-3c): `line-move-visual` (`next-line`) calls
+/// `(line-pixel-height)` after moving point inside the visible viewport.
+/// Reusing the fresh viewport snapshot across bare `window.point` moves must
+/// answer `(line-pixel-height)` with ZERO layout queries while matching the
+/// exact row height (including taller face-styled rows), and must still fail
+/// closed (re-query) when `display-line-numbers` or static `composition`
+/// text properties are active.
+#[test]
+fn line_pixel_height_after_point_move_reuses_fresh_viewport_snapshot_zero_queries() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (mut eval, frame, _window) = position_query_fixture("", 640, 360);
+    eval.eval_str(
+        r##"(progn
+             (erase-buffer)
+             (setq truncate-lines nil
+                   mode-line-format nil
+                   header-line-format nil
+                   tab-line-format nil
+                   display-line-numbers nil)
+             (let ((i 0))
+               (while (< i 30)
+                 (let ((p (point)))
+                   (insert (format "line-%02d: sample text\n" i))
+                   (if (= (% i 3) 1)
+                       (put-text-property p (1- (point)) 'face '(:height 180))))
+                 (setq i (1+ i))))
+             (goto-char (point-min))
+             (set-window-point nil (point-min))
+             (set-window-start nil (point-min) t))"##,
+    )
+    .expect("setup mixed-height viewport buffer");
+
+    let query_count = Arc::new(AtomicUsize::new(0));
+    let query_count_cb = Arc::clone(&query_count);
+    let mut query_engine = LayoutEngine::new();
+    eval.install_window_layout_query(move |eval, frame, window, scope| {
+        query_count_cb.fetch_add(1, Ordering::Relaxed);
+        match query_engine.query_window_layout(eval, frame, window, scope) {
+            Ok(query) => WindowLayoutQueryOutcome::Ready(query),
+            Err(error) => WindowLayoutQueryOutcome::Failed(error),
+        }
+    })
+    .expect("install counting gui layout query");
+
+    let mut display = LayoutEngine::new();
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+
+    let mut heights = Vec::new();
+    for _ in 0..9 {
+        let h = eval
+            .eval_str(
+                "(let ((noninteractive nil))
+                   (forward-line 1)
+                   (line-pixel-height))",
+            )
+            .expect("line-pixel-height after forward-line")
+            .as_fixnum()
+            .expect("fixnum height");
+        heights.push(h);
+    }
+    assert_eq!(
+        query_count.load(Ordering::Relaxed),
+        0,
+        "line-pixel-height inside fresh viewport after bare point moves must run 0 layout queries"
+    );
+    // Line 1 (heights[0]) has :height 180, line 2 (heights[1]) is normal height.
+    assert!(
+        heights[0] > heights[1],
+        "cached viewport line-pixel-height must preserve per-row face heights: {heights:?}"
+    );
+    assert_eq!(heights[0], heights[3]);
+    assert_eq!(heights[1], heights[4]);
+
+    // Guard 1: `display-line-numbers` active must fail closed and re-query.
+    eval.eval_str("(set (make-local-variable 'display-line-numbers) 'visual)")
+        .expect("enable visual display-line-numbers");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+    eval.eval_str("(let ((noninteractive nil)) (forward-line 1) (line-pixel-height))")
+        .expect("line-pixel-height with display-line-numbers");
+    assert!(
+        query_count.load(Ordering::Relaxed) >= 1,
+        "display-line-numbers active must fail closed and re-query on line-pixel-height"
+    );
+
+    // Guard 2: static `composition` property present must fail closed and re-query.
+    eval.eval_str(
+        "(progn
+           (set (make-local-variable 'display-line-numbers) nil)
+           (goto-char (point-min))
+           (compose-region-internal 1 5 \"X\")
+           (set-window-point nil (point-min)))",
+    )
+    .expect("install static composition");
+    display.layout_frame_rust(&mut eval, frame);
+    activate_last_engine_presentation(&mut eval, &display, frame);
+    query_count.store(0, Ordering::Relaxed);
+    eval.eval_str("(let ((noninteractive nil)) (goto-char 3) (line-pixel-height))")
+        .expect("line-pixel-height with static composition");
+    assert!(
+        query_count.load(Ordering::Relaxed) >= 1,
+        "static composition property must fail closed and re-query on line-pixel-height"
+    );
+}

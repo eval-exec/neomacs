@@ -679,8 +679,14 @@ pub(crate) fn resolve_with_snapshot_min_rows(
     let Some((accessible, wrap)) = motion_parameters(eval, request) else {
         return Ok(None);
     };
+    // Use the window buffer's live point (not `request.origin`, which scroll
+    // callers set to `window-start` rather than point). Exact-point freshness
+    // then rejects snapshots laid out at an older point while scroll paths in
+    // point-sensitive buffers (`display-line-numbers`) still hit
+    // `same_viewport_rows` when point has not moved, and point-insensitive
+    // buffers still hit `same_viewport_rows_ignoring_point`.
     if let Some(current) =
-        eval.window_display_snapshot_freshness(frame_id, window_id, request.buffer)
+        eval.window_display_snapshot_freshness_at_live_point(frame_id, window_id, request.buffer)
     {
         if let Some(snapshot) =
             eval.fresh_window_display_snapshot_for(frame_id, window_id, &current)
