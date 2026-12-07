@@ -92,6 +92,9 @@ fn real_tcp_server_auth_file_accepts_native_client_eval() {
     fs::write(
         &script,
         r#"(require 'server)
+(when (eq system-type 'windows-nt)
+  (unless (and server-use-tcp (null server-socket-dir))
+    (error "Windows server.el did not default to TCP without a socket directory")))
 (let* ((directory (getenv "NEOMACS_TCP_TEST_DIR"))
        (server-auth-dir (expand-file-name "auth" directory))
        (server-name "issue944")
