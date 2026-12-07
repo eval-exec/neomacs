@@ -1,5 +1,22 @@
 //! Issue #944's TCP server and server.el regression paths on every OS.
 
+#[cfg(target_os = "linux")]
+#[test]
+fn network_socket_option_os_error_preserves_gnu_error_data() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let result = ev.eval_str(
+        r#"(condition-case data
+               (make-network-process :name "issue944-error" :type 'datagram
+                :server t :family 'ipv4 :host 'local :service t :nodelay t :noquery t)
+             (error data))"#,
+    );
+    assert_eq!(
+        crate::emacs_core::format_eval_result(&result),
+        r#"OK (file-error "Cannot set network option" "Protocol not available" :nodelay t)"#
+    );
+}
+
 #[test]
 fn make_network_process_validates_connection_type_before_name() {
     crate::test_utils::init_test_tracing();

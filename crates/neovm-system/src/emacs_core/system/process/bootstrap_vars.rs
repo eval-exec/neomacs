@@ -836,16 +836,10 @@ pub(super) fn socket2_unix_sockaddr_to_runtime_string(addr: Option<&SockAddr>) -
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(super) fn validate_network_process_family(value: &Value) -> Result<(), Flow> {
-    if value.is_nil()
-        || matches!(value.kind(), ValueKind::Fixnum(_))
-        || NetworkProcessFamilySymbol::from_symbol_value(value).is_some()
-    {
+    if matches!(value.kind(), ValueKind::Fixnum(_)) {
         Ok(())
     } else {
-        Err(signal(
-            "error",
-            vec![Value::string("Unknown address family")],
-        ))
+        parse_network_process_family(value).map(|_| ())
     }
 }
 
@@ -854,10 +848,14 @@ pub(super) fn parse_network_process_family(value: &Value) -> Result<NetworkProce
         return Ok(NetworkProcessFamily::Unspecified);
     }
     match NetworkProcessFamilySymbol::from_symbol_value(value) {
-        Some(NetworkProcessFamilySymbol::Local) => return Ok(NetworkProcessFamily::Local),
+        Some(NetworkProcessFamilySymbol::Local)
+            if NetworkProcessCapability::Local.is_supported() =>
+        {
+            return Ok(NetworkProcessFamily::Local);
+        }
         Some(NetworkProcessFamilySymbol::Ipv4) => return Ok(NetworkProcessFamily::Ipv4),
         Some(NetworkProcessFamilySymbol::Ipv6) => return Ok(NetworkProcessFamily::Ipv6),
-        None => {}
+        Some(NetworkProcessFamilySymbol::Local) | None => {}
     }
     if let ValueKind::Fixnum(raw) = value.kind() {
         return network_process_family_from_raw(raw)
@@ -927,25 +925,9 @@ impl NumProcessorsQuery {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum NetworkSocketType {
-    Stream,
-    Datagram,
-    #[cfg(unix)]
-    Seqpacket,
-}
-
 pub(super) fn parse_network_socket_type(value: &Value) -> Result<NetworkSocketType, Flow> {
-    match value.as_bare_symbol_name() {
-        _ if value.is_nil() => Ok(NetworkSocketType::Stream),
-        Some("datagram") => Ok(NetworkSocketType::Datagram),
-        #[cfg(unix)]
-        Some("seqpacket") => Ok(NetworkSocketType::Seqpacket),
-        Some(_) | None => Err(signal(
-            "error",
-            vec![Value::string("Unsupported connection type")],
-        )),
-    }
+    NetworkSocketType::from_value(value)
+        .ok_or_else(|| signal("error", vec![Value::string("Unsupported connection type")]))
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up

@@ -3483,14 +3483,13 @@ pub(super) fn signal_network_option_io_error(
     value: Value,
     err: std::io::Error,
 ) -> Flow {
-    signal(
-        LispCondition::FileError,
-        vec![
-            Value::string("Cannot set network option"),
-            keyword.value(),
-            value,
-            Value::string(err.to_string()),
-        ],
+    // GNU set_socket_option calls report_file_errno with (option value).
+    // Reuse its shared error builder for condition category and DATA order.
+    crate::emacs_core::fileio::signal_file_action_error_pair_values(
+        err,
+        "Cannot set network option",
+        keyword.value(),
+        value,
     )
 }
 
@@ -3501,7 +3500,7 @@ pub(super) fn network_option_i32_value(keyword: ProcessKeyword, value: Value) ->
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(super) fn apply_network_socket_option_to_socket(
     socket: &Socket,
     spec: NetworkSocketOptionSpec,
@@ -3519,9 +3518,7 @@ pub(super) fn apply_network_socket_option_to_socket(
             }
         }
         NetworkSocketOption::Broadcast => socket.set_broadcast(value.is_truthy()),
-        NetworkSocketOption::Dontroute => {
-            sys::set_socket_dontroute(socket.as_raw_fd(), value.is_truthy())
-        }
+        NetworkSocketOption::Dontroute => sys::set_socket_dontroute(socket, value.is_truthy()),
         NetworkSocketOption::Keepalive => socket.set_keepalive(value.is_truthy()),
         NetworkSocketOption::Linger => {
             let onoff = !value.is_nil();
@@ -3529,7 +3526,7 @@ pub(super) fn apply_network_socket_option_to_socket(
                 .as_fixnum()
                 .and_then(|n| i32::try_from(n).ok())
                 .unwrap_or(0);
-            sys::set_socket_linger(socket.as_raw_fd(), onoff, linger)
+            sys::set_socket_linger(socket, onoff, linger)
         }
         NetworkSocketOption::Oobinline => socket.set_out_of_band_inline(value.is_truthy()),
         #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -3546,7 +3543,7 @@ pub(super) fn apply_network_socket_option_to_socket(
         .map_err(|err| signal_network_option_io_error(spec.keyword, value, err))
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(super) fn apply_network_socket_option_to_socket(
     _socket: &Socket,
     spec: NetworkSocketOptionSpec,

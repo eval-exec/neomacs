@@ -162,6 +162,10 @@ fn process_finite_domains_match_gnu_symbols() {
         Some(NetworkProcessFamilySymbol::Ipv6)
     );
     assert_eq!(NetworkProcessFamilySymbol::Local.name(), "local");
+    assert_eq!(
+        validate_network_process_family(&Value::symbol("local")).is_ok(),
+        cfg!(unix)
+    );
     assert!(validate_network_process_family(&Value::fixnum(42)).is_ok());
     assert!(validate_network_process_family(&Value::symbol("bogus")).is_err());
     assert_eq!(
@@ -187,8 +191,16 @@ fn process_finite_domains_match_gnu_symbols() {
         None
     );
     assert!(validate_network_socket_type(&Value::NIL).is_ok());
-    assert!(validate_network_socket_type(&Value::symbol("datagram")).is_ok());
-    assert!(validate_network_socket_type(&Value::symbol("seqpacket")).is_ok());
+    // Native GNU Windows disables DATAGRAM_SOCKETS via
+    // BROKEN_DATAGRAM_SOCKETS; HAVE_SEQPACKET also requires local sockets.
+    assert_eq!(
+        validate_network_socket_type(&Value::symbol("datagram")).is_ok(),
+        cfg!(unix)
+    );
+    assert_eq!(
+        validate_network_socket_type(&Value::symbol("seqpacket")).is_ok(),
+        cfg!(unix)
+    );
     assert!(validate_network_socket_type(&Value::symbol("bogus")).is_err());
 
     assert_eq!(
@@ -9231,16 +9243,22 @@ fn make_network_process_feature_advertisement_is_conservative() {
         any(target_os = "linux", target_os = "android") => {
             "OK (t t t t t t t t t t t t t t t t t t)"
         }
-        _ => {
+        unix => {
             "OK (t t t t t t t t t t t nil t nil t t t t)"
+        }
+        _ => {
+            "OK (t nil t t t t t nil nil t t nil t nil t t t t)"
         }
     };
     let expected_subfeatures = cfg_select! {
         any(target_os = "linux", target_os = "android") => {
             "OK (:nodelay :reuseaddr :priority :oobinline :linger :keepalive :dontroute :broadcast :bindtodevice (:server t) (:service t) (:family ipv6) (:family ipv4) (:family local) (:type seqpacket) (:type datagram) (:nowait t))"
         }
-        _ => {
+        unix => {
             "OK (:nodelay :reuseaddr :oobinline :linger :keepalive :dontroute :broadcast (:server t) (:service t) (:family ipv6) (:family ipv4) (:family local) (:type seqpacket) (:type datagram) (:nowait t))"
+        }
+        _ => {
+            "OK (:nodelay :reuseaddr :oobinline :linger :keepalive :dontroute :broadcast (:server t) (:service t) (:family ipv6) (:family ipv4) (:nowait t))"
         }
     };
     assert_eq!(results[0], expected_featurep);

@@ -1606,6 +1606,104 @@ pub enum NetworkSocketOption {
     Nodelay,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkSocketType {
+    Stream,
+    // Kept on Windows for the internal UDP backend; public availability is
+    // determined by NETWORK_PROCESS_CAPABILITIES, as in GNU process.c.
+    Datagram,
+    #[cfg(unix)]
+    Seqpacket,
+}
+
+/// The GNU-visible network capabilities backed by this build.
+///
+/// Keep advertisement and argument acceptance tied to this vocabulary. OS
+/// support alone is not sufficient: native GNU Windows deliberately disables
+/// datagrams through BROKEN_DATAGRAM_SOCKETS (nt/inc/ms-w32.h:94).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkProcessCapability {
+    SocketOption(NetworkSocketOption),
+    Server,
+    Service,
+    Ipv6,
+    Ipv4,
+    Local,
+    SocketType(NetworkSocketType),
+    Nowait,
+}
+
+/// Finished GNU subfeature order: src/process.c:9065-9097 conses both its
+/// ADD_SUBFEATURE calls and socket_options[] entries, reversing source order.
+pub const NETWORK_PROCESS_CAPABILITIES: &[NetworkProcessCapability] = &[
+    NetworkProcessCapability::SocketOption(NetworkSocketOption::Nodelay),
+    NetworkProcessCapability::SocketOption(NetworkSocketOption::Reuseaddr),
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    NetworkProcessCapability::SocketOption(NetworkSocketOption::Priority),
+    NetworkProcessCapability::SocketOption(NetworkSocketOption::Oobinline),
+    NetworkProcessCapability::SocketOption(NetworkSocketOption::Linger),
+    NetworkProcessCapability::SocketOption(NetworkSocketOption::Keepalive),
+    NetworkProcessCapability::SocketOption(NetworkSocketOption::Dontroute),
+    NetworkProcessCapability::SocketOption(NetworkSocketOption::Broadcast),
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    NetworkProcessCapability::SocketOption(NetworkSocketOption::Bindtodevice),
+    NetworkProcessCapability::Server,
+    NetworkProcessCapability::Service,
+    NetworkProcessCapability::Ipv6,
+    NetworkProcessCapability::Ipv4,
+    #[cfg(unix)]
+    NetworkProcessCapability::Local,
+    #[cfg(unix)]
+    NetworkProcessCapability::SocketType(NetworkSocketType::Seqpacket),
+    #[cfg(unix)]
+    NetworkProcessCapability::SocketType(NetworkSocketType::Datagram),
+    NetworkProcessCapability::Nowait,
+];
+
+impl NetworkProcessCapability {
+    pub fn is_supported(self) -> bool {
+        NETWORK_PROCESS_CAPABILITIES.contains(&self)
+    }
+
+    fn value(self) -> Value {
+        match self {
+            Self::SocketOption(option) => option.keyword().value(),
+            Self::Server => Value::list(vec![Value::keyword("server"), Value::T]),
+            Self::Service => Value::list(vec![Value::keyword("service"), Value::T]),
+            Self::Ipv6 => Value::list(vec![Value::keyword("family"), Value::symbol("ipv6")]),
+            Self::Ipv4 => Value::list(vec![Value::keyword("family"), Value::symbol("ipv4")]),
+            Self::Local => Value::list(vec![Value::keyword("family"), Value::symbol("local")]),
+            Self::SocketType(socket_type) => {
+                let value = match socket_type {
+                    NetworkSocketType::Stream => Value::NIL,
+                    NetworkSocketType::Datagram => Value::symbol("datagram"),
+                    #[cfg(unix)]
+                    NetworkSocketType::Seqpacket => Value::symbol("seqpacket"),
+                };
+                Value::list(vec![Value::keyword("type"), value])
+            }
+            Self::Nowait => Value::list(vec![Value::keyword("nowait"), Value::T]),
+        }
+    }
+}
+
+impl NetworkSocketType {
+    pub fn from_value(value: &Value) -> Option<Self> {
+        if value.is_nil() {
+            return Some(Self::Stream);
+        }
+        let socket_type = match value.as_bare_symbol_name()? {
+            "datagram" => Self::Datagram,
+            #[cfg(unix)]
+            "seqpacket" => Self::Seqpacket,
+            _ => return None,
+        };
+        NetworkProcessCapability::SocketType(socket_type)
+            .is_supported()
+            .then_some(socket_type)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct NetworkSocketOptionSpec {
     pub keyword: ProcessKeyword,
@@ -3371,21 +3469,31 @@ impl PendingDnsRequest {
 }
 
 impl NetworkSocketOption {
-    pub fn from_keyword(keyword: ProcessKeyword) -> Option<Self> {
-        match keyword {
+    pub fn keyword(self) -> ProcessKeyword {
+        match self {
             #[cfg(any(target_os = "linux", target_os = "android"))]
-            ProcessKeyword::Bindtodevice => Some(Self::Bindtodevice),
-            ProcessKeyword::Broadcast => Some(Self::Broadcast),
-            ProcessKeyword::Dontroute => Some(Self::Dontroute),
-            ProcessKeyword::Keepalive => Some(Self::Keepalive),
-            ProcessKeyword::Linger => Some(Self::Linger),
-            ProcessKeyword::Oobinline => Some(Self::Oobinline),
+            Self::Bindtodevice => ProcessKeyword::Bindtodevice,
+            Self::Broadcast => ProcessKeyword::Broadcast,
+            Self::Dontroute => ProcessKeyword::Dontroute,
+            Self::Keepalive => ProcessKeyword::Keepalive,
+            Self::Linger => ProcessKeyword::Linger,
+            Self::Oobinline => ProcessKeyword::Oobinline,
             #[cfg(any(target_os = "linux", target_os = "android"))]
-            ProcessKeyword::Priority => Some(Self::Priority),
-            ProcessKeyword::Reuseaddr => Some(Self::Reuseaddr),
-            ProcessKeyword::Nodelay => Some(Self::Nodelay),
-            _ => None,
+            Self::Priority => ProcessKeyword::Priority,
+            Self::Reuseaddr => ProcessKeyword::Reuseaddr,
+            Self::Nodelay => ProcessKeyword::Nodelay,
         }
+    }
+
+    pub fn from_keyword(keyword: ProcessKeyword) -> Option<Self> {
+        NETWORK_PROCESS_CAPABILITIES
+            .iter()
+            .find_map(|capability| match capability {
+                NetworkProcessCapability::SocketOption(option) if option.keyword() == keyword => {
+                    Some(*option)
+                }
+                _ => None,
+            })
     }
 }
 
@@ -5671,47 +5779,12 @@ pub fn swap_world_state(slot: &mut dyn std::any::Any) {
 }
 
 pub fn make_network_process_subfeatures() -> Value {
-    // Advertise only behavior that this runtime actually implements.  Packages
-    // use `featurep' to choose code paths, so keep this list tied to backed
-    // behavior, not parser acceptance.
-    let mut features = vec![
-        Value::keyword("nodelay"),
-        Value::keyword("reuseaddr"),
-        Value::keyword("oobinline"),
-        Value::keyword("linger"),
-        Value::keyword("keepalive"),
-        Value::keyword("dontroute"),
-        Value::keyword("broadcast"),
-        // GNU's eight `ADD_SUBFEATURE' calls, in the order the finished list
-        // reads.  `src/process.c:9072-9089' conses each onto the front, so the
-        // list is the REVERSE of the source order: `:nowait' is added first and
-        // ends up last, `:server' is added last and ends up first.  Ledger 197
-        // put these in GNU's order; before it they ran the other way, which no
-        // check could see because the only comparison against GNU
-        // (`crates/neovm-oracle-tests/src/process/feature_advertisement_semantics.rs:28')
-        // `sort's the list first, and a sorted comparison is a comparison of
-        // sets.
-        Value::list(vec![Value::keyword("server"), Value::T]),
-        Value::list(vec![Value::keyword("service"), Value::T]),
-        Value::list(vec![Value::keyword("family"), Value::symbol("ipv6")]),
-        Value::list(vec![Value::keyword("family"), Value::symbol("ipv4")]),
-        Value::list(vec![Value::keyword("family"), Value::symbol("local")]),
-        // Local SOCK_SEQPACKET connections are fully backed (server accept +
-        // client + data delivery verified against GNU); GNU advertises this
-        // under HAVE_SEQPACKET (process.c `ADD_SUBFEATURE (QCtype,
-        // Qseqpacket)`).
-        Value::list(vec![Value::keyword("type"), Value::symbol("seqpacket")]),
-        Value::list(vec![Value::keyword("type"), Value::symbol("datagram")]),
-        Value::list(vec![Value::keyword("nowait"), Value::T]),
-    ];
-    cfg_select! {
-        any(target_os = "linux", target_os = "android") => {
-            features.insert(2, Value::keyword("priority"));
-            features.insert(8, Value::keyword("bindtodevice"));
-        }
-        _ => {}
-    }
-    Value::list(features)
+    Value::list(
+        NETWORK_PROCESS_CAPABILITIES
+            .iter()
+            .map(|capability| capability.value())
+            .collect(),
+    )
 }
 
 /// A Lisp-visible status read that this port CANNOT put the sweep in front
