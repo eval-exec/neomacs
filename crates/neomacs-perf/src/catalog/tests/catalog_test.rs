@@ -7,6 +7,35 @@ use strum::EnumCount;
 use crate::{CrossEditorParityMetric, Frontend, MetricName, ScenarioId, scenario, scenarios};
 
 #[test]
+fn green_ping_pong_variants_are_explicit_batch_reports_outside_the_standard_suite() {
+    for (id, name) in [
+        (
+            ScenarioId::GreenThreadYieldPingPong,
+            "green-thread-yield-ping-pong",
+        ),
+        (
+            ScenarioId::GreenThreadMutexHandoffPingPong,
+            "green-thread-mutex-handoff-ping-pong",
+        ),
+    ] {
+        assert_eq!(ScenarioId::from_str(name), Ok(id));
+        assert_eq!(id.to_string(), name);
+        assert_eq!(serde_json::to_value(id).unwrap(), name);
+        let spec = scenario(id);
+        assert_eq!(spec.id, id);
+        assert_eq!(spec.default_frontend, Frontend::Batch);
+        assert_eq!(spec.default_iterations.get(), 200_000);
+        assert_eq!(spec.primary_metric, MetricName::ProcessWallTime);
+        assert!(
+            !crate::SuiteId::Standard
+                .scenarios()
+                .iter()
+                .any(|row| row.scenario == id)
+        );
+    }
+}
+
+#[test]
 fn catalog_exposes_the_rust_lsp_typing_workload_as_a_typed_scenario() {
     let scenarios = scenarios();
     assert_eq!(scenarios.len(), ScenarioId::COUNT);
