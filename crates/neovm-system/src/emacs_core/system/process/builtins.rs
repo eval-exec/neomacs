@@ -2731,6 +2731,10 @@ pub(crate) fn builtin_make_network_process(
         return Ok(Value::NIL);
     }
     check_keyword_arg_pairs(&args)?;
+    // GNU resolves :type before validating :name (process.c:4001-4016).
+    // Use the first occurrence, as plist_get does for the saved contact list.
+    let socket_type =
+        parse_network_socket_type(&make_process_keyword_arg(&args, ProcessKeyword::Type))?;
     eval.sync_process_read_config_from_visible_variables();
 
     // ---- Parse all keyword arguments ----
@@ -2743,7 +2747,6 @@ pub(crate) fn builtin_make_network_process(
     let mut local_address_value = Value::NIL;
     let mut remote_address_value = Value::NIL;
     let mut nowait = false;
-    let mut socket_type = NetworkSocketType::Stream;
     let mut contact = Value::list(args.clone());
     let mut filter_val = Value::NIL;
     let mut sentinel_val = Value::NIL;
@@ -2778,7 +2781,6 @@ pub(crate) fn builtin_make_network_process(
                 server_value = value;
             }
             ProcessKeyword::Family => family_value = value,
-            ProcessKeyword::Type => socket_type = parse_network_socket_type(&value)?,
             ProcessKeyword::Nowait => nowait = value.is_truthy(),
             ProcessKeyword::Filter => filter_val = value,
             ProcessKeyword::Sentinel => sentinel_val = value,
