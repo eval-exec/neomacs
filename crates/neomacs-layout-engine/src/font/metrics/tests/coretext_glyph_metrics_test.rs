@@ -625,3 +625,73 @@ fn coretext_opened_identity_resolves_ttc_strictly_by_postscript_name_and_evicts_
         .expect("evicted oldest size re-opens cleanly");
     assert_eq!(exact_coretext_face_opens() - before, 34);
 }
+
+/// GNU `src/macfont.m:1290, 1300, 2754, 3229` rounds every macOS glyph advance
+/// to integer pixels via `lround` (with monospace multi-cell snapping via
+/// `macfont_monospace_width_multiplier`). Layout character widths and emitted
+/// simple-copy glyphs must agree with opened CoreText metrics for both
+/// monospace and proportional fonts, and non-CoreText file-backed `PerGlyph`
+/// fonts must apply the same integer rounding.
+#[test]
+fn coretext_layout_and_opened_identity_share_lround_advances() {
+    let mut system = FontMetricsService::new();
+    for (family, size) in [("Menlo", 13.0_f32), ("Helvetica", 14.0_f32)] {
+        let selection = RealizedFaceFontSelection::new(family, 400, false, size);
+        let font = system
+            .materialized_font_for_realized_face_char('x', selection)
+            .unwrap_or_else(|| panic!("system CoreText font {family} must materialize"));
+        assert_eq!(font.font.identity.backend, FontBackendKind::CoreText);
+        let chars = [' ', 'i', 'W', 'x', 'α'];
+        let metrics = system
+            .font_glyph_metrics_in_identity(
+                &font.font.identity,
+                font.font.pixel_size,
+                &chars.map(u32::from),
+            )
+            .expect("opened CoreText metrics");
+        for (ch, glyph) in chars.into_iter().zip(metrics) {
+            let expected = glyph
+                .unwrap_or_else(|| panic!("{family} must cover {ch:?}"))
+                .extents
+                .advance_px;
+            assert_eq!(
+                expected,
+                expected.round(),
+                "{family} {ch:?} advance must be an integer pixel"
+            );
+            assert_eq!(
+                system.char_width_for_realized_face(ch, selection),
+                expected,
+                "{family} layout char width must match opened CoreText metric for {ch:?}"
+            );
+            assert_eq!(
+                system
+                    .simple_copy_glyph_for_char(&font, ch)
+                    .expect("simple copy glyph")
+                    .1,
+                expected,
+                "{family} simple-copy advance must match opened CoreText metric for {ch:?}"
+            );
+        }
+    }
+
+    // Variable Noto Sans Mono has `post.isFixedPitch = 0` (`ResolvedFontAdvance::PerGlyph`),
+    // so raw swash advance at 16px is 9.6; macOS rounds it via GNU `lround` to 10.0.
+    let mut catalog = test_catalog::metrics_service();
+    let selection = RealizedFaceFontSelection::new("Noto Sans Mono", 400, false, 16.0);
+    let font = catalog
+        .materialized_font_for_realized_face_char('a', selection)
+        .expect("catalog Noto Sans Mono");
+    for ch in [' ', 'a', 'W', '{'] {
+        let w = catalog.char_width_for_realized_face(ch, selection);
+        assert_eq!(w, 10.0, "Noto Sans Mono 16px {ch:?} must round 9.6 -> 10.0");
+        assert_eq!(
+            catalog
+                .simple_copy_glyph_for_char(&font, ch)
+                .expect("catalog simple copy")
+                .1,
+            10.0,
+            "Noto Sans Mono 16px simple-copy {ch:?} must round 9.6 -> 10.0"
+        );
+    }
+}

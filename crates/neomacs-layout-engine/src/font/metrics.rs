@@ -409,6 +409,19 @@ pub struct ShapedGlyphPosition {
     pub offset_x: f32,
 }
 
+#[cfg(target_os = "macos")]
+#[inline]
+fn macos_round_advance_px(advance: f32) -> f32 {
+    // GNU `src/macfont.m:1290, 1300, 3229` rounds every macOS glyph advance
+    // to an integer pixel via `lround(fwidth)` (half-away-from-zero, which
+    // matches `f32::round()` for non-negative advances).
+    if advance.is_finite() {
+        advance.round()
+    } else {
+        advance
+    }
+}
+
 /// Apply the realized font's contract before either measurement or rendering
 /// consumes shaping output. Geometric pen order handles RTL without changing
 /// glyph order, and equal-pen groups keep zero-width marks with their bases.
@@ -1029,7 +1042,7 @@ pub struct FontMetricsService {
     #[cfg(target_os = "linux")]
     device_faces: std::cell::RefCell<crate::font::probe::DeviceFaceCache>,
     #[cfg(target_os = "macos")]
-    coretext_faces: crate::font_backend::CoreTextFaceCache,
+    coretext_faces: std::cell::RefCell<crate::font_backend::CoreTextFaceCache>,
     #[cfg(windows)]
     directwrite_faces: crate::font_backend::DirectWriteFaceCache,
     /// Connection-wide opened-font metrics. Unbound workers and isolated
@@ -2184,6 +2197,7 @@ impl FontMetricsService {
         #[cfg(target_os = "macos")]
         {
             self.coretext_faces
+                .get_mut()
                 .glyph_text_metrics(identity, font_size, characters)
         }
         #[cfg(windows)]
@@ -2758,6 +2772,89 @@ impl FontMetricsService {
                 None
             }
         }
+    }
+
+    /// GNU `src/macfont.m:macfont_glyph_extents` (`1229-1310`) computes every
+    /// CoreText glyph advance as an integer pixel (`lround`, with monospace
+    /// multi-cell snapping via `macfont_monospace_width_multiplier`). Query the
+    /// same `CoreTextFaceCache` used by `font_glyph_metrics_in_identity` so
+    /// layout advances agree with opened-font metrics.
+    #[cfg(target_os = "macos")]
+    fn coretext_glyph_advance(&self, materialized: &LayoutFontHandle, ch: char) -> Option<f32> {
+        if materialized.font.identity.backend
+            != neomacs_display_protocol::font::FontBackendKind::CoreText
+        {
+            return None;
+        }
+        let metrics = self
+            .coretext_faces
+            .borrow_mut()
+            .glyph_text_metrics(
+                &materialized.font.identity,
+                materialized.font.pixel_size,
+                &[u32::from(ch)],
+            )
+            .ok()?;
+        metrics
+            .into_iter()
+            .next()
+            .flatten()
+            .map(|glyph| glyph.extents.advance_px)
+    }
+
+    /// Batched ASCII (0..128) advance table from `CoreTextFaceCache` mirroring
+    /// GNU `src/macfont.m:macfont_open` + `macfont_glyph_extents`.
+    #[cfg(target_os = "macos")]
+    fn coretext_ascii_advances(
+        &self,
+        materialized: &LayoutFontHandle,
+        font_size: f32,
+    ) -> Option<[f32; 128]> {
+        if materialized.font.identity.backend
+            != neomacs_display_protocol::font::FontBackendKind::CoreText
+        {
+            return None;
+        }
+        const ASCII_PRINTABLE: [u32; 95] = {
+            let mut codes = [0u32; 95];
+            let mut i = 0usize;
+            while i < 95 {
+                codes[i] = 32 + i as u32;
+                i += 1;
+            }
+            codes
+        };
+        let measured = self
+            .coretext_faces
+            .borrow_mut()
+            .glyph_text_metrics(
+                &materialized.font.identity,
+                materialized.font.pixel_size,
+                &ASCII_PRINTABLE,
+            )
+            .ok()?;
+        let space_width = measured
+            .first()
+            .and_then(|entry| entry.as_ref())
+            .map(|glyph| glyph.extents.advance_px)
+            .filter(|width| valid_advance(*width))
+            .or_else(|| {
+                materialized
+                    .px_metrics
+                    .map(|metrics| metrics.metrics().space_width as f32)
+                    .filter(|width| valid_advance(*width))
+            })
+            .unwrap_or_else(|| macos_round_advance_px(font_size * 0.6));
+        let mut widths = [space_width; 128];
+        for (offset, entry) in measured.into_iter().enumerate() {
+            let byte = 32 + offset;
+            if let Some(glyph) = entry
+                && valid_advance(glyph.extents.advance_px)
+            {
+                widths[byte] = glyph.extents.advance_px;
+            }
+        }
+        Some(widths)
     }
 
     fn materialized_font_has_char(&mut self, materialized: &LayoutFontHandle, ch: char) -> bool {
@@ -4775,6 +4872,10 @@ impl FontMetricsService {
                 let advance = self
                     .device_glyph_advance(materialized, ch)
                     .unwrap_or(advance);
+                #[cfg(target_os = "macos")]
+                let advance = self
+                    .coretext_glyph_advance(materialized, ch)
+                    .unwrap_or_else(|| macos_round_advance_px(advance));
                 (glyph_id.into(), advance)
             }
         };
@@ -4931,10 +5032,14 @@ impl FontMetricsService {
         );
         buffer.shape_until_scroll(&mut self.font_system, false);
 
-        buffer
+        let measured = buffer
             .layout_runs()
             .find_map(|run| run.glyphs.iter().next().map(|glyph| glyph.w))
-            .unwrap_or(font_size * 0.6)
+            .unwrap_or(font_size * 0.6);
+        #[cfg(target_os = "macos")]
+        return macos_round_advance_px(measured);
+        #[cfg(not(target_os = "macos"))]
+        measured
     }
 
     /// Build the semantic shaping request for a character.
@@ -5081,7 +5186,11 @@ impl FontMetricsService {
         let device_advance = materialized
             .as_ref()
             .and_then(|font| self.device_glyph_advance(font, ch));
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        let device_advance = materialized
+            .as_ref()
+            .and_then(|font| self.coretext_glyph_advance(font, ch));
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         let device_advance: Option<f32> = None;
         let w = device_advance
             .or_else(|| {
@@ -5178,6 +5287,13 @@ impl FontMetricsService {
                     .map(|width| glyph_advance.resolve(width))
                     .unwrap_or(space_width);
             }
+            return widths;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(widths) = materialized
+            .as_ref()
+            .and_then(|font| self.coretext_ascii_advances(font, font_size))
+        {
             return widths;
         }
         if let Some(device_advances) = materialized
@@ -5292,11 +5408,14 @@ impl FontMetricsService {
             );
             buffer.shape_until_scroll(&mut self.font_system, false);
 
-            widths[cp as usize] = buffer
+            let width = buffer
                 .layout_runs()
                 .find_map(|run| run.glyphs.iter().next().map(|glyph| glyph.w))
                 .map(|width| glyph_advance.resolve(width))
                 .unwrap_or(space_width);
+            #[cfg(target_os = "macos")]
+            let width = macos_round_advance_px(width);
+            widths[cp as usize] = width;
         }
 
         widths
@@ -5622,7 +5741,7 @@ impl FontMetricsService {
         #[cfg(target_os = "linux")]
         let platform_faces = self.device_faces.get_mut().len();
         #[cfg(target_os = "macos")]
-        let platform_faces = self.coretext_faces.len();
+        let platform_faces = self.coretext_faces.get_mut().len();
         #[cfg(windows)]
         let platform_faces = self.directwrite_faces.len();
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -5678,7 +5797,7 @@ impl FontMetricsService {
         #[cfg(target_os = "linux")]
         self.device_faces.get_mut().clear();
         #[cfg(target_os = "macos")]
-        self.coretext_faces.clear();
+        self.coretext_faces.get_mut().clear();
         #[cfg(windows)]
         self.directwrite_faces.clear();
         self.coverage_bitmap_fonts.clear();
