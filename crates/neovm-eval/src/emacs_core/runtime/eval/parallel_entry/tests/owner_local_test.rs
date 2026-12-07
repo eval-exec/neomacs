@@ -2933,25 +2933,6 @@ fn s3b_compile_extent_keeps_the_resolved_callee_alive_across_a_rebind_and_collec
     ctx.green_teardown();
 }
 
-/// ALLOCATION A1 rows admit `Cons`/`List` owner-locally (A3 does that for
-/// production) for as long as this guard lives.
-struct AdmitConsListForTest;
-
-impl AdmitConsListForTest {
-    fn arm() -> Self {
-        super::super::parallel_exec::owner_ports::ADMIT_CONS_LIST_FOR_TEST
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        Self
-    }
-}
-
-impl Drop for AdmitConsListForTest {
-    fn drop(&mut self) {
-        super::super::parallel_exec::owner_ports::ADMIT_CONS_LIST_FOR_TEST
-            .store(false, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
 /// The A1 bodies, byte-compiled by GNU Emacs 31.1:
 /// - p4-a1-cons: (lambda (n) (let ((acc nil) (i 0)) (while (< i n) (setq acc
 ///   (cons i acc)) (setq i (1+ i))) acc))
@@ -3059,7 +3040,6 @@ fn a1_grant_in_window(ctx: &mut Context, grants: &super::owner_book::test_grants
 #[test]
 fn a1_the_era_finishes_cleanly_after_owners_retire_their_books() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     let out = eval_printed(
@@ -3083,7 +3063,6 @@ fn a1_the_era_finishes_cleanly_after_owners_retire_their_books() {
 #[test]
 fn a1_with_no_grants_every_owner_cons_takes_the_ticket() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let _no_grants = super::owner_book::ForceNoGrantsForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
@@ -3112,7 +3091,6 @@ fn a1_with_no_grants_every_owner_cons_takes_the_ticket() {
 #[test]
 fn a1_granted_owner_conses_bump_from_the_book() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
     let _hold = GiveBackHold::arm(120_000);
@@ -3164,7 +3142,6 @@ fn a1_granted_owner_conses_bump_from_the_book() {
 #[test]
 fn a1_a_grant_bound_in_the_give_back_window_reaches_the_book() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
     let _hold = GiveBackHold::arm(120_000);
@@ -3202,7 +3179,6 @@ fn a1_a_grant_bound_in_the_give_back_window_reaches_the_book() {
 #[test]
 fn a1_an_owner_that_never_held_a_reserve_unregisters_its_mailbox() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.stop_granting();
     let mut ctx = with_prelude();
@@ -3235,7 +3211,6 @@ fn a1_an_owner_that_never_held_a_reserve_unregisters_its_mailbox() {
 fn a1_a_grant_bound_on_the_exit_path_leaves_with_the_book() {
     use super::owner_book::test_grants::Spot;
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(Spot::Exiting);
     let mut ctx = with_prelude();
@@ -3318,7 +3293,6 @@ fn a1_kept_cell_row(
 #[test]
 fn a1_owner_born_cons_survives_main_collections() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
     grants.record_bumps();
@@ -3355,7 +3329,6 @@ fn a1_owner_born_cons_survives_main_collections() {
 #[test]
 fn a1_owner_cons_survives_collections_during_a_native_call() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
     grants.record_bumps();
@@ -3398,7 +3371,6 @@ fn a1_owner_cons_survives_collections_during_a_native_call() {
 #[test]
 fn a1_eight_owners_cons_while_main_collects() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let grants = super::owner_book::test_grants::Arm::arm();
     grants.grant_only_at(super::owner_book::test_grants::Spot::GiveBackWindow);
     let _hold = GiveBackHold::arm(120_000);
@@ -3446,7 +3418,6 @@ fn a1_eight_owners_cons_while_main_collects() {
 #[test]
 fn a2b_production_owner_conses_bump_from_book_without_test_grants() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     for (body, n) in [("p4-a1-cons", 1500), ("p4-a1-list", 150)] {
@@ -3493,7 +3464,6 @@ fn a2b_production_owner_conses_bump_from_book_without_test_grants() {
 #[test]
 fn a2b_non_collecting_refill_across_multiple_blocks_without_gc() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     let gcs_before: usize = eval_printed(&mut ctx, "gcs-done")
@@ -3546,7 +3516,6 @@ fn a2b_non_collecting_refill_across_multiple_blocks_without_gc() {
 #[test]
 fn a2b_owner_local_gc_binds_grant_and_bumps_from_book() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
     let out = eval_printed(
@@ -3581,7 +3550,6 @@ fn a2b_owner_local_gc_binds_grant_and_bumps_from_book() {
 #[test]
 fn a2b_repeated_refusals_escalate_owner_to_ticket_only() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let _refuse = super::owner_reserve_hub::ForceReserveRefusalForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
@@ -3952,7 +3920,6 @@ fn a2b_real_grant_path_refusal_escalates_and_collection_clears_ticket_only() {
 #[test]
 fn a2b_eight_owners_cons_production_hub_concurrent_with_main_gc() {
     let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
-    let _admit = AdmitConsListForTest::arm();
     let _defer = super::owner_reserve_hub::DeferNonCollectingRefillsUntilCollectionForTest::arm();
     let mut ctx = with_prelude();
     a1_define(&mut ctx);
@@ -3990,6 +3957,218 @@ fn a2b_eight_owners_cons_production_hub_concurrent_with_main_gc() {
     );
     assert_eq!(reserve_stats.refusals_recorded, 0);
     assert_eq!(reserve_stats.ticket_only_escalations, 0);
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// The compiled function behind SYMBOL, with its shared `LazyGnuCode`
+/// materialized (a call on Main decodes it).
+fn a3_bytecode_of(ctx: &mut Context, symbol: &str) -> neovm_value::value::Value {
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+    let function = ctx
+        .eval_str(&format!("(symbol-function '{symbol})"))
+        .expect("symbol-function");
+    assert!(
+        function.bytecode_data_if_materialized().is_some(),
+        "{symbol} is compiled"
+    );
+    function
+}
+
+/// ALLOCATION A3: on the production admission policy (no test flag), an
+/// owner's `Cons` and `List` opcodes run owner-locally, bumping from the
+/// production `OwnerReserveHub`: the reserve issues grants, and the owner
+/// takes far fewer tickets than it conses. RED before A3: the cons body is
+/// refused, so it runs whole under one ticket and no grant is ever issued.
+#[test]
+fn a3_cons_list_bodies_run_owner_locally_on_the_production_policy() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    // `p4-a1-list` nests N deep (`(list i i acc)`), so `equal` keeps N small.
+    for (body, n) in [("p4-a1-cons", 6000), ("p4-a1-list", 200)] {
+        let tickets_before = ctx
+            .parallel_turn_stats_snapshot()
+            .map_or(0, |stats| stats.tickets_granted);
+        let grants_before = ctx
+            .live_era_owner_reserve_stats()
+            .map_or(0, |stats| stats.grants_issued);
+        let out = eval_printed(
+            &mut ctx,
+            &format!(
+                "(let ((r (p4-run '{body} {n})))
+                   (list (equal (car r) ({body} {n})) (car (cdr r))))"
+            ),
+        );
+        assert_eq!(out, "(t t)", "{body}: the owner's list is Main's");
+        let tickets = ctx
+            .parallel_turn_stats_snapshot()
+            .expect("an open era has counters")
+            .tickets_granted
+            - tickets_before;
+        let grants = ctx
+            .live_era_owner_reserve_stats()
+            .expect("an open era has owner reserve stats")
+            .grants_issued
+            - grants_before;
+        assert!(
+            grants > 0,
+            "{body}: the owner bumped from production grants"
+        );
+        assert!(
+            tickets < n / 10,
+            "{body}: {tickets} tickets for {n} conses: the conses ran owner-locally"
+        );
+    }
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A3, the generation rule (owner_ports.rs: bump the policy in
+/// the commit that widens the owner-local set): a cons body whose memo says
+/// "refused" under generation 2 (A3's predecessor, where `Cons`/`List` were
+/// refused) reads as cold under the current policy, and the owner's first
+/// call re-scans it and admits it. A widening without the bump would keep
+/// the stale refusal, and the body would stay on the ticket path.
+#[test]
+fn a3_a_cons_body_refused_under_generation_two_is_rescanned_and_admitted() {
+    use super::super::parallel_exec::owner_ports::{
+        CalleeAdmission, OWNER_ADMISSION_POLICY, peek_callee_admission,
+    };
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+    use neovm_value::tagged::bytecode::chunk::OwnerAdmissionGeneration;
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    assert_eq!(eval_printed(&mut ctx, "(length (p4-a1-cons 3))"), "3");
+    let function = a3_bytecode_of(&mut ctx, "p4-a1-cons");
+    let bc = function
+        .bytecode_data_if_materialized()
+        .expect("p4-a1-cons is compiled");
+    let lazy = bc.lazy_gnu_code().as_ref().expect("a decoded LazyGnuCode");
+    // SAFETY: a refusal (`false`) is always a sound answer, and it is
+    // generation 2's real answer for a body with `Cons`.
+    unsafe { lazy.publish_owner_admission(OwnerAdmissionGeneration::new(2), false) };
+    assert!(
+        matches!(peek_callee_admission(bc), CalleeAdmission::Cold),
+        "a generation-2 refusal reads as unknown under {OWNER_ADMISSION_POLICY:?}"
+    );
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((r (p4-run 'p4-a1-cons 300)))
+           (list (equal (car r) (p4-a1-cons 300)) (car (cdr r))))",
+    );
+    assert_eq!(out, "(t t)");
+    assert_eq!(
+        lazy.peek_owner_admission(OWNER_ADMISSION_POLICY),
+        Some(true),
+        "the owner's first call re-scanned the body and admitted it"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A3 on `VmExec` (the interim engine, forced): it has no
+/// owner-book arm, so an admitted `Cons`/`List` escapes and allocates under
+/// a serial ticket (GNU `Bcons`/`Blist*` call `Fcons`/`list`,
+/// bytecode.c). The lists are Main's. RED with the widened policy alone:
+/// the sealed port reports no core, and the owner dies with "no serial side".
+#[test]
+fn a3_vmexec_cons_and_list_escape_under_a_ticket() {
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    super::owner_local::force_vmexec_for_test(true);
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (let ((r (p4-run 'p4-a1-cons 300))) (list (equal (car r) (p4-a1-cons 300)) (car (cdr r))))
+               (let ((r (p4-run 'p4-a1-list 100))) (list (equal (car r) (p4-a1-list 100)) (car (cdr r)))))",
+    );
+    super::owner_local::force_vmexec_for_test(false);
+    assert_eq!(out, "((t t) (t t))", "VmExec owners return Main's lists");
+    assert_eq!(
+        super::owner_local::serial_owner_runs_for_test(),
+        runs_before,
+        "VmExec ran the owners"
+    );
+    let _ = super::owner_local::take_call_escapes_for_test();
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A3 widens allocation only: a body that stores into an
+/// existing cons (`setcar`, `ConsFieldWrite`) is still refused, as is the
+/// `cons` primitive reached through a call (`AdmissionContext::Primitive`,
+/// A3b). The cons bodies are admitted.
+#[test]
+fn a3_cons_field_writes_and_the_cons_primitive_stay_refused() {
+    use super::super::parallel_exec::dispatch::{
+        AdmissionContext, admits_owner_slot, primitive_slot_by_name,
+    };
+    use super::super::parallel_exec::owner_ports::admits_owner_local;
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    // (lambda (c) (setcar c 1) c)
+    // Main's calls decode each body, so the predicate sees its instructions.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (fset 'p4-a3-setcar (p4-bc 257 '(137 192 160 136 135) [1] 3))
+               (list (p4-a3-setcar (list 0)) (length (p4-a1-cons 3)) (length (p4-a1-list 3))))"
+        ),
+        "((1) 3 3)"
+    );
+    for (symbol, admitted) in [
+        ("p4-a1-cons", true),
+        ("p4-a1-list", true),
+        ("p4-a3-setcar", false),
+    ] {
+        let function = a3_bytecode_of(&mut ctx, symbol);
+        let bc = function.bytecode_data_if_materialized().expect("compiled");
+        assert_eq!(admits_owner_local(bc), admitted, "{symbol}");
+    }
+    for name in ["cons", "list"] {
+        let slot =
+            primitive_slot_by_name(name).unwrap_or_else(|| panic!("{name} has a primitive slot"));
+        assert!(
+            !admits_owner_slot(slot, AdmissionContext::Primitive),
+            "the {name} primitive stays ticketed until A3b"
+        );
+    }
+    ctx.green_teardown();
+}
+
+/// ALLOCATION A3 under `nmjit`: the parallel SSA compiler has no `Cons`
+/// lowering (`classify_opaque_op`), so a cons body is ineligible for owner
+/// native code and runs on the serial VM, bumping from the owner's book.
+/// Main's own JIT lowers `Cons` (`MirOp::Cons`), but owners never run it.
+#[cfg(feature = "jit")]
+#[test]
+fn a3_cons_bodies_stay_on_the_serial_vm_under_nmjit() {
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    let mut ctx = with_prelude();
+    a1_define(&mut ctx);
+    // Warm the body on Main first, so a Main-side compile has happened.
+    assert_eq!(eval_printed(&mut ctx, "(length (p4-a1-cons 3000))"), "3000");
+    let before = ctx
+        .parallel_turn_stats_snapshot()
+        .map_or(0, |stats| stats.nmjit_dispatches);
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let out = eval_printed(
+        &mut ctx,
+        "(let ((r (p4-run 'p4-a1-cons 3000)))
+           (list (equal (car r) (p4-a1-cons 3000)) (car (cdr r))))",
+    );
+    assert_eq!(out, "(t t)");
+    let after = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("an open era has counters")
+        .nmjit_dispatches;
+    assert_eq!(after, before, "no owner native dispatch for a cons body");
+    assert!(
+        super::owner_local::serial_owner_runs_for_test() > runs_before,
+        "the serial VM ran the owner"
+    );
     let _ = super::owner_local::take_call_escapes_for_test();
     ctx.green_teardown();
 }
@@ -5686,13 +5865,18 @@ fn escape_attribution_classifies_per_op_and_unadmitted_callees_and_exposes_plist
         true,
         true,
     );
+    // ALLOCATION A3: a cons body is admitted, so `ConsAlloc` is a per-op
+    // class now. On `VmExec` (no owner-book arm) the body's one `Cons`
+    // allocates under a ticket: exact 1 escape, not an unadmitted callee.
+    super::owner_local::force_vmexec_for_test(true);
     run_checked(
         &mut ctx,
         "(attr-call0 'attr-bc-cons)",
         TicketEscapeClass::ConsAlloc,
-        true,
+        false,
         true,
     );
+    super::owner_local::force_vmexec_for_test(false);
     run_checked(
         &mut ctx,
         "(attr-call0 'attr-bc-vector)",

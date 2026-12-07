@@ -110,8 +110,9 @@ fn reentry_axis_is_folded_into_the_same_generated_rows() {
 
 #[test]
 fn owner_local_admission_is_typed() {
-    // Opcodes (A3 + A4): Scalar, ConsFieldRead, Arith, and Return are admitted;
-    // ConsFieldWrite, ConsAllocation, PlainVar, and Escape are refused.
+    // Opcodes (A3 + A4, ALLOCATION A3): Scalar, ConsFieldRead,
+    // ConsAllocation, Arith, and Return are admitted; ConsFieldWrite,
+    // PlainVar, and Escape are refused.
     assert!(admits_owner_slot(
         opcode_slot(&Op::Car),
         AdmissionContext::Opcode
@@ -140,9 +141,18 @@ fn owner_local_admission_is_typed() {
         opcode_slot(&Op::Setcar),
         AdmissionContext::Opcode
     ));
-    assert!(!admits_owner_slot(
+    assert!(admits_owner_slot(
         opcode_slot(&Op::Cons),
         AdmissionContext::Opcode
+    ));
+    assert!(admits_owner_slot(
+        opcode_slot(&Op::List(3)),
+        AdmissionContext::Opcode
+    ));
+    // The `cons` primitive reached through a call stays ticketed (A3b).
+    assert!(!admits_owner_slot(
+        primitive_slot_by_name("cons").expect("cons"),
+        AdmissionContext::Primitive
     ));
     assert!(!admits_owner_slot(
         opcode_slot(&Op::VarRef(0)),
