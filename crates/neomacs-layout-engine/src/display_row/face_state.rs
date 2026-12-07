@@ -893,6 +893,11 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
     }
 
     fn face(&self, face_id: FaceId) -> Option<&'a DisplayRowFace> {
+        if let Some(face) = self.faces.get(face_id.get() as usize)
+            && face.face_id == face_id
+        {
+            return Some(face);
+        }
         self.faces.iter().find(|face| face.face_id == face_id)
     }
 
@@ -984,6 +989,21 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
     ) -> Option<f32> {
         if columns == 0 {
             return Some(0.0);
+        }
+        if (ch as u32) < 128
+            && let Some(cached) = self.cached_face_run.as_ref()
+            && cached.face_id == face_id
+        {
+            #[cfg(test)]
+            GLYPH_MEASURE_CALLS.with(|calls| calls.set(calls.get() + 1));
+            let measured = Some(cached.ascii_widths[ch as usize]);
+            let column_advance = f32::from(columns) * cached.face_char_width;
+            let minimum = self.mode.minimum_glyph_advance_px(measured, column_advance);
+            return Some(self.quantization.resolve(
+                measured,
+                fallback_advance_px.max(column_advance),
+                minimum,
+            ));
         }
 
         let face = self.face(face_id)?;
@@ -1102,6 +1122,10 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
             DisplayRowMeasurementMode::ConcreteFont => DisplayGeometryBackend::WindowSystemPixels,
             DisplayRowMeasurementMode::LogicalCells => DisplayGeometryBackend::TerminalCells,
         }
+    }
+
+    fn printable_ascii_uses_per_char_advances(&self) -> bool {
+        true
     }
 
     fn text_run_advances_px(
