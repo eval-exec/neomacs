@@ -863,13 +863,107 @@ pub(crate) enum EscapePhase {
 }
 
 impl EscapePhase {
-    pub(crate) const ALL: [Self; 5] = [
+    pub(crate) const COUNT: usize = 5;
+
+    pub(crate) const ALL: [Self; Self::COUNT] = [
         Self::RequestToGrant,
         Self::Receive,
         Self::Reattach,
         Self::DetachGiveBack,
         Self::EnterRunning,
     ];
+}
+
+/// Per-owner non-atomic escape accumulator flushed once into [`TurnStats`]
+/// when the owner section leaves or drops. Eliminates per-escape shared atomic
+/// RMWs and cross-core cache-line bouncing on high-escape parallel workloads.
+#[derive(Default)]
+pub(crate) struct LocalEscapeStats {
+    escape_phase_ns_total: [u64; EscapePhase::COUNT],
+    escape_phase_ns_max: [u64; EscapePhase::COUNT],
+    escape_class_count: [u64; TicketEscapeClass::COUNT],
+    escape_class_wait_ns_total: [u64; TicketEscapeClass::COUNT],
+    escape_class_hold_ns_total: [u64; TicketEscapeClass::COUNT],
+    unadmitted_callee_escapes: u64,
+    dirty: bool,
+}
+
+impl LocalEscapeStats {
+    #[inline]
+    pub(crate) fn record_phase(&mut self, phase: EscapePhase, took: Duration) {
+        let ns = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
+        let index = phase as usize;
+        self.escape_phase_ns_total[index] = self.escape_phase_ns_total[index].saturating_add(ns);
+        if ns > self.escape_phase_ns_max[index] {
+            self.escape_phase_ns_max[index] = ns;
+        }
+        self.dirty = true;
+    }
+
+    #[inline]
+    pub(crate) fn record_class(
+        &mut self,
+        attribution: EscapeAttribution,
+        wait: Duration,
+        hold: Duration,
+    ) {
+        let wait_ns = u64::try_from(wait.as_nanos()).unwrap_or(u64::MAX);
+        let hold_ns = u64::try_from(hold.as_nanos()).unwrap_or(u64::MAX);
+        let index = attribution.class as usize;
+        self.escape_class_count[index] = self.escape_class_count[index].saturating_add(1);
+        self.escape_class_wait_ns_total[index] =
+            self.escape_class_wait_ns_total[index].saturating_add(wait_ns);
+        self.escape_class_hold_ns_total[index] =
+            self.escape_class_hold_ns_total[index].saturating_add(hold_ns);
+        if attribution.unadmitted_callee {
+            self.unadmitted_callee_escapes = self.unadmitted_callee_escapes.saturating_add(1);
+        }
+        self.dirty = true;
+    }
+
+    /// Merge accumulated counters into `stats` and reset `self`.
+    pub(crate) fn flush_into(&mut self, stats: &TurnStats) {
+        if !self.dirty {
+            return;
+        }
+        use sync::atomic::Ordering::Relaxed;
+        for index in 0..EscapePhase::COUNT {
+            let total = self.escape_phase_ns_total[index];
+            if total != 0 {
+                stats.escape_phase_ns_total[index].fetch_add(total, Relaxed);
+                self.escape_phase_ns_total[index] = 0;
+            }
+            let max = self.escape_phase_ns_max[index];
+            if max != 0 {
+                stats.escape_phase_ns_max[index].fetch_max(max, Relaxed);
+                self.escape_phase_ns_max[index] = 0;
+            }
+        }
+        for index in 0..TicketEscapeClass::COUNT {
+            let count = self.escape_class_count[index];
+            if count != 0 {
+                stats.escape_class_count[index].fetch_add(count, Relaxed);
+                self.escape_class_count[index] = 0;
+            }
+            let wait_ns = self.escape_class_wait_ns_total[index];
+            if wait_ns != 0 {
+                stats.escape_class_wait_ns_total[index].fetch_add(wait_ns, Relaxed);
+                self.escape_class_wait_ns_total[index] = 0;
+            }
+            let hold_ns = self.escape_class_hold_ns_total[index];
+            if hold_ns != 0 {
+                stats.escape_class_hold_ns_total[index].fetch_add(hold_ns, Relaxed);
+                self.escape_class_hold_ns_total[index] = 0;
+            }
+        }
+        if self.unadmitted_callee_escapes != 0 {
+            stats
+                .unadmitted_callee_escapes
+                .fetch_add(self.unadmitted_callee_escapes, Relaxed);
+            self.unadmitted_callee_escapes = 0;
+        }
+        self.dirty = false;
+    }
 }
 
 /// One read of [`TurnStats`].
@@ -927,15 +1021,6 @@ impl TurnStats {
     pub(crate) fn record_world_turn(&self) {
         self.world_turns_lent
             .fetch_add(1, sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Record one occurrence of an owner's ticket phase.
-    pub(crate) fn record_escape_phase(&self, phase: EscapePhase, took: Duration) {
-        use sync::atomic::Ordering::Relaxed;
-        let ns = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
-        let index = phase as usize;
-        self.escape_phase_ns_total[index].fetch_add(ns, Relaxed);
-        self.escape_phase_ns_max[index].fetch_max(ns, Relaxed);
     }
 
     /// Record one attributed escape event with separate ticket wait-to-grant

@@ -8,13 +8,18 @@ use crate::emacs_core::bytecode::chunk::ByteCodeFunction;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::parallel_exec::dispatch::{
-    AdmissionContext, admits_owner_slot, opcode_slot, primitive_slot_by_name,
+    AdmissionContext, admits_owner_slot, opcode_slot, primitive_slot,
 };
 use crate::emacs_core::eval::parallel_exec::vm::{CallEscape, ready_bytecode_ops};
-use crate::emacs_core::subr::effect_schema::{ParallelArm, SealedAuthority, WorldSplit};
-use neovm_value::intern::resolve_sym;
+use crate::emacs_core::subr::effect_catalog::inventory;
+use crate::emacs_core::subr::effect_schema::{
+    CatalogKind, ParallelArm, SealedAuthority, WorldSplit,
+};
+use neovm_value::intern::{SymId, intern};
 use neovm_value::tagged::bytecode::opcode::Op;
 use neovm_value::value::Value;
+use rustc_hash::FxHashMap;
+use std::sync::OnceLock;
 
 const MAX_ALIAS_HOPS: usize = 16;
 
@@ -62,13 +67,11 @@ pub(crate) fn classify_opcode_escape(op: &Op, constants: &[Value]) -> TicketEsca
 
         Op::Setcar | Op::Setcdr => TicketEscapeClass::SetcarWrite,
 
-        Op::CallBuiltinSym(sym, _) => classify_subr_name(resolve_sym(*sym)),
+        Op::CallBuiltinSym(sym, _) => classify_subr_sym(*sym),
         Op::CallBuiltin(const_idx, _) => constants
             .get(*const_idx as usize)
             .and_then(|v| v.as_symbol_id(neovm_value::tagged::SymbolMode::Positioned))
-            .map_or(TicketEscapeClass::OtherWorld, |sym| {
-                classify_subr_name(resolve_sym(sym))
-            }),
+            .map_or(TicketEscapeClass::OtherWorld, classify_subr_sym),
 
         Op::Constant(_)
         | Op::Nil
@@ -144,180 +147,248 @@ pub(crate) fn classify_opcode_escape(op: &Op, constants: &[Value]) -> TicketEsca
     }
 }
 
-/// Classify a primitive subr by Lisp name.
-#[cold]
-pub(crate) fn classify_subr_name(name: &str) -> TicketEscapeClass {
-    if let Some(slot) = primitive_slot_by_name(name) {
-        match slot.arm {
-            ParallelArm::Sealed(SealedAuthority::HashRead) => return TicketEscapeClass::Hash,
+/// Explicit non-`OtherWorld` primitive classifications supplementing the
+/// sealed/world entries in `effect_inventory.inc`.
+const EXPLICIT_SUBR_CLASSES: &[(&str, TicketEscapeClass)] = &[
+    // Hash-table primitives.
+    ("make-hash-table", TicketEscapeClass::Hash),
+    ("gethash", TicketEscapeClass::Hash),
+    ("puthash", TicketEscapeClass::Hash),
+    ("remhash", TicketEscapeClass::Hash),
+    ("clrhash", TicketEscapeClass::Hash),
+    ("maphash", TicketEscapeClass::Hash),
+    ("copy-hash-table", TicketEscapeClass::Hash),
+    ("hash-table-count", TicketEscapeClass::Hash),
+    ("hash-table-size", TicketEscapeClass::Hash),
+    ("hash-table-test", TicketEscapeClass::Hash),
+    ("hash-table-weakness", TicketEscapeClass::Hash),
+    ("hash-table-rehash-size", TicketEscapeClass::Hash),
+    ("hash-table-rehash-threshold", TicketEscapeClass::Hash),
+    ("hash-table-p", TicketEscapeClass::Hash),
+    ("sxhash", TicketEscapeClass::Hash),
+    ("sxhash-eq", TicketEscapeClass::Hash),
+    ("sxhash-eql", TicketEscapeClass::Hash),
+    ("sxhash-equal", TicketEscapeClass::Hash),
+    ("sxhash-equal-including-properties", TicketEscapeClass::Hash),
+    // Dynamic/special and buffer-local variable primitives.
+    ("symbol-value", TicketEscapeClass::Specials),
+    ("set", TicketEscapeClass::Specials),
+    ("default-value", TicketEscapeClass::Specials),
+    ("set-default", TicketEscapeClass::Specials),
+    ("default-boundp", TicketEscapeClass::Specials),
+    ("boundp", TicketEscapeClass::Specials),
+    ("makunbound", TicketEscapeClass::Specials),
+    ("make-local-variable", TicketEscapeClass::Specials),
+    ("make-variable-buffer-local", TicketEscapeClass::Specials),
+    ("kill-local-variable", TicketEscapeClass::Specials),
+    ("kill-all-local-variables", TicketEscapeClass::Specials),
+    ("local-variable-p", TicketEscapeClass::Specials),
+    ("local-variable-if-set-p", TicketEscapeClass::Specials),
+    ("buffer-local-value", TicketEscapeClass::Specials),
+    ("buffer-local-boundp", TicketEscapeClass::Specials),
+    ("buffer-local-variables", TicketEscapeClass::Specials),
+    ("special-variable-p", TicketEscapeClass::Specials),
+    // Cons/list allocation primitives.
+    ("cons", TicketEscapeClass::ConsAlloc),
+    ("list", TicketEscapeClass::ConsAlloc),
+    ("make-list", TicketEscapeClass::ConsAlloc),
+    ("append", TicketEscapeClass::ConsAlloc),
+    ("copy-alist", TicketEscapeClass::ConsAlloc),
+    ("copy-tree", TicketEscapeClass::ConsAlloc),
+    ("number-sequence", TicketEscapeClass::ConsAlloc),
+    // Cons-cell mutation primitives.
+    ("setcar", TicketEscapeClass::SetcarWrite),
+    ("setcdr", TicketEscapeClass::SetcarWrite),
+    // Vector/array/record primitives.
+    ("make-vector", TicketEscapeClass::Vector),
+    ("vector", TicketEscapeClass::Vector),
+    ("aref", TicketEscapeClass::Vector),
+    ("aset", TicketEscapeClass::Vector),
+    ("vconcat", TicketEscapeClass::Vector),
+    ("fillarray", TicketEscapeClass::Vector),
+    ("bool-vector", TicketEscapeClass::Vector),
+    ("make-bool-vector", TicketEscapeClass::Vector),
+    ("make-record", TicketEscapeClass::Vector),
+    ("record", TicketEscapeClass::Vector),
+    ("make-char-table", TicketEscapeClass::Vector),
+    ("char-table-range", TicketEscapeClass::Vector),
+    ("set-char-table-range", TicketEscapeClass::Vector),
+    // Buffer, point, marker, text-property, overlay, and buffer-search primitives.
+    ("point", TicketEscapeClass::Buffer),
+    ("point-min", TicketEscapeClass::Buffer),
+    ("point-max", TicketEscapeClass::Buffer),
+    ("goto-char", TicketEscapeClass::Buffer),
+    ("current-buffer", TicketEscapeClass::Buffer),
+    ("set-buffer", TicketEscapeClass::Buffer),
+    ("buffer-size", TicketEscapeClass::Buffer),
+    ("buffer-name", TicketEscapeClass::Buffer),
+    ("buffer-string", TicketEscapeClass::Buffer),
+    ("buffer-substring", TicketEscapeClass::Buffer),
+    ("buffer-substring-no-properties", TicketEscapeClass::Buffer),
+    ("buffer-chars-modified-tick", TicketEscapeClass::Buffer),
+    ("buffer-modified-tick", TicketEscapeClass::Buffer),
+    ("buffer-modified-p", TicketEscapeClass::Buffer),
+    ("set-buffer-modified-p", TicketEscapeClass::Buffer),
+    ("buffer-live-p", TicketEscapeClass::Buffer),
+    ("buffer-list", TicketEscapeClass::Buffer),
+    ("get-buffer", TicketEscapeClass::Buffer),
+    ("get-buffer-create", TicketEscapeClass::Buffer),
+    ("generate-new-buffer", TicketEscapeClass::Buffer),
+    ("generate-new-buffer-name", TicketEscapeClass::Buffer),
+    ("kill-buffer", TicketEscapeClass::Buffer),
+    ("rename-buffer", TicketEscapeClass::Buffer),
+    ("erase-buffer", TicketEscapeClass::Buffer),
+    ("insert", TicketEscapeClass::Buffer),
+    ("insert-before-markers", TicketEscapeClass::Buffer),
+    ("insert-char", TicketEscapeClass::Buffer),
+    ("insert-buffer-substring", TicketEscapeClass::Buffer),
+    ("delete-region", TicketEscapeClass::Buffer),
+    ("delete-char", TicketEscapeClass::Buffer),
+    ("delete-and-extract-region", TicketEscapeClass::Buffer),
+    ("char-after", TicketEscapeClass::Buffer),
+    ("char-before", TicketEscapeClass::Buffer),
+    ("following-char", TicketEscapeClass::Buffer),
+    ("preceding-char", TicketEscapeClass::Buffer),
+    ("bobp", TicketEscapeClass::Buffer),
+    ("eobp", TicketEscapeClass::Buffer),
+    ("bolp", TicketEscapeClass::Buffer),
+    ("eolp", TicketEscapeClass::Buffer),
+    ("forward-char", TicketEscapeClass::Buffer),
+    ("backward-char", TicketEscapeClass::Buffer),
+    ("forward-line", TicketEscapeClass::Buffer),
+    ("forward-word", TicketEscapeClass::Buffer),
+    ("line-beginning-position", TicketEscapeClass::Buffer),
+    ("line-end-position", TicketEscapeClass::Buffer),
+    ("narrow-to-region", TicketEscapeClass::Buffer),
+    ("widen", TicketEscapeClass::Buffer),
+    ("save-excursion", TicketEscapeClass::Buffer),
+    ("save-restriction", TicketEscapeClass::Buffer),
+    ("save-current-buffer", TicketEscapeClass::Buffer),
+    ("mark-marker", TicketEscapeClass::Buffer),
+    ("point-marker", TicketEscapeClass::Buffer),
+    ("make-marker", TicketEscapeClass::Buffer),
+    ("set-marker", TicketEscapeClass::Buffer),
+    ("marker-position", TicketEscapeClass::Buffer),
+    ("marker-buffer", TicketEscapeClass::Buffer),
+    ("search-forward", TicketEscapeClass::Buffer),
+    ("search-backward", TicketEscapeClass::Buffer),
+    ("re-search-forward", TicketEscapeClass::Buffer),
+    ("re-search-backward", TicketEscapeClass::Buffer),
+    ("looking-at", TicketEscapeClass::Buffer),
+    ("skip-chars-forward", TicketEscapeClass::Buffer),
+    ("skip-chars-backward", TicketEscapeClass::Buffer),
+    ("get-text-property", TicketEscapeClass::Buffer),
+    ("put-text-property", TicketEscapeClass::Buffer),
+    ("add-text-properties", TicketEscapeClass::Buffer),
+    ("remove-text-properties", TicketEscapeClass::Buffer),
+    ("set-text-properties", TicketEscapeClass::Buffer),
+    ("text-properties-at", TicketEscapeClass::Buffer),
+    ("next-property-change", TicketEscapeClass::Buffer),
+    ("previous-property-change", TicketEscapeClass::Buffer),
+    ("char-syntax", TicketEscapeClass::Buffer),
+    ("syntax-table", TicketEscapeClass::Buffer),
+    ("set-syntax-table", TicketEscapeClass::Buffer),
+    ("make-overlay", TicketEscapeClass::Buffer),
+    ("delete-overlay", TicketEscapeClass::Buffer),
+    ("overlay-put", TicketEscapeClass::Buffer),
+    ("overlay-get", TicketEscapeClass::Buffer),
+    ("overlays-at", TicketEscapeClass::Buffer),
+    ("overlays-in", TicketEscapeClass::Buffer),
+    ("subst-char-in-region", TicketEscapeClass::Buffer),
+    ("replace-match", TicketEscapeClass::Buffer),
+    ("match-beginning", TicketEscapeClass::Buffer),
+    ("match-end", TicketEscapeClass::Buffer),
+    ("match-string", TicketEscapeClass::Buffer),
+    ("match-data", TicketEscapeClass::Buffer),
+    ("set-match-data", TicketEscapeClass::Buffer),
+    ("indent-to", TicketEscapeClass::Buffer),
+    ("current-column", TicketEscapeClass::Buffer),
+    ("move-to-column", TicketEscapeClass::Buffer),
+];
+
+fn build_subr_name_map() -> FxHashMap<&'static str, TicketEscapeClass> {
+    let mut map: FxHashMap<&'static str, TicketEscapeClass> = FxHashMap::default();
+    for &(name, class) in EXPLICIT_SUBR_CLASSES {
+        map.insert(name, class);
+    }
+    // Inventory sealed/world classifications take precedence over the fallback
+    // list (matching the prior `classify_subr_name` order).
+    for (idx, entry) in inventory().iter().enumerate() {
+        if entry.kind != CatalogKind::Primitive {
+            continue;
+        }
+        let Some(slot) = primitive_slot(idx) else {
+            continue;
+        };
+        let class = match slot.arm {
+            ParallelArm::Sealed(SealedAuthority::HashRead) => Some(TicketEscapeClass::Hash),
             ParallelArm::Sealed(SealedAuthority::ConsAllocation) => {
-                return TicketEscapeClass::ConsAlloc;
+                Some(TicketEscapeClass::ConsAlloc)
             }
             ParallelArm::Sealed(SealedAuthority::ConsFieldWrite) => {
-                return TicketEscapeClass::SetcarWrite;
+                Some(TicketEscapeClass::SetcarWrite)
             }
-            ParallelArm::World(WorldSplit::PlainVar(_)) => return TicketEscapeClass::Specials,
-            _ => {}
+            ParallelArm::World(WorldSplit::PlainVar(_)) => Some(TicketEscapeClass::Specials),
+            _ => None,
+        };
+        if let Some(class) = class {
+            map.insert(entry.name, class);
         }
     }
+    map
+}
 
-    match name {
-        // Hash-table primitives.
-        "make-hash-table"
-        | "gethash"
-        | "puthash"
-        | "remhash"
-        | "clrhash"
-        | "maphash"
-        | "copy-hash-table"
-        | "hash-table-count"
-        | "hash-table-size"
-        | "hash-table-test"
-        | "hash-table-weakness"
-        | "hash-table-rehash-size"
-        | "hash-table-rehash-threshold"
-        | "hash-table-p"
-        | "sxhash"
-        | "sxhash-eq"
-        | "sxhash-eql"
-        | "sxhash-equal"
-        | "sxhash-equal-including-properties" => TicketEscapeClass::Hash,
+fn subr_name_map() -> &'static FxHashMap<&'static str, TicketEscapeClass> {
+    static MAP: OnceLock<FxHashMap<&'static str, TicketEscapeClass>> = OnceLock::new();
+    MAP.get_or_init(build_subr_name_map)
+}
 
-        // Dynamic/special and buffer-local variable primitives.
-        "symbol-value"
-        | "set"
-        | "default-value"
-        | "set-default"
-        | "default-boundp"
-        | "boundp"
-        | "makunbound"
-        | "make-local-variable"
-        | "make-variable-buffer-local"
-        | "kill-local-variable"
-        | "kill-all-local-variables"
-        | "local-variable-p"
-        | "local-variable-if-set-p"
-        | "buffer-local-value"
-        | "buffer-local-boundp"
-        | "buffer-local-variables"
-        | "special-variable-p" => TicketEscapeClass::Specials,
+/// Dense `SymId`-indexed classification table initialized once per process.
+///
+/// `SymId` is append-only and monotonic for the process lifetime, so every
+/// non-`OtherWorld` primitive gets a permanent slot in this flat byte table;
+/// any unmapped `SymId` (e.g. `number-to-string`, `string-to-number`) resolves
+/// to `TicketEscapeClass::OtherWorld` in one bounds check + one byte load with
+/// zero interner lookups, hashing, or string comparisons.
+fn subr_sym_table() -> &'static [u8] {
+    static TABLE: OnceLock<Box<[u8]>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut pairs: Vec<(usize, u8)> = Vec::new();
+        let mut max_id = 0usize;
+        for (&name, &class) in subr_name_map() {
+            let id = intern(name).to_raw() as usize;
+            if id > max_id {
+                max_id = id;
+            }
+            pairs.push((id, class as u8));
+        }
+        let mut table = vec![TicketEscapeClass::OtherWorld as u8; max_id.saturating_add(1)];
+        for (id, tag) in pairs {
+            table[id] = tag;
+        }
+        table.into_boxed_slice()
+    })
+}
 
-        // Cons/list allocation primitives.
-        "cons" | "list" | "make-list" | "append" | "copy-alist" | "copy-tree"
-        | "number-sequence" => TicketEscapeClass::ConsAlloc,
-
-        // Cons-cell mutation primitives.
-        "setcar" | "setcdr" => TicketEscapeClass::SetcarWrite,
-
-        // Vector/array/record primitives.
-        "make-vector"
-        | "vector"
-        | "aref"
-        | "aset"
-        | "vconcat"
-        | "fillarray"
-        | "bool-vector"
-        | "make-bool-vector"
-        | "make-record"
-        | "record"
-        | "make-char-table"
-        | "char-table-range"
-        | "set-char-table-range" => TicketEscapeClass::Vector,
-
-        // Buffer, point, marker, text-property, overlay, and buffer-search primitives.
-        "point"
-        | "point-min"
-        | "point-max"
-        | "goto-char"
-        | "current-buffer"
-        | "set-buffer"
-        | "buffer-size"
-        | "buffer-name"
-        | "buffer-string"
-        | "buffer-substring"
-        | "buffer-substring-no-properties"
-        | "buffer-chars-modified-tick"
-        | "buffer-modified-tick"
-        | "buffer-modified-p"
-        | "set-buffer-modified-p"
-        | "buffer-live-p"
-        | "buffer-list"
-        | "get-buffer"
-        | "get-buffer-create"
-        | "generate-new-buffer"
-        | "generate-new-buffer-name"
-        | "kill-buffer"
-        | "rename-buffer"
-        | "erase-buffer"
-        | "insert"
-        | "insert-before-markers"
-        | "insert-char"
-        | "insert-buffer-substring"
-        | "delete-region"
-        | "delete-char"
-        | "delete-and-extract-region"
-        | "char-after"
-        | "char-before"
-        | "following-char"
-        | "preceding-char"
-        | "bobp"
-        | "eobp"
-        | "bolp"
-        | "eolp"
-        | "forward-char"
-        | "backward-char"
-        | "forward-line"
-        | "forward-word"
-        | "line-beginning-position"
-        | "line-end-position"
-        | "narrow-to-region"
-        | "widen"
-        | "save-excursion"
-        | "save-restriction"
-        | "save-current-buffer"
-        | "mark-marker"
-        | "point-marker"
-        | "make-marker"
-        | "set-marker"
-        | "marker-position"
-        | "marker-buffer"
-        | "search-forward"
-        | "search-backward"
-        | "re-search-forward"
-        | "re-search-backward"
-        | "looking-at"
-        | "skip-chars-forward"
-        | "skip-chars-backward"
-        | "get-text-property"
-        | "put-text-property"
-        | "add-text-properties"
-        | "remove-text-properties"
-        | "set-text-properties"
-        | "text-properties-at"
-        | "next-property-change"
-        | "previous-property-change"
-        | "char-syntax"
-        | "syntax-table"
-        | "set-syntax-table"
-        | "make-overlay"
-        | "delete-overlay"
-        | "overlay-put"
-        | "overlay-get"
-        | "overlays-at"
-        | "overlays-in"
-        | "subst-char-in-region"
-        | "replace-match"
-        | "match-beginning"
-        | "match-end"
-        | "match-string"
-        | "match-data"
-        | "set-match-data"
-        | "indent-to"
-        | "current-column"
-        | "move-to-column" => TicketEscapeClass::Buffer,
-
-        _ => TicketEscapeClass::OtherWorld,
+/// Classify a primitive subr by `SymId` in O(1) without string lookup.
+#[inline]
+pub(crate) fn classify_subr_sym(sym: SymId) -> TicketEscapeClass {
+    let table = subr_sym_table();
+    let idx = sym.to_raw() as usize;
+    if idx < table.len() {
+        TicketEscapeClass::from_u8(table[idx]).unwrap_or(TicketEscapeClass::OtherWorld)
+    } else {
+        TicketEscapeClass::OtherWorld
     }
+}
+
+/// Classify a primitive subr by Lisp name in O(1).
+#[cold]
+pub(crate) fn classify_subr_name(name: &str) -> TicketEscapeClass {
+    subr_name_map()
+        .get(name)
+        .copied()
+        .unwrap_or(TicketEscapeClass::OtherWorld)
 }
 
 #[cfg(test)]
@@ -397,7 +468,7 @@ pub(crate) fn classify_callee_escape(
     }
 
     if let Some(subr_sym) = resolved.as_subr_id() {
-        return EscapeAttribution::per_op(classify_subr_name(resolve_sym(subr_sym)));
+        return EscapeAttribution::per_op(classify_subr_sym(subr_sym));
     }
 
     let is_structural_call_escape = matches!(

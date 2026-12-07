@@ -6647,3 +6647,101 @@ fn owner_local_mutex_kernel_rejects_foreign_world_heap_identity() {
     );
     ctx.green_teardown();
 }
+
+#[test]
+fn escape_class_sym_table_matches_name_map_and_inventory() {
+    use super::driver_core::TicketEscapeClass;
+    use super::escape_class::{classify_subr_name, classify_subr_sym};
+    use crate::emacs_core::subr::effect_catalog::inventory;
+    use crate::emacs_core::subr::effect_schema::CatalogKind;
+    use neovm_value::intern::intern;
+
+    for entry in inventory() {
+        if entry.kind != CatalogKind::Primitive {
+            continue;
+        }
+        let by_name = classify_subr_name(entry.name);
+        let by_sym = classify_subr_sym(intern(entry.name));
+        assert_eq!(
+            by_sym, by_name,
+            "classify_subr_sym diverged from classify_subr_name for primitive {}",
+            entry.name
+        );
+    }
+
+    for (name, expected) in [
+        ("number-to-string", TicketEscapeClass::OtherWorld),
+        ("string-to-number", TicketEscapeClass::OtherWorld),
+        ("puthash", TicketEscapeClass::Hash),
+        ("gethash", TicketEscapeClass::Hash),
+        ("symbol-value", TicketEscapeClass::Specials),
+        ("cons", TicketEscapeClass::ConsAlloc),
+        ("setcar", TicketEscapeClass::SetcarWrite),
+        ("aset", TicketEscapeClass::Vector),
+        ("insert", TicketEscapeClass::Buffer),
+    ] {
+        assert_eq!(classify_subr_name(name), expected, "name={name}");
+        assert_eq!(classify_subr_sym(intern(name)), expected, "sym={name}");
+    }
+}
+
+#[test]
+fn local_escape_stats_flushes_idempotently_into_turn_stats() {
+    use super::driver_core::{
+        EscapeAttribution, EscapePhase, LocalEscapeStats, TicketEscapeClass, TurnStats,
+    };
+    use std::time::Duration;
+
+    let stats = TurnStats::default();
+    let mut local = LocalEscapeStats::default();
+
+    local.record_phase(EscapePhase::RequestToGrant, Duration::from_nanos(120));
+    local.record_phase(EscapePhase::RequestToGrant, Duration::from_nanos(300));
+    local.record_phase(EscapePhase::Reattach, Duration::from_nanos(50));
+    local.record_class(
+        EscapeAttribution::per_op(TicketEscapeClass::Hash),
+        Duration::from_nanos(100),
+        Duration::from_nanos(400),
+    );
+    local.record_class(
+        EscapeAttribution::unadmitted_callee(TicketEscapeClass::Buffer),
+        Duration::from_nanos(20),
+        Duration::from_nanos(80),
+    );
+
+    local.flush_into(&stats);
+    // Second flush with no new records must be a complete no-op.
+    local.flush_into(&stats);
+
+    let snap = stats.snapshot();
+    assert_eq!(
+        snap.escape_phase_ns_total[EscapePhase::RequestToGrant as usize],
+        420
+    );
+    assert_eq!(
+        snap.escape_phase_ns_max[EscapePhase::RequestToGrant as usize],
+        300
+    );
+    assert_eq!(
+        snap.escape_phase_ns_total[EscapePhase::Reattach as usize],
+        50
+    );
+    assert_eq!(snap.escape_class_count[TicketEscapeClass::Hash as usize], 1);
+    assert_eq!(
+        snap.escape_class_wait_ns_total[TicketEscapeClass::Hash as usize],
+        100
+    );
+    assert_eq!(
+        snap.escape_class_hold_ns_total[TicketEscapeClass::Hash as usize],
+        400
+    );
+    assert_eq!(
+        snap.escape_class_ns_total[TicketEscapeClass::Hash as usize],
+        500
+    );
+    assert_eq!(
+        snap.escape_class_count[TicketEscapeClass::Buffer as usize],
+        1
+    );
+    assert_eq!(snap.unadmitted_callee_escapes, 1);
+}
