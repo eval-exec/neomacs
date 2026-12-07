@@ -18066,7 +18066,7 @@ struct EnrichedMediaLayout {
 /// the window, leaving their specs unwalked.
 fn layout_decoded_enriched_media_document(allow_eval: bool) -> EnrichedMediaLayout {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let host = RecordingImageDisplayHost::default();
     let image_requests = Arc::clone(&host.requests);
@@ -32474,7 +32474,7 @@ fn active_minibuffer_wrapped_overflow_clamps_and_shows_end_tty() {
 #[test]
 fn build_tab_bar_display_roots_transient_string_across_gc() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -32546,7 +32546,7 @@ fn layout_frame_rust_renders_tab_bar_text_from_lisp_tab_bar_keymap() {
     use neovm_core::window::FrameDisplayIdentity;
 
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     eval.set_display_host(Box::new(RecordingImageDisplayHost::default()));
     // Bootstrap may or may not install an initial selected
@@ -32870,7 +32870,7 @@ fn layout_frame_rust_renders_tab_bar_text_from_lisp_tab_bar_keymap() {
 
 #[test]
 fn compact_bar_only_publishes_content_requested_by_the_frame() {
-    let mut eval = create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).unwrap();
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"]).unwrap();
     apply_runtime_startup_state(&mut eval).unwrap();
     let buffer = eval.buffer_manager().current_buffer().unwrap().id();
     let frame_id = eval
@@ -32920,7 +32920,7 @@ fn compact_bar_only_publishes_content_requested_by_the_frame() {
 #[test]
 fn layout_frame_rust_publishes_authoritative_frame_chrome() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -32999,7 +32999,7 @@ fn layout_frame_rust_publishes_authoritative_frame_chrome() {
 #[test]
 fn layout_frame_rust_tab_bar_does_not_record_buffer_selection() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -33078,7 +33078,7 @@ fn layout_frame_rust_tab_bar_does_not_record_buffer_selection() {
 #[test]
 fn layout_frame_rust_installs_frame_tab_bar_image_media() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let requests = Arc::new(Mutex::new(Vec::new()));
     eval.set_display_host(Box::new(RecordingImageDisplayHost {
@@ -33171,7 +33171,7 @@ fn layout_frame_rust_installs_frame_tab_bar_image_media() {
 #[test]
 fn layout_frame_rust_shrinks_frame_tab_bar_from_stale_reserved_height() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let requests = Arc::new(Mutex::new(Vec::new()));
     eval.set_display_host(Box::new(RecordingImageDisplayHost {
@@ -33268,7 +33268,7 @@ fn layout_frame_rust_shrinks_frame_tab_bar_from_stale_reserved_height() {
 #[test]
 fn tty_tab_bar_preserves_explicit_multi_row_reserved_height() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -34850,7 +34850,7 @@ fn cursor_only_reused_mouse_face_is_registered_in_frame_faces() {
 #[test]
 fn fido_vertical_minibuffer_has_no_trailing_blank_display_row() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -34925,7 +34925,7 @@ fn fido_vertical_minibuffer_has_no_trailing_blank_display_row() {
 #[test]
 fn fido_vertical_explicit_overlay_cursor_is_stable_across_unchanged_redisplay() {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()
@@ -35003,7 +35003,7 @@ fn mx_tab_completion_materializes_unique_pointer_source_identities() {
     // `mouse-face`, and leaves the frame ready for the render-thread
     // materialization that reported DuplicateSourceIdentity.
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     let buf_id = eval
         .buffer_manager()

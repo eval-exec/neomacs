@@ -47,7 +47,7 @@ fn assert_mini_offset_height(
     line_policy: MiniLinePolicy,
 ) {
     let mut eval =
-        create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"]).expect("bootstrap");
+        create_bootstrap_evaluator_cached_with_features(&["neomacs"]).expect("bootstrap");
     apply_runtime_startup_state(&mut eval).expect("runtime startup state");
     eval.store_variable_by_name("resize-mini-windows", Value::symbol("grow-only"));
     eval.store_variable_by_name("max-mini-window-height", Value::fixnum(23));
