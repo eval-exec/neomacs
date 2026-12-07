@@ -2747,6 +2747,16 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
+    fn update_native_tool_bar(
+        &mut self,
+        snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
+    ) -> Result<(), String> {
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::UpdateNativeToolBar { snapshot }),
+            "failed to update native macOS tool bar",
+        )
+    }
+
     fn set_gui_frame_undecorated(
         &mut self,
         frame_id: neovm_core::window::FrameId,
@@ -4500,6 +4510,97 @@ fn note_redisplayed_linux_tool_bar(eval: &mut Context, frame_id: FrameId) {
             frame_id,
             !items.is_empty(),
         );
+    }
+}
+
+/// Synchronize one top-level macOS GUI frame's native AppKit `NSToolbar`.
+///
+/// Mirrors GNU Emacs 31.1 `update_frame_tool_bar` (`src/nsmenu.m:1119-1256`):
+/// - Runs per top-level frame during redisplay, using the World `BarItemCaches`
+///   so steady-state keystrokes avoid re-evaluating `tool-bar-map` Lisp forms.
+/// - Skips separators (`ToolBarItemType::Separator`) and `:wrap` items, matching
+///   `src/nsmenu.m:1160-1166` and `src/keyboard.c:9926-9930`.
+/// - Falls back to item caption for tooltip text when `:help` is empty
+///   (`src/nsmenu.m:1183-1185`).
+/// - Diffs against World `GlobalState::native_tool_bar_dispatch` so unchanged
+///   frames send zero AppKit traffic.
+fn note_redisplayed_macos_tool_bar(eval: &mut Context, frame_id: FrameId) {
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (eval, frame_id);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if throw_on_input_active(eval) {
+            return;
+        }
+        let Some((uses_native_window, visible)) = eval.frame_manager().get(frame_id).map(|frame| {
+            (
+                frame.uses_native_macos_tool_bar() && frame.parent_frame.is_nil(),
+                frame.has_external_macos_tool_bar(),
+            )
+        }) else {
+            return;
+        };
+        if !uses_native_window {
+            return;
+        }
+        let inhibit_implied_resize =
+            neovm_core::emacs_core::frame::tool_bar_lines_implied_resize_inhibited(eval, frame_id);
+        let signatures: Vec<neovm_core::keyboard::NativeToolBarItemSignature> = if visible {
+            let items = frame_layout::collect_with_bar_item_caches(eval, |eval, caches| {
+                caches.gui_tool_bar_items_for_frame(eval, frame_id)
+            });
+            items
+                .into_iter()
+                .filter(|item| {
+                    item.item_type != neomacs_display_protocol::ui_types::ToolBarItemType::Separator
+                        && !item.wrap
+                })
+                .map(|item| {
+                    // GNU `src/nsmenu.m:1183-1185`: fall back to caption ONLY
+                    // when `TOOL_BAR_ITEM_HELP` is `nil` (`!item.has_help`),
+                    // never when `:help ""` was supplied explicitly.
+                    let help = if !item.has_help {
+                        item.caption
+                    } else {
+                        item.help
+                    };
+                    let event_key = match item.key_kind {
+                        neomacs_display_protocol::ui_types::ToolBarKeyKind::Symbol => {
+                            neovm_core::keyboard::NativeMenuBarEventKey::Symbol(
+                                neovm_core::emacs_core::intern::intern(&item.key),
+                            )
+                        }
+                        neomacs_display_protocol::ui_types::ToolBarKeyKind::Fixnum(n) => {
+                            neovm_core::keyboard::NativeMenuBarEventKey::Fixnum(n)
+                        }
+                    };
+                    neovm_core::keyboard::NativeToolBarItemSignature {
+                        key: item.key,
+                        event_key,
+                        label: item.label,
+                        help,
+                        image: item.image,
+                        enabled: item.enabled,
+                        selected: item.selected,
+                        item_type: item.item_type,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(snapshot) = eval.publish_native_tool_bar_if_changed(
+            frame_id.0,
+            visible,
+            inhibit_implied_resize,
+            &signatures,
+        ) {
+            eval.with_local_display_host(|_ctx, host| {
+                let _ = host.update_native_tool_bar(snapshot);
+            });
+        }
     }
 }
 
@@ -7836,6 +7937,7 @@ fn publish_gui_frame(
             break;
         }
         note_redisplayed_linux_tool_bar(evaluator, node.frame_id);
+        note_redisplayed_macos_tool_bar(evaluator, node.frame_id);
         note_redisplayed_linux_scroll_bars(evaluator, node.frame_id);
         // Call site 2 (GNU `redisplay_window`, `src/xdisp.c:21496, 21550`):
         // when the frame's selected window updated its mode line, consider the

@@ -279,6 +279,16 @@ fn every_transport_variant_has_locked_down_semantics() {
             key: crate::emacs_core::eval::keyboard::NativeMenuBarEventKey::Fixnum(1),
             emacs_frame_id: 0,
         },
+        InputEvent::NativeToolBarSelection {
+            generation: 1,
+            frame_id: 0,
+            item_id: 1,
+            modifiers: 0,
+        },
+        InputEvent::NativeNonKey {
+            kind: NativeNonKeyKind::ToggleToolbar,
+            emacs_frame_id: 0,
+        },
     ];
     for event in command_events {
         assert_policy(

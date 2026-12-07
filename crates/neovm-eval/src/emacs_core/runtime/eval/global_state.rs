@@ -46,6 +46,11 @@ macro_rules! global_state {
             /// Accessor-owned on World `GlobalState` (see `native_menu_bar_dispatch`).
             pub(crate) native_menu_bar_refresh_fn:
                 Option<crate::emacs_core::eval::keyboard::NativeMenuBarRefreshFn>,
+            /// Generation-stamped per-frame dispatch table for macOS native
+            /// `NSToolbar` items. Accessor-owned on World `GlobalState` so host
+            /// toolbar state adds zero bytes to `Context`.
+            pub(crate) native_tool_bar_dispatch:
+                crate::emacs_core::eval::keyboard::NativeToolBarDispatchTable,
             /// print.c print state, one per World: the `print_buffer`
             /// accumulator every buffer/marker print shares, plus the
             /// `print_number_index` counter (design rev 2 A2/A3). PRIVATE to
@@ -217,6 +222,8 @@ impl GlobalState {
             native_menu_bar_dispatch:
                 crate::emacs_core::eval::keyboard::NativeMenuBarDispatchTable::default(),
             native_menu_bar_refresh_fn: None,
+            native_tool_bar_dispatch:
+                crate::emacs_core::eval::keyboard::NativeToolBarDispatchTable::default(),
             print_state: super::print_buffer::WorldPrintState::new(),
             message_log_need_newline: false,
             noninteractive_need_newline: false,

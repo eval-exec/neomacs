@@ -2342,8 +2342,17 @@ pub(crate) fn gui_frame_edges_value(
     let external_bar_height = i64::from(frame.external_bar_height());
     let border = frame.internal_border_width().max(0);
     let native_left = outer_left.saturating_add(i64::from(insets.left));
+    // GNU `src/nsfns.m:3568-3589` (`frame_geometry` on macOS NS):
+    // `native_top` excludes only `border + title_height` (keeping the external
+    // `NSToolbar` inside `native-edges`), while `inner_top` additionally skips
+    // `tool_bar_height + internal_border_width` (+ `tab_bar_height`).
+    let native_tool_bar_h = if frame.uses_native_macos_tool_bar() {
+        i64::from(insets.tool_bar_height())
+    } else {
+        0
+    };
     let native_top = outer_top
-        .saturating_add(i64::from(insets.top))
+        .saturating_add(i64::from(insets.top).saturating_sub(native_tool_bar_h))
         .saturating_add(external_bar_height);
     let native_right = outer_right.saturating_sub(i64::from(insets.right));
     let native_bottom = outer_bottom.saturating_sub(i64::from(insets.bottom));
@@ -2361,6 +2370,7 @@ pub(crate) fn gui_frame_edges_value(
             Value::fixnum(native_left.saturating_add(border)),
             Value::fixnum(
                 native_top
+                    .saturating_add(native_tool_bar_h)
                     .saturating_add(border)
                     .saturating_add(i64::from(frame.tab_bar_height)),
             ),
@@ -9705,10 +9715,16 @@ pub(crate) fn x_create_frame_impl_prepared(
         .current_buffer()
         .map(|buffer| buffer.id())
         .unwrap_or_else(|| buffers.create_buffer("*scratch*"));
-    let child_minibuffer = parent_id
-        .map(|parent_id| resolve_child_shared_minibuffer(frames, parent_id, parsed.minibuffer))
-        .transpose()?
-        .unwrap_or(ChildMinibuffer::Own);
+    let child_minibuffer = match parent_id {
+        Some(parent_id) => resolve_child_shared_minibuffer(frames, parent_id, parsed.minibuffer)?,
+        None if parsed
+            .minibuffer
+            .is_some_and(|v| matches!(v.as_bare_symbol_name(), Some("only"))) =>
+        {
+            ChildMinibuffer::Only
+        }
+        None => ChildMinibuffer::Own,
+    };
     let z_order = parent_id.map(|parent_id| 1 + frames.max_child_z_order(parent_id));
     let minibuffer_buffer_id = if matches!(child_minibuffer, ChildMinibuffer::Only) {
         Some(
@@ -10246,6 +10262,7 @@ pub(crate) fn delete_frame_owned(
                 );
                 release_native_frame(eval, FrameHostRequest::RemoveChild { frame: fid.0 })?;
             } else if was_top_level_gui_frame {
+                eval.remove_native_tool_bar_frame(fid.0);
                 release_native_frame(eval, FrameHostRequest::Destroy { frame: fid.0 })?;
             }
         }

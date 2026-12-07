@@ -1850,9 +1850,12 @@ fn chrome_hit_uses_absolute_semantic_hit_regions() {
             ToolBarItem {
                 index: 0,
                 key: "open".into(),
+                key_kind: neomacs_display_protocol::ToolBarKeyKind::Symbol,
                 image: None,
+                caption: String::new(),
                 label: String::new(),
                 help: String::new(),
+                has_help: false,
                 enabled: true,
                 selected: false,
                 item_type: ToolBarItemType::Button,

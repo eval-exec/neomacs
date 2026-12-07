@@ -549,6 +549,21 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             pane_key: pane_key.clone(),
             reply_tx: reply_tx.clone(),
         }),
+        DisplayEvent::NativeToolBarSelection {
+            generation,
+            frame_id,
+            item_id,
+            modifiers,
+        } => Some(KbInputEvent::NativeToolBarSelection {
+            generation: *generation,
+            frame_id: *frame_id,
+            item_id: *item_id,
+            modifiers: *modifiers,
+        }),
+        DisplayEvent::NativeToolBarToggle { emacs_frame_id } => Some(KbInputEvent::NativeNonKey {
+            kind: keyboard::NativeNonKeyKind::ToggleToolbar,
+            emacs_frame_id: *emacs_frame_id,
+        }),
         DisplayEvent::WindowResize {
             width,
             height,
@@ -605,9 +620,11 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             top,
             right,
             bottom,
+            tool_bar_height,
             emacs_frame_id,
         } => Some(KbInputEvent::WindowFrameInsetsChanged {
-            insets: neovm_core::window::NativeFrameInsets::new(*left, *top, *right, *bottom),
+            insets: neovm_core::window::NativeFrameInsets::new(*left, *top, *right, *bottom)
+                .with_tool_bar_height(*tool_bar_height),
             emacs_frame_id: *emacs_frame_id,
         }),
         DisplayEvent::WindowClose { emacs_frame_id } => Some(KbInputEvent::WindowClose {

@@ -612,6 +612,9 @@ impl Context {
             self.global_state()
                 .native_menu_bar_dispatch
                 .trace_roots_with(visit);
+            self.global_state()
+                .native_tool_bar_dispatch
+                .trace_roots_with(visit);
             group("retained_frame_pins");
             for value in &self.retained_frame_pins {
                 visit(*value);

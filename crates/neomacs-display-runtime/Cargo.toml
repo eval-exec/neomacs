@@ -129,6 +129,7 @@ objc2.workspace = true
 objc2-core-foundation = { workspace = true, features = ["CFCGTypes"] }
 objc2-foundation = { workspace = true, features = [
     "NSArray",
+    "NSData",
     "NSDictionary",
     "NSNotification",
     "NSObjCRuntime",
@@ -141,11 +142,14 @@ objc2-foundation = { workspace = true, features = [
 objc2-app-kit = { workspace = true, features = [
     "NSApplication",
     "NSAlert",
+    "NSBitmapImageRep",
     "NSButton",
     "NSControl",
     "NSColor",
     "NSFont",
     "NSEvent",
+    "NSImage",
+    "NSImageRep",
     "NSMenu",
     "NSMenuItem",
     "NSOpenPanel",
@@ -154,6 +158,8 @@ objc2-app-kit = { workspace = true, features = [
     "NSRunningApplication",
     "NSSavePanel",
     "NSScreen",
+    "NSToolbar",
+    "NSToolbarItem",
     "NSView",
     "NSWindow",
     "objc2-core-foundation",

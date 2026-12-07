@@ -843,6 +843,9 @@ impl DisplayFrameExt for Frame {
     }
 
     fn tool_bar_pixel_height_from_parameters(&self) -> u32 {
+        if self.uses_native_macos_tool_bar() {
+            return 0;
+        }
         self.gui_button_bar_pixel_height(
             self.known_frame_parameter_int(FrameParam::ToolBarLines)
                 .unwrap_or(0),

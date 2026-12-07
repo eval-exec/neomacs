@@ -191,6 +191,7 @@ pub enum InputEvent {
         top: u32,
         right: u32,
         bottom: u32,
+        tool_bar_height: u32,
         emacs_frame_id: u64,
     },
     WindowClose {
@@ -324,6 +325,18 @@ pub enum InputEvent {
         frame_id: u64,
         pane_key: Option<String>,
         reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
+    },
+    /// Selection of an item from a macOS window's native `NSToolbar`.
+    NativeToolBarSelection {
+        generation: u64,
+        frame_id: u64,
+        item_id: u32,
+        modifiers: u32,
+    },
+    /// AppKit toolbar visibility toggle (`toggleToolbar:` / `NSWindowToolbarButton`,
+    /// GNU `src/nsterm.m:9245-9256` -> `KEY_NS_TOGGLE_TOOLBAR` -> `ns-toggle-toolbar`).
+    NativeToolBarToggle {
+        emacs_frame_id: u64,
     },
 }
 
@@ -472,6 +485,10 @@ pub enum WindowCommand {
     /// Update macOS's native global screen menu bar (`[NSApp setMainMenu:]`).
     UpdateNativeMenuBar {
         snapshot: neomacs_display_protocol::menu::NativeMenuBarSnapshot,
+    },
+    /// Update a macOS top-level window's native external `NSToolbar`.
+    UpdateNativeToolBar {
+        snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
     },
     /// Move a GUI frame's outer window to Emacs pixel coordinates.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
@@ -1353,6 +1370,8 @@ impl RenderComms {
                 | InputEvent::MonitorsChanged { .. }
                 | InputEvent::NativeMenuBarSelection { .. }
                 | InputEvent::NativeMenuBarRefreshRequest { .. }
+                | InputEvent::NativeToolBarSelection { .. }
+                | InputEvent::NativeToolBarToggle { .. }
                 | InputEvent::DisplayReset
         )
     }
@@ -1407,6 +1426,8 @@ impl RenderComms {
             InputEvent::MenuBarClick { .. } => "menubar-click",
             InputEvent::NativeMenuBarSelection { .. } => "native-menubar-selection",
             InputEvent::NativeMenuBarRefreshRequest { .. } => "native-menubar-refresh-request",
+            InputEvent::NativeToolBarSelection { .. } => "native-toolbar-selection",
+            InputEvent::NativeToolBarToggle { .. } => "native-toolbar-toggle",
             #[cfg(feature = "neo-term")]
             InputEvent::TerminalCreateFailed { .. } => "terminal-create-failed",
             #[cfg(feature = "neo-term")]

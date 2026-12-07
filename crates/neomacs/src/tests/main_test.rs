@@ -8388,10 +8388,14 @@ fn gui_redisplay_keeps_local_bar_requests_independent_of_global_modes() {
         frame.char_height.round() as u32
     };
     assert_eq!(frame.menu_bar_height, expected_menu_bar_height);
-    assert_eq!(
-        frame.tool_bar_height,
+    // GNU macos-ns keeps the tool bar in the external NSToolbar and reserves
+    // no in-window rows for it (nsfns.m:723-771).
+    let expected_tool_bar_height = if frame.uses_native_macos_tool_bar() {
+        0
+    } else {
         2 * default_gui_tool_bar_line_height(frame.font_pixel_size)
-    );
+    };
+    assert_eq!(frame.tool_bar_height, expected_tool_bar_height);
 }
 
 #[test]
@@ -8417,9 +8421,14 @@ fn gui_compact_bar_round_trip_preserves_frame_bar_requests() {
         let frame = eval.frame_manager().get(frame_id).unwrap();
         let line_height = default_gui_tool_bar_line_height(frame.font_pixel_size);
         assert_eq!(frame.menu_bar_height, 0);
+        let in_window_tool_bar = !compact && !frame.uses_native_macos_tool_bar();
         assert_eq!(
             frame.tool_bar_height,
-            if compact { 0 } else { 2 * line_height }
+            if in_window_tool_bar {
+                2 * line_height
+            } else {
+                0
+            }
         );
         assert_eq!(
             frame.compact_bar_height,
@@ -8474,10 +8483,12 @@ fn bootstrap_gui_frame_seeds_live_menu_and_tool_bar_rows() {
         frame.char_height.round() as u32
     };
     assert_eq!(frame.menu_bar_height, expected_menu_bar_height);
-    assert_eq!(
-        frame.tool_bar_height,
+    let expected_tool_bar_height = if frame.uses_native_macos_tool_bar() {
+        0
+    } else {
         default_gui_tool_bar_line_height(frame.font_pixel_size)
-    );
+    };
+    assert_eq!(frame.tool_bar_height, expected_tool_bar_height);
 }
 
 #[test]

@@ -1387,12 +1387,14 @@ impl TtyInputTarget {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeNonKeyKind {
     PowerOff,
+    ToggleToolbar,
 }
 
 impl NativeNonKeyKind {
     pub(crate) fn to_emacs_event_value(self) -> Value {
         match self {
             Self::PowerOff => Value::symbol(WellKnown::NsPowerOff.id()),
+            Self::ToggleToolbar => Value::symbol("ns-toggle-toolbar"),
         }
     }
 }
@@ -1581,6 +1583,18 @@ pub enum InputEvent {
         frame_id: u64,
         pane_key: Option<String>,
         reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
+    },
+    /// Selection of an item from a macOS window's native external `NSToolbar`.
+    ///
+    /// Carries the per-frame snapshot `(generation, frame_id, item_id)` stamped
+    /// onto the AppKit `NeomacsToolBarItem` subclass and verified on Main
+    /// against [`NativeToolBarDispatchTable`] before emitting the GNU
+    /// `TOOL_BAR_EVENT` form `(KEY (FRAME tool-bar))` (`src/keyboard.c:7241-7249`).
+    NativeToolBarSelection {
+        generation: u64,
+        frame_id: u64,
+        item_id: u32,
+        modifiers: u32,
     },
     /// Window resize.
     Resize {
@@ -1807,12 +1821,222 @@ pub type NativeMenuBarRefreshFn = fn(
     Option<&str>,
 ) -> neomacs_display_protocol::menu::NativeMenuBarSnapshot;
 
+/// Signature of a single native toolbar button used to skip redundant AppKit
+/// rebuilds when a frame's toolbar has not changed across redisplays.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativeToolBarItemSignature {
+    pub key: String,
+    pub event_key: NativeMenuBarEventKey,
+    pub label: String,
+    pub help: String,
+    pub image: Option<neomacs_display_protocol::ui_types::ToolBarImageSource>,
+    pub enabled: bool,
+    pub selected: bool,
+    pub item_type: neomacs_display_protocol::ui_types::ToolBarItemType,
+}
+
+#[derive(Clone, Debug, Default)]
+struct NativeToolBarFrameDispatch {
+    generation: u64,
+    visible: bool,
+    signature: Vec<NativeToolBarItemSignature>,
+    entries: std::collections::BTreeMap<u32, NativeMenuBarEventKey>,
+}
+
+/// Generation-stamped per-frame dispatch table for macOS native `NSToolbar`
+/// items, owned by World `GlobalState` (zero bytes added to `Context`).
+///
+/// Every top-level macOS GUI frame has its own `NSWindow` and `NSToolbar`, so
+/// entries are stored per `frame_id` while `next_generation` is monotonic
+/// across the whole World (preventing stale-generation clicks across frames or
+/// across frame rebuilds).
+#[derive(Clone, Debug, Default)]
+pub struct NativeToolBarDispatchTable {
+    next_generation: u64,
+    frames: std::collections::BTreeMap<u64, NativeToolBarFrameDispatch>,
+}
+
+impl NativeToolBarDispatchTable {
+    pub fn next_generation(&mut self) -> u64 {
+        self.next_generation = self.next_generation.saturating_add(1);
+        self.next_generation
+    }
+
+    pub fn current_generation(&self, frame_id: u64) -> Option<u64> {
+        self.frames.get(&frame_id).map(|entry| entry.generation)
+    }
+
+    /// Record `visible` and `items` for `frame_id` if they changed since the
+    /// last published snapshot for that frame. Returns `Some(snapshot)` when a
+    /// new snapshot must be pushed to AppKit, or `None` when unchanged.
+    ///
+    /// When `visible` and the ordered list of item keys are unchanged (e.g., an
+    /// `:enable`, `:selected`, `:help`, or `:label` update in place), the
+    /// frame's `generation` is preserved so in-flight clicks on unchanged
+    /// enabled items are not falsely dropped as stale (`src/nsmenu.m:1305-1340`).
+    /// Only enabled actionable items are stored in the dispatch table so a
+    /// disabled item click can never execute a Lisp command even if AppKit or a
+    /// test harness attempts to trigger it.
+    pub fn publish_if_changed(
+        &mut self,
+        frame_id: u64,
+        visible: bool,
+        inhibit_implied_resize: bool,
+        items: &[NativeToolBarItemSignature],
+    ) -> Option<neomacs_display_protocol::tool_bar::NativeToolBarSnapshot> {
+        let effective_items: &[NativeToolBarItemSignature] = if visible { items } else { &[] };
+        let existing_same_layout = self.frames.get(&frame_id).and_then(|existing| {
+            if existing.visible == visible && existing.signature.as_slice() == effective_items {
+                return Some(Ok(existing.generation));
+            }
+            if existing.visible == visible
+                && existing.signature.len() == effective_items.len()
+                && existing
+                    .signature
+                    .iter()
+                    .zip(effective_items.iter())
+                    .all(|(a, b)| a.key == b.key)
+            {
+                return Some(Err(existing.generation));
+            }
+            None
+        });
+        if matches!(existing_same_layout, Some(Ok(_))) {
+            return None;
+        }
+        let generation = match existing_same_layout {
+            Some(Err(existing_gen)) => existing_gen,
+            _ => self.next_generation(),
+        };
+        let mut entries = std::collections::BTreeMap::new();
+        let mut snapshot_items = Vec::with_capacity(effective_items.len());
+        for (idx, item) in effective_items.iter().enumerate() {
+            let item_id = (idx as u32).saturating_add(1);
+            if item.enabled {
+                entries.insert(item_id, item.event_key);
+            }
+            snapshot_items.push(neomacs_display_protocol::tool_bar::NativeToolBarItem {
+                item_id,
+                key: item.key.clone(),
+                label: item.label.clone(),
+                help: item.help.clone(),
+                image: item.image.clone(),
+                enabled: item.enabled,
+                selected: item.selected,
+                item_type: item.item_type,
+            });
+        }
+        self.frames.insert(
+            frame_id,
+            NativeToolBarFrameDispatch {
+                generation,
+                visible,
+                signature: effective_items.to_vec(),
+                entries,
+            },
+        );
+        Some(neomacs_display_protocol::tool_bar::NativeToolBarSnapshot {
+            generation,
+            frame_id,
+            visible,
+            inhibit_implied_resize,
+            items: snapshot_items,
+        })
+    }
+
+    pub fn remove_frame(&mut self, frame_id: u64) {
+        self.frames.remove(&frame_id);
+    }
+
+    pub fn lookup(
+        &self,
+        generation: u64,
+        frame_id: u64,
+        item_id: u32,
+    ) -> Option<NativeMenuBarEventKey> {
+        if generation == 0 || item_id == 0 {
+            return None;
+        }
+        let frame = self.frames.get(&frame_id)?;
+        if frame.generation != generation {
+            return None;
+        }
+        frame.entries.get(&item_id).copied()
+    }
+
+    /// Trace every `SymId` stored across per-frame toolbar dispatch tables so
+    /// uninterned symbol keys stay rooted across GC cycles.
+    pub fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for frame in self.frames.values() {
+            for key in frame.entries.values() {
+                if let NativeMenuBarEventKey::Symbol(sym_id) = *key {
+                    visit(Value::from_sym_id(sym_id));
+                }
+            }
+        }
+    }
+}
+
+/// Apply render modifier bits to a `TOOL_BAR_EVENT` key (`src/keyboard.c:7247`):
+/// symbol keys receive `A-C-H-M-S-s-` modifier prefixes, while non-symbol keys
+/// (such as integer/character events) pass through unmodified.
+pub fn apply_tool_bar_event_key_modifiers(
+    event_key: NativeMenuBarEventKey,
+    modifiers_bits: u32,
+) -> Value {
+    match event_key {
+        NativeMenuBarEventKey::Symbol(sym_id) => {
+            if modifiers_bits == 0 {
+                Value::from_sym_id(sym_id)
+            } else {
+                let sym_name = apply_tool_bar_event_modifiers(
+                    neovm_value::intern::resolve_sym(sym_id),
+                    modifiers_bits,
+                );
+                Value::symbol(neovm_value::intern::intern(&sym_name))
+            }
+        }
+        NativeMenuBarEventKey::Fixnum(n) => Value::fixnum(n),
+    }
+}
+
+/// Apply render modifier bits to a `TOOL_BAR_EVENT` symbol name in GNU's exact
+/// `apply_modifiers_uncached` prefix order (`src/keyboard.c:7247, 7495-7500`).
+pub fn apply_tool_bar_event_modifiers(key_name: &str, modifiers_bits: u32) -> String {
+    if modifiers_bits == 0 {
+        return key_name.to_owned();
+    }
+    let mods = render_modifiers_to_modifiers(modifiers_bits);
+    let mut out = String::with_capacity(key_name.len() + 12);
+    if mods.alt {
+        out.push_str("A-");
+    }
+    if mods.ctrl {
+        out.push_str("C-");
+    }
+    if mods.hyper {
+        out.push_str("H-");
+    }
+    if mods.meta {
+        out.push_str("M-");
+    }
+    if mods.shift {
+        out.push_str("S-");
+    }
+    if mods.super_ {
+        out.push_str("s-");
+    }
+    out.push_str(key_name);
+    out
+}
+
 impl InputEvent {
     fn read_char_origin(&self) -> ReadCharOrigin {
         match self {
             Self::NativeNonKey { .. }
             | Self::NativeMenuBarSelection { .. }
-            | Self::NativeMenuBarEvent { .. } => ReadCharOrigin::NativeNonKey,
+            | Self::NativeMenuBarEvent { .. }
+            | Self::NativeToolBarSelection { .. } => ReadCharOrigin::NativeNonKey,
             Self::Tracked { event, .. }
             | Self::Observed { event, .. }
             | Self::FrameSwitchDeferred(event) => event.read_char_origin(),
@@ -1957,6 +2181,7 @@ impl InputEvent {
             | Self::MenuSelection { .. }
             | Self::NativeMenuBarSelection { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::NativeToolBarSelection { .. }
             | Self::PresentationRetired { .. }
             | Self::MonitorsChanged { .. }
             | Self::SystemFontsChanged { .. }
@@ -2076,6 +2301,7 @@ impl InputEvent {
             | Self::NativeMenuBarSelection { .. }
             | Self::NativeMenuBarEvent { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::NativeToolBarSelection { .. }
             | Self::Resize { .. }
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
@@ -3905,6 +4131,24 @@ impl crate::emacs_core::eval::Context {
         };
         let snapshot = handler(self, frame_id, pane_key.as_deref());
         let _ = reply_tx.send(snapshot);
+    }
+
+    pub fn publish_native_tool_bar_if_changed(
+        &mut self,
+        frame_id: u64,
+        visible: bool,
+        inhibit_implied_resize: bool,
+        items: &[NativeToolBarItemSignature],
+    ) -> Option<neomacs_display_protocol::tool_bar::NativeToolBarSnapshot> {
+        self.global_state_mut()
+            .native_tool_bar_dispatch
+            .publish_if_changed(frame_id, visible, inhibit_implied_resize, items)
+    }
+
+    pub fn remove_native_tool_bar_frame(&mut self, frame_id: u64) {
+        self.global_state_mut()
+            .native_tool_bar_dispatch
+            .remove_frame(frame_id);
     }
 
     #[doc(hidden)]
@@ -6030,6 +6274,61 @@ impl crate::emacs_core::eval::Context {
                     self.route_keyboard_input_to_frame(emacs_frame_id);
                 }
                 let event = key.to_value();
+                self.command_loop.store_kbd_macro_event(event);
+                Ok(ReadCharInputOutcome::Event(event))
+            }
+            InputEvent::NativeToolBarSelection {
+                generation,
+                frame_id,
+                item_id,
+                modifiers,
+            } => {
+                // Validate generation/item_id and live frame BEFORE routing so
+                // a stale click cannot synthesize a `switch-frame` event and
+                // then be dropped.
+                let Some(event_key) = self
+                    .global_state()
+                    .native_tool_bar_dispatch
+                    .lookup(generation, frame_id, item_id)
+                else {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                };
+                if self
+                    .frames
+                    .get(neovm_value::display_vocab::FrameId(frame_id))
+                    .is_none()
+                {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                if frame_already_routed {
+                    self.select_keyboard_input_kboard(frame_id);
+                } else {
+                    self.route_keyboard_input_to_frame(frame_id);
+                }
+                if self.command_loop.keyboard.has_unread_selection_event() {
+                    self.command_loop.keyboard.pending_input_events.push_front(
+                        InputEvent::FrameSwitchDeferred(Box::new(
+                            InputEvent::NativeToolBarSelection {
+                                generation,
+                                frame_id,
+                                item_id,
+                                modifiers,
+                            },
+                        )),
+                    );
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                self.clear_current_message_for_keyboard_input()?;
+                let frame = self.event_frame_value(frame_id);
+                // GNU `TOOL_BAR_EVENT` (`src/keyboard.c:7242-7248`,
+                // `apply_modifiers_uncached` `src/keyboard.c:7495-7500`):
+                // apply modifier prefixes in exact `A-C-H-M-S-s-` order for
+                // symbol keys, and pass non-symbol keys through unmodified.
+                let head = apply_tool_bar_event_key_modifiers(event_key, modifiers);
+                let event = Value::list(vec![
+                    head,
+                    Value::list(vec![frame, Value::symbol("tool-bar")]),
+                ]);
                 self.command_loop.store_kbd_macro_event(event);
                 Ok(ReadCharInputOutcome::Event(event))
             }

@@ -309,6 +309,7 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::MenuBarClick { .. }
         | InputEvent::NativeMenuBarSelection { .. }
         | InputEvent::NativeMenuBarEvent { .. }
+        | InputEvent::NativeToolBarSelection { .. }
         // GNU stores a THREAD_EVENT into the main thread's kbd buffer
         // (`src/thread.c:1012`), which sets `input_pending` and wakes a
         // blocked read; `read-event` then either runs its

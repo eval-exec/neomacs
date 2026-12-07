@@ -282,6 +282,8 @@ mod macos_native_menus;
 
 #[path = "macos_menu_bar_oracle.rs"]
 mod macos_menu_bar_oracle;
+#[path = "macos_tool_bar_oracle.rs"]
+mod macos_tool_bar_oracle;
 
 #[path = "minibuffer_line_gui.rs"]
 mod minibuffer_line_gui;

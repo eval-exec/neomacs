@@ -215,6 +215,11 @@ fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
             a.tag
         );
         assert_eq!(
+            a.tool_h, g.tool_h,
+            "tool-bar-size height diverged at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+            a.tag
+        );
+        assert_eq!(
             a.outer_size, a.frame_outer,
             "outer-size and frame-outer-width/height must agree at {}:\n{neo_out}",
             a.tag
@@ -237,28 +242,34 @@ fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
             "frame-native-height must equal inner + tab + 2*ibw at {}:\n{neo_out}",
             a.tag
         );
-        assert_eq!(
-            a.native[1],
-            a.outer[1] + a.title_h + a.menu_h + a.tool_h,
-            "native-edges top must sit below title + menu + tool bars at {}:\n{neo_out}",
-            a.tag
-        );
-        assert_eq!(
-            a.native[3] - a.native[1],
-            a.frame_native.1,
-            "native-edges height must equal frame-native-height at {}:\n{neo_out}",
-            a.tag
-        );
-        assert_eq!(
-            a.inner[3] - a.inner[1],
-            a.frame_inner.1,
-            "inner-edges height must equal frame-inner-height at {}:\n{neo_out}",
-            a.tag
-        );
+        // GNU `src/nsfns.m:3568-3589`: on macOS NS, `native-edges` starts right
+        // below the title bar (containing the external NSToolbar band), while
+        // `inner-edges` skips the toolbar + internal border.
+        for (label, s) in [("GNU", g), ("Neomacs", a)] {
+            assert_eq!(
+                s.native[1],
+                s.outer[1] + s.title_h + s.menu_h,
+                "{label} native-edges top must sit below title bar at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+                s.tag
+            );
+            assert_eq!(
+                s.native[3] - s.native[1],
+                s.frame_native.1 + s.tool_h,
+                "{label} native-edges height must equal frame-native-height + tool_h at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+                s.tag
+            );
+            assert_eq!(
+                s.inner[3] - s.inner[1],
+                s.frame_inner.1,
+                "{label} inner-edges height must equal frame-inner-height at {}:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}",
+                s.tag
+            );
+        }
     }
 
     // Child frame: no own title bar, and its display-relative outer-edges sit
-    // at `(parent_native_left + 20, parent_native_top + 30)`.
+    // below the parent's title bar + external toolbar at
+    // `(parent_native_left + 20, parent_native_top + parent_tool_h + 30)`.
     let neo_parent = &neo[2];
     let neo_child = &neo[3];
     assert_eq!(
@@ -267,8 +278,11 @@ fn macos_frame_geometry_and_edges_include_native_titlebar_like_gnu() {
     );
     assert_eq!(
         (neo_child.outer[0], neo_child.outer[1]),
-        (neo_parent.native[0] + 20, neo_parent.native[1] + 30),
-        "child frame outer-edges origin must nest inside parent native-edges:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}"
+        (
+            neo_parent.native[0] + 20,
+            neo_parent.native[1] + neo_parent.tool_h + 30,
+        ),
+        "child frame outer-edges origin must nest below parent titlebar + toolbar:\nGNU:\n{gnu_out}\nNeomacs:\n{neo_out}"
     );
 }
 

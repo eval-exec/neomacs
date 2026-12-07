@@ -100,8 +100,13 @@ impl RenderApp {
             }
             WindowCommand::SetWindowDecorations { decorated } => {
                 if let Some(window) = self.frame_windows.primary_window_mut() {
-                    let target_fid = window.render.emacs_frame_id;
                     window.set_decorations(decorated);
+                }
+                #[cfg(target_os = "macos")]
+                self.frame_windows
+                    .sync_primary_macos_tool_bar_decorations(decorated);
+                if let Some(window) = self.frame_windows.primary_window_mut() {
+                    let target_fid = window.render.emacs_frame_id;
                     window.synchronize_window_chrome_and_publish(&self.comms, target_fid);
                 }
             }
@@ -192,6 +197,7 @@ impl RenderApp {
                         target_fid,
                         super::frame_windows::FullscreenObservationContext::AfterCommand,
                     );
+                    window_state.synchronize_window_chrome_and_publish(&self.comms, target_fid);
                 } else {
                     tracing::warn!(
                         "SetWindowFullscreen requested for unknown frame_id=0x{:x}",
@@ -224,6 +230,13 @@ impl RenderApp {
             WindowCommand::UpdateNativeMenuBar { snapshot } => {
                 #[cfg(target_os = "macos")]
                 self.macos_menu_bar.apply_snapshot(snapshot);
+                #[cfg(not(target_os = "macos"))]
+                let _ = snapshot;
+            }
+            WindowCommand::UpdateNativeToolBar { snapshot } => {
+                #[cfg(target_os = "macos")]
+                self.frame_windows
+                    .apply_macos_tool_bar_snapshot_and_publish(&self.comms, snapshot);
                 #[cfg(not(target_os = "macos"))]
                 let _ = snapshot;
             }
@@ -306,11 +319,17 @@ impl RenderApp {
                     .chrome_mut()
                     .decorations_enabled = decorated;
                 self.frame_windows.set_top_level_decorations(decorated);
-                let comms = &self.comms;
-                self.frame_windows.for_each_top_level_window_mut(|window| {
-                    let target_fid = window.render.emacs_frame_id;
-                    window.synchronize_window_chrome_and_publish(comms, target_fid);
-                });
+                #[cfg(target_os = "macos")]
+                self.frame_windows
+                    .sync_all_macos_tool_bar_decorations_and_publish(&self.comms, decorated);
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let comms = &self.comms;
+                    self.frame_windows.for_each_top_level_window_mut(|window| {
+                        let target_fid = window.render.emacs_frame_id;
+                        window.synchronize_window_chrome_and_publish(comms, target_fid);
+                    });
+                }
             }
             WindowCommand::RequestAttention { urgent } => {
                 if let Some(window) = self
@@ -363,6 +382,8 @@ impl RenderApp {
             WindowCommand::DestroyWindow { frame } => {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!("DestroyWindow request: frame_id=0x{:x}", emacs_frame_id);
+                #[cfg(target_os = "macos")]
+                self.frame_windows.remove_macos_tool_bar(emacs_frame_id);
                 let mut retirements = Vec::new();
                 if let Some(window) = self.frame_windows.get_mut(emacs_frame_id) {
                     // Destruction cancels capture first, flushing any older

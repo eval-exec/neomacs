@@ -769,9 +769,10 @@ fn window_moved_and_fullscreen_changed_preserve_payload_and_frame_id() {
 
     let insets = convert_display_event(&DisplayEvent::WindowFrameInsetsChanged {
         left: 0,
-        top: 32,
+        top: 52,
         right: 0,
         bottom: 0,
+        tool_bar_height: 20,
         emacs_frame_id: 42,
     });
     assert!(matches!(
@@ -779,10 +780,37 @@ fn window_moved_and_fullscreen_changed_preserve_payload_and_frame_id() {
         Some(KbInputEvent::WindowFrameInsetsChanged {
             insets: neovm_core::window::NativeFrameInsets {
                 left: 0,
-                top: 32,
+                top: 52,
                 right: 0,
                 bottom: 0,
+                tool_bar_height: 20,
             },
+            emacs_frame_id: 42,
+        })
+    ));
+
+    let tb_sel = convert_display_event(&DisplayEvent::NativeToolBarSelection {
+        generation: 7,
+        frame_id: 42,
+        item_id: 3,
+        modifiers: 1,
+    });
+    assert!(matches!(
+        tb_sel,
+        Some(KbInputEvent::NativeToolBarSelection {
+            generation: 7,
+            frame_id: 42,
+            item_id: 3,
+            modifiers: 1,
+        })
+    ));
+
+    let tb_toggle =
+        convert_display_event(&DisplayEvent::NativeToolBarToggle { emacs_frame_id: 42 });
+    assert!(matches!(
+        tb_toggle,
+        Some(KbInputEvent::NativeNonKey {
+            kind: keyboard::NativeNonKeyKind::ToggleToolbar,
             emacs_frame_id: 42,
         })
     ));

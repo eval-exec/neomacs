@@ -137,7 +137,7 @@ jobs:
       - name: Run native macOS AppKit oracle and gui-test-control tests
         run: |
           cargo nextest run -p neomacs-gui-tests --features gui-test-control --test gui \
-            -E 'test(~macos_menu_bar_oracle::)' \
+            -E 'test(~macos_menu_bar_oracle::) | test(~macos_tool_bar_oracle::)' \
             --test-threads num-cpus --no-fail-fast --success-output final
 
       - name: Upload GUI artifacts

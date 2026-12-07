@@ -328,6 +328,8 @@ impl RenderApp {
                 last_reported_frame_insets: None,
                 resize_tracker: super::frame_windows::NativeResizeTracker::default(),
                 move_gate: super::frame_windows::ProgrammaticMoveGate::host_default(),
+                #[cfg(target_os = "macos")]
+                macos_tool_bar: None,
             });
 
         // Pull any commands already queued during async GPU startup into

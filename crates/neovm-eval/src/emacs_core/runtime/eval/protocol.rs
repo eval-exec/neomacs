@@ -588,6 +588,15 @@ pub trait DisplayHost {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// Update a macOS top-level window's native external `NSToolbar`.
+    ///
+    /// No-op on platforms that render their tool bar inside the frame window.
+    fn update_native_tool_bar(
+        &mut self,
+        _snapshot: neomacs_display_protocol::tool_bar::NativeToolBarSnapshot,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 
     /// Apply the `undecorated` frame parameter to the platform window.
     ///
