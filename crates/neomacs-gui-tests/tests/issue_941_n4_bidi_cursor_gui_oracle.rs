@@ -104,7 +104,9 @@ fn observe(
 #[test]
 fn issue_941_n4_rtl_split_ellipsis_cursor_matches_gnu_gui_x11() {
     let root = neomacs_infra::workspace_root();
-    let artifacts = root.join("target/neomacs-gui-tests/issue-941-n4-bidi-cursor/x11");
+    let scratch = neomacs_test_env::TestScratchDir::new("gui-issue-941-n4-bidi-cursor")
+        .expect("create owned bidi cursor oracle directory");
+    let artifacts = scratch.join("x11");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
         oracle.is_attested(),
