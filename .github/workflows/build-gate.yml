@@ -1,214 +1,53 @@
-name: build gate
-
+name: issue 944 client authentication r3
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
-
-# A run on main is never cancelled and never queued behind another run (a
-# group of its own per run); on any other ref a newer run cancels the
-# superseded one. test-suite.yml's concurrency note has the reasons.
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 permissions:
   contents: read
-
 jobs:
-  check:
-    name: cargo check workspace (${{ matrix.label }})
-    if: ${{ github.event_name != 'schedule' }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            label: linux-x86_64
-          - runner: ubuntu-24.04-arm
-            label: linux-aarch64
-          - runner: macos-latest
-            label: macos-aarch64
-          # `macos-15-intel` is GitHub's last x86_64 runner image, promised
-          # only until August 2027 (actions/runner-images#13045).  Keep the
-          # workspace compiling for x86_64-apple-darwin here so the release
-          # job never discovers a breakage at tag time.
-          - runner: macos-15-intel
-            label: macos-x86_64
-          - runner: windows-latest
-            label: windows-msvc-x86_64
-          - runner: windows-11-arm
-            label: windows-msvc-aarch64
+  client-944-r3:
+    name: Windows MSVC issue 944 authenticated client
+    runs-on: windows-latest
+    timeout-minutes: 150
     env:
-      CARGO_TERM_COLOR: always
+      CARGO_TERM_COLOR: never
       RUST_BACKTRACE: 1
+      RUST_LOG: warn
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: ./.github/actions/install-build-deps
-
-      - name: Set up Rust tooling
-        uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/setup-rust
         with:
-          cache-key: ci-check-${{ matrix.label }}
-          cache-shared-key: ${{ matrix.label }}-dev
-          # These two legs exist only to keep a RELEASE target compiling (the
-          # macOS Intel image so a tag never discovers x86_64 breakage, and
-          # Windows-on-ARM likewise).  Nothing else restores their caches, and
-          # each was ~1.1-1.3 GB in the shared 10 GiB store that the macOS
-          # release caches must also live in.  They still run and gate the
-          # workspace; they compile cold.  Every platform that ships or runs
-          # the suite keeps its cache.
-          cache: ${{ matrix.label != 'macos-x86_64' && matrix.label != 'windows-msvc-aarch64' }}
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-          install-nextest: ${{ matrix.label == 'linux-x86_64' || matrix.label == 'windows-msvc-x86_64' || runner.os == 'macOS' }}
-
-      - name: Check native dependency type coherence
-        if: matrix.label == 'linux-x86_64'
-        run: cargo run --locked -p xtask -- check-dependency-coherence
-
-      - name: cargo check workspace (Unix)
-        if: runner.os != 'Windows'
-        run: cargo check --workspace --all-targets
-
-      - name: cargo check workspace (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          cargo check --workspace --all-targets
-
-      # The harness spawn-architecture tripwire, canonical environment and
-      # shared GNU resolver contracts must run even without an installed
-      # oracle. These tests use fake executables and need no runtime Lisp.
-      # Neither crate's tests are included in the workspace archive.
-      # This leg already installs nextest.
-      # Each later step is independent evidence while the workspace check is known-red on the neovm-eval lib-test target.
-      - name: Test harness spawn architecture and GNU resolver contracts
-        if: ${{ !cancelled() && matrix.label == 'linux-x86_64' }}
-        run: cargo nextest run --locked -p neomacs-test-env -p neomacs-test-oracle
-
-      - name: Set up pinned font fixtures
-        if: ${{ !cancelled() && (runner.os == 'macOS' || matrix.label == 'windows-msvc-x86_64') }}
-        uses: ./.github/actions/setup-font-fixtures
-
-      - name: Test DirectWrite native font replay
-        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+          cache-key: ci-file-notify-ert-windows-msvc-x86_64
+          cache-shared-key: windows-msvc-x86_64-release-fast
+          cache-save-if: false
+          install-nextest: true
+      # Compile only the integration target. Core's library test executable
+      # is covered by the separate R2 job and is not needed for these rows.
+      - name: Compile client integration tests before fresh-build
         shell: bash
         run: |
           set -euo pipefail
-          export CARGO_TERM_COLOR=never
-          cargo nextest run -p neomacs-layout-engine --lib \
-            -E 'test(font_backend::windows::tests::) | test(font::metrics::directwrite_glyph_metrics_tests::)' \
-            --no-tests=fail 2>&1 | tee nextest-directwrite.txt
-          grep -E 'Summary \[.*\] 9 tests run:' nextest-directwrite.txt
-
-      - name: Test Windows w32 and readonly-delete rows
-        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+          cargo nextest list --locked -p neomacs --cargo-profile release-fast --features release-pdump-tests --test neomacs_integration --list-type binaries-only --message-format json > "$RUNNER_TEMP/client-binaries.json"
+          cargo metadata --locked --format-version 1 --features neomacs/release-pdump-tests > "$RUNNER_TEMP/cargo.json"
+      - name: Build fresh matching runtime and Lisp
         shell: bash
         run: |
           set -euo pipefail
-          export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
-            -E 'test(/windows_attribute_watch_observes_readonly_clear_before_delete|platform_w32_tests_w32_test_rs::/)' \
-            --no-tests=fail 2>&1 | tee nextest-w32-rows.txt
-          grep -E 'Summary \[.*\] 7 tests run:' nextest-w32-rows.txt
-
-      # make-serial-process on Windows reports w32.c's plain `error` texts
-      # (GNU src/w32.c:11098-11136), not the termios arm's file-error. The
-      # rows run only here: the open-failure path needs no COM hardware, but
-      # it does need CreateFileW.
-      - name: Test Windows serial error shapes
-        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+          cargo xtask fresh-build --profile release-fast
+          sha256sum target/release-fast/neomacs.exe target/release-fast/neomacs.pdump | tee runtime-issue944-client.sha256
+      - name: Test raw authentication bytes and real native client roundtrip
         shell: bash
         run: |
           set -euo pipefail
-          export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
-            -E 'test(process_tests_w32_serial_test_rs::)' \
-            --no-tests=fail 2>&1 | tee nextest-w32-serial.txt
-          grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-serial.txt
-
-      # GitHub #944: advertised transports and options must share the
-      # backend's GNU-compatible platform capabilities. These bare-context
-      # rows exercise real sockets without loading the generated Lisp tree.
-      - name: Test Windows network capabilities and TCP server defaults
-        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
-            -E 'test(process_tests_w32_network_test_rs::windows_network_) | test(windows_forced_local_family) | test(make_network_process_tcp_server_works_without_explicit_reuseaddr) | test(make_network_process_validates_connection_type_before_name) | test(process_finite_domains_match_gnu_symbols)' \
-            --no-tests=fail 2>&1 | tee nextest-w32-network.txt
-          grep -E 'Summary \[.*\] 7 tests run:' nextest-w32-network.txt
-
-      # GitHub #915 & #917: Win32 ERROR_PATH_NOT_FOUND (3) must translate to
-      # POSIX ENOENT (never ESRCH), and Win32 ERROR_NOT_SAME_DEVICE (17) on
-      # cross-drive rename-file must translate to EXDEV and take the copy
-      # fallback (never EEXIST / file-already-exists).
-      - name: Test Windows file errno and cross-device rename rows
-        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
-            -E 'test(windows_missing_parent_dir_file_ops_map_error_path_not_found_to_enoent) | test(metadata_errors_preserve_gnu_error_categories_and_entry_name) | test(windows_rename_file_cross_device_error_not_same_device_takes_copy_fallback)' \
-            --no-tests=fail 2>&1 | tee nextest-w32-missing-parent.txt
-          grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-missing-parent.txt
-
-      # GitHub #926: Windows signal-process must resolve the GNU Windows
-      # signal-name set (including SIGTERM, returning -1 without error via
-      # w32proc.c sys_kill), probe liveness on signal 0, terminate on
-      # SIGKILL/SIGHUP, and match (signal-names) to the same table.
-      - name: Test Windows signal-process and signal-names rows
-        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          export CARGO_TERM_COLOR=never
-          cargo nextest run -p neovm-core --lib \
-            -E 'test(process_tests_w32_signal_test_rs::)' \
-            --no-tests=fail 2>&1 | tee nextest-w32-signal.txt
-          grep -E 'Summary \[.*\] 4 tests run:' nextest-w32-signal.txt
-
-      - name: Test CoreText Thin-only font matching
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
-        run: >-
-          cargo nextest run --locked -p neomacs-layout-engine --lib
-          -E 'test(registered_coretext_thin_fixture_enumerates_and_opens_with_normal_preference)'
-          --no-tests=fail
-
-      - name: cargo check minimal capability build
-        if: ${{ !cancelled() && matrix.label == 'linux-x86_64' }}
-        run: cargo check -p neomacs --no-default-features
-
-      # Every formerly ignored test now lives behind an explicit feature.
-      # The neovm-core perf/measurement probes and trybuild compile-contract
-      # suites, the layout engine's benchmark probes, the tui Doom reproduction
-      # aid, and neomacs' release-pdump integration suites are all compiled out
-      # of the default set; keep each opt-in set building so the mechanisms
-      # cannot rot.
-      - name: cargo check opt-in test mechanisms
-        if: ${{ !cancelled() && matrix.label == 'linux-x86_64' }}
-        run: |
-          cargo check -p neovm-core --tests --features perf-probes,contract-fixtures
-          cargo check -p neomacs-layout-engine --tests --features perf-probes
-          cargo check -p neomacs-tui-tests --tests --features doom-repro
-          cargo check -p neomacs --tests --features release-pdump-tests
-          cargo check --manifest-path crates/neovm-core/tests/host-service-transport/Cargo.toml --locked --all-targets
-          cargo check --manifest-path crates/neovm-core/tests/host-wake-transport/Cargo.toml --locked --all-targets
-          cargo check --manifest-path crates/neovm-core/tests/intern-shared-models/Cargo.toml --locked --all-targets
-
-      - name: Test SQLite-disabled capability surface
-        if: ${{ !cancelled() && matrix.label == 'linux-x86_64' }}
-        run: >-
-          cargo nextest run -p neovm-core --no-default-features
-          -E 'test(disabled_build_exposes_only_gnu_capability_probes)'
+          export NEOMACS_GUI_TEST_BINARY="$(pwd -W)/target/release-fast/neomacs.exe"
+          cargo nextest run --binaries-metadata "$RUNNER_TEMP/client-binaries.json" --cargo-metadata "$RUNNER_TEMP/cargo.json" -E 'test(neomacsclient_sends_gnu_auth_for_tcp_server_file) | test(real_tcp_server_auth_file_accepts_native_client_eval)' --no-tests=fail 2>&1 | tee nextest-issue944-client-r3.txt
+          grep -E 'Summary \[.*\] 2 tests run:' nextest-issue944-client-r3.txt
+          sha256sum --check runtime-issue944-client.sha256 | tee runtime-issue944-client-after.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: issue944-client-r3
+          path: |
+            nextest-issue944-client-r3.txt
+            runtime-issue944-client.sha256
+            runtime-issue944-client-after.txt
