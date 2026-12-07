@@ -1448,12 +1448,14 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         // keeping the fast and slow paths identical after `select_input_terminal_kboard`.
         //
         // GNU `process_special_events ()` (`src/keyboard.c:4679`):
-        // stage ready transport events and service leading internal frontend
-        // events without discarding readable command input. While a redisplay
-        // transaction or frontend callback is active, internal frontend events
-        // (`PresentationRetired`, `LayoutInvalidated`, `ImageStateChanged`)
-        // stay queued so they cannot mutate presentation/media state or lose
-        // their host half while `display_host` is taken.
+        // stage ready transport and thread events without discarding readable
+        // command input or servicing internal media/presentation frontend
+        // events (`PresentationRetired`, `LayoutInvalidated`,
+        // `ImageStateChanged`). Internal frontend events stay queued for
+        // command-loop / input-wait servicing so `Fredisplay` neither mutates
+        // `media_generation` ahead of its own layout pass (breaking
+        // cursor-only replay on unrelated async tool-bar decodes) nor loses
+        // `ImageStateChanged`'s host half while `display_host` is taken.
         self.pull_ready_host_events_for_swallow_events()?;
 
         let old_timers_run = self.timers_run();

@@ -664,19 +664,38 @@ fn nested_redisplay_from_mode_line_eval_defers_image_state_change_host_half() {
     );
 
     // After the outer redisplay transaction completes and `display_host` is
-    // restored, the next `(redisplay t)` drains `ImageStateChanged` and runs
-    // its host half cleanly.
+    // restored, a top-level `(redisplay t)` still leaves `ImageStateChanged`
+    // queued (without bumping `media_generation` ahead of its own layout pass);
+    // command-loop / input-wait servicing (`pull_ready_host_events_into_pending_queue`)
+    // then drains `ImageStateChanged` and runs its host half cleanly.
+    let media_before = eval.media_generation();
     eval.eval_str("(redisplay t)")
         .expect("post-transaction redisplay");
     assert_eq!(
+        eval.media_generation(),
+        media_before,
+        "swallow_events in (redisplay) must not bump media_generation from queued ImageStateChanged"
+    );
+    assert_eq!(
+        eval.command_loop().keyboard.pending_input_events.len(),
+        1,
+        "ImageStateChanged must remain queued across (redisplay) for command-loop servicing"
+    );
+    eval.pull_ready_host_events_into_pending_queue()
+        .expect("command-loop drain");
+    assert_eq!(
         eval.command_loop().keyboard.pending_input_events.len(),
         0,
-        "queued ImageStateChanged must drain once redisplay transaction ends"
+        "queued ImageStateChanged must drain on command-loop / input-wait servicing"
     );
     assert_eq!(
         *reconciled.lock().expect("lock"),
         vec![ev],
-        "ImageStateChanged host half must run once display_host is restored"
+        "ImageStateChanged host half must run once command-loop services the event"
+    );
+    assert!(
+        eval.media_generation() > media_before,
+        "command-loop servicing of ImageStateChanged must bump media_generation"
     );
 }
 
@@ -897,10 +916,21 @@ fn swallow_events_idle_fast_path_guards_all_observable_inputs() {
         !eval.swallow_events_is_idle_noop(),
         "queued host transport event must bypass the idle fast path"
     );
+    let media_before = eval.media_generation();
     let _ = eval.pull_ready_host_events_for_swallow_events();
+    assert_eq!(
+        eval.media_generation(),
+        media_before,
+        "swallow_events staging must not service LayoutInvalidated or bump media_generation"
+    );
+    assert!(
+        !eval.swallow_events_is_idle_noop(),
+        "staged internal event stays in pending_input_events until command-loop servicing"
+    );
+    let _ = eval.pull_ready_host_events_into_pending_queue();
     assert!(
         eval.swallow_events_is_idle_noop(),
-        "draining the internal event restores the idle fast path"
+        "draining the internal event on command-loop servicing restores the idle fast path"
     );
 
     // Already-staged pending frontend event disables the fast path.
@@ -1162,5 +1192,61 @@ fn redisplay_takes_swallow_events_fast_path_when_idle_and_slow_path_otherwise() 
         eval.swallow_events_fast_path_hits(),
         hits0 + 3,
         "clearing timer-list must resume the swallow_events fast path"
+    );
+}
+
+/// Regression for Wayland `commit_editing::short_newline_cursor_replay_uses_full_row_bounds`:
+/// async tool-bar icon `ImageStateChanged` events queued in the host transport
+/// channel must NOT be drained (or bump `media_generation`) by `swallow_events`
+/// inside top-level `(redisplay t)`, which would invalidate retained window
+/// matrices and force full rebuilds instead of cursor-only replay. Command-loop
+/// / input-wait servicing (`pull_ready_host_events_into_pending_queue`) drains
+/// them and bumps `media_generation` normally.
+#[test]
+fn top_level_redisplay_swallow_events_does_not_bump_media_generation_from_queued_image_state_changed()
+ {
+    use neomacs_display_protocol::{ImageId, ImageLoadAttempt, ImageLoadToken, ImageStateEvent};
+
+    let mut eval = fixture(|_| ());
+    eval.install_frontend_redisplay(|eval| {
+        accept_selected_frame(eval);
+        RedisplayOutcome::Painted
+    });
+    let (tx, rx) = crossbeam_channel::unbounded();
+    eval.attach_input_receiver(
+        neovm_eval::emacs_core::eval::host_input::HostInputReceiver::from_receiver(rx),
+    );
+
+    let ev = ImageStateEvent::DecodeCompleted(ImageLoadToken::new(
+        ImageId::new(0x4000_0000),
+        ImageLoadAttempt::new(1).expect("non-zero attempt"),
+    ));
+    tx.send(neovm_eval::emacs_core::eval::keyboard::InputEvent::ImageStateChanged { event: ev })
+        .expect("send transport ImageStateChanged");
+
+    let media_before = eval.media_generation();
+    eval.eval_str("(redisplay t)")
+        .expect("top-level redisplay with queued ImageStateChanged");
+    assert_eq!(
+        eval.media_generation(),
+        media_before,
+        "top-level (redisplay t) must not bump media_generation from queued ImageStateChanged"
+    );
+    assert_eq!(
+        eval.command_loop().keyboard.pending_input_events.len(),
+        1,
+        "ImageStateChanged must be staged in pending_input_events for command-loop servicing"
+    );
+
+    eval.pull_ready_host_events_into_pending_queue()
+        .expect("command-loop drain");
+    assert_eq!(
+        eval.command_loop().keyboard.pending_input_events.len(),
+        0,
+        "command-loop servicing must drain queued ImageStateChanged"
+    );
+    assert!(
+        eval.media_generation() > media_before,
+        "command-loop servicing of ImageStateChanged must bump media_generation"
     );
 }

@@ -6286,30 +6286,30 @@ impl crate::emacs_core::eval::Context {
         Ok(())
     }
 
-    /// Stage ready transport and thread events for `swallow_events`, servicing
-    /// leading internal frontend events only when no redisplay transaction,
-    /// frontend callback, or lent display seam is active.
+    /// Stage ready transport and thread events for `swallow_events` without
+    /// servicing internal frontend media/presentation events.
     ///
-    /// Nested `(redisplay)` calls from `pre-redisplay-function`, window-change
-    /// hooks, mode-line `:eval`, fontification, or a lent frontend callback run
-    /// while a redisplay pass may hold `display_host` or presentation state.
-    /// Draining `PresentationRetired`, `LayoutInvalidated`, or
-    /// `ImageStateChanged` mid-transaction would mutate presentation/media state
-    /// or observe `HostRouteTier::NoHost` and consume `ImageStateChanged`
-    /// without its host half. Leaving internal events queued while still staging
-    /// transport/thread events preserves `has_pending_readable_events()` and
-    /// services internal events cleanly once the outer transaction ends.
+    /// GNU `swallow_events` (`src/keyboard.c:4675-4686`) runs
+    /// `process_special_events ()` (selection requests/clears only) and
+    /// `get_input_pending (READABLE_EVENTS_DO_TIMERS_NOW)`; it does not drain
+    /// asynchronous display/media notifications or invalidate window layout
+    /// before `Fredisplay`'s own `redisplay_preserve_echo_area (2)`.
+    ///
+    /// Servicing `ImageStateChanged` or `LayoutInvalidated` inside `Fredisplay`
+    /// bumps `media_generation` (even for unrelated async tool-bar icon
+    /// decodes) and forces full window rebuilds instead of cursor-only replay,
+    /// and would also run mid-transaction while `display_host` is taken during
+    /// nested `(redisplay)` callbacks. Staging transport and thread events
+    /// preserves exact `has_pending_readable_events()` detection while leaving
+    /// internal frontend events queued for command-loop / input-wait servicing
+    /// (`pull_ready_host_events_into_pending_queue`).
     #[doc(hidden)]
     pub fn pull_ready_host_events_for_swallow_events(
         &mut self,
     ) -> Result<(), neovm_value::error::Flow> {
-        if self.is_redisplay_transaction_active() {
-            self.stage_ready_host_input_events_nonblocking();
-            self.stage_pending_thread_events()?;
-            Ok(())
-        } else {
-            self.pull_ready_host_events_into_pending_queue()
-        }
+        self.stage_ready_host_input_events_nonblocking();
+        self.stage_pending_thread_events()?;
+        Ok(())
     }
 
     /// Test-only counter proving `builtin_redisplay` took the O(1) idle
