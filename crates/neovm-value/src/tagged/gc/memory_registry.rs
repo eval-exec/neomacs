@@ -85,6 +85,14 @@ impl TaggedHeap {
                 .saturating_add(state.bytes_since_gc as u64);
             state.bytes_since_gc = 0;
         }
+        if let Some(shared) = &self.era_pool_shared {
+            let refreshed = if super::era_cons_pool::gc_stress_env_enabled() {
+                0
+            } else {
+                self.gc_threshold
+            };
+            shared.store_budget_and_advance_generation(refreshed);
+        }
     }
 
     /// Last-sweep runtime-owned heap census used by gc-cons-percentage.

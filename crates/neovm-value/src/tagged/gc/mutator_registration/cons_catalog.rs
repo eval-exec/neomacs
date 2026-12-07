@@ -150,7 +150,9 @@ impl<K: EraKeeper> EraCore<'_, K> {
             // refuse by completing this reversible transition normally.
             // The lease clears only when the stop session collects or the
             // owner returns the book. Retrying resume cannot discharge it.
-            if active.registration_heap_mut().has_owner_cons_reserves() {
+            if active.registration_heap_mut().has_owner_cons_reserves()
+                || registry.era_cons_pool.has_pending()
+            {
                 *collector = Some(active);
                 drop(suspended);
                 drop(collector);

@@ -33,7 +33,7 @@
 #   loom-models: N pass (B bounded, E exhaustive, V native), F fail, W warn
 set -euo pipefail
 
-readonly FLOOR=10
+readonly FLOOR=11
 
 usage() {
     echo "usage: BOUND=<n> $0 [--crate REL]" >&2
@@ -251,6 +251,24 @@ run_one() {
             "${child_env[@]}" \
             cargo nextest run --manifest-path "$manifest" --locked --test-threads=1 --no-fail-fast >>"$log" 2>&1
         run_rc=$?
+        if ((run_rc == 0)) && [[ $rel == crates/neovm-core/tests/era-cons-pool-loom ]] && [[ ! -x $dir/check-negative-controls.sh ]]; then
+            echo "ERROR: $rel requires executable $dir/check-negative-controls.sh" >>"$log"
+            run_rc=1
+        fi
+        if ((run_rc == 0)) && [[ -x $dir/check-negative-controls.sh ]]; then
+            local neg_log="${log}.negative-controls"
+            : >"$neg_log"
+            env -u RUST_LOG -u CARGO_TARGET_DIR \
+                -u LOOM_MAX_PREEMPTIONS -u LOOM_MAX_BRANCHES -u LOOM_MAX_DURATION \
+                -u LOOM_MAX_PERMUTATIONS -u LOOM_CHECKPOINT_INTERVAL -u LOOM_CHECKPOINT_FILE \
+                -u LOOM_LOG \
+                "${child_env[@]}" \
+                "$dir/check-negative-controls.sh" >>"$neg_log" 2>&1
+            run_rc=$?
+            if ((run_rc != 0)); then
+                cat "$neg_log" >>"$log"
+            fi
+        fi
     else
         run_rc=$fetch_rc
     fi

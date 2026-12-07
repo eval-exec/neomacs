@@ -35,6 +35,7 @@ pub(crate) const MAX_CONSECUTIVE_REFUSALS: u32 = 4;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OwnerReserveStatsSnapshot {
     pub(crate) grants_issued: u64,
+    pub(crate) stop_free_grants: u64,
     pub(crate) non_collecting_grants: u64,
     pub(crate) collecting_grants: u64,
     pub(crate) refill_reclaims: u64,
@@ -50,6 +51,7 @@ pub(crate) struct OwnerReserveStatsSnapshot {
 #[derive(Debug, Default)]
 pub(crate) struct OwnerReserveStats {
     pub(crate) grants_issued: AtomicU64,
+    pub(crate) stop_free_grants: AtomicU64,
     pub(crate) non_collecting_grants: AtomicU64,
     pub(crate) collecting_grants: AtomicU64,
     pub(crate) refill_reclaims: AtomicU64,
@@ -64,6 +66,7 @@ impl OwnerReserveStats {
     pub(crate) fn snapshot(&self) -> OwnerReserveStatsSnapshot {
         OwnerReserveStatsSnapshot {
             grants_issued: self.grants_issued.load(Ordering::Relaxed),
+            stop_free_grants: self.stop_free_grants.load(Ordering::Relaxed),
             non_collecting_grants: self.non_collecting_grants.load(Ordering::Relaxed),
             collecting_grants: self.collecting_grants.load(Ordering::Relaxed),
             refill_reclaims: self.refill_reclaims.load(Ordering::Relaxed),
@@ -169,6 +172,30 @@ impl DeferNonCollectingRefillsUntilCollectionForTest {
 impl Drop for DeferNonCollectingRefillsUntilCollectionForTest {
     fn drop(&mut self) {
         DEFER_NON_COLLECTING_REFILLS_UNTIL_COLLECTION_FOR_TEST.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+static FORCE_STOP_FREE_DISABLED_FOR_TEST: AtomicBool = AtomicBool::new(false);
+
+/// Test-only RAII guard disabling stop-free cons refills so regression tests
+/// can deterministically exercise the stopped `OwnerReserveHub` non-collecting
+/// refill and `refill_reclaims` fallback path.
+#[cfg(test)]
+pub(crate) struct ForceStopFreeDisabledForTest(());
+
+#[cfg(test)]
+impl ForceStopFreeDisabledForTest {
+    pub(crate) fn arm() -> Self {
+        FORCE_STOP_FREE_DISABLED_FOR_TEST.store(true, Ordering::SeqCst);
+        Self(())
+    }
+}
+
+#[cfg(test)]
+impl Drop for ForceStopFreeDisabledForTest {
+    fn drop(&mut self) {
+        FORCE_STOP_FREE_DISABLED_FOR_TEST.store(false, Ordering::SeqCst);
     }
 }
 
@@ -582,11 +609,37 @@ struct OwnerReserveEndpoint {
 }
 
 impl OwnerConsReserveChannel for OwnerReserveEndpoint {
+    fn allows_stop_free_refill(&self) -> bool {
+        #[cfg(test)]
+        if FORCE_STOP_FREE_DISABLED_FOR_TEST.load(Ordering::Acquire)
+            || FORCE_REFUSAL_FOR_TEST.load(Ordering::Acquire)
+            || DEFER_NON_COLLECTING_REFILLS_UNTIL_COLLECTION_FOR_TEST.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        true
+    }
+
+    fn note_stop_free_grant(&self) {
+        self.hub.stats.grants_issued.fetch_add(1, Ordering::Relaxed);
+        self.hub
+            .stats
+            .stop_free_grants
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
     fn demand_cons_reserve(&self, conses_since_grant: u64) {
+        self.demand_cons_reserve_with_lease(conses_since_grant, false);
+    }
+
+    fn demand_cons_reserve_with_lease(&self, conses_since_grant: u64, holds_live_lease: bool) {
         let mut state = self.hub.lock_state();
         let Some(mailbox) = state.mailboxes.get_mut(&self.reg) else {
             return;
         };
+        if holds_live_lease {
+            mailbox.has_live_lease = true;
+        }
         if mailbox.ticket_only || mailbox.granted.is_some() {
             return;
         }

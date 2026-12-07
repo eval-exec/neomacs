@@ -385,7 +385,7 @@ impl TaggedHeap {
     /// on the same allocation the exact one would. Already over (a
     /// collection pending or inhibited, or a mark running): `max`.
     pub(super) fn region_budget(&self, size: usize, max: usize) -> usize {
-        let remaining = self.gc_threshold.saturating_sub(self.bytes_since_gc());
+        let remaining = self.pacing_budget_remaining();
         if remaining == 0 {
             max
         } else {
@@ -408,7 +408,11 @@ impl TaggedHeap {
             self.current_mutator_gc().memory_use_counts[index].wrapping_sub(m as u64);
         self.current_mutator_gc_mut().allocated_count -= m;
         self.cons_live_count -= m;
-        self.current_mutator_gc_mut().bytes_since_gc -= m * size_of::<ConsCell>();
+        let refund_bytes = m * size_of::<ConsCell>();
+        self.current_mutator_gc_mut().bytes_since_gc -= refund_bytes;
+        if let Some(shared) = &self.era_pool_shared {
+            shared.refund_unused_region_bytes(refund_bytes, self.gc_threshold);
+        }
     }
 
     /// Cells of the open cons region not handed out yet (0 when closed).
@@ -528,7 +532,11 @@ impl TaggedHeap {
         self.current_mutator_gc_mut().memory_use_counts[index] =
             self.current_mutator_gc().memory_use_counts[index].wrapping_sub(m as u64);
         self.current_mutator_gc_mut().allocated_count -= m;
-        self.current_mutator_gc_mut().bytes_since_gc -= m * size_of::<FloatObj>();
+        let refund_bytes = m * size_of::<FloatObj>();
+        self.current_mutator_gc_mut().bytes_since_gc -= refund_bytes;
+        if let Some(shared) = &self.era_pool_shared {
+            shared.refund_unused_region_bytes(refund_bytes, self.gc_threshold);
+        }
     }
 
     /// Close the float region: refund its unhanded slots and give them back

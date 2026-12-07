@@ -1,0 +1,23 @@
+# Standalone Loom verification workspace for the era-scoped stop-free cons
+# block pool protocol (`crates/neovm-value/src/tagged/gc/era_cons_pool/protocol.rs`).
+#
+# Compiles the exact production protocol against `loom::sync` with zero
+# `cfg(loom)` dependencies in production crates.
+[workspace]
+
+[package]
+name = "era-cons-pool-loom"
+version = "0.0.0"
+edition = "2024"
+publish = false
+autotests = false
+
+[[test]]
+name = "era_cons_pool_protocol"
+path = "tests/era_cons_pool_protocol.rs"
+
+[dev-dependencies]
+loom = "=0.7.2"
+
+[profile.test]
+opt-level = 1

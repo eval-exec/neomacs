@@ -20,7 +20,7 @@
 
 use neovm_value::tagged::gc::{
     ClosedConsReserve, HeapIdentity, Mutator, MutatorKey, OwnerAllocRegion, OwnerEraReserve,
-    ReserveError,
+    ReserveError, STOP_FREE_BATCH_CAP, StopFreeRefillOutcome,
 };
 use neovm_value::tagged::transport::SharedRoot;
 use neovm_value::value::Value;
@@ -34,6 +34,23 @@ pub(crate) trait OwnerConsReserveChannel {
     /// The owner's book missed (no reserve, or the reserve is spent): ask for
     /// one at the next stop. CONSES_SINCE_GRANT sizes the request.
     fn demand_cons_reserve(&self, conses_since_grant: u64);
+
+    /// Same demand, also recording whether the owner already holds a live
+    /// stop-free lease that a non-collecting stop must reclaim before
+    /// re-granting.
+    fn demand_cons_reserve_with_lease(&self, conses_since_grant: u64, _holds_live_lease: bool) {
+        self.demand_cons_reserve(conses_since_grant);
+    }
+
+    /// Whether this channel permits stop-free cons block refills via
+    /// `Mutator::try_refill_owner_cons_stop_free`.
+    fn allows_stop_free_refill(&self) -> bool {
+        false
+    }
+
+    /// Record a stop-free refill grant on the channel's era stats without
+    /// acquiring any coordinator lock.
+    fn note_stop_free_grant(&self) {}
 
     /// A reserve the keeper granted this owner at a stop, if one is waiting.
     /// Never blocks. Only the book itself can call this (the witness is
@@ -127,6 +144,13 @@ pub(crate) struct OwnerAlloc {
     channel: Box<dyn OwnerConsReserveChannel>,
     /// Conses handed out since the last grant: the size of the next demand.
     conses_since_grant: u64,
+    /// Whether this owner's context allows stop-free refills (disabled when
+    /// `Context::gc_stress` is set so stress mode falls back to stopped GCs).
+    stop_free_enabled: bool,
+    /// Adaptive per-owner stop-free refill batch size (`1 -> 2 -> 4 -> 8`,
+    /// capped at `STOP_FREE_BATCH_CAP`), reset to `1` after any collection or
+    /// stopped grant.
+    stop_free_batch_blocks: usize,
     /// A grant was taken and nothing has been carved from it yet (rows
     /// classify what happens to it: see `test_grants::Arm::uncarvable`).
     #[cfg(test)]
@@ -165,12 +189,22 @@ impl OwnerAlloc {
     }
 
     pub(crate) fn with_channel(key: MutatorKey, channel: Box<dyn OwnerConsReserveChannel>) -> Self {
+        Self::with_channel_and_stop_free(key, channel, true)
+    }
+
+    pub(crate) fn with_channel_and_stop_free(
+        key: MutatorKey,
+        channel: Box<dyn OwnerConsReserveChannel>,
+        stop_free_enabled: bool,
+    ) -> Self {
         Self {
             region: OwnerAllocRegion::new(),
             reserve: OwnerEraReserve::for_registration(key),
             key,
             channel,
             conses_since_grant: 0,
+            stop_free_enabled,
+            stop_free_batch_blocks: 1,
             #[cfg(test)]
             fresh_grant: false,
         }
@@ -187,15 +221,39 @@ impl OwnerAlloc {
             test_grants::note_bump(cons);
             return Some(cons);
         }
-        self.alloc_cons_after_miss(car, cdr)
+        self.alloc_cons_after_miss(None, car, cdr)
+    }
+
+    /// Same fast bump path, attempting a stop-free `EraConsBlockPool` refill
+    /// through `mutator` before falling back to a stopped keeper demand.
+    #[inline(always)]
+    pub(crate) fn alloc_cons_with_mutator(
+        &mut self,
+        mutator: &Mutator<'_>,
+        car: Value,
+        cdr: Value,
+    ) -> Option<Value> {
+        if let Some(cons) = self.region.alloc_cons(car, cdr) {
+            self.conses_since_grant += 1;
+            #[cfg(test)]
+            test_grants::note_bump(cons);
+            return Some(cons);
+        }
+        self.alloc_cons_after_miss(Some(mutator), car, cdr)
     }
 
     /// The open run is exhausted or the region is closed: close it (refunding
     /// nothing, or the tail of a run a publication left), carve the next run,
-    /// and retry once. No reserve, or a spent one: demand and miss.
+    /// and retry once. On reserve exhaustion, attempt a stop-free pool refill
+    /// when permitted; otherwise demand a stopped reserve and return `None`.
     #[cold]
     #[inline(never)]
-    fn alloc_cons_after_miss(&mut self, car: Value, cdr: Value) -> Option<Value> {
+    fn alloc_cons_after_miss(
+        &mut self,
+        mutator: Option<&Mutator<'_>>,
+        car: Value,
+        cdr: Value,
+    ) -> Option<Value> {
         self.take_pending_grant();
         let carved = self
             .reserve
@@ -208,19 +266,41 @@ impl OwnerAlloc {
             // book cannot carve a block it holds (a bug).
             test_grants::note_first_carve(carved.is_ok(), self.reserve.holds_reserve());
         }
-        match carved {
-            Ok(()) => {
-                let cons = self.region.alloc_cons(car, cdr)?;
-                self.conses_since_grant += 1;
-                #[cfg(test)]
-                test_grants::note_bump(cons);
-                Some(cons)
+        if carved.is_ok() {
+            let cons = self.region.alloc_cons(car, cdr)?;
+            self.conses_since_grant += 1;
+            #[cfg(test)]
+            test_grants::note_bump(cons);
+            return Some(cons);
+        }
+        if self.stop_free_enabled
+            && self.channel.allows_stop_free_refill()
+            && let Some(mutator) = mutator
+        {
+            if !self.reserve.holds_reserve() {
+                self.stop_free_batch_blocks = 1;
             }
-            Err(_) => {
-                self.channel.demand_cons_reserve(self.conses_since_grant);
-                None
+            let want_blocks = self.stop_free_batch_blocks.clamp(1, STOP_FREE_BATCH_CAP);
+            if let Ok(StopFreeRefillOutcome::Granted { .. }) =
+                mutator.try_refill_owner_cons_stop_free(&mut self.reserve, want_blocks)
+            {
+                self.channel.note_stop_free_grant();
+                self.stop_free_batch_blocks = self
+                    .stop_free_batch_blocks
+                    .saturating_mul(2)
+                    .min(STOP_FREE_BATCH_CAP);
+                if self.reserve.carve_cons_detached(&mut self.region).is_ok() {
+                    let cons = self.region.alloc_cons(car, cdr)?;
+                    self.conses_since_grant += 1;
+                    #[cfg(test)]
+                    test_grants::note_bump(cons);
+                    return Some(cons);
+                }
             }
         }
+        self.channel
+            .demand_cons_reserve_with_lease(self.conses_since_grant, self.reserve.holds_reserve());
+        None
     }
 
     /// A rejoin point (see [`Rejoined`]): install a reserve the keeper
@@ -245,6 +325,7 @@ impl OwnerAlloc {
         );
         self.reserve = granted.into_active();
         self.conses_since_grant = 0;
+        self.stop_free_batch_blocks = 1;
         #[cfg(test)]
         {
             self.fresh_grant = true;
