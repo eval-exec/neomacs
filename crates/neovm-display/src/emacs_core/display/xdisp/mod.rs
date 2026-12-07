@@ -12104,6 +12104,11 @@ pub enum RedisplayFontificationOutcome {
     /// cannot invalidate the caller's owned layout inputs.
     #[default]
     Unchanged,
+    /// No fontification callback was entered (`PrepassObserveOnly`), but an
+    /// unfontified position exists in the range so the post-walk visible
+    /// coverage pass must fontify the positions the display walk actually
+    /// reaches.
+    DeferredToVisibleWalk,
     /// A callback may have run without marking the requested position. This
     /// includes an unsuccessful callback: it still requires fresh validation.
     CallbacksUnchanged,
@@ -12117,6 +12122,9 @@ impl RedisplayFontificationOutcome {
             (Self::CallbacksUnchanged, _) | (_, Self::CallbacksUnchanged) => {
                 Self::CallbacksUnchanged
             }
+            (Self::DeferredToVisibleWalk, _) | (_, Self::DeferredToVisibleWalk) => {
+                Self::DeferredToVisibleWalk
+            }
             (Self::Unchanged, Self::Unchanged) => Self::Unchanged,
         }
     }
@@ -12126,7 +12134,7 @@ impl RedisplayFontificationOutcome {
     }
 
     pub const fn entered_callbacks(self) -> bool {
-        !matches!(self, Self::Unchanged)
+        matches!(self, Self::CallbacksUnchanged | Self::Fontified)
     }
 }
 
@@ -12138,6 +12146,12 @@ pub enum RedisplayFontificationRequest {
     /// owns the visible stops, and the prepass exists only to give a
     /// fontifying hook (jit-lock style) a chance to mark text the walk sees.
     Prepass,
+    /// Read-only pre-walk check for synchronous layout queries: proves
+    /// already-fontified coverage without invoking `fontification-functions`
+    /// over a speculative range, deferring any unfontified text to the
+    /// post-walk visible pass so only text the walk actually reaches (bounded
+    /// by the window bottom) is fontified.
+    PrepassObserveOnly,
     /// The post-walk visible pass.  Follow GNU's `compute_stop_pos` schedule
     /// across the request; its end is the first screen row after the window
     /// end when the caller passes [`ProbeRow::Through`] (GNU
@@ -12486,6 +12500,10 @@ fn ensure_fontified_for_redisplay_inner<O: FontificationDemandObserver>(
                 break;
             }
             observer.unknown();
+            if request == RedisplayFontificationRequest::PrepassObserveOnly {
+                outcome = outcome.merge(RedisplayFontificationOutcome::DeferredToVisibleWalk);
+                break;
+            }
             // Mark before entering Lisp, including callbacks which fail,
             // decline to fontify, or remove the current buffer.
             outcome = outcome.merge(RedisplayFontificationOutcome::CallbacksUnchanged);

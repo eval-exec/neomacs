@@ -372,6 +372,13 @@ macro_rules! era_operations {
                 self.core.heap_identity()
             }
 
+            #[inline]
+            pub fn reclaim_registry(
+                &self,
+            ) -> &std::sync::Arc<super::super::qsbr_reclaim::ReclaimRegistry> {
+                self.core.reclaim_registry()
+            }
+
             /// Exact value charged to owner 0's image by checked admission.
             /// Later table growth is intentionally not part of this receipt.
             #[cfg(any(test, feature = "test-support"))]

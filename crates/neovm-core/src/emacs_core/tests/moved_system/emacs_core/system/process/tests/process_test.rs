@@ -11185,14 +11185,23 @@ fn network_interface_info_loopback_matches_gnu_linux_ioctl_metadata() {
 #[test]
 fn network_lookup_literal_family_filtering_helpers() {
     crate::test_utils::init_test_tracing();
+    let mut ctx = crate::test_utils::new_context();
     let loopback_v4 = int_vector(&[127, 0, 0, 1, 0]);
     let loopback_v6 = int_vector(&[0, 0, 0, 0, 0, 0, 0, 1, 0]);
 
-    let v4_any = resolve_network_lookup_addresses("127.0.0.1", None, None);
-    let v4_only =
-        resolve_network_lookup_addresses("127.0.0.1", Some(NetworkAddressFamily::Ipv4), None);
-    let v4_rejected =
-        resolve_network_lookup_addresses("127.0.0.1", Some(NetworkAddressFamily::Ipv6), None);
+    let v4_any = resolve_network_lookup_addresses(&mut ctx, "127.0.0.1", None, None);
+    let v4_only = resolve_network_lookup_addresses(
+        &mut ctx,
+        "127.0.0.1",
+        Some(NetworkAddressFamily::Ipv4),
+        None,
+    );
+    let v4_rejected = resolve_network_lookup_addresses(
+        &mut ctx,
+        "127.0.0.1",
+        Some(NetworkAddressFamily::Ipv6),
+        None,
+    );
     assert!(!v4_any.is_empty());
     assert_eq!(v4_any, v4_only);
     assert_eq!(v4_any[0], loopback_v4);
@@ -11205,10 +11214,11 @@ fn network_lookup_literal_family_filtering_helpers() {
             .is_some_and(|elements| elements.len() == 9)
     }));
 
-    let v6_any = resolve_network_lookup_addresses("::1", None, None);
-    let v6_only = resolve_network_lookup_addresses("::1", Some(NetworkAddressFamily::Ipv6), None);
+    let v6_any = resolve_network_lookup_addresses(&mut ctx, "::1", None, None);
+    let v6_only =
+        resolve_network_lookup_addresses(&mut ctx, "::1", Some(NetworkAddressFamily::Ipv6), None);
     let v6_rejected =
-        resolve_network_lookup_addresses("::1", Some(NetworkAddressFamily::Ipv4), None);
+        resolve_network_lookup_addresses(&mut ctx, "::1", Some(NetworkAddressFamily::Ipv4), None);
     assert_eq!(v6_any, v6_only);
     if let Some(first) = v6_any.first() {
         assert_eq!(first, &loopback_v6);
@@ -11216,6 +11226,7 @@ fn network_lookup_literal_family_filtering_helpers() {
     assert!(v6_rejected.is_empty());
 
     let numeric_v4 = resolve_network_lookup_addresses(
+        &mut ctx,
         "127.0.0.1",
         Some(NetworkAddressFamily::Ipv4),
         Some(NetworkLookupHint::Numeric),
@@ -11223,6 +11234,7 @@ fn network_lookup_literal_family_filtering_helpers() {
     assert_eq!(numeric_v4, vec![loopback_v4]);
     assert!(
         resolve_network_lookup_addresses(
+            &mut ctx,
             "localhost",
             Some(NetworkAddressFamily::Ipv4),
             Some(NetworkLookupHint::Numeric)
@@ -11236,23 +11248,23 @@ fn network_lookup_embedded_nul_normalizes_like_c_strings() {
     crate::test_utils::init_test_tracing();
     // The address vectors need a live heap; a canonical bare Context provides
     // one without loading the runtime image.
-    let _ctx = crate::test_utils::new_context();
+    let mut ctx = crate::test_utils::new_context();
     // A numeric literal is resolved locally, so this stays hermetic (no
     // resolver): GNU forwards the name through C APIs, where the first NUL
     // terminates the effective host name, so both lookups must be the same
     // loopback address.
-    let plain = resolve_network_lookup_addresses("127.0.0.1", None, None);
+    let plain = resolve_network_lookup_addresses(&mut ctx, "127.0.0.1", None, None);
     assert!(
         !plain.is_empty(),
         "the numeric loopback literal must resolve without DNS"
     );
-    let embedded_nul = resolve_network_lookup_addresses("127.0.0.1\0def", None, None);
+    let embedded_nul = resolve_network_lookup_addresses(&mut ctx, "127.0.0.1\0def", None, None);
     assert_eq!(embedded_nul, plain);
 
     // An empty name is rejected locally too; the NUL-only spelling is the
     // empty C string.
-    let empty = resolve_network_lookup_addresses("", None, None);
-    let nul_only = resolve_network_lookup_addresses("\0", None, None);
+    let empty = resolve_network_lookup_addresses(&mut ctx, "", None, None);
+    let nul_only = resolve_network_lookup_addresses(&mut ctx, "\0", None, None);
     assert_eq!(nul_only, empty);
 }
 

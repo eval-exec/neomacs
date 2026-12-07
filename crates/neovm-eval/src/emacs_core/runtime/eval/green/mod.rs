@@ -630,7 +630,11 @@ impl Context {
         };
         let mut views = handle.owner_views_under_serial_seat(seat, current);
         views.tagged_heap.install_tagged_heap();
-        let mut owner = Context::assemble_with_role(views, seed, super::ContextRole::ParallelOwner);
+        // Parallel owner OS threads own ONE ReclaimParticipant (created on
+        // their `Mutator` and lent to this Context only while attached to a
+        // serial turn), never a second Main-role participant (Item 4).
+        let mut owner =
+            Context::assemble_without_reclaim(views, seed, super::ContextRole::ParallelOwner);
         owner.dynamic_module_registry =
             super::data::dynamic_module_registry::DynamicModuleRegistryHandle::new(Vec::new());
         owner.cached_standard_case_table = case_table;

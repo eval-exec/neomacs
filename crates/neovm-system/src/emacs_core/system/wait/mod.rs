@@ -2368,7 +2368,15 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         } else {
             None
         };
-        let blocked = match idle_guard.ctx.wait_block(request, wait_time) {
+        // Central F6 blocking-wait boundary: `block_for_wait_request` is the
+        // one OS wait primitive under `read-event`, `read-char`, idle input
+        // wait, `sleep-for`, `sit-for`, and `accept-process-output`. Suspend
+        // Main/Context's QSBR pin to `EPOCH_INACTIVE (0)` ONLY around each
+        // non-`Context`, zero-`Value` OS wait (`with_reclaim_suspended_for_wait_backend` /
+        // `with_reclaim_suspended_for_os_wait`), keeping every `Context` / `Process`
+        // state read and quit check pinned (Item 3 / N1 / B.5).
+        let block_kind = idle_guard.ctx.wait_block(request, wait_time);
+        let blocked = match block_kind {
             WaitBlock::Poll => Ok(WaitBlockActivity::poll()),
             WaitBlock::Poller(interest) => {
                 // Mirror GNU: while blocked reading a command key,
@@ -2378,11 +2386,23 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 let restore = idle_guard
                     .ctx
                     .begin_waiting_for_user_input_if_requested(request);
-                let activity = match idle_guard
-                    .ctx
-                    .processes()
-                    .wait_for_backend_events(wait_time, interest)
-                {
+                let snapshot = if interest.wants_processes() {
+                    idle_guard.ctx.processes().snapshot_wait_interests()
+                } else {
+                    Default::default()
+                };
+                let raw_events = idle_guard.ctx.with_reclaim_suspended_for_wait_backend(
+                    "block_for_wait_request::poller",
+                    |backend| backend.wait_for_events_snapshot(&snapshot, wait_time, interest),
+                );
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(events) = &raw_events {
+                    idle_guard
+                        .ctx
+                        .processes()
+                        .observe_native_connect_writable_for_test(events);
+                }
+                let activity = match raw_events {
                     Some(events) => {
                         // `#22572` M1 (`SelectTurn::Block`): if a `SIGCHLD` or
                         // child-status `pidfd` woke this direct poller wait,
@@ -2414,14 +2434,48 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 .wait_for_next_host_input_event(wait_time, request.sets_waiting_for_user_input())
                 .map(|_| WaitBlockActivity::poll()),
             WaitBlock::ProcessOutputSleep => {
-                let events = idle_guard
-                    .ctx
-                    .processes()
-                    .wait_for_process_events(wait_time);
+                let snapshot = idle_guard.ctx.processes().snapshot_wait_interests();
+                let raw_events = idle_guard.ctx.with_reclaim_suspended_for_wait_backend(
+                    "block_for_wait_request::process_output_sleep",
+                    |backend| {
+                        backend.wait_for_events_snapshot(
+                            &snapshot,
+                            wait_time,
+                            ProcessWaitBackendInterest::ProcessesOnly,
+                        )
+                    },
+                );
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(events) = &raw_events {
+                    idle_guard
+                        .ctx
+                        .processes()
+                        .observe_native_connect_writable_for_test(events);
+                }
+                let events = match raw_events {
+                    Some(events) => events,
+                    None => {
+                        let fallback_sleep = wait_time.min(Duration::from_millis(10));
+                        idle_guard.ctx.with_reclaim_suspended_for_os_wait(
+                            "block_for_wait_request::process_output_sleep_fallback",
+                            |_| {
+                                std::thread::sleep(fallback_sleep);
+                            },
+                        );
+                        ProcessWaitEvents::ready_processes(
+                            idle_guard.ctx.processes().live_process_ids(),
+                        )
+                    }
+                };
                 Ok(WaitBlockActivity::from_source_events(events))
             }
             WaitBlock::Sleep => {
-                std::thread::sleep(wait_time);
+                idle_guard.ctx.with_reclaim_suspended_for_os_wait(
+                    "block_for_wait_request::sleep",
+                    |_| {
+                        std::thread::sleep(wait_time);
+                    },
+                );
                 Ok(WaitBlockActivity::ready_processes(Vec::new()))
             }
         };

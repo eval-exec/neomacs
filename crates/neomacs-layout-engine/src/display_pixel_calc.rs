@@ -164,10 +164,11 @@ pub struct PixelCalcImageInputs {
     /// `gif_load` for borders outside frame 0 and transparent pixels when
     /// `:background` is omitted (src/image.c:10092-10118).
     pub frame_background: u32,
-    /// When `true` (synchronous Lisp measurement queries), resolve cold
-    /// `Pending` image operands via `catalog.resolve_sync`. Live redisplay
-    /// keeps this `false` so presentation never blocks on decoding.
-    pub resolve_images_sync: bool,
+    /// When `Some` (synchronous Lisp measurement queries), record cold
+    /// `Pending` image operands so the outer `LayoutEngine` resolves them via
+    /// `Context::image_host_resolve_sync` outside layout and retries. Live
+    /// redisplay leaves this `None` so presentation never blocks on decoding.
+    pub pending_sync_images: Option<crate::types::PendingSyncImageQueue>,
 }
 
 fn collect_space_image_operands(
@@ -193,29 +194,12 @@ fn collect_space_image_operands(
     {
         let request = layout.into_resolve_request(inputs.scale, inputs.dimensions);
         let limit = inputs.scale.size_limit();
-        let lookup = if inputs.resolve_images_sync {
+        let lookup = if let Some(queue) = inputs.pending_sync_images.as_ref() {
             let lookup = catalog.lookup(request.clone(), limit);
-            if matches!(
-                lookup,
-                neovm_core::emacs_core::image_catalog::ImageLookup::Pending(_)
-            ) {
-                match catalog.resolve_sync(request, limit) {
-                    neovm_core::emacs_core::image_catalog::ImageSyncResolution::Ready(ready) => {
-                        neovm_core::emacs_core::image_catalog::ImageLookup::Ready(ready)
-                    }
-                    neovm_core::emacs_core::image_catalog::ImageSyncResolution::LoadFailed(
-                        failed,
-                    ) => neovm_core::emacs_core::image_catalog::ImageLookup::Failed(failed),
-                    neovm_core::emacs_core::image_catalog::ImageSyncResolution::TimedOut {
-                        ..
-                    }
-                    | neovm_core::emacs_core::image_catalog::ImageSyncResolution::Unsupported => {
-                        lookup
-                    }
-                }
-            } else {
-                lookup
+            if let neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending) = &lookup {
+                queue.record(pending.load(), request, limit);
             }
+            lookup
         } else {
             catalog.lookup(request, limit)
         };

@@ -4235,6 +4235,7 @@ impl Control {
 
     /// A main native wait returning without the Baton announces that its
     /// receive loop can now accept service turns, preserving the original Wait.
+    #[cfg(test)]
     #[allow(
         dead_code,
         reason = "dormant service API; hosted activation remains refused"
@@ -5798,8 +5799,7 @@ impl Control {
             if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
                 && let Some(Some(select)) = self.select.get()
             {
-                let activity =
-                    crate::emacs_core::eval::process_hooks::select_wait_until(*select, now);
+                let activity = crate::emacs_core::eval::process_hooks::select_poll_now(*select);
                 if activity.has_activity() {
                     to_withhold = Self::wake_selects_for_activity(&mut state, now, &activity);
                 }
@@ -7107,8 +7107,7 @@ impl Control {
         if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(state))
             && let Some(Some(select)) = self.select.get()
         {
-            let activity =
-                crate::emacs_core::eval::process_hooks::select_wait_until(*select, Instant::now());
+            let activity = crate::emacs_core::eval::process_hooks::select_poll_now(*select);
             if activity.has_activity() {
                 to_withhold = Self::wake_selects_for_activity(state, Instant::now(), &activity);
             }
@@ -7575,10 +7574,7 @@ impl Control {
                 if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
                     && let Some(Some(select)) = self.select.get()
                 {
-                    let activity = crate::emacs_core::eval::process_hooks::select_wait_until(
-                        *select,
-                        Instant::now(),
-                    );
+                    let activity = crate::emacs_core::eval::process_hooks::select_poll_now(*select);
                     if activity.has_activity() {
                         pre_withhold =
                             Self::wake_selects_for_activity(&mut state, Instant::now(), &activity);
@@ -7940,7 +7936,7 @@ impl Control {
     /// - [`IdleWindow::BetweenCommands`] (E7-P.2 §1.7 Q-B / HIGH #4): pauses
     ///   the Baton group for the slice even when a sibling Baton thread is
     ///   runnable; ends early only if parallel owners finish, a ring waiter is
-    ///   raised, or shutdown begins. Never consults `select_wait_until`, so a
+    ///   raised, or shutdown begins. Never consults `select_poll_now`, so a
     ///   saturated queued input stream cannot collapse the fairness window.
     /// - [`IdleWindow::YieldHandBack`]: an explicit `thread-yield` with a
     ///   parallel owner parked on the stop. The give-back ends the keeper's
@@ -8107,7 +8103,7 @@ impl Control {
         if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(state))
             && let Some(Some(select)) = self.select.get()
         {
-            let activity = crate::emacs_core::eval::process_hooks::select_wait_until(*select, now);
+            let activity = crate::emacs_core::eval::process_hooks::select_poll_now(*select);
             if activity.has_activity() {
                 to_withhold = Self::wake_selects_for_activity(state, now, &activity);
             }
@@ -8287,10 +8283,7 @@ impl Control {
                 if (state.waits.select_len() > 0 || Self::has_parallel_select_locked(&state))
                     && let Some(Some(select)) = self.select.get()
                 {
-                    let activity = crate::emacs_core::eval::process_hooks::select_wait_until(
-                        *select,
-                        Instant::now(),
-                    );
+                    let activity = crate::emacs_core::eval::process_hooks::select_poll_now(*select);
                     if activity.has_activity() {
                         pre_withhold =
                             Self::wake_selects_for_activity(&mut state, Instant::now(), &activity);

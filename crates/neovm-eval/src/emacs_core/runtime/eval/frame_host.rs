@@ -603,6 +603,32 @@ impl Context {
         Some(f(guard.ctx, host_ref))
     }
 
+    /// Central F6 blocking-wait RAII wrapper for `DisplayHost` calls on
+    /// `HostRouteTier::LocalMain` that may block on the GUI/renderer/platform
+    /// thread (`wait_for_initial_window_ready`, `resolve_image_sync`,
+    /// clipboard replies, macOS file panels).
+    ///
+    /// Disjointly borrows `self.reclaim_participant` (suspending to
+    /// `EPOCH_INACTIVE` with RAII restore across unwind) and
+    /// `self.display_host` without exposing `&mut Context` to the unpinned
+    /// closure. Returns `None` when no local `DisplayHost` is installed.
+    #[doc(hidden)]
+    #[inline]
+    pub fn with_reclaim_suspended_for_display_host<R>(
+        &mut self,
+        site: &'static str,
+        f: impl FnOnce(&mut (dyn DisplayHost + 'static)) -> R,
+    ) -> Option<R> {
+        if self.display_host.is_none() {
+            return None;
+        }
+        let saved_depth = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park(site);
+        let _guard = super::ReclaimSlotWaitGuard::new(&mut self.reclaim_participant, saved_depth);
+        let host = self.display_host.as_deref_mut()?;
+        Some(f(host))
+    }
+
     /// Scoped access to Main's local `Option<&mut dyn DisplayHost>` alongside
     /// `&mut Self`. Runs `f` with `Some(host)` on `LocalMain` and `None`
     /// otherwise, restoring any taken host via an RAII drop guard.
@@ -667,13 +693,11 @@ impl Context {
     /// A host refusal is `(error MESSAGE)`, as the direct bodies signal it.
     pub fn frame_host(&mut self, request: FrameHostRequest) -> Result<FrameHostOutcome, Flow> {
         let reply = match self.host_route_tier() {
-            HostRouteTier::LocalMain => {
-                let host = self
-                    .display_host
-                    .as_deref_mut()
-                    .expect("LocalMain has host");
-                perform_frame_host(host, request)
-            }
+            HostRouteTier::LocalMain => self
+                .with_reclaim_suspended_for_display_host("frame_host::perform_frame_host", |host| {
+                    perform_frame_host(host, request)
+                })
+                .expect("LocalMain has host"),
             HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {
                 self.green_host_frame(request)?
             }
@@ -707,13 +731,12 @@ impl Context {
         request: FrameHostRequest,
     ) -> Result<FrameHostOutcome, Flow> {
         let reply = match self.host_route_tier() {
-            HostRouteTier::LocalMain => {
-                let host = self
-                    .display_host
-                    .as_deref_mut()
-                    .expect("LocalMain has host");
-                perform_frame_host(host, request)
-            }
+            HostRouteTier::LocalMain => self
+                .with_reclaim_suspended_for_display_host(
+                    "frame_host::perform_frame_host_for_function",
+                    |host| perform_frame_host(host, request),
+                )
+                .expect("LocalMain has host"),
             HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {
                 self.green_host_frame(request)?
             }
@@ -813,8 +836,11 @@ impl Context {
     pub fn wait_for_initial_window_ready_where_hosted(&mut self) -> Result<(), Flow> {
         match self.host_route_tier() {
             HostRouteTier::LocalMain => {
-                let host = self.display_host.as_deref().expect("LocalMain has host");
-                host.wait_for_initial_window_ready();
+                self.with_reclaim_suspended_for_display_host(
+                    "frame_host::wait_for_initial_window_ready",
+                    |host| host.wait_for_initial_window_ready(),
+                )
+                .expect("LocalMain has host");
                 return Ok(());
             }
             HostRouteTier::NoHost => return Ok(()),

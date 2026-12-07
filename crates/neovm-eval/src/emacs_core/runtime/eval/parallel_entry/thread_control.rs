@@ -716,6 +716,9 @@ where
                 )));
             }
         };
+        // Return the owner's single ReclaimParticipant to Mutator BEFORE
+        // parking / `request_turn_rootless` -> `leave_native()` (G6 / N6).
+        let reclaimed_from_ctx = state.port.reclaim_from_context(ev);
         let local = state
             .local_slot
             .take()
@@ -806,6 +809,11 @@ where
         };
         *state.local_slot = Some(local2);
         *state.active_slot = Some((seat2, guard2));
+        // Re-lend and pin the owner's ReclaimParticipant onto `ev` BEFORE
+        // reattaching iff it was lent before park (G6 / N6 / N10).
+        if reclaimed_from_ctx {
+            state.port.lend_reclaim_to_context(ev);
+        }
         state
             .ops
             .reattach_with(|d, t| ev.reattach_mid_turn(d, t))

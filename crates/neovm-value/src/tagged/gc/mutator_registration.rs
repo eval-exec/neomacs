@@ -363,6 +363,10 @@ pub struct MutatorEntry {
     /// - Bit 3 ([`Self::POLL_QUIT_PENDING`]): keyboard `C-g` raised while Main
     ///   does not own keyboard quit (`#21794` F5), directing compiled `nmjit`
     ///   loops on parallel owners into their safepoint slow path.
+    /// - Bit 4 ([`Self::POLL_EPOCH_ADVANCE`]): set by always-on QSBR/epoch
+    ///   reclamation when this owner's pinned epoch lags behind a retiring
+    ///   writer (`PVM-ARCHITECTURE.md` r7 §5.5 R1f); cleared by the owner at
+    ///   its next safepoint after refreshing its epoch.
     poll_word: PollWordLine,
     /// Set while the stopped keeper holds `state` across a body it runs
     /// (`rendezvous::keeper_hold`). Only the keeper thread writes or reads
@@ -408,6 +412,10 @@ impl MutatorEntry {
     /// own keyboard quit (`#21794` F5). Cleared by the owner at its `nmjit`
     /// safepoint before checking `try_claim_quit`.
     pub const POLL_QUIT_PENDING: u64 = 1 << 3;
+    /// Bit 4 of [`Self::poll_word`]: always-on QSBR/epoch reclamation asked
+    /// this owner to refresh its pinned epoch at its next safepoint
+    /// (`PVM-ARCHITECTURE.md` r7 §5.5 R1f).
+    pub const POLL_EPOCH_ADVANCE: u64 = 1 << 4;
 
     pub fn key(&self) -> MutatorKey {
         self.key
@@ -511,6 +519,27 @@ impl MutatorEntry {
         self.poll_word
             .0
             .fetch_and(!Self::POLL_QUIT_PENDING, Ordering::SeqCst);
+    }
+
+    /// Raise [`Self::POLL_EPOCH_ADVANCE`] on this owner's safepoint poll word
+    /// (R1f).
+    #[inline]
+    pub fn set_epoch_advance(&self) {
+        self.poll_word
+            .0
+            .fetch_or(Self::POLL_EPOCH_ADVANCE, Ordering::Release);
+    }
+
+    /// Consume [`Self::POLL_EPOCH_ADVANCE`] on this owner's safepoint poll
+    /// word; returns whether it was set.
+    #[inline]
+    pub fn take_epoch_advance(&self) -> bool {
+        (self
+            .poll_word
+            .0
+            .fetch_and(!Self::POLL_EPOCH_ADVANCE, Ordering::AcqRel)
+            & Self::POLL_EPOCH_ADVANCE)
+            != 0
     }
 
     /// Test-only helper verifying the documented `AtomicU64::from_ptr` Rust
@@ -635,6 +664,8 @@ struct Registry {
     /// Era-scoped stop-free cons block pool for non-collecting owner reserve
     /// refills bounded by an atomic per-cycle pacing budget.
     era_cons_pool: super::era_cons_pool::EraConsBlockPool,
+    /// Heap's always-on QSBR/epoch reclamation registry (G6).
+    reclaim: Arc<super::qsbr_reclaim::ReclaimRegistry>,
     #[cfg(any(test, feature = "test-support", debug_assertions))]
     parallel_remembered: super::mutator_gc::ParallelRememberedTracker,
 }
@@ -1114,6 +1145,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         collector
             .registration_heap_mut()
             .attach_era_pool_shared(era_cons_pool.shared());
+        let reclaim = Arc::clone(collector.registration_heap_mut().reclaim_registry());
         #[cfg(any(test, feature = "test-support", debug_assertions))]
         let parallel_remembered = collector
             .registration_heap_mut()
@@ -1159,6 +1191,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                     owner_cons_grant_epoch: AtomicU64::new(0),
                     owner_cons_retire: std::sync::Mutex::new(OwnerConsRetireQueue::default()),
                     era_cons_pool,
+                    reclaim,
                     #[cfg(any(test, feature = "test-support", debug_assertions))]
                     parallel_remembered,
                 })),
@@ -1174,6 +1207,12 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
 
     pub fn heap_identity(&self) -> HeapIdentity {
         self.registry().heap
+    }
+
+    /// Always-on QSBR/epoch reclamation registry for this era's heap (G6).
+    #[inline]
+    pub fn reclaim_registry(&self) -> &Arc<super::qsbr_reclaim::ReclaimRegistry> {
+        &self.registry().reclaim
     }
 
     #[cold]

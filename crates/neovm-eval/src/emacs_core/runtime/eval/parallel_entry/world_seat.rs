@@ -173,6 +173,7 @@ pub(crate) struct ParkedWorldSeat {
     slab: usize,
     roots: WorldSeatParkedRoots,
     retention: FacadeEpochRetention,
+    saved_reclaim_pin: u32,
     _thread: PhantomData<*const ()>,
 }
 
@@ -299,6 +300,10 @@ impl ParkedWorldSeat {
         // Guard the entire park + root-publication + stow + TLS sequence
         // (matching `switch_out`): an `Err` return does not panic, while an
         // unwind midway aborts before bindings and carriers can split.
+        // G6 B.6 invariant: keep Main's QSBR participant pinned across
+        // `park_world_seat_with_roots` and `stow_serial_world_state`; drop to
+        // `EPOCH_INACTIVE (0)` only after root census, stow, and carrier TLS
+        // park complete.
         let abort = AbortOnPanic::new("world-seat-park");
         let (roots, retention) = match ctx.park_world_seat_with_roots(retention) {
             Ok(pair) => pair,
@@ -324,10 +329,16 @@ impl ParkedWorldSeat {
             park_carrier_tls();
         }
         abort.disarm();
+        // F6 + B.6 invariant: Main / seated Context drops its QSBR pin to
+        // `EPOCH_INACTIVE (0)` AFTER root publication, World stow, carrier TLS
+        // park, and `abort.disarm()` (unwind-safe).
+        let saved_reclaim_pin = ctx.suspend_reclaim_for_park();
+        ctx.assert_reclaim_inactive_for_park("ParkedWorldSeat::park_seated_inner");
         Ok(Self {
             slab,
             roots,
             retention,
+            saved_reclaim_pin,
             _thread: PhantomData,
         })
     }
@@ -372,6 +383,8 @@ impl ParkedWorldSeat {
                 drop(cleared);
             }
         }
+        // Re-pin BEFORE unstowing world state or restoring roots (N10).
+        ctx.resume_reclaim_after_park(self.saved_reclaim_pin);
         ctx.unstow_serial_world_state();
         ctx.resume_world_seat_with_roots(self.roots);
         abort.disarm();
@@ -421,6 +434,8 @@ impl ParkedWorldSeat {
                 drop(cleared);
             }
         }
+        // Re-pin BEFORE unstowing world state or restoring roots (N10).
+        ctx.resume_reclaim_after_park(self.saved_reclaim_pin);
         ctx.unstow_serial_world_state();
         ctx.resume_world_seat_with_roots(self.roots);
         let seat_key = {
@@ -569,7 +584,7 @@ impl ActiveWorldSeat {
         if !allow_main_job_era_gc && ctx.is_main_job_active() {
             return Err((self, WorldSeatRefusal::MainJobActive));
         }
-        let (roots, retention) = {
+        let (roots, retention, saved_reclaim_pin) = {
             let abort = AbortOnPanic::new("world-seat-switch-out");
             let current_slab = ctx.owner.slab().map(|s| s as *const _ as usize);
             assert_eq!(
@@ -605,8 +620,12 @@ impl ActiveWorldSeat {
             unsafe {
                 park_carrier_tls();
             }
+            // F6 invariant: release Main / seated Context QSBR pin on
+            // `ActiveWorldSeat::switch_out` / `exit` stop acknowledgement.
+            let saved_reclaim_pin = ctx.suspend_reclaim_for_park();
+            ctx.assert_reclaim_inactive_for_park("ActiveWorldSeat::try_switch_out_inner");
             abort.disarm();
-            (roots, retention)
+            (roots, retention, saved_reclaim_pin)
         };
         drop(self.retention);
         Ok((
@@ -614,6 +633,7 @@ impl ActiveWorldSeat {
                 slab: self.slab,
                 roots,
                 retention,
+                saved_reclaim_pin,
                 _thread: PhantomData,
             },
             self.turn,

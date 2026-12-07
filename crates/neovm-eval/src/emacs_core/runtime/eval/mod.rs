@@ -4302,6 +4302,19 @@ pub struct Context {
     /// (8 bytes, niche-optimized) and appended last so every pinned offset in
     /// `context_layout_test` stays put.
     pub(crate) quit_suspensions: Option<Box<QuitSuspensionStack>>,
+    /// Always-on QSBR/epoch reclamation participant owned by Main / active
+    /// `Context` (G6, `PVM-ARCHITECTURE.md` r7 §5.5).
+    ///
+    /// - Main registers its single participant at `Context` creation (before
+    ///   Step 6a, decoupled from Step 10).
+    /// - Non-Main Green Baton workers unregister while parked so parked threads
+    ///   never inflate `registered_count > 1` (Item 4).
+    /// - Parallel owner `Context`s start with `None` and temporarily borrow
+    ///   their OS thread's single `Mutator` participant only while attached to
+    ///   a serial turn (`Option<Box<T>>` keeps the exact +8-byte niche size at
+    ///   the tail so every pinned offset in `context_layout_test` stays
+    ///   unchanged).
+    pub(crate) reclaim_participant: Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
 }
 
 /// Token identifying one active suspension entry in [`QuitSuspensionStack`].
@@ -4409,6 +4422,368 @@ impl Context {
         #[cfg(not(feature = "jit"))]
         let _ = prev_fn;
     }
+
+    /// Always-on QSBR/epoch reclamation participant currently installed on this
+    /// `Context` (G6).
+    #[inline]
+    pub(crate) fn reclaim_participant(&self) -> &neovm_value::tagged::gc::ReclaimParticipant {
+        self.reclaim_participant
+            .as_deref()
+            .expect("Context has no installed ReclaimParticipant")
+    }
+
+    /// Mutable access to this `Context`'s QSBR/epoch reclamation participant
+    /// and `RetireBag` (G6).
+    #[inline]
+    pub(crate) fn reclaim_participant_mut(
+        &mut self,
+    ) -> &mut neovm_value::tagged::gc::ReclaimParticipant {
+        self.reclaim_participant
+            .as_deref_mut()
+            .expect("Context has no installed ReclaimParticipant")
+    }
+
+    /// Install a parallel owner OS thread's single `ReclaimParticipant` onto
+    /// its attached serial `Context` (Item 4).
+    #[inline]
+    pub(crate) fn install_reclaim_participant(
+        &mut self,
+        participant: Box<neovm_value::tagged::gc::ReclaimParticipant>,
+    ) {
+        debug_assert!(
+            self.reclaim_participant.is_none(),
+            "Context already has an installed ReclaimParticipant"
+        );
+        self.reclaim_participant = Some(participant);
+    }
+
+    /// Take back a parallel owner OS thread's single `ReclaimParticipant` when
+    /// its serial `Context` detaches (Item 4).
+    #[inline]
+    pub(crate) fn take_reclaim_participant(
+        &mut self,
+    ) -> Option<Box<neovm_value::tagged::gc::ReclaimParticipant>> {
+        self.reclaim_participant.take()
+    }
+
+    /// Consume `AsyncSource::EpochAdvance` at a clean safepoint, refresh this
+    /// participant's pinned QSBR epoch (clearing ONLY its own per-participant
+    /// nudge bit), reclaim outside locks if its `RetireBag` hit soft threshold,
+    /// and re-raise `AsyncSource::EpochAdvance` if any other `Context` still
+    /// has an unserviced nudge (G6 / R1f / Item 4).
+    #[inline]
+    pub(crate) fn service_reclaim_epoch_advance(&mut self) {
+        if !neovm_value::quit::ASYNC_ATTENTION.take(neovm_value::quit::AsyncSource::EpochAdvance) {
+            return;
+        }
+        if let Some(participant) = self.reclaim_participant.as_deref_mut() {
+            let _ = participant.take_nudge();
+            // SAFETY: `service_reclaim_epoch_advance` runs only at clean
+            // evaluator safepoints (`maybe_quit_slow`) where zero raw pointers
+            // derived from QSBR-protected backings are live.
+            let mut safepoint = unsafe {
+                neovm_value::tagged::gc::QsbrSafepointScope::assume_no_live_backing_ptrs()
+            };
+            participant.refresh_epoch_at_safepoint(&mut safepoint);
+            participant.maybe_reclaim_outside_locks(&mut safepoint);
+        }
+        if self
+            .tagged_heap
+            .reclaim_registry()
+            .has_pending_context_nudge()
+        {
+            neovm_value::quit::ASYNC_ATTENTION.raise(neovm_value::quit::AsyncSource::EpochAdvance);
+        }
+    }
+
+    /// Transition Main / this `Context`'s QSBR participant to
+    /// `EPOCH_INACTIVE (0)` before a blocking park, OS wait, or stop
+    /// acknowledgement (G6 / F6).
+    #[inline]
+    pub(crate) fn suspend_reclaim_for_park(&mut self) -> u32 {
+        #[cfg(test)]
+        let skip_for_fault = matches!(
+            self.f6_park_fault_mode_for_test(),
+            F6ParkFaultModeForTest::SkipSuspendAssert
+                | F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe
+        );
+        let Some(participant) = self.reclaim_participant.as_deref_mut() else {
+            return 0;
+        };
+        #[cfg(test)]
+        if skip_for_fault {
+            participant.note_f6_fault_skip_observed_for_test();
+            return participant.pin_depth();
+        }
+        participant.suspend_for_park()
+    }
+
+    /// Central F6 invariant check executed at entry to every blocking wait,
+    /// park, stop-acknowledgement, and teardown boundary: Main/Context MUST
+    /// hold `epoch_state == EPOCH_INACTIVE (0)` while blocked, parked,
+    /// stopped, or torn down.
+    ///
+    /// Active in BOTH debug and release builds (one cheap local check on a
+    /// cold boundary).
+    #[inline]
+    pub(crate) fn assert_reclaim_inactive_for_park(&self, site: &str) {
+        #[cfg(test)]
+        if self.f6_park_fault_mode_for_test() == F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe
+        {
+            return;
+        }
+        if let Some(participant) = self.reclaim_participant.as_deref() {
+            assert!(
+                participant.is_inactive(),
+                "F6 invariant violated at {site}: Main/Context ReclaimParticipant must be EPOCH_INACTIVE (0) while blocked/parked/stopped (pin_depth={}, epoch={})",
+                participant.pin_depth(),
+                participant.pinned_epoch()
+            );
+        }
+    }
+
+    /// Fail-closed release-build invariant check (N1): evaluator paths that
+    /// read Lisp heap state, variables, buffer-local values, or run hooks
+    /// (such as `maybe_quit_slow`, `service_pending_non_quit_signals_slow`,
+    /// and `has_pending_quit_char_for_read_char`) MUST execute while this
+    /// `Context`'s QSBR participant is actively pinned (NOT `EPOCH_INACTIVE`).
+    ///
+    /// Cost: one cheap local field read (`pin_depth == 0`) on an already-cold
+    /// path, active in both debug and release builds.
+    #[inline]
+    pub(crate) fn assert_reclaim_pinned_for_heap_access(&self, site: &'static str) {
+        let participant = self.reclaim_participant.as_deref().unwrap_or_else(|| {
+            panic!(
+                "G6 N1/B.1 invariant violated at {site}: Context has no ReclaimParticipant while accessing Lisp heap/variables/hooks"
+            )
+        });
+        assert!(
+            !participant.is_inactive(),
+            "G6 N1 invariant violated at {site}: Context ReclaimParticipant must be pinned while accessing Lisp heap/variables/hooks (pin_depth={}, epoch={})",
+            participant.pin_depth(),
+            participant.pinned_epoch()
+        );
+        #[cfg(any(test, feature = "test-support"))]
+        RECLAIM_PINNED_HEAP_ACCESS_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Re-pin Main / this `Context`'s QSBR participant after resuming from a
+    /// blocking wait, park, or stop acknowledgement (G6 / F6).
+    #[inline]
+    pub(crate) fn resume_reclaim_after_park(&mut self, saved_depth: u32) {
+        let Some(participant) = self.reclaim_participant.as_deref_mut() else {
+            return;
+        };
+        if participant.pin_depth() == saved_depth {
+            return;
+        }
+        participant.resume_from_park(saved_depth);
+    }
+
+    /// Central F6 blocking-wait RAII wrapper for pure OS blocking waits
+    /// (`sleep`, channel `recv`/`recv_timeout`, `libc::poll`, `JoinHandle::join`)
+    /// (Item 3 / N1).
+    ///
+    /// Transitions this `Context`'s QSBR participant to `EPOCH_INACTIVE (0)`
+    /// (failing closed in release on nested pins), asserts F6 inactivity, runs
+    /// `f(&ReclaimSuspendedToken)` without handing `&mut Context` into the
+    /// unpinned window, and restores the prior pin on normal return OR panic
+    /// unwind.
+    #[doc(hidden)]
+    #[inline]
+    pub fn with_reclaim_suspended_for_os_wait<R>(
+        &mut self,
+        site: &'static str,
+        f: impl FnOnce(&ReclaimSuspendedToken) -> R,
+    ) -> R {
+        let saved_depth = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park(site);
+        let _guard = ReclaimSlotWaitGuard::new(&mut self.reclaim_participant, saved_depth);
+        let token = ReclaimSuspendedToken(std::marker::PhantomData);
+        f(&token)
+    }
+
+    /// Central F6 blocking-wait RAII wrapper for OS process-poller waits
+    /// (`ProcessWaitBackend::wait_for_events_snapshot`) (Item 3 / N1 / B.5).
+    ///
+    /// Disjointly borrows `self.reclaim_participant` (suspending to
+    /// `EPOCH_INACTIVE`) and `&self.processes.wait_backend` (pure OS poller
+    /// fd/latch handle holding ZERO `Process` records and ZERO Lisp `Value`s),
+    /// restoring the pin on return or unwind.
+    #[doc(hidden)]
+    #[inline]
+    pub fn with_reclaim_suspended_for_wait_backend<R>(
+        &mut self,
+        site: &'static str,
+        f: impl FnOnce(&self::data::process_state::ProcessWaitBackend) -> R,
+    ) -> R {
+        let saved_depth = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park(site);
+        let _guard = ReclaimSlotWaitGuard::new(&mut self.reclaim_participant, saved_depth);
+        f(&self.processes.wait_backend)
+    }
+
+    /// Suspend (Main) or unregister (non-Main Green Baton worker) this
+    /// `Context`'s QSBR participant across `green_park_impl` so parked Baton
+    /// workers neither hold back `min_pinned` nor inflate `registered_count`
+    /// above 1 (Item 4).
+    #[inline]
+    pub(crate) fn suspend_reclaim_for_green_park(&mut self, is_main: bool) -> ParkedReclaimState {
+        if is_main {
+            let saved = self.suspend_reclaim_for_park();
+            self.assert_reclaim_inactive_for_park("green_park_impl");
+            return ParkedReclaimState::Suspended(saved);
+        }
+        #[cfg(test)]
+        if matches!(
+            self.f6_park_fault_mode_for_test(),
+            F6ParkFaultModeForTest::SkipSuspendAssert
+                | F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe
+        ) {
+            let saved = self
+                .reclaim_participant
+                .as_deref()
+                .map_or(0, |p| p.pin_depth());
+            self.assert_reclaim_inactive_for_park("green_park_impl");
+            return ParkedReclaimState::Suspended(saved);
+        }
+        let Some(mut participant) = self.reclaim_participant.take() else {
+            return ParkedReclaimState::None;
+        };
+        let saved = participant.suspend_for_park();
+        // Dropping `participant` unregisters the parked Baton worker
+        // (`registered_count -= 1`) and hands off any pending retired entries.
+        drop(participant);
+        ParkedReclaimState::UnregisteredBaton {
+            was_pinned: saved > 0,
+        }
+    }
+
+    /// Restore Main's suspended pin or re-register a waking Green Baton worker's
+    /// QSBR participant after `green_park_impl` (Item 4).
+    #[inline]
+    pub(crate) fn resume_reclaim_after_green_park(&mut self, state: ParkedReclaimState) {
+        match state {
+            ParkedReclaimState::None => {}
+            ParkedReclaimState::Suspended(saved) => self.resume_reclaim_after_park(saved),
+            ParkedReclaimState::UnregisteredBaton { was_pinned } => {
+                let mut p = self.tagged_heap.reclaim_registry().register_main();
+                if was_pinned {
+                    p.enter_pin();
+                }
+                self.reclaim_participant = Some(Box::new(p));
+            }
+        }
+    }
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn f6_park_fault_mode_for_test(&self) -> F6ParkFaultModeForTest {
+        match self
+            .reclaim_participant
+            .as_deref()
+            .map_or(0, |p| p.f6_park_fault_mode_for_test())
+        {
+            1 => F6ParkFaultModeForTest::SkipSuspendAssert,
+            2 => F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe,
+            _ => F6ParkFaultModeForTest::Normal,
+        }
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn set_f6_park_fault_mode_for_test(
+        &mut self,
+        mode: F6ParkFaultModeForTest,
+    ) -> F6ParkFaultModeForTest {
+        let code = match mode {
+            F6ParkFaultModeForTest::Normal => 0,
+            F6ParkFaultModeForTest::SkipSuspendAssert => 1,
+            F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe => 2,
+        };
+        let prev = self
+            .reclaim_participant_mut()
+            .set_f6_park_fault_mode_for_test(code);
+        match prev {
+            1 => F6ParkFaultModeForTest::SkipSuspendAssert,
+            2 => F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe,
+            _ => F6ParkFaultModeForTest::Normal,
+        }
+    }
+}
+
+/// Zero-sized `!Send`/`!Sync` token passed to pure OS blocking waits running
+/// inside [`Context::with_reclaim_suspended_for_os_wait`] (G6 / N1).
+///
+/// Passing this token instead of `&mut Context` narrows the unpinned closure
+/// signature so it receives no direct `Context` borrow (best-effort API
+/// narrowing; closures must still avoid capturing heap-accessing TLS or hooks).
+/// Deliberately non-`Copy` / non-`Clone`.
+#[doc(hidden)]
+pub struct ReclaimSuspendedToken(std::marker::PhantomData<*const ()>);
+
+/// Shared RAII guard that restores a `Context`'s QSBR `ReclaimParticipant`
+/// pin depth on normal return or panic unwind after suspending it across a
+/// blocking wait.
+pub(crate) struct ReclaimSlotWaitGuard<'a> {
+    participant: &'a mut Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
+    saved_depth: u32,
+}
+
+impl<'a> ReclaimSlotWaitGuard<'a> {
+    #[inline]
+    pub(crate) fn new(
+        participant: &'a mut Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
+        saved_depth: u32,
+    ) -> Self {
+        Self {
+            participant,
+            saved_depth,
+        }
+    }
+}
+
+impl Drop for ReclaimSlotWaitGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(participant) = self.participant.as_deref_mut()
+            && participant.pin_depth() != self.saved_depth
+        {
+            participant.resume_from_park(self.saved_depth);
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+static RECLAIM_PINNED_HEAP_ACCESS_CHECKS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Number of pinned-reclaim heap-access checks executed (N1 test helper).
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn reclaim_pinned_heap_access_checks_for_test() -> usize {
+    RECLAIM_PINNED_HEAP_ACCESS_CHECKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Saved QSBR participant state across `green_park_impl`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParkedReclaimState {
+    None,
+    Suspended(u32),
+    UnregisteredBaton { was_pinned: bool },
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum F6ParkFaultModeForTest {
+    /// Normal production behavior: suspend to `EPOCH_INACTIVE` and enforce the
+    /// central F6 `assert!`.
+    Normal,
+    /// Negative control (assert check): skip the `EPOCH_INACTIVE` transition
+    /// so the central F6 `assert!` fires on park/stop entry.
+    SkipSuspendAssert,
+    /// Negative control (backpressure deadlock probe): skip the
+    /// `EPOCH_INACTIVE` transition AND suppress the `assert!` so tests can
+    /// observe the deterministic backpressure stall.
+    SkipSuspendForDeadlockProbe,
 }
 
 // A mutex does not make the host hooks, Rc leases or TLS views transferable.

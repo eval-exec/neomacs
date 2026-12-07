@@ -970,13 +970,16 @@ pub(crate) fn builtin_network_interface_info_impl(args: Vec<Value>) -> EvalResul
 /// (network-lookup-address-info NAME &optional FAMILY HINTS) -> address-list
 #[doc(hidden)]
 pub(crate) fn builtin_network_lookup_address_info(
-    _eval: &mut neovm_eval::emacs_core::eval::Context,
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    builtin_network_lookup_address_info_impl(args)
+    builtin_network_lookup_address_info_impl(eval, args)
 }
 
-pub(crate) fn builtin_network_lookup_address_info_impl(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_network_lookup_address_info_impl(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_min_args("network-lookup-address-info", &args, 1)?;
     if args.len() > 3 {
         return Err(signal(
@@ -1008,7 +1011,7 @@ pub(crate) fn builtin_network_lookup_address_info_impl(args: Vec<Value>) -> Eval
                 .ok_or_else(|| signal("error", vec![Value::string("Unsupported hints value")]))?,
         )
     };
-    let entries = resolve_network_lookup_addresses(&name, lookup_family, lookup_hint);
+    let entries = resolve_network_lookup_addresses(eval, &name, lookup_family, lookup_hint);
     Ok(Value::list(entries))
 }
 
@@ -1509,7 +1512,7 @@ pub(super) fn connect_network_process_at_explicit_address(
                 return Ok(Value::make_process(id));
             }
 
-            let stream = connect_tcp_stream_socket(addr, &socket_options, contact)?;
+            let stream = connect_tcp_stream_socket(eval, addr, &socket_options, contact)?;
             let remote_addr = stream.peer_addr().ok();
             let local_addr = stream.local_addr().ok();
 
@@ -1771,7 +1774,7 @@ pub(super) fn connect_network_process_at_explicit_address(
                     return Ok(Value::make_process(id));
                 }
 
-                let socket = connect_unix_seqpacket_socket(&path, &socket_options, contact)?;
+                let socket = connect_unix_seqpacket_socket(eval, &path, &socket_options, contact)?;
                 contact = process_contact_plist_put(
                     contact,
                     ProcessKeyword::Remote.value(),
@@ -1946,7 +1949,7 @@ pub(super) fn connect_network_process_at_explicit_address(
                 return Ok(Value::make_process(id));
             }
 
-            let stream = connect_unix_stream_socket(&path, &socket_options)?;
+            let stream = connect_unix_stream_socket(eval, &path, &socket_options)?;
             contact = client_local_contact(contact, stream.as_raw_fd())?;
             let id = create_network_process_record(eval, name, buffer, resolved_coding)?;
             let (processes, threads, mut buffers) = eval.processes_threads_and_buffer_view_mut();
@@ -2019,8 +2022,13 @@ pub(super) fn connect_datagram_network_process(
         .clone()
         .unwrap_or_else(|| family.loopback_host().to_string());
     if server {
-        let socket =
-            bind_udp_server_socket_host(host_str.as_str(), &service_str, family, &socket_options)?;
+        let socket = bind_udp_server_socket_host(
+            eval,
+            host_str.as_str(),
+            &service_str,
+            family,
+            &socket_options,
+        )?;
         let local_addr = socket.local_addr().map_err(|e| {
             signal(
                 LispCondition::FileError,
@@ -2084,8 +2092,13 @@ pub(super) fn connect_datagram_network_process(
         return Ok(Value::make_process(id));
     }
 
-    let (socket, remote_addr) =
-        connect_udp_socket_host(host_str.as_str(), &service_str, family, &socket_options)?;
+    let (socket, remote_addr) = connect_udp_socket_host(
+        eval,
+        host_str.as_str(),
+        &service_str,
+        family,
+        &socket_options,
+    )?;
     contact = process_contact_plist_put(
         contact,
         ProcessKeyword::Remote.value(),
@@ -2162,6 +2175,7 @@ pub(super) fn listen_stream_network_process(
         .clone()
         .unwrap_or_else(|| family.loopback_host().to_string());
     let listener = bind_tcp_listener_host(
+        eval,
         host_str.as_str(),
         &service_str,
         family,
@@ -2476,7 +2490,8 @@ pub(super) fn connect_local_socket_process(
                 return Ok(Value::make_process(id));
             }
 
-            let socket = connect_unix_seqpacket_socket(&service_path, &socket_options, contact)?;
+            let socket =
+                connect_unix_seqpacket_socket(eval, &service_path, &socket_options, contact)?;
             contact = process_contact_plist_put(
                 contact,
                 ProcessKeyword::Remote.value(),
@@ -2673,7 +2688,7 @@ pub(super) fn connect_local_socket_process(
             return Ok(Value::make_process(id));
         }
 
-        let stream = connect_unix_stream_socket(&service_path, &socket_options)?;
+        let stream = connect_unix_stream_socket(eval, &service_path, &socket_options)?;
         contact = client_local_contact(contact, stream.as_raw_fd())?;
         let id = create_network_process_record(eval, name, buffer, resolved_coding)?;
         let (processes, threads, mut buffers) = eval.processes_threads_and_buffer_view_mut();
@@ -3007,6 +3022,7 @@ pub(crate) fn builtin_make_network_process(
             // exists (src/process.c:4203-4205); a successful lookup still
             // starts the non-blocking connect below.
             let addrs = resolve_network_socket_addrs(
+                eval,
                 &host_str,
                 &service_str,
                 family,
@@ -3084,6 +3100,7 @@ pub(crate) fn builtin_make_network_process(
     }
 
     let stream = connect_tcp_stream_host(
+        eval,
         host_str.as_str(),
         &service_str,
         family,

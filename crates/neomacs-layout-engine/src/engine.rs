@@ -801,6 +801,7 @@ fn collect_live_window_layout_inputs(
     accepted_chrome: &rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>,
     purpose: WindowLayoutWalkPurpose,
     gui_distant_cache: &std::sync::Arc<crate::neovm_bridge::GuiDistantPaintCache>,
+    pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
 ) -> Option<LiveWindowLayoutInputs> {
     // Recollect only the target leaf. A checked path costs O(tree depth), while
     // repeating a full-frame bridge walk would cost O(windows) per leaf. The
@@ -885,10 +886,20 @@ fn collect_live_window_layout_inputs(
     }
     let source = match window_input_ownership::mode() {
         window_input_ownership::WindowInputOwnership::InPlace => {
-            resolve_window_display_source_params(evaluator, &mut window, purpose)
+            resolve_window_display_source_params(
+                evaluator,
+                &mut window,
+                purpose,
+                pending_sync_images,
+            )
         }
         window_input_ownership::WindowInputOwnership::LegacyCopies => {
-            let resolved = resolve_window_display_source_params_legacy(evaluator, &window, purpose);
+            let resolved = resolve_window_display_source_params_legacy(
+                evaluator,
+                &window,
+                purpose,
+                pending_sync_images,
+            );
             window = resolved.params;
             resolved.source
         }
@@ -984,6 +995,10 @@ pub struct LayoutEngine {
     /// queries with evaluated Lisp conditions must never skip that walk.
     query_body_cache_state: QueryBodyCacheState,
     query_cache: query_cache::QueryCache,
+    /// Nonblocking collector for cold `Pending` images observed during
+    /// `SynchronousQuery` layout walks so `query_window_for_purpose` resolves
+    /// them outside layout via `Context::image_host_resolve_sync` and retries.
+    pending_sync_images: crate::types::PendingSyncImageQueue,
     /// Cosmic-text font metrics service.
     ///
     /// Populated by `enable_cosmic_metrics()` at GUI startup. Left
@@ -1134,6 +1149,15 @@ pub struct LayoutEngine {
     /// avoiding process-global or thread-local test state.
     #[cfg(test)]
     overlay_source_override: Option<super::neovm_bridge::OverlaySourceMode>,
+    #[cfg(test)]
+    before_sync_image_retry_hook: Option<
+        Box<
+            dyn FnMut(
+                &mut neovm_core::emacs_core::Context,
+                &crate::display_status_line::CapturedChromeOutputs,
+            ),
+        >,
+    >,
     /// Semantic per-pass records (chrome generation and row fingerprints).
     /// Owned by the whole-pass lease; reset at pass start and read at commit.
     pass_records: crate::pass_records::PassRecords,
@@ -1542,11 +1566,25 @@ struct RedisplayLispLedger {
         crate::cursor_source_dependencies::CursorSourceDependencies,
     >,
     /// Most recent non-flow chrome outputs evaluated for each `(window, kind)`
-    /// during this frame's retry attempts. Values are rooted in the frame
-    /// attempt's `ScratchGcRootScope` and reused by `ExhaustionSnapshot`.
+    /// during this frame or synchronous query's retry attempts. Each entry
+    /// owns its `OwnedRoots` lease directly for this ledger's lifetime,
+    /// independent of any nested `ScratchGcRootScope`.
     captured_chrome_outputs: crate::display_status_line::CapturedChromeOutputs,
     /// Number of post-prepass freshness rechecks executed during this frame.
     prepass_freshness_rechecks: usize,
+    /// Pending image load tokens already handed to `Context::image_host_resolve_sync`
+    /// in an earlier pass of the enclosing synchronous layout query.
+    attempted_sync_images: rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
+    /// Pending image load tokens whose `Context::image_host_resolve_sync` call
+    /// returned a terminal decoded/failed layout geometry (`Ready` or `LoadFailed`).
+    /// `AsyncImageCatalog` keeps decoded-but-not-yet-uploaded images as `Pending`
+    /// with their true layout extent, so only tokens NOT in this set carry a
+    /// placeholder extent that must inhibit `query_cache` admission.
+    resolved_sync_images: rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
+    /// True while the enclosing synchronous layout query has remaining image-resolve
+    /// retry passes (so a walk that encounters an unattempted `Pending` image will
+    /// be discarded and retried after host resolution).
+    query_pass_allows_sync_image_retry: bool,
 }
 
 /// A rejected body-source projection cannot retain its speculative end.
@@ -1562,6 +1600,14 @@ fn reject_changed_cursor_sources(
 }
 
 impl RedisplayLispLedger {
+    fn query_pass_will_retry_for_pending_images(
+        &self,
+        pending: &crate::types::PendingSyncImageQueue,
+    ) -> bool {
+        self.query_pass_allows_sync_image_retry
+            && pending.has_any_unattempted(&self.attempted_sync_images)
+    }
+
     fn publication_for_site(
         &self,
         publication: WindowPositionPublication,
@@ -2401,6 +2447,7 @@ impl LayoutEngine {
             mini_preparation_height: None,
             query_body_cache_state: QueryBodyCacheState::Disabled,
             query_cache: Default::default(),
+            pending_sync_images: crate::types::PendingSyncImageQueue::new(),
             font_metrics: Some(FontMetricsService::new()),
             display_identity: None,
             font_sizing: FontSizing::native_gui(),
@@ -2440,6 +2487,8 @@ impl LayoutEngine {
             layout_stats: LayoutStats::default(),
             #[cfg(test)]
             overlay_source_override: None,
+            #[cfg(test)]
+            before_sync_image_retry_hook: None,
             pass_records: crate::pass_records::PassRecords::default(),
             bar_item_caches: BarItemCaches::default(),
             cached_gui_menu_bar: None,
@@ -2463,6 +2512,7 @@ impl LayoutEngine {
             mini_preparation_height: None,
             query_body_cache_state: QueryBodyCacheState::Disabled,
             query_cache: Default::default(),
+            pending_sync_images: crate::types::PendingSyncImageQueue::new(),
             font_metrics: None,
             display_identity: None,
             font_sizing: FontSizing::native_gui(),
@@ -2502,11 +2552,24 @@ impl LayoutEngine {
             layout_stats: LayoutStats::default(),
             #[cfg(test)]
             overlay_source_override: None,
+            #[cfg(test)]
+            before_sync_image_retry_hook: None,
             pass_records: crate::pass_records::PassRecords::default(),
             bar_item_caches: BarItemCaches::default(),
             cached_gui_menu_bar: None,
             cached_gui_compact_bar: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_before_sync_image_retry_hook_for_test(
+        &mut self,
+        hook: impl FnMut(
+            &mut neovm_core::emacs_core::Context,
+            &crate::display_status_line::CapturedChromeOutputs,
+        ) + 'static,
+    ) {
+        self.before_sync_image_retry_hook = Some(Box::new(hook));
     }
 
     #[cfg(test)]
@@ -2763,6 +2826,7 @@ impl LayoutEngine {
             None,
             &rows_face_services::NoopFaceServiceFactory,
             None,
+            None,
         );
         self.retire_removed_frame_owners(evaluator);
         if evaluator.has_mode_line_display_flow() || evaluator.redisplay_hook_flow_pending() {
@@ -2994,10 +3058,12 @@ impl LayoutEngine {
             rows_fontification_sink,
             &rows_face_services::NoopFaceServiceFactory,
             None,
+            None,
         )
         .into_query()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn layout_frame_rust_with_face_services<F: FaceServiceFactory>(
         &mut self,
         evaluator: &mut neovm_core::emacs_core::Context,
@@ -3009,6 +3075,7 @@ impl LayoutEngine {
         >,
         face_services: &F,
         position_chrome: Option<&position_chrome::MeasuredPositionChrome>,
+        mut external_lisp_ledger: Option<&mut RedisplayLispLedger>,
     ) -> FrameLayoutInnerOutcome {
         // Anything recorded since the last pass that no pass has reported yet.
         // The drain below covers what this pass observes; this one covers
@@ -3121,17 +3188,23 @@ impl LayoutEngine {
         // exhaustion: that completed attempt reaches sealing below.
         let mut layout_coordinator = FrameLayoutCoordinator::new(MAX_FRAME_LAYOUT_RETRIES);
         let mut attempt_mode = FrameAttemptMode::Converging;
-        // The Lisp objects of the `when` sites a walk records and of the
-        // answers carried to a replay stay rooted for the whole logical frame
-        // attempt: window chrome and the replay's preparation run Lisp (and
-        // may collect) between a walk and the evaluation or reuse of them.
-        // Every leaf attempt that records runs inside this function.
+        // Transient `when` sites recorded by a single walk stay rooted for the
+        // duration of this frame layout call; cross-pass values retained by
+        // `RedisplayLispLedger` (`captured_chrome_outputs` and `display_when`
+        // answers) own their own `OwnedRoots` leases directly on the ledger so
+        // inner `ScratchGcRootScope` drops never unroot them.
         let _display_when_gc_roots = ScratchGcRootScope::new();
-        let mut lisp_ledger = RedisplayLispLedger {
+        let mut local_lisp_ledger = external_lisp_ledger.is_none().then(|| RedisplayLispLedger {
             rows_fontification: rows_fontification::RowsFontificationDemand::for_purpose(
                 evaluator, frame_id, purpose,
             ),
             ..RedisplayLispLedger::default()
+        });
+        let lisp_ledger: &mut RedisplayLispLedger = match external_lisp_ledger.as_deref_mut() {
+            Some(ledger) => ledger,
+            None => local_lisp_ledger
+                .as_mut()
+                .expect("local RedisplayLispLedger initialized when external is None"),
         };
         let mut window_chrome_metrics = self.retained_window_chrome_metrics.clone();
         if let Some(measured) = position_chrome {
@@ -3416,6 +3489,7 @@ impl LayoutEngine {
                     &window_chrome_metrics,
                     layout_walk_purpose,
                     face_resolver.gui_distant_cache(),
+                    Some(&self.pending_sync_images),
                 ) else {
                     evaluator.retire_interaction_presentation(presentation_id);
                     self.reset_frame_attempt_state();
@@ -3493,7 +3567,12 @@ impl LayoutEngine {
                 window_input_ownership::WindowInputOwnership::InPlace => window_params_list
                     .iter_mut()
                     .map(|params| {
-                        resolve_window_display_source_params(evaluator, params, layout_walk_purpose)
+                        resolve_window_display_source_params(
+                            evaluator,
+                            params,
+                            layout_walk_purpose,
+                            Some(&self.pending_sync_images),
+                        )
                     })
                     .collect(),
                 window_input_ownership::WindowInputOwnership::LegacyCopies => {
@@ -3504,6 +3583,7 @@ impl LayoutEngine {
                                 evaluator,
                                 params,
                                 layout_walk_purpose,
+                                Some(&self.pending_sync_images),
                             )
                         })
                         .collect();
@@ -4288,6 +4368,7 @@ impl LayoutEngine {
                             &window_chrome_metrics,
                             layout_walk_purpose,
                             face_resolver.gui_distant_cache(),
+                            Some(&self.pending_sync_images),
                         ) else {
                             let request = FrameRelayoutRequest::LogicalInputsChanged {
                                 window_id: DisplayWindowId::new(planned_params.window_id),
@@ -4771,7 +4852,7 @@ impl LayoutEngine {
                         position_chrome.is_none()
                             && !chrome_remeasured
                                 .contains(&DisplayWindowId::new(live_inputs.window.window_id)),
-                        &mut lisp_ledger,
+                        lisp_ledger,
                         attempt_topology_generation,
                         &face_attempt,
                         attempt_mode,
@@ -4896,6 +4977,7 @@ impl LayoutEngine {
                                 &window_chrome_metrics,
                                 layout_walk_purpose,
                                 face_resolver.gui_distant_cache(),
+                                Some(&self.pending_sync_images),
                             ) else {
                                 let request = FrameRelayoutRequest::LogicalInputsChanged {
                                     window_id: DisplayWindowId::new(live_inputs.window.window_id),
@@ -4983,6 +5065,7 @@ impl LayoutEngine {
                                     &window_chrome_metrics,
                                     layout_walk_purpose,
                                     face_resolver.gui_distant_cache(),
+                                    Some(&self.pending_sync_images),
                                 ) else {
                                     let request = FrameRelayoutRequest::LogicalInputsChanged {
                                         window_id: DisplayWindowId::new(
@@ -5085,6 +5168,7 @@ impl LayoutEngine {
                                 &window_chrome_metrics,
                                 layout_walk_purpose,
                                 face_resolver.gui_distant_cache(),
+                                Some(&self.pending_sync_images),
                             ) else {
                                 let request = FrameRelayoutRequest::LogicalInputsChanged {
                                     window_id: DisplayWindowId::new(live_inputs.window.window_id),
@@ -5149,6 +5233,7 @@ impl LayoutEngine {
                                 &window_chrome_metrics,
                                 layout_walk_purpose,
                                 face_resolver.gui_distant_cache(),
+                                Some(&self.pending_sync_images),
                             ) else {
                                 let request = FrameRelayoutRequest::LogicalInputsChanged {
                                     window_id: DisplayWindowId::new(live_inputs.window.window_id),
@@ -5494,9 +5579,13 @@ impl LayoutEngine {
                 // The completed query owns these small certificates until
                 // `query_window_layout` transfers them into its cache entry.
                 self.query_restart_rows = query_restart_rows;
-                let witness = lisp_ledger
-                    .rows_fontification
-                    .finish(evaluator, geometry.as_ref());
+                let final_pass = !lisp_ledger
+                    .query_pass_will_retry_for_pending_images(&self.pending_sync_images);
+                let witness = lisp_ledger.rows_fontification.finish_if_final(
+                    evaluator,
+                    geometry.as_ref(),
+                    final_pass,
+                );
                 if let Some(producer) = rows_lifetime.as_deref_mut() {
                     producer.note_fontification(witness.as_ref());
                 }
@@ -7249,125 +7338,221 @@ impl LayoutEngine {
                 return Ok(query);
             }
         }
-        self.query_body_cache_state = QueryBodyCacheState::Produced;
-        self.query_restart_rows.clear();
-        self.query_row_coverage = QueryRowCoverage::Complete;
-        self.query_target_prefix_policy = false;
-        self.mini_preparation_height = None;
-        // Snapshot only actual canonical Rows misses; no ordinary frame,
-        // prepared-viewport or existing cache-hit maintenance is added.
-        let mut lifetime = matches!(
-            scope,
-            neovm_core::window::WindowLayoutQueryScope::Rows { .. }
-                | neovm_core::window::WindowLayoutQueryScope::RowGeometry { .. }
-        )
-        .then(|| {
-            (match policy.environment() {
-                rows_query_policy::RowsQueryEnvironment::Graphical => {
-                    rows_lifetime::Producer::begin(self, evaluator, frame_id, window_id, scope)
-                }
-                rows_query_policy::RowsQueryEnvironment::Terminal(ref host) => {
-                    rows_lifetime::Producer::begin_tty(
-                        self,
-                        evaluator,
-                        frame_id,
-                        window_id,
+        const MAX_SYNC_IMAGE_RESOLVE_PASSES: usize = 8;
+        // Retained chrome outputs and display-when answers inside
+        // `query_lisp_ledger` own `OwnedRoots` leases directly for the ledger's
+        // lifetime, independent of any nested `ScratchGcRootScope`.
+        let mut query_lisp_ledger = RedisplayLispLedger {
+            rows_fontification: rows_fontification::RowsFontificationDemand::for_purpose(
+                evaluator,
+                frame_id,
+                LayoutPurpose::SynchronousQuery { window_id, scope },
+            ),
+            ..RedisplayLispLedger::default()
+        };
+        let (query, mut collections, lifetime, pending_survived) = {
+            let mut pass = 0usize;
+            loop {
+                query_lisp_ledger.query_pass_allows_sync_image_retry =
+                    pass + 1 < MAX_SYNC_IMAGE_RESOLVE_PASSES;
+                self.pending_sync_images.clear();
+                self.query_body_cache_state = QueryBodyCacheState::Produced;
+                self.query_restart_rows.clear();
+                self.query_row_coverage = QueryRowCoverage::Complete;
+                self.query_target_prefix_policy = false;
+                self.mini_preparation_height = None;
+                // Snapshot only actual canonical Rows misses; no ordinary frame,
+                // prepared-viewport or existing cache-hit maintenance is added.
+                let mut lifetime = matches!(
+                    scope,
+                    neovm_core::window::WindowLayoutQueryScope::Rows { .. }
+                        | neovm_core::window::WindowLayoutQueryScope::RowGeometry { .. }
+                )
+                .then(|| {
+                    (match policy.environment() {
+                        rows_query_policy::RowsQueryEnvironment::Graphical => {
+                            rows_lifetime::Producer::begin(
+                                self, evaluator, frame_id, window_id, scope,
+                            )
+                        }
+                        rows_query_policy::RowsQueryEnvironment::Terminal(ref host) => {
+                            rows_lifetime::Producer::begin_tty(
+                                self,
+                                evaluator,
+                                frame_id,
+                                window_id,
+                                scope,
+                                Some(host),
+                            )
+                        }
+                    })
+                    .and_then(|producer| {
+                        if certified_rows {
+                            producer.for_admission(evaluator)
+                        } else {
+                            Ok(producer)
+                        }
+                    })
+                });
+                // Single-use backward-scroll probes (`RowsUntil` / `RowGeometryUntil`
+                // and `PixelsUntil` / `PixelsGeometryUntil`) carry a fresh
+                // `(start, stop_after)` on every page and are no longer retained in
+                // `query_cache`, and `TextExtent` is never cached either. Skip
+                // `collection_reads::capture_normalized` so these walks do not record
+                // every property cons read.
+                let skip_collection_capture = text_extent
+                    || matches!(
                         scope,
-                        Some(host),
-                    )
-                }
-            })
-            .and_then(|producer| {
-                if certified_rows {
-                    producer.for_admission(evaluator)
-                } else {
-                    Ok(producer)
-                }
-            })
-        });
-        // Single-use backward-scroll probes (`RowsUntil` / `RowGeometryUntil`
-        // and `PixelsUntil` / `PixelsGeometryUntil`) carry a fresh
-        // `(start, stop_after)` on every page and are no longer retained in
-        // `query_cache`, and `TextExtent` is never cached either. Skip
-        // `collection_reads::capture_normalized` so these walks do not record
-        // every property cons read.
-        let skip_collection_capture = text_extent
-            || matches!(
-                scope,
-                neovm_core::window::WindowLayoutQueryScope::RowsUntil { .. }
-                    | neovm_core::window::WindowLayoutQueryScope::RowGeometryUntil { .. }
-                    | neovm_core::window::WindowLayoutQueryScope::PixelsUntil { .. }
-                    | neovm_core::window::WindowLayoutQueryScope::PixelsGeometryUntil { .. }
-            );
-        let (query, mut collections) =
-            if let neovm_core::window::WindowLayoutQueryScope::Position { target } = scope {
-                let request = position_chrome::Request::new(frame_id, window_id, target);
-                let mut run = position_chrome::QueryRun::new(self, evaluator, request);
-                neovm_core::tagged::collection_reads::capture_normalized(
-                    &mut run,
-                    |run| run.normalize(),
-                    |run| run.read(),
-                )
-            } else if matches!(
-                scope,
-                neovm_core::window::WindowLayoutQueryScope::Rows { .. }
-                    | neovm_core::window::WindowLayoutQueryScope::RowGeometry { .. }
-            ) {
-                let face_services = rows_face_services::RowsFaceServiceFactory::new();
-                let captured = neovm_core::tagged::collection_reads::capture_normalized(
-                    evaluator,
-                    |evaluator| {
-                        evaluator.sync_runtime_faces_for_frame(frame_id);
-                    },
-                    |evaluator| {
-                        self.layout_frame_rust_with_face_services(
+                        neovm_core::window::WindowLayoutQueryScope::RowsUntil { .. }
+                            | neovm_core::window::WindowLayoutQueryScope::RowGeometryUntil { .. }
+                            | neovm_core::window::WindowLayoutQueryScope::PixelsUntil { .. }
+                            | neovm_core::window::WindowLayoutQueryScope::PixelsGeometryUntil { .. }
+                    );
+                let (query, collections) =
+                    if let neovm_core::window::WindowLayoutQueryScope::Position { target } = scope {
+                        let request = position_chrome::Request::new(frame_id, window_id, target);
+                        let mut run = position_chrome::QueryRun::new(
+                            self,
                             evaluator,
-                            frame_id,
-                            LayoutPurpose::SynchronousQuery { window_id, scope },
-                            lifetime.as_mut().and_then(|pending| pending.as_mut().ok()),
-                            #[cfg(test)]
-                            None,
-                            &face_services,
-                            None,
+                            &mut query_lisp_ledger,
+                            request,
+                        );
+                        neovm_core::tagged::collection_reads::capture_normalized(
+                            &mut run,
+                            |run| run.normalize(),
+                            |run| run.read(),
                         )
-                        .into_query()
-                    },
-                );
-                if let Some(producer) = lifetime.as_mut().and_then(|pending| pending.as_mut().ok())
-                {
-                    producer.note_face_entry(Some(face_services.cold_entry()));
-                    producer.note_diagnostic_effects(face_services.diagnostic_effects());
-                }
-                captured
-            } else if skip_collection_capture {
-                evaluator.sync_runtime_faces_for_frame(frame_id);
-                let query = self.layout_frame_rust_for_purpose_inner(
-                    evaluator,
-                    frame_id,
-                    LayoutPurpose::SynchronousQuery { window_id, scope },
-                    lifetime.as_mut().and_then(|pending| pending.as_mut().ok()),
-                    #[cfg(test)]
-                    None,
-                );
-                (query, None)
-            } else {
-                neovm_core::tagged::collection_reads::capture_normalized(
-                    evaluator,
-                    |evaluator| {
-                        evaluator.sync_runtime_faces_for_frame(frame_id);
-                    },
-                    |evaluator| {
-                        self.layout_frame_rust_for_purpose_inner(
+                    } else if matches!(
+                        scope,
+                        neovm_core::window::WindowLayoutQueryScope::Rows { .. }
+                            | neovm_core::window::WindowLayoutQueryScope::RowGeometry { .. }
+                    ) {
+                        let face_services = rows_face_services::RowsFaceServiceFactory::new();
+                        let captured = neovm_core::tagged::collection_reads::capture_normalized(
                             evaluator,
-                            frame_id,
-                            LayoutPurpose::SynchronousQuery { window_id, scope },
-                            lifetime.as_mut().and_then(|pending| pending.as_mut().ok()),
-                            #[cfg(test)]
-                            None,
+                            |evaluator| {
+                                evaluator.sync_runtime_faces_for_frame(frame_id);
+                            },
+                            |evaluator| {
+                                self.layout_frame_rust_with_face_services(
+                                    evaluator,
+                                    frame_id,
+                                    LayoutPurpose::SynchronousQuery { window_id, scope },
+                                    lifetime.as_mut().and_then(|pending| pending.as_mut().ok()),
+                                    #[cfg(test)]
+                                    None,
+                                    &face_services,
+                                    None,
+                                    Some(&mut query_lisp_ledger),
+                                )
+                                .into_query()
+                            },
+                        );
+                        if let Some(producer) =
+                            lifetime.as_mut().and_then(|pending| pending.as_mut().ok())
+                        {
+                            producer.note_face_entry(Some(face_services.cold_entry()));
+                            producer.note_diagnostic_effects(face_services.diagnostic_effects());
+                        }
+                        captured
+                    } else if skip_collection_capture {
+                        evaluator.sync_runtime_faces_for_frame(frame_id);
+                        let query = self
+                            .layout_frame_rust_with_face_services(
+                                evaluator,
+                                frame_id,
+                                LayoutPurpose::SynchronousQuery { window_id, scope },
+                                lifetime.as_mut().and_then(|pending| pending.as_mut().ok()),
+                                #[cfg(test)]
+                                None,
+                                &rows_face_services::NoopFaceServiceFactory,
+                                None,
+                                Some(&mut query_lisp_ledger),
+                            )
+                            .into_query();
+                        (query, None)
+                    } else {
+                        neovm_core::tagged::collection_reads::capture_normalized(
+                            evaluator,
+                            |evaluator| {
+                                evaluator.sync_runtime_faces_for_frame(frame_id);
+                            },
+                            |evaluator| {
+                                self.layout_frame_rust_with_face_services(
+                                    evaluator,
+                                    frame_id,
+                                    LayoutPurpose::SynchronousQuery { window_id, scope },
+                                    lifetime.as_mut().and_then(|pending| pending.as_mut().ok()),
+                                    #[cfg(test)]
+                                    None,
+                                    &rows_face_services::NoopFaceServiceFactory,
+                                    None,
+                                    Some(&mut query_lisp_ledger),
+                                )
+                                .into_query()
+                            },
                         )
-                    },
-                )
-            };
+                    };
+                let raw_pending = self.pending_sync_images.take();
+                let pending_survived = raw_pending
+                    .iter()
+                    .any(|(load, _, _)| !query_lisp_ledger.resolved_sync_images.contains(load));
+                let next_batch: Vec<_> = raw_pending
+                    .into_iter()
+                    .filter(|(load, _, _)| query_lisp_ledger.attempted_sync_images.insert(*load))
+                    .collect();
+                if next_batch.is_empty() || pass + 1 >= MAX_SYNC_IMAGE_RESOLVE_PASSES {
+                    if !next_batch.is_empty() {
+                        tracing::warn!(
+                            frame = frame_id.0,
+                            window = window_id.0,
+                            passes = pass + 1,
+                            unresolved_pending = next_batch.len(),
+                            "synchronous layout query hit sync image resolve pass cap; \
+                             skipping query_cache admission"
+                        );
+                    }
+                    break (query, collections, lifetime, pending_survived);
+                }
+                drop(lifetime);
+                // Resolve cold pending images OUTSIDE layout while no `&Value`
+                // is borrowed; `Context::image_host_resolve_sync` suspends
+                // Main's QSBR participant across `DisplayHost::resolve_image_sync`.
+                let mut resolve_flow_aborted = false;
+                for (load, request, limit) in next_batch {
+                    match evaluator.image_host_resolve_sync(request, limit) {
+                        Ok(Some((resolution, diagnostics))) => {
+                            evaluator.log_image_diagnostics(diagnostics);
+                            if matches!(
+                                resolution,
+                                neovm_core::emacs_core::image_catalog::ImageSyncResolution::Ready(
+                                    _
+                                ) | neovm_core::emacs_core::image_catalog::ImageSyncResolution::LoadFailed(
+                                    _
+                                )
+                            ) {
+                                query_lisp_ledger.resolved_sync_images.insert(load);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(flow) => {
+                            evaluator.defer_redisplay_hook_flow(flow);
+                            resolve_flow_aborted = true;
+                            break;
+                        }
+                    }
+                }
+                if resolve_flow_aborted {
+                    break (None, None, None, true);
+                }
+                #[cfg(test)]
+                if let Some(mut hook) = self.before_sync_image_retry_hook.take() {
+                    hook(evaluator, &query_lisp_ledger.captured_chrome_outputs);
+                    self.before_sync_image_retry_hook = Some(hook);
+                }
+                pass += 1;
+            }
+        };
         self.report_image_failures(evaluator);
         let mut query =
             query.ok_or(neovm_core::window::WindowLayoutQueryFailure::DidNotConverge)?;
@@ -7402,27 +7587,29 @@ impl LayoutEngine {
             let _ = report;
         }
         let query_restart_rows = std::mem::take(&mut self.query_restart_rows);
-        if certified_rows {
-            if let Some(candidate) = candidate {
-                // All arbitrary trace/sink boundaries precede this original
-                // epoch/source/read-set revalidation and native insertion.
-                self.query_cache.remember_certified(evaluator, candidate);
+        if !pending_survived {
+            if certified_rows {
+                if let Some(candidate) = candidate {
+                    // All arbitrary trace/sink boundaries precede this original
+                    // epoch/source/read-set revalidation and native insertion.
+                    self.query_cache.remember_certified(evaluator, candidate);
+                }
+            } else if !text_extent
+                && self.query_body_cache_state == QueryBodyCacheState::Produced
+                && let Some(collections) = collections
+            {
+                self.query_cache.remember(
+                    evaluator,
+                    frame_id,
+                    window_id,
+                    scope,
+                    &query,
+                    collections,
+                    query_restart_rows,
+                    self.query_row_coverage,
+                    self.query_target_prefix_policy,
+                );
             }
-        } else if !text_extent
-            && self.query_body_cache_state == QueryBodyCacheState::Produced
-            && let Some(collections) = collections
-        {
-            self.query_cache.remember(
-                evaluator,
-                frame_id,
-                window_id,
-                scope,
-                &query,
-                collections,
-                query_restart_rows,
-                self.query_row_coverage,
-                self.query_target_prefix_policy,
-            );
         }
         Ok(query)
     }
@@ -8849,11 +9036,12 @@ impl LayoutEngine {
             .and_then(|frame| frame.find_window(window_id))
             .and_then(neovm_core::window::Window::window_end_valid)
             == Some(true);
-        // Speculative pre-walk span.  It lets a fontifying hook (jit-lock
-        // style) mark text before the walk, and it also bounds the
-        // display-condition (`when`) scan.  A hook that DECLINES ends the
-        // pre-walk request at its first declined stop; the coverage pass below
-        // then owns GNU's visible-stop schedule.
+        // Speculative pre-walk span.  Live redisplay lets a fontifying hook
+        // (jit-lock style) mark text before the walk; synchronous queries use
+        // `PrepassObserveOnly` (read-only coverage check without invoking
+        // callbacks) so only text the display walk actually reaches — bounded
+        // by the window bottom — is fontified via the post-walk coverage pass
+        // below, matching GNU's `handle_fontified_prop` extent.
         let mut fontify_end = window_start
             .saturating_add(max_rows.saturating_mul(200))
             .min(prepass_walk_end);
@@ -8926,13 +9114,18 @@ impl LayoutEngine {
             ) = match incoming_recollect {
                 PrepassRecollectState::Fresh => {
                     lisp_ledger.rows_fontification.begin_leaf(window_id, buf_id);
+                    let prepass_request = if position_publication.is_synchronous_query() {
+                        neovm_core::emacs_core::xdisp::RedisplayFontificationRequest::PrepassObserveOnly
+                    } else {
+                        neovm_core::emacs_core::xdisp::RedisplayFontificationRequest::Prepass
+                    };
                     let outcome = lisp_ledger.rows_fontification.ensure(
                         evaluator,
                         buf_id,
                         window_start,
                         fontify_end,
                         params.point_charpos().get() as i64 + 1,
-                        neovm_core::emacs_core::xdisp::RedisplayFontificationRequest::Prepass,
+                        prepass_request,
                         neovm_core::emacs_core::xdisp::ProbeRow::None,
                     );
                     if evaluator.redisplay_hook_flow_pending() {
@@ -9018,6 +9211,10 @@ impl LayoutEngine {
             } else {
                 DisplayWhenPrewalkReuse::None
             };
+            let query_carried_when = position_publication
+                .is_synchronous_query()
+                .then(|| lisp_ledger.display_when.carried(window_id))
+                .flatten();
             let display_when = if let Some(carried) = carried_display_when {
                 carried
             } else if display_when_reuse != DisplayWhenPrewalkReuse::None {
@@ -9030,7 +9227,7 @@ impl LayoutEngine {
                     .min(prepass_walk_end);
                 let condition_end =
                     mini_source_stop::condition_end_boundary(evaluator, params, scan_end);
-                crate::display_when::evaluate_window_display_when_forms_at_end(
+                crate::display_when::evaluate_window_display_when_forms_at_end_with_carried(
                     evaluator,
                     buf_id,
                     Some(window_id.0),
@@ -9038,22 +9235,32 @@ impl LayoutEngine {
                     neovm_core::buffer::CharPos0::new(scan_end.max(0) as usize),
                     display_target,
                     condition_end,
+                    query_carried_when,
                 )
             } else {
                 let scan_end = window_start
                     .saturating_add(max_rows.saturating_mul(200))
                     .min(prepass_walk_end);
-                crate::display_when::evaluate_window_display_when_forms(
+                crate::display_when::evaluate_window_display_when_forms_with_carried(
                     evaluator,
                     buf_id,
                     Some(window_id.0),
                     neovm_core::buffer::CharPos0::new(window_start.max(0) as usize),
                     neovm_core::buffer::CharPos0::new(scan_end.max(0) as usize),
                     display_target,
+                    query_carried_when,
                 )
             };
             if evaluator.redisplay_hook_flow_pending() {
                 return LeafLayoutAttempt::AbortedByFlow;
+            }
+            if position_publication.is_synchronous_query()
+                && let Some(exact) = display_when.exact_answers()
+            {
+                let retainer = evaluator.owned_root_retainer();
+                lisp_ledger
+                    .display_when
+                    .record_answers(window_id, exact, &retainer);
             }
             let display_when = display_when
                 .with_visit_recording()
@@ -9577,11 +9784,15 @@ impl LayoutEngine {
             source_walk,
         );
         let chrome_eval_mode = match attempt_mode {
+            FrameAttemptMode::Converging if position_publication.is_synchronous_query() => {
+                crate::display_status_line::WindowChromeEvalMode::ReplayOrCapture {
+                    captured: &mut lisp_ledger.captured_chrome_outputs,
+                }
+            }
             FrameAttemptMode::Converging => {
                 crate::display_status_line::WindowChromeEvalMode::Converging {
-                    captured: (capture_chrome_for_exhaustion
-                        && !position_publication.is_synchronous_query())
-                    .then_some(&mut lisp_ledger.captured_chrome_outputs),
+                    captured: capture_chrome_for_exhaustion
+                        .then_some(&mut lisp_ledger.captured_chrome_outputs),
                 }
             }
             FrameAttemptMode::ExhaustionSnapshot => {
@@ -9890,7 +10101,10 @@ impl LayoutEngine {
         let mut fontification_source_baseline: Option<
             neovm_core::window::WindowLayoutAttemptFreshness,
         > = None;
+        let pending_sync_image_retry =
+            lisp_ledger.query_pass_will_retry_for_pending_images(&self.pending_sync_images);
         if attempt_mode == FrameAttemptMode::Converging
+            && !pending_sync_image_retry
             && let Some((window_end, skip_probe)) = finished_walk
         {
             // GNU `partial_line_height` (`src/xdisp.c:11630-11661`): when
@@ -9899,7 +10113,10 @@ impl LayoutEngine {
             // window end, entering fontification hooks at that row's stops
             // (the sole call site is `try_window`, src/xdisp.c:21718).  That
             // row starts at the walk's published window end.
-            let probe = if skip_probe || is_continuation_snap {
+            let probe = if skip_probe
+                || is_continuation_snap
+                || position_publication.is_synchronous_query()
+            {
                 neovm_core::emacs_core::xdisp::ProbeRow::None
             } else {
                 fontification_probe_row(evaluator, params, frame_id, window_id, buf_id, window_end)
@@ -9910,13 +10127,15 @@ impl LayoutEngine {
                 .map(WindowPresentationSnapshot::display_snapshot)
                 .find(|snapshot| snapshot.window_id == window_id)
                 .map(|snapshot| {
-                    // A declining pre-walk hook did not fontify the budget
-                    // span, so the walk's visible positions must be
-                    // reconsidered by the coverage pass.  A marking or
-                    // no-callback prepass keeps the old boundary.
+                    // A declining pre-walk hook or read-only synchronous-query
+                    // prepass did not fontify unfontified text in the budget
+                    // span, so the walk's visible positions must be considered
+                    // by the coverage pass.  A marking or all-fontified prepass
+                    // keeps the prepass boundary.
                     let prepass_end = if matches!(
                         fontification_outcome,
                         neovm_core::emacs_core::xdisp::RedisplayFontificationOutcome::CallbacksUnchanged
+                            | neovm_core::emacs_core::xdisp::RedisplayFontificationOutcome::DeferredToVisibleWalk
                     ) {
                         neovm_core::buffer::CharPos0::new(window_start.max(0) as usize)
                     } else {
@@ -10045,6 +10264,7 @@ impl LayoutEngine {
         // them now with GNU's bindings, and replay the frame once if an
         // answer disagrees with the rule the rows were drawn by.
         if !is_continuation_snap
+            && !pending_sync_image_retry
             && matches!(
                 &render_outcome,
                 BufferSourceRenderAttemptOutcome::Finished { .. }
@@ -10057,13 +10277,14 @@ impl LayoutEngine {
             } else {
                 let conditions = layout_buffer.display_when_conditions();
                 let evaluates_lisp = conditions.has_recorded_visits();
-                let settlement = crate::display_when::settle_display_when_visits(
+                let settlement = crate::display_when::settle_display_when_visits_with_mode(
                     evaluator,
                     buf_id,
                     window_id,
                     conditions,
                     display_target,
                     &mut lisp_ledger.display_when,
+                    position_publication.is_synchronous_query(),
                 );
                 if evaluator.redisplay_hook_flow_pending() || evaluator.has_mode_line_display_flow()
                 {

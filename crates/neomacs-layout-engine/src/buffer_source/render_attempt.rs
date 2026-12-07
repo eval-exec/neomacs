@@ -530,7 +530,7 @@ impl<'emit> BufferSourceOutputState<'emit> {
         measurement_mode: DisplayRowMeasurementMode,
         overline_margin: crate::types::OverlineMargin,
         faces: WindowFaces<'output, FS>,
-        resolve_images_sync: bool,
+        pending_sync_images: Option<crate::types::PendingSyncImageQueue>,
     ) -> TextRowSourceRenderState<'output, FS> {
         TextRowSourceRenderState::from_output_render(
             TextRowOutputRenderState::from_parts(
@@ -538,7 +538,7 @@ impl<'emit> BufferSourceOutputState<'emit> {
                 output_emitter,
                 self.evaluator,
             )
-            .with_resolve_images_sync(resolve_images_sync),
+            .with_pending_sync_images(pending_sync_images),
             font_metrics,
             measurement_mode,
             overline_margin,

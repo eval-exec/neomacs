@@ -288,6 +288,7 @@ impl NativeCompletionPublisher {
 
     /// A native producer without the Lisp Baton can wait for the owned
     /// cancellation request. This does not mint a Green real-wait permit.
+    #[cfg(test)]
     pub(crate) fn wait_cancellation(&self) -> NativeCancellationObservation {
         match self.cancellations.recv() {
             Ok(request) => NativeCancellationObservation::Requested(request),

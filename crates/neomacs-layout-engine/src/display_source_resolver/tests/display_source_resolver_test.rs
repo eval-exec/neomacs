@@ -480,7 +480,7 @@ fn resolve_display_replacement_returns_direct_xwidget_media() {
         None,
         0,
         0,
-        false,
+        None,
     );
 
     assert_eq!(resolved, Some(ResolvedDisplayReplacement::Media(media)));
@@ -501,7 +501,7 @@ fn resolve_display_replacement_uses_media_placeholder_without_host() {
         None,
         0,
         0,
-        false,
+        None,
     );
 
     assert_eq!(
@@ -813,8 +813,8 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
     ]);
     let fallback = DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0);
 
-    // Live redisplay (`resolve_images_sync = false`) must stay nonblocking and
-    // never call `resolve_image_sync`.
+    // Live redisplay (`pending_sync_images = None`) must stay nonblocking,
+    // never call `resolve_image_sync`, and enqueue nothing.
     let live = resolve_display_property_media(
         &spec,
         Some(&host),
@@ -824,17 +824,20 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
         None,
         0,
         0,
-        false,
+        None,
     )
     .expect("live image replacement");
     assert_eq!(host.sync_calls.load(Ordering::Relaxed), 0);
     assert_eq!(live.width, 1.0);
     assert_eq!(live.height, 1.0);
 
-    // Synchronous layout query (`resolve_images_sync = true`, e.g.
-    // `window-text-pixel-size` / `string-pixel-width`) must resolve cold
-    // Pending images synchronously to match GNU `lookup_image` (src/xdisp.c:32444).
-    let sync = resolve_display_property_media(
+    // Synchronous layout query (`pending_sync_images = Some(&queue)`, e.g.
+    // `window-text-pixel-size` / `string-pixel-width`) must NOT block inside
+    // layout while `&Value` is borrowed and Main holds its QSBR pin; instead
+    // it enqueues the cold pending image so `LayoutEngine` resolves it outside
+    // layout via `Context::image_host_resolve_sync` and retries.
+    let queue = crate::types::PendingSyncImageQueue::new();
+    let first_pass = resolve_display_property_media(
         &spec,
         Some(&host),
         face_resolver.default_face(),
@@ -843,10 +846,13 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
         None,
         0,
         0,
-        true,
+        Some(&queue),
     )
-    .expect("sync image replacement");
-    assert_eq!(host.sync_calls.load(Ordering::Relaxed), 1);
-    assert_eq!(sync.width, 17.0);
-    assert_eq!(sync.height, 17.0);
+    .expect("sync image first-pass replacement");
+    assert_eq!(host.sync_calls.load(Ordering::Relaxed), 0);
+    assert_eq!(first_pass.width, 1.0);
+    assert_eq!(first_pass.height, 1.0);
+    let queued = queue.take();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].0.image(), ImageId::new(17));
 }

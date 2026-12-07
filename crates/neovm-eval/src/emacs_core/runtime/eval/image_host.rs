@@ -168,14 +168,17 @@ impl Context {
         match self.host_route_tier() {
             super::HostRouteTier::LocalMain => {
                 let res = self
-                    .with_local_display_host(|_ctx, host| {
-                        let resolution = host.resolve_image_sync(request, limit);
-                        let diagnostics = host
-                            .image_catalog()
-                            .map(|catalog| catalog.take_pending_diagnostics())
-                            .unwrap_or_default();
-                        (resolution, diagnostics)
-                    })
+                    .with_reclaim_suspended_for_display_host(
+                        "image_host::resolve_image_sync",
+                        |host| {
+                            let resolution = host.resolve_image_sync(request, limit);
+                            let diagnostics = host
+                                .image_catalog()
+                                .map(|catalog| catalog.take_pending_diagnostics())
+                                .unwrap_or_default();
+                            (resolution, diagnostics)
+                        },
+                    )
                     .expect("LocalMain has host");
                 return Ok(Some(res));
             }

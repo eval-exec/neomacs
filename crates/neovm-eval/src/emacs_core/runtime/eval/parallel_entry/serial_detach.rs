@@ -240,6 +240,7 @@ pub(crate) struct DetachedOwner {
     /// `reattach_serial_owner` can fail closed to a full carrier-TLS reset
     /// whenever a collection occurred while detached.
     detached_gc_epoch: usize,
+    saved_reclaim_pin: u32,
     /// What the owner may read of World variables while detached, minted
     /// here while still attached (lead #18524: every detach mints it).
     snapshot: DetachedSnapshot,
@@ -479,6 +480,8 @@ impl Context {
         // `reattach_serial_owner` calls `reset_carrier_tls_for_resume()` before
         // returning.
         unsafe { park_carrier_tls() };
+        let saved_reclaim_pin = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park("detach_serial_owner");
         Ok(DetachedOwner {
             host: DetachedHostBindings { parked },
             tls: DetachedTls {
@@ -490,6 +493,7 @@ impl Context {
             sim_native_tables,
             drop_guard: SharedOwnerDropGuard::new(shared_world),
             detached_gc_epoch,
+            saved_reclaim_pin,
             snapshot,
         })
     }
@@ -595,6 +599,8 @@ impl Context {
         if shared_world {
             self.arm_fast_reattach_marker();
         }
+        let saved_reclaim_pin = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park("detach_serial_owner_for_collect");
         Ok(DetachedOwner {
             host: DetachedHostBindings { parked },
             tls: DetachedTls {
@@ -610,6 +616,7 @@ impl Context {
             sim_native_tables,
             drop_guard: SharedOwnerDropGuard::new(shared_world),
             detached_gc_epoch: gc_epoch,
+            saved_reclaim_pin,
             snapshot,
         })
     }
@@ -716,9 +723,34 @@ impl Context {
             sim_native_tables,
             drop_guard,
             detached_gc_epoch,
+            saved_reclaim_pin,
             snapshot: _,
         } = detached;
         drop_guard.disarm();
+        // G6 B.1 invariant: `reattach_serial_owner` requires a `Some`
+        // ReclaimParticipant before unstowing World state, switching buffers,
+        // resuming JIT pins, or retiring parked RootBatchLeases. Parallel
+        // owners lend & pin their Mutator's single participant BEFORE calling
+        // `reattach_serial_owner`; non-lent Contexts (Main / unit tests)
+        // arrive with their participant still installed and suspended, and
+        // resume it here before the post-resume invariant check below.
+        let participant = self.reclaim_participant.as_deref_mut().expect(
+            "G6 B.1 invariant violated: Context reattached without a ReclaimParticipant (lend_reclaim_to_context must run BEFORE reattach)",
+        );
+        if participant.is_inactive() {
+            if saved_reclaim_pin > 0 {
+                participant.resume_from_park(saved_reclaim_pin);
+            } else {
+                participant.ensure_pinned();
+            }
+        }
+        // Post-resume invariant check: participant must now be actively pinned.
+        assert!(
+            !participant.is_inactive(),
+            "G6 B.1 invariant violated: Context ReclaimParticipant must be pinned after reattach resume (pin_depth={}, epoch={})",
+            participant.pin_depth(),
+            participant.pinned_epoch()
+        );
         match world {
             DetachedWorldCarriers::Stowed => {
                 debug_assert!(

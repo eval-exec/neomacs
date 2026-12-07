@@ -865,6 +865,7 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
                     let mut state = OwnerSerialState::new(home.owner, Box::new(owner_ctx))
                         .ok()
                         .expect("OwnerSerialState::new");
+                    state.with_dormant_host_mut(|ctx| port.lend_reclaim_to_context(ctx));
                     let turn = state.begin(local).ok().expect("begin turn");
                     let mut live = LiveSerial::from_parts(turn, seat, guard, home);
                     with_world_parkable(
@@ -891,6 +892,9 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
                             );
                         },
                     );
+                    live.with_world(|ev| {
+                        let _ = port.reclaim_from_context(ev);
+                    });
                     live.finish_for_release_for_test()
                         .ok()
                         .expect("detach live turn for release")
@@ -1024,6 +1028,7 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                     let mut state = OwnerSerialState::new(home.owner, Box::new(owner_ctx))
                         .ok()
                         .expect("OwnerSerialState::new");
+                    state.with_dormant_host_mut(|ctx| port.lend_reclaim_to_context(ctx));
                     let turn = state.begin(local).ok().expect("begin turn");
                     let mut live = LiveSerial::from_parts(turn, seat, guard, home);
                     live.with_world_collectible(
@@ -1059,6 +1064,9 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                             );
                         },
                     );
+                    live.with_world(|ev| {
+                        let _ = port.reclaim_from_context(ev);
+                    });
                     live.finish_for_release_for_test()
                         .ok()
                         .expect("detach live turn for release")

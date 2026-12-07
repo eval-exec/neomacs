@@ -261,6 +261,10 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             Ok((snapshot, _park_token)) => self.detached = snapshot,
             Err(refusal) => return Err((state, PreDetachParkError::Detach(refusal))),
         }
+        // Return this OS thread's single `ReclaimParticipant` from the detached
+        // `Context` back to `state.port.mutator` before `give_back` +
+        // `enter_running()` so `Mode::Running` re-pins the exact same slot (Item 4).
+        state.port.reclaim_from_context(ev);
         let local = state
             .local_slot
             .take()
@@ -379,6 +383,12 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         });
         *state.local_slot = Some(local);
         *state.active_slot = Some((seat, guard));
+        // G6 B.1 invariant: lend & pin this OS thread's single
+        // `ReclaimParticipant` from `state.port.mutator` (currently
+        // `EPOCH_INACTIVE` in `NativeStopped`) onto the `Context` BEFORE
+        // `reattach_mid_turn` unstows World state, switches buffers, resumes
+        // JIT pins, or retires parked RootBatchLeases.
+        state.port.lend_reclaim_to_context(ev);
         if let Err(refusal) = state.ops.reattach_with(|d, t| ev.reattach_mid_turn(d, t)) {
             fail_closed(PostDetachParkError::Reattach(refusal));
         }

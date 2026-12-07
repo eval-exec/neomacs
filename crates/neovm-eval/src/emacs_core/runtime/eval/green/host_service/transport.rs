@@ -184,6 +184,7 @@ impl HostWaiter {
 
     /// This native-only wait does not itself release or reacquire the Baton.
     /// The scheduler must establish its park/restore authority around it.
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn wait(&self) -> WaitObservation {
         match self.observed.recv() {

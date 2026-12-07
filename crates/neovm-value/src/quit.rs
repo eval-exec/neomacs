@@ -59,6 +59,11 @@ pub enum AsyncSource {
     /// (`os_signal::take_termination_signal` consumes it). Never inhibited by
     /// `inhibit-quit`, matching GNU `terminate_due_to_signal` (`src/emacs.c:453`).
     TerminationSignal = 1 << 2,
+    /// Always-on QSBR/epoch reclamation requested Main to refresh its pinned
+    /// epoch at its next safepoint (`PVM-ARCHITECTURE.md` r7 §5.5 R1f).
+    /// Excluded from `QUIT_REQUEST_MASK` and `LEAF_QUIT_ATTENTION_MASK` so it
+    /// never triggers quit or regex leaf interrupts.
+    EpochAdvance = 1 << 3,
 }
 
 const _: () = {
@@ -68,6 +73,8 @@ const _: () = {
                 | (AsyncSource::OsSignal as u32)
                 | (AsyncSource::TerminationSignal as u32)
     );
+    assert!((QUIT_REQUEST_MASK & (AsyncSource::EpochAdvance as u32)) == 0);
+    assert!((LEAF_QUIT_ATTENTION_MASK & (AsyncSource::EpochAdvance as u32)) == 0);
 };
 
 /// The word behind [`ASYNC_ATTENTION`], on a cache line of its own: other

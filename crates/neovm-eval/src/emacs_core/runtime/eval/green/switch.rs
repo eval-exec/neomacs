@@ -2313,6 +2313,10 @@ impl Context {
             }
             // Capture exact sources before any binding exchange. Operand roots
             // are copied below from trace_roots' jit_window on this owner only.
+            // G6 B.6 invariant: stay QSBR-pinned across `ParkedJit::prepare_reusing`,
+            // `park_owner()`, `collect_parked_roots()`, `stow_owner_state`,
+            // `stow_carried_state`, and `publish_parked_roots*`; suspend to
+            // `EPOCH_INACTIVE (0)` only AFTER root census and stow complete.
             #[cfg(feature = "jit")]
             let parked_jit = {
                 let mut scratch = std::mem::take(
@@ -2450,7 +2454,13 @@ impl Context {
                     self.publish_parked_roots(&baton, key, publication, parked_native_jit);
                 }
             }
-            // All World/registry borrows have ended before the unique Baton moves.
+            // All World/registry borrows and root census/stow have ended before
+            // the unique Baton moves. Transition Main / parked Green Context to
+            // `EPOCH_INACTIVE (0)` (or unregister parked Baton worker) here,
+            // right before entering the blocking park / pre-8c WS-ticket yield
+            // (G6 F6 + B.6).
+            let saved_reclaim_pin = self.suspend_reclaim_for_green_park(key.id() == 0);
+            self.assert_reclaim_inactive_for_park("green_park_impl");
             let wake = match dispatch {
                 ParkDispatch::Initial(request) => {
                     let (outcome, initial_host_resume, initial_native_resume) = match request {
@@ -2577,6 +2587,9 @@ impl Context {
                 mut baton,
                 disposition,
             } = receive_owner_turn(key, wake, &control, &mut receiver, &mut host);
+            // Re-pin Main or re-register resumed Green Baton worker (`fence(SeqCst)`)
+            // BEFORE restoring carrier state or loading any reclaimable backing pointer.
+            self.resume_reclaim_after_green_park(saved_reclaim_pin);
             let resumed_era = parked_era_tls || baton.is_era();
             let (exit, case_table_changed, moved, case_table) = {
                 let _era_resume_guard =
@@ -3742,8 +3755,11 @@ impl Context {
         self.teardown_live_parallel_era();
         // Every carrier is idle here (no Lisp thread can run after the loop
         // above). Wake and join them deterministically; idle carriers hold no
-        // Baton and touch no World state.
-        self.with_green_runtime(|runtime| runtime.carriers.drain());
+        // Baton and touch no World state. Suspend Main's QSBR pin across the
+        // blocking `carriers.drain()` join with RAII unwind safety (G6 F6 + B.2).
+        self.with_green_runtime_reclaim_suspended("green_teardown::carrier_drain", |runtime| {
+            runtime.carriers.drain();
+        });
         // All continuations have restored or terminated, and their scoped
         // collectors/readers have returned. Finish any retained failure before
         // dropping the main reservation; keep the Baton for post-teardown
@@ -4414,6 +4430,10 @@ impl Context {
                 ));
             }
         };
+        // G6 F6 + B.2 invariant: `try_exit_for_era_gc` parked Main's WorldSeat
+        // (`EPOCH_INACTIVE`); assert inactivity in release before blocking on
+        // the keeper's `collect_era_interval` / `report_rx.recv()`.
+        self.assert_reclaim_inactive_for_park("gc_collect_era_interval");
 
         // 5. Ask the keeper to collect first in its next stop and re-lend the
         //    World to this Baton group at ring HEAD. `Control::collect_era_interval`

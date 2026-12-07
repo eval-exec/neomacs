@@ -3372,7 +3372,8 @@ impl Context {
     pub fn service_pending_non_quit_signals(&mut self) -> Result<(), Flow> {
         const NON_QUIT_MASK: u32 = (neovm_value::quit::AsyncSource::ProfilerTick as u32)
             | (neovm_value::quit::AsyncSource::OsSignal as u32)
-            | (neovm_value::quit::AsyncSource::TerminationSignal as u32);
+            | (neovm_value::quit::AsyncSource::TerminationSignal as u32)
+            | (neovm_value::quit::AsyncSource::EpochAdvance as u32);
         if neovm_value::quit::ASYNC_ATTENTION.load() & NON_QUIT_MASK == 0 {
             return Ok(());
         }
@@ -3382,6 +3383,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     fn service_pending_non_quit_signals_slow(&mut self) -> Result<(), Flow> {
+        self.assert_reclaim_pinned_for_heap_access("service_pending_non_quit_signals_slow");
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("a non-quit signal poll");
         if let Some(sig) = crate::emacs_core::eval::input_hooks::take_termination_signal()
             && self.shutdown_request.is_none()
@@ -3396,6 +3398,7 @@ impl Context {
             )
             .map(|_| ());
         }
+        self.service_reclaim_epoch_advance();
         self.profiler_sample_tick();
         if crate::emacs_core::eval::input_hooks::os_signal_pending() {
             crate::emacs_core::eval::input_hooks::drain_pending_os_signals(self)?;
@@ -3407,6 +3410,7 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn maybe_quit_slow(&mut self) -> Result<(), Flow> {
+        self.assert_reclaim_pinned_for_heap_access("maybe_quit_slow");
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("a quit poll");
         // GNU fatal_error_signal calls Fkill_emacs(signal-number, nil), even
         // with inhibit-quit bound. Hooks run on the Lisp owner, and Shutdown
@@ -3437,6 +3441,7 @@ impl Context {
         // the safe point here). A tick is consumed first, as the fast path
         // used to, and every step below is a no-op when its own condition is
         // false, so a tick alone changes nothing else.
+        self.service_reclaim_epoch_advance();
         self.profiler_sample_tick();
         if self.has_throw_on_input_poll_source() {
             self.poll_pending_input_for_throw_on_input()?;
@@ -4418,6 +4423,7 @@ impl Context {
     /// which are handled by `process_quit_flag` rather than returned as a key.
     #[doc(hidden)]
     pub fn has_pending_quit_char_for_read_char(&self) -> bool {
+        self.assert_reclaim_pinned_for_heap_access("has_pending_quit_char_for_read_char");
         if self.quit_requested.owned_pending() != 0 {
             // While an active parallel owner (`Wait::ParallelActive`) owns the
             // pending cross-thread C-g (e.g. holding `inhibit-quit = t` for

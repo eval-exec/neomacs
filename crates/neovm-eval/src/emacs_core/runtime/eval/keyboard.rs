@@ -4275,14 +4275,18 @@ impl crate::emacs_core::eval::Context {
     ) -> Result<bool, neovm_value::error::Flow> {
         let Some(rx) = self.host_input_receiver() else {
             if !timeout.is_zero() {
-                std::thread::sleep(timeout);
+                self.with_reclaim_suspended_for_os_wait(
+                    "wait_for_next_host_input_event::sleep",
+                    |_| std::thread::sleep(timeout),
+                );
             }
             return Ok(false);
         };
 
         let previous_waiting_for_input = self.waiting_for_user_input;
         self.waiting_for_user_input = waiting_for_user_input;
-        let wait_result = if self.has_pending_quit_char_for_read_char() {
+        let has_pending_quit_char = self.has_pending_quit_char_for_read_char();
+        let wait_result = if has_pending_quit_char {
             Err(crossbeam_channel::RecvTimeoutError::Timeout)
         } else if timeout.is_zero() {
             rx.try_recv().map_err(|err| match err {
@@ -4296,6 +4300,9 @@ impl crate::emacs_core::eval::Context {
         } else {
             // Channel-fallback wait has no poller wake for a quit-only signal;
             // slice long waits so a cross-thread quit still wakes promptly.
+            // Keep Main's QSBR participant PINNED across each
+            // `has_pending_quit_char_for_read_char()` (which reads Lisp state)
+            // and suspend ONLY around the OS `rx.recv_timeout(slice)` call (N1).
             const QUIT_POLL_SLICE: Duration = Duration::from_millis(10);
             let deadline = std::time::Instant::now().checked_add(timeout);
             loop {
@@ -4309,7 +4316,11 @@ impl crate::emacs_core::eval::Context {
                 if remaining.is_zero() {
                     break Err(crossbeam_channel::RecvTimeoutError::Timeout);
                 }
-                match rx.recv_timeout(remaining.min(QUIT_POLL_SLICE)) {
+                let slice = remaining.min(QUIT_POLL_SLICE);
+                match self.with_reclaim_suspended_for_os_wait(
+                    "wait_for_next_host_input_event::recv_timeout",
+                    |_| rx.recv_timeout(slice),
+                ) {
                     Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
                     other => break other,
                 }
@@ -7297,7 +7308,10 @@ impl crate::emacs_core::eval::Context {
                         let sleep_res = match self.green_select_switch(timeout) {
                             Ok(crate::host_effect::wake::SelectTurn::Switched) => Ok(()),
                             Ok(crate::host_effect::wake::SelectTurn::Block(timeout)) => {
-                                std::thread::sleep(timeout);
+                                self.with_reclaim_suspended_for_os_wait(
+                                    "read_char_idle_timer_sleep",
+                                    |_| std::thread::sleep(timeout),
+                                );
                                 Ok(())
                             }
                             Err(flow) => Err(flow),

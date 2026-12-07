@@ -1948,6 +1948,120 @@ pub enum ProcessWaitBackendInterest {
     NotificationsAndProcesses,
 }
 
+/// Pure-Rust per-process OS readiness interest flags (zero Lisp `Value`s).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ProcessWaitInterestFlags {
+    pub readable: bool,
+    pub writable: bool,
+    pub child_status: bool,
+}
+
+/// Pure-Rust, zero-Lisp-`Value` snapshot of per-process OS wait interests
+/// captured while QSBR-pinned so [`ProcessWaitBackend::wait_for_events_snapshot`]
+/// can block unpinned without borrowing `&ProcessManager`, `&Process`, or any
+/// Lisp `Value` (G6 / B.5).
+#[derive(Debug, Default)]
+pub struct ProcessWaitInterestSnapshot {
+    flags: FxHashMap<ProcessId, ProcessWaitInterestFlags>,
+    async_dns_ready: Vec<(ProcessId, Arc<AtomicBool>)>,
+}
+
+enum ProcessWaitInterestSource<'a> {
+    Live(&'a FxHashMap<ProcessId, Process>),
+    Snapshot(&'a ProcessWaitInterestSnapshot),
+}
+
+impl ProcessWaitInterestSource<'_> {
+    #[inline]
+    fn is_readable(&self, id: ProcessId) -> bool {
+        match self {
+            Self::Live(processes) => processes.get(&id).is_some_and(|process| {
+                process_has_readable_process_io(process)
+                    || process_has_pending_tls_handshake_io(process)
+                    || process_has_observable_child_status(process)
+            }),
+            Self::Snapshot(snapshot) => snapshot.flags.get(&id).is_some_and(|f| f.readable),
+        }
+    }
+
+    #[inline]
+    fn is_writable(&self, id: ProcessId) -> bool {
+        match self {
+            Self::Live(processes) => processes.get(&id).is_some_and(|process| {
+                process.live_io.pending_network_connect.is_some()
+                    || process_has_pending_tls_handshake_io(process)
+                    || !process.write_queue.is_nil()
+            }),
+            Self::Snapshot(snapshot) => snapshot.flags.get(&id).is_some_and(|f| f.writable),
+        }
+    }
+
+    #[inline]
+    fn has_observable_child_status(&self, id: ProcessId) -> bool {
+        match self {
+            Self::Live(processes) => processes
+                .get(&id)
+                .is_some_and(process_has_observable_child_status),
+            Self::Snapshot(snapshot) => snapshot.flags.get(&id).is_some_and(|f| f.child_status),
+        }
+    }
+
+    fn extend_ready_async_dns(&self, out: &mut Vec<ProcessId>) {
+        match self {
+            Self::Live(processes) => {
+                out.extend(processes.iter().filter_map(|(id, process)| {
+                    process_has_ready_async_dns(process).then_some(*id)
+                }));
+            }
+            Self::Snapshot(snapshot) => {
+                out.extend(
+                    snapshot
+                        .async_dns_ready
+                        .iter()
+                        .filter_map(|(id, ready)| ready.load(Ordering::Acquire).then_some(*id)),
+                );
+            }
+        }
+    }
+}
+
+impl ProcessManager {
+    /// Capture a pure-Rust, zero-Lisp-`Value` snapshot of every process's
+    /// OS readiness interest and async-DNS readiness atomic handle WHILE
+    /// QSBR-pinned (G6 / B.5).
+    pub fn snapshot_wait_interests(&self) -> ProcessWaitInterestSnapshot {
+        let mut flags =
+            FxHashMap::with_capacity_and_hasher(self.processes.len(), Default::default());
+        let mut async_dns_ready = Vec::new();
+        for (&id, process) in &self.processes {
+            let child_status = process_has_observable_child_status(process);
+            let readable = process_has_readable_process_io(process)
+                || process_has_pending_tls_handshake_io(process)
+                || child_status;
+            let writable = process.live_io.pending_network_connect.is_some()
+                || process_has_pending_tls_handshake_io(process)
+                || !process.write_queue.is_nil();
+            flags.insert(
+                id,
+                ProcessWaitInterestFlags {
+                    readable,
+                    writable,
+                    child_status,
+                },
+            );
+            if let Some(PendingNetworkConnect::Dns(request)) =
+                process.live_io.pending_network_connect.as_ref()
+            {
+                async_dns_ready.push((id, Arc::clone(&request.ready)));
+            }
+        }
+        ProcessWaitInterestSnapshot {
+            flags,
+            async_dns_ready,
+        }
+    }
+}
+
 /// A native pre-Poller observation, after pending signal/notification checks.
 /// This reports entry to the wait boundary, not proof of a kernel-blocked task.
 #[cfg(any(test, feature = "test-support"))]
@@ -3596,6 +3710,34 @@ impl ProcessWaitBackend {
         timeout: std::time::Duration,
         interest: ProcessWaitBackendInterest,
     ) -> Option<ProcessWaitEvents> {
+        self.wait_for_events_with_source(
+            ProcessWaitInterestSource::Live(processes),
+            timeout,
+            interest,
+        )
+    }
+
+    /// Blocking OS poller wait using ONLY a pure-Rust, zero-Lisp-`Value`
+    /// [`ProcessWaitInterestSnapshot`] captured before QSBR unpinning (G6 / B.5).
+    pub fn wait_for_events_snapshot(
+        &self,
+        snapshot: &ProcessWaitInterestSnapshot,
+        timeout: std::time::Duration,
+        interest: ProcessWaitBackendInterest,
+    ) -> Option<ProcessWaitEvents> {
+        self.wait_for_events_with_source(
+            ProcessWaitInterestSource::Snapshot(snapshot),
+            timeout,
+            interest,
+        )
+    }
+
+    fn wait_for_events_with_source(
+        &self,
+        source: ProcessWaitInterestSource<'_>,
+        timeout: std::time::Duration,
+        interest: ProcessWaitBackendInterest,
+    ) -> Option<ProcessWaitEvents> {
         if let Some(ref poller) = self.poller {
             if super::super::input_hooks::os_signal_pending() {
                 return Some(ProcessWaitEvents::notification_wakeup());
@@ -3637,7 +3779,8 @@ impl ProcessWaitBackend {
 
             #[cfg(target_os = "linux")]
             if timeout.is_zero()
-                && let Some(events) = self.poll_zero_timeout_linux(poller, processes, interest)
+                && let Some(events) =
+                    self.poll_zero_timeout_linux_with_source(poller, &source, interest)
             {
                 return Some(events);
             }
@@ -3654,9 +3797,9 @@ impl ProcessWaitBackend {
                 }
             }
 
-            return self.poll_events(
+            return self.poll_events_with_source(
                 poller,
-                processes,
+                &source,
                 ProcessWaitDeadline::from(timeout),
                 interest,
             );
@@ -3665,19 +3808,50 @@ impl ProcessWaitBackend {
         None
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    fn poll_zero_timeout_linux(
+        &self,
+        poller: &polling::Poller,
+        processes: &FxHashMap<ProcessId, Process>,
+        interest: ProcessWaitBackendInterest,
+    ) -> Option<ProcessWaitEvents> {
+        self.poll_zero_timeout_linux_with_source(
+            poller,
+            &ProcessWaitInterestSource::Live(processes),
+            interest,
+        )
+    }
+
+    #[cfg(test)]
+    fn poll_events(
+        &self,
+        poller: &polling::Poller,
+        processes: &FxHashMap<ProcessId, Process>,
+        deadline: ProcessWaitDeadline,
+        interest: ProcessWaitBackendInterest,
+    ) -> Option<ProcessWaitEvents> {
+        self.poll_events_with_source(
+            poller,
+            &ProcessWaitInterestSource::Live(processes),
+            deadline,
+            interest,
+        )
+    }
+
     /// Zero-timeout nonblocking poll on Linux via a single `epoll_wait(..., 0)`
     /// on `poller`'s underlying epoll descriptor with a stack event buffer.
     ///
     /// Avoids `polling::Poller::wait`'s per-call 12 KiB `Events::new()` heap
     /// allocation, `timerfd_settime`, `eventfd` drain, and 2x `epoll_ctl`
     /// re-arming when no internal `NOTIFY_KEY` event fired. Falls back to
-    /// [`Self::poll_events`] (`None`) if an internal `polling` key fired or the
-    /// stack batch filled so `polling` rearms its internal descriptors cleanly.
+    /// [`Self::poll_events_with_source`] (`None`) if an internal `polling` key
+    /// fired or the stack batch filled so `polling` rearms its internal
+    /// descriptors cleanly.
     #[cfg(target_os = "linux")]
-    fn poll_zero_timeout_linux(
+    fn poll_zero_timeout_linux_with_source(
         &self,
         poller: &polling::Poller,
-        processes: &FxHashMap<ProcessId, Process>,
+        source: &ProcessWaitInterestSource<'_>,
         interest: ProcessWaitBackendInterest,
     ) -> Option<ProcessWaitEvents> {
         use std::os::fd::AsRawFd;
@@ -3735,40 +3909,22 @@ impl ProcessWaitBackend {
             }
             if interest.wants_processes() {
                 if let Some(id) = decode_child_status_event_key(ev.u64 as usize) {
-                    if let Some(process) = processes.get(&id)
-                        && (ev.events & READ_FLAGS) != 0
-                        && process_has_observable_child_status(process)
-                    {
+                    if (ev.events & READ_FLAGS) != 0 && source.has_observable_child_status(id) {
                         child_status_processes.push(id);
                     }
                     continue;
                 }
                 let id = ev.u64 as ProcessId;
-                let Some(process) = processes.get(&id) else {
-                    continue;
-                };
-                if (ev.events & READ_FLAGS) != 0
-                    && (process_has_readable_process_io(process)
-                        || process_has_pending_tls_handshake_io(process)
-                        || process_has_observable_child_status(process))
-                {
+                if (ev.events & READ_FLAGS) != 0 && source.is_readable(id) {
                     ready_processes.push(id);
                 }
-                if (ev.events & WRITE_FLAGS) != 0
-                    && (process.live_io.pending_network_connect.is_some()
-                        || process_has_pending_tls_handshake_io(process)
-                        || !process.write_queue.is_nil())
-                {
+                if (ev.events & WRITE_FLAGS) != 0 && source.is_writable(id) {
                     writable_processes.push(id);
                 }
             }
         }
         if interest.wants_processes() {
-            ready_processes.extend(
-                processes.iter().filter_map(|(id, process)| {
-                    process_has_ready_async_dns(process).then_some(*id)
-                }),
-            );
+            source.extend_ready_async_dns(&mut ready_processes);
         }
         Some(ProcessWaitEvents::from_sources_full(
             notification_wakeup,
@@ -3780,10 +3936,10 @@ impl ProcessWaitBackend {
 
     /// Poll `poller` until a batch carries a result for `interest`, or
     /// `deadline` expires.
-    fn poll_events(
+    fn poll_events_with_source(
         &self,
         poller: &polling::Poller,
-        processes: &FxHashMap<ProcessId, Process>,
+        source: &ProcessWaitInterestSource<'_>,
         deadline: ProcessWaitDeadline,
         interest: ProcessWaitBackendInterest,
     ) -> Option<ProcessWaitEvents> {
@@ -3815,30 +3971,16 @@ impl ProcessWaitBackend {
                         }
                         if interest.wants_processes() {
                             if let Some(id) = decode_child_status_event_key(event.key) {
-                                if let Some(process) = processes.get(&id)
-                                    && event.readable
-                                    && process_has_observable_child_status(process)
-                                {
+                                if event.readable && source.has_observable_child_status(id) {
                                     child_status_processes.push(id);
                                 }
                                 continue;
                             }
                             let id = event.key as ProcessId;
-                            let Some(process) = processes.get(&id) else {
-                                continue;
-                            };
-                            if event.readable
-                                && (process_has_readable_process_io(process)
-                                    || process_has_pending_tls_handshake_io(process)
-                                    || process_has_observable_child_status(process))
-                            {
+                            if event.readable && source.is_readable(id) {
                                 ready_processes.push(id);
                             }
-                            if event.writable
-                                && (process.live_io.pending_network_connect.is_some()
-                                    || process_has_pending_tls_handshake_io(process)
-                                    || !process.write_queue.is_nil())
-                            {
+                            if event.writable && source.is_writable(id) {
                                 writable_processes.push(id);
                             }
                         }
@@ -3847,9 +3989,7 @@ impl ProcessWaitBackend {
                     // poll event.  The shared pending bit above distinguishes
                     // that semantic wake from an equally eventless timeout.
                     if interest.wants_processes() {
-                        ready_processes.extend(processes.iter().filter_map(|(id, process)| {
-                            process_has_ready_async_dns(process).then_some(*id)
-                        }));
+                        source.extend_ready_async_dns(&mut ready_processes);
                     }
                     let backend = ProcessWaitEvents::from_sources_full(
                         notification_wakeup,

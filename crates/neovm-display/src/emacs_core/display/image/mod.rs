@@ -2064,6 +2064,7 @@ mod tests;
 #[doc(hidden)]
 pub trait ImageContextExt {
     fn log_pending_image_diagnostics(&mut self);
+    fn log_image_diagnostics(&mut self, diagnostics: Vec<String>);
 }
 
 impl ImageContextExt for Context {
@@ -2090,6 +2091,10 @@ impl ImageContextExt for Context {
             .and_then(|host| host.image_catalog())
             .map(|catalog| catalog.take_pending_diagnostics())
             .unwrap_or_default();
+        log_image_diagnostics(self, diagnostics);
+    }
+
+    fn log_image_diagnostics(&mut self, diagnostics: Vec<String>) {
         log_image_diagnostics(self, diagnostics);
     }
 }

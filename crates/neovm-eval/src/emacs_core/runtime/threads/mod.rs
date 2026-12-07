@@ -821,7 +821,9 @@ pub fn builtin_thread_join(
         if ctx.threads.thread_ready_to_resume(id) {
             resume_blocked_thread(ctx, id)?;
         } else if let Some(duration) = ctx.threads.blocked_sleep_duration(id) {
-            std::thread::sleep(duration);
+            ctx.with_reclaim_suspended_for_os_wait("sim_thread_join_sleep", |_| {
+                std::thread::sleep(duration);
+            });
             ctx.threads.wake_thread(id);
             resume_blocked_thread(ctx, id)?;
         }

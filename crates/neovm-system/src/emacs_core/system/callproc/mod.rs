@@ -981,14 +981,23 @@ fn wait_for_process_output(
     child: SpawnedChild,
     error_context: &str,
 ) -> Result<std::process::Output, Flow> {
+    // Central F6 blocking-wait boundary for `call-process` /
+    // `call-process-region`: keep Main/Context PINNED during `maybe_quit()`
+    // (which reads Lisp heap variables / runs signal hooks) and suspend to
+    // `EPOCH_INACTIVE (0)` strictly around each OS `poll`/`waitpid` call
+    // (Item 3 / N1).
     #[cfg(unix)]
     let result = {
         let mut interrupted = None;
-        let result = child.wait_with_output_interruptible(|| {
-            eval.maybe_quit().map_err(|flow| {
+        let result = child.wait_with_output_interruptible(|step| match step {
+            spawn::InterruptibleWaitStep::Attention => eval.maybe_quit().map_err(|flow| {
                 interrupted = Some(flow);
                 std::io::Error::from(std::io::ErrorKind::Interrupted)
-            })
+            }),
+            spawn::InterruptibleWaitStep::OsBlock(block) => {
+                eval.with_reclaim_suspended_for_os_wait("wait_for_process_output", |_| block());
+                Ok(())
+            }
         });
         if let Some(flow) = interrupted {
             return Err(flow);
@@ -996,10 +1005,9 @@ fn wait_for_process_output(
         result
     };
     #[cfg(not(unix))]
-    let result = {
-        let _ = eval;
+    let result = eval.with_reclaim_suspended_for_os_wait("wait_for_process_output", |_| {
         child.wait_with_output()
-    };
+    });
     result.map_err(|e| super::process::signal_process_io(error_context, None, e))
 }
 

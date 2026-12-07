@@ -589,7 +589,6 @@ mod architecture_detached_snapshot_funnel_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/rootless_turn_witness_guard_test.rs"]
 mod architecture_rootless_turn_witness_guard_test;
-
 #[cfg(test)]
 #[path = "tests/architecture/test_scratch_guard_test.rs"]
 mod architecture_test_scratch_guard_test;
@@ -597,3 +596,7 @@ mod architecture_test_scratch_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/test_scratch_repository_test.rs"]
 mod architecture_test_scratch_repository_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/qsbr_blocking_wait_guard_test.rs"]
+mod architecture_qsbr_blocking_wait_guard_test;

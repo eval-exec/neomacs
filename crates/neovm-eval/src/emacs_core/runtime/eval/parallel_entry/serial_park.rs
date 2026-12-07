@@ -122,6 +122,19 @@ pub(crate) trait KeeperPort {
     /// The keeper holds the ring's HEAD for this owner's next request and
     /// collects first in the stop that grants it; REPLY gets the report.
     fn give_back_to_collect(&mut self, returned: ReturnedSerialTicket, reply: Self::CollectReply);
+    /// Return the owner OS thread's single `ReclaimParticipant` from its
+    /// detached serial `Context` back to the port's `Mutator` before
+    /// `request_turn_rootless` / `leave_native` transitions `Mutator` through
+    /// `Mode::Running` (G6 / N6). Returns `true` iff `ctx` held a lent
+    /// participant.
+    fn reclaim_from_context(&mut self, _ctx: &mut super::super::Context) -> bool {
+        false
+    }
+
+    /// Re-lend the owner OS thread's single `ReclaimParticipant` from the
+    /// port's `Mutator` back to its serial `Context` before reattaching (G6 / N6).
+    fn lend_reclaim_to_context(&mut self, _ctx: &mut super::super::Context) {}
+
     /// Publish an empty root list (`&[]`), commit a request at the ring tail,
     /// and wait `NativeStopped` for the grant, backed by a typed
     /// [`RootlessTurnWitness`] proving no unrooted Lisp `Value` is held
@@ -163,6 +176,7 @@ pub(crate) struct LiveSerial<'t, C: SerialHost, G: LendGuard = ()> {
 
 /// What a turn parked for a collection waits on (L6.7c (c)): the grant the
 /// keeper lends it at the ring's HEAD, after the collection.
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Collecting;
 
@@ -177,9 +191,10 @@ pub(crate) struct ParkRootToken {
 }
 
 impl ParkRootToken {
-    /// Module-private constructor for `LiveSerial::park` and
+    /// Module-private constructor for test-only `LiveSerial::park` and
     /// `LiveSerial::park_to_collect` after detaching parked roots into
     /// `TransportRootTable`.
+    #[cfg(test)]
     const fn mint() -> Self {
         Self { _priv: () }
     }
@@ -227,6 +242,7 @@ impl RootlessTurnWitness {
         Self(RootlessTurnWitnessKind::ParkedInTransportTable(token))
     }
 
+    #[cfg(test)]
     fn into_park_token(self) -> ParkRootToken {
         match self.0 {
             RootlessTurnWitnessKind::ParkedInTransportTable(token) => token,
@@ -242,9 +258,11 @@ impl RootlessTurnWitness {
     }
 }
 
-/// A parked turn. It holds no ticket: only the parked E5.1 turn, the
-/// owner's fixed facts, and the [`ParkRootToken`] witnessing that its parked
-/// roots live in `TransportRootTable`.
+/// A parked turn (test-only harness API; production owners park via
+/// `with_rebind_frame` / `with_collect_scope` / `parallel_park_in_turn` /
+/// `owner_local`, all of which pair `reclaim_from_context` and
+/// `lend_reclaim_to_context`).
+#[cfg(test)]
 #[must_use = "a parked serial turn must resume"]
 pub(crate) struct ParkedSerial<'t, C: SerialHost, W> {
     parked: ParkedTurn<'t, C, LocalSerialOwner, W>,
@@ -707,9 +725,10 @@ impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
         }
     }
 
-    /// Park on WAIT: the host leaves the thread and the ticket goes back
-    /// before this returns, so nothing ticket-shaped survives the wait. A
-    /// host that refuses to detach keeps the turn live and hands WAIT back.
+    /// Test-only helper: park on WAIT (production owners use
+    /// `parallel_park_in_turn` / `with_collect_scope` / `owner_local`, which
+    /// pair `reclaim_from_context` and `lend_reclaim_to_context`).
+    #[cfg(test)]
     #[cold]
     #[inline(never)]
     #[allow(clippy::type_complexity)]
@@ -742,25 +761,10 @@ impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
         }
     }
 
-    /// Park for a collection (L6.7c (c), the b5 shape for an owner): the
-    /// host leaves the thread and the ticket goes back asking the keeper to
-    /// collect, before this returns. The keeper holds the ring's HEAD for
-    /// this owner, so the [`ParkedSerial::resume`] that follows asks again
-    /// under a new publication, is granted in the stop that collects first,
-    /// and no other client's turn comes in between. REPLY gets that
-    /// collection's report. No stop runs until that resume asks, so a resume
-    /// refused `Retry` (this owner could not publish) keeps the HEAD held:
-    /// resume again. A host that refuses to detach keeps the turn live and
-    /// hands REPLY back.
-    ///
-    /// The returned `ParkedSerial` is deliberately unguarded (it cannot hold
-    /// the `&mut P` this call borrows): the lend guard was disarmed above, so
-    /// between this return and the `resume` `Request` the driver holds the
-    /// ring HEAD and no armed guard exists. A caller that can unwind or give
-    /// up in that window MUST drop an `Exit`-sending guard (e.g.
-    /// `KeeperPort::abandon_head_hold`) before the `resume`, or the era
-    /// deadlocks — the driver only sees `Disconnected` when every inbox
-    /// sender is gone (L6.7c (c) D1 / F1).
+    /// Test-only helper: park for a collection (production owners use
+    /// `with_collect_scope`, which pairs `reclaim_from_context` and
+    /// `lend_reclaim_to_context`).
+    #[cfg(test)]
     #[cold]
     #[inline(never)]
     #[allow(clippy::type_complexity)]
@@ -948,6 +952,9 @@ where
                     return Err(SerialCollectError::Detach(refusal));
                 }
             };
+            // Return the owner's single ReclaimParticipant to Mutator before
+            // `resume_ticket_for_collect` calls `leave_native()` (G6 / N6).
+            let reclaimed_from_ctx = state.port.reclaim_from_context(ev);
             let local = state
                 .local_slot
                 .take()
@@ -991,6 +998,11 @@ where
                 Ok(Err(refusal)) => return Err(SerialCollectError::ReportRefused(refusal)),
                 Err(_) => return Err(SerialCollectError::ReportChannelClosed),
             };
+            // Re-lend and pin the owner's ReclaimParticipant onto `ev` BEFORE
+            // reattaching iff it was lent before collect park (G6 / N6 / N10).
+            if reclaimed_from_ctx {
+                state.port.lend_reclaim_to_context(ev);
+            }
             // `reattach_serial_owner` restores `DetachedOwner::saved_thread_id`
             // directly (E5.4a R3), and HEAD-hold collect runs no interleaved
             // Lisp on its own.
@@ -1171,10 +1183,7 @@ impl super::super::Context {
     }
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "E5.3, E5.4 and E6-P call it; the rows do now")
-)]
+#[cfg(test)]
 impl<'t, C: SerialHost, W> ParkedSerial<'t, C, W> {
     /// What this turn waits on.
     pub(crate) fn wait(&self) -> &W {

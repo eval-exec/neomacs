@@ -9,7 +9,7 @@ use neovm_core::emacs_core::{Context, Value};
 fn window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
-        resolve_images_sync: false,
+        pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,
         bounds: Rect::new(0.0, 8.0, 240.0, 120.0),

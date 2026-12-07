@@ -147,12 +147,18 @@ fn interruptible_output_reaps_the_exact_child_even_without_open_output_pipes() {
             let mut polls = 0;
             let start = std::time::Instant::now();
             let error = child
-                .wait_with_output_interruptible(|| {
-                    polls += 1;
-                    if polls < 2 {
+                .wait_with_output_interruptible(|step| match step {
+                    super::InterruptibleWaitStep::Attention => {
+                        polls += 1;
+                        if polls < 2 {
+                            Ok(())
+                        } else {
+                            Err(std::io::ErrorKind::Interrupted.into())
+                        }
+                    }
+                    super::InterruptibleWaitStep::OsBlock(block) => {
+                        block();
                         Ok(())
-                    } else {
-                        Err(std::io::ErrorKind::Interrupted.into())
                     }
                 })
                 .unwrap_err();
@@ -213,7 +219,14 @@ fn interruptible_output_collects_a_child_that_outlives_its_pipes() {
         .stderr(ChildStdio::Piped)
         .spawn()
         .unwrap();
-    let output = child.wait_with_output_interruptible(|| Ok(())).unwrap();
+    let output = child
+        .wait_with_output_interruptible(|step| {
+            if let super::InterruptibleWaitStep::OsBlock(block) = step {
+                block();
+            }
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(output.status.code(), Some(7));
     assert!(output.stdout.is_empty() && output.stderr.is_empty());
 }

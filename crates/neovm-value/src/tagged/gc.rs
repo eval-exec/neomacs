@@ -1130,6 +1130,10 @@ pub struct TaggedHeap {
     /// pending-lease visibility for `has_owner_cons_reserves()`.
     /// Trailing, so no pinned offset in `store_layout.rs` or `cold_gc.rs` moves.
     era_pool_shared: Option<std::sync::Arc<era_cons_pool::EraPoolShared>>,
+    /// Always-on QSBR/epoch reclamation registry (G6). Trailing, so no pinned offset moves.
+    reclaim: std::sync::Arc<qsbr_reclaim::ReclaimRegistry>,
+    /// Active concurrent mark cycle registered with [`Self::reclaim`], if any.
+    active_reclaim_mark_cycle: Option<std::num::NonZeroU64>,
 }
 
 impl Default for TaggedHeap {
@@ -1412,6 +1416,8 @@ impl TaggedHeap {
             card_table_base_5: Cell::new(0),
             card_table_base_6: Cell::new(0),
             card_table_base_7: Cell::new(0),
+            reclaim: qsbr_reclaim::ReclaimRegistry::new(),
+            active_reclaim_mark_cycle: None,
         };
         if knobs::concurrent_claims_on() {
             heap.install_concurrent_claims();
@@ -2798,6 +2804,9 @@ pub use mutator_registration::facade::*;
 pub(crate) use mutator_registration::{
     GenericProofEra as ProofEra, GenericProofEraFinishFailure as ProofEraFinishFailure,
 };
+
+pub mod qsbr_reclaim;
+pub use qsbr_reclaim::facade::*;
 
 mod alloc_region;
 mod era_cons_pool;

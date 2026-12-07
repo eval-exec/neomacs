@@ -3684,6 +3684,7 @@ pub(super) fn bind_tcp_listener_socket(
 }
 
 pub(super) fn connect_tcp_stream_socket(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     addr: SocketAddr,
     options: &[NetworkSocketOptionSpec],
     contact: Value,
@@ -3692,9 +3693,10 @@ pub(super) fn connect_tcp_stream_socket(
         .map_err(|err| network_socket_io_error("Cannot create client socket", err))?;
     apply_network_socket_options(&socket, options)?;
     let sock_addr = SockAddr::from(addr);
-    socket.connect(&sock_addr).map_err(|err| {
-        network_socket_io_error_with_name("make client process failed", contact, err)
-    })?;
+    eval.with_reclaim_suspended_for_os_wait("connect_tcp_stream_socket", |_| {
+        socket.connect(&sock_addr)
+    })
+    .map_err(|err| network_socket_io_error_with_name("make client process failed", contact, err))?;
     socket
         .set_nonblocking(true)
         .map_err(|err| network_socket_io_error("set_nonblocking", err))?;
@@ -3856,6 +3858,7 @@ pub(super) fn resolve_network_socket_addrs_raw(
 }
 
 pub(super) fn resolve_network_socket_addrs(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     host: &str,
     service: &str,
     family: NetworkProcessFamily,
@@ -3863,7 +3866,10 @@ pub(super) fn resolve_network_socket_addrs(
 ) -> Result<Vec<SocketAddr>, Flow> {
     let normalized_host = host.split('\0').next().unwrap_or_default();
     let normalized_service = service.split('\0').next().unwrap_or_default();
-    resolve_network_socket_addrs_raw(host, service, family, socket_type).map_err(|detail| {
+    eval.with_reclaim_suspended_for_os_wait("resolve_network_socket_addrs", |_| {
+        resolve_network_socket_addrs_raw(host, service, family, socket_type)
+    })
+    .map_err(|detail| {
         signal(
             "error",
             vec![Value::string(format!(
@@ -3950,13 +3956,16 @@ pub(super) fn nowait_tcp_immediate_addrs(
 }
 
 pub(super) fn bind_udp_server_socket_host(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     host: &str,
     service: &str,
     family: NetworkProcessFamily,
     options: &[NetworkSocketOptionSpec],
 ) -> Result<UdpSocket, Flow> {
     let mut last_error = None;
-    for addr in resolve_network_socket_addrs(host, service, family, NetworkSocketType::Datagram)? {
+    for addr in
+        resolve_network_socket_addrs(eval, host, service, family, NetworkSocketType::Datagram)?
+    {
         match bind_udp_server_socket(addr, options) {
             Ok(socket) => return Ok(socket),
             Err(err) => last_error = Some(err),
@@ -3971,13 +3980,16 @@ pub(super) fn bind_udp_server_socket_host(
 }
 
 pub(super) fn connect_udp_socket_host(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     host: &str,
     service: &str,
     family: NetworkProcessFamily,
     options: &[NetworkSocketOptionSpec],
 ) -> Result<(UdpSocket, SocketAddr), Flow> {
     let mut last_error = None;
-    for addr in resolve_network_socket_addrs(host, service, family, NetworkSocketType::Datagram)? {
+    for addr in
+        resolve_network_socket_addrs(eval, host, service, family, NetworkSocketType::Datagram)?
+    {
         match bind_udp_client_socket(addr, options) {
             Ok(socket) => return Ok((socket, addr)),
             Err(err) => last_error = Some(err),
@@ -3992,6 +4004,7 @@ pub(super) fn connect_udp_socket_host(
 }
 
 pub(super) fn bind_tcp_listener_host(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     host: &str,
     service: &str,
     family: NetworkProcessFamily,
@@ -3999,7 +4012,9 @@ pub(super) fn bind_tcp_listener_host(
     options: &[NetworkSocketOptionSpec],
 ) -> Result<TcpListener, Flow> {
     let mut last_error = None;
-    for addr in resolve_network_socket_addrs(host, service, family, NetworkSocketType::Stream)? {
+    for addr in
+        resolve_network_socket_addrs(eval, host, service, family, NetworkSocketType::Stream)?
+    {
         match bind_tcp_listener_socket(addr, backlog, options) {
             Ok(listener) => return Ok(listener),
             Err(err) => last_error = Some(err),
@@ -4014,6 +4029,7 @@ pub(super) fn bind_tcp_listener_host(
 }
 
 pub(super) fn connect_tcp_stream_host(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     host: &str,
     service: &str,
     family: NetworkProcessFamily,
@@ -4021,8 +4037,10 @@ pub(super) fn connect_tcp_stream_host(
     contact: Value,
 ) -> Result<TcpStream, Flow> {
     let mut last_error = None;
-    for addr in resolve_network_socket_addrs(host, service, family, NetworkSocketType::Stream)? {
-        match connect_tcp_stream_socket(addr, options, contact) {
+    for addr in
+        resolve_network_socket_addrs(eval, host, service, family, NetworkSocketType::Stream)?
+    {
+        match connect_tcp_stream_socket(eval, addr, options, contact) {
             Ok(stream) => return Ok(stream),
             Err(err) => last_error = Some(err),
         }
@@ -4060,6 +4078,7 @@ pub(super) fn bind_unix_listener_socket(
 
 #[cfg(unix)]
 pub(super) fn connect_unix_stream_socket(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     path: &Path,
     options: &[NetworkSocketOptionSpec],
 ) -> Result<UnixStream, Flow> {
@@ -4068,9 +4087,10 @@ pub(super) fn connect_unix_stream_socket(
     apply_network_socket_options(&socket, options)?;
     let sock_addr = SockAddr::unix(path)
         .map_err(|err| network_socket_io_error("make client process failed", err))?;
-    socket
-        .connect(&sock_addr)
-        .map_err(|err| network_socket_io_error("make client process failed", err))?;
+    eval.with_reclaim_suspended_for_os_wait("connect_unix_stream_socket", |_| {
+        socket.connect(&sock_addr)
+    })
+    .map_err(|err| network_socket_io_error("make client process failed", err))?;
     socket
         .set_nonblocking(true)
         .map_err(|err| network_socket_io_error("set_nonblocking", err))?;
@@ -4132,6 +4152,7 @@ pub(super) fn bind_unix_seqpacket_listener_socket(
 
 #[cfg(unix)]
 pub(super) fn connect_unix_seqpacket_socket(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     path: &Path,
     options: &[NetworkSocketOptionSpec],
     contact: Value,
@@ -4150,9 +4171,10 @@ pub(super) fn connect_unix_seqpacket_socket(
     apply_network_socket_options(&socket, options)?;
     let sock_addr = SockAddr::unix(path)
         .map_err(|err| network_socket_io_error("make client process failed", err))?;
-    socket
-        .connect(&sock_addr)
-        .map_err(|err| network_socket_io_error("make client process failed", err))?;
+    eval.with_reclaim_suspended_for_os_wait("connect_unix_seqpacket_socket", |_| {
+        socket.connect(&sock_addr)
+    })
+    .map_err(|err| network_socket_io_error("make client process failed", err))?;
     socket
         .set_nonblocking(true)
         .map_err(|err| network_socket_io_error("set_nonblocking", err))?;
@@ -4523,6 +4545,7 @@ pub trait SystemProcessExt {
         mode: SymbolMode,
         global_null_inhibition: bool,
     ) -> ProcessBytesRead;
+    #[cfg(any(test, feature = "test-support"))]
     fn wait_for_process_events(&self, timeout: std::time::Duration) -> ProcessWaitEvents;
     fn has_wait_notification_backend(&self) -> bool;
     fn needs_periodic_process_poll(&self) -> bool;
@@ -6166,6 +6189,7 @@ impl SystemProcessExt for ProcessManager {
         ProcessBytesRead::NoSource
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn wait_for_process_events(&self, timeout: std::time::Duration) -> ProcessWaitEvents {
         if let Some(events) =
             self.wait_for_backend_events(timeout, ProcessWaitBackendInterest::ProcessesOnly)

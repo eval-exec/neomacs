@@ -96,6 +96,8 @@ impl<'era> Mutator<'era> {
         loop {
             let mode = entry_state(&self.entry)?.rendezvous.mode;
             if mode == Mode::Running {
+                drop(gate);
+                self.ensure_reclaim_pinned_for_running();
                 return Ok(());
             }
             if mode != Mode::StartingStopped {
@@ -247,9 +249,26 @@ impl<'era> Mutator<'era> {
     ) -> Result<PollOutcome, RendezvousError> {
         // Per-owner cacheline-isolated poll word: keeper sets
         // `POLL_STOP_REQUESTED` for frozen entries after `request_epoch` store
-        // (and on every entry on poison); owner clears it under the gate on
-        // resume. The fast path touches no shared cacheline.
-        if !self.entry.stop_requested() {
+        // (and on every entry on poison); always-on reclamation sets
+        // `POLL_EPOCH_ADVANCE` when this owner's pinned epoch lags. One
+        // Acquire load covers both on the fast path.
+        let word = self.entry.poll_word_load();
+        if word & (MutatorEntry::POLL_STOP_REQUESTED | MutatorEntry::POLL_EPOCH_ADVANCE) == 0 {
+            return Ok(PollOutcome::Continue);
+        }
+        if word & MutatorEntry::POLL_EPOCH_ADVANCE != 0 {
+            let _ = self.entry.take_epoch_advance();
+            let reclaim = self.reclaim.as_deref_mut().expect(
+                "G6 N6 invariant violated: Mutator::poll serviced POLL_EPOCH_ADVANCE while its ReclaimParticipant is lent/missing",
+            );
+            // SAFETY: `Mutator::poll` runs at an owner safepoint where no
+            // raw pointers to QSBR-protected backings are live across frames.
+            let mut safepoint = unsafe {
+                super::super::super::qsbr_reclaim::QsbrSafepointScope::assume_no_live_backing_ptrs()
+            };
+            reclaim.refresh_epoch_at_safepoint(&mut safepoint);
+        }
+        if word & MutatorEntry::POLL_STOP_REQUESTED == 0 {
             return Ok(PollOutcome::Continue);
         }
         self.poll_stopped(roots)
@@ -588,6 +607,14 @@ impl<'era> Mutator<'era> {
         );
         drop(e);
         drop(gate);
+        // Transition out of `Mode::Running` (`Stopped` / `NativeStopped`):
+        // suspend this mutator's own QSBR pin (failing closed in release if
+        // nested pins remain, Item 8) so inert waits never stall reclamation
+        // (R1c). Any independent `ExportEpochPin` lives on its own
+        // `ParticipantSlot` and stays pinned across `NativeStopped` and stops.
+        if let Some(reclaim) = self.reclaim.as_deref_mut() {
+            let _ = reclaim.suspend_for_park();
+        }
         self.registry.park.wake.notify_all();
         Ok(())
     }

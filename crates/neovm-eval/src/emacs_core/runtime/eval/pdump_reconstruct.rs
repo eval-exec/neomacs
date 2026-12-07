@@ -186,6 +186,8 @@ impl Context {
         .build();
         let quit_requested = world.quit_requested().clone();
         quit_requested.set_quit_char(*world.global.quit_char);
+        let mut reclaim_participant = world.tagged_heap.reclaim_registry().register_main();
+        reclaim_participant.enter_pin();
         let mut ev = Self {
             role: super::ContextRole::Main,
             integer_width_context: Default::default(),
@@ -279,6 +281,7 @@ impl Context {
             ),
             display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool::new(false),
             quit_suspensions: None,
+            reclaim_participant: Some(Box::new(reclaim_participant)),
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,

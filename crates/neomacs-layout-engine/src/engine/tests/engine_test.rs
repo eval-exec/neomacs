@@ -1954,7 +1954,7 @@ fn visual_text_window_cursor_publish_context_publishes_decorative_cursor_from_di
 fn test_window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
-        resolve_images_sync: false,
+        pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,
         bounds: Rect::new(0.0, 0.0, 800.0, 600.0),

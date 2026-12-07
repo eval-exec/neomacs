@@ -198,6 +198,9 @@ fn every_context_offset_is_mains() {
     // sole source of truth pulls every field from `file_notify_registry`
     // onward back by 16 and shrinks both totals by 16 (debug 40376 -> 40360,
     // release 40368 -> 40352).
+    // G6 appends `reclaim_participant: Box<ReclaimParticipant>` (+8 bytes) at
+    // the tail of Context without shifting any pinned offset.
+    const RECLAIM_PARTICIPANT_EXTRA: usize = 8;
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
@@ -205,7 +208,8 @@ fn every_context_offset_is_mains() {
             + TEST_EXTRA
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
-            + QUIT_SUSPENSIONS_EXTRA,
+            + QUIT_SUSPENSIONS_EXTRA
+            + RECLAIM_PARTICIPANT_EXTRA,
         "Context size (debug with test instrumentation)"
     );
     #[cfg(not(debug_assertions))]
@@ -215,7 +219,8 @@ fn every_context_offset_is_mains() {
             + TEST_EXTRA
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
-            + QUIT_SUSPENSIONS_EXTRA,
+            + QUIT_SUSPENSIONS_EXTRA
+            + RECLAIM_PARTICIPANT_EXTRA,
         "Context size (release with test instrumentation)"
     );
     let table: &[(usize, usize, &str)] = &[

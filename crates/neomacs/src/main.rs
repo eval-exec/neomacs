@@ -5178,7 +5178,7 @@ fn maybe_prepopulate_aot(_mode: RuntimeMode, _evaluator: &Context) {}
 /// `kill-emacs` unwinds `recursive_edit` back to here, so no kill-emacs-hook wiring
 /// is needed. Emit-side only: it WRITES `.so`s; the load path is unchanged.
 #[cfg(feature = "jit")]
-fn maybe_drain_aot_pgo(mode: RuntimeMode, evaluator: &Context) {
+fn maybe_drain_aot_pgo(mode: RuntimeMode, evaluator: &mut Context) {
     if mode != RuntimeMode::FinalRun {
         return;
     }
@@ -5192,7 +5192,7 @@ fn maybe_drain_aot_pgo(mode: RuntimeMode, evaluator: &Context) {
 
 /// No-op when the `jit` feature is off (no AOT producer compiled in).
 #[cfg(not(feature = "jit"))]
-fn maybe_drain_aot_pgo(_mode: RuntimeMode, _evaluator: &Context) {}
+fn maybe_drain_aot_pgo(_mode: RuntimeMode, _evaluator: &mut Context) {}
 
 /// Snapshot the JIT counters right before the outer command loop, so the
 /// exit report can print what the session did apart from startup. No-op
@@ -5603,7 +5603,7 @@ fn run_gui_evaluator_worker(
     // (Context still alive on this eval thread; runs BEFORE the shutdown-request
     // early return so it fires on kill-emacs too). No-op unless NEOVM_AOT_PGO set.
     if startup.daemon.is_none() {
-        maybe_drain_aot_pgo(mode, &evaluator);
+        maybe_drain_aot_pgo(mode, &mut evaluator);
     }
 
     if let Some(request) = evaluator.shutdown_request() {
@@ -6414,7 +6414,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // Optional persistence invokes an unbounded external compiler. Daemon
     // shutdown must reach required TTY/process cleanup without waiting for it.
     if startup.daemon.is_none() {
-        maybe_drain_aot_pgo(mode, &evaluator);
+        maybe_drain_aot_pgo(mode, &mut evaluator);
     }
 
     let mut exit_code = 0;
@@ -6749,7 +6749,7 @@ fn run_tty_batch_evaluator_inner(
     });
     log_clean_process_exit(process_started_at, process_args);
     maybe_report_jit_stats(&evaluator);
-    maybe_drain_aot_pgo(mode, &evaluator);
+    maybe_drain_aot_pgo(mode, &mut evaluator);
 
     let mut exit_code = 0;
     if let Some(request) = evaluator.shutdown_request() {
