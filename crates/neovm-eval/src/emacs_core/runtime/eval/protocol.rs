@@ -579,6 +579,16 @@ pub trait DisplayHost {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// Update the native macOS global screen menu bar (`[NSApp setMainMenu:]`).
+    ///
+    /// No-op on platforms that render their menu bar inside the frame window.
+    fn update_native_menu_bar(
+        &mut self,
+        _snapshot: neomacs_display_protocol::menu::NativeMenuBarSnapshot,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Apply the `undecorated` frame parameter to the platform window.
     ///
     /// GNU dispatches each frame parameter to a backend setter through

@@ -1554,6 +1554,34 @@ pub enum InputEvent {
         anchor_height: f32,
         emacs_frame_id: u64,
     },
+    /// Selection of an item from macOS's native global `NSMenu` bar.
+    ///
+    /// Carries the snapshot `generation` and `item_id` (`[NSMenuItem tag]`),
+    /// resolved on Main against [`NativeMenuBarDispatchTable`] into the GNU
+    /// `MENU_BAR_EVENT` sequence `[(menu-bar) <pane> <subprefix...> <item>]`.
+    NativeMenuBarSelection {
+        generation: u64,
+        frame_id: u64,
+        pane_key: String,
+        item_id: u32,
+    },
+    /// One trailing key event expanded from a validated
+    /// [`Self::NativeMenuBarSelection`] (mirrors GNU `MENU_BAR_EVENT` after
+    /// the leading `(menu-bar)` prefix, `src/keyboard.c:7228-7235`).
+    NativeMenuBarEvent {
+        key: NativeMenuBarEventKey,
+        emacs_frame_id: u64,
+    },
+    /// Lazy refresh requested by AppKit's `-[NSMenuDelegate menuNeedsUpdate:]`.
+    ///
+    /// Classified as `ServiceDuringWait` so even synchronous GUI resize waits
+    /// (`x-wait-for-event-timeout`) service it on Main without stalling AppKit.
+    NativeMenuBarRefreshRequest {
+        generation: u64,
+        frame_id: u64,
+        pane_key: Option<String>,
+        reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
+    },
     /// Window resize.
     Resize {
         width: u32,
@@ -1654,10 +1682,137 @@ pub enum InputEvent {
     },
 }
 
+/// One GC-free key event along a native macOS menu-bar command path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeMenuBarEventKey {
+    Symbol(neovm_value::intern::SymId),
+    Fixnum(i64),
+}
+
+impl NativeMenuBarEventKey {
+    pub fn from_value(value: Value, symbol_mode: SymbolMode) -> Option<Self> {
+        if let Some(sym_id) = value.as_symbol_id(symbol_mode) {
+            Some(Self::Symbol(sym_id))
+        } else {
+            value.as_fixnum().map(Self::Fixnum)
+        }
+    }
+
+    pub fn to_value(self) -> Value {
+        match self {
+            Self::Symbol(sym_id) => Value::from_sym_id(sym_id),
+            Self::Fixnum(n) => Value::fixnum(n),
+        }
+    }
+}
+
+/// Generation-stamped lookup table mapping `[NSMenuItem tag]` leaf IDs to
+/// their GNU `[menu-bar <pane> ... <item>]` event keys on the Main thread.
+#[derive(Debug, Default)]
+pub struct NativeMenuBarDispatchTable {
+    next_generation: u64,
+    generation: u64,
+    frame_id: u64,
+    pane_key: Option<String>,
+    entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
+    last_shallow: Option<(u64, bool, Vec<(String, String)>)>,
+}
+
+impl NativeMenuBarDispatchTable {
+    pub fn next_generation(&mut self) -> u64 {
+        self.next_generation = self.next_generation.saturating_add(1);
+        self.next_generation
+    }
+
+    pub fn current_generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn current_frame_id(&self) -> u64 {
+        self.frame_id
+    }
+
+    pub fn record_shallow_if_changed(
+        &mut self,
+        frame_id: u64,
+        enabled: bool,
+        headings: &[(String, String)],
+    ) -> bool {
+        let next = (frame_id, enabled, headings.to_vec());
+        if self.last_shallow.as_ref() == Some(&next) {
+            return false;
+        }
+        self.last_shallow = Some(next);
+        true
+    }
+
+    pub fn set_shallow_signature(
+        &mut self,
+        frame_id: u64,
+        enabled: bool,
+        headings: Vec<(String, String)>,
+    ) {
+        self.last_shallow = Some((frame_id, enabled, headings));
+    }
+
+    pub fn update(
+        &mut self,
+        generation: u64,
+        frame_id: u64,
+        pane_key: Option<String>,
+        entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
+    ) {
+        self.generation = generation;
+        self.frame_id = frame_id;
+        self.pane_key = pane_key;
+        self.entries = entries;
+    }
+
+    pub fn lookup(
+        &self,
+        generation: u64,
+        frame_id: u64,
+        pane_key: &str,
+        item_id: u32,
+    ) -> Option<&[NativeMenuBarEventKey]> {
+        if generation == 0 || self.generation != generation || self.frame_id != frame_id {
+            return None;
+        }
+        if let Some(expected_pane) = self.pane_key.as_deref()
+            && expected_pane != pane_key
+        {
+            return None;
+        }
+        self.entries.get(&item_id).map(Vec::as_slice)
+    }
+
+    /// Trace every `SymId` stored in the active dispatch table so uninterned
+    /// symbol keys bound in menu-bar keymaps stay rooted across GC cycles.
+    pub fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for keys in self.entries.values() {
+            for key in keys {
+                if let NativeMenuBarEventKey::Symbol(sym_id) = *key {
+                    visit(Value::from_sym_id(sym_id));
+                }
+            }
+        }
+    }
+}
+
+/// Callback invoked on the Main evaluator thread to service an AppKit
+/// `menuNeedsUpdate:` refresh request and produce a fresh deep snapshot.
+pub type NativeMenuBarRefreshFn = fn(
+    &mut super::Context,
+    u64,
+    Option<&str>,
+) -> neomacs_display_protocol::menu::NativeMenuBarSnapshot;
+
 impl InputEvent {
     fn read_char_origin(&self) -> ReadCharOrigin {
         match self {
-            Self::NativeNonKey { .. } => ReadCharOrigin::NativeNonKey,
+            Self::NativeNonKey { .. }
+            | Self::NativeMenuBarSelection { .. }
+            | Self::NativeMenuBarEvent { .. } => ReadCharOrigin::NativeNonKey,
             Self::Tracked { event, .. }
             | Self::Observed { event, .. }
             | Self::FrameSwitchDeferred(event) => event.read_char_origin(),
@@ -1681,6 +1836,7 @@ impl InputEvent {
             | Self::PresentationDiscarded { .. }
             | Self::PresentationRetired { .. }
             | Self::MenuBarClick { .. }
+            | Self::NativeMenuBarRefreshRequest { .. }
             | Self::Resize { .. }
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
@@ -1759,6 +1915,7 @@ impl InputEvent {
             | Self::PresentationActivated { emacs_frame_id, .. }
             | Self::PresentationDiscarded { emacs_frame_id, .. }
             | Self::MenuBarClick { emacs_frame_id, .. }
+            | Self::NativeMenuBarEvent { emacs_frame_id, .. }
             | Self::Resize { emacs_frame_id, .. }
             | Self::ResizeRequestCompleted { emacs_frame_id, .. }
             | Self::WindowMoved { emacs_frame_id, .. }
@@ -1798,6 +1955,8 @@ impl InputEvent {
             Self::LayoutInvalidated
             | Self::ImageStateChanged { .. }
             | Self::MenuSelection { .. }
+            | Self::NativeMenuBarSelection { .. }
+            | Self::NativeMenuBarRefreshRequest { .. }
             | Self::PresentationRetired { .. }
             | Self::MonitorsChanged { .. }
             | Self::SystemFontsChanged { .. }
@@ -1914,6 +2073,9 @@ impl InputEvent {
             | Self::PresentationDiscarded { .. }
             | Self::PresentationRetired { .. }
             | Self::MenuBarClick { .. }
+            | Self::NativeMenuBarSelection { .. }
+            | Self::NativeMenuBarEvent { .. }
+            | Self::NativeMenuBarRefreshRequest { .. }
             | Self::Resize { .. }
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
@@ -3655,6 +3817,12 @@ impl crate::emacs_core::eval::Context {
             return (false, false);
         }
         // Per-call Rust IDs only, owned through exclusive &mut Context.
+        // Do NOT service `NativeMenuBarRefreshRequest` here: callers include
+        // redisplay and geometry primitives (`frame-pixel-height`, etc.), where
+        // running `activate-menubar-hook` / `menu-bar-update-hook` would
+        // re-enter Lisp. Refreshes are serviced only at genuine wait points
+        // (`read_char` and `service_wait_request_special_input`, which covers
+        // `wait_for_resize_ack_until` / `set-frame-size`).
         let mut publications = Vec::new();
         let host_input = self.host_input_receiver();
         let (applied_resize, mut size_changed) = sync_pending_resize_events_in_keyboard_runtime(
@@ -3680,6 +3848,63 @@ impl crate::emacs_core::eval::Context {
             self.invalidate_redisplay();
         }
         (applied_resize, size_changed)
+    }
+
+    pub fn set_native_menu_bar_refresh_handler(&mut self, handler: NativeMenuBarRefreshFn) {
+        self.global_state_mut().native_menu_bar_refresh_fn = Some(handler);
+    }
+
+    pub fn next_native_menu_bar_generation(&mut self) -> u64 {
+        self.global_state_mut()
+            .native_menu_bar_dispatch
+            .next_generation()
+    }
+
+    pub fn record_native_menu_bar_shallow_if_changed(
+        &mut self,
+        frame_id: u64,
+        enabled: bool,
+        headings: &[(String, String)],
+    ) -> bool {
+        self.global_state_mut()
+            .native_menu_bar_dispatch
+            .record_shallow_if_changed(frame_id, enabled, headings)
+    }
+
+    pub fn set_native_menu_bar_shallow_signature(
+        &mut self,
+        frame_id: u64,
+        enabled: bool,
+        headings: Vec<(String, String)>,
+    ) {
+        self.global_state_mut()
+            .native_menu_bar_dispatch
+            .set_shallow_signature(frame_id, enabled, headings);
+    }
+
+    pub fn update_native_menu_bar_dispatch(
+        &mut self,
+        generation: u64,
+        frame_id: u64,
+        pane_key: Option<String>,
+        entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
+    ) {
+        self.global_state_mut()
+            .native_menu_bar_dispatch
+            .update(generation, frame_id, pane_key, entries);
+    }
+
+    pub fn service_native_menu_bar_refresh_request(
+        &mut self,
+        frame_id: u64,
+        pane_key: Option<String>,
+        reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
+    ) {
+        let Some(handler) = self.global_state().native_menu_bar_refresh_fn else {
+            return;
+        };
+        let snapshot = handler(self, frame_id, pane_key.as_deref());
+        let _ = reply_tx.send(snapshot);
     }
 
     #[doc(hidden)]
@@ -4026,6 +4251,14 @@ impl crate::emacs_core::eval::Context {
                         outcome =
                             outcome.merge(SpecialInputServiceOutcome::resize_with_redisplay());
                     }
+                }
+                InputEvent::NativeMenuBarRefreshRequest {
+                    frame_id,
+                    pane_key,
+                    reply_tx,
+                    ..
+                } => {
+                    self.service_native_menu_bar_refresh_request(frame_id, pane_key, reply_tx);
                 }
                 InputEvent::MouseMove {
                     x,
@@ -5716,6 +5949,89 @@ impl crate::emacs_core::eval::Context {
                     self.redisplay()?;
                 }
                 Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::NativeMenuBarRefreshRequest {
+                frame_id,
+                pane_key,
+                reply_tx,
+                ..
+            } => {
+                self.service_native_menu_bar_refresh_request(frame_id, pane_key, reply_tx);
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::NativeMenuBarSelection {
+                generation,
+                frame_id,
+                pane_key,
+                item_id,
+            } => {
+                // Validate generation/item_id and live frame BEFORE routing so
+                // a stale click cannot synthesize a `switch-frame` event and
+                // then be dropped.
+                let Some(path) = self
+                    .global_state()
+                    .native_menu_bar_dispatch
+                    .lookup(generation, frame_id, &pane_key, item_id)
+                    .map(|keys| keys.to_vec())
+                else {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                };
+                if path.is_empty()
+                    || self
+                        .frames
+                        .get(neovm_value::display_vocab::FrameId(frame_id))
+                        .is_none()
+                {
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                if frame_already_routed {
+                    self.select_keyboard_input_kboard(frame_id);
+                } else {
+                    self.route_keyboard_input_to_frame(frame_id);
+                }
+                if self.command_loop.keyboard.has_unread_selection_event() {
+                    self.command_loop.keyboard.pending_input_events.push_front(
+                        InputEvent::FrameSwitchDeferred(Box::new(
+                            InputEvent::NativeMenuBarSelection {
+                                generation,
+                                frame_id,
+                                pane_key,
+                                item_id,
+                            },
+                        )),
+                    );
+                    return Ok(ReadCharInputOutcome::Consumed);
+                }
+                self.clear_current_message_for_keyboard_input()?;
+                // Push trailing keys onto the front of pending_input_events in
+                // reverse order so `read_key_sequence` reads
+                // `[(menu-bar) <pane> <subprefix...> <item>]` identically to
+                // GNU `find_and_call_menu_selection` + `MENU_BAR_EVENT`
+                // (`src/menu.c:929-955`, `src/keyboard.c:7228-7235`).
+                for key in path.into_iter().rev() {
+                    self.command_loop.keyboard.pending_input_events.push_front(
+                        InputEvent::NativeMenuBarEvent {
+                            key,
+                            emacs_frame_id: frame_id,
+                        },
+                    );
+                }
+                let prefix = Value::list(vec![Value::symbol("menu-bar")]);
+                self.command_loop.store_kbd_macro_event(prefix);
+                Ok(ReadCharInputOutcome::Event(prefix))
+            }
+            InputEvent::NativeMenuBarEvent {
+                key,
+                emacs_frame_id,
+            } => {
+                if frame_already_routed {
+                    self.select_keyboard_input_kboard(emacs_frame_id);
+                } else {
+                    self.route_keyboard_input_to_frame(emacs_frame_id);
+                }
+                let event = key.to_value();
+                self.command_loop.store_kbd_macro_event(event);
+                Ok(ReadCharInputOutcome::Event(event))
             }
             InputEvent::SelectWindow { window_id } => {
                 idle_policy.resume_idle(self);

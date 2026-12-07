@@ -9076,6 +9076,21 @@ impl Frame {
         self.tool_bar_height
     }
 
+    /// Whether this frame uses macOS's global screen menu bar (`[NSApp setMainMenu:]`)
+    /// rather than an in-window GPU menu bar.
+    ///
+    /// Mirrors GNU Emacs 31.1 `macos-ns` (`src/nsfns.m:3604-3605`, `src/nsmenu.m:140`):
+    /// top-level macOS GUI frames reserve zero in-window rows/pixels for the menu bar
+    /// and report `(menu-bar-external . nil)` and `(menu-bar-size 0 . 0)` even while
+    /// `(frame-parameter f 'menu-bar-lines)` is `1`.
+    /// True when this frame uses macOS's global screen menu bar (`[NSApp setMainMenu:]`)
+    /// rather than an in-window menu bar band. Matches GNU Emacs 31.1 `src/nsfns.m:599-623,
+    /// 3604-3605`, where every macOS GUI frame (including child frames) reports
+    /// `FRAME_MENU_BAR_LINES = 0`, `(menu-bar-external . nil)`, and `(menu-bar-size 0 . 0)`.
+    pub fn uses_global_macos_menu_bar(&self) -> bool {
+        cfg!(target_os = "macos") && self.effective_window_system().is_some()
+    }
+
     pub fn chrome_top_height(&self) -> f32 {
         self.menu_bar_height
             .saturating_add(self.reserved_tool_bar_height())

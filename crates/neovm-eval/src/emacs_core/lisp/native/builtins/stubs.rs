@@ -114,6 +114,7 @@ struct NeomacsGuiFrameGeometry {
     native_insets: neovm_value::display_vocab::NativeFrameInsets,
     /// Menu, tool and compact band excluding the tab bar: the external bars.
     external_bar_height: i64,
+    menu_bar_global: bool,
     menu_bar_height: i64,
     tool_bar_height: i64,
     tab_bar_height: i64,
@@ -170,6 +171,7 @@ fn neomacs_gui_frame_geometry(
         top: frame.top_pos,
         native_insets: frame.native_frame_insets,
         external_bar_height,
+        menu_bar_global: frame.uses_global_macos_menu_bar(),
         menu_bar_height: i64::from(frame.menu_bar_height),
         tool_bar_height: i64::from(frame.reserved_tool_bar_height()),
         tab_bar_height: i64::from(frame.tab_bar_height),
@@ -243,8 +245,17 @@ pub fn neomacs_frame_geometry_value(
         ),
         entry("outer-border-width", Value::fixnum(0)),
         entry("title-bar-size", pair(0, i64::from(title_bar_h))),
-        // Both bars are outside the native frame in the Gtk+/NS reference.
-        entry("menu-bar-external", Value::T),
+        // On macOS NS (`src/nsfns.m:3604-3605`), the menu bar lives in the
+        // system global screen bar outside every window, so GNU reports
+        // `(menu-bar-external . nil)` and `(menu-bar-size 0 . 0)`.
+        entry(
+            "menu-bar-external",
+            if geometry.menu_bar_global {
+                Value::NIL
+            } else {
+                Value::T
+            },
+        ),
         entry("menu-bar-size", pair(menu_width, geometry.menu_bar_height)),
         entry("tab-bar-size", pair(tab_width, geometry.tab_bar_height)),
         entry("tool-bar-external", Value::T),

@@ -527,6 +527,28 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             anchor_height: anchor.height,
             emacs_frame_id: *emacs_frame_id,
         }),
+        DisplayEvent::NativeMenuBarSelection {
+            generation,
+            frame_id,
+            pane_key,
+            item_id,
+        } => Some(KbInputEvent::NativeMenuBarSelection {
+            generation: *generation,
+            frame_id: *frame_id,
+            pane_key: pane_key.clone(),
+            item_id: *item_id,
+        }),
+        DisplayEvent::NativeMenuBarRefreshRequest {
+            generation,
+            frame_id,
+            pane_key,
+            reply_tx,
+        } => Some(KbInputEvent::NativeMenuBarRefreshRequest {
+            generation: *generation,
+            frame_id: *frame_id,
+            pane_key: pane_key.clone(),
+            reply_tx: reply_tx.clone(),
+        }),
         DisplayEvent::WindowResize {
             width,
             height,

@@ -311,6 +311,20 @@ pub enum InputEvent {
         anchor: PopupAnchorRect,
         emacs_frame_id: u64,
     },
+    /// Selection of an item from macOS's native global `NSMenu` bar.
+    NativeMenuBarSelection {
+        generation: u64,
+        frame_id: u64,
+        pane_key: String,
+        item_id: u32,
+    },
+    /// Lazy refresh requested by AppKit's `-[NSMenuDelegate menuNeedsUpdate:]`.
+    NativeMenuBarRefreshRequest {
+        generation: u64,
+        frame_id: u64,
+        pane_key: Option<String>,
+        reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
+    },
 }
 
 pub type PopupAnchorRect = neomacs_display_protocol::Rect;
@@ -454,6 +468,10 @@ pub enum WindowCommand {
     /// `ns-show-character-palette`, GNU `src/nsfns.m:1705-1713, 3745-3756`).
     NsShowPanel {
         panel: neomacs_display_protocol::NsPanelKind,
+    },
+    /// Update macOS's native global screen menu bar (`[NSApp setMainMenu:]`).
+    UpdateNativeMenuBar {
+        snapshot: neomacs_display_protocol::menu::NativeMenuBarSnapshot,
     },
     /// Move a GUI frame's outer window to Emacs pixel coordinates.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
@@ -1333,6 +1351,8 @@ impl RenderComms {
                 | InputEvent::ApplicationQuit { .. }
                 | InputEvent::WindowFocus { .. }
                 | InputEvent::MonitorsChanged { .. }
+                | InputEvent::NativeMenuBarSelection { .. }
+                | InputEvent::NativeMenuBarRefreshRequest { .. }
                 | InputEvent::DisplayReset
         )
     }
@@ -1385,6 +1405,8 @@ impl RenderComms {
             InputEvent::PresentationDiscarded { .. } => "presentation-discarded",
             InputEvent::PresentationRetired { .. } => "presentation-retired",
             InputEvent::MenuBarClick { .. } => "menubar-click",
+            InputEvent::NativeMenuBarSelection { .. } => "native-menubar-selection",
+            InputEvent::NativeMenuBarRefreshRequest { .. } => "native-menubar-refresh-request",
             #[cfg(feature = "neo-term")]
             InputEvent::TerminalCreateFailed { .. } => "terminal-create-failed",
             #[cfg(feature = "neo-term")]

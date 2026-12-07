@@ -269,6 +269,16 @@ fn every_transport_variant_has_locked_down_semantics() {
             anchor_height: 0.0,
             emacs_frame_id: 0,
         },
+        InputEvent::NativeMenuBarSelection {
+            generation: 1,
+            frame_id: 0,
+            pane_key: "file".to_string(),
+            item_id: 1,
+        },
+        InputEvent::NativeMenuBarEvent {
+            key: crate::emacs_core::eval::keyboard::NativeMenuBarEventKey::Fixnum(1),
+            emacs_frame_id: 0,
+        },
     ];
     for event in command_events {
         assert_policy(
@@ -320,6 +330,18 @@ fn every_transport_variant_has_locked_down_semantics() {
     );
     assert_policy(
         InputEvent::DisplayReset,
+        FrontendEventClass::LispSpecial,
+        PendingPolicy::Never,
+        false,
+        true,
+    );
+    assert_policy(
+        InputEvent::NativeMenuBarRefreshRequest {
+            generation: 1,
+            frame_id: 0,
+            pane_key: Some("file".to_string()),
+            reply_tx: crossbeam_channel::bounded(1).0,
+        },
         FrontendEventClass::LispSpecial,
         PendingPolicy::Never,
         false,
@@ -692,5 +714,41 @@ fn extract_matching_skips_reallocation_when_no_events_match_and_preserves_fifo()
             .into_iter()
             .map(|c| c as i64)
             .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn native_menu_bar_dispatch_table_roots_uninterned_sym_ids_for_gc() {
+    use crate::emacs_core::eval::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    let mut eval = crate::emacs_core::Context::new(crate::test_utils::unit_runtime());
+    let uninterned = neovm_value::intern::make_uninterned_symbol("menu-bar-gc-ephemeral-key");
+    let expected = neovm_value::value::Value::from_sym_id(uninterned);
+
+    let mut entries = BTreeMap::new();
+    entries.insert(
+        42u32,
+        vec![
+            NativeMenuBarEventKey::Symbol(uninterned),
+            NativeMenuBarEventKey::Fixnum(9),
+        ],
+    );
+    eval.global_state_mut().native_menu_bar_dispatch.update(
+        1,
+        1,
+        Some("ephemeral".to_string()),
+        entries,
+    );
+
+    let mut found = false;
+    eval.trace_roots(0, |_| {}, &mut |_| {}, &mut |v| {
+        if v.bits() == expected.bits() {
+            found = true;
+        }
+    });
+    assert!(
+        found,
+        "NativeMenuBarDispatchTable SymIds must be rooted by Context::trace_roots"
     );
 }

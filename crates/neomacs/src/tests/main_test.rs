@@ -8382,7 +8382,12 @@ fn gui_redisplay_keeps_local_bar_requests_independent_of_global_modes() {
         .unwrap();
     assert_eq!(print_value_with_eval(&eval, &result), "(1 2 nil nil)");
     let frame = eval.frame_manager().get(frame_id).unwrap();
-    assert_eq!(frame.menu_bar_height, frame.char_height.round() as u32);
+    let expected_menu_bar_height = if frame.uses_global_macos_menu_bar() {
+        0
+    } else {
+        frame.char_height.round() as u32
+    };
+    assert_eq!(frame.menu_bar_height, expected_menu_bar_height);
     assert_eq!(
         frame.tool_bar_height,
         2 * default_gui_tool_bar_line_height(frame.font_pixel_size)
@@ -8463,7 +8468,12 @@ fn bootstrap_gui_frame_seeds_live_menu_and_tool_bar_rows() {
 
     assert_eq!(frame.frame_parameter_int("menu-bar-lines"), Some(1));
     assert_eq!(frame.frame_parameter_int("tool-bar-lines"), Some(1));
-    assert_eq!(frame.menu_bar_height, frame.char_height.round() as u32);
+    let expected_menu_bar_height = if frame.uses_global_macos_menu_bar() {
+        0
+    } else {
+        frame.char_height.round() as u32
+    };
+    assert_eq!(frame.menu_bar_height, expected_menu_bar_height);
     assert_eq!(
         frame.tool_bar_height,
         default_gui_tool_bar_line_height(frame.font_pixel_size)

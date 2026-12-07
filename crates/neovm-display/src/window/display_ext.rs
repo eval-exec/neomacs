@@ -800,6 +800,9 @@ impl DisplayFrameExt for Frame {
     }
 
     fn menu_bar_pixel_height_from_parameters(&self) -> u32 {
+        if self.uses_global_macos_menu_bar() {
+            return 0;
+        }
         let lines = self
             .known_frame_parameter_int(FrameParam::MenuBarLines)
             .unwrap_or(0)
@@ -815,10 +818,13 @@ impl DisplayFrameExt for Frame {
     /// bar rows while its pixel top may be 0 (the bars have no pixel height
     /// without a display).
     fn frame_top_margin(&self) -> i64 {
-        let menu = self
-            .known_frame_parameter_int(FrameParam::MenuBarLines)
-            .unwrap_or(0)
-            .max(0);
+        let menu = if self.uses_global_macos_menu_bar() {
+            0
+        } else {
+            self.known_frame_parameter_int(FrameParam::MenuBarLines)
+                .unwrap_or(0)
+                .max(0)
+        };
         let tab = self
             .known_frame_parameter_int(FrameParam::TabBarLines)
             .unwrap_or(0)

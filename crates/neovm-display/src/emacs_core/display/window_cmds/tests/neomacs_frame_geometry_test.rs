@@ -105,6 +105,11 @@ fn frame_geometry_counts_the_external_bar_band_without_moving_it() {
         ),
         "(internal-border-width . 2)"
     );
+    let expected_bars = if cfg!(target_os = "macos") {
+        "((menu-bar-external) (tool-bar-external . t) (tool-bar-position . top))"
+    } else {
+        "((menu-bar-external . t) (tool-bar-external . t) (tool-bar-position . top))"
+    };
     assert_eq!(
         answer(
             &mut ctx,
@@ -112,7 +117,7 @@ fn frame_geometry_counts_the_external_bar_band_without_moving_it() {
                    (assq 'tool-bar-external (neomacs-frame-geometry))
                    (assq 'tool-bar-position (neomacs-frame-geometry)))"
         ),
-        "((menu-bar-external . t) (tool-bar-external . t) (tool-bar-position . top))"
+        expected_bars
     );
     // The native frame is the physical frame without the external band, so it
     // keeps counting exactly that band as a difference.

@@ -307,6 +307,8 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::ToolBarClick { .. }
         | InputEvent::PresentedPointer { .. }
         | InputEvent::MenuBarClick { .. }
+        | InputEvent::NativeMenuBarSelection { .. }
+        | InputEvent::NativeMenuBarEvent { .. }
         // GNU stores a THREAD_EVENT into the main thread's kbd buffer
         // (`src/thread.c:1012`), which sets `input_pending` and wakes a
         // blocked read; `read-event` then either runs its
@@ -362,7 +364,8 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::TerminalExited { .. }
         | InputEvent::TerminalTitleChanged { .. }
         | InputEvent::SystemFontsChanged { .. }
-        | InputEvent::SystemFontRenderingChanged { .. } => ServiceDuringWait,
+        | InputEvent::SystemFontRenderingChanged { .. }
+        | InputEvent::NativeMenuBarRefreshRequest { .. } => ServiceDuringWait,
         InputEvent::TtyHangup { .. } => {
             // A lost device is not command input. Wait servicing routes
             // this typed event to handle_tty_hangup_input_event, which

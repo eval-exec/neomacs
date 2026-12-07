@@ -2737,6 +2737,16 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         )
     }
 
+    fn update_native_menu_bar(
+        &mut self,
+        snapshot: neomacs_display_protocol::menu::NativeMenuBarSnapshot,
+    ) -> Result<(), String> {
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::UpdateNativeMenuBar { snapshot }),
+            "failed to update native macOS menu bar",
+        )
+    }
+
     fn set_gui_frame_undecorated(
         &mut self,
         frame_id: neovm_core::window::FrameId,
@@ -4425,6 +4435,30 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
             let _ = host.set_gui_frame_geometry_hints(frame_id, hints);
         });
     }
+
+    #[cfg(target_os = "macos")]
+    if let Some(frame_id) = selected_gui_frame_id {
+        let uses_global = eval
+            .frame_manager()
+            .get(frame_id)
+            .is_some_and(|frame| frame.uses_global_macos_menu_bar());
+        if uses_global {
+            let enabled = menu_enabled && !compact_bar_enabled;
+            let headings: Vec<(String, String)> = menu_items
+                .iter()
+                .map(|item| (item.key.clone(), item.label.clone()))
+                .collect();
+            if let Some(snapshot) =
+                neovm_core::emacs_core::menu::native_menu_bar::build_shallow_snapshot_if_changed(
+                    eval, frame_id.0, enabled, &headings,
+                )
+            {
+                eval.with_local_display_host(|_ctx, host| {
+                    let _ = host.update_native_menu_bar(snapshot);
+                });
+            }
+        }
+    }
 }
 
 /// Allocate this frame's toolkit tool bar on the redisplay that has items.
@@ -5214,6 +5248,9 @@ fn run_gui_evaluator_worker(
         #[cfg(target_os = "linux")]
         x11_monitor_tracker,
     }));
+    evaluator.set_native_menu_bar_refresh_handler(
+        neovm_core::emacs_core::menu::native_menu_bar::build_deep_snapshot,
+    );
     let secondary_ttys = secondary_tty::SecondaryTtyRegistry::default();
     let display_input_rx = emacs_comms.input_rx;
     let mut font_changes = font_observer.take_changes();

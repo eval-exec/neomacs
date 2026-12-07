@@ -83,6 +83,10 @@ neovm-eval = { path = "../neovm-eval", default-features = false, features = ["te
 # tests, a compositor with xdg-toplevel-icon-v1 for the icon test).  Off by
 # default so ordinary unit builds and nextest archives stay hermetic.
 wayland-live-tests = []
+# Opt-in in-process native GUI test driver (macOS NSMenu / NSToolbar control
+# without Accessibility/TCC permissions). Off by default so production builds
+# ship zero test-control endpoints or polling threads.
+gui-test-control = ["neomacs-display-protocol/gui-test-control"]
 
 # Native video remains opt-in at this crate boundary. Linux production builds
 # enable it through neomacs's `cargo xtask fresh-build` pipeline.

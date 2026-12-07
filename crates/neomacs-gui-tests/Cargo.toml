@@ -19,6 +19,9 @@ autotests = false
 [features]
 # A real DMA-BUF/validation-layer tier, selected explicitly by the hardware gate.
 native-video-validation = ["dep:neomacs-video"]
+# Enable tests that drive native macOS NSMenu/NSToolbar via the opt-in
+# `gui-test-control` feature built into the target `neomacs` binary.
+gui-test-control = []
 
 [[test]]
 name = "gui"

@@ -147,3 +147,66 @@ pub struct MenuPanelPaint<'a> {
     pub face_bg: Option<(f32, f32, f32)>,
     pub font_face: Option<&'a crate::face::Face>,
 }
+
+/// Pure-data snapshot of the global macOS menu bar (`[NSApp setMainMenu:]`).
+///
+/// Built strictly on the Main evaluator thread from active keymaps and sent
+/// to the AppKit main thread as immutable data. Submenu items may be omitted
+/// (`items: None`) during shallow updates and populated lazily on
+/// `menuNeedsUpdate:`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeMenuBarSnapshot {
+    pub generation: u64,
+    pub frame_id: u64,
+    pub enabled: bool,
+    pub panes: Vec<NativeMenuBarPane>,
+}
+
+/// One top-level Emacs menu bar pane (e.g., `File`, `Edit`, `Options`, `Help`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeMenuBarPane {
+    pub key: String,
+    pub title: String,
+    /// `None` for shallow updates (headings only); `Some(items)` after deep parse.
+    pub items: Option<Vec<NativeMenuBarItem>>,
+}
+
+/// One item inside a native macOS `NSMenu` submenu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeMenuBarItem {
+    /// Monotonic leaf identifier used as `[NSMenuItem tag]` and mapped back to
+    /// its Lisp key-sequence path on the evaluator thread.
+    pub id: u32,
+    pub label: String,
+    pub shortcut: Option<String>,
+    pub enabled: bool,
+    pub check_state: MenuCheckState,
+    pub help: Option<String>,
+    pub kind: NativeMenuBarItemKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeMenuBarItemKind {
+    Action,
+    Submenu(Vec<NativeMenuBarItem>),
+    Separator,
+}
+
+/// Read-only inspection snapshot of the live AppKit `[NSApp mainMenu]` used by
+/// in-process macOS GUI tests (no Accessibility/TCC permissions required).
+#[cfg(feature = "gui-test-control")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeMenuBarInspectPane {
+    pub title: String,
+    pub items: Vec<NativeMenuBarInspectItem>,
+}
+
+#[cfg(feature = "gui-test-control")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeMenuBarInspectItem {
+    pub title: String,
+    pub enabled: bool,
+    pub checked: bool,
+    pub separator: bool,
+    pub submenu: Vec<NativeMenuBarInspectItem>,
+}

@@ -131,6 +131,15 @@ jobs:
             -E 'test(~real_gui_smoke_generates_surface_readback_png) | test(~child_frame_position) | test(~child_frame_sizing) | test(~compact_frame_geometry) | test(~display_window_geometry::pixelwise_window_resize) | test(~integer_width) | test(~doom_gui_boot_renders_on_the_host_backend) | test(~fill_column_stipple) | test(~startup_user_settings) | test(~frame_bar_parameters)' \
             --test-threads 1 --no-fail-fast --success-output final
 
+      - name: Build the gui-test-control runtime for native macOS AppKit tests
+        run: cargo xtask fresh-build --profile release-fast --features gui-test-control
+
+      - name: Run native macOS AppKit oracle and gui-test-control tests
+        run: |
+          cargo nextest run -p neomacs-gui-tests --features gui-test-control --test gui \
+            -E 'test(~macos_menu_bar_oracle::)' \
+            --test-threads num-cpus --no-fail-fast --success-output final
+
       - name: Upload GUI artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

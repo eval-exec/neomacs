@@ -221,6 +221,12 @@ impl RenderApp {
             WindowCommand::NsShowPanel { panel } => {
                 apply_ns_show_panel(panel);
             }
+            WindowCommand::UpdateNativeMenuBar { snapshot } => {
+                #[cfg(target_os = "macos")]
+                self.macos_menu_bar.apply_snapshot(snapshot);
+                #[cfg(not(target_os = "macos"))]
+                let _ = snapshot;
+            }
             WindowCommand::SetWindowPosition { frame, x, y } => {
                 let emacs_frame_id = frame.raw_id();
                 if self.frame_windows.set_outer_position(emacs_frame_id, x, y) {

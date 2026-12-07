@@ -82,7 +82,7 @@ pub use neovm_display::emacs_core::image;
 pub use neovm_display::emacs_core::image_catalog;
 pub use neovm_display::emacs_core::image_path;
 pub use neovm_display::emacs_core::invisibility;
-pub(crate) use neovm_display::emacs_core::menu;
+pub use neovm_display::emacs_core::menu;
 pub use neovm_display::emacs_core::neo;
 pub use neovm_display::emacs_core::shader_surface;
 pub(crate) use neovm_display::emacs_core::sound;

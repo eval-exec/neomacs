@@ -37,6 +37,15 @@ macro_rules! global_state {
             /// Neomacs renderer visual configuration snapshot (shared across all
             /// owners of a World; accessor-owned so Context adds no new non-Send slot).
             pub(crate) visual_config: neomacs_display_protocol::VisualConfig,
+            /// Generation-stamped dispatch table for macOS native `NSMenu` items.
+            /// Accessor-owned on World `GlobalState` so host menu state adds zero
+            /// bytes to `Context` and preserves all JIT/Context layout pins.
+            pub(crate) native_menu_bar_dispatch:
+                crate::emacs_core::eval::keyboard::NativeMenuBarDispatchTable,
+            /// Evaluator-thread refresh callback invoked for `NativeMenuBarRefreshRequest`.
+            /// Accessor-owned on World `GlobalState` (see `native_menu_bar_dispatch`).
+            pub(crate) native_menu_bar_refresh_fn:
+                Option<crate::emacs_core::eval::keyboard::NativeMenuBarRefreshFn>,
             /// print.c print state, one per World: the `print_buffer`
             /// accumulator every buffer/marker print shares, plus the
             /// `print_number_index` counter (design rev 2 A2/A3). PRIVATE to
@@ -205,6 +214,9 @@ impl GlobalState {
             fringe_bitmaps: super::super::builtins::fringe_bitmap::FringeBitmapRegistry::new(),
             gstring_shape_cache: HashMap::new(),
             visual_config: neomacs_display_protocol::VisualConfig::default(),
+            native_menu_bar_dispatch:
+                crate::emacs_core::eval::keyboard::NativeMenuBarDispatchTable::default(),
+            native_menu_bar_refresh_fn: None,
             print_state: super::print_buffer::WorldPrintState::new(),
             message_log_need_newline: false,
             noninteractive_need_newline: false,
