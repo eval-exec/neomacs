@@ -1306,3 +1306,88 @@ fn compose_region_internal_roots_composition_property_across_before_change_gc() 
         assert_eq!(display.char_len(), 2);
     }
 }
+
+/// GH #840 Wave 2 (W2-2a): a narrow visible composition scan (e.g. `next-line`
+/// -> `vertical-motion` query) strictly covered by a wider cached viewport scan
+/// must hit the wider cached spans without re-scanning or evicting the wider
+/// viewport cache (so the following full redisplay also hits with 0 bytes
+/// scanned), while matching fresh uncached scans bit-for-bit including across
+/// straddling spans, ASCII ligatures, and multi-byte triggers.
+#[test]
+fn narrow_visible_query_hits_wider_cached_composition_spans_without_rescanning() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let table = eval.visible_variable_value_or_nil("composition-function-table");
+    let combining = Value::vector(vec![
+        Value::string("[a-z][\u{0300}-\u{036F}]+"),
+        Value::fixnum(1),
+        Value::symbol("font-shape-gstring"),
+    ]);
+    neovm_text::emacs_core::chartable::builtin_set_char_table_range_with_symbols(
+        vec![
+            table,
+            Value::cons(Value::fixnum(0x0300), Value::fixnum(0x036F)),
+            Value::list(vec![combining]),
+        ],
+        Some(eval.variables()),
+        eval.symbol_mode(),
+    )
+    .expect("install combining mark rule");
+    let buffer_id = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let mut text = String::new();
+    for i in 0..160usize {
+        text.push_str(&format!(
+            "Line {i:03}: cafe\u{0301} na\u{0308}ive re\u{0301}sume\u{0301} plain ascii padding\n"
+        ));
+    }
+    eval.edit
+        .buffers
+        .get_mut(buffer_id)
+        .expect("buffer")
+        .insert(&text);
+    let total_chars = eval
+        .edit
+        .buffers
+        .get(buffer_id)
+        .expect("buffer")
+        .point_max_char_pos()
+        .get();
+
+    // Prime full viewport cache [0, total_chars).
+    let buffer = eval.edit.buffers.get(buffer_id).expect("buffer");
+    let _ = neovm_text::emacs_core::composite::take_bytes_scanned();
+    let wide = buffer.automatic_composition_spans_visible(table, 0, total_chars);
+    assert!(
+        neovm_text::emacs_core::composite::take_bytes_scanned() > 0,
+        "initial wide scan must scan buffer bytes"
+    );
+    assert!(
+        !wide.is_empty(),
+        "expected combining-mark composition spans"
+    );
+
+    // Narrow query strictly inside [0, total_chars) + follow-up wide redisplay
+    // must scan ZERO bytes and match fresh uncached spans bit-for-bit.
+    let narrow = buffer.automatic_composition_spans_visible(table, 2000, 400);
+    let wide_again = buffer.automatic_composition_spans_visible(table, 0, total_chars);
+    let bytes_after = neovm_text::emacs_core::composite::take_bytes_scanned();
+    assert_eq!(
+        bytes_after, 0,
+        "narrow subset query + follow-up wide viewport query must scan 0 bytes, scanned {bytes_after}"
+    );
+    assert_eq!(wide_again.as_ref(), wide.as_ref());
+
+    fast_path::set_override(Some(false));
+    let narrow_uncached = buffer.automatic_composition_spans_visible(table, 2000, 400);
+    fast_path::set_override(None);
+    assert_eq!(
+        narrow.as_ref(),
+        narrow_uncached.as_ref(),
+        "subset hit must match uncached narrow scan bit-for-bit"
+    );
+}

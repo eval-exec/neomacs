@@ -2722,6 +2722,18 @@ pub(crate) struct AutomaticCompositionVisibleKey {
     end: usize,
 }
 
+impl AutomaticCompositionVisibleKey {
+    #[inline]
+    fn same_invalidation_inputs(&self, other: &Self) -> bool {
+        self.chars_tick == other.chars_tick
+            && self.props_tick == other.props_tick
+            && self.table == other.table
+            && self.syntax_table == other.syntax_table
+            && self.category_table == other.category_table
+            && self.char_table_tick == other.char_table_tick
+    }
+}
+
 impl Buffer {
     /// Test-support: copied GNU `last_window_start`.
     #[cfg(any(test, feature = "test-support"))]
@@ -5525,9 +5537,25 @@ impl Buffer {
         if let Some(key) = key {
             if let Some((cached_key, spans)) =
                 self.automatic_composition_visible_cache.borrow().as_ref()
-                && *cached_key == key
+                && cached_key.same_invalidation_inputs(&key)
+                && cached_key.start <= start
+                && end <= cached_key.end
             {
-                return std::rc::Rc::clone(spans);
+                if cached_key.start == start && cached_key.end == end {
+                    return std::rc::Rc::clone(spans);
+                }
+                // Subset hit inside a wider cached viewport scan (e.g. a narrow
+                // `next-line` / `vertical-motion` query inside the displayed
+                // window): when no cached span straddles `start` or `end`, the
+                // spans inside `[start, end)` are identical and we avoid copying
+                // from the gap buffer, re-scanning, or evicting the wider cache.
+                let lo = spans.partition_point(|s| s.start() < start);
+                let straddles_start = lo > 0 && spans[lo - 1].end() > start;
+                let hi = spans.partition_point(|s| s.start() < end);
+                let straddles_end = hi > lo && spans[hi - 1].end() > end;
+                if !straddles_start && !straddles_end {
+                    return std::rc::Rc::new(spans[lo..hi].to_vec());
+                }
             }
             // Pure ASCII with no ASCII rule composes nothing: skip the copy
             // and the per-character walk (see the predicate's doc).
@@ -5536,8 +5564,15 @@ impl Buffer {
                     .ascii_no_rules(composition_function_table, symbol_mode)
             {
                 let spans = std::rc::Rc::new(Vec::new());
-                *self.automatic_composition_visible_cache.borrow_mut() =
-                    Some((key, std::rc::Rc::clone(&spans)));
+                let mut cache = self.automatic_composition_visible_cache.borrow_mut();
+                let keep_wider = cache.as_ref().is_some_and(|(existing, _)| {
+                    existing.same_invalidation_inputs(&key)
+                        && existing.start <= start
+                        && end <= existing.end
+                });
+                if !keep_wider {
+                    *cache = Some((key, std::rc::Rc::clone(&spans)));
+                }
                 return spans;
             }
         }
@@ -5552,8 +5587,15 @@ impl Buffer {
             symbol_mode,
         ));
         if let Some(key) = key {
-            *self.automatic_composition_visible_cache.borrow_mut() =
-                Some((key, std::rc::Rc::clone(&spans)));
+            let mut cache = self.automatic_composition_visible_cache.borrow_mut();
+            let keep_wider = cache.as_ref().is_some_and(|(existing, _)| {
+                existing.same_invalidation_inputs(&key)
+                    && existing.start <= start
+                    && end <= existing.end
+            });
+            if !keep_wider {
+                *cache = Some((key, std::rc::Rc::clone(&spans)));
+            }
         }
         spans
     }
