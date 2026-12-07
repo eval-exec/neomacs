@@ -106,6 +106,13 @@ pub(super) struct OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     /// What the owner may read of World variables while detached, as its
     /// last detach minted it (`TurnHostOps::detach_owner_for_collect`).
     detached: DetachedSnapshot,
+    /// Shared quit request handle (owner-tagged) so detached polls and `nmjit`
+    /// safepoints claim quits atomically through the ONE `try_claim_quit` path
+    /// without escaping for inhibited/deferred/already-claimed presses.
+    quit_requested: neovm_value::quit::QuitRequest,
+    /// A `QuitClaim` already won atomically while detached, carried across
+    /// the ticket request and applied in [`Self::deliver`] before `maybe_quit`.
+    pending_quit_claim: Option<neovm_value::quit::QuitClaim>,
     /// The era's counters, for the per-phase ticket timings (slice 2 item 1a).
     stats: Option<Arc<TurnStats>>,
     /// Per-owner non-atomic escape accumulator flushed into `stats` on
@@ -185,6 +192,8 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             obarray,
             polls_since_lifecycle_check: 0,
             detached: DetachedSnapshot::default(),
+            quit_requested: ev.quit_requested.clone(),
+            pending_quit_claim: None,
             stats,
             local_stats: LocalEscapeStats::default(),
             book: new_owner_book(owner_key, owner_reserves),
@@ -423,6 +432,9 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             let mut roots = roots.to_vec();
             extend_with_carried(&mut roots, heap, &carried);
             self.request_and_reattach(ev, &roots, closed);
+            if let Some(claim) = self.pending_quit_claim.take() {
+                ev.apply_quit_claim(claim);
+            }
         }
         self.flush_local_stats();
     }
@@ -498,7 +510,10 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
     /// the error is re-signaled now; the ticket path's "newborn before the
     /// first handler" deferral (`deliver_parallel_turn_signal`) does not
     /// apply here, and `finish_make_thread_result` is that handler.
-    fn deliver(&self, ev: &mut Context) -> Result<(), Flow> {
+    fn deliver(&mut self, ev: &mut Context) -> Result<(), Flow> {
+        if let Some(claim) = self.pending_quit_claim.take() {
+            ev.apply_quit_claim(claim);
+        }
         ev.maybe_quit()?;
         if self.hint.check_acquire() || ev.threads.has_pending_thread_signal(self.key.id()) {
             let pending = ev.threads.take_pending_thread_signal(self.key.id());
@@ -508,6 +523,58 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
             }
         }
         ev.check_parallel_shutdown(self.key)
+    }
+
+    /// Non-blocking detached quit check using the ONE `QuitRequest::try_claim_quit`
+    /// CAS plus `DetachedSnapshot` + interim `global_quit_flags` (`Acquire`).
+    ///
+    /// Split-borrow helper so `has_pending_quit_for_nmjit` checks
+    /// `&self.quit_requested` directly with zero per-safepoint `Arc` clone
+    /// (`#21794` F5).
+    fn poll_detached_quit_fields(
+        detached: &DetachedSnapshot,
+        pending_quit_claim: &mut Option<neovm_value::quit::QuitClaim>,
+        quit_requested: &neovm_value::quit::QuitRequest,
+    ) -> bool {
+        if pending_quit_claim.is_some() {
+            return true;
+        }
+        let async_low = neovm_value::quit::ASYNC_ATTENTION.load();
+        const NON_QUIT_ASYNC_MASK: u32 = (neovm_value::quit::AsyncSource::ProfilerTick as u32)
+            | (neovm_value::quit::AsyncSource::OsSignal as u32)
+            | (neovm_value::quit::AsyncSource::TerminationSignal as u32);
+        if async_low & NON_QUIT_ASYNC_MASK != 0 {
+            return true;
+        }
+        let global = quit_requested.load_global_quit_flags();
+        let inhibit_quit = detached.inhibit_quit.resolve(global.inhibit_quit);
+        let raw_quit_flag = detached.raw_quit_flag.resolve(global.quit_flag);
+        let throw_on_input = detached.throw_on_input.resolve(global.throw_on_input);
+        if async_low & neovm_value::quit::QUIT_REQUEST_MASK != 0 {
+            let poll = neovm_value::quit::QuitPollState {
+                inhibit_quit,
+                raw_quit_flag_non_nil: raw_quit_flag,
+            };
+            match quit_requested.try_claim_quit(poll, neovm_value::quit::TtyEscapePolicy::Suppress)
+            {
+                claim @ (neovm_value::quit::QuitClaim::Normal { .. }
+                | neovm_value::quit::QuitClaim::ForceQuit { .. }) => {
+                    *pending_quit_claim = Some(claim);
+                    return true;
+                }
+                neovm_value::quit::QuitClaim::None
+                | neovm_value::quit::QuitClaim::ControllingTtyEscape => {}
+            }
+        }
+        (raw_quit_flag || throw_on_input) && !inhibit_quit
+    }
+
+    fn poll_detached_quit(&mut self, quit_requested: &neovm_value::quit::QuitRequest) -> bool {
+        Self::poll_detached_quit_fields(
+            &self.detached,
+            &mut self.pending_quit_claim,
+            quit_requested,
+        )
     }
 }
 
@@ -629,14 +696,21 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
     }
 
     fn interrupt_pending(&mut self, ctx: &Context) -> bool {
-        if self.hint.peek_relaxed() || !ctx.maybe_quit_hot_ok() {
+        if self.hint.peek_relaxed() {
             return true;
         }
-        if self.poll_word_load().is_ok_and(|w| {
-            w & (neovm_value::tagged::gc::MutatorEntry::POLL_SIGNAL_PENDING
+        if let Ok(w) = self.poll_word_load() {
+            if w & (neovm_value::tagged::gc::MutatorEntry::POLL_SIGNAL_PENDING
                 | neovm_value::tagged::gc::MutatorEntry::POLL_CLOSING)
                 != 0
-        }) {
+            {
+                return true;
+            }
+            if w & neovm_value::tagged::gc::MutatorEntry::POLL_QUIT_PENDING != 0 {
+                let _ = self.read_running_mutator(|m| m.entry().clear_quit_pending());
+            }
+        }
+        if self.poll_detached_quit(&ctx.quit_requested) {
             return true;
         }
         self.polls_since_lifecycle_check += 1;
@@ -645,6 +719,27 @@ impl<A> OwnerSerial for OwnerLocalSection<'_, '_, '_, '_, A> {
             return self.control.lifecycle() == Lifecycle::Closing;
         }
         false
+    }
+
+    fn has_pending_quit_for_nmjit(&mut self) -> bool {
+        // Clear-before-check (`#21794` F5): clear `POLL_QUIT_PENDING` before
+        // calling `try_claim_quit` so a racing subsequent `C-g` sets the bit
+        // again (zero lost quit) while an inhibited/lost claim returns cleanly
+        // to the compiled loop without spinning on a stale poll bit.
+        // When a quit IS claimed or active (`true`), re-arm `POLL_QUIT_PENDING`
+        // so the serial owner VM's post-deopt poll (`OwnerPollWords::pending`)
+        // delivers `pending_quit_claim` immediately instead of interpreting the
+        // callee after `pending` was already drained to 0.
+        let _ = self.read_running_mutator(|m| m.entry().clear_quit_pending());
+        let quit = Self::poll_detached_quit_fields(
+            &self.detached,
+            &mut self.pending_quit_claim,
+            &self.quit_requested,
+        );
+        if quit {
+            let _ = self.read_running_mutator(|m| m.entry().set_quit_pending());
+        }
+        quit
     }
 
     fn deliver_interrupt(
@@ -1327,6 +1422,67 @@ pub(crate) const OWNER_NMJIT_MAX_ARGS: usize = 4;
 /// Test-only: park the next owner compile inside its native extent
 /// (`Mode::NativeStopped`, the engine's roots published) until released, so
 /// a row can rebind the callee and collect while the owner is there.
+/// Test-only count of times a parallel owner entered compiled `nmjit` native
+/// loop execution (`run_loop_dispatch_outcome`), used to deterministically wait
+/// until compiled execution has started without `sleep-for` (`#21864` item 2).
+#[cfg(all(test, feature = "jit"))]
+static OWNER_NMJIT_ENTERED_FOR_TEST: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(all(test, feature = "jit"))]
+pub(crate) fn owner_nmjit_entered_for_test() -> u64 {
+    OWNER_NMJIT_ENTERED_FOR_TEST.load(Ordering::Acquire)
+}
+
+/// Test-only one-shot fence invoked in `bytecode/vm.rs` immediately after
+/// `owner_try_nmjit` returns `None` (`#21864` item 1):
+/// `0` off, `1` armed, `2` paused waiting for `owner_words.pending()` (e.g.
+/// `POLL_STOP_REQUESTED` from Main's `(garbage-collect)`), `3` released.
+#[cfg(all(test, feature = "jit"))]
+static AFTER_OWNER_NMJIT_NONE_PARK: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(all(test, feature = "jit"))]
+pub(crate) fn run_after_owner_nmjit_none_hook_for_test(
+    owner_words: Option<&crate::emacs_core::bytecode::owner_mode::OwnerPollWords>,
+) {
+    if AFTER_OWNER_NMJIT_NONE_PARK
+        .compare_exchange(1, 2, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while AFTER_OWNER_NMJIT_NONE_PARK.load(Ordering::Acquire) != 3
+            && !owner_words.is_some_and(|w| w.pending())
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::yield_now();
+        }
+    }
+}
+
+/// RAII arm for [`run_after_owner_nmjit_none_hook_for_test`] (`#21864` item 1).
+#[cfg(all(test, feature = "jit"))]
+pub(crate) struct AfterOwnerNmjitNoneParkForTest;
+
+#[cfg(all(test, feature = "jit"))]
+impl AfterOwnerNmjitNoneParkForTest {
+    pub(crate) fn arm() -> Self {
+        AFTER_OWNER_NMJIT_NONE_PARK.store(1, Ordering::Release);
+        Self
+    }
+
+    pub(crate) fn is_parked(&self) -> bool {
+        AFTER_OWNER_NMJIT_NONE_PARK.load(Ordering::Acquire) == 2
+    }
+}
+
+#[cfg(all(test, feature = "jit"))]
+impl Drop for AfterOwnerNmjitNoneParkForTest {
+    fn drop(&mut self) {
+        AFTER_OWNER_NMJIT_NONE_PARK.store(3, Ordering::Release);
+    }
+}
+
 /// 0 off, 1 armed, 2 parked, 3 released.
 #[cfg(all(test, feature = "jit"))]
 static COMPILE_PARK_FOR_TEST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
@@ -1589,6 +1745,8 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
 
+        #[cfg(test)]
+        OWNER_NMJIT_ENTERED_FOR_TEST.fetch_add(1, Ordering::Release);
         // SAFETY: `dispatch` came from `self.registry` in the live open era,
         // the parallel owner holds active `RunAccess`, `rt` + `poll_ctx` +
         // `world_bases` + `self.mutator_entry` stay pinned for the entire call,

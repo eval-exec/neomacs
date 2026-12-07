@@ -22,7 +22,7 @@
 mod support;
 
 mod sync {
-    pub(super) use loom::sync::atomic::{AtomicU64, Ordering};
+    pub(super) use loom::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 }
 
 #[allow(dead_code)]
@@ -34,8 +34,8 @@ use loom::sync::atomic::Ordering;
 use loom::thread;
 
 use main_poll_protocol::{
-    AsyncAttentionWord, MAIN_RING_WAITER_UNIT, QUIT_REQUEST_UNIT, QuitPendingProtocol, count_of,
-    drain_epoch_of, epoch_of, pack_pending,
+    AsyncAttentionWord, MAIN_RING_WAITER_UNIT, QUIT_REQUEST_UNIT, QuitClaim, QuitPendingProtocol,
+    QuitPollState, TtyEscapePolicy, count_of, drain_epoch_of, epoch_of, pack_pending,
 };
 
 struct UnifiedPollFixture {
@@ -486,6 +486,286 @@ fn negative_control_unscoped_take_violates_baseline_and_suspension() {
         assert!(
             rem >= 1,
             "negative control: unscoped take stole guarded press"
+        );
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Step 11 P2a: Unified single-claimant `try_claim_quit` Loom models
+// (PVM-ARCHITECTURE r7 §2.3 B2 + PARALLEL-IN-HOSTED r6.1 A5)
+// ---------------------------------------------------------------------------
+
+const POLL_NORMAL: QuitPollState = QuitPollState {
+    inhibit_quit: false,
+    raw_quit_flag_non_nil: false,
+};
+
+const POLL_INHIBIT_RAW_NIL: QuitPollState = QuitPollState {
+    inhibit_quit: true,
+    raw_quit_flag_non_nil: false,
+};
+
+const POLL_INHIBIT_RAW_NON_NIL: QuitPollState = QuitPollState {
+    inhibit_quit: true,
+    raw_quit_flag_non_nil: true,
+};
+
+#[test]
+fn try_claim_quit_normal_single_claimant_under_two_thread_race() {
+    support::check(3, || {
+        let fx = Arc::new(UnifiedPollFixture::new());
+        fx.quit.request_n(1, &fx.attention);
+
+        let fx_a = Arc::clone(&fx);
+        let fx_b = Arc::clone(&fx);
+        let t_a = thread::spawn(move || {
+            fx_a.quit
+                .try_claim_quit(POLL_NORMAL, TtyEscapePolicy::Suppress, None, &fx_a.attention)
+        });
+        let t_b = thread::spawn(move || {
+            fx_b.quit
+                .try_claim_quit(POLL_NORMAL, TtyEscapePolicy::Suppress, None, &fx_b.attention)
+        });
+
+        let a = t_a.join().unwrap();
+        let b = t_b.join().unwrap();
+        let winners = u32::from(matches!(a, QuitClaim::Normal { presses: 1 }))
+            + u32::from(matches!(b, QuitClaim::Normal { presses: 1 }));
+        assert_eq!(
+            winners, 1,
+            "strictly ONE claimant must win Normal for 1 press: a={a:?} b={b:?}"
+        );
+        assert!(
+            matches!(a, QuitClaim::None) || matches!(b, QuitClaim::None),
+            "loser must observe QuitClaim::None: a={a:?} b={b:?}"
+        );
+        assert_eq!(count_of(fx.quit.pending.load(Ordering::SeqCst)), 0);
+        assert_eq!(fx.quit.force_quit_count(), 1);
+        assert_eq!(fx.attention.load_full(), 0);
+    });
+}
+
+#[test]
+fn try_claim_quit_force_quit_single_claimant_under_two_thread_race() {
+    support::check(3, || {
+        let fx = Arc::new(UnifiedPollFixture::new());
+        fx.quit.request_n(3, &fx.attention);
+
+        let fx_a = Arc::clone(&fx);
+        let fx_b = Arc::clone(&fx);
+        let t_a = thread::spawn(move || {
+            fx_a.quit.try_claim_quit(
+                POLL_INHIBIT_RAW_NIL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx_a.attention,
+            )
+        });
+        let t_b = thread::spawn(move || {
+            fx_b.quit.try_claim_quit(
+                POLL_INHIBIT_RAW_NIL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx_b.attention,
+            )
+        });
+
+        let a = t_a.join().unwrap();
+        let b = t_b.join().unwrap();
+        let winners = u32::from(matches!(a, QuitClaim::ForceQuit { presses: 3 }))
+            + u32::from(matches!(b, QuitClaim::ForceQuit { presses: 3 }));
+        assert_eq!(
+            winners, 1,
+            "strictly ONE claimant must win ForceQuit for 3 presses: a={a:?} b={b:?}"
+        );
+        assert!(
+            matches!(a, QuitClaim::None) || matches!(b, QuitClaim::None),
+            "loser must observe QuitClaim::None: a={a:?} b={b:?}"
+        );
+        assert_eq!(count_of(fx.quit.pending.load(Ordering::SeqCst)), 0);
+        assert_eq!(fx.quit.force_quit_count(), 3);
+        assert_eq!(fx.attention.load_full(), 0);
+    });
+}
+
+#[test]
+fn try_claim_quit_mixed_normal_and_inhibit_race_single_claimant() {
+    support::check(3, || {
+        let fx = Arc::new(UnifiedPollFixture::new());
+        fx.quit.request_n(3, &fx.attention);
+
+        let fx_normal = Arc::clone(&fx);
+        let fx_inhibit = Arc::clone(&fx);
+        let t_normal = thread::spawn(move || {
+            fx_normal.quit.try_claim_quit(
+                POLL_NORMAL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx_normal.attention,
+            )
+        });
+        let t_inhibit = thread::spawn(move || {
+            fx_inhibit.quit.try_claim_quit(
+                POLL_INHIBIT_RAW_NIL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx_inhibit.attention,
+            )
+        });
+
+        let a = t_normal.join().unwrap();
+        let b = t_inhibit.join().unwrap();
+        let winners = u32::from(!matches!(a, QuitClaim::None))
+            + u32::from(!matches!(b, QuitClaim::None));
+        assert_eq!(
+            winners, 1,
+            "mixed Normal vs ForceQuit race must have strictly ONE winner: a={a:?} b={b:?}"
+        );
+        assert_eq!(count_of(fx.quit.pending.load(Ordering::SeqCst)), 0);
+        assert_eq!(fx.quit.force_quit_count(), 3);
+        assert_eq!(fx.attention.load_full(), 0);
+    });
+}
+
+#[test]
+fn try_claim_quit_under_inhibit_below_three_preserves_presses_for_later_normal_claim() {
+    support::check(3, || {
+        let fx = Arc::new(UnifiedPollFixture::new());
+        fx.quit.request_n(2, &fx.attention);
+
+        // Two inhibited claimants race on 2 presses: neither may consume them.
+        let fx_a = Arc::clone(&fx);
+        let fx_b = Arc::clone(&fx);
+        let t_a = thread::spawn(move || {
+            fx_a.quit.try_claim_quit(
+                POLL_INHIBIT_RAW_NIL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx_a.attention,
+            )
+        });
+        let t_b = thread::spawn(move || {
+            fx_b.quit.try_claim_quit(
+                POLL_INHIBIT_RAW_NIL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx_b.attention,
+            )
+        });
+        assert_eq!(t_a.join().unwrap(), QuitClaim::None);
+        assert_eq!(t_b.join().unwrap(), QuitClaim::None);
+        assert_eq!(count_of(fx.quit.pending.load(Ordering::SeqCst)), 2);
+        assert_eq!(fx.attention.load_full(), QUIT_REQUEST_UNIT);
+
+        // Once inhibit-quit clears, a normal claim consumes both presses cleanly.
+        assert_eq!(
+            fx.quit.try_claim_quit(
+                POLL_NORMAL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx.attention,
+            ),
+            QuitClaim::Normal { presses: 2 }
+        );
+        assert_eq!(count_of(fx.quit.pending.load(Ordering::SeqCst)), 0);
+        assert_eq!(fx.quit.force_quit_count(), 2);
+        assert_eq!(fx.attention.load_full(), 0);
+    });
+}
+
+/// `#21794` F4 Loom model: concurrent producer (`request_n(1)`) PLUS 2
+/// inhibited claimants starting at `force_quit_count == 2` with raw
+/// `quit-flag` non-nil and 1 pending press. Because `force_quit_count` is
+/// folded into the SAME 64-bit `pending` CAS word, strictly AT MOST ONE
+/// claimant can win `ForceQuit` across every interleaving.
+#[test]
+fn try_claim_quit_f4_two_inhibited_claimants_plus_producer_at_count_2_at_most_one_force_quit() {
+    support::check(4, || {
+        let fx = Arc::new(UnifiedPollFixture::new());
+        fx.quit.advance_force_quit_for_presses(true, 2);
+        fx.quit.request_n(1, &fx.attention);
+
+        let fx_prod = Arc::clone(&fx);
+        let fx_a = Arc::clone(&fx);
+        let fx_b = Arc::clone(&fx);
+
+        let t_prod = thread::spawn(move || {
+            fx_prod.quit.request_n(1, &fx_prod.attention);
+        });
+        let t_a = thread::spawn(move || {
+            fx_a.quit.try_claim_quit(
+                POLL_INHIBIT_RAW_NON_NIL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx_a.attention,
+            )
+        });
+        let t_b = thread::spawn(move || {
+            fx_b.quit.try_claim_quit(
+                POLL_INHIBIT_RAW_NON_NIL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx_b.attention,
+            )
+        });
+
+        t_prod.join().unwrap();
+        let a = t_a.join().unwrap();
+        let b = t_b.join().unwrap();
+        let force_winners = u32::from(matches!(a, QuitClaim::ForceQuit { .. }))
+            + u32::from(matches!(b, QuitClaim::ForceQuit { .. }));
+        assert_eq!(
+            force_winners, 1,
+            "F4: strictly ONE inhibited claimant may win ForceQuit at count=2 + concurrent press: a={a:?} b={b:?}"
+        );
+        assert!(fx.quit.force_quit_count() >= 3);
+    });
+}
+
+/// `#21794` F4 production mutation control: mutating the EXACT production
+/// `try_claim_quit` (`enable_split_fqc_mutation_for_test`) to store
+/// `force_quit_count` outside the `pending` CAS MUST fail under Loom with 2
+/// simultaneous `ForceQuit` winners.
+#[test]
+#[should_panic(expected = "F4 mutation control: split force_quit_count produced 2 ForceQuit winners")]
+fn mutation_control_f4_split_force_quit_count_outside_cas_produces_two_force_quits() {
+    support::check(4, || {
+        let fx = Arc::new(UnifiedPollFixture::new());
+        fx.quit.enable_split_fqc_mutation_for_test(2);
+        fx.quit.request_n(1, &fx.attention);
+
+        let fx_prod = Arc::clone(&fx);
+        let fx_a = Arc::clone(&fx);
+        let fx_b = Arc::clone(&fx);
+
+        let t_prod = thread::spawn(move || {
+            fx_prod.quit.request_n(1, &fx_prod.attention);
+        });
+        let t_a = thread::spawn(move || {
+            fx_a.quit.try_claim_quit(
+                POLL_INHIBIT_RAW_NON_NIL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx_a.attention,
+            )
+        });
+        let t_b = thread::spawn(move || {
+            fx_b.quit.try_claim_quit(
+                POLL_INHIBIT_RAW_NON_NIL,
+                TtyEscapePolicy::Suppress,
+                None,
+                &fx_b.attention,
+            )
+        });
+
+        t_prod.join().unwrap();
+        let a = t_a.join().unwrap();
+        let b = t_b.join().unwrap();
+        let force_winners = u32::from(matches!(a, QuitClaim::ForceQuit { .. }))
+            + u32::from(matches!(b, QuitClaim::ForceQuit { .. }));
+        assert!(
+            force_winners <= 1,
+            "F4 mutation control: split force_quit_count produced 2 ForceQuit winners"
         );
     });
 }

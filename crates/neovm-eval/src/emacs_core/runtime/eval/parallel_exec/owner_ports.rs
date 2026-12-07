@@ -139,6 +139,11 @@ pub(crate) trait OwnerSerial {
     /// World access (the owner is between tickets).
     fn interrupt_pending(&mut self, ctx: &Context) -> bool;
 
+    /// Non-blocking check for `nmjit` poll slow paths (B5: lock-free CAS only,
+    /// no lock/poll/allocation): returns `true` when an async signal or
+    /// claimable quit requires clean deopt back to the interpreter.
+    fn has_pending_quit_for_nmjit(&mut self) -> bool;
+
     /// Deliver the pending interrupt under a ticket (`maybe_quit`, the
     /// thread signal, the closing runtime), with the book closed.
     /// `Err(flow)` is the delivered signal; `Ok` carries the [`CallEnv`]
@@ -414,6 +419,7 @@ impl<S: OwnerSerial> VmPoll for OwnerPoll<S> {
             & (neovm_value::tagged::gc::MutatorEntry::POLL_SIGNAL_PENDING
                 | neovm_value::tagged::gc::MutatorEntry::POLL_CLOSING)
             != 0
+            || section.has_pending_quit_for_nmjit()
         {
             return Ok(NmjitPollStatus::Deopt);
         }

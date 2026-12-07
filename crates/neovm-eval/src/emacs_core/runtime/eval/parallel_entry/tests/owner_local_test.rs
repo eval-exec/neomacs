@@ -7183,3 +7183,454 @@ fn local_escape_stats_flushes_idempotently_into_turn_stats() {
     );
     assert_eq!(snap.unadmitted_callee_escapes, 1);
 }
+
+// ---------------------------------------------------------------------------
+// Step 11 P2a: Detached parallel-owner quit consumption & Condition 2 rows
+// (Lead #21549 Conditions 1 & 2, Peer #21554 Requirements 1-4)
+// ---------------------------------------------------------------------------
+
+/// Step 11 P2a (r6.1 A5 + Condition 1): a detached parallel owner running
+/// with `inhibit-quit = t` stays detached with ZERO serial escapes when 1 or 2
+/// `C-g` presses land, and atomically claims `ForceQuit` on the 3rd `C-g`,
+/// clearing `inhibit-quit` and signaling `(quit)`.
+#[test]
+fn p2a_detached_owner_inhibit_quit_zero_escapes_below_three_and_force_quits_on_third_cg() {
+    let mut ctx = with_prelude();
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (setq inhibit-quit t) (thread-last-error t) t)"
+        ),
+        "t"
+    );
+    let quit = ctx.quit_requested.clone();
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    let th_out = eval_printed(
+        &mut ctx,
+        "(progn
+           (setq p2a-th (neomacs-make-parallel-thread (symbol-function 'p4-spin) \"p2a-inhibit\"))
+           (neomacs-thread-parallel-p p2a-th))",
+    );
+    assert_eq!(th_out, "t");
+    // Deterministically wait until the detached parallel owner has entered its
+    // detached run (`serial_owner_runs_for_test` incremented) rather than using
+    // a fixed sleep (`#21794` F6).
+    let settle_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while super::owner_local::serial_owner_runs_for_test() <= runs_before {
+        assert!(
+            std::time::Instant::now() < settle_deadline,
+            "detached parallel owner never entered owner-local execution"
+        );
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    let stats_before = ctx.parallel_turn_stats_snapshot().unwrap();
+
+    // Raise 1st and 2nd C-g while Main is idle (`read_char_idle_state = true`)
+    // and owner is detached with inhibit-quit = t: wait until slow polls
+    // advance (proving the owner actively polled while C-g was pending), then
+    // verify 0 serial escapes.
+    ctx.set_read_char_idle_state(true);
+    let p1_before = super::owner_local::serial_owner_slow_polls_for_test();
+    quit.request();
+    let d1_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while super::owner_local::serial_owner_slow_polls_for_test() < p1_before + 4 {
+        assert!(
+            std::time::Instant::now() < d1_deadline,
+            "detached owner never polled after 1st C-g"
+        );
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    let p2_before = super::owner_local::serial_owner_slow_polls_for_test();
+    quit.request();
+    let d2_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while super::owner_local::serial_owner_slow_polls_for_test() < p2_before + 4 {
+        assert!(
+            std::time::Instant::now() < d2_deadline,
+            "detached owner never polled after 2nd C-g"
+        );
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    ctx.set_read_char_idle_state(false);
+    assert_eq!(eval_printed(&mut ctx, "(thread-live-p p2a-th)"), "t");
+
+    let stats_after_two = ctx.parallel_turn_stats_snapshot().unwrap();
+    assert_eq!(
+        stats_after_two.escapes - stats_before.escapes,
+        0,
+        "detached owner under inhibit-quit must incur 0 serial escapes on 1-2 C-g presses"
+    );
+    assert_eq!(
+        quit.owned_pending(),
+        2,
+        "1st and 2nd C-g presses must remain unconsumed while inhibited"
+    );
+
+    // 3rd C-g arrives from the input thread deterministically AFTER Main parks
+    // in `thread-join` (`!control.main_owns_keyboard_quit()`, zero `sleep(15ms)`,
+    // `#21794` F6): crosses exact count == 3 -> detached owner wins ForceQuit,
+    // sets active inhibit-quit value to nil, and signals (quit).
+    let control_bg = ctx.green_control();
+    let quit_bg = quit.clone();
+    let sender = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while control_bg.main_owns_keyboard_quit() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Main never entered thread-join wait"
+            );
+            std::thread::yield_now();
+        }
+        quit_bg.request();
+    });
+    let joined = eval_printed(
+        &mut ctx,
+        "(list (condition-case e (thread-join p2a-th) (error (list 'join-err e)))
+               (thread-last-error t)
+               (thread-live-p p2a-th))",
+    );
+    sender.join().unwrap();
+    assert_eq!(
+        joined, "(nil (quit) nil)",
+        "3rd C-g must break inhibit-quit via ForceQuit and signal (quit)"
+    );
+    assert_eq!(
+        eval_printed(&mut ctx, "inhibit-quit"),
+        "nil",
+        "ForceQuit must clear the owner's active (global) inhibit-quit binding"
+    );
+    quit.clear();
+    ctx.set_quit_flag_value(neovm_value::value::Value::NIL);
+    ctx.set_inhibit_quit_value(neovm_value::value::Value::NIL);
+    ctx.green_teardown();
+}
+
+/// Step 11 P2a (Lead #21549 Condition 2): Main sets global `inhibit-quit` to
+/// `nil` while a detached owner (with no local `let` binding) loops with a
+/// pending `C-g`. The owner MUST observe the global `setq` within a bounded
+/// number of polls and quit cleanly.
+#[test]
+fn p2a_condition2_main_global_setq_inhibit_quit_nil_quits_detached_owner_with_pending_cg() {
+    let mut ctx = with_prelude();
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (setq inhibit-quit t) (thread-last-error t) t)"
+        ),
+        "t"
+    );
+    let quit = ctx.quit_requested.clone();
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (setq p2a-c2-th (neomacs-make-parallel-thread (symbol-function 'p4-spin) \"p2a-c2-global\"))
+               (neomacs-thread-parallel-p p2a-c2-th))"
+        ),
+        "t"
+    );
+    let settle_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while super::owner_local::serial_owner_runs_for_test() <= runs_before {
+        assert!(
+            std::time::Instant::now() < settle_deadline,
+            "detached parallel owner never entered owner-local execution"
+        );
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    // Raise 1 C-g while global inhibit-quit is t and Main is idle: wait until
+    // slow polls advance, proving the owner actively polled and stayed alive.
+    ctx.set_read_char_idle_state(true);
+    let p_before = super::owner_local::serial_owner_slow_polls_for_test();
+    quit.request();
+    let d_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while super::owner_local::serial_owner_slow_polls_for_test() < p_before + 4 {
+        assert!(
+            std::time::Instant::now() < d_deadline,
+            "detached owner never polled after 1st C-g"
+        );
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    ctx.set_read_char_idle_state(false);
+    assert_eq!(eval_printed(&mut ctx, "(thread-live-p p2a-c2-th)"), "t");
+    assert_eq!(quit.owned_pending(), 1);
+
+    // Main executes global `(setq inhibit-quit nil)` (publishes GLOBAL_INHIBIT_QUIT=0
+    // with Release), then returns to the idle command loop (`read_char_idle_state=true`,
+    // releasing keyboard-quit ownership). The detached owner observes global
+    // `inhibit-quit == nil` on its next poll via `global_quit_flags` (`Acquire`),
+    // wins `QuitClaim::Normal`, takes its SerialTurn, and signals `(quit)`.
+    assert_eq!(eval_printed(&mut ctx, "(setq inhibit-quit nil)"), "nil");
+    ctx.set_read_char_idle_state(true);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while quit.owned_pending() != 0 && std::time::Instant::now() < deadline {
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    // Give the winner a slice to finish unwinding its SerialTurn.
+    ctx.green_fairness_slice(std::time::Duration::from_millis(20))
+        .expect("fairness slice");
+    ctx.set_read_char_idle_state(false);
+    assert_eq!(
+        quit.owned_pending(),
+        0,
+        "detached owner must consume the pending C-g promptly after global (setq inhibit-quit nil)"
+    );
+    let joined = eval_printed(
+        &mut ctx,
+        "(list (condition-case e (thread-join p2a-c2-th) (error (list 'join-err e)))
+               (thread-last-error t)
+               (thread-live-p p2a-c2-th))",
+    );
+    assert_eq!(
+        joined, "(nil (quit) nil)",
+        "global (setq inhibit-quit nil) on Main must let detached owner claim pending C-g and quit"
+    );
+    quit.clear();
+    ctx.set_quit_flag_value(neovm_value::value::Value::NIL);
+    ctx.set_inhibit_quit_value(neovm_value::value::Value::NIL);
+    ctx.green_teardown();
+}
+
+/// Step 11 P2a (Lead #21549 Condition 2 local-binding control):
+/// 1. A detached owner with a local binding (`make-local-variable 'inhibit-quit`
+///    = `t` in its buffer) MUST NOT quit when Main runs global `(set-default 'inhibit-quit nil)`
+///    with 1 pending `C-g` (`0` escapes on that `C-g`), and still breaks on 3rd `C-g`.
+/// 2. A Green thread with a per-thread `(let ((inhibit-quit t)) ...)` binding
+///    likewise ignores Main's global `(setq inhibit-quit nil)` (matching GNU `specbind`).
+#[test]
+fn p2a_condition2_local_let_and_buffer_local_inhibit_quit_immune_to_main_global_setq() {
+    let mut ctx = with_prelude();
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+
+    // Part 1: Detached parallel owner with buffer-local `inhibit-quit = t` in its own buffer.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (setq inhibit-quit t)
+               (thread-last-error t)
+               (fset 'p2a-enter-local-inhibit
+                     (lambda ()
+                       (set-buffer (get-buffer-create \" *p2a-local-inhibit*\"))
+                       (set (make-local-variable 'inhibit-quit) t)))
+               ;; Admitted bytecode: call `p2a-enter-local-inhibit` (escapes once to bind
+               ;; buffer-local `inhibit-quit` and detach with `QuitFlagBinding::Local(true)`),
+               ;; then spin 100% detached in `p4-spin`.
+               (fset 'p2a-local-inhibit-spin
+                     (p4-bc 0 '(192 32 136 193 32 135) [p2a-enter-local-inhibit p4-spin] 2))
+               (setq p2a-loc-th (neomacs-make-parallel-thread
+                                  (symbol-function 'p2a-local-inhibit-spin)
+                                  \"p2a-c2-local\"))
+               (list (neomacs-thread-parallel-p p2a-loc-th)
+                     (thread-live-p p2a-loc-th)))"
+        ),
+        "(t t)"
+    );
+    // Deterministically wait until `p2a-enter-local-inhibit` has run (creating
+    // the buffer-local `inhibit-quit = t` and detaching into `p4-spin`).
+    let settle_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while eval_printed(
+        &mut ctx,
+        "(and (get-buffer \" *p2a-local-inhibit*\")
+              (save-current-buffer
+                (set-buffer \" *p2a-local-inhibit*\")
+                (and (local-variable-p 'inhibit-quit) inhibit-quit)))",
+    ) != "t"
+    {
+        assert!(
+            std::time::Instant::now() < settle_deadline,
+            "local-inhibit detached owner never completed setup and entered detached loop"
+        );
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    let quit = ctx.quit_requested.clone();
+    // Main sets global default `inhibit-quit` to `nil` (publishes GLOBAL_INHIBIT_QUIT=0),
+    // then enters idle command loop (`read_char_idle_state = true`) and raises 1 C-g.
+    // The detached owner keeps `Local(true)`, stays alive, incurs 0 serial escapes,
+    // and leaves the 1 C-g unconsumed!
+    assert_eq!(
+        eval_printed(&mut ctx, "(set-default 'inhibit-quit nil)"),
+        "nil"
+    );
+    let stats_before = ctx.parallel_turn_stats_snapshot().unwrap();
+    let p_before = super::owner_local::serial_owner_slow_polls_for_test();
+    ctx.set_read_char_idle_state(true);
+    quit.request();
+    let d_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while super::owner_local::serial_owner_slow_polls_for_test() < p_before + 4 {
+        assert!(
+            std::time::Instant::now() < d_deadline,
+            "local-inhibit detached owner never polled after 1st C-g"
+        );
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    let stats_after = ctx.parallel_turn_stats_snapshot().unwrap();
+    assert_eq!(
+        stats_after.escapes - stats_before.escapes,
+        0,
+        "local inhibit-quit=t detached owner must incur 0 serial escapes on 1 C-g even when global inhibit-quit=nil"
+    );
+    assert_eq!(
+        quit.owned_pending(),
+        1,
+        "1st C-g must remain unconsumed while detached owner holds local inhibit-quit=t"
+    );
+
+    // Cleanly stop the detached local-inhibit owner via 2 more C-g presses
+    // (total = 3 -> ForceQuit) while Main remains idle in command loop.
+    quit.request_n(2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while quit.owned_pending() != 0 && std::time::Instant::now() < deadline {
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    ctx.green_fairness_slice(std::time::Duration::from_millis(20))
+        .expect("fairness slice");
+    ctx.set_read_char_idle_state(false);
+    assert_eq!(
+        quit.owned_pending(),
+        0,
+        "3rd C-g must be consumed by detached local-inhibit owner via ForceQuit"
+    );
+    let joined = eval_printed(
+        &mut ctx,
+        "(list (condition-case e (thread-join p2a-loc-th) (error (list 'join-err e)))
+               (thread-last-error t)
+               (thread-live-p p2a-loc-th))",
+    );
+    assert_eq!(joined, "(nil (quit) nil)");
+    quit.clear();
+    ctx.set_quit_flag_value(neovm_value::value::Value::NIL);
+    ctx.set_inhibit_quit_value(neovm_value::value::Value::NIL);
+    ctx.green_teardown();
+}
+
+/// Step 11 P2a (Lead #21549 Condition 2 per-thread `let` control):
+/// A Green thread with a per-thread `(let ((inhibit-quit t)) ...)` binding
+/// keeps its local `t` when Main runs global `(setq inhibit-quit nil)`
+/// (matching attested GNU 31.1 oracle `GNU_PLAIN=(t nil)`).
+#[test]
+fn p2a_condition2_per_thread_let_inhibit_quit_immune_to_main_global_setq() {
+    let mut ctx = with_prelude();
+    let let_isolated = eval_printed(
+        &mut ctx,
+        "(progn
+           (setq inhibit-quit t)
+           (setq p2a-let-ready nil)
+           (setq p2a-let-go nil)
+           (setq p2a-let-seen 'unset)
+           (setq p2a-let-th
+                 (make-thread
+                  (lambda ()
+                    (let ((inhibit-quit t))
+                      (setq p2a-let-ready t)
+                      (while (null p2a-let-go) (thread-yield))
+                      (setq p2a-let-seen inhibit-quit)))
+                  \"p2a-let-control\"))
+           (while (null p2a-let-ready) (thread-yield))
+           (setq inhibit-quit nil)
+           (setq p2a-let-go t)
+           (thread-join p2a-let-th)
+           (list p2a-let-seen inhibit-quit))",
+    );
+    assert_eq!(
+        let_isolated, "(t nil)",
+        "worker's per-thread (let ((inhibit-quit t))) must remain t when Main executes global (setq inhibit-quit nil)"
+    );
+    ctx.set_inhibit_quit_value(neovm_value::value::Value::NIL);
+    ctx.green_teardown();
+}
+
+/// Step 11 P2a (Condition 1 + Peer Req 4a end-to-end): two detached parallel
+/// owners looping concurrently when ONE `C-g` lands while Main is idle.
+/// Strictly ONE owner wins the single-claimant CAS and signals `(quit)`; the
+/// sibling remains alive until explicitly stopped with `thread-signal`.
+#[test]
+fn p2a_two_detached_owners_racing_one_cg_strictly_one_quits() {
+    let mut ctx = with_prelude();
+    let _serial = super::owner_local::ForceSerialOwnerForTest::arm();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn (setq inhibit-quit nil) (thread-last-error t) t)"
+        ),
+        "t"
+    );
+    let quit = ctx.quit_requested.clone();
+    let runs_before = super::owner_local::serial_owner_runs_for_test();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (setq p2a-w1 (neomacs-make-parallel-thread (symbol-function 'p4-spin) \"p2a-race-1\"))
+               (setq p2a-w2 (neomacs-make-parallel-thread (symbol-function 'p4-spin) \"p2a-race-2\"))
+               (list (neomacs-thread-parallel-p p2a-w1)
+                     (neomacs-thread-parallel-p p2a-w2)))"
+        ),
+        "(t t)"
+    );
+    let settle_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while super::owner_local::serial_owner_runs_for_test() < runs_before + 2 {
+        assert!(
+            std::time::Instant::now() < settle_deadline,
+            "both detached owners never entered owner-local execution"
+        );
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+
+    // Main enters idle command loop (`read_char_idle_state = true`) and ONE C-g
+    // arrives: strictly ONE detached owner wins `try_claim_quit` and signals `(quit)`,
+    // while the sibling stays alive!
+    ctx.set_read_char_idle_state(true);
+    quit.request();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while quit.owned_pending() != 0 && std::time::Instant::now() < deadline {
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    // Give both owners extra slices to confirm the winner exited and sibling did NOT quit.
+    for _ in 0..8 {
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+    ctx.set_read_char_idle_state(false);
+    assert_eq!(
+        quit.owned_pending(),
+        0,
+        "the single C-g must be fully consumed"
+    );
+    let live_after_one_cg = eval_printed(
+        &mut ctx,
+        "(list (thread-live-p p2a-w1) (thread-live-p p2a-w2))",
+    );
+    assert!(
+        live_after_one_cg == "(nil t)" || live_after_one_cg == "(t nil)",
+        "strictly ONE detached owner must quit on 1 C-g, sibling must stay alive; got {live_after_one_cg}"
+    );
+
+    // Cleanly stop the surviving sibling with `thread-signal` and join both.
+    let cleanup = eval_printed(
+        &mut ctx,
+        "(let ((inhibit-quit t))
+           (if (thread-live-p p2a-w1) (thread-signal p2a-w1 'error '(\"stop-sibling\")))
+           (if (thread-live-p p2a-w2) (thread-signal p2a-w2 'error '(\"stop-sibling\")))
+           (condition-case nil (thread-join p2a-w1) (error nil))
+           (condition-case nil (thread-join p2a-w2) (error nil))
+           (list (thread-live-p p2a-w1) (thread-live-p p2a-w2)))",
+    );
+    assert_eq!(cleanup, "(nil nil)");
+    quit.clear();
+    ctx.set_quit_flag_value(neovm_value::value::Value::NIL);
+    ctx.set_inhibit_quit_value(neovm_value::value::Value::NIL);
+    ctx.green_teardown();
+}

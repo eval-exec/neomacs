@@ -1111,6 +1111,184 @@ fn nmjit_poll_word_delivers_thread_signal_to_running_native_loop() {
     ctx.green_teardown();
 }
 
+/// `#21794` F5 regression row: `QuitRequest::request()` raises
+/// `MutatorEntry::POLL_QUIT_PENDING` on a parallel owner actively executing a
+/// compiled 20B-iter native `nmjit` loop (`s31-hot-loop 20000000000`) while
+/// Main is parked in `(thread-join ...)`, causing prompt clean deopt and
+/// `(quit)` delivery well under 2 seconds (RED before F5 because `request_n`
+/// never raised `poll_word` and the 20B-iter compiled loop ignored `C-g`).
+#[test]
+fn p2a_f5_nmjit_poll_word_delivers_cg_to_running_native_loop() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, R1_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+    assert_eq!(eval_printed(&mut ctx, "(s31-hot-loop 100)"), "4950");
+
+    let nmjit_entered_before =
+        crate::emacs_core::eval::parallel_entry::owner_local::owner_nmjit_entered_for_test();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (setq inhibit-quit nil)
+               (thread-last-error t)
+               (setq p2a-f5-mx (make-mutex \"p2a-f5-mx\"))
+               (setq p2a-f5-cv (make-condition-variable p2a-f5-mx \"p2a-f5-cv\"))
+               (setq p2a-f5-entered nil)
+               (fset 'p2a-f5-ready
+                     (lambda ()
+                       (mutex-lock p2a-f5-mx)
+                       (setq p2a-f5-entered t)
+                       (condition-notify p2a-f5-cv)
+                       (mutex-unlock p2a-f5-mx)))
+               (let ((worker-fn (s31-bc 0 '(192 32 136 193 194 33 135)
+                                        [p2a-f5-ready s31-hot-loop 20000000000] 4)))
+                 (mutex-lock p2a-f5-mx)
+                 (setq p2a-f5-th (neomacs-make-parallel-thread worker-fn \"p2a-f5-nmjit\"))
+                 (while (null p2a-f5-entered)
+                   (condition-wait p2a-f5-cv))
+                 (mutex-unlock p2a-f5-mx))
+               (neomacs-thread-parallel-p p2a-f5-th))",
+        ),
+        "t"
+    );
+
+    // Deterministically wait until the worker has ACTUALLY entered compiled
+    // `nmjit` execution (`owner_nmjit_entered_for_test` incremented; zero
+    // `sleep-for`, `#21864` item 2) AND Main has parked in `thread-join`.
+    let enter_deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while crate::emacs_core::eval::parallel_entry::owner_local::owner_nmjit_entered_for_test()
+        <= nmjit_entered_before
+    {
+        assert!(
+            std::time::Instant::now() < enter_deadline,
+            "worker never entered compiled nmjit native loop"
+        );
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+
+    let control = ctx.green_control();
+    let quit_bg = ctx.quit_requested.clone();
+    let sender = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while control.main_owns_keyboard_quit() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Main never entered thread-join wait"
+            );
+            std::thread::yield_now();
+        }
+        quit_bg.request();
+    });
+
+    let t0 = std::time::Instant::now();
+    let out = eval_printed(
+        &mut ctx,
+        "(list (condition-case e (thread-join p2a-f5-th) (error (list 'err e)))
+               (thread-last-error t)
+               (thread-live-p p2a-f5-th))",
+    );
+    let elapsed = t0.elapsed();
+    sender.join().unwrap();
+    assert_eq!(
+        out, "(nil (quit) nil)",
+        "F5: C-g must deopt the running 20B-iter compiled nmjit loop and signal (quit)"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "POLL_QUIT_PENDING must interrupt the 20B-iter native loop promptly, took {elapsed:?}"
+    );
+    ctx.quit_requested.clear();
+    ctx.set_quit_flag_value(neovm_value::value::Value::NIL);
+    ctx.green_teardown();
+}
+
+/// `#21864` finding 1 (MEDIUM): when `owner_try_nmjit` declines (`None`) and a
+/// stop (`POLL_STOP_REQUESTED`) lands before the interpreted child frame is
+/// entered, `bytecode/vm.rs` MUST drop the unrooted `PreparedInterpreterCall`
+/// and rewind `pc_local` to `Op::Call` so `poll_quit!` runs first and function
+/// resolution reruns afterwards (matching GNU `Bcall`).
+///
+/// Reproducer: owner calls `p2a-i1-target` (initial admitted non-looping
+/// bytecode `v1` returning `111`, declined by `nmjit`). While the owner pauses
+/// right after `owner_try_nmjit` returns `None`, Main executes `(fset
+/// 'p2a-i1-target v2)` (returning `222`, dropping the only obarray reference
+/// to `v1`) followed by repeated `(garbage-collect)` cycles (raising
+/// `POLL_STOP_REQUESTED` and collecting unreferenced `v1`). The owner must
+/// rewind, park safely for GC with zero freed-object access, re-resolve
+/// `p2a-i1-target`, and return `222` (NOT stale `111`).
+#[test]
+fn p2a_delta1_nmjit_decline_rewind_picks_up_fset_after_gc_stop() {
+    let mut ctx = green_context();
+    assert_eq!(eval_printed(&mut ctx, R1_PRELUDE), "t");
+    ctx.ensure_live_parallel_era().unwrap();
+
+    // Non-looping admitted bytecode `v1` -> 111 (declined by loop-only nmjit)
+    // and replacement `v2` -> 222.
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (fset 'p2a-i1-target (s31-bc 0 '(192 135) [111] 2))
+               (fset 'p2a-i1-v2     (s31-bc 0 '(192 135) [222] 2))
+               (setq p2a-i1-caller  (s31-bc 0 '(192 32 135) [p2a-i1-target] 2))
+               ;; Warm target admission before spawning so first call hits nmjit decline cleanly.
+               (list (p2a-i1-target) (p2a-i1-v2)))",
+        ),
+        "(111 222)"
+    );
+
+    let park =
+        crate::emacs_core::eval::parallel_entry::owner_local::AfterOwnerNmjitNoneParkForTest::arm();
+    assert_eq!(
+        eval_printed(
+            &mut ctx,
+            "(progn
+               (setq p2a-i1-th (neomacs-make-parallel-thread p2a-i1-caller \"p2a-delta1\"))
+               (neomacs-thread-parallel-p p2a-i1-th))"
+        ),
+        "t"
+    );
+
+    // Wait deterministically until the parallel owner has resolved `v1`,
+    // entered `owner_try_nmjit`, received `None` (decline), and paused right
+    // before the post-deopt rewind check.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !park.is_parked() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "owner never reached post-nmjit-None fence"
+        );
+        ctx.green_fairness_slice(std::time::Duration::from_millis(5))
+            .expect("fairness slice");
+    }
+
+    // Main replaces `p2a-i1-target` with `v2` (dropping `v1`'s obarray ref)
+    // and runs repeated full GC cycles (raising `POLL_STOP_REQUESTED` on the
+    // owner, releasing the fence into the rewind -> `poll_quit!` GC stop, and
+    // collecting unreferenced `v1` under allocation churn).
+    let res = eval_printed(
+        &mut ctx,
+        "(progn
+           (fset 'p2a-i1-target (symbol-function 'p2a-i1-v2))
+           (let ((outer 0))
+             (while (< outer 3)
+               (let ((junk nil) (i 0))
+                 (while (< i 200)
+                   (setq junk (cons i junk) i (+ i 1))))
+               (garbage-collect)
+               (setq outer (+ outer 1))))
+           (thread-join p2a-i1-th))",
+    );
+    drop(park);
+    assert_eq!(
+        res, "222",
+        "#21864 finding 1: post-nmjit-decline rewind must drop stale PreparedInterpreterCall, park safely for GC, and resolve new fset definition (222)"
+    );
+    ctx.green_teardown();
+}
+
 /// Ring waiter (#20466) regression row: a parallel owner parked on a stop
 /// must not cost Main its turns. A worker in a long compiled native loop
 /// parks on every stop the keeper takes for Main. When that park was a
