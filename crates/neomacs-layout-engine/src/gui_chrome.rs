@@ -300,6 +300,10 @@ pub(crate) enum MenuHeadingMetrics<'a> {
     Cells(f32),
 }
 
+#[cfg(test)]
+pub(crate) static GUI_MENU_HEADING_SHAPES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 impl MenuHeadingMetrics<'_> {
     fn measure(&mut self, text: &str) -> MenuHeadingText {
         match self {
@@ -307,6 +311,8 @@ impl MenuHeadingMetrics<'_> {
                 width: text.chars().count() as f32 * *width,
             },
             Self::Pixels { service, face } => {
+                #[cfg(test)]
+                GUI_MENU_HEADING_SHAPES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let selection = face.font_selection();
                 let (glyphs, fonts) = service
                     .resolved_glyphs_for_realized_face_cluster(text, selection)

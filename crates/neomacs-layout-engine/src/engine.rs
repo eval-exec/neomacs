@@ -1091,6 +1091,38 @@ pub struct LayoutEngine {
     /// the items an earlier pass collected instead of re-running `:enable`
     /// forms (C4b-redisplay R2, audit §3a).
     bar_item_caches: BarItemCaches,
+    /// Cached shaped GUI/TTY menu-bar content for steady-state frames where
+    /// items, dimensions, face styling, and font-resolution stamps are unchanged.
+    cached_gui_menu_bar: Option<(
+        CachedGuiMenuBarKey,
+        neomacs_display_protocol::frame_chrome::MenuBarContent,
+    )>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct CachedGuiMenuBarKey {
+    items: Vec<neomacs_display_protocol::MenuBarItem>,
+    width_bits: u32,
+    height_bits: u32,
+    h_padding_bits: u32,
+    fg_pixel: u32,
+    bg_pixel: u32,
+    terminal_style: neomacs_display_protocol::frame_chrome::TerminalMenuBarStyle,
+    window_system: bool,
+    char_width_bits: u32,
+    font_family: String,
+    font_foundry: Option<String>,
+    font_weight: u16,
+    font_slant: neovm_core::face::FontSlant,
+    font_width: neovm_core::face::FontWidth,
+    font_size_bits: u32,
+    font_stamp: Option<(
+        neomacs_display_protocol::font::FontCatalogGeneration,
+        Option<neomacs_display_protocol::DesktopFontRenderOptions>,
+        u64,
+        u32,
+        u64,
+    )>,
 }
 
 /// Ownership of the numeric body observation's read journal.
@@ -2003,6 +2035,8 @@ impl LayoutEngine {
         self.scroll_coverage.cancel();
         self.retained_window_chrome_metrics.clear();
         self.last_frame_display_state = None;
+        self.retained_frame_body_fonts = None;
+        self.cached_gui_menu_bar = None;
         self.scroll_preview_coverage.clear();
         self.auxiliary_base = None;
         for retained in self.retained_by_frame.values_mut() {
@@ -2317,6 +2351,7 @@ impl LayoutEngine {
             overlay_source_override: None,
             pass_records: crate::pass_records::PassRecords::default(),
             bar_item_caches: BarItemCaches::default(),
+            cached_gui_menu_bar: None,
         }
     }
 
@@ -2375,6 +2410,7 @@ impl LayoutEngine {
             overlay_source_override: None,
             pass_records: crate::pass_records::PassRecords::default(),
             bar_item_caches: BarItemCaches::default(),
+            cached_gui_menu_bar: None,
         }
     }
 
@@ -3609,7 +3645,7 @@ impl LayoutEngine {
                 // that, so the cursor-only replay reuses every row.
                 if params.is_minibuffer() {
                     let cursor_only = if crate::incremental_layout::mini_window_still_enabled() {
-                        self.build_cursor_only_replay(frame_id, params, *layout_box, evaluator)
+                        self.build_cursor_only_replay(frame_id, params, key, evaluator)
                     } else {
                         None
                     };
@@ -3626,7 +3662,7 @@ impl LayoutEngine {
                     continue;
                 }
                 let cursor_only =
-                    self.build_cursor_only_replay(frame_id, params, *layout_box, evaluator);
+                    self.build_cursor_only_replay(frame_id, params, key, evaluator);
                 let wid = DisplayWindowId::new(params.window_id);
                 let core_wid = neovm_core::window::WindowId(params.window_id as u64);
                 let buf_id = neovm_core::buffer::BufferId(params.buffer_id);
@@ -3732,10 +3768,10 @@ impl LayoutEngine {
 
                 let mut is_edit = false;
                 let mut scroll = if cursor_only.is_none() {
-                    if let Some(scroll) = self.build_scroll_replay(params, *layout_box, evaluator) {
+                    if let Some(scroll) = self.build_scroll_replay(params, key, evaluator) {
                         Some(scroll)
                     } else if let Some(edit) =
-                        self.build_edit_replay(frame_id, params, *layout_box, evaluator)
+                        self.build_edit_replay(frame_id, params, key, evaluator)
                     {
                         is_edit = true;
                         Some(edit)
@@ -4065,6 +4101,7 @@ impl LayoutEngine {
                 window_params_list.len()
             );
 
+            let tab_bar_ran = tab_bar_render.is_some();
             // --- Phase B (per-window layout; single-threaded today) ---
             for (window_index, (planned_params, mut plan)) in
                 window_params_list.iter().zip(window_plans).enumerate()
@@ -4090,42 +4127,66 @@ impl LayoutEngine {
                 // only projection is O(tree depth); a full-frame bridge walk
                 // here would be O(windows) per leaf. Synchronous queries have
                 // no earlier leaves and retain their exact-start projection.
+                // When window 0 runs with no tab-bar Lisp having executed since
+                // Phase A, its Phase-A projection and `RetainedWindowKey` are
+                // already live.
+                let mut live_key_from_phase_a = false;
                 if query_window.is_none() {
-                    let Some(current) = collect_live_window_layout_inputs(
-                        evaluator,
-                        frame_id,
-                        window_id,
-                        window_path,
-                        default_metrics.map(|metrics| metrics.ascent),
-                        self.font_sizing,
-                        &window_chrome_metrics,
-                        layout_walk_purpose,
-                        face_resolver.gui_distant_cache(),
-                    ) else {
-                        let request = FrameRelayoutRequest::LogicalInputsChanged {
-                            window_id: DisplayWindowId::new(planned_params.window_id),
+                    if window_index == 0 && !tab_bar_ran {
+                        if minibuffer_measurement_needs_begv
+                            && matches!(
+                                window_position_publication(
+                                    evaluator,
+                                    &live_inputs.window,
+                                    layout_walk_purpose,
+                                    live_inputs.source,
+                                ),
+                                WindowPositionPublication::RedisplayMinibufferMeasurement
+                            )
+                        {
+                            live_inputs.window.window_start = live_inputs.window.buffer_begv;
+                            live_inputs.window.previous_visible_end = None;
+                            live_inputs.window.force_start = false;
+                        } else {
+                            live_key_from_phase_a = true;
+                        }
+                    } else {
+                        let Some(current) = collect_live_window_layout_inputs(
+                            evaluator,
+                            frame_id,
+                            window_id,
+                            window_path,
+                            default_metrics.map(|metrics| metrics.ascent),
+                            self.font_sizing,
+                            &window_chrome_metrics,
+                            layout_walk_purpose,
+                            face_resolver.gui_distant_cache(),
+                        ) else {
+                            let request = FrameRelayoutRequest::LogicalInputsChanged {
+                                window_id: DisplayWindowId::new(planned_params.window_id),
+                            };
+                            request_frame_relayout!('frame_layout, request);
                         };
-                        request_frame_relayout!('frame_layout, request);
-                    };
-                    live_inputs = current;
-                    // GNU's preliminary resize-mini-window walk intentionally
-                    // measures from BEGV. Reapply that typed projection only
-                    // after classifying the freshly recollected leaf, so Lisp
-                    // from an earlier sibling can turn measurement on or off.
-                    if minibuffer_measurement_needs_begv
-                        && matches!(
-                            window_position_publication(
-                                evaluator,
-                                &live_inputs.window,
-                                layout_walk_purpose,
-                                live_inputs.source,
-                            ),
-                            WindowPositionPublication::RedisplayMinibufferMeasurement
-                        )
-                    {
-                        live_inputs.window.window_start = live_inputs.window.buffer_begv;
-                        live_inputs.window.previous_visible_end = None;
-                        live_inputs.window.force_start = false;
+                        live_inputs = current;
+                        // GNU's preliminary resize-mini-window walk intentionally
+                        // measures from BEGV. Reapply that typed projection only
+                        // after classifying the freshly recollected leaf, so Lisp
+                        // from an earlier sibling can turn measurement on or off.
+                        if minibuffer_measurement_needs_begv
+                            && matches!(
+                                window_position_publication(
+                                    evaluator,
+                                    &live_inputs.window,
+                                    layout_walk_purpose,
+                                    live_inputs.source,
+                                ),
+                                WindowPositionPublication::RedisplayMinibufferMeasurement
+                            )
+                        {
+                            live_inputs.window.window_start = live_inputs.window.buffer_begv;
+                            live_inputs.window.previous_visible_end = None;
+                            live_inputs.window.force_start = false;
+                        }
                     }
                 }
                 let mut position_publication = window_position_publication(
@@ -4161,8 +4222,27 @@ impl LayoutEngine {
                         settle_no_safe: false,
                     };
                 }
-                let live_key =
-                    RetainedWindowKey::from_params(&live_inputs.window, layout_box, evaluator);
+                let live_key = if live_key_from_phase_a {
+                    #[cfg(debug_assertions)]
+                    {
+                        let fresh_key = RetainedWindowKey::from_params_uncounted(
+                            &live_inputs.window,
+                            layout_box,
+                            evaluator,
+                        );
+                        debug_assert!(
+                            retained_keys[window_index]
+                                .1
+                                .same_inputs_for_debug_assert(&fresh_key),
+                            "window-0 Phase-A retained key diverged from live inputs:\n  phase_a={:?}\n  fresh={:?}",
+                            retained_keys[window_index].1,
+                            fresh_key,
+                        );
+                    }
+                    retained_keys[window_index].1.clone()
+                } else {
+                    RetainedWindowKey::from_params(&live_inputs.window, layout_box, evaluator)
+                };
                 if let Some(skip) = plan.gnu_skip.take() {
                     let live_buf_id = neovm_core::buffer::BufferId(live_inputs.window.buffer_id);
                     let retained_layout_box = WindowLayoutBox::resolve(
@@ -4473,6 +4553,7 @@ impl LayoutEngine {
                 let mut cursor_only_replay = plan.cursor_only.take();
                 let mut scroll_replay = plan.scroll.take();
                 let mut is_edit = plan.is_edit;
+                let mut precomputed_leaf_key = Some(live_key);
                 let mut tall_point_row_temp_scroll_step = plan.tall_point_row_temp_scroll_step;
                 let mut tall_point_row_settled = false;
                 let mut tall_point_row_initial_extra: i64 = 0;
@@ -4568,6 +4649,7 @@ impl LayoutEngine {
                         allow_prepass_recollect,
                         capture_chrome_for_exhaustion,
                         &mut prepass_recollect,
+                        precomputed_leaf_key.take(),
                     );
                     // Every in-leaf continuation passes this boundary, including
                     // implicit loop re-entry after Retry/Effect. The closed row
@@ -4617,8 +4699,14 @@ impl LayoutEngine {
                                 retry.viewport_resolution,
                                 ViewportResolutionPhase::Commit(_)
                             ) && retry.params.window_start != live_inputs.window.window_start
-                                && let Some(replay) =
-                                    self.build_scroll_replay(&retry.params, layout_box, evaluator)
+                                && let Some(replay) = {
+                                    let retry_key = RetainedWindowKey::from_params(
+                                        &retry.params,
+                                        layout_box,
+                                        evaluator,
+                                    );
+                                    self.build_scroll_replay(&retry.params, &retry_key, evaluator)
+                                }
                             {
                                 // Edit retries must stay within their Phase A
                                 // admission union. Other continuations reuse the
@@ -5557,28 +5645,7 @@ impl LayoutEngine {
                         } else {
                             frame_params.char_width * 0.5
                         };
-                        let mut metrics =
-                            match (window_system.is_some(), self.font_metrics.as_mut()) {
-                                (true, Some(service)) => {
-                                    crate::gui_chrome::MenuHeadingMetrics::Pixels {
-                                        service,
-                                        face: &face,
-                                    }
-                                }
-                                _ => crate::gui_chrome::MenuHeadingMetrics::Cells(
-                                    frame_params.char_width,
-                                ),
-                            };
-                        let content = layout_gui_menu_bar_content(
-                            menu_items.clone(),
-                            frame_params.width,
-                            frame_params.menu_bar_height,
-                            &mut metrics,
-                            menu_h_padding,
-                            pixel_to_color(face.fg),
-                            pixel_to_color(face.bg),
-                        )
-                        .with_terminal_style(TerminalMenuBarStyle {
+                        let terminal_style = TerminalMenuBarStyle {
                             fg: (!terminal_face.use_default_foreground)
                                 .then_some(terminal_face.terminal_fg)
                                 .flatten(),
@@ -5587,7 +5654,59 @@ impl LayoutEngine {
                                 .flatten(),
                             bold: terminal_face.font_weight >= 600,
                             inverse: terminal_face.terminal_inverse_video,
-                        });
+                        };
+                        let cache_key = CachedGuiMenuBarKey {
+                            items: menu_items.clone(),
+                            width_bits: frame_params.width.to_bits(),
+                            height_bits: frame_params.menu_bar_height.to_bits(),
+                            h_padding_bits: menu_h_padding.to_bits(),
+                            fg_pixel: face.fg,
+                            bg_pixel: face.bg,
+                            terminal_style,
+                            window_system: window_system.is_some(),
+                            char_width_bits: frame_params.char_width.to_bits(),
+                            font_family: face.font_family.as_ref().to_string(),
+                            font_foundry: face.font_foundry.as_deref().map(str::to_string),
+                            font_weight: face.font_weight,
+                            font_slant: face.font_slant,
+                            font_width: face.font_width,
+                            font_size_bits: face.font_size.to_bits(),
+                            font_stamp: self
+                                .font_metrics
+                                .as_ref()
+                                .map(FontMetricsService::font_resolution_stamp),
+                        };
+                        let content = if let Some((cached_key, cached_content)) =
+                            self.cached_gui_menu_bar.as_ref()
+                            && *cached_key == cache_key
+                        {
+                            cached_content.clone()
+                        } else {
+                            let mut metrics =
+                                match (window_system.is_some(), self.font_metrics.as_mut()) {
+                                    (true, Some(service)) => {
+                                        crate::gui_chrome::MenuHeadingMetrics::Pixels {
+                                            service,
+                                            face: &face,
+                                        }
+                                    }
+                                    _ => crate::gui_chrome::MenuHeadingMetrics::Cells(
+                                        frame_params.char_width,
+                                    ),
+                                };
+                            let built = layout_gui_menu_bar_content(
+                                menu_items.clone(),
+                                frame_params.width,
+                                frame_params.menu_bar_height,
+                                &mut metrics,
+                                menu_h_padding,
+                                pixel_to_color(face.fg),
+                                pixel_to_color(face.bg),
+                            )
+                            .with_terminal_style(terminal_style);
+                            self.cached_gui_menu_bar = Some((cache_key, built.clone()));
+                            built
+                        };
                         self.frame_output
                             .add_frame_chrome_band(ChromeBandRequest::new(
                                 ProtocolFrameChromeKind::MenuBar,
@@ -7192,7 +7311,7 @@ impl LayoutEngine {
         &self,
         frame_id: neovm_core::window::FrameId,
         params: &WindowParams,
-        layout_box: WindowLayoutBox,
+        curr_key: &RetainedWindowKey,
         evaluator: &neovm_core::emacs_core::Context,
     ) -> Option<CursorOnlyReplay> {
         // The cursor-only fast path applies to ANY window. The render cursor branch
@@ -7221,7 +7340,6 @@ impl LayoutEngine {
         {
             return None;
         }
-        let curr_key = RetainedWindowKey::from_params(params, layout_box, evaluator);
         let live_buffer = if prev.key.point != curr_key.point {
             evaluator
                 .buffer_manager()
@@ -7241,7 +7359,7 @@ impl LayoutEngine {
         {
             return None;
         }
-        let replay = prev.cursor_only_replay_with_forced_start(&curr_key, false, live_buffer);
+        let replay = prev.cursor_only_replay_with_forced_start(curr_key, false, live_buffer);
         let mut replay = match replay {
             Ok(replay) => replay,
             Err(reason) => {
@@ -7253,7 +7371,7 @@ impl LayoutEngine {
                     window = params.window_id,
                     validity = ?prev.validity,
                     ?reason,
-                    differing = ?prev.key.differing_fields(&curr_key),
+                    differing = ?prev.key.differing_fields(curr_key),
                     "cursor-only declined by the retained matrix"
                 );
                 return None;
@@ -7280,7 +7398,7 @@ impl LayoutEngine {
     fn build_scroll_replay(
         &self,
         params: &WindowParams,
-        layout_box: WindowLayoutBox,
+        curr_key: &RetainedWindowKey,
         evaluator: &neovm_core::emacs_core::Context,
     ) -> Option<ScrollReplay> {
         if !params.selected {
@@ -7288,10 +7406,9 @@ impl LayoutEngine {
         }
         let window_id = DisplayWindowId::new(params.window_id);
         let prev = self.retained_window_matrices.get(&window_id)?;
-        let curr_key = RetainedWindowKey::from_params(params, layout_box, evaluator);
         if curr_key.window_start < prev.key.window_start
             && (!crate::incremental_layout::edit_sync::scroll_back_enabled()
-                || !Self::small_backward_scroll(prev, &curr_key, evaluator))
+                || !Self::small_backward_scroll(prev, curr_key, evaluator))
         {
             return None;
         }
@@ -7302,11 +7419,11 @@ impl LayoutEngine {
         // `chrome` at `None` is that decision. (GNU agrees from the other side —
         // its scroll commands all call `wset_update_mode_line`, window.c:6279,
         // 6418, 6603, 6864.)
-        let mut replay = prev.scroll_replay(&curr_key).or_else(|| {
+        let mut replay = prev.scroll_replay(curr_key).or_else(|| {
             use crate::incremental_layout::edit_sync::{self, EditSyncMode};
             if !self.allow_below_reuse
                 || edit_sync::edit_sync_mode() != EditSyncMode::Sync
-                || !edit_sync::sync_layout_conditions(&curr_key, params.scroll_margin)
+                || !edit_sync::sync_layout_conditions(curr_key, params.scroll_margin)
             {
                 return None;
             }
@@ -7322,7 +7439,7 @@ impl LayoutEngine {
             ) {
                 return None;
             }
-            prev.face_overlay_scroll_replay(&curr_key)
+            prev.face_overlay_scroll_replay(curr_key)
         })?;
         // P3.5 E2: the scrolled chrome is evaluated; it may still render the
         // string it showed (the `%p` of a long buffer rarely moves).
@@ -7421,7 +7538,7 @@ impl LayoutEngine {
         &self,
         frame_id: neovm_core::window::FrameId,
         params: &WindowParams,
-        layout_box: WindowLayoutBox,
+        curr_key: &RetainedWindowKey,
         evaluator: &neovm_core::emacs_core::Context,
     ) -> Option<ScrollReplay> {
         use crate::incremental_layout::edit_sync::{self, BelowReuse, EditSyncMode};
@@ -7438,7 +7555,6 @@ impl LayoutEngine {
         // cursor in from the retained matrix.
         let window_id = DisplayWindowId::new(params.window_id);
         let prev = self.retained_window_matrices.get(&window_id)?;
-        let curr_key = RetainedWindowKey::from_params(params, layout_box, evaluator);
         let buffer = evaluator
             .buffer_manager()
             .get(neovm_core::buffer::BufferId(params.buffer_id))?;
@@ -7461,7 +7577,7 @@ impl LayoutEngine {
             if !self.allow_below_reuse
                 // The process-wide sync switch also governs this replay.
                 || edit_sync::edit_sync_mode() != EditSyncMode::Sync
-                || !edit_sync::sync_layout_conditions(&curr_key, params.scroll_margin)
+                || !edit_sync::sync_layout_conditions(curr_key, params.scroll_margin)
                 // An alias can give an ordinary face overlay a structural
                 // meaning (for example, a display-property fallback).
                 || !crate::incremental_layout::face_overlay_aliases_supported(
@@ -7474,7 +7590,7 @@ impl LayoutEngine {
             {
                 return None;
             }
-            let mut replay = prev.face_overlay_replay(&curr_key)?;
+            let mut replay = prev.face_overlay_replay(curr_key)?;
             // Keep evaluating mode-line Lisp. Reuse its glyphs only when the
             // existing chrome memo proves that its freshly evaluated output
             // and rendering inputs are identical.
@@ -7494,7 +7610,7 @@ impl LayoutEngine {
         else {
             tracing::debug!(
                 window = params.window_id,
-                differing = ?prev.key.differing_fields(&curr_key),
+                differing = ?prev.key.differing_fields(curr_key),
                 "edit replay declined: no keystroke damage span this frame"
             );
             return None;
@@ -7548,13 +7664,13 @@ impl LayoutEngine {
             && self.allow_below_reuse
             && edit_sync::edit_sync_mode() == EditSyncMode::Sync
             && !edit_sync::prove_first_enabled()
-            && edit_sync::sync_allowed(&curr_key, params.scroll_margin, buffer)
+            && edit_sync::sync_allowed(curr_key, params.scroll_margin, buffer)
         {
             #[cfg(test)]
             crate::incremental_layout::lazy_proof_test_support::note_lazy_entry();
             let mut observed_newlines = None;
             let mut observed_safe = None;
-            let replay = prev.edit_replay_sync_lazy(&curr_key, positions, || {
+            let replay = prev.edit_replay_sync_lazy(curr_key, positions, || {
                 #[cfg(test)]
                 crate::incremental_layout::lazy_proof_test_support::note_source_proof();
                 let simple = proof_scan_allowed
@@ -7662,7 +7778,7 @@ impl LayoutEngine {
             // when no row below can be synchronized with.
             let below = if self.allow_below_reuse
                 && edit_sync::edit_sync_mode() == EditSyncMode::Sync
-                && edit_sync::sync_allowed(&curr_key, params.scroll_margin, buffer)
+                && edit_sync::sync_allowed(curr_key, params.scroll_margin, buffer)
             {
                 BelowReuse::Sync {
                     prove_fallback: span_structure_safe,
@@ -7683,7 +7799,7 @@ impl LayoutEngine {
                 }
             ) && edit_sync::prove_first_enabled()
             {
-                match prev.edit_replay_with(&curr_key, damage, BelowReuse::Prove) {
+                match prev.edit_replay_with(curr_key, damage, BelowReuse::Prove) {
                     Some(proved)
                         if proved.bound_walk
                             && proved.expected_walk.is_some()
@@ -7696,11 +7812,11 @@ impl LayoutEngine {
                     _ => {
                         #[cfg(test)]
                         edit_sync::note_prove_first_for_test(false);
-                        prev.edit_replay_with(&curr_key, damage, below)
+                        prev.edit_replay_with(curr_key, damage, below)
                     }
                 }
             } else {
-                prev.edit_replay_with(&curr_key, damage, below)
+                prev.edit_replay_with(curr_key, damage, below)
             };
             (replay, Some(span_newlines), Some(span_structure_safe))
         };
@@ -7715,7 +7831,7 @@ impl LayoutEngine {
                     .collect();
                 tracing::debug!(
                     window = params.window_id,
-                    differing = ?prev.key.differing_fields(&curr_key),
+                    differing = ?prev.key.differing_fields(curr_key),
                     validity = ?prev.validity,
                     vscroll = curr_key.vscroll,
                     dirty_start,
@@ -7768,7 +7884,7 @@ impl LayoutEngine {
                 .gnu_edit_chrome_decision(
                     frame_id,
                     prev,
-                    &curr_key,
+                    curr_key,
                     &mut replay,
                     params,
                     evaluator,
@@ -8227,6 +8343,7 @@ impl LayoutEngine {
         allow_prepass_recollect: bool,
         capture_chrome_for_exhaustion: bool,
         prepass_recollect: &mut PrepassRecollectState,
+        precomputed_key: Option<RetainedWindowKey>,
     ) -> LeafLayoutAttempt {
         // A row walk may finish before coverage, freshness or viewport checks
         // reject it. Keep its sole snapshot local until Completed transfers it
@@ -9116,7 +9233,17 @@ impl LayoutEngine {
                 return LeafLayoutAttempt::LogicalInputsChanged;
             }
         };
-        let produced_key = RetainedWindowKey::from_params(params, *layout_box, evaluator);
+        let produced_key = if let Some(key) = precomputed_key
+            && cursor_only_replay.is_some()
+            && fontification_outcome
+                == neovm_core::emacs_core::xdisp::RedisplayFontificationOutcome::Unchanged
+            && display_when_reuse != DisplayWhenPrewalkReuse::None
+            && resolved_window_start.get() == params.window_start
+        {
+            key
+        } else {
+            RetainedWindowKey::from_params(params, *layout_box, evaluator)
+        };
         let produced_modiff = evaluator
             .buffer_manager()
             .get(buf_id)

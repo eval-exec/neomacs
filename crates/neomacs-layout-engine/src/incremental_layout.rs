@@ -33,6 +33,10 @@ use neovm_core::buffer::{Buffer, position::LispCharPos1};
 use neovm_core::window::display::WindowDisplayContextExt;
 use neovm_core::window::{DisplayPointSnapshot, DisplayRowSnapshot};
 
+#[cfg(test)]
+pub(crate) static RETAINED_WINDOW_KEY_BUILDS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 pub(crate) mod chrome_memo;
 pub(crate) mod edit_sync;
 pub(crate) mod mode_line_gate;
@@ -321,11 +325,47 @@ impl RetainedWindowKey {
         Self::cursor_only_eligible(previous, &placed)
     }
 
+    /// Structural equality for debug assertions, treating two
+    /// `DisplayVarFingerprint::Uncacheable` fields as matching (their normal
+    /// `PartialEq` intentionally fails closed so uncacheable buffers never hit).
+    #[cfg(debug_assertions)]
+    pub(crate) fn same_inputs_for_debug_assert(&self, other: &Self) -> bool {
+        use neovm_core::window::DisplayVarFingerprint;
+        let same_fp = |a: DisplayVarFingerprint, b: DisplayVarFingerprint| match (a, b) {
+            (DisplayVarFingerprint::Uncacheable, DisplayVarFingerprint::Uncacheable) => true,
+            _ => a == b,
+        };
+        if !same_fp(self.display_vars, other.display_vars)
+            || !same_fp(self.window_display_table, other.window_display_table)
+        {
+            return false;
+        }
+        let mut lhs = self.clone();
+        let mut rhs = other.clone();
+        lhs.display_vars = DisplayVarFingerprint::Cached(0);
+        rhs.display_vars = DisplayVarFingerprint::Cached(0);
+        lhs.window_display_table = DisplayVarFingerprint::Cached(0);
+        rhs.window_display_table = DisplayVarFingerprint::Cached(0);
+        lhs == rhs
+    }
+
     /// Snapshot the layout inputs from the resolved window params for this pass,
     /// reading the per-buffer invalidation ticks + global face counter from the
     /// evaluator. A missing buffer falls back to zero ticks (it will not match a
     /// real retained key, so it harmlessly forces a full rebuild).
     pub(crate) fn from_params(
+        p: &WindowParams,
+        layout_box: WindowLayoutBox,
+        evaluator: &neovm_core::emacs_core::Context,
+    ) -> Self {
+        #[cfg(test)]
+        RETAINED_WINDOW_KEY_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self::from_params_uncounted(p, layout_box, evaluator)
+    }
+
+    /// Same as [`Self::from_params`] without incrementing the test-only
+    /// `RETAINED_WINDOW_KEY_BUILDS` probe (used by debug assertions).
+    pub(crate) fn from_params_uncounted(
         p: &WindowParams,
         layout_box: WindowLayoutBox,
         evaluator: &neovm_core::emacs_core::Context,

@@ -1042,3 +1042,58 @@ fn cursor_only_replay_reuses_cached_body_font_realization_bit_for_bit() {
         "shaped_clusters must match uncached realize_frame_fonts bit-for-bit"
     );
 }
+
+/// GH #840 Wave 3 (W3-7): On steady-state `CursorOnlyReplay` frames:
+/// 1. `RetainedWindowKey::from_params` must not be recomputed redundantly across
+///    Phase A replay classification, Phase B window 0, and unchanged
+///    `CursorOnlyReplay` `layout_window_rust` (<= 3 builds/frame instead of 7).
+/// 2. Unchanged GUI menu-bar headings must reuse the cached shaped
+///    `MenuBarContent` instead of calling HarfBuzz shaping every frame.
+#[test]
+fn cursor_only_replay_dedupes_retained_key_builds_and_caches_menu_bar_shapes() {
+    use std::sync::atomic::Ordering;
+
+    let (mut eval, frame_id, window_id, _) =
+        setup_composition_query_fixture("cursor-only-key-menu", 25, 0);
+    eval.eval_str(
+        "(progn
+           (modify-frame-parameters nil '((menu-bar-lines . 1)))
+           (setq menu-bar-mode t)
+           (let ((map (make-sparse-keymap)))
+             (define-key map [menu-bar file] '(\"File\" . ignore))
+             (define-key map [menu-bar edit] '(\"Edit\" . ignore))
+             (use-local-map map)))",
+    )
+    .expect("enable menu bar with two headings");
+    let window = DisplayWindowId::new(window_id.0 as i64);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // Cold pass builds retained matrix and caches GUI menu-bar layout.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+
+    crate::incremental_layout::RETAINED_WINDOW_KEY_BUILDS.store(0, Ordering::Relaxed);
+    crate::gui_chrome::GUI_MENU_HEADING_SHAPES.store(0, Ordering::Relaxed);
+
+    for _ in 0..5 {
+        eval.eval_str("(progn (forward-line 1) (set-window-point nil (point)))")
+            .expect("move point down one line");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        activate_last_engine_presentation(&mut eval, &engine, frame_id);
+        assert!(
+            engine.cursor_only_window_ids.contains(&window),
+            "point-only move inside viewport must take CursorOnlyReplay"
+        );
+    }
+
+    let key_builds = crate::incremental_layout::RETAINED_WINDOW_KEY_BUILDS.load(Ordering::Relaxed);
+    let menu_shapes = crate::gui_chrome::GUI_MENU_HEADING_SHAPES.load(Ordering::Relaxed);
+    assert!(
+        key_builds <= 15,
+        "CursorOnlyReplay should build RetainedWindowKey at most 3x/frame (got {key_builds} across 5 frames)"
+    );
+    assert_eq!(
+        menu_shapes, 0,
+        "unchanged GUI menu-bar headings must hit cache instead of re-shaping every frame (shaped {menu_shapes})"
+    );
+}

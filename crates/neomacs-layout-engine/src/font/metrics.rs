@@ -1868,6 +1868,27 @@ impl FontMetricsService {
         self.font_catalog.generation()
     }
 
+    /// Stamp capturing every font-resolution input that can change shaped
+    /// cluster output for a given face selection (catalog, active fontset,
+    /// device scale, render options, and realized cache epoch).
+    pub(crate) fn font_resolution_stamp(
+        &self,
+    ) -> (
+        neomacs_display_protocol::font::FontCatalogGeneration,
+        Option<neomacs_display_protocol::DesktopFontRenderOptions>,
+        u64,
+        u32,
+        u64,
+    ) {
+        (
+            self.font_catalog.generation(),
+            self.desktop_font_render_options,
+            self.font_resolver.active_fontset_generation(),
+            self.device_scale.get().to_bits(),
+            self.realized_cache_epoch,
+        )
+    }
+
     /// Apply one coalesced native catalog edge at an evaluator-thread safe
     /// point. Native file changes rebuild `FontSystem`: fontdb only appends
     /// when loading system fonts, retaining removed files otherwise. A PGTK
