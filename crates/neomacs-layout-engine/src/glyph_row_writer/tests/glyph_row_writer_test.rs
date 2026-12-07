@@ -113,3 +113,38 @@ fn chrome_rows_are_pinned_left_to_right_like_gnu() {
         "an LTR paragraph resolves its RTL run at level 1"
     );
 }
+
+#[test]
+fn ltr_simple_rows_finalize_without_allocating_bidi_units() {
+    use std::sync::atomic::Ordering;
+
+    let mut row = GlyphRow::new(neomacs_display_protocol::GlyphRowRole::Text);
+    row.glyphs[GlyphArea::Text.index()] = "ordinary ASCII + café line"
+        .chars()
+        .enumerate()
+        .map(|(position, ch)| {
+            let mut glyph =
+                Glyph::char_with_provenance(ch, FaceId::new(1), GlyphProvenance::buffer(position));
+            glyph.box_vertical_edges = neomacs_display_protocol::face::BoxVerticalEdges::Unboxed;
+            glyph
+        })
+        .collect();
+    row.cursor_col = Some(4);
+
+    BIDI_UNIT_VEC_ALLOCS.store(0, Ordering::Relaxed);
+    assert_eq!(
+        resolve_row_paragraph_direction(&row, ParagraphDirection::Auto),
+        ResolvedRowParagraphDirection::LeftToRight
+    );
+    assert_eq!(
+        reorder_row_bidi_with_direction(&mut row, Some(4), ParagraphDirection::Auto),
+        Some(4)
+    );
+    assert_eq!(row.cursor_col, Some(4));
+    assert!(!row.reversed_p);
+    assert_eq!(
+        BIDI_UNIT_VEC_ALLOCS.load(Ordering::Relaxed),
+        0,
+        "simple unboxed LTR rows must not heap-allocate Vec<BidiGlyphUnit>"
+    );
+}

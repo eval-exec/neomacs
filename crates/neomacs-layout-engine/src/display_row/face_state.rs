@@ -801,7 +801,6 @@ fn realized_selection<'face>(
         .with_fontset(frame, face.face_id.get(), face_epoch)
 }
 
-#[derive(Clone, Copy)]
 struct CachedFaceRunMetrics {
     face_id: FaceId,
     face_char_width: f32,
@@ -897,27 +896,27 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
         self.faces.iter().find(|face| face.face_id == face_id)
     }
 
-    fn face_run_metrics(&mut self, face: &DisplayRowFace) -> Option<CachedFaceRunMetrics> {
-        if let Some(cached) = self.cached_face_run
-            && cached.face_id == face.face_id
-        {
-            return Some(cached);
+    fn face_run_metrics(&mut self, face: &DisplayRowFace) -> Option<&CachedFaceRunMetrics> {
+        let hit = self
+            .cached_face_run
+            .as_ref()
+            .is_some_and(|cached| cached.face_id == face.face_id);
+        if !hit {
+            let service = self.font_metrics.as_mut()?;
+            let selection = realized_selection(Some(&*service), face);
+            let device_scale = service.device_scale();
+            let resolved = service.resolved_face_ascii_metrics(selection);
+            let box_edge = positive_box_edge_px(face, device_scale);
+            let ascii_vertical =
+                resolve_ascii_vertical_metrics(resolved.ascii_vertical, self.mode, box_edge);
+            self.cached_face_run = Some(CachedFaceRunMetrics {
+                face_id: face.face_id,
+                face_char_width: face.char_width_px(self.fallback_char_width),
+                ascii_widths: resolved.ascii_widths,
+                ascii_vertical,
+            });
         }
-        let service = self.font_metrics.as_mut()?;
-        let selection = realized_selection(Some(&*service), face);
-        let device_scale = service.device_scale();
-        let resolved = service.resolved_face_ascii_metrics(selection);
-        let box_edge = positive_box_edge_px(face, device_scale);
-        let ascii_vertical =
-            resolve_ascii_vertical_metrics(resolved.ascii_vertical, self.mode, box_edge);
-        let cached = CachedFaceRunMetrics {
-            face_id: face.face_id,
-            face_char_width: face.char_width_px(self.fallback_char_width),
-            ascii_widths: resolved.ascii_widths,
-            ascii_vertical,
-        };
-        self.cached_face_run = Some(cached);
-        Some(cached)
+        self.cached_face_run.as_ref()
     }
 
     fn glyph_advance_for_face(
@@ -929,17 +928,19 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
     ) -> f32 {
         #[cfg(test)]
         GLYPH_MEASURE_CALLS.with(|calls| calls.set(calls.get() + 1));
-        if (ch as u32) < 128
-            && let Some(cached) = self.face_run_metrics(face)
-        {
-            let measured = Some(cached.ascii_widths[ch as usize]);
-            let column_advance = f32::from(columns) * cached.face_char_width;
-            let minimum = self.mode.minimum_glyph_advance_px(measured, column_advance);
-            return self.quantization.resolve(
-                measured,
-                fallback_advance_px.max(column_advance),
-                minimum,
-            );
+        if (ch as u32) < 128 {
+            let mode = self.mode;
+            let quantization = self.quantization;
+            if let Some(cached) = self.face_run_metrics(face) {
+                let measured = Some(cached.ascii_widths[ch as usize]);
+                let column_advance = f32::from(columns) * cached.face_char_width;
+                let minimum = mode.minimum_glyph_advance_px(measured, column_advance);
+                return quantization.resolve(
+                    measured,
+                    fallback_advance_px.max(column_advance),
+                    minimum,
+                );
+            }
         }
         let face_char_width = face.char_width_px(self.fallback_char_width);
         let column_advance = f32::from(columns) * face_char_width;
@@ -998,7 +999,7 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
             return None;
         }
         if ch.is_ascii() {
-            if let Some(cached) = self.cached_face_run
+            if let Some(cached) = self.cached_face_run.as_ref()
                 && cached.face_id == face_id
                 && let Some(vertical) = cached.ascii_vertical
             {

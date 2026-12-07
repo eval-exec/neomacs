@@ -2255,6 +2255,7 @@ impl WindowOutputEmitter {
             );
             return;
         }
+        self.geometry.reserve_points(spans.len());
         for span in spans {
             self.emit_text_output_span(evaluator, span);
         }

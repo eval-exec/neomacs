@@ -751,6 +751,13 @@ impl WindowRowGeometry {
         None
     }
 
+    #[inline]
+    pub(super) fn reserve_points(&mut self, additional: usize) {
+        if self.content_kind.has_points() {
+            self.points.reserve(additional);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push_display_point(
         &mut self,
