@@ -738,7 +738,9 @@ fn neomacsclient_sends_gnu_auth_for_tcp_server_file() {
     let (dir, _socket) = socket_tempdir("neomacsclient-tcp-");
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind tcp listener");
     let port = listener.local_addr().expect("local addr").port();
-    let auth_key = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!?";
+    // GNU sends authentication bytes directly: leading '-' and '&' must
+    // never receive the quoting used for subsequent protocol arguments.
+    let auth_key = format!("-{}", "&".repeat(63));
     let auth_file = dir.path().join("server-auth");
     fs::write(&auth_file, format!("127.0.0.1:{port} 12345\n{auth_key}")).expect("write auth file");
 
