@@ -915,15 +915,22 @@ fn neomacsclient_windows_tcp_config_uses_appdata_for_default_and_relative_names(
     for relative_name in [None, Some("issue944-relative")] {
         let (dir, _) = socket_tempdir("nv-client-appdata-");
         for name in ["home", "xdg", "appdata/.emacs.d/server"] {
-            std::fs::create_dir_all(dir.path().join(name)).expect("isolated config roots");
+            std::fs::create_dir_all(
+                dir.path().join(
+                    ::neomacs_test_env::RelativeTestPath::new(name)
+                        .expect("relative client config directory"),
+                ),
+            )
+            .expect("isolated config roots");
         }
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("TCP fixture");
         let port = listener.local_addr().unwrap().port();
         let key = "a".repeat(64);
         std::fs::write(
-            dir.path()
-                .join("appdata/.emacs.d/server")
-                .join(relative_name.unwrap_or("server")),
+            dir.path().join("appdata/.emacs.d/server").join(
+                ::neomacs_test_env::RelativeTestPath::new(relative_name.unwrap_or("server"))
+                    .expect("relative client server file"),
+            ),
             format!("127.0.0.1:{port} 12345\n{key}"),
         )
         .expect("APPDATA config");

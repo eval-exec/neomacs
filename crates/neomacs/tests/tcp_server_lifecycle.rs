@@ -79,7 +79,13 @@ fn real_tcp_server_auth_file_accepts_native_client_eval() {
     let (editor, image) = fresh_editor();
     let root = bounded_temp_dir("nv-tcp-").expect("private TCP server fixture");
     for name in ["home", "tmp"] {
-        fs::create_dir(root.path().join(name)).expect("fixture directory");
+        fs::create_dir(
+            root.path().join(
+                ::neomacs_test_env::RelativeTestPath::new(name)
+                    .expect("relative TCP fixture directory"),
+            ),
+        )
+        .expect("fixture directory");
     }
     let environment = CanonicalEnvironment::new(
         CanonicalProfile::Tui,
