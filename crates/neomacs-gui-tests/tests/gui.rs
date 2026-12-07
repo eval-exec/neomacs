@@ -179,6 +179,9 @@ mod indent_bars_stipple;
 #[path = "font_coverage.rs"]
 mod font_coverage;
 
+#[path = "cjk_scroll_font_has_char_gui_oracle.rs"]
+mod cjk_scroll_font_has_char_gui_oracle;
+
 #[path = "font_fallback_composite_ink.rs"]
 mod font_fallback_composite_ink;
 

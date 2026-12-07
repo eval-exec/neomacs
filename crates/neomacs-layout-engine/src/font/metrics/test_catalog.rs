@@ -498,6 +498,9 @@ pub(crate) struct NativeCatalogAuthority {
 
 #[cfg(target_os = "linux")]
 impl NativeCatalogAuthority {
+    pub(crate) fn new(catalog: TestFontCatalog) -> Self {
+        Self { catalog }
+    }
     pub(crate) fn catalog(&self) -> &TestFontCatalog {
         &self.catalog
     }

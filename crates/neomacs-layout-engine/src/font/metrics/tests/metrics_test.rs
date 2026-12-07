@@ -7095,3 +7095,184 @@ fn clear_face_cache_retains_opened_fonts_and_global_fallback_orders_like_gnu() {
         "<= 10 cached fonts must stay retained across clear_face_cache calls"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn materialize_char_font_fast_path_reuses_interned_handle_and_matches_full_path() {
+    use neovm_core::face::{FontSlant, FontWidth};
+
+    // Build two isolated services over the same deterministic native catalog:
+    // `fast_svc` exercises the interned_char_font_cache fast path across many
+    // distinct non-ASCII characters; `fresh_svc` clears caches before each char
+    // so we prove exact field-for-field parity with the full uncached path.
+    let catalog = test_catalog::standard_catalog().to_native_fontconfig();
+    let mut fast_svc = catalog.metrics_service();
+    let mut full_svc = catalog.metrics_service();
+
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 14.0)
+        .with_slant(FontSlant::Normal)
+        .with_width(FontWidth::Normal)
+        .with_fontset(88_612, 1, 1);
+
+    // Distinct non-ASCII characters covered by the bundled catalog (Greek + Cyrillic + symbols).
+    let sample_chars: Vec<char> = ('α'..='ω')
+        .chain('А'..='Я')
+        .chain(['─', '│', '┌', '┐', '└', '┘', '●', '▸', '▾'])
+        .collect();
+
+    // Warm the first character on `fast_svc` so its fallback font is opened and interned.
+    let first = fast_svc
+        .materialized_font_for_realized_face_char(sample_chars[0], selection)
+        .expect("first fallback char should materialize");
+    let expected_identity = first.font.identity.clone();
+
+    // First, test a homogeneous run of 20 distinct Greek letters that all hit
+    // the already-opened fallback font: must trigger 0 FreeType metric probes
+    // and 0 full-catalog Fontconfig candidate scans.
+    crate::font::probe::reset_font_px_metric_probes();
+    crate::font::fontconfig::reset_list_queries_for_test();
+    for ch in 'β'..='φ' {
+        let fast = fast_svc
+            .materialized_font_for_realized_face_char(ch, selection)
+            .expect("Greek fallback char should materialize on fast path");
+        assert_eq!(
+            fast.font.identity, expected_identity,
+            "Greek letter {ch:?} should reuse the already-opened fallback font"
+        );
+    }
+    assert_eq!(
+        crate::font::probe::font_px_metric_probes(),
+        0,
+        "20 distinct chars reusing an already-interned fallback font must run 0 FreeType probes"
+    );
+    assert_eq!(
+        crate::font::fontconfig::list_query_count(),
+        0,
+        "20 distinct chars reusing an already-opened fallback font must run 0 FcFontList scans"
+    );
+
+    // Also verify mixed Cyrillic + box-drawing/symbols across the rest of the sample.
+    for &ch in &sample_chars[1..] {
+        let _ = fast_svc
+            .materialized_font_for_realized_face_char(ch, selection)
+            .expect("fallback char should materialize");
+    }
+
+    // Prove exact field-for-field parity against the full uncached path on a
+    // representative subset of chars that hit the fast path.
+    for &ch in &['β', 'γ', 'δ', 'Б', 'В', 'Г'] {
+        let fast = fast_svc
+            .materialized_font_for_realized_face_char(ch, selection)
+            .expect("fast handle");
+        full_svc.clear_local_caches();
+        let full = full_svc
+            .materialized_font_for_realized_face_char(ch, selection)
+            .expect("full uncached handle");
+        assert_eq!(
+            fast.font.identity, full.font.identity,
+            "identity mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.family, full.font.family,
+            "family mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.weight, full.font.weight,
+            "weight mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.slant, full.font.slant,
+            "slant mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.width, full.font.width,
+            "width mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.ascent_px, full.font.ascent_px,
+            "ascent mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.descent_px, full.font.descent_px,
+            "descent mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.space_advance_px, full.font.space_advance_px,
+            "space_advance mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.font.spacing, full.font.spacing,
+            "spacing mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.resolution, full.resolution,
+            "resolution mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.selector_slant, full.selector_slant,
+            "selector_slant mismatch for {ch:?}"
+        );
+        assert_eq!(
+            fast.px_metrics.map(ObservedFontPxMetrics::metrics),
+            full.px_metrics.map(ObservedFontPxMetrics::metrics),
+            "px_metrics mismatch for {ch:?}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn notdef_shortcut_caches_uncovered_cjk_but_bypasses_unicode_spaces_and_decomposable_chars() {
+    use neovm_core::face::{FontSlant, FontWidth};
+
+    // Eligibility allowlist must include non-decomposable CJK Unified
+    // Ideographs and PUA, while excluding Unicode spaces (synthesized by
+    // rustybuzz) and precomposed / CJK-compat characters (decomposed by
+    // rustybuzz).
+    assert!(notdef_shortcut_eligible_char('\u{4E00}'));
+    assert!(notdef_shortcut_eligible_char('\u{20000}'));
+    assert!(notdef_shortcut_eligible_char('\u{E000}'));
+    assert!(!notdef_shortcut_eligible_char('\u{2009}')); // THIN SPACE
+    assert!(!notdef_shortcut_eligible_char('\u{202F}')); // NARROW NO-BREAK SPACE
+    assert!(!notdef_shortcut_eligible_char('\u{3000}')); // IDEOGRAPHIC SPACE
+    assert!(!notdef_shortcut_eligible_char('\u{1EC7}')); // LATIN SMALL LETTER E WITH CIRCUMFLEX AND DOT BELOW
+    assert!(!notdef_shortcut_eligible_char('\u{AC00}')); // HANGUL SYLLABLE GA
+    assert!(!notdef_shortcut_eligible_char('\u{F900}')); // CJK COMPATIBILITY IDEOGRAPH
+
+    let catalog = test_catalog::standard_catalog().to_native_fontconfig();
+    let mut cached_svc = catalog.metrics_service();
+    let mut fresh_svc = catalog.metrics_service();
+
+    let selection = RealizedFaceFontSelection::new("Monospace", 400, false, 14.0)
+        .with_slant(FontSlant::Normal)
+        .with_width(FontWidth::Normal)
+        .with_fontset(88_613, 1, 1);
+
+    // Warm `notdef_fallback_cache` with uncovered CJK Extension H chars (not
+    // covered by the bundled standard catalog) on `cached_svc`.
+    let w_cjk_1 = cached_svc.char_width_for_realized_face('\u{31350}', selection);
+    let w_cjk_2 = cached_svc.char_width_for_realized_face('\u{31351}', selection);
+    assert!(
+        !cached_svc.notdef_fallback_cache.is_empty(),
+        "uncovered CJK Extension H must populate notdef_fallback_cache"
+    );
+    assert_eq!(
+        w_cjk_1.to_bits(),
+        w_cjk_2.to_bits(),
+        "cached uncovered CJK Extension H must share exact notdef width"
+    );
+
+    // Unicode spaces and precomposed Vietnamese characters must bypass
+    // `notdef_fallback_cache` and match a fresh uncached service bit-for-bit.
+    for ch in ['\u{2009}', '\u{200A}', '\u{202F}', '\u{3000}', '\u{1EC7}'] {
+        let w_cached = cached_svc.char_width_for_realized_face(ch, selection);
+        fresh_svc.clear_local_caches();
+        let w_fresh = fresh_svc.char_width_for_realized_face(ch, selection);
+        assert_eq!(
+            w_cached.to_bits(),
+            w_fresh.to_bits(),
+            "U+{:04X} ({ch:?}) must bypass notdef_fallback_cache and match full shaping ({w_cached} vs {w_fresh})",
+            u32::from(ch)
+        );
+    }
+}

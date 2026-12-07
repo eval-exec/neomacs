@@ -1163,6 +1163,203 @@ fn foundry_for_file_uncached(_file: &str) -> Option<String> {
     None
 }
 
+/// Snapshot Fontconfig's `FC_CHARSET` pages for one exact `(file, face_index)`
+/// face without enumerating the full system catalog.
+///
+/// Mirrors the `listed_font_from_raw_pattern` filter (`FC_VARIABLE &&
+/// FC_WEIGHT.is_none()` excluded) so coverage matches `fc_list_candidates`
+/// bit-for-bit across outline, variable, and bitmap fonts. Callers cache the
+/// returned pages on their own backend instance (no global cache here).
+#[cfg(unix)]
+pub(crate) fn fc_charset_for_file_index(
+    #[cfg(test)] owner: test_config::QueryOwner<'_>,
+    file: &str,
+    face_index: u32,
+) -> Option<crate::font_backend::FontCoveragePages> {
+    #[cfg(test)]
+    let access = owner.acquire();
+    #[cfg(test)]
+    let native_config = match access.borrow().native_ptr() {
+        Ok(pointer) => pointer,
+        Err(test_config::ConfigAccessError::SystemUnavailable) => return None,
+    };
+    #[cfg(not(test))]
+    let native_config = ptr::null_mut();
+    #[cfg(not(test))]
+    fontconfig_handle()?;
+
+    let face_index_i32 = i32::try_from(face_index).ok()?;
+    let file_cstr = CString::new(file).ok()?;
+    let pattern = FcPatternGuard(unsafe { fontconfig_sys::FcPatternCreate() });
+    if pattern.0.is_null() {
+        return None;
+    }
+    // SAFETY: `pattern.0` is an exclusively owned live `FcPattern`.
+    if unsafe {
+        fontconfig_sys::FcPatternAddString(
+            pattern.0,
+            fontconfig::FC_FILE.as_ptr(),
+            file_cstr.as_ptr().cast(),
+        )
+    } == 0
+        || unsafe {
+            fontconfig_sys::FcPatternAddInteger(
+                pattern.0,
+                fontconfig::FC_INDEX.as_ptr(),
+                face_index_i32,
+            )
+        } == 0
+    {
+        return None;
+    }
+
+    let object_set = FcObjectSetGuard(unsafe { fontconfig_sys::FcObjectSetCreate() });
+    if object_set.0.is_null() {
+        return None;
+    }
+    for prop in [
+        fontconfig::FC_FILE,
+        fontconfig::FC_INDEX,
+        fontconfig::FC_VARIABLE,
+        fontconfig::FC_WEIGHT,
+        fontconfig::FC_CHARSET,
+    ] {
+        // SAFETY: `object_set.0` is a live owned `FcObjectSet` and `prop` is a NUL-terminated static CStr.
+        if unsafe { fontconfig_sys::FcObjectSetAdd(object_set.0, prop.as_ptr()) } == 0 {
+            return None;
+        }
+    }
+
+    // SAFETY: `native_config` is either the initialized process config or an
+    // immutable test fixture held under its mutex; guards own `pattern` and
+    // `object_set` until `FcFontList` finishes.
+    #[cfg(test)]
+    NATIVE_CANDIDATE_QUERIES.with(|count| count.set(count.get() + 1));
+    let fontset = FcFontSetGuard(unsafe {
+        fontconfig_sys::FcFontList(native_config, pattern.0, object_set.0)
+    });
+
+    let mut pages = crate::font_backend::FontCoveragePages::default();
+    let mut matched_any = false;
+    for candidate in fontset.patterns() {
+        if raw_pattern_bool(candidate, fontconfig::FC_VARIABLE).unwrap_or(false)
+            && raw_pattern_int(candidate, fontconfig::FC_WEIGHT).is_none()
+        {
+            continue;
+        }
+        let mut charset: *mut fontconfig_sys::FcCharSet = ptr::null_mut();
+        // SAFETY: `candidate` borrows a live `FcPattern` in `fontset`.
+        let status = unsafe {
+            fontconfig_sys::FcPatternGetCharSet(
+                candidate.as_ptr(),
+                fontconfig::FC_CHARSET.as_ptr(),
+                0,
+                &mut charset,
+            )
+        };
+        if status != fontconfig_sys::FcResultMatch || charset.is_null() {
+            continue;
+        }
+        matched_any = true;
+        let mut map = [0u32; 8];
+        let mut next: fontconfig_sys::FcChar32 = 0;
+        // SAFETY: `charset` is live while `fontset` is alive; `map` holds FC_CHARSET_MAP_SIZE (8) u32s.
+        let mut base =
+            unsafe { fontconfig_sys::FcCharSetFirstPage(charset, map.as_mut_ptr(), &mut next) };
+        while base != fontconfig_sys::constants::FC_CHARSET_DONE {
+            pages.merge_page(base, map);
+            base =
+                unsafe { fontconfig_sys::FcCharSetNextPage(charset, map.as_mut_ptr(), &mut next) };
+        }
+    }
+    matched_any.then_some(pages)
+}
+
+/// Snapshot the bitwise union of `FC_CHARSET` pages across every valid pattern
+/// in the Fontconfig catalog (excluding variable master patterns without
+/// `FC_WEIGHT`, matching `listed_font_from_raw_pattern`).
+///
+/// Built lazily on the first unconstrained character lookup that finds no
+/// covering font, so subsequent uncovered characters (e.g. missing CJK glyphs
+/// in minimal font setups or PUA/unassigned codepoints) return empty in O(1)
+/// instead of repeating full-catalog `FcFontList` scans. Callers own and clear
+/// this snapshot on their backend instance.
+#[cfg(unix)]
+pub(crate) fn fc_catalog_coverage_union(
+    #[cfg(test)] owner: test_config::QueryOwner<'_>,
+) -> Option<crate::font_backend::FontCoveragePages> {
+    #[cfg(test)]
+    let access = owner.acquire();
+    #[cfg(test)]
+    let native_config = match access.borrow().native_ptr() {
+        Ok(pointer) => pointer,
+        Err(test_config::ConfigAccessError::SystemUnavailable) => return None,
+    };
+    #[cfg(not(test))]
+    let native_config = ptr::null_mut();
+    #[cfg(not(test))]
+    fontconfig_handle()?;
+
+    let pattern = FcPatternGuard(unsafe { fontconfig_sys::FcPatternCreate() });
+    if pattern.0.is_null() {
+        return None;
+    }
+    let object_set = FcObjectSetGuard(unsafe { fontconfig_sys::FcObjectSetCreate() });
+    if object_set.0.is_null() {
+        return None;
+    }
+    for prop in [
+        fontconfig::FC_VARIABLE,
+        fontconfig::FC_WEIGHT,
+        fontconfig::FC_CHARSET,
+    ] {
+        if unsafe { fontconfig_sys::FcObjectSetAdd(object_set.0, prop.as_ptr()) } == 0 {
+            return None;
+        }
+    }
+
+    // SAFETY: `native_config` is either the initialized process config or an
+    // immutable test fixture held under its mutex; guards own `pattern` and
+    // `object_set` until `FcFontList` finishes.
+    #[cfg(test)]
+    NATIVE_CANDIDATE_QUERIES.with(|count| count.set(count.get() + 1));
+    let fontset = FcFontSetGuard(unsafe {
+        fontconfig_sys::FcFontList(native_config, pattern.0, object_set.0)
+    });
+    let mut pages = crate::font_backend::FontCoveragePages::default();
+    for candidate in fontset.patterns() {
+        if raw_pattern_bool(candidate, fontconfig::FC_VARIABLE).unwrap_or(false)
+            && raw_pattern_int(candidate, fontconfig::FC_WEIGHT).is_none()
+        {
+            continue;
+        }
+        let mut charset: *mut fontconfig_sys::FcCharSet = ptr::null_mut();
+        // SAFETY: `candidate` borrows a live `FcPattern` in `fontset`.
+        let status = unsafe {
+            fontconfig_sys::FcPatternGetCharSet(
+                candidate.as_ptr(),
+                fontconfig::FC_CHARSET.as_ptr(),
+                0,
+                &mut charset,
+            )
+        };
+        if status != fontconfig_sys::FcResultMatch || charset.is_null() {
+            continue;
+        }
+        let mut map = [0u32; 8];
+        let mut next: fontconfig_sys::FcChar32 = 0;
+        // SAFETY: `charset` is live while `fontset` is alive; `map` holds 8 u32s.
+        let mut base =
+            unsafe { fontconfig_sys::FcCharSetFirstPage(charset, map.as_mut_ptr(), &mut next) };
+        while base != fontconfig_sys::constants::FC_CHARSET_DONE {
+            pages.merge_page(base, map);
+            base =
+                unsafe { fontconfig_sys::FcCharSetNextPage(charset, map.as_mut_ptr(), &mut next) };
+        }
+    }
+    Some(pages)
+}
+
 #[cfg(unix)]
 pub(crate) fn fc_list_candidates(
     #[cfg(test)] owner: test_config::QueryOwner<'_>,
@@ -1179,6 +1376,29 @@ pub(crate) fn fc_list_candidates(
         required_char,
         langs,
         FcQueryKind::List,
+    )
+}
+
+/// Enumerate candidates using GNU's `MetadataAndCharset` `FcObjectSet`
+/// projection (including `FC_CHARSET`, matching `src/ftfont.c:937-938` when a
+/// character is requested) without filtering on a specific codepoint, so
+/// callers that filter cached family candidates by `FC_CHARSET` preserve the
+/// exact Fontconfig list order of a `Family + Character` query.
+#[cfg(unix)]
+pub(crate) fn fc_list_candidates_with_charset_projection(
+    #[cfg(test)] owner: test_config::QueryOwner<'_>,
+    family: Option<&str>,
+    query_charset_ranges: &[(u32, u32)],
+    langs: &[String],
+) -> Vec<ListedFont> {
+    fc_query_candidates(
+        #[cfg(test)]
+        owner,
+        family,
+        query_charset_ranges,
+        None,
+        langs,
+        FcQueryKind::ListWithCharset,
     )
 }
 
@@ -1209,6 +1429,7 @@ pub(crate) fn fc_match_candidate(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FcQueryKind {
     List,
+    ListWithCharset,
     Match,
 }
 
@@ -1456,7 +1677,8 @@ fn fc_query_candidates_uncached(
         // already constrained native discovery. Omitting FC_CHARSET makes
         // every returned pattern appear unsupported and forces fallback.
         // Registry-only enumeration keeps GNU's metadata-only projection.
-        let projection = if required_char.is_some() {
+        let projection = if required_char.is_some() || matches!(kind, FcQueryKind::ListWithCharset)
+        {
             GnuEntityProjection::MetadataAndCharset
         } else {
             GnuEntityProjection::Metadata

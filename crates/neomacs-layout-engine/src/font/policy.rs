@@ -918,10 +918,10 @@ pub(crate) fn registry_query_chars(registry: Option<&str>, ch: char) -> Vec<u32>
 }
 
 pub(crate) fn registry_hint(registry: &str) -> Option<&'static RegistryHint> {
-    let registry = registry.trim().to_ascii_lowercase();
+    let registry = registry.trim();
     REGISTRY_HINTS
         .iter()
-        .find(|hint| wildcard_casefold_match(&registry, hint.name))
+        .find(|hint| wildcard_casefold_match(registry, hint.name))
 }
 
 /// ftfont_spec_pattern uses exact symbol shortcuts for Unicode registries;
@@ -936,12 +936,15 @@ pub(crate) fn registry_language(registry: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn wildcard_casefold_match(pattern: &str, text: &str) -> bool {
-    let pattern = pattern.to_ascii_lowercase().into_bytes();
-    let text = text.to_ascii_lowercase().into_bytes();
+    let pattern = pattern.as_bytes();
+    let text = text.as_bytes();
     let (mut p, mut t) = (0usize, 0usize);
     let (mut star, mut star_t) = (None, 0usize);
     while t < text.len() {
-        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == text[t]) {
+        if p < pattern.len()
+            && (pattern[p] == b'?'
+                || pattern[p].to_ascii_lowercase() == text[t].to_ascii_lowercase())
+        {
             p += 1;
             t += 1;
             continue;

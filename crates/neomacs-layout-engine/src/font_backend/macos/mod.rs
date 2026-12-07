@@ -16,14 +16,19 @@ pub(crate) use test_registration::ProcessFontRegistration;
 
 use super::native_asset_cache::NativeFontAssetCache;
 use super::{
-    FontBackend, FontCandidate, FontCandidateQuery, FontFamilyName, PlatformFontCandidate,
-    PlatformFontCandidateLocator, PlatformFontDesignMetrics, PlatformFontMatch,
-    PlatformFontMetadata,
+    CoreTextCoverageBitmap, FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope,
+    FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontDesignMetrics,
+    PlatformFontMatch, PlatformFontMetadata,
 };
 use neomacs_display_protocol::font::{FontBackendKind, ResolvedFontIdentity};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+/// Coverage cache key for CoreText fonts. Character coverage is determined by
+/// the exact file/face/PostScript identity and does not depend on variation
+/// coordinates.
+type CoreTextCoverageKey = (Option<String>, u32, Option<String>);
 
 /// CoreText adapter for native macOS family matching and cascade fallback.
 #[derive(Debug, Default)]
@@ -31,6 +36,13 @@ pub struct CoreTextBackend {
     catalog: catalog::CoreTextCatalogMonitor,
     native_assets: NativeFontAssetCache,
     file_faces: Mutex<HashMap<PathBuf, HashMap<String, u32>>>,
+    /// Per-backend `CFCharacterSet` bitmap snapshots for opened fonts, keyed by
+    /// `(file_path, file_face_index, postscript_name)` (without variation
+    /// coords) and cleared on every catalog generation bump.
+    opened_charsets: Mutex<HashMap<CoreTextCoverageKey, Option<Arc<CoreTextCoverageBitmap>>>>,
+    /// Per-backend base candidate lists for named-family queries (independent
+    /// of the requested character), cleared on every catalog generation bump.
+    family_candidates: Mutex<HashMap<(String, Vec<String>), Vec<FontCandidate>>>,
 }
 
 impl FontBackend for CoreTextBackend {
@@ -54,6 +66,16 @@ impl FontBackend for CoreTextBackend {
     }
 
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+        if let FontCandidateScope::Family(family) = &query.scope
+            && query.charset_ranges.is_empty()
+            && let Some(ch) = query.required.single_char()
+        {
+            return self
+                .list_family_base_candidates(family, &query.languages)
+                .into_iter()
+                .filter(|candidate| self.identity_has_char(&candidate.matched.identity, ch))
+                .collect();
+        }
         self.candidates_for_identity(query, None)
     }
 
@@ -66,6 +88,27 @@ impl FontBackend for CoreTextBackend {
             .into_iter()
             .filter(|candidate| candidate.matched.identity == *identity)
             .collect()
+    }
+
+    fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+        if matched.identity.file_path.is_some() || matched.identity.postscript_name.is_some() {
+            return self.identity_has_char(&matched.identity, ch);
+        }
+        self.list_candidates_for_identity(
+            &FontCandidateQuery {
+                scope: FontCandidateScope::All,
+                required: super::RequiredFontCoverage::Character(ch),
+                charset_ranges: Vec::new(),
+                languages: Vec::new(),
+                requested_weight: matched.weight().unwrap_or(400),
+                requested_slant: matched.slant(),
+                requested_width: neovm_core::face::FontWidth::Normal,
+                direction: super::TextDirection::for_char(ch),
+            },
+            &matched.identity,
+        )
+        .iter()
+        .any(|candidate| candidate.matched.identity == matched.identity)
     }
 
     fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
@@ -97,6 +140,14 @@ impl FontBackend for CoreTextBackend {
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
+        self.opened_charsets
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.family_candidates
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
     }
 
     fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
@@ -115,6 +166,67 @@ impl FontBackend for CoreTextBackend {
 }
 
 impl CoreTextBackend {
+    fn identity_has_char(&self, identity: &ResolvedFontIdentity, ch: char) -> bool {
+        let key: CoreTextCoverageKey = (
+            identity.file_path.clone(),
+            identity.file_face_index(),
+            identity.postscript_name.clone(),
+        );
+        if let Some(cached) = self
+            .opened_charsets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return cached.is_some_and(|bitmap| bitmap.has_char(ch));
+        }
+        // Coverage does not depend on variation coordinates; omit them so
+        // `open_exact_coretext_font` avoids creating a varied CTFont instance.
+        let mut base_identity = identity.clone();
+        base_identity.variation_coords = Default::default();
+        let bitmap = core_text_calls::font_coverage_bitmap(&base_identity).map(Arc::new);
+        let covered = bitmap.as_ref().is_some_and(|bitmap| bitmap.has_char(ch));
+        self.opened_charsets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, bitmap);
+        covered
+    }
+
+    fn list_family_base_candidates(
+        &self,
+        family: &FontFamilyName,
+        languages: &[String],
+    ) -> Vec<FontCandidate> {
+        let key = (family.as_str().to_owned(), languages.to_vec());
+        if let Some(cached) = self
+            .family_candidates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return cached;
+        }
+        let base_query = FontCandidateQuery {
+            scope: FontCandidateScope::Family(family.clone()),
+            required: super::RequiredFontCoverage::Any,
+            charset_ranges: Vec::new(),
+            languages: languages.to_vec(),
+            requested_weight: 400,
+            requested_slant: neovm_core::face::FontSlant::Normal,
+            requested_width: neovm_core::face::FontWidth::Normal,
+            direction: super::TextDirection::LeftToRight,
+        };
+        let candidates = self.candidates_for_identity(&base_query, None);
+        self.family_candidates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, candidates.clone());
+        candidates
+    }
+
     /// Enumerate candidates that can produce the requested stable key before
     /// opening font files. PostScript metadata on the caller's identity is not
     /// authoritative: fontdb and CoreText can name the same file differently.

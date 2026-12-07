@@ -153,3 +153,536 @@ fn catalog_language_hints_are_alternatives() {
     assert!(query.languages_are_satisfied_by(|language| language == "zh-hans"));
     assert!(!query.languages_are_satisfied_by(|language| language == "ko"));
 }
+
+#[test]
+fn coretext_coverage_bitmap_decodes_bmp_and_astral_planes() {
+    let set_bit = |plane_bytes: &mut [u8], offset: u32| {
+        let byte_idx = (offset >> 3) as usize;
+        plane_bytes[byte_idx] |= 1u8 << (offset & 7);
+    };
+
+    // Empty bitmap reports no coverage.
+    let empty = super::CoreTextCoverageBitmap::from_cf_bitmap(&[]);
+    assert!(!empty.has_char('A'));
+    assert!(!empty.has_char('中'));
+    assert!(!empty.has_char('😀'));
+
+    // Truncated Plane-0-only bitmap (trailing zero bytes omitted).
+    let mut short_bmp = vec![0u8; 64];
+    set_bit(&mut short_bmp, u32::from('A'));
+    set_bit(&mut short_bmp, u32::from('é'));
+    let short_map = super::CoreTextCoverageBitmap::from_cf_bitmap(&short_bmp);
+    assert!(short_map.has_char('A'));
+    assert!(short_map.has_char('é'));
+    assert!(!short_map.has_char('B'));
+    assert!(!short_map.has_char('中'));
+
+    // Full Plane 0 + Plane 1 (emoji) + Plane 2 (CJK Ext B) + Plane 16 (PUA).
+    let mut plane0 = vec![0u8; 8192];
+    let mut plane1 = vec![0u8; 8192];
+    let mut plane2 = vec![0u8; 8192];
+    let mut plane16 = vec![0u8; 8192];
+    for ch in ['A', 'é', '中', '한', '\u{E000}', '\u{FFFD}'] {
+        set_bit(&mut plane0, u32::from(ch));
+    }
+    set_bit(&mut plane1, 0x1F600 & 0xFFFF); // 😀
+    set_bit(&mut plane2, 0x20000 & 0xFFFF); // 𠀀
+    set_bit(&mut plane16, 0x10FFFD & 0xFFFF);
+
+    let mut raw = Vec::new();
+    raw.extend_from_slice(&plane0);
+    raw.push(1);
+    raw.extend_from_slice(&plane1);
+    raw.push(2);
+    raw.extend_from_slice(&plane2);
+    raw.push(16);
+    raw.extend_from_slice(&plane16);
+
+    let map = super::CoreTextCoverageBitmap::from_cf_bitmap(&raw);
+    for expected_present in [
+        'A',
+        'é',
+        '中',
+        '한',
+        '\u{E000}',
+        '\u{FFFD}',
+        '\u{1F600}',
+        '\u{20000}',
+        '\u{10FFFD}',
+    ] {
+        assert!(
+            map.has_char(expected_present),
+            "expected {expected_present:?} (U+{:04X}) to be covered",
+            u32::from(expected_present)
+        );
+    }
+    for expected_absent in [
+        'Z',
+        'ü',
+        '文',
+        '글',
+        '\u{E001}',
+        '\u{0378}',
+        '\u{1F601}',
+        '\u{20001}',
+        '\u{30000}',
+    ] {
+        assert!(
+            !map.has_char(expected_absent),
+            "expected {expected_absent:?} (U+{:04X}) to be absent",
+            u32::from(expected_absent)
+        );
+    }
+}
+
+#[test]
+fn font_coverage_pages_insert_range_covers_bmp_and_astral_bounds() {
+    let mut pages = super::FontCoveragePages::default();
+    // Single-word range inside page 0.
+    pages.insert_range(0x0041, 0x005A);
+    // Cross-word and cross-page BMP range (CJK block slice).
+    pages.insert_range(0x4DF0, 0x5015);
+    // Astral plane range (SIP CJK Extension B slice) + clamped upper bound.
+    pages.insert_range(0x20000, 0x2003F);
+    pages.insert_range(0x10_FFFC, 0x11_0010);
+
+    assert!(pages.has_char('A'));
+    assert!(pages.has_char('Z'));
+    assert!(!pages.has_char('@'));
+    assert!(!pages.has_char('['));
+
+    assert!(pages.has_char('\u{4DF0}'));
+    assert!(pages.has_char('\u{4E00}'));
+    assert!(pages.has_char('\u{4FFF}'));
+    assert!(pages.has_char('\u{5000}'));
+    assert!(pages.has_char('\u{5015}'));
+    assert!(!pages.has_char('\u{4DEF}'));
+    assert!(!pages.has_char('\u{5016}'));
+
+    assert!(pages.has_char('\u{20000}'));
+    assert!(pages.has_char('\u{2003F}'));
+    assert!(!pages.has_char('\u{20040}'));
+    assert!(pages.has_char('\u{10FFFD}'));
+    assert!(!pages.has_char('\u{10FFFB}'));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn opened_font_has_char_matches_list_candidates_for_identity_across_ci_fonts() {
+    use super::FontBackend as _;
+
+    let catalog = crate::font::metrics::test_catalog::standard_catalog().to_native_fontconfig();
+    catalog.native_fontconfig().clear_caches();
+    let authority = crate::font::metrics::test_catalog::NativeCatalogAuthority::new(catalog);
+    let mut backend = super::FontconfigBackend::for_test_catalog(authority);
+
+    let all_candidates = backend.list_candidates(&super::FontCandidateQuery {
+        scope: super::FontCandidateScope::All,
+        required: super::RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: neovm_core::face::FontSlant::Normal,
+        requested_width: neovm_core::face::FontWidth::Normal,
+        direction: super::TextDirection::LeftToRight,
+    });
+    assert!(
+        !all_candidates.is_empty(),
+        "CI font fixture must expose fonts"
+    );
+
+    let mut matches: Vec<super::PlatformFontMatch> = Vec::new();
+    let mut seen_identities = rustc_hash::FxHashSet::default();
+    let mut unique_file_selectors = rustc_hash::FxHashSet::default();
+    for candidate in all_candidates {
+        if let Some(matched) = backend.finalize_match(candidate.matched)
+            && seen_identities.insert(matched.identity.clone())
+        {
+            if let Some((file, selector)) = matched
+                .identity
+                .file_path
+                .clone()
+                .zip(matched.identity.freetype_selector())
+            {
+                unique_file_selectors.insert((file, selector));
+            }
+            matches.push(matched);
+        }
+    }
+    assert!(!matches.is_empty(), "fixture must finalize font matches");
+
+    // Representative sample across ASCII, Latin-1, Greek/Cyrillic, Hanzi,
+    // Hangul, emoji, astral, PUA, and unassigned codepoints.
+    let sample_chars = [
+        'A',
+        ' ',
+        'é',
+        'ß',
+        'λ',
+        'Ж',
+        '●',
+        '─',
+        '中',
+        '文',
+        '한',
+        '글',
+        '😀',
+        '\u{20000}',
+        '\u{E000}',
+        '\u{F000}',
+        '\u{0378}',   // unassigned
+        '\u{10FFFE}', // noncharacter/unassigned
+    ];
+
+    // 1. Cold `opened_font_has_char` runs exactly 1 targeted `FC_FILE+FC_INDEX`
+    //    `FcFontList` query per unique `(file, selector)`, never one per
+    //    `(font, char)`.
+    crate::font::fontconfig::reset_list_queries_for_test();
+    let mut fast_results = Vec::new();
+    for matched in &matches {
+        for &ch in &sample_chars {
+            fast_results.push((
+                matched.identity.clone(),
+                ch,
+                backend.opened_font_has_char(matched, ch),
+            ));
+        }
+    }
+    assert_eq!(
+        crate::font::fontconfig::list_query_count(),
+        unique_file_selectors.len(),
+        "cold opened_font_has_char must execute 1 targeted FcFontList per unique (file, selector)"
+    );
+
+    // 2. Warm `opened_font_has_char` pass executes ZERO `FcFontList` calls
+    //    (counter includes `fc_charset_for_file_index` and `fc_catalog_coverage_union`).
+    crate::font::fontconfig::reset_list_queries_for_test();
+    for matched in &matches {
+        for &ch in &sample_chars {
+            let _ = backend.opened_font_has_char(matched, ch);
+        }
+    }
+    assert_eq!(
+        crate::font::fontconfig::list_query_count(),
+        0,
+        "cached opened_font_has_char must execute 0 FcFontList calls"
+    );
+
+    // 3. Compare against a faithful copy of the REAL OLD `list_candidates_for_identity`
+    //    logic (WITHOUT `finalize_match`). For non-VF fonts, `opened_font_has_char`
+    //    matches char-by-char. For variable-font named instances (which carry
+    //    `variation_coords` after `finalize_match`), the old unfinalized comparison
+    //    always returned `false`; `opened_font_has_char` now returns `true` for
+    //    covered chars (matching GNU `fontset_find_font` + `font_has_char`).
+    let mut verified_non_vf = 0usize;
+    let mut verified_vf_fix = 0usize;
+    for (matched, chunk) in matches.iter().zip(fast_results.chunks(sample_chars.len())) {
+        let is_vf_named_instance = !matched.identity.variation_coords.is_empty();
+        for &(_, ch, fast) in chunk {
+            let query = super::FontCandidateQuery {
+                scope: super::FontCandidateScope::All,
+                required: super::RequiredFontCoverage::Character(ch),
+                charset_ranges: Vec::new(),
+                languages: Vec::new(),
+                requested_weight: matched.weight().unwrap_or(400),
+                requested_slant: matched.slant(),
+                requested_width: neovm_core::face::FontWidth::Normal,
+                direction: super::TextDirection::for_char(ch),
+            };
+            // Real old `opened_font_covers`: `list_candidates_for_identity`
+            // without finalizing candidates.
+            let old_unfinalized_path = backend
+                .list_candidates_for_identity(&query, &matched.identity)
+                .iter()
+                .any(|candidate| candidate.matched.identity == matched.identity);
+            if !is_vf_named_instance {
+                assert_eq!(
+                    fast,
+                    old_unfinalized_path,
+                    "opened_font_has_char disagreed with old list_candidates_for_identity for {} on U+{:04X} ({ch:?})",
+                    matched.identity.stable_key,
+                    u32::from(ch)
+                );
+                verified_non_vf += 1;
+            } else {
+                assert!(
+                    !old_unfinalized_path,
+                    "expected old unfinalized path to miss finalized VF named instance {}",
+                    matched.identity.stable_key
+                );
+                if fast {
+                    verified_vf_fix += 1;
+                }
+            }
+        }
+    }
+    assert!(verified_non_vf > 0, "expected non-VF fonts in CI catalog");
+    let _ = verified_vf_fix;
+
+    // 4. `advance_catalog_generation` invalidates `opened_charsets`: re-running
+    //    re-snapshots each unique `(file, selector)` once, then 0 on repeat.
+    backend.advance_catalog_generation();
+    crate::font::fontconfig::reset_list_queries_for_test();
+    for matched in &matches {
+        for &ch in &sample_chars {
+            let _ = backend.opened_font_has_char(matched, ch);
+        }
+    }
+    assert_eq!(
+        crate::font::fontconfig::list_query_count(),
+        unique_file_selectors.len(),
+        "advance_catalog_generation must clear opened_charsets so faces are re-snapshotted once"
+    );
+    crate::font::fontconfig::reset_list_queries_for_test();
+    for matched in &matches {
+        for &ch in &sample_chars {
+            let _ = backend.opened_font_has_char(matched, ch);
+        }
+    }
+    assert_eq!(
+        crate::font::fontconfig::list_query_count(),
+        0,
+        "re-populated opened_charsets must execute 0 FcFontList calls"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn family_single_char_fast_path_preserves_candidate_order_and_uses_zero_extra_scans() {
+    use super::FontBackend as _;
+
+    let catalog = crate::font::metrics::test_catalog::standard_catalog().to_native_fontconfig();
+    catalog.native_fontconfig().clear_caches();
+    let authority = crate::font::metrics::test_catalog::NativeCatalogAuthority::new(catalog);
+    let backend = super::FontconfigBackend::for_test_catalog(authority.clone());
+    let families = backend.list_families();
+    assert!(!families.is_empty(), "CI fixture must list families");
+
+    let sample_chars = ['A', 'é', 'λ', '─', '中'];
+    for family in families.iter().take(6) {
+        let first_query = super::FontCandidateQuery {
+            scope: super::FontCandidateScope::Family(family.clone()),
+            required: super::RequiredFontCoverage::Character(sample_chars[0]),
+            charset_ranges: Vec::new(),
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: neovm_core::face::FontSlant::Normal,
+            requested_width: neovm_core::face::FontWidth::Normal,
+            direction: super::TextDirection::LeftToRight,
+        };
+        let _ = backend.list_candidates(&first_query);
+
+        crate::font::fontconfig::reset_list_queries_for_test();
+        let mut fast_per_char = Vec::new();
+        for &ch in &sample_chars[1..] {
+            let query = super::FontCandidateQuery {
+                scope: super::FontCandidateScope::Family(family.clone()),
+                required: super::RequiredFontCoverage::Character(ch),
+                charset_ranges: Vec::new(),
+                languages: Vec::new(),
+                requested_weight: 400,
+                requested_slant: neovm_core::face::FontSlant::Normal,
+                requested_width: neovm_core::face::FontWidth::Normal,
+                direction: super::TextDirection::for_char(ch),
+            };
+            fast_per_char.push((ch, backend.list_candidates(&query)));
+        }
+        assert_eq!(
+            crate::font::fontconfig::list_query_count(),
+            0,
+            "warm family single-char queries for {} must execute 0 FcFontList scans",
+            family.as_str()
+        );
+
+        for (ch, fast_list) in fast_per_char {
+            let owner =
+                crate::font::fontconfig::test_config::QueryOwner::Fixture(authority.config());
+            let direct_list = crate::font::fontconfig::fc_list_candidates(
+                owner,
+                Some(family.as_str()),
+                &[],
+                Some(u32::from(ch)),
+                &[],
+            );
+            let fast_keys: Vec<(Option<String>, u32)> = fast_list
+                .iter()
+                .map(|c| {
+                    (
+                        c.matched.identity.file_path.clone(),
+                        c.matched.identity.freetype_selector().unwrap_or(0),
+                    )
+                })
+                .collect();
+            let direct_keys: Vec<(Option<String>, u32)> = direct_list
+                .iter()
+                .map(|c| (c.matched.file.clone(), c.matched.face_index))
+                .collect();
+            assert_eq!(
+                fast_keys,
+                direct_keys,
+                "Family+Character fast path changed candidate set or order for {} on U+{:04X}",
+                family.as_str(),
+                u32::from(ch)
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn catalog_coverage_short_circuit_avoids_repeated_scans_for_uncovered_chars() {
+    use super::FontBackend as _;
+
+    let catalog = crate::font::metrics::test_catalog::standard_catalog().to_native_fontconfig();
+    catalog.native_fontconfig().clear_caches();
+    let authority = crate::font::metrics::test_catalog::NativeCatalogAuthority::new(catalog);
+    let mut backend = super::FontconfigBackend::for_test_catalog(authority);
+
+    let query_for = |ch: char| super::FontCandidateQuery {
+        scope: super::FontCandidateScope::All,
+        required: super::RequiredFontCoverage::Character(ch),
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: neovm_core::face::FontSlant::Normal,
+        requested_width: neovm_core::face::FontWidth::Normal,
+        direction: super::TextDirection::LeftToRight,
+    };
+
+    // First uncovered CJK Extension H char in the bundled catalog returns empty
+    // and lazily populates `catalog_coverage`.
+    assert!(
+        backend.list_candidates(&query_for('\u{31350}')).is_empty(),
+        "bundled standard fixture should not cover CJK Extension H U+31350"
+    );
+
+    // Subsequent uncovered chars must short-circuit with ZERO `FcFontList` calls.
+    crate::font::fontconfig::reset_list_queries_for_test();
+    for cp in 0x31351u32..=0x31364 {
+        let ch = char::from_u32(cp).unwrap();
+        assert!(backend.list_candidates(&query_for(ch)).is_empty());
+    }
+    assert_eq!(
+        crate::font::fontconfig::list_query_count(),
+        0,
+        "uncovered chars must hit catalog_coverage with 0 FcFontList scans"
+    );
+
+    // `advance_catalog_generation` clears `catalog_coverage`, so the next miss
+    // runs `FcFontList` again to rebuild the snapshot.
+    backend.advance_catalog_generation();
+    crate::font::fontconfig::reset_list_queries_for_test();
+    assert!(backend.list_candidates(&query_for('\u{31370}')).is_empty());
+    assert!(
+        crate::font::fontconfig::list_query_count() >= 1,
+        "advance_catalog_generation must invalidate catalog_coverage"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn coretext_opened_font_has_char_matches_list_candidates_for_identity() {
+    use super::FontBackend as _;
+
+    let mut backend = super::CoreTextBackend::default();
+    let family = super::FontFamilyName::new(backend.resolve_family("monospace"))
+        .expect("resolved macOS monospace family");
+    let candidates = backend.list_candidates(&super::FontCandidateQuery {
+        scope: super::FontCandidateScope::Family(family),
+        required: super::RequiredFontCoverage::Character('A'),
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: neovm_core::face::FontSlant::Normal,
+        requested_width: neovm_core::face::FontWidth::Normal,
+        direction: super::TextDirection::LeftToRight,
+    });
+    let matched = candidates
+        .into_iter()
+        .find_map(|candidate| backend.finalize_match(candidate.matched))
+        .expect("finalized macOS monospace candidate");
+
+    for ch in ['A', ' ', 'é', '中', '\u{0378}'] {
+        let fast = backend.opened_font_has_char(&matched, ch);
+        let old_path = backend
+            .list_candidates_for_identity(
+                &super::FontCandidateQuery {
+                    scope: super::FontCandidateScope::All,
+                    required: super::RequiredFontCoverage::Character(ch),
+                    charset_ranges: Vec::new(),
+                    languages: Vec::new(),
+                    requested_weight: matched.weight().unwrap_or(400),
+                    requested_slant: matched.slant(),
+                    requested_width: neovm_core::face::FontWidth::Normal,
+                    direction: super::TextDirection::for_char(ch),
+                },
+                &matched.identity,
+            )
+            .iter()
+            .any(|candidate| candidate.matched.identity == matched.identity);
+        assert_eq!(
+            fast,
+            old_path,
+            "CoreText opened_font_has_char disagreed on U+{:04X} for {}",
+            u32::from(ch),
+            matched.identity.stable_key
+        );
+    }
+
+    backend.advance_catalog_generation();
+    assert!(backend.opened_font_has_char(&matched, 'A'));
+}
+
+#[cfg(windows)]
+#[test]
+fn directwrite_opened_font_has_char_matches_list_candidates_for_identity() {
+    use super::FontBackend as _;
+
+    let mut backend = super::DirectWriteBackend::default();
+    let family = super::FontFamilyName::new(backend.resolve_family("monospace"))
+        .expect("resolved Windows monospace family");
+    let candidates = backend.list_candidates(&super::FontCandidateQuery {
+        scope: super::FontCandidateScope::Family(family),
+        required: super::RequiredFontCoverage::Character('A'),
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: neovm_core::face::FontSlant::Normal,
+        requested_width: neovm_core::face::FontWidth::Normal,
+        direction: super::TextDirection::LeftToRight,
+    });
+    let matched = candidates
+        .into_iter()
+        .find_map(|candidate| backend.finalize_match(candidate.matched))
+        .expect("finalized Windows monospace candidate");
+
+    for ch in ['A', ' ', 'é', '中', '\u{0378}'] {
+        let fast = backend.opened_font_has_char(&matched, ch);
+        let old_path = backend
+            .list_candidates_for_identity(
+                &super::FontCandidateQuery {
+                    scope: super::FontCandidateScope::All,
+                    required: super::RequiredFontCoverage::Character(ch),
+                    charset_ranges: Vec::new(),
+                    languages: Vec::new(),
+                    requested_weight: matched.weight().unwrap_or(400),
+                    requested_slant: matched.slant(),
+                    requested_width: neovm_core::face::FontWidth::Normal,
+                    direction: super::TextDirection::for_char(ch),
+                },
+                &matched.identity,
+            )
+            .iter()
+            .any(|candidate| candidate.matched.identity == matched.identity);
+        assert_eq!(
+            fast,
+            old_path,
+            "DirectWrite opened_font_has_char disagreed on U+{:04X} for {}",
+            u32::from(ch),
+            matched.identity.stable_key
+        );
+    }
+
+    backend.advance_catalog_generation();
+    assert!(backend.opened_font_has_char(&matched, 'A'));
+}

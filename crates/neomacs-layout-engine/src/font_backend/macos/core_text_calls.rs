@@ -7,7 +7,8 @@
 //! those contracts are checked here once rather than at every resolver call.
 
 use super::super::{
-    FontCandidateQuery, FontCandidateScope, FontSlant, FontWidth, PlatformFontDesignMetrics,
+    CoreTextCoverageBitmap, FontCandidateQuery, FontCandidateScope, FontSlant, FontWidth,
+    PlatformFontDesignMetrics,
 };
 use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
 use objc2_core_foundation::{
@@ -125,6 +126,27 @@ pub(super) fn candidates(query: &FontCandidateQuery) -> Vec<Candidate> {
         .filter(|font| font_supports_query_languages(font, query))
         .filter_map(candidate_from_font)
         .collect()
+}
+
+/// Snapshot the `CFCharacterSet` bitmap of one already-opened CoreText font
+/// (GNU `macfont_has_char`, `src/macfont.m:2849-2875`) without retaining any
+/// CoreFoundation object across calls.
+///
+/// Opens via [`open_exact_coretext_font`] so that when `identity.file_path` is
+/// present, CoreText resolves the descriptor from that exact file URL rather
+/// than trusting `CTFont::with_name` across duplicate PostScript names.
+/// Variation coordinates do not affect `CFCharacterSet` coverage and are
+/// omitted by the caller.
+pub(super) fn font_coverage_bitmap(
+    identity: &ResolvedFontIdentity,
+) -> Option<CoreTextCoverageBitmap> {
+    let font = open_exact_coretext_font(identity, 0.0).ok()?;
+    // SAFETY: `font` is a live retained CTFont; `character_set()` returns a
+    // retained immutable CFCharacterSet.
+    let charset = unsafe { font.character_set() };
+    // SAFETY: `None` selects CoreFoundation's default allocator; `charset` is live.
+    let data = unsafe { CFCharacterSet::new_bitmap_representation(None, Some(&charset)) }?;
+    Some(CoreTextCoverageBitmap::from_cf_bitmap(&data.to_vec()))
 }
 
 pub(super) fn design_metrics(
