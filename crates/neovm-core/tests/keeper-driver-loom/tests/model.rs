@@ -1561,3 +1561,153 @@ pub fn wake_during_world_raises_waiter_and_runs_between_stops_hook() {
         assert_eq!(granted, [GROUP, 1]);
     });
 }
+
+/// Ring-waiter N1 (lead #21564 item 1). An owner parked on the stop that
+/// the group's interval holds does not by itself end the stop. While owner 1
+/// holds stop 1, the group and then owner 2 ask, so stop 2's bound covers
+/// both, the group at the head. In its interval another owner parks on the
+/// stop, and the group gives the World back with a plain `Done`. The keeper
+/// keeps serving the bound: owner 2 is lent its turn in the same stop. Only
+/// `YieldedToParked`, a Main yield window's give-back, ends the stop for the
+/// parked owner. The negative copy restores the old `group_owner_parked()`
+/// arm, which turned every head behind the group into a stop of its own.
+pub fn a_plain_done_serves_the_queue_while_an_owner_is_parked() {
+    model(|| {
+        let era = ModelEra::new(&[(1, Mode::NativeStopped), (2, Mode::NativeStopped)]);
+        let (inbox, inbox_rx) = mpsc::channel();
+        let mut driver = Driver::new(Era(&era), inbox_rx);
+        let in_turn = Arc::new(AtomicUsize::new(0));
+        let (grants1_tx, grants1) = mpsc::sync_channel(1);
+        let (grants2_tx, grants2) = mpsc::sync_channel(1);
+        driver.enroll(1, key(1), grants1_tx);
+        driver.enroll(2, key(2), grants2_tx);
+        let (world, waiter) = driver.enroll_group().into_parts();
+        let (holding_tx, holding) = mpsc::channel::<()>();
+        let (group_asked_tx, group_asked) = mpsc::channel::<()>();
+        let (both_asked_tx, both_asked) = mpsc::channel::<()>();
+        let first = {
+            let inbox = inbox.clone();
+            let in_turn = in_turn.clone();
+            loom::thread::spawn(move || {
+                let _ = inbox.send(KeeperMsg::Request {
+                    owner: 1,
+                    receipt: Receipt {
+                        owner: 1,
+                        generation: generation(),
+                    },
+                });
+                let seen = match grants1.recv() {
+                    Ok(GrantMsg::Grant { ticket, epoch }) => {
+                        assert_eq!(
+                            in_turn.fetch_add(1, Ordering::SeqCst),
+                            0,
+                            "two serial turns at once"
+                        );
+                        let _ = holding_tx.send(());
+                        // Stop 1 lasts until the group and owner 2 are both
+                        // committed, so stop 2's bound covers both.
+                        let _ = both_asked.recv();
+                        in_turn.fetch_sub(1, Ordering::SeqCst);
+                        let _ = inbox.send(KeeperMsg::GiveBack {
+                            owner: 1,
+                            returned: ticket,
+                            end: IntervalEnd::Done,
+                        });
+                        Seen::Granted(epoch)
+                    }
+                    Ok(GrantMsg::Republish) => Seen::Republish,
+                    Ok(GrantMsg::Poisoned) => Seen::Poisoned,
+                    Err(_) => Seen::Disconnected,
+                };
+                let _ = inbox.send(KeeperMsg::Exit { owner: 1 });
+                seen
+            })
+        };
+        let group = {
+            let inbox = inbox.clone();
+            let in_turn = in_turn.clone();
+            loom::thread::spawn(move || {
+                let _ = holding.recv();
+                let _ = inbox.send(KeeperMsg::BatonRequest);
+                let _ = group_asked_tx.send(());
+                let seen = match world.recv() {
+                    Ok(GroupMsg::World { turn, epoch }) => {
+                        assert_eq!(
+                            in_turn.fetch_add(1, Ordering::SeqCst),
+                            0,
+                            "two serial turns at once"
+                        );
+                        // Another owner is parked on this stop for the rest
+                        // of the interval.
+                        let parked = waiter.park_owner();
+                        in_turn.fetch_sub(1, Ordering::SeqCst);
+                        let _ = inbox.send(KeeperMsg::WorldReturn {
+                            returned: turn,
+                            end: IntervalEnd::Done,
+                        });
+                        drop(parked);
+                        Seen::Granted(epoch)
+                    }
+                    Ok(GroupMsg::Poisoned) => Seen::Poisoned,
+                    Err(_) => Seen::Disconnected,
+                };
+                let _ = inbox.send(KeeperMsg::GroupExit);
+                seen
+            })
+        };
+        let second = {
+            let inbox = inbox.clone();
+            let in_turn = in_turn.clone();
+            loom::thread::spawn(move || {
+                // Owner 2 asks after the group, while owner 1 holds stop 1.
+                let _ = group_asked.recv();
+                let _ = inbox.send(KeeperMsg::Request {
+                    owner: 2,
+                    receipt: Receipt {
+                        owner: 2,
+                        generation: generation(),
+                    },
+                });
+                let _ = both_asked_tx.send(());
+                let seen = match grants2.recv() {
+                    Ok(GrantMsg::Grant { ticket, epoch }) => {
+                        assert_eq!(
+                            in_turn.fetch_add(1, Ordering::SeqCst),
+                            0,
+                            "two serial turns at once"
+                        );
+                        in_turn.fetch_sub(1, Ordering::SeqCst);
+                        let _ = inbox.send(KeeperMsg::GiveBack {
+                            owner: 2,
+                            returned: ticket,
+                            end: IntervalEnd::Done,
+                        });
+                        Seen::Granted(epoch)
+                    }
+                    Ok(GrantMsg::Republish) => Seen::Republish,
+                    Ok(GrantMsg::Poisoned) => Seen::Poisoned,
+                    Err(_) => Seen::Disconnected,
+                };
+                let _ = inbox.send(KeeperMsg::Exit { owner: 2 });
+                seen
+            })
+        };
+        drop(inbox);
+        let end = driver.run();
+        let first = first.join().unwrap();
+        let group = group.join().unwrap();
+        let second = second.join().unwrap();
+        assert_eq!(end, DriverEnd::Drained);
+        for (who, seen) in [("owner 1", first), ("the group", group), ("owner 2", second)] {
+            assert!(matches!(seen, Seen::Granted(_)), "{who}: {seen:?}");
+        }
+        let model = era.model.lock().unwrap();
+        let granted: Vec<u64> = model.grants.iter().map(|(client, _)| *client).collect();
+        assert_eq!(granted, [1, GROUP, 2], "grants in ring order");
+        assert_ne!(model.grants[0].1, model.grants[1].1, "the group's stop is stop 2");
+        assert_eq!(
+            model.grants[1].1, model.grants[2].1,
+            "a plain Done serves the owner queued behind the group within the stop"
+        );
+    });
+}

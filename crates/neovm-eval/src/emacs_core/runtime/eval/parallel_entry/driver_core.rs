@@ -281,6 +281,15 @@ pub(crate) enum KeeperMsg<Receipt, Returned, Ticket, Reason, WorldReturned, Repo
 pub(crate) enum IntervalEnd<Report> {
     /// The turn is over: the client asks again when it next needs one.
     Done,
+    /// The turn is over, and the client gave it back for a parallel owner
+    /// parked on this stop: an explicit `thread-yield` opened an idle window
+    /// for it (Green `Control::yield_target`, `IdleWindow::YieldHandBack`).
+    /// The keeper ends the stop, so the parked owner runs before anything
+    /// else is lent, even when the window ends at once, as GNU's
+    /// `thread-yield` lets another thread run (thread.c `yield_callback`). Any other return keeps serving the stop's
+    /// bound even while an owner is parked: ending it there would turn every
+    /// head queued behind the group into a stop of its own.
+    YieldedToParked,
     /// The client collects (`garbage-collect`, or allocation debt at the
     /// threshold). The keeper ends this stop and collects first in its next
     /// one, which lends the caller its next turn at the ring HEAD, so no
@@ -447,8 +456,7 @@ struct RingWaiterInner {
     /// Parallel owners parked on a stop (`RingWaiter::park_owner`). Kept out
     /// of `bits`, so the attention hook never mirrors it and Main's ordinary
     /// quit polls never yield for it: only an explicit `thread-yield` reads
-    /// it (Green `Control::yield_peer_ready_or_parked`, one hand-back per
-    /// yield), and so does the end of a group interval.
+    /// it (Green `Control::yield_target`, one idle window per yield).
     parked_owners: sync::atomic::AtomicUsize,
     hook_installed: sync::atomic::AtomicBool,
     hook: sync::Mutex<Option<RingWaiterHook>>,
@@ -1244,14 +1252,6 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
         }
     }
 
-    /// Whether a parallel owner is parked on the stop this group interval
-    /// holds ([`RingWaiter::owner_parked`]).
-    fn group_owner_parked(&self) -> bool {
-        self.group
-            .as_ref()
-            .is_some_and(|group| group.waiter.owner_parked())
-    }
-
     /// Requests in the ring: queued owners, and the group's if it has one.
     fn queued_len(&self) -> usize {
         let group = self
@@ -1695,6 +1695,9 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
                 Ok(Step::End(batch))
             }
             IntervalEnd::Done => Ok(Step::Next(batch)),
+            // Owners do not send it (only the group's era transfer yields for
+            // a parked owner); ending the stop is its meaning either way.
+            IntervalEnd::YieldedToParked => Ok(Step::End(batch)),
             // L6.7c (c): the owner's ticket is retired, so this stop lends
             // nothing more, and the HEAD waits for the owner's next request.
             IntervalEnd::Collect { reply } => {
@@ -1756,17 +1759,14 @@ impl<'o, O: KeeperOps> Driver<'o, O> {
             Settle::Retire(error) => Breach::Rendezvous(error),
         })?;
         match end {
-            // An owner parked on this stop runs again only once the stop
-            // ends: a group that gave its turn back for it (an explicit
-            // `thread-yield`) must not be granted again inside the same stop.
-            IntervalEnd::Done
-                if self.wake_pending
-                    || self.has_publishing_owners()
-                    || self.group_owner_parked() =>
-            {
+            IntervalEnd::Done if self.wake_pending || self.has_publishing_owners() => {
                 Ok(Step::End(batch))
             }
             IntervalEnd::Done => Ok(Step::Next(batch)),
+            // An owner parked on this stop runs again only once the stop
+            // ends: a group that gave its turn back for it (an explicit
+            // `thread-yield`) must not be granted again inside the same stop.
+            IntervalEnd::YieldedToParked => Ok(Step::End(batch)),
             // b5 (QB3): the group's turn is retired, so it goes back at the
             // HEAD; this stop lends nothing more, and the next one collects
             // before it grants anyone.

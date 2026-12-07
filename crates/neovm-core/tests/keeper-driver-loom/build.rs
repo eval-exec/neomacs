@@ -175,6 +175,17 @@ fn main() {
             "                KeeperMsg::Wake => {\n                    self.wake_pending = true;\n                }",
         ),
     );
+    // Ring-waiter N1 (lead #21564): the pre-N1 serve_group arm, which ended
+    // the stop on any group `Done` while an owner was parked.
+    write(
+        &out,
+        "driver_core_group_owner_parked.rs",
+        &mutate(
+            &core,
+            "            IntervalEnd::Done => Ok(Step::Next(batch)),\n            // An owner parked on this stop runs again only once the stop",
+            "            IntervalEnd::Done\n                if self\n                    .group\n                    .as_ref()\n                    .is_some_and(|group| group.waiter.owner_parked()) =>\n            {\n                Ok(Step::End(batch))\n            }\n            IntervalEnd::Done => Ok(Step::Next(batch)),\n            // An owner parked on this stop runs again only once the stop",
+        ),
+    );
     // N-L1: the ring commits at the head, so it grants newest first.
     write(
         &out,

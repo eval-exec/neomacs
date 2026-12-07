@@ -14,14 +14,16 @@
 //!    `interp_back_edge`) in `parallel_exec/{vm,engine}.rs` is explicitly
 //!    enumerated, so adding a new poll site without auditing its published
 //!    roots fails this guard.
-//! 3. Every owner-side wrapper call (`OWNER_POLL_FILES`) runs inside the
-//!    arguments of an `OwnerSerial::poll_running` call, which raises the
-//!    owner's park signal (`keeper_driver::ParkSignal`) for the span of a
-//!    park. A poll that parks without it can sit on a stop the keeper holds
-//!    for a Main `thread-yield` loop that never ends its interval.
+//! 3. Every production wrapper call, in any file, runs inside the arguments
+//!    of an `OwnerSerial::poll_running` call (or of a forwarder: a function
+//!    whose own definition hands its poll parameter to `poll_running`), which
+//!    raises the owner's park signal (`keeper_driver::ParkSignal`) for the
+//!    span of a park; and every runtime `Mutator::with_native_extent` raises
+//!    it in its body, since the extent's return waits out an open stop. A
+//!    park without it can sit on a stop the keeper holds for a Main
+//!    `thread-yield` loop that never ends its interval.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use syn::visit::{self, Visit};
 
@@ -145,19 +147,22 @@ const ALLOWED_WRAPPER_SITES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// The owner-side files whose wrapper calls must sit inside `poll_running`.
-const OWNER_POLL_FILES: &[&str] = &[
-    "emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
-    "emacs_core/runtime/eval/parallel_entry/owner_local.rs",
-];
-
 /// The `OwnerSerial` method that carries the park signal.
 const PARK_SIGNAL_POLL: &str = "poll_running";
 
-/// Helpers that hand their poll closure straight to `poll_running`
-/// (`OwnerPoll::poll_with`, shared by VmExec's back-edge, call and
-/// serial-request polls). The guard checks that each one calls it.
-const PARK_SIGNAL_FORWARDERS: &[&str] = &["poll_with"];
+/// The `ParkSignal` call that counts an owner as parked.
+const PARK_SIGNAL_RAISE: &str = "parking";
+
+/// The `Mutator` method whose return to `Mode::Running` waits out an open
+/// stop (`OwnerSerial::native_extent_running`).
+const NATIVE_EXTENT: &str = "with_native_extent";
+
+/// Files whose `with_native_extent` calls must raise the park signal: the
+/// runtime that runs parallel owners on the era's ring. The other
+/// production callers are `neovm-value`'s restricted-Lisp handoff workers,
+/// which cannot name `keeper_driver::ParkSignal` (a lower crate) and are not
+/// owners on the keeper's ring.
+const NATIVE_EXTENT_SCOPE: &str = "emacs_core/runtime/eval/";
 
 fn cfg_is_test(meta: &syn::Meta) -> bool {
     match meta {
@@ -225,13 +230,143 @@ fn trait_item_attrs(item: &syn::TraitItem) -> &[syn::Attribute] {
     }
 }
 
+/// The identifiers a function signature binds (`poll` in `poll: impl FnOnce`).
+fn parameter_names(signature: &syn::Signature) -> BTreeSet<String> {
+    signature
+        .inputs
+        .iter()
+        .filter_map(|input| match input {
+            syn::FnArg::Typed(typed) => match &*typed.pat {
+                syn::Pat::Ident(ident) => Some(ident.ident.to_string()),
+                _ => None,
+            },
+            syn::FnArg::Receiver(_) => None,
+        })
+        .collect()
+}
+
+/// One production function definition, and whether it hands one of its own
+/// parameters to `poll_running` as an argument (`OwnerPoll::poll_with`): a
+/// forwarder, whose callers' argument lists run under the park signal.
+#[derive(Debug)]
+struct Definition {
+    name: String,
+    forwards: bool,
+}
+
+/// Pass 1: every production function definition in a file, with what it
+/// forwards. Forwarders are resolved from these definitions, never from a
+/// name list.
+#[derive(Default)]
+struct DefinitionScan {
+    definitions: Vec<Definition>,
+    /// The functions around the cursor and the parameters each binds.
+    functions: Vec<(usize, BTreeSet<String>)>,
+}
+
+impl DefinitionScan {
+    fn enter(&mut self, signature: &syn::Signature) {
+        self.definitions.push(Definition {
+            name: signature.ident.to_string(),
+            forwards: false,
+        });
+        self.functions
+            .push((self.definitions.len() - 1, parameter_names(signature)));
+    }
+}
+
+impl<'ast> Visit<'ast> for DefinitionScan {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        if !test_only(item_attrs(item)) {
+            visit::visit_item(self, item);
+        }
+    }
+
+    fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
+        if !test_only(impl_item_attrs(item)) {
+            visit::visit_impl_item(self, item);
+        }
+    }
+
+    fn visit_trait_item(&mut self, item: &'ast syn::TraitItem) {
+        if !test_only(trait_item_attrs(item)) {
+            visit::visit_trait_item(self, item);
+        }
+    }
+
+    fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+        self.enter(&function.sig);
+        visit::visit_item_fn(self, function);
+        self.functions.pop();
+    }
+
+    fn visit_impl_item_fn(&mut self, function: &'ast syn::ImplItemFn) {
+        self.enter(&function.sig);
+        visit::visit_impl_item_fn(self, function);
+        self.functions.pop();
+    }
+
+    fn visit_trait_item_fn(&mut self, function: &'ast syn::TraitItemFn) {
+        self.enter(&function.sig);
+        visit::visit_trait_item_fn(self, function);
+        self.functions.pop();
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if call.method == PARK_SIGNAL_POLL
+            && let Some((index, parameters)) = self.functions.last()
+        {
+            let forwards = call.args.iter().any(|argument| {
+                matches!(argument, syn::Expr::Path(path)
+                    if path.path.get_ident().is_some_and(|ident| parameters.contains(&ident.to_string())))
+            });
+            if forwards {
+                self.definitions[*index].forwards = true;
+            }
+        }
+        visit::visit_expr_method_call(self, call);
+    }
+}
+
+/// The forwarders among `definitions`, by name. `Err` lists every name that
+/// one definition forwards and another does not: a call by that name could
+/// reach either, so the scan cannot count it as signalled (fail closed).
+fn resolve_forwarders<'a>(
+    definitions: impl IntoIterator<Item = &'a Definition>,
+) -> Result<BTreeSet<String>, Vec<String>> {
+    let mut forwarding = BTreeSet::new();
+    let mut plain = BTreeSet::new();
+    for definition in definitions {
+        if definition.forwards {
+            forwarding.insert(definition.name.clone());
+        } else {
+            plain.insert(definition.name.clone());
+        }
+    }
+    let ambiguous: Vec<String> = forwarding.intersection(&plain).cloned().collect();
+    if ambiguous.is_empty() {
+        Ok(forwarding)
+    } else {
+        Err(ambiguous)
+    }
+}
+
 #[derive(Debug)]
 struct PollHit {
     line: usize,
     name: String,
     enclosing: Option<String>,
-    /// Whether the call is lexically inside a `poll_running(...)` argument.
+    /// Whether the call is lexically inside a `poll_running(...)` argument
+    /// (or a resolved forwarder's).
     in_park_signal: bool,
+}
+
+#[derive(Debug)]
+struct ExtentHit {
+    line: usize,
+    enclosing: Option<String>,
+    /// Whether an argument of the call raises `ParkSignal::parking`.
+    raises_park_signal: bool,
 }
 
 #[derive(Default)]
@@ -239,19 +374,24 @@ struct PollScan {
     wrapper_calls: Vec<PollHit>,
     method_calls: Vec<PollHit>,
     mutator_poll_calls: Vec<PollHit>,
+    native_extents: Vec<ExtentHit>,
     functions: Vec<String>,
     /// Depth of `poll_running(...)` (or forwarder) argument lists around
     /// the cursor.
     park_signal_depth: usize,
-    /// Functions whose bodies call `poll_running`.
-    calls_park_signal_poll: BTreeSet<String>,
-    /// Every production function defined in the file.
-    defined: BTreeSet<String>,
+    /// Forwarders resolved from the definitions (pass 1).
+    forwarders: BTreeSet<String>,
 }
 
-impl PollScan {
-    fn functions_named(&self, name: &str) -> bool {
-        self.defined.contains(name)
+/// Whether an expression calls `.parking()` anywhere inside it.
+struct RaisesParkSignal(bool);
+
+impl<'ast> Visit<'ast> for RaisesParkSignal {
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if call.method == PARK_SIGNAL_RAISE {
+            self.0 = true;
+        }
+        visit::visit_expr_method_call(self, call);
     }
 }
 
@@ -275,14 +415,12 @@ impl<'ast> Visit<'ast> for PollScan {
     }
 
     fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
-        self.defined.insert(function.sig.ident.to_string());
         self.functions.push(function.sig.ident.to_string());
         visit::visit_item_fn(self, function);
         self.functions.pop();
     }
 
     fn visit_impl_item_fn(&mut self, function: &'ast syn::ImplItemFn) {
-        self.defined.insert(function.sig.ident.to_string());
         self.functions.push(function.sig.ident.to_string());
         visit::visit_impl_item_fn(self, function);
         self.functions.pop();
@@ -315,12 +453,7 @@ impl<'ast> Visit<'ast> for PollScan {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         use syn::spanned::Spanned;
         let method = call.method.to_string();
-        if method == PARK_SIGNAL_POLL {
-            if let Some(function) = self.functions.last() {
-                self.calls_park_signal_poll.insert(function.clone());
-            }
-        }
-        if method == PARK_SIGNAL_POLL || PARK_SIGNAL_FORWARDERS.contains(&method.as_str()) {
+        if method == PARK_SIGNAL_POLL || self.forwarders.contains(&method) {
             self.visit_expr(&call.receiver);
             self.park_signal_depth += 1;
             for argument in &call.args {
@@ -328,6 +461,17 @@ impl<'ast> Visit<'ast> for PollScan {
             }
             self.park_signal_depth -= 1;
             return;
+        }
+        if method == NATIVE_EXTENT {
+            let mut raises = RaisesParkSignal(false);
+            for argument in &call.args {
+                raises.visit_expr(argument);
+            }
+            self.native_extents.push(ExtentHit {
+                line: call.span().start().line,
+                enclosing: self.functions.last().cloned(),
+                raises_park_signal: raises.0,
+            });
         }
         if PARALLEL_POLL_METHODS.contains(&method.as_str()) {
             self.method_calls.push(PollHit {
@@ -351,24 +495,53 @@ impl<'ast> Visit<'ast> for PollScan {
     }
 }
 
-fn scan_source_str(source: &str) -> PollScan {
+/// The file's syntax, or `None` for a `#![cfg(test)]` file.
+fn parse_production(source: &str) -> Option<syn::File> {
     let syntax = syn::parse_file(source).expect("parse source file");
-    if syntax.attrs.iter().any(|attribute| {
+    let test_file = syntax.attrs.iter().any(|attribute| {
         attribute.path().is_ident("cfg")
             && attribute
                 .parse_args::<syn::Meta>()
                 .is_ok_and(|meta| cfg_is_test(&meta))
-    }) {
-        return PollScan::default();
-    }
-    let mut scan = PollScan::default();
-    scan.visit_file(&syntax);
+    });
+    (!test_file).then_some(syntax)
+}
+
+fn definitions_in(syntax: &syn::File) -> Vec<Definition> {
+    let mut scan = DefinitionScan::default();
+    scan.visit_file(syntax);
+    scan.definitions
+}
+
+fn scan_syntax(syntax: &syn::File, forwarders: &BTreeSet<String>) -> PollScan {
+    let mut scan = PollScan {
+        forwarders: forwarders.clone(),
+        ..PollScan::default()
+    };
+    scan.visit_file(syntax);
     scan
 }
 
-fn scan_file(path: &Path) -> PollScan {
-    let source = std::fs::read_to_string(path).expect("read source file");
-    scan_source_str(&source)
+/// One file scanned with the forwarders its own definitions resolve (the
+/// planted-source rows).
+fn scan_source_str(source: &str) -> PollScan {
+    let Some(syntax) = parse_production(source) else {
+        return PollScan::default();
+    };
+    let forwarders = resolve_forwarders(&definitions_in(&syntax)).expect("no ambiguous forwarder");
+    scan_syntax(&syntax, &forwarders)
+}
+
+/// Every production file outside `tests/` directories, parsed once.
+fn production_syntax() -> Vec<(String, syn::File)> {
+    production_source_files()
+        .into_iter()
+        .filter(|file| !file.relative.split('/').any(|part| part == "tests"))
+        .filter_map(|file| {
+            let source = std::fs::read_to_string(&file.path).expect("read source file");
+            parse_production(&source).map(|syntax| (file.relative, syntax))
+        })
+        .collect()
 }
 
 #[test]
@@ -379,33 +552,26 @@ fn c2_production_polls_stay_contained_in_world_poll_and_audited_sites() {
     let mut observed_method_sites = BTreeSet::new();
     let mut observed_wrapper_sites = BTreeSet::new();
 
-    for file in production_source_files() {
-        if file.relative.split('/').any(|part| part == "tests") {
-            continue;
-        }
-        let scan = scan_file(&file.path);
+    for (relative, syntax) in production_syntax() {
+        let scan = scan_syntax(&syntax, &BTreeSet::new());
 
         for hit in scan.wrapper_calls {
             let enclosing = hit.enclosing.as_deref().unwrap_or("<top level>");
             let allowed = ALLOWED_WRAPPER_SITES.iter().any(|&(f, func, wrapper)| {
-                f == file.relative && func == enclosing && wrapper == hit.name
+                f == relative && func == enclosing && wrapper == hit.name
             });
             if allowed {
-                observed_wrapper_sites.insert((
-                    file.relative.clone(),
-                    enclosing.to_owned(),
-                    hit.name,
-                ));
+                observed_wrapper_sites.insert((relative.clone(), enclosing.to_owned(), hit.name));
                 continue;
             }
             wrapper_offenders.push(format!(
                 "{}:{}: {} called from {}",
-                file.relative, hit.line, hit.name, enclosing,
+                relative, hit.line, hit.name, enclosing,
             ));
         }
 
         for hit in scan.mutator_poll_calls {
-            let allowed = file.relative == "emacs_core/runtime/eval/world/poll.rs"
+            let allowed = relative == "emacs_core/runtime/eval/world/poll.rs"
                 && hit
                     .enclosing
                     .as_deref()
@@ -413,11 +579,11 @@ fn c2_production_polls_stay_contained_in_world_poll_and_audited_sites() {
                 // `Mutator::poll` itself in `neovm-value` (if ever self-called) or
                 // non-eval pollers like `FileWatcher::poll` / `ProcessPoller::poll`
                 // outside `emacs_core/runtime/eval/` are unrelated types.
-                || !file.relative.starts_with("emacs_core/runtime/eval/");
+                || !relative.starts_with("emacs_core/runtime/eval/");
             if !allowed {
                 mutator_poll_offenders.push(format!(
                     "{}:{}: direct 1-arg .poll() in {}",
-                    file.relative,
+                    relative,
                     hit.line,
                     hit.enclosing.as_deref().unwrap_or("<top level>"),
                 ));
@@ -426,20 +592,16 @@ fn c2_production_polls_stay_contained_in_world_poll_and_audited_sites() {
 
         for hit in scan.method_calls {
             let enclosing = hit.enclosing.as_deref().unwrap_or("<top level>");
-            let allowed = ALLOWED_POLL_METHOD_SITES.iter().any(|&(f, func, method)| {
-                f == file.relative && func == enclosing && method == hit.name
-            });
+            let allowed = ALLOWED_POLL_METHOD_SITES
+                .iter()
+                .any(|&(f, func, method)| f == relative && func == enclosing && method == hit.name);
             if !allowed {
                 method_offenders.push(format!(
                     "{}:{}: .{}() called from {}",
-                    file.relative, hit.line, hit.name, enclosing,
+                    relative, hit.line, hit.name, enclosing,
                 ));
             } else {
-                observed_method_sites.insert((
-                    file.relative.clone(),
-                    enclosing.to_owned(),
-                    hit.name,
-                ));
+                observed_method_sites.insert((relative.clone(), enclosing.to_owned(), hit.name));
             }
         }
     }
@@ -477,22 +639,27 @@ fn c2_production_polls_stay_contained_in_world_poll_and_audited_sites() {
 
 #[test]
 fn owner_polls_park_only_under_the_park_signal() {
-    let files = production_source_files();
+    let files = production_syntax();
+    let definitions: Vec<Definition> = files
+        .iter()
+        .flat_map(|(_, syntax)| definitions_in(syntax))
+        .collect();
+    let forwarders = resolve_forwarders(&definitions).unwrap_or_else(|ambiguous| {
+        panic!(
+            "a name both forwards its poll to `{PARK_SIGNAL_POLL}` and names a function that \
+             does not, so a call by that name cannot be counted as signalled: {ambiguous:?}"
+        )
+    });
+    assert!(
+        forwarders.contains("poll_with"),
+        "the scan resolved VmExec's `OwnerPoll::poll_with` from its definition: {forwarders:?}"
+    );
     let mut unsignalled = Vec::new();
     let mut signalled = 0;
-    for relative in OWNER_POLL_FILES {
-        let file = files
-            .iter()
-            .find(|file| file.relative == *relative)
-            .unwrap_or_else(|| panic!("{relative} is a production source file"));
-        let scan = scan_file(&file.path);
-        for forwarder in PARK_SIGNAL_FORWARDERS {
-            assert!(
-                !scan.functions_named(forwarder)
-                    || scan.calls_park_signal_poll.contains(*forwarder),
-                "{relative}: `{forwarder}` must hand its poll to `{PARK_SIGNAL_POLL}`"
-            );
-        }
+    let mut bare_extents = Vec::new();
+    let mut signalled_extents = 0;
+    for (relative, syntax) in &files {
+        let scan = scan_syntax(syntax, &forwarders);
         for hit in scan.wrapper_calls {
             if hit.in_park_signal {
                 signalled += 1;
@@ -505,18 +672,41 @@ fn owner_polls_park_only_under_the_park_signal() {
                 ));
             }
         }
+        if relative.starts_with(NATIVE_EXTENT_SCOPE) {
+            for hit in scan.native_extents {
+                if hit.raises_park_signal {
+                    signalled_extents += 1;
+                } else {
+                    bare_extents.push(format!(
+                        "{relative}:{}: {NATIVE_EXTENT} in {}",
+                        hit.line,
+                        hit.enclosing.as_deref().unwrap_or("<top level>")
+                    ));
+                }
+            }
+        }
     }
     assert!(
         unsignalled.is_empty(),
         "an owner poll can park without raising the keeper's ring waiter: call the \
          wrapper inside `OwnerSerial::{PARK_SIGNAL_POLL}`: {unsignalled:?}"
     );
-    // Every owner wrapper site in the C2 list is one of these.
-    let owner_sites = ALLOWED_WRAPPER_SITES
-        .iter()
-        .filter(|(file, _, _)| OWNER_POLL_FILES.contains(file))
-        .count();
-    assert_eq!(signalled, owner_sites, "the scan saw every owner poll site");
+    // Every wrapper site in the C2 list is an owner poll.
+    assert_eq!(
+        signalled,
+        ALLOWED_WRAPPER_SITES.len(),
+        "the scan saw every owner poll site"
+    );
+    assert!(
+        bare_extents.is_empty(),
+        "a native extent's return can wait out a stop without raising the park signal: \
+         raise `ParkSignal::{PARK_SIGNAL_RAISE}` in its body (`native_extent_running`): \
+         {bare_extents:?}"
+    );
+    assert!(
+        signalled_extents >= 1,
+        "the scan saw `OwnerSerial::native_extent_running`'s extent"
+    );
 }
 
 #[test]
@@ -552,8 +742,75 @@ fn the_park_signal_scan_sees_a_poll_outside_poll_running() {
             ("poll_serial_request", true)
         ]
     );
-    assert!(planted.functions_named("poll_with"));
-    assert!(planted.calls_park_signal_poll.contains("poll_with"));
+}
+
+/// A forwarder is one by its definition: a `poll_with` that does not hand
+/// its poll to `poll_running`, or a call to one defined nowhere, leaves the
+/// wrapper unsignalled; a name that one definition forwards and another
+/// does not is refused.
+#[test]
+fn the_park_signal_scan_resolves_forwarders_by_definition() {
+    let not_forwarding = scan_source_str(
+        r#"
+        impl Port {
+            fn forwarded(&mut self, arena: &FrameArena) {
+                let _ = self.poll_with(arena, |m, roots| poll_serial_request(m, roots));
+            }
+            fn poll_with(&mut self, arena: &FrameArena, poll: P) {
+                let _ = self.section.with_running_mutator(|m| poll(m, &mut || Ok(Vec::new())));
+            }
+        }
+        "#,
+    );
+    assert!(!not_forwarding.wrapper_calls[0].in_park_signal);
+    let defined_elsewhere = scan_source_str(
+        r#"
+        fn forwarded(port: &mut Port, arena: &FrameArena) {
+            let _ = port.poll_with(arena, |m, roots| poll_serial_request(m, roots));
+        }
+        "#,
+    );
+    assert!(!defined_elsewhere.wrapper_calls[0].in_park_signal);
+    let forwarding = syn::parse_file(
+        "fn poll_with(s: &mut S, poll: P) { s.poll_running(&c, poll, || Ok(Vec::new())); }",
+    )
+    .expect("parse");
+    let plain = syn::parse_file("fn poll_with(s: &mut S) { s.with_running_mutator(|_| ()); }")
+        .expect("parse");
+    let definitions: Vec<Definition> = definitions_in(&forwarding)
+        .into_iter()
+        .chain(definitions_in(&plain))
+        .collect();
+    assert_eq!(
+        resolve_forwarders(&definitions),
+        Err(vec!["poll_with".to_owned()])
+    );
+}
+
+#[test]
+fn the_park_signal_scan_sees_a_native_extent_without_the_signal() {
+    let planted = scan_source_str(
+        r#"
+        impl Section {
+            fn signalled(&mut self, park: ParkSignal<'_>, mutator: &mut Mutator<'_>) {
+                let mut parked = None;
+                let _ = mutator.with_native_extent(&[], |_| {
+                    body();
+                    parked = Some(park.parking());
+                });
+            }
+            fn bare(&mut self, mutator: &mut Mutator<'_>) {
+                let _ = mutator.with_native_extent(&[], |_| body());
+            }
+        }
+        "#,
+    );
+    let seen: Vec<_> = planted
+        .native_extents
+        .iter()
+        .map(|hit| (hit.enclosing.as_deref(), hit.raises_park_signal))
+        .collect();
+    assert_eq!(seen, [(Some("signalled"), true), (Some("bare"), false)]);
 }
 
 #[test]

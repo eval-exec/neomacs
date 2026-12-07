@@ -222,14 +222,15 @@ impl TimerContextExt for neovm_eval::emacs_core::eval::Context {
         &self,
         deadline: Option<GnuTimerTimestamp>,
     ) -> Option<Duration> {
+        // Walk the list in place and stop at the first pending timer: this
+        // runs on every windowed Main `thread-yield`, so it must not copy
+        // the whole `timer-list` (GNU `timer_check` also walks it).
         let timers = self
             .builtin_var_value(TIMER_LIST.id())
-            .and_then(|value| neovm_value::value::list_to_vec(&value))
-            .unwrap_or_default();
+            .unwrap_or(Value::NIL);
         let now = GnuTimerTimestamp::now();
 
-        timers
-            .into_iter()
+        neovm_value::value::list_iter(timers)
             .filter_map(pending_gnu_timer)
             .next()
             .filter(|timer| deadline.is_none_or(|deadline| timer.when < deadline))

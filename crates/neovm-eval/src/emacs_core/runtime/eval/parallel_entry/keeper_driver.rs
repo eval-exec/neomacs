@@ -1003,13 +1003,31 @@ impl WorldLend {
 
     /// End the group's interval from whichever Baton OS thread currently holds
     /// the turn: disarms the abandon guard and sends `WorldReturn`.
-    pub(crate) fn give_back(mut self, returned: WorldReturned) {
-        self.armed = false;
-        let _ = self.inbox.send(KeeperMsg::WorldReturn {
-            returned,
-            end: driver_core::IntervalEnd::Done,
-        });
+    pub(crate) fn give_back(self, returned: WorldReturned) {
+        self.give_back_as(returned, GroupGiveBack::Done);
     }
+
+    /// [`Self::give_back`], saying why the interval ended.
+    pub(crate) fn give_back_as(mut self, returned: WorldReturned, how: GroupGiveBack) {
+        self.armed = false;
+        let end = match how {
+            GroupGiveBack::Done => driver_core::IntervalEnd::Done,
+            GroupGiveBack::ForParkedOwner => driver_core::IntervalEnd::YieldedToParked,
+        };
+        let _ = self.inbox.send(KeeperMsg::WorldReturn { returned, end });
+    }
+}
+
+/// Why the Baton group gives its World turn back ([`WorldLend::give_back_as`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GroupGiveBack {
+    /// The interval is over: a ring client waits behind it, the group blocks
+    /// or leaves. The keeper serves the rest of the stop's bound.
+    Done,
+    /// An explicit `thread-yield` gave the interval back for a parallel owner
+    /// parked on the stop (`IntervalEnd::YieldedToParked`): the keeper ends
+    /// the stop.
+    ForParkedOwner,
 }
 
 impl Drop for WorldLend {

@@ -87,11 +87,12 @@ pub(crate) trait OwnerSerial {
     /// proof. `poll` is the `world/poll.rs` wrapper for the site; the batch
     /// closure it is handed runs `roots` only once a stop targets this owner,
     /// just before the owner parks. From then until the poll returns (or
-    /// unwinds) the owner counts as publishing and has woken the keeper
-    /// (`keeper_driver::ParkSignal`), so a stop held for a Baton group's
-    /// interval ends at the group's next switch point instead of waiting
-    /// on an owner that cannot request. The fast path (no stop requested)
-    /// is the wrapper's single poll-word load. `Err` when the owner is not
+    /// unwinds) the owner is counted as parked on the era's ring waiter
+    /// (`keeper_driver::ParkSignal`, `RingWaiter::owner_parked`): Main's next
+    /// explicit `thread-yield` gives its interval back once for it, so a stop
+    /// held for the Baton group does not keep the owner parked through a
+    /// Main yield loop. The fast path (no stop requested) is the wrapper's
+    /// single poll-word load and counts nothing. `Err` when the owner is not
     /// between tickets (a contract fault: the ports only run in that state).
     fn poll_running(
         &mut self,
@@ -107,7 +108,9 @@ pub(crate) trait OwnerSerial {
     /// (`Mutator::with_native_extent`), under the closed-book proof. The
     /// return to `Mode::Running` waits out a stop that is open, so it raises
     /// the same park signal as [`Self::poll_running`] for the span of that
-    /// return.
+    /// return. Unlike the poll it counts every extent's return, open stop or
+    /// not (two SeqCst read-modify-writes per extent): gating on an open
+    /// stop would race the leave, and an extent wraps a compile.
     fn native_extent_running(
         &mut self,
         closed: &RegionClosed,
