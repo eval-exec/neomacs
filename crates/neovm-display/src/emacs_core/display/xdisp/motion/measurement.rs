@@ -351,11 +351,13 @@ pub(super) fn resolve_with_snapshot_min_rows(
             RowMotion::Complete(motion) | RowMotion::AccessibleBoundary(motion) => {
                 return Ok(Some((motion, snapshot)));
             }
-            RowMotion::NeedsPoints if !needs_points => {
+            RowMotion::NeedsPoints | RowMotion::NeedsGoalColumnRow { .. } if !needs_points => {
                 needs_points = true;
                 continue;
             }
-            RowMotion::NeedsPoints | RowMotion::NeedsMoreRows => {}
+            RowMotion::NeedsPoints
+            | RowMotion::NeedsGoalColumnRow { .. }
+            | RowMotion::NeedsMoreRows => {}
         }
         // GNU backs up through source lines and measures forward. Expand
         // geometrically only when the measured rows prove the region too short.

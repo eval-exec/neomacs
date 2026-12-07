@@ -552,6 +552,7 @@ impl RowMeasurer {
         target: TargetRowIdentity,
         viewport_anchor: LispCharPos1,
         viewport_height: i64,
+        expected_line_number_cols: i64,
         accessible: AccessibleCharRange,
     ) -> Result<Option<(WindowDisplaySnapshot, DisplayRowSnapshot)>, Flow> {
         let clean = eval.edit.buffers.get(self.buffer).is_some_and(|buffer| {
@@ -561,14 +562,31 @@ impl RowMeasurer {
             self.pixel_rows_with_points(eval, target.start_buffer_pos, 1)?
         } else {
             let line_start = self.backtrack(eval, target.start_buffer_pos, 0)?;
-            let budget = target
-                .height
-                .max(1)
-                .saturating_mul(32)
-                .max(viewport_height.max(1));
-            self.pixel_rows_with_points_until(eval, line_start, budget, target.start_buffer_pos)?
+            // Only walk from `line_start` when it lies at or after
+            // `viewport_anchor` (inside the current viewport). When
+            // `line_start < viewport_anchor` (e.g. a long wrapped line starting
+            // dozens of rows above the viewport), backtracking to `line_start`
+            // wastes a bounded walk that misses and forces a second walk from
+            // `viewport_anchor`.
+            if line_start >= viewport_anchor {
+                let budget = target
+                    .height
+                    .max(1)
+                    .saturating_mul(32)
+                    .max(viewport_height.max(1));
+                self.pixel_rows_with_points_until(
+                    eval,
+                    line_start,
+                    budget,
+                    target.start_buffer_pos,
+                )?
+            } else {
+                None
+            }
         };
-        if let Some(snap) = fast_snap {
+        if let Some(snap) = fast_snap
+            && snap.line_number_cols == expected_line_number_cols
+        {
             let rows = snapshot_text_rows(&snap);
             let mut matches = rows.iter().filter(|r| target.matches_exact(r));
             if let Some(first_match) = matches.next().cloned()
@@ -580,36 +598,49 @@ impl RowMeasurer {
         // Fallback: measure directly from the viewport anchor (`new_start` or
         // `viewport_start`), matching GNU `window_scroll_pixel_based`'s
         // `move_it_to(preserve_x, goal_y)` from `w->start` (`src/window.c:6742-6757`).
-        // Handles long wrapped lines deeper than the 32-row bounded walk and
-        // multi-line overlay before-strings sharing `start_buffer_pos`.
+        // Bound the walk with `stop_after = target.start_buffer_pos` first so
+        // wrapped lines stop right after emitting all rows at the target's
+        // start position rather than laying out the rest of the viewport.
         let fallback_height = target
             .relative_top
             .saturating_add(target.height)
             .max(viewport_height)
             .max(1);
+        let find_target_row = |snap: &WindowDisplaySnapshot| -> Option<DisplayRowSnapshot> {
+            let rows = snapshot_text_rows(snap);
+            let first_y = rows.first().map_or(0, |r| r.y);
+            rows.iter()
+                .find(|r| target.matches_exact(r) && r.y - first_y == target.relative_top)
+                .or_else(|| rows.iter().find(|r| target.matches_exact(r)))
+                .cloned()
+        };
+        if let Some(snap) = self.pixel_rows_with_points_until(
+            eval,
+            viewport_anchor,
+            fallback_height,
+            target.start_buffer_pos,
+        )? && let Some(row) = find_target_row(&snap)
+        {
+            return Ok(Some((snap, row)));
+        }
         let Some(snap) = self.pixel_rows_with_points(eval, viewport_anchor, fallback_height)?
         else {
             return Ok(None);
         };
         let rows = snapshot_text_rows(&snap);
-        let first_y = rows.first().map_or(0, |r| r.y);
-        let row = rows
-            .iter()
-            .find(|r| target.matches_exact(r) && r.y - first_y == target.relative_top)
-            .or_else(|| rows.iter().find(|r| target.matches_exact(r)))
-            .or_else(|| {
-                rows.iter()
-                    .find(|r| r.start_buffer_pos == Some(target.start_buffer_pos))
-            })
-            .or_else(|| {
-                snapshot_row_index_for_pos_or_truncated_line(
-                    &rows,
-                    target.start_buffer_pos,
-                    accessible.end_lisp(),
-                )
-                .map(|idx| rows.at(idx))
-            })
-            .cloned();
+        let row = find_target_row(&snap).or_else(|| {
+            rows.iter()
+                .find(|r| r.start_buffer_pos == Some(target.start_buffer_pos))
+                .or_else(|| {
+                    snapshot_row_index_for_pos_or_truncated_line(
+                        &rows,
+                        target.start_buffer_pos,
+                        accessible.end_lisp(),
+                    )
+                    .map(|idx| rows.at(idx))
+                })
+                .cloned()
+        });
         Ok(row.map(|row| (snap, row)))
     }
 }
@@ -838,7 +869,18 @@ fn plan_scroll(
     ) {
         Some(snapshot) => snapshot,
         None => {
-            let Some(snapshot) = measurer.pixel_rows(eval, start, height + hidden_top)? else {
+            let need_points_for_wrapped_start = policy.preserve != PreservePoint::KeepVisible
+                && !policy.continues_scroll
+                && eval
+                    .edit
+                    .buffers
+                    .get(buffer_id)
+                    .is_some_and(|buffer| !is_clean_line_boundary(buffer, start, accessible));
+            let Some(snapshot) = (if need_points_for_wrapped_start {
+                measurer.pixel_rows_with_points(eval, start, height + hidden_top)?
+            } else {
+                measurer.pixel_rows(eval, start, height + hidden_top)?
+            }) else {
                 return Ok(None);
             };
             Arc::new(snapshot)
@@ -1081,9 +1123,22 @@ fn plan_scroll(
         ) {
             Some((resolution, carried)) => (resolution, carried),
             None => {
-                let candidate = measurer
-                    .pixel_rows(eval, new_start, height)?
-                    .ok_or_else(|| failure("Scroll row producer disappeared"))?;
+                // When preserving horizontal goal-x onto a viewport starting
+                // mid-wrapped-line, a single FullPresentation walk resolves
+                // `next_point` immediately and carries points forward for an
+                // immediate `next-line` / `vertical-motion`, avoiding a second
+                // layout pass from `new_start`.
+                let measure_with_points = policy.preserve != PreservePoint::KeepVisible
+                    && goal.is_some_and(|g| g.x > 0)
+                    && eval.edit.buffers.get(buffer_id).is_some_and(|buffer| {
+                        !is_clean_line_boundary(buffer, new_start, accessible)
+                    });
+                let candidate = (if measure_with_points {
+                    measurer.pixel_rows_with_points(eval, new_start, height)?
+                } else {
+                    measurer.pixel_rows(eval, new_start, height)?
+                })
+                .ok_or_else(|| failure("Scroll row producer disappeared"))?;
                 let candidate_rows = snapshot_text_rows(&candidate);
                 let first_y = candidate_rows[0].y;
                 let entries: Vec<CandidateRow<'_>> = candidate_rows
@@ -1108,14 +1163,22 @@ fn plan_scroll(
                 (resolution, Some(candidate))
             }
         };
+    let carried_line_number_cols = carried_viewport
+        .as_ref()
+        .map_or(snapshot.line_number_cols, |snap| snap.line_number_cols);
     let next_point = match candidate_resolution {
         CandidatePointResolution::Resolved(pos) => pos,
         CandidatePointResolution::NeedsGoalXRow { target, goal_x } => {
             if goal_x <= 0 && row_start_is_plain_zero_x_stop(eval, buffer_id, target, accessible) {
                 target.start_buffer_pos
-            } else if let Some((row_snap, row)) =
-                measurer.single_row_with_points(eval, target, new_start, height, accessible)?
-            {
+            } else if let Some((row_snap, row)) = measurer.single_row_with_points(
+                eval,
+                target,
+                new_start,
+                height,
+                carried_line_number_cols,
+                accessible,
+            )? {
                 pick_stop_for_goal_x(&row_snap, &row, goal_x)
             } else {
                 target.start_buffer_pos
@@ -1440,16 +1503,16 @@ pub(super) fn build_spliced_carried_snapshot<'a>(
 }
 
 #[derive(Clone, Copy, Debug)]
-struct TargetRowIdentity {
-    start_buffer_pos: LispCharPos1,
-    end_buffer_pos: Option<LispCharPos1>,
-    end_source: crate::window::DisplayRowEndSource,
-    relative_top: i64,
-    height: i64,
+pub(super) struct TargetRowIdentity {
+    pub(super) start_buffer_pos: LispCharPos1,
+    pub(super) end_buffer_pos: Option<LispCharPos1>,
+    pub(super) end_source: crate::window::DisplayRowEndSource,
+    pub(super) relative_top: i64,
+    pub(super) height: i64,
 }
 
 impl TargetRowIdentity {
-    fn from_row(
+    pub(super) fn from_row(
         row: &DisplayRowSnapshot,
         start_buffer_pos: LispCharPos1,
         relative_top: i64,
@@ -1463,7 +1526,7 @@ impl TargetRowIdentity {
         }
     }
 
-    fn matches_exact(&self, row: &DisplayRowSnapshot) -> bool {
+    pub(super) fn matches_exact(&self, row: &DisplayRowSnapshot) -> bool {
         row.start_buffer_pos == Some(self.start_buffer_pos)
             && row.end_buffer_pos == self.end_buffer_pos
             && row.end_source == self.end_source
@@ -1920,6 +1983,7 @@ fn scroll_preserve_goal_x(
             target,
             viewport_start,
             viewport_height,
+            snapshot.line_number_cols,
             accessible,
         )?
     {

@@ -7802,3 +7802,254 @@ fn gui_scroll_preserve_before_string_newline_and_zero_goal_x_invisible_start_209
         "6b: goal_x == 0 onto row with 5 invisible chars at start must land at offset 5 (largest pos at x=0)"
     );
 }
+
+#[test]
+fn gui_scroll_preserve_x_and_next_line_on_long_wrapped_line_avoids_pos1_rewalk_21176() {
+    use neovm_core::{
+        buffer::LispCharPos1,
+        window::{SnapshotContentKind, WindowLayoutQueryScope},
+    };
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[derive(Clone, Debug)]
+    struct RecordedQuery {
+        scope: WindowLayoutQueryScope,
+        kind: SnapshotContentKind,
+        rows_emitted: usize,
+    }
+
+    let run_scenario = |force_full: bool| -> (
+        Vec<(i64, i64)>,
+        Vec<RecordedQuery>,
+        Vec<RecordedQuery>,
+        Vec<RecordedQuery>,
+    ) {
+        let (mut eval, frame, window) = position_query_fixture("", 640, 320);
+        eval.eval_str(
+            r##"(progn
+                 (erase-buffer)
+                 (setq truncate-lines nil
+                       word-wrap nil
+                       mode-line-format nil
+                       header-line-format nil
+                       tab-line-format nil
+                       scroll-preserve-screen-position t)
+                 (let ((i 0))
+                   (while (< i 1200)
+                     (insert (format "word%03d__" i))
+                     (setq i (1+ i))))
+                 (insert "\n")
+                 (goto-char (point-min))
+                 (set-window-point nil (point-min))
+                 (set-window-start nil (point-min) t))"##,
+        )
+        .expect("setup wrapped buffer");
+
+        let recorded: Rc<RefCell<Vec<RecordedQuery>>> = Rc::new(RefCell::new(Vec::new()));
+        let recorded_cb = Rc::clone(&recorded);
+        let mut query_engine = LayoutEngine::new();
+        eval.install_window_layout_query(move |eval, frame, window, scope| {
+            let effective_scope = if force_full {
+                match scope {
+                    WindowLayoutQueryScope::PixelsGeometry { start, height } => {
+                        WindowLayoutQueryScope::Pixels { start, height }
+                    }
+                    WindowLayoutQueryScope::PixelsGeometryUntil {
+                        start,
+                        height,
+                        stop_after,
+                    } => WindowLayoutQueryScope::PixelsUntil {
+                        start,
+                        height,
+                        stop_after,
+                    },
+                    other => other,
+                }
+            } else {
+                scope
+            };
+            match query_engine.query_window_layout(eval, frame, window, effective_scope) {
+                Ok(query) => {
+                    if let Some(snap) = query.geometry() {
+                        recorded_cb.borrow_mut().push(RecordedQuery {
+                            scope: effective_scope,
+                            kind: snap.content_kind,
+                            rows_emitted: snap.rows.len(),
+                        });
+                    }
+                    WindowLayoutQueryOutcome::Ready(query)
+                }
+                Err(error) => WindowLayoutQueryOutcome::Failed(error),
+            }
+        })
+        .expect("install layout query");
+
+        let mut display = LayoutEngine::new();
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+
+        // Advance > 40 visual rows deep into the single physical line.
+        for _ in 0..20 {
+            eval.eval_str("(let ((noninteractive nil)) (scroll-up nil))")
+                .expect("advance into wrapped line");
+            display.layout_frame_rust(&mut eval, frame);
+            activate_last_engine_presentation(&mut eval, &display, frame);
+            let rows_past = eval
+                .eval_str(
+                    "(save-excursion
+                       (let ((target (window-start)) (rows 0))
+                         (goto-char (point-min))
+                         (while (and (< (point) target) (> (vertical-motion 1) 0))
+                           (setq rows (1+ rows)))
+                         rows))",
+                )
+                .unwrap()
+                .as_fixnum()
+                .unwrap();
+            if rows_past > 40 {
+                break;
+            }
+        }
+        eval.eval_str("(progn (goto-char (window-start)) (vertical-motion '(20 . 4)))")
+            .expect("place point mid-row");
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+
+        let snap_pos = |eval: &mut Context| -> (i64, i64) {
+            (
+                eval.eval_str("(window-start)")
+                    .unwrap()
+                    .as_fixnum()
+                    .unwrap(),
+                eval.eval_str("(point)").unwrap().as_fixnum().unwrap(),
+            )
+        };
+
+        // Phase A1: scroll-up followed immediately by vertical-motion '(20 . 1)
+        // (matching preserve-x's scroll-up + next-line before redisplay).
+        recorded.borrow_mut().clear();
+        eval.eval_str(
+            "(let ((noninteractive nil))
+               (scroll-up nil)
+               (vertical-motion '(20 . 1)))",
+        )
+        .expect("scroll-up + vertical-motion");
+        let up_queries = recorded.borrow().clone();
+        let after_up = snap_pos(&mut eval);
+
+        // Phase A2: second scroll-up + vertical-motion starting directly from
+        // the carried FullPresentation viewport (zero redisplay in between).
+        recorded.borrow_mut().clear();
+        eval.eval_str(
+            "(let ((noninteractive nil))
+               (scroll-up nil)
+               (vertical-motion '(20 . 1)))",
+        )
+        .expect("burst scroll-up + vertical-motion");
+        let burst_up_queries = recorded.borrow().clone();
+        let after_burst_up = snap_pos(&mut eval);
+
+        display.layout_frame_rust(&mut eval, frame);
+        activate_last_engine_presentation(&mut eval, &display, frame);
+
+        // Phase B: scroll-down followed immediately by vertical-motion '(20 . 1).
+        recorded.borrow_mut().clear();
+        eval.eval_str(
+            "(let ((noninteractive nil))
+               (scroll-down nil)
+               (vertical-motion '(20 . 1)))",
+        )
+        .expect("scroll-down + vertical-motion");
+        let down_queries = recorded.borrow().clone();
+        let after_down = snap_pos(&mut eval);
+
+        (
+            vec![after_up, after_burst_up, after_down],
+            up_queries,
+            burst_up_queries,
+            down_queries,
+        )
+    };
+
+    let (want_pos, _, _, _) = run_scenario(true);
+    let (got_pos, up_queries, burst_up_queries, down_queries) = run_scenario(false);
+    assert_eq!(
+        got_pos, want_pos,
+        "preserve-x scroll + vertical-motion must match FullPresentation bit-for-bit"
+    );
+
+    let scope_start = |scope: WindowLayoutQueryScope| -> Option<LispCharPos1> {
+        match scope {
+            WindowLayoutQueryScope::Rows { start, .. }
+            | WindowLayoutQueryScope::RowGeometry { start, .. }
+            | WindowLayoutQueryScope::RowsUntil { start, .. }
+            | WindowLayoutQueryScope::RowGeometryUntil { start, .. }
+            | WindowLayoutQueryScope::Pixels { start, .. }
+            | WindowLayoutQueryScope::PixelsGeometry { start, .. }
+            | WindowLayoutQueryScope::PixelsUntil { start, .. }
+            | WindowLayoutQueryScope::PixelsGeometryUntil { start, .. } => Some(start),
+            WindowLayoutQueryScope::Viewport
+            | WindowLayoutQueryScope::TextExtent { .. }
+            | WindowLayoutQueryScope::Position { .. } => None,
+        }
+    };
+
+    // Neither scroll-up + next-line nor scroll-down + next-line may ever issue a
+    // FullPresentation layout walk starting back at point-min (pos 1) when we
+    // are > 40 rows deep inside a wrapped line.
+    for (phase, queries) in [
+        ("scroll-up + vm", &up_queries),
+        ("burst scroll-up + vm", &burst_up_queries),
+        ("scroll-down + vm", &down_queries),
+    ] {
+        let full_from_pos1: Vec<_> = queries
+            .iter()
+            .filter(|q| {
+                q.kind == SnapshotContentKind::FullPresentation
+                    && scope_start(q.scope) == Some(LispCharPos1::ONE)
+            })
+            .collect();
+        assert!(
+            full_from_pos1.is_empty(),
+            "{phase} must NOT backtrack to pos 1 for FullPresentation: {full_from_pos1:?}\nall={queries:?}"
+        );
+    }
+
+    for (phase, queries) in [
+        ("scroll-up + vm", &up_queries),
+        ("burst scroll-up + vm", &burst_up_queries),
+    ] {
+        let full_queries = queries
+            .iter()
+            .filter(|q| q.kind == SnapshotContentKind::FullPresentation)
+            .count();
+        assert!(
+            full_queries <= 2,
+            "{phase} on wrapped line should need at most 2 FullPresentation queries (got {full_queries}): {queries:?}"
+        );
+        let row_queries: Vec<_> = queries
+            .iter()
+            .filter(|q| {
+                matches!(
+                    q.scope,
+                    WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowsUntil { .. }
+                )
+            })
+            .collect();
+        assert!(
+            row_queries.is_empty(),
+            "{phase} vertical-motion must settle from carried FullPresentation snapshot with 0 row queries: {row_queries:?}\nall={queries:?}"
+        );
+    }
+
+    let down_full_rows: usize = down_queries
+        .iter()
+        .filter(|q| q.kind == SnapshotContentKind::FullPresentation)
+        .map(|q| q.rows_emitted)
+        .sum();
+    assert!(
+        down_full_rows <= 32,
+        "scroll-down + vm FullPresentation row work must stay bounded to viewport (got {down_full_rows} rows): {down_queries:?}"
+    );
+}
