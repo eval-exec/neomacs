@@ -51,6 +51,37 @@ no fuzz coverage ran. The fuzz workspace has its own committed `Cargo.lock`, so
 those campaigns are reproducible without adding nightly-only dependencies to
 the production workspace.
 
+The same job also runs an independent, bounded public-Elisp comparison against
+the pinned GNU Emacs 31.1 oracle. This phase runs even after an internal fuzz
+finding or fuzz-target compile failure. It sets up and attests the oracle using
+the repository's normal action, fresh-builds Neomacs with the workspace Rust
+toolchain and `cargo xtask fresh-build --profile release-fast`, then invokes
+`scripts/ci/regex-fuzz-gnu.py`. Normal editor startup selects the matching
+fingerprinted dump beside the binary; the runtime root is the fresh source tree.
+The total job limit is 150 minutes to accommodate cold oracle and runtime
+builds (bounded at 45 and 60 minutes). The three internal campaigns still each
+receive 300 seconds; this does not expand their active fuzzing budgets.
+
+The GNU comparison requests 128 cases: all 48 fixed representative cases,
+followed by 80 additions from a fixed seed. Its 120-second total deadline
+includes oracle attestation, with a ten-second bound for each process. It uses
+representable public strings and compares complete public results, including
+match data, captures, point and error data. This is bounded coverage, not an
+exhaustive compatibility claim or an automatic replay of arbitrary internal
+libFuzzer bytes. Complete semantic differences are **report-only**: they are
+retained for triage and do not fail CI. An invalid oracle, failed process,
+malformed result protocol or exhausted deadline fails the job; it must not be
+reported as completed GNU coverage.
+
+The always-uploaded diagnostics contain `gnu-comparison/result.json`, attestation
+commands and profile/features, each case's exact Elisp and inputs, both editors'
+commands, exit codes and raw output, plus phase logs and `outcomes.json`. A
+successful comparison phase means the requested report completed; inspect its
+candidate count and case records for semantic differences. A skipped comparison
+has no GNU evidence. For a local invocation, use
+`python3 scripts/ci/regex-fuzz-gnu.py --help` and supply the exact oracle binary
+and build manifest accepted by `scripts/ci/check-gnu-oracle.sh`.
+
 Generated corpora, crash artifacts, coverage output, and fuzz build products are
 intentionally ignored. When a target finds a divergence:
 

@@ -20,7 +20,8 @@ jobs:
     name: regex differential fuzzing (linux x86_64)
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Cold oracle/runtime builds need headroom; active fuzzing remains 3 x 300s.
+    timeout-minutes: 150
     permissions:
       contents: read
     env:
@@ -32,6 +33,11 @@ jobs:
       - name: Prepare workspace temp directory
         run: mkdir -p "$TMPDIR/nextest" "$TMPDIR/regex-fuzz"
       - uses: ./.github/actions/install-build-deps
+
+      - name: Install workspace Rust for the GNU comparison runtime
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: regex-fuzz-runtime-linux-x86_64
 
       - name: Install nightly Rust
         uses: dtolnay/rust-toolchain@7c8d7d138f5c09cef361f8214cf96882cd029cdb # nightly
@@ -118,18 +124,79 @@ jobs:
           fi
           exit "$status"
 
-      - name: Summarize build and fuzz outcomes
+      # These prerequisites and the comparison are independent of internal
+      # fuzz findings, including a failed fuzz-target build.
+      - name: Set up the pinned GNU oracle
+        id: gnu_oracle
+        if: ${{ !cancelled() }}
+        timeout-minutes: 45
+        uses: ./.github/actions/setup-gnu-emacs
+
+      - name: Fresh-build Neomacs for the GNU comparison
+        id: neo_editor
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
+        run: |
+          set +e
+          (
+            set -e
+            toolchain="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+            test -n "$toolchain"
+            cargo +"$toolchain" xtask fresh-build --profile release-fast
+            test -x "$GITHUB_WORKSPACE/target/release-fast/neomacs"
+            # Dumps use fingerprinted names; the editor selects its matching
+            # adjacent image through normal startup, not a guessed dump path.
+            compgen -G "$GITHUB_WORKSPACE/target/release-fast/neomacs-*.pdump" > /dev/null
+          ) > "$TMPDIR/regex-fuzz/neo-editor-build.log" 2>&1
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$TMPDIR/regex-fuzz/neo-editor-build.exit"
+          cat "$TMPDIR/regex-fuzz/neo-editor-build.log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=GNU comparison runtime build failed::Fresh-build or runtime product validation failed (exit $status); no GNU comparison coverage ran."
+          fi
+          exit "$status"
+
+      - name: Compare public regexp behavior with the attested GNU oracle
+        id: gnu_comparison
+        if: ${{ !cancelled() && steps.gnu_oracle.outcome == 'success' && steps.neo_editor.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          set +e
+          python3 scripts/ci/regex-fuzz-gnu.py \
+            --editor "$GITHUB_WORKSPACE/target/release-fast/neomacs" \
+            --oracle "$NEOVM_FORCE_ORACLE_PATH" \
+            --manifest /opt/gnu-emacs-oracle/share/gnu-emacs-oracle/build-manifest \
+            --runtime-root "$GITHUB_WORKSPACE" \
+            --output-dir "$TMPDIR/regex-fuzz/gnu-comparison" \
+            --budget-secs 120 --cases 128 --process-timeout-secs 10 \
+            > "$TMPDIR/regex-fuzz/gnu-comparison.log" 2>&1
+          status=$?
+          set -e
+          printf '%s\n' "$status" > "$TMPDIR/regex-fuzz/gnu-comparison.exit"
+          cat "$TMPDIR/regex-fuzz/gnu-comparison.log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error title=GNU regexp comparison incomplete::Oracle, process, protocol or deadline failure (exit $status); inspect the retained report. Complete semantic candidates are report-only."
+          fi
+          exit "$status"
+
+      - name: Summarize build, fuzz and GNU comparison outcomes
         if: always()
         env:
           BUILD_OUTCOME: ${{ steps.build.outcome }}
           PIKE_OUTCOME: ${{ steps.pike.outcome }}
           SEARCH_OUTCOME: ${{ steps.search.outcome }}
           DFA_OUTCOME: ${{ steps.dfa.outcome }}
+          GNU_ORACLE_OUTCOME: ${{ steps.gnu_oracle.outcome }}
+          NEO_EDITOR_OUTCOME: ${{ steps.neo_editor.outcome }}
+          GNU_COMPARISON_OUTCOME: ${{ steps.gnu_comparison.outcome }}
         run: |
           mkdir -p "$TMPDIR/regex-fuzz"
-          printf '{"build":"%s","regex_pike_vm":"%s","regex_search_optimizations":"%s","regex_existence_dfa":"%s"}\n' \
+          printf '{"build":"%s","regex_pike_vm":"%s","regex_search_optimizations":"%s","regex_existence_dfa":"%s","gnu_oracle":"%s","neo_editor":"%s","gnu_comparison":"%s"}\n' \
             "${BUILD_OUTCOME:-not_started}" "${PIKE_OUTCOME:-not_started}" \
             "${SEARCH_OUTCOME:-not_started}" "${DFA_OUTCOME:-not_started}" \
+            "${GNU_ORACLE_OUTCOME:-not_started}" "${NEO_EDITOR_OUTCOME:-not_started}" \
+            "${GNU_COMPARISON_OUTCOME:-not_started}" \
             > "$TMPDIR/regex-fuzz/outcomes.json"
           {
             echo '## Regex differential fuzzing'
@@ -139,8 +206,12 @@ jobs:
             printf '| Pike VM | %s |\n' "${PIKE_OUTCOME:-not_started}"
             printf '| Search optimizations | %s |\n' "${SEARCH_OUTCOME:-not_started}"
             printf '| Existence DFA | %s |\n' "${DFA_OUTCOME:-not_started}"
+            printf '| Pinned GNU oracle | %s |\n' "${GNU_ORACLE_OUTCOME:-not_started}"
+            printf '| Fresh Neomacs runtime | %s |\n' "${NEO_EDITOR_OUTCOME:-not_started}"
+            printf '| Attested GNU comparison (semantic candidates report-only) | %s |\n' "${GNU_COMPARISON_OUTCOME:-not_started}"
             echo
-            echo 'A build failure means no fuzz coverage ran. A failed execution may contain a candidate differential finding or a runner failure; inspect diagnostics and verify candidate findings against the attested GNU oracle.'
+            echo 'A fuzz-target build failure means no internal fuzz coverage ran. A failed fuzz execution may contain an internal candidate finding or a runner failure; it is not itself an attested GNU divergence.'
+            echo 'The independent GNU report retains complete public results and semantic candidates. Oracle/setup/runtime/process/protocol/deadline failures fail this job; completed semantic differences are report-only. A skipped comparison supplies no GNU coverage. See gnu-comparison/result.json and phase logs.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload regex fuzz diagnostics
