@@ -1077,6 +1077,8 @@ impl GnuNoRedisplaySkip {
     }
 
     pub(crate) fn retained_face_ids(&self) -> Vec<FaceId> {
+        #[cfg(test)]
+        crate::engine::retained_face_gather_test_support::note_materialization();
         self.cached_face_ids.to_vec()
     }
 }
@@ -1277,6 +1279,8 @@ impl CursorOnlyReplay {
     }
 
     pub(crate) fn retained_face_ids(&self) -> Vec<FaceId> {
+        #[cfg(test)]
+        crate::engine::retained_face_gather_test_support::note_materialization();
         let mut ids = std::collections::BTreeSet::new();
         self.extend_retained_face_ids(&mut ids);
         ids.into_iter().collect()
