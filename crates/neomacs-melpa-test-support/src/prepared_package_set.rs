@@ -72,9 +72,17 @@ pub struct PreparedPackageSet {
 pub enum LoadSuffixes {
     /// `load-suffixes '(".el")`: read the source, ignoring any byte-code.
     ///
-    /// The startup form preloads `jka-compr` first: an installed GNU ships its
-    /// Lisp compressed, and the narrow suffix list would otherwise make GNU
-    /// decompress `jka-compr.el.gz` with itself ("Recursive load").
+    /// The startup form preloads `jka-compr` and the editor's own byte-compiler
+    /// (`bytecomp`, `byte-opt`, `cconv`) before narrowing `load-suffixes`:
+    /// - an installed GNU ships its Lisp compressed, and the narrow suffix list
+    ///   would otherwise make GNU decompress `jka-compr.el.gz` with itself
+    ///   ("Recursive load");
+    /// - packages using `cl-generic` (e.g. Magit) invoke `byte-compile` at load
+    ///   time (`cl-generic.el:694-706`), and loading `bytecomp.el` / `byte-opt.el`
+    ///   uncompiled triggers their bootstrap `(eval-when-compile ...)` blocks
+    ///   (`bytecomp.el:6073-6090`, `byte-opt.el:2986-3001`), self-compiling 13
+    ///   recursive compiler functions on the interpreted compiler and printing
+    ///   `"compiling byte-optimize-lapcode...done"` into the echo area.
     Source,
     /// Emacs' own default, which prefers `.elc` over `.el`.
     EmacsDefault,
@@ -248,9 +256,26 @@ impl PreparedPackageSet {
             // every message site is guarded by it (lisp/jka-compr.el:408,
             // :511; the option is defined in lisp/jka-cmpr-hook.el:42).
             // Silence it for the source-parity policy on both engines.
+            // Preload the editor's own precompiled byte-compiler (`bytecomp`,
+            // `byte-opt`, `cconv`) before narrowing `load-suffixes` as well.
+            // Preloaded `cl-generic` (`lisp/emacs-lisp/cl-generic.el:694-706`)
+            // sets `cl--generic-compiler` to `#'byte-compile`; when a MELPA
+            // package such as Magit triggers `byte-compile` under
+            // `load-suffixes '(".el")`, GNU otherwise autoloads `bytecomp.el`
+            // and `byte-opt.el` uncompiled and executes their bootstrap
+            // `(eval-when-compile ...)` blocks (`bytecomp.el:6073-6090`,
+            // `byte-opt.el:2986-3001`), self-compiling 13 recursive compiler
+            // functions on the interpreted byte-compiler and painting
+            // `"compiling byte-optimize-lapcode...done"` into `*scratch*`.
+            // Loading them first through the default suffixes picks each
+            // editor's precompiled `.elc` while keeping every MELPA package
+            // file loaded from `.el` source.
             LoadSuffixes::Source => (
                 "(require 'jka-compr)\n                   \
-                 (setq jka-compr-verbose nil)\n                   ",
+                 (setq jka-compr-verbose nil)\n                   \
+                 (require 'bytecomp)\n                   \
+                 (require 'byte-opt)\n                   \
+                 (require 'cconv)\n                   ",
                 "\n                         load-suffixes '(\".el\")",
             ),
             LoadSuffixes::EmacsDefault => ("", ""),
