@@ -340,3 +340,7 @@ pub fn emacs_strerror(errno: libc::c_int) -> String {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "errno/windows_native_test.rs"]
+mod windows_native_tests;
