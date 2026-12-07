@@ -9641,11 +9641,11 @@ impl LayoutEngine {
                 if let Some(attempt) = window_end_attempt.take() {
                     evaluator.reject_redisplay_window_end_attempt(attempt);
                 }
-                // GNU redisplay_window force_start branch: the explicitly set
-                // window start stays, and POINT moves into the window (we use
-                // the last fully-visible position of the attempt just laid
-                // out). Update the real buffer point + window point marker so
-                // the Lisp-visible state matches what the retry lays out.
+                // GNU redisplay_window force_start branch (src/xdisp.c:20774-20873):
+                // the explicitly set window start stays, and POINT moves to the
+                // start of the row reaching `window_box_height / 2`. Update the
+                // real buffer point + window point marker so Lisp-visible state
+                // matches what the retry lays out.
                 let point_lisp = neovm_core::buffer::LispCharPos1::new(point_charpos + 1);
                 let window_id = neovm_core::window::WindowId(params.window_id as u64);
                 let buffer_id = neovm_core::buffer::BufferId(params.buffer_id);

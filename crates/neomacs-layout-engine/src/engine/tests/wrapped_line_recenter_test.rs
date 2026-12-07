@@ -376,3 +376,73 @@ fn recentering_counts_leading_before_string_rows_as_display_rows() {
         window_start(&eval, frame, window)
     );
 }
+
+#[test]
+fn forced_start_scroll_down_off_bottom_moves_point_to_middle_row_start_21151() {
+    // Mirrors GNU `redisplay_window`'s `force_start` branch
+    // (`src/xdisp.c:20774-20873`): when a forced start (e.g. `scroll-down`
+    // followed by `next-line` pushing point to `window-end`, which is also
+    // eligible for the Phase 2 pure-scroll replay!) leaves point off-screen,
+    // redisplay MUST keep the forced window start and move point to
+    // `MATRIX_ROW_START_CHARPOS(row)` where `MATRIX_ROW_BOTTOM_Y(row) >=
+    // window_box_height / 2` — NOT leave point off-screen via Phase 2 scroll
+    // replay and NOT clamp to `visible_end - 1`.
+    let mut text = String::new();
+    for i in 0..200usize {
+        text.push_str(&format!("line-{i:03}-abcdefghijklmnopqrstuvwxyz\n"));
+    }
+    let (mut eval, frame, _buffer, window) = incr_editing_frame(&text, 640, 400);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame);
+
+    let initial_rows = text_rows(&eval, frame, window);
+    let visible_count = initial_rows.len();
+    assert!(
+        visible_count >= 10,
+        "need >= 10 visible rows, got {visible_count}"
+    );
+    let line_len = "line-000-abcdefghijklmnopqrstuvwxyz\n".len() as i64;
+    let start_line_80 = 80 * line_len + 1;
+    let start_line_60 = 60 * line_len + 1;
+
+    // 1. Lay out at line 80 so Phase 2 pure-scroll replay has a retained
+    //    viewport starting at line 80.
+    eval.eval_str(&format!(
+        "(progn (goto-char {start_line_80}) (set-window-start nil {start_line_80}))"
+    ))
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+    assert_eq!(window_start(&eval, frame, window), start_line_80);
+
+    // 2. Simulate `scroll-down` moving window-start up by a partial screenful
+    //    (e.g. 20 lines -> line 60, leaving bottom rows reusable by Phase 2
+    //    scroll replay!) while `next-line` pushes point onto `window-end`
+    //    (first char of the row just past the last visible row).
+    let off_bottom = (60 + visible_count as i64) * line_len + 1;
+    eval.eval_str(&format!(
+        "(progn (set-window-start nil {start_line_60}) (goto-char {off_bottom}))"
+    ))
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame);
+
+    let after_start = window_start(&eval, frame, window);
+    let after_point = eval.eval_str("(point)").unwrap().as_fixnum().unwrap();
+    let rows = text_rows(&eval, frame, window);
+    let text_top = rows.first().unwrap().y;
+    let text_bottom = rows.last().unwrap().y + rows.last().unwrap().height;
+    let half_height = (text_bottom - text_top) / 2;
+    let expected_mid_row = rows
+        .iter()
+        .find(|row| (row.y - text_top) + row.height >= half_height)
+        .unwrap_or_else(|| rows.last().unwrap());
+    let expected_mid_start = expected_mid_row.start_buffer_pos.unwrap().as_i64();
+
+    assert_eq!(
+        after_start, start_line_60,
+        "forced window-start must be preserved when point moves off-bottom"
+    );
+    assert_eq!(
+        after_point, expected_mid_start,
+        "forced-start off-bottom point must move to middle visible row start (GNU xdisp.c:20803, 20866-20872), not {after_point}"
+    );
+}

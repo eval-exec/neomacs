@@ -120,6 +120,9 @@
                 (progn (scroll-down nil) (setq last-command 'scroll-down)))
             (end-of-buffer nil)
             (beginning-of-buffer nil))
+          (when (eq mode 'redisplay-next-line)
+            (condition-case nil (next-line 1) (end-of-buffer nil))
+            (redisplay t))
           (when (eq mode 'redisplay)
             (redisplay)))
         (when (eq mode 'burst)
@@ -139,6 +142,7 @@
    (condition-case err
        (progn
          (scroll914-run-case "default-redisplay-40x40" nil nil 'redisplay '((up . 40) (down . 40)))
+         (scroll914-run-case "default-scroll-next-line-redisplay-40x40" nil nil 'redisplay-next-line '((up . 40) (down . 40)))
          (scroll914-run-case "default-burst-40x40" nil nil 'burst '((up . 40) (down . 40)))
          (scroll914-run-case "default-8x8x8x8-burst" nil nil 'burst '((up . 8) (down . 8) (up . 8) (down . 8)))
          (scroll914-run-case "linenum-redisplay-40x40" t nil 'redisplay '((up . 40) (down . 40)))

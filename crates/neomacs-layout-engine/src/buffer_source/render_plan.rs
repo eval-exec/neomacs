@@ -1631,24 +1631,23 @@ impl BufferSourceOutputSetup {
                     .builder()
                     .install_finalized_output_row(*idx, row.clone());
             }
-            // An edit replay keeps window-start: it never scrolls. Point must
-            // end up on a row wholly on screen, and when the walk did not place
-            // the cursor itself, on a reused row the cursor can be put back on.
-            // Otherwise the edit carried point below the window or onto the
-            // partly visible last row, or onto a row the cursor cannot be put
-            // back on from its glyphs (the end of a line, an empty line), and a
+            // Both scroll and edit replays keep `scroll.new_window_start`: they
+            // never recompute the viewport or move point into the window. Point
+            // must end up on a row wholly on screen (and when the walk did not
+            // place the cursor itself, on a reused row the cursor can be put
+            // back on). Otherwise point moved below/above the window (e.g.
+            // `scroll-down` + `next-line` landing on `window-end` with
+            // `force_start` active) or onto a partly visible last row, and a
             // full layout is what places it -- GNU's try_window_id likewise
             // gives up when it cannot find the cursor (xdisp.c:23077-23110).
-            // A synchronized walk that pushed point's row partly below the
-            // window lands here too.
-            if scroll.edit {
+            {
                 use crate::display_text_window_row_lifecycle::TextWindowCursorPublishStatus;
                 let point = scroll.new_point.max(0) as usize;
                 let point_row_on_screen = match cursor_status {
                     // The cursor snapshot is text-area relative. A settled
                     // tall row at window-absolute vpos 0 (no header-line above
                     // it) cannot be scrolled any higher (GNU xdisp.c:19333), so
-                    // edit replay accepts it without forcing ReplayMispredicted.
+                    // replay accepts it without forcing ReplayMispredicted.
                     TextWindowCursorPublishStatus::Published => {
                         output_emitter.phys_cursor().is_some_and(|cursor| {
                             (cursor.y + cursor.height) as f32 <= geometry.text_height + 0.5
@@ -1677,9 +1676,10 @@ impl BufferSourceOutputSetup {
                     // An above-only edit walk has already measured point and
                     // the viewport tail. Together with its unchanged prefix it
                     // supplies the same rows a full walk would use to choose
-                    // the next start. Synchronized tails, EOB insertion and
-                    // forced starts keep the full fallback.
-                    let outcome = if point_in_walk
+                    // the next start. Pure scroll replays, synchronized tails,
+                    // EOB insertion and forced starts keep the full fallback.
+                    let outcome = if scroll.edit
+                        && point_in_walk
                         && !below_reused
                         && !params.force_start
                         && scroll.new_point < source.accessible_end()
@@ -2139,36 +2139,32 @@ impl BufferSourceOutputSetup {
         } else {
             remaining_visibility_retries
         };
-        if !params.force_start
-            && let Some(decision) = retry_plan.viewport_resolution(retry_budget)
-        {
-            output.restore_retry_checkpoint(retry_checkpoint);
-            return BufferSourceRenderAttemptOutcome::ResolveViewport { decision };
-        }
-        if let Some(window_start) = retry_plan.should_retry(retry_budget) {
-            // GNU `w->force_start` (redisplay_window force_start branch): an
-            // explicitly scrolled/set start is kept, and POINT moves into the
-            // window instead of the start moving back to point.
-            if params.force_start {
-                if let Some(point_charpos) = retry_plan
+        if params.force_start {
+            // GNU `w->force_start` (`redisplay_window` force_start branch,
+            // src/xdisp.c:20774-20873): when point did not appear in the
+            // laid-out rows, keep the forced start and move POINT to the start
+            // of the row reaching `window_box_height / 2`.
+            if retry_budget > 0
+                && retry_plan.point_outside_visible_rows()
+                && let Some(point_charpos) = retry_plan
                     .forced_start_point_target()
                     .filter(|target| *target != tail_context.params.point_charpos().get())
-                {
-                    output.restore_retry_checkpoint(retry_checkpoint);
-                    return BufferSourceRenderAttemptOutcome::RetryPointIntoWindow {
-                        point_charpos,
-                    };
-                }
-            } else {
-                retry_plan.log_retry(window_start, remaining_visibility_retries);
+            {
                 output.restore_retry_checkpoint(retry_checkpoint);
-                return BufferSourceRenderAttemptOutcome::Retry {
-                    window_start,
-                    tall_point_row_settled: retry_plan.is_tall_point_row_settled(
-                        crate::scroll_policy::ScrollPolicy::from_window_params(params),
-                    ),
-                };
+                return BufferSourceRenderAttemptOutcome::RetryPointIntoWindow { point_charpos };
             }
+        } else if let Some(decision) = retry_plan.viewport_resolution(retry_budget) {
+            output.restore_retry_checkpoint(retry_checkpoint);
+            return BufferSourceRenderAttemptOutcome::ResolveViewport { decision };
+        } else if let Some(window_start) = retry_plan.should_retry(retry_budget) {
+            retry_plan.log_retry(window_start, remaining_visibility_retries);
+            output.restore_retry_checkpoint(retry_checkpoint);
+            return BufferSourceRenderAttemptOutcome::Retry {
+                window_start,
+                tall_point_row_settled: retry_plan.is_tall_point_row_settled(
+                    crate::scroll_policy::ScrollPolicy::from_window_params(params),
+                ),
+            };
         }
 
         let (mut output, evaluator) = output.into_parts();

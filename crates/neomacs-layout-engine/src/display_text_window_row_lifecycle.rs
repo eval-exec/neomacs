@@ -425,6 +425,7 @@ pub(crate) struct TextWindowVisibilityRetryOutcome {
     visible_end_lisp: Option<LispCharPos1>,
     visible_progress: i64,
     point_beyond_visible_span: bool,
+    forced_start_point_charpos: Option<i64>,
     scroll_down: ViewportDecision,
     point_row_window_start: Option<i64>,
     point_line_window_start: Option<i64>,
@@ -1165,15 +1166,52 @@ impl<'a, 'buf, B: LayoutBufferView> TextWindowVisibilityRetryRequest<'a, 'buf, B
             )
         };
 
+        let forced_start_point_charpos = self.forced_start_middle_row_start();
+
         TextWindowVisibilityRetryOutcome {
             start,
             visible_end_lisp,
             visible_progress,
             point_beyond_visible_span,
+            forced_start_point_charpos,
             scroll_down,
             point_row_window_start,
             point_line_window_start,
         }
+    }
+
+    /// GNU `redisplay_window` `force_start` point target (`src/xdisp.c:20803,
+    /// 20866-20872`): when `w->cursor.vpos < 0` on a forced window start,
+    /// `new_vpos = window_box_height (w) / 2`, walk from the first text row
+    /// while `MATRIX_ROW_BOTTOM_Y (row) < new_vpos && !row->ends_at_zv_p`, and
+    /// move point to `MATRIX_ROW_START_CHARPOS (row)`.
+    fn forced_start_middle_row_start(&self) -> Option<i64> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let text_area_height = self.text_area_bottom.saturating_sub(self.text_area_top);
+        let new_vpos = text_area_height / 2;
+        let mut idx = 0usize;
+        while idx + 1 < self.rows.len()
+            && self.rows[idx]
+                .y
+                .saturating_sub(self.text_area_top)
+                .saturating_add(self.rows[idx].height)
+                < new_vpos
+        {
+            idx += 1;
+        }
+        self.rows
+            .get(idx)
+            .and_then(|row| row.start_buffer_pos)
+            .or_else(|| {
+                self.rows[..=idx]
+                    .iter()
+                    .rev()
+                    .find_map(|row| row.start_buffer_pos)
+            })
+            .or_else(|| self.rows.iter().find_map(|row| row.start_buffer_pos))
+            .map(crate::coords::lisp_char_pos_to_layout_i64)
     }
 
     /// New window start when point laid out below the bottom scroll margin —
@@ -1487,9 +1525,12 @@ impl TextWindowVisibilityRetryOutcome {
         self.visible_end_lisp
     }
 
-    #[cfg(test)]
     pub(crate) fn point_beyond_visible_span(&self) -> bool {
         self.point_beyond_visible_span
+    }
+
+    pub(crate) fn forced_start_point_charpos(&self) -> Option<i64> {
+        self.forced_start_point_charpos
     }
 
     pub(crate) fn scroll_down_window_start(&self) -> Option<i64> {
