@@ -100,7 +100,7 @@ impl FrozenCharacterPolicies {
         let bytes = queries
             .keys()
             .try_fold(std::mem::size_of::<Self>(), |bytes, key| {
-                bytes.checked_add(Self::query_bytes(&key.family)?)
+                bytes.checked_add(Self::query_bytes(&key.family, key.foundry.as_deref())?)
             })
             .and_then(|bytes| {
                 primary_families.keys().try_fold(bytes, |bytes, family| {
@@ -157,7 +157,16 @@ impl FrozenCharacterPolicies {
                 } else {
                     FontSlant::Normal
                 };
-                (family, ch, weight, slant, FontWidth::Normal, size, fontset)
+                (
+                    family,
+                    None,
+                    ch,
+                    weight,
+                    slant,
+                    FontWidth::Normal,
+                    size,
+                    fontset,
+                )
             })
             .collect();
         Self::capture_for_fontsets_and_primary_families(&[], &styled, max_bytes)
@@ -167,6 +176,7 @@ impl FrozenCharacterPolicies {
         face_families: &[&str],
         requests: &[(
             &str,
+            Option<&str>,
             char,
             u16,
             FontSlant,
@@ -206,11 +216,13 @@ impl FrozenCharacterPolicies {
                 .primary_families
                 .insert(family.to_owned(), inherited);
         }
-        for &(family, ch, weight, slant, width, size, fontset) in requests {
+        for &(family, foundry, ch, weight, slant, width, size, fontset) in requests {
             if ch.is_ascii() {
                 continue;
             }
-            let query_bytes = Self::query_bytes(family).ok_or(FontPolicyCaptureError::Budget)?;
+            let foundry = foundry.filter(|value| !value.is_empty());
+            let query_bytes =
+                Self::query_bytes(family, foundry).ok_or(FontPolicyCaptureError::Budget)?;
             if std::mem::size_of::<Self>()
                 .checked_add(query_bytes)
                 .ok_or(FontPolicyCaptureError::Budget)?
@@ -221,6 +233,7 @@ impl FrozenCharacterPolicies {
             let key = CharCacheKey {
                 fontset,
                 family: family.to_owned(),
+                foundry: foundry.map(str::to_owned),
                 ch,
                 weight,
                 slant: slant.gnu_numeric(),
@@ -266,13 +279,14 @@ impl FrozenCharacterPolicies {
     /// Charge page-owned query headers and spelling storage. Shared fontset and
     /// family-alternative chains are allocated/accounted at their owning policy,
     /// rather than copied and charged again for each character/page admission.
-    fn query_bytes(family: &str) -> Option<usize> {
+    fn query_bytes(family: &str, foundry: Option<&str>) -> Option<usize> {
         std::mem::size_of::<CharCacheKey>()
             .checked_add(std::mem::size_of::<FrozenCharacterQuery>())?
             .checked_add(std::mem::size_of::<Arc<str>>())?
             // Conservatively reserve a second request-family spelling for its
             // transient native-query materialization at resolution time.
-            .checked_add(family.len().checked_mul(2)?)
+            .checked_add(family.len().checked_mul(2)?)?
+            .checked_add(foundry.map_or(0, str::len))
     }
 
     fn primary_family_bytes(family: &str) -> Option<usize> {
@@ -332,6 +346,7 @@ impl CapturedCharacterPolicy {
         };
         Self {
             requested_family: key.family.clone(),
+            foundry: key.foundry.clone(),
             ch: key.ch,
             families,
             charset_ranges: Vec::new(),

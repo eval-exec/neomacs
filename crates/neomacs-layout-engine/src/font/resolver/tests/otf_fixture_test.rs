@@ -206,6 +206,7 @@ fn captured_character_policy_adds_the_otf_representative_charset() {
     );
     let policy = CapturedCharacterPolicy::capture(
         "Base Mono",
+        None,
         'س',
         400,
         FontSlant::Normal,

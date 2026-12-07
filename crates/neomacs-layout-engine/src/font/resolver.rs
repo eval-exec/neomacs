@@ -1305,6 +1305,7 @@ impl FontResolver {
     ) -> Option<PlatformFontMatch> {
         self.resolve_character(
             family,
+            None,
             ch,
             requested_weight,
             requested_slant,
@@ -1315,9 +1316,11 @@ impl FontResolver {
         .font
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn resolve_character(
         &self,
         family: &str,
+        foundry: Option<&str>,
         ch: char,
         requested_weight: u16,
         requested_slant: FontSlant,
@@ -1328,9 +1331,11 @@ impl FontResolver {
         if ch.is_ascii() {
             return CharacterResolution::none();
         }
+        let foundry = foundry.filter(|value| !value.is_empty());
         let key = CharCacheKey {
             fontset,
             family: family.to_string(),
+            foundry: foundry.map(str::to_owned),
             ch,
             weight: requested_weight,
             slant: requested_slant.gnu_numeric(),
@@ -1371,6 +1376,7 @@ impl FontResolver {
             let keep_going = self.consider_fontset_entry(
                 &entry,
                 family,
+                foundry,
                 ch,
                 requested_weight,
                 requested_slant,
@@ -1397,6 +1403,7 @@ impl FontResolver {
                 let keep_going = self.consider_fontset_entry(
                     entry,
                     family,
+                    foundry,
                     ch,
                     requested_weight,
                     requested_slant,
@@ -1426,6 +1433,7 @@ impl FontResolver {
         if selected.is_none() && allow_generic_fallback {
             let policy = CapturedCharacterPolicy::capture(
                 family,
+                foundry,
                 ch,
                 requested_weight,
                 requested_slant,
@@ -1518,6 +1526,7 @@ impl FontResolver {
         &self,
         entry: &FontSpecEntry,
         family: &str,
+        foundry: Option<&str>,
         ch: char,
         requested_weight: u16,
         requested_slant: FontSlant,
@@ -1536,6 +1545,7 @@ impl FontResolver {
             FontSpecEntry::Font(spec) => {
                 let policy = CapturedCharacterPolicy::capture(
                     family,
+                    foundry,
                     ch,
                     requested_weight,
                     requested_slant,
@@ -1860,6 +1870,7 @@ impl FontResolver {
     ) -> Option<PlatformFontCandidate> {
         let policy = CapturedCharacterPolicy::capture(
             requested_family,
+            None,
             ch,
             requested_weight,
             requested_slant,
@@ -1930,6 +1941,38 @@ impl FontResolver {
                 None => candidates,
             };
             let candidates = self.classify_unknown_candidate_sizes(candidates);
+            // GNU `font_find_for_lface` (`src/font.c:3267-3280`, `:3347-3376`)
+            // tries the face's inherited foundry before relaxing to an
+            // unconstrained foundry inside each family pass.
+            if let Some(requested_foundry) = policy.foundry.as_deref() {
+                let foundry_candidates: Vec<FontCandidate> = candidates
+                    .iter()
+                    .filter(|candidate| {
+                        candidate
+                            .matched
+                            .metadata
+                            .foundry
+                            .as_ref()
+                            .is_some_and(|actual| actual.eq_ignore_ascii_case(requested_foundry))
+                    })
+                    .cloned()
+                    .collect();
+                if !foundry_candidates.is_empty() {
+                    let (tie, sort_ranks) = if family.as_family().is_none() {
+                        (
+                            EqualScoreTie::Fallback,
+                            self.fallback_sort_ranks(policy, &foundry_candidates),
+                        )
+                    } else {
+                        (EqualScoreTie::Discovery, Vec::new())
+                    };
+                    if let Some(matched) =
+                        select_best_candidate(foundry_candidates, &request, tie, &sort_ranks)
+                    {
+                        return Some(matched);
+                    }
+                }
+            }
             // FcFontSort reorders only the unconstrained fallback. An explicit
             // fontset family, and the primary face, keep GNU list order when
             // scores tie. Scoring itself is unchanged.
@@ -2086,6 +2129,7 @@ impl FontResolver {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CapturedCharacterPolicy {
     requested_family: String,
+    foundry: Option<String>,
     ch: char,
     families: CapturedFontFamilyPolicy,
     charset_ranges: Vec<(u32, u32)>,
@@ -2099,8 +2143,10 @@ struct CapturedCharacterPolicy {
 }
 
 impl CapturedCharacterPolicy {
+    #[allow(clippy::too_many_arguments)]
     fn capture(
         family: &str,
+        foundry: Option<&str>,
         ch: char,
         weight: u16,
         slant: FontSlant,
@@ -2110,6 +2156,7 @@ impl CapturedCharacterPolicy {
     ) -> Self {
         Self {
             requested_family: family.to_owned(),
+            foundry: foundry.filter(|value| !value.is_empty()).map(str::to_owned),
             ch,
             families: FontFamilySource::for_spec(family, spec).capture(),
             charset_ranges: Vec::new(),
@@ -2158,6 +2205,7 @@ enum SpecResolution {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 struct OpenedFallbackKey {
     requested_family: String,
+    foundry: Option<String>,
     families: OpenedFamilyKey,
     languages: Vec<String>,
     weight: u16,
@@ -2184,6 +2232,7 @@ impl OpenedFallbackKey {
         };
         Self {
             requested_family: policy.requested_family.clone(),
+            foundry: policy.foundry.clone(),
             families,
             languages: policy.languages.clone(),
             weight: policy.weight,
@@ -2263,6 +2312,7 @@ impl FontResolver {
 struct CharCacheKey {
     fontset: crate::font::fallback_order::FaceFontsetId,
     family: String,
+    foundry: Option<String>,
     ch: char,
     weight: u16,
     slant: u16,

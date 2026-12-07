@@ -1565,7 +1565,16 @@ impl FontMetricsService {
                 } else {
                     FontSlant::Normal
                 };
-                (family, ch, weight, slant, FontWidth::Normal, size, face)
+                (
+                    family,
+                    None,
+                    ch,
+                    weight,
+                    slant,
+                    FontWidth::Normal,
+                    size,
+                    face,
+                )
             })
             .collect();
         self.capture_worker_font_policy_for_faces_and_primary(&[], &styled, max_bytes)
@@ -1574,7 +1583,16 @@ impl FontMetricsService {
     pub(crate) fn capture_worker_font_policy_for_faces_and_primary(
         &self,
         face_families: &[&str],
-        requests: &[(&str, char, u16, FontSlant, FontWidth, f32, u32)],
+        requests: &[(
+            &str,
+            Option<&str>,
+            char,
+            u16,
+            FontSlant,
+            FontWidth,
+            f32,
+            u32,
+        )],
         max_bytes: usize,
     ) -> Result<DetachedFontPolicy, crate::font::resolver::FontPolicyCaptureError> {
         use crate::font::resolver::FontPolicyCaptureError;
@@ -1595,9 +1613,10 @@ impl FontMetricsService {
         let (frame, face_epoch) = self.realized_fontset_context();
         let requests: Vec<_> = requests
             .iter()
-            .map(|&(family, ch, weight, slant, width, size, face)| {
+            .map(|&(family, foundry, ch, weight, slant, width, size, face)| {
                 (
                     family,
+                    foundry,
                     ch,
                     weight,
                     slant,
@@ -4712,6 +4731,7 @@ impl FontMetricsService {
 
         let resolution = self.font_resolver.resolve_character(
             selection.family,
+            selection.foundry,
             ch,
             selection.weight,
             requested_slant,
