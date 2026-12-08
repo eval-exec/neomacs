@@ -27,7 +27,7 @@ use neovm_value::tagged::SymbolMode;
 use smallvec::SmallVec;
 use std::cell::Cell;
 
-use super::builtins::collections::lookup_hash_table_test_alias;
+use super::builtins::collections::parse_hash_table_test_plist_pair;
 use super::builtins::{bytecode_closure_length, bytecode_closure_slot};
 use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::value::{
@@ -644,6 +644,42 @@ impl ReaderEnvironment<'_> {
         match self {
             Self::Variables(vars) => vars.value_by_name(name),
             Self::Callable(source) => source.variable(name),
+        }
+    }
+
+    fn symbol_property(self, symbol: Value, prop: Value, mode: SymbolMode) -> Option<Value> {
+        let symbols_with_pos_enabled = matches!(mode, SymbolMode::Positioned);
+        match self {
+            Self::Variables(vars) => {
+                let sym = symbol.as_symbol_id(mode)?;
+                if let Some(overrides) = vars.value_by_name("overriding-plist-environment")
+                    && overrides.is_cons()
+                {
+                    let mut cursor = overrides;
+                    while cursor.is_cons() {
+                        let entry = cursor.cons_car();
+                        if entry.is_cons() && entry.cons_car().as_symbol_id(mode) == Some(sym) {
+                            if let Some(propval) = neovm_value::plist::plist_get_swp(
+                                entry.cons_cdr(),
+                                &prop,
+                                symbols_with_pos_enabled,
+                            ) && !propval.is_nil()
+                            {
+                                return Some(propval);
+                            }
+                            break;
+                        }
+                        cursor = cursor.cons_cdr();
+                    }
+                }
+                match vars.obarray().symbol_plist_snapshot_id(sym) {
+                    neovm_value::symbol::SymbolPlistSnapshot::NoEntries => None,
+                    neovm_value::symbol::SymbolPlistSnapshot::Entries(plist) => {
+                        neovm_value::plist::plist_get_swp(plist, &prop, symbols_with_pos_enabled)
+                    }
+                }
+            }
+            Self::Callable(source) => source.symbol_property(symbol, prop),
         }
     }
 }
@@ -3212,30 +3248,40 @@ impl<'a> Reader<'a> {
         if let Some(test_value) = plist_get(plist, HashTableLiteralKey::Test)
             && !test_value.is_nil()
         {
-            let Some(name) = test_value.as_bare_symbol_name() else {
+            let symbol_mode = self.symbol_mode();
+            let Some(sym_id) = test_value.as_symbol_id(symbol_mode) else {
                 return Err(self.signal_error(
                     neovm_value::error::LispCondition::WrongTypeArgument,
                     vec![Value::symbol("symbolp"), test_value],
                     "symbolp",
                 ));
             };
-            test_name = Some(intern(name));
-            test = match HashTableTest::from_symbol_name(name) {
-                Some(test) => test,
-                None => {
-                    if let Some(alias) = lookup_hash_table_test_alias(name) {
-                        user_cmp_function = alias.user_cmp_function;
-                        user_hash_function = alias.user_hash_function;
-                        alias.standard_test.unwrap_or(HashTableTest::Equal)
-                    } else {
-                        return Err(self.signal_error(
-                            neovm_value::error::LispCondition::Error,
-                            vec![Value::string("Invalid hash table test"), test_value],
-                            "Invalid hash table test",
-                        ));
-                    }
+            test_name = Some(sym_id);
+            if sym_id == intern("eq") {
+                test = HashTableTest::Eq;
+            } else if sym_id == intern("eql") {
+                test = HashTableTest::Eql;
+            } else if sym_id == intern("equal") {
+                test = HashTableTest::Equal;
+            } else {
+                let prop = self
+                    .environment
+                    .symbol_property(test_value, Value::symbol("hash-table-test"), symbol_mode)
+                    .unwrap_or(Value::NIL);
+                if let Some((storage_test, cmp_fn, hash_fn)) =
+                    parse_hash_table_test_plist_pair(prop, symbol_mode)
+                {
+                    test = storage_test;
+                    user_cmp_function = Some(cmp_fn);
+                    user_hash_function = Some(hash_fn);
+                } else {
+                    return Err(self.signal_error(
+                        neovm_value::error::LispCondition::Error,
+                        vec![Value::string("Invalid hash table test"), test_value],
+                        "Invalid hash table test",
+                    ));
                 }
-            };
+            }
         }
 
         let weakness = match plist_get(plist, HashTableLiteralKey::Weakness) {

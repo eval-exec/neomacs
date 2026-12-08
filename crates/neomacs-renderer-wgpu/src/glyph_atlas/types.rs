@@ -273,6 +273,75 @@ pub struct GlyphMetrics {
 }
 
 // ---------------------------------------------------------------------------
+// Coverage blending contract
+// ---------------------------------------------------------------------------
+
+/// Shader coverage blending contract produced by the glyph rasterizer.
+///
+/// Gated on the rasterizer that generated the mask rather than the host OS so
+/// Linux FreeType, macOS CoreGraphics, Swash fallback, and bitmap glyphs keep
+/// the exact existing encoded-sRGB `mix` unchanged while DirectWrite outline
+/// masks reproduce DirectWrite's gamma-1.4, foreground-dependent contrast,
+/// and thin-font blend in `glyph_coverage.wgsl`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum GlyphCoverageBlend {
+    /// Standard encoded-sRGB coverage `mix(bg_srgb, fg_srgb, coverage * fg.a)`.
+    #[default]
+    Standard,
+    /// DirectWrite `IDWriteGlyphRunAnalysis::CreateAlphaTexture` raw coverage
+    /// blended with GNU's `gamma = 1.4` alpha-correction curve, foreground-
+    /// dependent enhanced contrast, optional thin-font `+0.5` contrast boost,
+    /// and a partial ClearType chroma approximation (unverified against native
+    /// DirectWrite; this chroma mix is absent from Terminal's blend helpers).
+    DirectWrite {
+        /// `IDWriteRenderingParams::GetEnhancedContrast()` for ClearType masks,
+        /// or `IDWriteRenderingParams1::GetGrayscaleEnhancedContrast()` for
+        /// grayscale masks.
+        enhanced_contrast: f32,
+        /// `0.5` for DirectWrite's hard-coded thin-font families (e.g. Courier
+        /// New), `0.0` otherwise.
+        contrast_boost: f32,
+        /// `IDWriteRenderingParams::GetClearTypeLevel()` in `[0.0, 1.0]`.
+        /// Partial levels use Neomacs's unverified grayscale/RGB chroma mix;
+        /// Terminal's `DWrite_ClearTypeBlend` has no equivalent shader step.
+        clear_type_level: f32,
+    },
+}
+
+impl GlyphCoverageBlend {
+    /// Pack into the `vec4<f32>` vertex attribute consumed by
+    /// `glyph_coverage.wgsl`:
+    /// `[mode (0.0 = Standard, 1.0 = DirectWrite), enhanced_contrast, contrast_boost, clear_type_level]`.
+    pub fn to_shader_params(self) -> [f32; 4] {
+        match self {
+            Self::Standard => [0.0, 0.0, 0.0, 1.0],
+            Self::DirectWrite {
+                enhanced_contrast,
+                contrast_boost,
+                clear_type_level,
+            } => [
+                1.0,
+                if enhanced_contrast.is_finite() {
+                    enhanced_contrast.clamp(0.0, 4.0)
+                } else {
+                    0.0
+                },
+                if contrast_boost.is_finite() {
+                    contrast_boost.clamp(0.0, 4.0)
+                } else {
+                    0.0
+                },
+                if clear_type_level.is_finite() {
+                    clear_type_level.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                },
+            ],
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Atlas entry (copyable handle from atlas lookup)
 // ---------------------------------------------------------------------------
 
@@ -284,6 +353,7 @@ pub struct AtlasEntry<M: GlyphMaterial> {
     uv: UvRect,
     metrics: GlyphMetrics,
     sampling: GlyphSampling,
+    blend: GlyphCoverageBlend,
 }
 
 impl<M: GlyphMaterial> AtlasEntry<M> {
@@ -305,6 +375,26 @@ impl<M: GlyphMaterial> AtlasEntry<M> {
         metrics: GlyphMetrics,
         sampling: GlyphSampling,
     ) -> Self {
+        Self::new_with_sampling_and_blend(
+            page,
+            generation,
+            rect,
+            uv,
+            metrics,
+            sampling,
+            GlyphCoverageBlend::Standard,
+        )
+    }
+
+    pub fn new_with_sampling_and_blend(
+        page: PageId<M>,
+        generation: u32,
+        rect: AtlasContentRect,
+        uv: UvRect,
+        metrics: GlyphMetrics,
+        sampling: GlyphSampling,
+        blend: GlyphCoverageBlend,
+    ) -> Self {
         Self {
             page,
             generation,
@@ -312,6 +402,7 @@ impl<M: GlyphMaterial> AtlasEntry<M> {
             uv,
             metrics,
             sampling,
+            blend,
         }
     }
 
@@ -338,6 +429,9 @@ impl<M: GlyphMaterial> AtlasEntry<M> {
     }
     pub fn sampling(self) -> GlyphSampling {
         self.sampling
+    }
+    pub fn blend(self) -> GlyphCoverageBlend {
+        self.blend
     }
 }
 
@@ -383,6 +477,14 @@ impl AnyAtlasEntry {
             Self::Alpha(e) => e.sampling(),
             Self::Subpixel(e) => e.sampling(),
             Self::Color(e) => e.sampling(),
+        }
+    }
+
+    pub fn blend(self) -> GlyphCoverageBlend {
+        match self {
+            Self::Alpha(e) => e.blend(),
+            Self::Subpixel(e) => e.blend(),
+            Self::Color(e) => e.blend(),
         }
     }
 

@@ -1,5 +1,113 @@
 use super::*;
 
+/// #949: GNU's GT_NOCREATE goes through w32.c::stat_worker, which reports
+/// invalid native names as ENOENT. Name generation keeps the exact spelling;
+/// actually creating a file or directory still rejects the invalid name.
+#[test]
+fn windows_make_temp_name_preserves_invalid_filename_prefixes() {
+    crate::test_utils::init_test_tracing();
+    let directory = workspace_temp_dir();
+    let invalid = directory.path().join("*dirvish-batch*probe");
+    assert_eq!(
+        fs::symlink_metadata(&invalid)
+            .expect_err("Win32 must reject the control filename")
+            .raw_os_error(),
+        Some(123),
+        "the regression must exercise ERROR_INVALID_NAME"
+    );
+
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    for prefix in ["*dirvish-batch*", "question?"] {
+        let full_name = directory.path().join(prefix).display().to_string();
+        for (operation, result) in [
+            (
+                "file-exists-p",
+                builtin_file_exists_p(&mut eval, vec![Value::string(&full_name)]),
+            ),
+            (
+                "file-attributes",
+                crate::emacs_core::dired::builtin_file_attributes(
+                    &mut eval,
+                    vec![Value::string(&full_name)],
+                ),
+            ),
+            (
+                "file-directory-p",
+                builtin_file_directory_p(&mut eval, vec![Value::string(&full_name)]),
+            ),
+            (
+                "file-symlink-p",
+                builtin_file_symlink_p(&mut eval, vec![Value::string(&full_name)]),
+            ),
+        ] {
+            assert_eq!(
+                result.expect(operation),
+                Value::NIL,
+                "{operation}: {full_name}"
+            );
+        }
+        let expanded =
+            builtin_expand_file_name(&mut eval, vec![Value::string(&full_name), Value::NIL])
+                .expect("expand-file-name is a spelling operation, not a stat");
+        assert!(expanded.as_utf8_str().unwrap().ends_with(prefix));
+        eprintln!(
+            "#949 predicate audit {prefix:?}: exists=nil attributes=nil directory=nil symlink=nil; expand preserves prefix"
+        );
+    }
+    for prefix in [
+        "*dirvish-batch*",
+        "question?",
+        "pipe|",
+        "less<",
+        "greater>",
+        "quote\"",
+    ] {
+        let name = builtin_make_temp_name(&eval, vec![Value::string(prefix)])
+            .expect("make-temp-name must preserve a non-file prefix")
+            .as_utf8_str()
+            .expect("ASCII prefix and suffix")
+            .to_owned();
+        assert!(name.starts_with(prefix), "prefix changed: {name:?}");
+        assert_eq!(name.len(), prefix.len() + 6);
+        assert!(
+            name[prefix.len()..]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric())
+        );
+
+        let full_prefix = directory.path().join(prefix).display().to_string();
+        let suffix = ".suffix";
+        let result = builtin_make_temp_file_internal(
+            &mut eval,
+            vec![
+                Value::string(&full_prefix),
+                Value::fixnum(0),
+                Value::string(suffix),
+                Value::NIL,
+            ],
+        )
+        .expect("shared DIR-FLAG zero mode must only generate a name");
+        let name = result.as_utf8_str().expect("ASCII path");
+        assert!(name.starts_with(&full_prefix));
+        assert!(name.ends_with(suffix));
+        assert_eq!(name.len(), full_prefix.len() + 6 + suffix.len());
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+
+        for kind in [Value::NIL, Value::T] {
+            builtin_make_temp_file_internal(
+                &mut eval,
+                vec![
+                    Value::string(&full_prefix),
+                    kind,
+                    Value::string(""),
+                    Value::NIL,
+                ],
+            )
+            .expect_err("actual file and directory creation must still fail");
+        }
+    }
+}
+
 fn workspace_temp_dir() -> tempfile::TempDir {
     let parent = crate::test_utils::workspace_root()
         .as_path()

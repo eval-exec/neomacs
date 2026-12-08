@@ -167,6 +167,7 @@ fn text_row_source_render_state<'a>(
         text_row_output_render_state(builder, output_emitter, evaluator),
         font_metrics,
         DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
         crate::display_row::face_environment::FrameFaces::new(face_resolver)
             .unremapped_window_for_test(),
     )
@@ -271,6 +272,7 @@ fn emitted_row(
         start_buffer_pos: Some(LispCharPos1::new(start_lisp)),
         end_buffer_pos: Some(LispCharPos1::new(end_lisp)),
         end_source: Default::default(),
+        leading_skip: Default::default(),
         fringe: Default::default(),
     }
 }
@@ -5820,8 +5822,11 @@ fn append_rendered_display_row_fragment_to_text_row_and_emit_appends_glyphs_and_
             RenderFaceRef::FaceId(FaceId::new(7)),
             StringSourceRootScope::Rooted(eval.owned_root_retainer()),
         );
-        let mut renderer =
-            DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+        let mut renderer = DisplayRowRenderer::new(
+            &mut font_metrics,
+            DisplayRowMeasurementMode::LogicalCells,
+            crate::types::OverlineMargin::GNU_DEFAULT,
+        );
         let mut source_state = DisplayRowSourceState::frame_local();
         DisplayRowSourceFragmentFrame::new(
             DisplayRowGeometry::new(0.0, 160.0, 16.0, 8.0, 12.0, DisplayTabPolicy::every(8)),
@@ -8349,6 +8354,7 @@ fn buffer_text_window_body_install_request_records_positions_and_edge_markers() 
                 &face_resolver,
                 &mut face_ids,
                 StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+                crate::types::OverlineMargin::GNU_DEFAULT,
             ),
         ),
         |pos| EmacsBytePos::new(97 + pos.get()),
@@ -8510,6 +8516,7 @@ fn buffer_text_window_terminal_right_border_request_installs_face_and_border() {
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         ),
         &effective_default_face,
     );
@@ -8555,6 +8562,7 @@ fn terminal_right_border_decoration_preserves_the_rows_semantic_role() {
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         ),
         &effective_default_face,
     );
@@ -8609,6 +8617,7 @@ fn terminal_right_border_face_id_comes_from_the_shared_frame_allocator() {
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         ),
         &effective_default_face,
     );
@@ -8655,6 +8664,7 @@ fn buffer_text_window_terminal_right_border_request_pads_blank_rows_and_preserve
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         ),
         &effective_default_face,
     );
@@ -8751,6 +8761,7 @@ fn terminal_right_border_padding_uses_the_effective_window_default_face() {
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::Rooted(_runtime.owned_root_retainer()),
+            crate::types::OverlineMargin::GNU_DEFAULT,
         ),
         crate::display_row::special_glyphs::TextWindowRightBorder {
             ch: '|',
@@ -8864,6 +8875,7 @@ fn right_edge_truncation_marker_measures_text_area_only_with_margins() {
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::CallbackFree,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         ),
         crate::display_row::special_glyphs::TextWindowRightEdgeMarkers {
             display_text_row_base: 0,
@@ -11910,6 +11922,7 @@ fn test_display_space_window_params() -> WindowParams {
         fill_column_indicator_char: '|',
         fill_column_indicator_fg: 0,
         extra_line_spacing: 0.0,
+        overline_margin: crate::types::OverlineMargin::GNU_DEFAULT,
         selective_display: 0,
         escape_glyph_fg: 0,
         nobreak_char_display: crate::types::NobreakDisplayMode::Literal,

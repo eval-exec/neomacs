@@ -117,10 +117,12 @@ fn unseen_row_worker_glyphs_match_canonical_window_body() {
         metrics.char_width(),
         GlyphAdvanceQuantization::PreserveLogicalPixels,
         mode,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let program = RowProgram::capture(
         RowProgramGeometry {
             inherited_line_spacing: 0.0,
+            overline_margin: crate::types::OverlineMargin::GNU_DEFAULT,
             character_wrap: false,
             word_wrap: false,
             word_wrap_policy: Default::default(),
@@ -365,6 +367,34 @@ fn worker_overlay_category_shorter_face_matches_fresh_viewport_fill() {
             "(progn (put 'worker-short-overlay-cat 'face '(:height 80 :slant italic))
                  (overlay-put (make-overlay 2761 3600) 'category 'worker-short-overlay-cat))",
         ),
+    );
+}
+
+#[test]
+fn worker_wrapped_shorter_face_matches_fresh_row_and_newline_heights() {
+    // Wrapped continuation rows carry no newline, so GNU `display_line`
+    // (`src/xdisp.c:25983-26523`) sizes them solely from their glyphs instead
+    // of clamping up to the frame default height; when a default-face newline
+    // terminates the final visual row, GNU `gui_produce_glyphs`
+    // (`src/xdisp.c:33754-33798`) expands that final row to the newline's face.
+    let line = format!("{}\n", "short wrapped offscreen words ".repeat(7));
+    let line_chars = line.chars().count();
+    let start = 120 * line_chars;
+    // Case 1: short face covers the entire wrapped line including '\n'.
+    first_visit_with_setup(Some("(:height 0.7)"), &line, None, 0, 2, None);
+    // Case 2: short face stops before '\n' on the first wrapped line so the
+    // continuation rows are short while the final row has a default-face '\n'.
+    first_visit_with_setup(
+        None,
+        &line,
+        None,
+        0,
+        2,
+        Some(&format!(
+            "(put-text-property {} {} 'face '(:height 0.7))",
+            start + 1,
+            start + line_chars
+        )),
     );
 }
 
@@ -964,8 +994,8 @@ fn idle_first_visit_projected_text(
     if styled {
         eval.eval_str(
             "(progn
-            (put-text-property 1 70 'face '(:height 150 :family \"DejaVu Serif\"))
-            (put-text-property 277 690 'face '(:height 125 :weight bold))
+            (put-text-property 1 70 'face '(:height 1.5 :family \"DejaVu Serif\"))
+            (put-text-property 277 690 'face '(:height 1.25 :weight bold))
             (overlay-put (make-overlay 277 690) 'mouse-face 'highlight))",
         )
         .unwrap();
@@ -1737,7 +1767,7 @@ fn worker_keeps_complete_prefix_before_unsupported_rows() {
         key.point = key.window_start;
         let (prefix, _, _) = engine
             .prepared_viewports
-            .scroll_replay(frame, owner, &key, 0)
+            .scroll_replay(frame, owner, &key, 0, false)
             .unwrap();
         assert_eq!(prefix.reused_rows.len(), 2, "{boundary}");
         assert_eq!(

@@ -23,6 +23,7 @@ use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
 use super::buffer_text::BufferText;
+use super::manager_view::BufferManagerMut;
 use super::marker_data::{marker_data_anchor, positioned_marker_data, set_marker_data_anchor};
 use super::position::{
     AccessibleCharRange, AccessibleEmacsByteRange, BufferLispPos, CharLen, CharPos0, CharRange,
@@ -2062,6 +2063,14 @@ impl BufferTextSnapshot {
         self.text.text_props_tree_present()
     }
 
+    pub fn is_verified_fontified_in_char_range(&self, range: CharRange) -> bool {
+        self.text.is_verified_fontified_in_char_range(range)
+    }
+
+    pub fn record_verified_fontified_char_range(&self, range: CharRange) {
+        self.text.record_verified_fontified_char_range(range);
+    }
+
     pub fn text_prop_at_emacs_byte_pos(&self, pos: EmacsBytePos, name: Value) -> Option<Value> {
         self.text
             .text_props_get_property_at_emacs_byte_pos(pos, name)
@@ -2526,6 +2535,13 @@ pub struct Buffer {
     /// `reset_unchanged_region` snaps `unchanged_modified_tick` to `modified_tick`
     /// (`src/xdisp.c:18303,20646-20663`).
     pub(crate) long_line_scan_tick: i64,
+    /// Active depth of [`RawUnibyteCodingProbeGuard`] scopes mirroring GNU
+    /// `bset_enable_multibyte_characters (current_buffer, Qnil)` at
+    /// `src/fileio.c:5044`. While `> 0`, `BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS`
+    /// holds `Value::NIL` without mutating non-empty `BufferText` `Z`, and
+    /// insertions use GNU's unibyte byte/char accounting. Dropping the guard
+    /// immediately restores the slot and decrements this counter.
+    pub(crate) raw_unibyte_probe_depth: u32,
 }
 #[cfg(any(test, feature = "test-support"))]
 /// A single text buffer with point, mark, narrowing, markers, and local vars.
@@ -2681,6 +2697,10 @@ pub struct Buffer {
     /// `reset_unchanged_region` snaps `unchanged_modified_tick` to `modified_tick`
     /// (`src/xdisp.c:18303,20646-20663`).
     pub(crate) long_line_scan_tick: i64,
+    /// Active depth of [`RawUnibyteCodingProbeGuard`] scopes mirroring GNU
+    /// `bset_enable_multibyte_characters (current_buffer, Qnil)` at
+    /// `src/fileio.c:5044`.
+    pub(crate) raw_unibyte_probe_depth: u32,
 }
 
 /// Stand-in digest for an overlay set that cannot be content-addressed. Mixed
@@ -2826,6 +2846,10 @@ impl Buffer {
         );
         self.swap_slot_with(other, BUFFER_SLOT_MARK_ACTIVE);
         self.swap_slot_with(other, BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS);
+        mem::swap(
+            &mut self.raw_unibyte_probe_depth,
+            &mut other.raw_unibyte_probe_depth,
+        );
         self.swap_slot_with(other, BUFFER_SLOT_BIDI_DISPLAY_REORDERING);
         self.swap_slot_with(other, BUFFER_SLOT_BIDI_PARAGRAPH_DIRECTION);
         self.swap_slot_with(other, BUFFER_SLOT_BIDI_PARAGRAPH_SEPARATE_RE);
@@ -2996,6 +3020,7 @@ impl Buffer {
             automatic_composition_visible_cache: std::cell::RefCell::new(None),
             undo_state: SharedUndoState::new(),
             saved_point_before_command,
+            raw_unibyte_probe_depth: 0,
         }
     }
 
@@ -3036,6 +3061,7 @@ impl Buffer {
             automatic_composition_visible_cache: std::cell::RefCell::new(None),
             undo_state: parts.undo_state,
             saved_point_before_command: parts.saved_point_before_command,
+            raw_unibyte_probe_depth: 0,
         }
     }
 
@@ -3086,6 +3112,11 @@ impl Buffer {
 
     pub fn slot_values_snapshot(&self) -> [Value; BUFFER_SLOT_COUNT] {
         self.slots
+    }
+
+    #[inline]
+    pub(crate) fn is_raw_unibyte_probe_active(&self) -> bool {
+        self.raw_unibyte_probe_depth > 0
     }
 
     pub fn overlays(&self) -> &OverlayList {
@@ -3371,6 +3402,7 @@ impl Buffer {
     /// `Value::T`, `false` stores `Value::NIL`.
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn set_multibyte_value(&mut self, v: bool) {
+        self.raw_unibyte_probe_depth = 0;
         self.text.set_multibyte(v);
         self.set_slot(
             BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS,
@@ -4452,6 +4484,14 @@ impl Buffer {
         self.text.text_props_tree_present()
     }
 
+    pub fn is_verified_fontified_in_char_range(&self, range: CharRange) -> bool {
+        self.text.is_verified_fontified_in_char_range(range)
+    }
+
+    pub fn record_verified_fontified_char_range(&self, range: CharRange) {
+        self.text.record_verified_fontified_char_range(range);
+    }
+
     pub fn text_props_snapshot(&self) -> TextPropertyTable {
         self.text.text_props_snapshot()
     }
@@ -4769,6 +4809,9 @@ impl Buffer {
     pub fn char_code_after_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<u32> {
         if pos >= self.total_emacs_byte_end_pos() {
             return None;
+        }
+        if !self.get_multibyte() {
+            return Some(u32::from(self.text.byte_at_emacs_byte_pos(pos)));
         }
         self.text.char_code_at_emacs_byte_pos(pos)
     }
@@ -6581,6 +6624,82 @@ impl LiveBuffers {
             slab.insert(id, buffer);
         }
         slab
+    }
+}
+
+/// Host that lends an exclusive [`BufferManagerMut`] view for a
+/// scoped [`RawUnibyteCodingProbeGuard`].
+pub trait RawUnibyteProbeHost {
+    fn raw_unibyte_probe_buffers(&mut self) -> BufferManagerMut<'_>;
+}
+
+impl RawUnibyteProbeHost for BufferManager {
+    fn raw_unibyte_probe_buffers(&mut self) -> BufferManagerMut<'_> {
+        BufferManagerMut::new(self)
+    }
+}
+
+/// RAII guard for GNU `fileio.c:5044`'s raw unibyte coding probe
+/// (`bset_enable_multibyte_characters (current_buffer, Qnil)`).
+///
+/// While alive, `BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS` holds `Value::NIL`
+/// without recomputing `BufferText` `Z` on a non-empty buffer, and insertions
+/// use GNU's unibyte byte/char accounting. Dropping the guard immediately
+/// restores the slot and exits the raw probe state, so no caller can leave a
+/// buffer in the raw state outside this guard's scope.
+#[must_use = "dropping RawUnibyteCodingProbeGuard immediately exits the raw unibyte coding probe"]
+pub struct RawUnibyteCodingProbeGuard<'a, H: RawUnibyteProbeHost + ?Sized> {
+    host: &'a mut H,
+    buffer_id: BufferId,
+    saved_multibyte: bool,
+}
+
+impl<'a, H: RawUnibyteProbeHost + ?Sized> RawUnibyteCodingProbeGuard<'a, H> {
+    /// Enter a scoped raw unibyte coding probe on `buffer_id`.
+    ///
+    /// Returns `None` if `buffer_id` does not exist.
+    pub fn enter(host: &'a mut H, buffer_id: BufferId) -> Option<Self> {
+        let saved_multibyte = host
+            .raw_unibyte_probe_buffers()
+            .enter_raw_unibyte_coding_probe_internal(buffer_id)?;
+        Some(Self {
+            host,
+            buffer_id,
+            saved_multibyte,
+        })
+    }
+
+    pub fn buffer_id(&self) -> BufferId {
+        self.buffer_id
+    }
+
+    pub fn saved_multibyte(&self) -> bool {
+        self.saved_multibyte
+    }
+
+    /// Exit the probe explicitly, restoring the buffer's multibyte slot.
+    pub fn restore(self) {}
+}
+
+impl<H: RawUnibyteProbeHost + ?Sized> std::ops::Deref for RawUnibyteCodingProbeGuard<'_, H> {
+    type Target = H;
+
+    fn deref(&self) -> &Self::Target {
+        self.host
+    }
+}
+
+impl<H: RawUnibyteProbeHost + ?Sized> std::ops::DerefMut for RawUnibyteCodingProbeGuard<'_, H> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.host
+    }
+}
+
+impl<H: RawUnibyteProbeHost + ?Sized> Drop for RawUnibyteCodingProbeGuard<'_, H> {
+    fn drop(&mut self) {
+        self.host
+            .raw_unibyte_probe_buffers()
+            .exit_raw_unibyte_coding_probe_internal(self.buffer_id, self.saved_multibyte);
     }
 }
 
@@ -8751,6 +8870,44 @@ impl BufferManager {
             },
         );
         Some(())
+    }
+
+    pub(super) fn enter_raw_unibyte_coding_probe_internal(&mut self, id: BufferId) -> Option<bool> {
+        let buf = self.storage_mut().buffers.get_mut(&id)?;
+        let saved_multibyte = buf.get_multibyte();
+        if buf.text.is_empty() {
+            buf.text.set_multibyte(false);
+        }
+        buf.raw_unibyte_probe_depth = buf
+            .raw_unibyte_probe_depth
+            .checked_add(1)
+            .expect("raw unibyte coding probe depth overflow");
+        buf.set_slot(BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS, Value::NIL);
+        Some(saved_multibyte)
+    }
+
+    pub(super) fn exit_raw_unibyte_coding_probe_internal(
+        &mut self,
+        id: BufferId,
+        saved_multibyte: bool,
+    ) {
+        let Some(buf) = self.storage_mut().buffers.get_mut(&id) else {
+            return;
+        };
+        buf.raw_unibyte_probe_depth = buf.raw_unibyte_probe_depth.saturating_sub(1);
+        if buf.raw_unibyte_probe_depth == 0 {
+            if buf.text.is_empty() {
+                buf.text.set_multibyte(saved_multibyte);
+            }
+            buf.set_slot(
+                BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS,
+                if saved_multibyte {
+                    Value::T
+                } else {
+                    Value::NIL
+                },
+            );
+        }
     }
 
     pub fn set_buffer_modified_flag(&mut self, id: BufferId, flag: bool) -> Option<()> {

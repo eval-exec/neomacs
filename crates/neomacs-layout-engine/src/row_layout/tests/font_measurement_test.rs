@@ -211,6 +211,7 @@ fn native_font_authority_spends_only_its_owner_reservation() {
     let mut owner = FontSnapshotOwner::default();
     let geometry = crate::row_layout::program::RowProgramGeometry {
         inherited_line_spacing: 0.0,
+        overline_margin: crate::types::OverlineMargin::GNU_DEFAULT,
         character_wrap: false,
         word_wrap: false,
         word_wrap_policy: Default::default(),

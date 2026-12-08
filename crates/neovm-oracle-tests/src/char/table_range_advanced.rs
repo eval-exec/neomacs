@@ -380,3 +380,47 @@ fn oracle_prop_char_table_range_adv_parent_fallthrough() {
     ];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_char_table_range_adv_equal_not_eq_and_subtable_desync() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // GH #914 RC3 review Finding #1: `set-char-table-range` must store
+    // unconditionally (by identity / eq, never skipping on Lisp `equal`),
+    // preserving distinct equal conses, propertized vs plain strings,
+    // top-level range slots, and freshly rebuilt ASCII sub-char-tables.
+    let form = r#"(list
+  ;; 1. Equal-but-not-eq cons across ASCII + non-ASCII via range `t`.
+  (let ((ct (make-char-table 'test)) (a (list 1)) (b (list 1)))
+    (set-char-table-range ct t a)
+    (set-char-table-range ct t b)
+    (list (eq (aref ct ?a) b) (eq (aref ct #x100) b)))
+  ;; 2. Propertized vs plain string (`equal` ignores text properties).
+  (let ((ct (make-char-table 'test))
+        (plain "x")
+        (prop (propertize "x" 'face 'bold)))
+    (set-char-table-range ct t plain)
+    (set-char-table-range ct t prop)
+    (list (eq (aref ct ?a) prop)
+          (get-text-property 0 'face (aref ct ?a))
+          (eq (aref ct #x100) prop)))
+  ;; 3. Top-level content slot range `(#x10000 . #x1ffff)`.
+  (let ((ct (make-char-table 'test)) (a (list 1)) (b (list 1)))
+    (set-char-table-range ct '(#x10000 . #x1ffff) a)
+    (set-char-table-range ct '(#x10000 . #x1ffff) b)
+    (list (eq (aref ct #x10000) b) (eq (aref ct #x1ffff) b)))
+  ;; 4. Sub-char-table desync after fillarray + equal range + aset.
+  (let ((ct (make-char-table 'test)) (seen nil))
+    (set-char-table-range ct '(?a . ?b) 'x)
+    (fillarray ct nil)
+    (set-char-table-range ct '(?a . ?b) 'x)
+    (aset ct ?c 'w)
+    (map-char-table
+     (lambda (k v)
+       (setq seen (cons (cons (if (consp k) (cons (car k) (cdr k)) k) v) seen)))
+     ct)
+    (list (aref ct ?c) (nreverse seen))))"#;
+    let expect =
+        expect_test::expect![r#""OK ((t t) (t bold t) (t t) (w (((97 . 98) . x) (99 . w))))""#];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

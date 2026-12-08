@@ -679,8 +679,14 @@ pub(crate) fn resolve_with_snapshot_min_rows(
     let Some((accessible, wrap)) = motion_parameters(eval, request) else {
         return Ok(None);
     };
+    // Use the window buffer's live point (not `request.origin`, which scroll
+    // callers set to `window-start` rather than point). Exact-point freshness
+    // then rejects snapshots laid out at an older point while scroll paths in
+    // point-sensitive buffers (`display-line-numbers`) still hit
+    // `same_viewport_rows` when point has not moved, and point-insensitive
+    // buffers still hit `same_viewport_rows_ignoring_point`.
     if let Some(current) =
-        eval.window_display_snapshot_freshness(frame_id, window_id, request.buffer)
+        eval.window_display_snapshot_freshness_at_live_point(frame_id, window_id, request.buffer)
     {
         if let Some(snapshot) =
             eval.fresh_window_display_snapshot_for(frame_id, window_id, &current)
@@ -689,9 +695,12 @@ pub(crate) fn resolve_with_snapshot_min_rows(
         {
             return Ok(Some((motion, None)));
         }
-        if let Some(snapshot) =
-            eval.fresh_viewport_or_scroll_carried_snapshot_for(frame_id, window_id, &current)
-        {
+        if let Some(snapshot) = eval.fresh_viewport_or_scroll_carried_snapshot_for_motion(
+            frame_id,
+            window_id,
+            request.buffer,
+            &current,
+        ) {
             match vertical_motion_on_rows(&snapshot, request, accessible, wrap) {
                 RowMotion::Complete(motion) | RowMotion::AccessibleBoundary(motion) => {
                     return Ok(Some((motion, None)));
@@ -1217,7 +1226,7 @@ fn vertical_motion_on_rows(
     } else {
         target_idx as i64 - current_idx as i64
     };
-    if request.goal_column.is_some() && !snapshot.content_kind.has_points() {
+    if request.goal_column.is_some() && !snapshot.row_has_points(rows.at(target_idx).row) {
         let Some(viewport_anchor) = rows.first().and_then(|r| r.start_buffer_pos) else {
             return RowMotion::NeedsPoints;
         };

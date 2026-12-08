@@ -308,7 +308,7 @@ pub fn park_ccl_registry() {
 /// Trace a Context's registry even when another heap is installed on this thread.
 #[doc(hidden)]
 pub fn collect_ccl_registry_gc_roots(handle: &CclRegistryHandle, roots: &mut Vec<Value>) {
-    let registry = handle.borrow();
+    let registry = handle.borrow_for_gc("ccl_registry");
     roots.extend(registry.programs.values().map(|(_, value)| *value));
     roots.extend(
         registry

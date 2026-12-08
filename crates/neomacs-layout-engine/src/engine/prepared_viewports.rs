@@ -7,6 +7,7 @@
 
 mod export;
 mod measurement;
+pub(super) use measurement::measure_retained_rows;
 
 pub(in crate::engine) use export::{ContiguousHeadroom, StagedAuxiliaryLastExport};
 
@@ -608,6 +609,7 @@ impl PreparedViewports {
         window: DisplayWindowId,
         key: &RetainedWindowKey,
         minimum_reused: usize,
+        force_start: bool,
     ) -> Option<(
         ScrollReplay,
         PreparedFaceSnapshot,
@@ -620,6 +622,24 @@ impl PreparedViewports {
                 || entry.retained.key.window_start >= key.window_start
             {
                 return None;
+            }
+            // Under `force_start`, if point lies past the reused rows from this
+            // historical page (e.g. `scroll-down` leaving point at the bottom
+            // of the new viewport where `force_start` will clamp it), walking
+            // the remaining rows through `ScrollReplay` is guaranteed to reject
+            // with `ReplayMispredicted` at `!point_row_on_screen`. Decline in
+            // O(1) here unless the reused rows already contain `key.point`.
+            if force_start && !entry.computed {
+                let point_in_reused = entry.retained.matrix.rows.iter().any(|row| {
+                    row.enabled
+                        && !RetainedWindowMatrix::is_chrome_role(row.role)
+                        && row.start_charpos as i64 >= key.window_start
+                        && key.point >= row.start_charpos as i64
+                        && key.point <= row.end_charpos as i64
+                });
+                if !point_in_reused {
+                    return None;
+                }
             }
             // Avoid allocating shifted glyph rows unless this entry can beat
             // the current plan. The canonical replay builder still decides

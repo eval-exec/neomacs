@@ -643,6 +643,7 @@ impl BufferSourceWalkSetup {
                 &mut output_emitter,
                 font_metrics,
                 DisplayRowMeasurementMode::from_frame_window_system(params.window_system),
+                params.overline_margin,
                 FrameFaces::new(face_resolver).for_window(buffer),
                 params.resolve_images_sync,
             )

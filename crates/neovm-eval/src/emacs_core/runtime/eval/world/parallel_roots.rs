@@ -91,32 +91,14 @@ impl Context {
             neovm_value::tagged::gc::CacheRootScan::Parked,
             |_, collect| collect(&mut words),
         );
-        // These registries belong to the suspended Context, not to World
-        // storage. Its private walk separately includes in-flight Flow roots.
-        neovm_text::emacs_core::ccl::collect_ccl_registry_gc_roots(&self.ccl_registry, &mut words);
-        neovm_text::emacs_core::charset::collect_charset_registry_gc_roots(
-            &self.charset_registry,
-            &mut words,
-        );
-        crate::emacs_core::eval::data::terminal_state::collect_terminal_registry_gc_roots(
-            &self.terminal_registry,
-            &mut words,
-        );
-        crate::emacs_core::eval::data::face_registry::collect_font_registry_gc_roots(
-            &self.font_registry,
-            &mut words,
-        );
-        crate::emacs_core::builtins::collect_hash_table_test_registry_gc_roots(
-            &self.hash_table_test_registry,
-            &mut words,
-        );
-        crate::emacs_core::builtins::collect_file_notify_registry_gc_roots(
-            &self.file_notify_registry,
-            &mut words,
-        );
-        crate::emacs_core::eval::data::dynamic_module_registry::collect_dynamic_module_registry_gc_roots(
-            &self.dynamic_module_registry,
-            &mut words,
+        // These shared registries belong to the suspended Context when no Green
+        // runtime exists; reuse the single canonical enumerator shared with
+        // serial GC and `GreenBootstrap::trace_roots`.
+        let mut scratch = Vec::new();
+        self.shared_registry_refs().trace_roots(
+            &mut |_| {},
+            &mut |value| words.push(value),
+            &mut scratch,
         );
         let functions = if self.function_cells_quiescent() {
             FrozenFunctionRoots::Quiescent
@@ -215,9 +197,19 @@ impl Baton {
             symbols.append_current_projection_roots(&keeper, out)?;
         }
         // SAFETY: the unique keeper retains the World; AllStopped checked this
-        // heap, keeper and every participant's publication. No participant can
-        // access shared managers, no owner/reference loan survives, and only
-        // this keeper enumerates these cells. Derive every reference directly
+        // heap, keeper and every participant's publication, establishing a
+        // happens-before barrier from every stopped mutator to this keeper
+        // thread before this scan begins and back before any mutator resumes.
+        // No participant can access shared managers or shared registries, no
+        // owner/reference loan survives, and only this keeper enumerates these
+        // cells. That same barrier also covers the keeper's non-atomic
+        // `RefCell` borrow-flag updates inside `HeapRegistryHandle::borrow_for_gc`
+        // (called through `runtime.trace_shared_registry_roots`): every
+        // `borrow_mut` on those 7 registries is a short Rust leaf mutation that
+        // runs no Lisp and reaches no GC safepoint or park/yield point, so no
+        // stopped owner can be parked holding a `RefMut`, and `borrow_for_gc`
+        // uses `try_borrow()` with a fail-closed abort naming the registry if
+        // that invariant were ever violated. Derive every reference directly
         // from its original UnsafeCell. The heap cell is deliberately untouched.
         let marker_heads = unsafe {
             let world = &self.world;
@@ -227,9 +219,13 @@ impl Baton {
                 // the heap's transport root table, which `EraCore::collect_requested`
                 // already traces via `collect_shared_root_gc_roots`. Here we
                 // trace `GreenRuntime`'s own World roots (`bootstrap`,
-                // `pending_starts`, `standard_case_table`, stowed `owner_carried`)
-                // and every registered `OwnerSlab`'s dynamic-binding roots.
+                // `pending_starts`, `standard_case_table`, stowed `owner_carried`),
+                // all 7 shared registries in `bootstrap.registries` via the
+                // single canonical enumerator, and every registered
+                // `OwnerSlab`'s dynamic-binding roots.
+                let mut registry_scratch = Vec::new();
                 runtime.trace_roots(&mut visit);
+                runtime.trace_shared_registry_roots(&mut visit, &mut registry_scratch);
                 world.owner_slabs.borrow().trace_roots_for_heap(
                     stopped,
                     self.parallel_heap_identity(),
@@ -246,40 +242,7 @@ impl Baton {
             (&*world.coding_systems.get()).trace_roots_with(&mut visit);
             let buffers = &*world.buffers.get();
             buffers.trace_parallel_roots(&mut visit);
-            let global = &*world.global.get();
-            visit(global.cached_system_name);
-            visit(global.selected_global_map.value());
-            for text in global.current_message.iter().chain(
-                global
-                    .last_redisplay_signature
-                    .iter()
-                    .flat_map(|signature| signature.current_message.iter()),
-            ) {
-                text.trace_roots_with(&mut visit);
-            }
-            for call in &global.pending_safe_funcalls {
-                visit(call.function);
-                for value in call.args.iter().copied() {
-                    visit(value);
-                }
-            }
-            super::super::font_shape::trace_gstring_shape_cache(
-                &global.gstring_shape_cache,
-                &mut visit,
-            );
-            global.processes.trace_roots_with(&mut visit);
-            global.registers.trace_roots_with(&mut visit);
-            global.bookmarks.trace_roots_with(&mut visit);
-            global.minibuffers.trace_roots_with(&mut visit);
-            global.abbrevs.trace_roots_with(&mut visit);
-            global.interactive.trace_roots_with(&mut visit);
-            global.xwidgets.trace_roots_with(&mut visit);
-            global.face_table.trace_roots_with(&mut visit);
-            global.threads.trace_roots_with(&mut visit);
-            global.kmacro.trace_roots_with(&mut visit);
-            global.rectangle.trace_roots_with(&mut visit);
-            global.command_loop.trace_roots_with(&mut visit);
-            global.modes.trace_roots_with(&mut visit);
+            (&*world.global.get()).trace_world_roots(&mut |_| {}, &mut visit);
             buffers.parallel_marker_chain_head_slots()
         };
         Ok(marker_heads)

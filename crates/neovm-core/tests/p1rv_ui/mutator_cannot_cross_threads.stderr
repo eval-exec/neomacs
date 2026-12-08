@@ -4,15 +4,15 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
 8 |       ThreadTransfer::<Mutator<'static>>::transfer(mutator);
   |                                           ^^^^^^^^ associated function or constant cannot be called on `ThreadTransfer<Mutator<'static>>` due to unsatisfied trait bounds
   |
- ::: $RUST/core/src/ops/function.rs
-  |
-  |   pub const trait FnOnce<Args: Tuple> {
-  |   ----------------------------------- doesn't satisfy `(dyn FnOnce() + 'static): Send`
-  |
  ::: $WORKSPACE/crates/neovm-value/src/tagged/gc/mutator_registration/token.rs
   |
   |   pub struct Mutator<'era> {
   |   ------------------------ doesn't satisfy `Mutator<'static>: Send`
+  |
+ ::: $RUST/core/src/ops/function.rs
+  |
+  |   pub const trait FnOnce<Args: Tuple> {
+  |   ----------------------------------- doesn't satisfy `(dyn FnOnce() + 'static): Send`
   |
  ::: $RUST/alloc/src/rc.rs
   |

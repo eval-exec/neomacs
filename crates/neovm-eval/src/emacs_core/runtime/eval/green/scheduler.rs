@@ -1701,6 +1701,12 @@ pub(crate) struct Control {
     /// forwarding pay one atomic load and zero `Control` mutex locks (#18052 F7).
     main_owns_keyboard_quit_fast: std::sync::atomic::AtomicBool,
     quit_request_mirror: OnceLock<neovm_value::quit::QuitRequest>,
+    /// Debug-only non-zero token of the OS thread currently holding `self.state`
+    /// (zero when unlocked, zero TLS). Guards the lock-order invariant
+    /// (`#21864` item 4) that no global `inhibit-quit` store / `C-g` wake hook
+    /// runs while the current thread already holds `Control.state`.
+    #[cfg(debug_assertions)]
+    state_holder_tid: std::sync::atomic::AtomicU64,
     /// Test-only: runs between a quit claim's observation and its take, so a
     /// row can land a press in that window and prove the claim re-decides.
     #[cfg(any(test, feature = "test-support"))]
@@ -1845,10 +1851,23 @@ pub(super) struct ControlStateGuard<'a> {
     guard: Option<MutexGuard<'a, ControlState>>,
 }
 
+#[cfg(debug_assertions)]
+#[inline]
+fn current_thread_lock_token() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::thread::current().id().hash(&mut hasher);
+    hasher.finish() | 1
+}
+
 impl<'a> ControlStateGuard<'a> {
     fn into_raw_synced(mut self) -> MutexGuard<'a, ControlState> {
         let guard = self.guard.take().expect("ControlStateGuard still held");
         self.control.sync_main_owns_keyboard_quit(&guard);
+        #[cfg(debug_assertions)]
+        self.control
+            .state_holder_tid
+            .store(0, std::sync::atomic::Ordering::Release);
         guard
     }
 }
@@ -1873,6 +1892,10 @@ impl Drop for ControlStateGuard<'_> {
     fn drop(&mut self) {
         if let Some(guard) = self.guard.take() {
             self.control.sync_main_owns_keyboard_quit(&guard);
+            #[cfg(debug_assertions)]
+            self.control
+                .state_holder_tid
+                .store(0, std::sync::atomic::Ordering::Release);
         }
     }
 }
@@ -2104,9 +2127,15 @@ impl Control {
     pub(super) fn state(&self) -> ControlStateGuard<'_> {
         // Every update is a few map/queue operations that leave the state
         // consistent; a panic while holding the lock cannot tear it.
+        let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        #[cfg(debug_assertions)]
+        self.state_holder_tid.store(
+            current_thread_lock_token(),
+            std::sync::atomic::Ordering::Release,
+        );
         ControlStateGuard {
             control: self,
-            guard: Some(self.state.lock().unwrap_or_else(PoisonError::into_inner)),
+            guard: Some(guard),
         }
     }
 
@@ -2123,21 +2152,67 @@ impl Control {
     #[inline]
     fn sync_main_owns_keyboard_quit(&self, state: &ControlState) {
         let owns = Self::compute_main_owns_keyboard_quit(state);
-        self.main_owns_keyboard_quit_fast
-            .store(owns, std::sync::atomic::Ordering::Release);
+        // `SeqCst` pairs with `main_owns_keyboard_quit()`'s `SeqCst` load and
+        // `request_n`'s `SeqCst` CAS so the "Main stopped owning C-g" handoff
+        // has no store-buffering lost-wakeup window under Rust's memory model
+        // (`#21864` item 3).
+        let prev = self
+            .main_owns_keyboard_quit_fast
+            .swap(owns, std::sync::atomic::Ordering::SeqCst);
         if let Some(req) = self.quit_request_mirror.get() {
             req.set_main_owns_keyboard_quit(owns);
+            if prev && !owns && req.owned_pending() != 0 {
+                for entry in state.parallel_poll_entries.values() {
+                    entry.set_quit_pending();
+                }
+            }
         }
     }
 
     /// Attach the World's shared `QuitRequest` so every `Control` state
-    /// transition mirrors `main_owns_keyboard_quit` lock-free onto it.
+    /// transition mirrors `main_owns_keyboard_quit` lock-free onto it, and
+    /// install the `C-g` poll-word wakeup hook (`#21794` F5).
     /// Stores an untagged cell clone so `Control` holds only the shared
     /// `QuitRequestCell` with zero owner/idle tag bits (#18052 NIT 5).
-    pub(crate) fn attach_quit_request(&self, request: neovm_value::quit::QuitRequest) {
-        let _ = self.quit_request_mirror.set(request.untagged_cell_clone());
+    pub(crate) fn attach_quit_request(self: &Arc<Self>, request: neovm_value::quit::QuitRequest) {
+        let untagged = request.untagged_cell_clone();
+        let _ = self.quit_request_mirror.set(untagged.clone());
+        let weak = Arc::downgrade(self);
+        untagged.set_wake_hook_once(Box::new(move || {
+            if let Some(control) = weak.upgrade() {
+                control.notify_parallel_owners_of_quit();
+            }
+        }));
         let state = self.state();
         self.sync_main_owns_keyboard_quit(&state);
+    }
+
+    /// Raise `MutatorEntry::POLL_QUIT_PENDING` on every registered parallel
+    /// owner's compiled `nmjit` poll word when `C-g` arrives (or global
+    /// `inhibit-quit` drops to `nil` with pending presses) while Main does not
+    /// own keyboard `C-g` (`#21794` F5).
+    ///
+    /// **Lock-order invariant (`#21864` item 4):** no store to global
+    /// `inhibit-quit` (or `QuitRequest::request_n`) may run while the current
+    /// thread already holds `Control.state`. Enforced by the debug assert below.
+    pub(crate) fn notify_parallel_owners_of_quit(&self) {
+        #[cfg(debug_assertions)]
+        debug_assert_ne!(
+            self.state_holder_tid
+                .load(std::sync::atomic::Ordering::Acquire),
+            current_thread_lock_token(),
+            "lock-order violation (#21864 item 4): global inhibit-quit store or C-g wake hook called while holding Control.state"
+        );
+        if self.main_owns_keyboard_quit() {
+            return;
+        }
+        let state = self.state();
+        if Self::compute_main_owns_keyboard_quit(&state) {
+            return;
+        }
+        for entry in state.parallel_poll_entries.values() {
+            entry.set_quit_pending();
+        }
     }
 
     /// Mark whether Main is idle inside `read_char` (not executing Lisp).
@@ -2163,6 +2238,11 @@ impl Control {
             .metadata_changed
             .wait(raw)
             .unwrap_or_else(PoisonError::into_inner);
+        #[cfg(debug_assertions)]
+        self.state_holder_tid.store(
+            current_thread_lock_token(),
+            std::sync::atomic::Ordering::Release,
+        );
         ControlStateGuard {
             control: self,
             guard: Some(next),
@@ -2179,6 +2259,11 @@ impl Control {
             .metadata_changed
             .wait_timeout(raw, dur)
             .unwrap_or_else(PoisonError::into_inner);
+        #[cfg(debug_assertions)]
+        self.state_holder_tid.store(
+            current_thread_lock_token(),
+            std::sync::atomic::Ordering::Release,
+        );
         ControlStateGuard {
             control: self,
             guard: Some(next),
@@ -4333,6 +4418,14 @@ impl Control {
         {
             entry.set_signal_pending();
         }
+        if !Self::compute_main_owns_keyboard_quit(&state)
+            && self
+                .quit_request_mirror
+                .get()
+                .is_some_and(|req| req.owned_pending() != 0)
+        {
+            entry.set_quit_pending();
+        }
         state.parallel_poll_entries.insert(key, entry);
     }
 
@@ -4740,7 +4833,7 @@ impl Control {
     #[inline]
     pub(crate) fn main_owns_keyboard_quit(&self) -> bool {
         self.main_owns_keyboard_quit_fast
-            .load(std::sync::atomic::Ordering::Acquire)
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Install the test-only hook that runs between a quit claim's

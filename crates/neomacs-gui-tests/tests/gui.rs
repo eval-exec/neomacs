@@ -25,6 +25,9 @@ mod clatter_notification;
 #[path = "clear_face_cache_font_survival.rs"]
 mod clear_face_cache_font_survival;
 
+#[path = "position_query_fontification_extent.rs"]
+mod position_query_fontification_extent;
+
 #[path = "close_confirmation.rs"]
 mod close_confirmation;
 
@@ -279,6 +282,8 @@ mod ligature_compose;
 
 #[path = "macos_native_menus.rs"]
 mod macos_native_menus;
+#[path = "macos_startup_geometry_oracle.rs"]
+mod macos_startup_geometry_oracle;
 
 #[path = "macos_menu_bar_oracle.rs"]
 mod macos_menu_bar_oracle;
@@ -483,3 +488,15 @@ mod image_first_property_gui_oracle;
 #[cfg(target_os = "linux")]
 #[path = "window_skip_needs_no_redisplay_gui_oracle.rs"]
 mod window_skip_needs_no_redisplay_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "motion_display_when_point_dependency.rs"]
+mod motion_display_when_point_dependency;
+
+#[cfg(target_os = "linux")]
+#[path = "overline_margin_gui_oracle.rs"]
+mod overline_margin_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "motion_snapshot_admission_gui_oracle.rs"]
+mod motion_snapshot_admission_gui_oracle;

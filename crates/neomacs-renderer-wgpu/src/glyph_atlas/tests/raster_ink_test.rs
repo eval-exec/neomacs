@@ -34,6 +34,7 @@ fn transparent_nonzero_raster_retains_advance_without_allocating_a_texture() {
         pixel_kind: GlyphPixelKind::AlphaMask,
         advance_width: 12.0,
         sampling: neomacs_display_protocol::font::GlyphSampling::Linear,
+        blend: GlyphCoverageBlend::Standard,
     };
     assert!(matches!(Rasterized::from_result(result),
         Ok(Rasterized::Empty { advance_width }) if advance_width == 12.0));

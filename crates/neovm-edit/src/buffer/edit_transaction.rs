@@ -387,8 +387,13 @@ impl Buffer {
         if edit.is_empty() {
             return edit.insertion();
         }
-        self.text
-            .insert_measured_emacs_bytes(edit.byte_pos(), payload, edit.extent());
+        if self.is_raw_unibyte_probe_active() && !self.get_multibyte() && self.text.is_multibyte() {
+            self.text
+                .insert_measured_raw_unibyte_bytes(edit.byte_pos(), payload, edit.extent());
+        } else {
+            self.text
+                .insert_measured_emacs_bytes(edit.byte_pos(), payload, edit.extent());
+        }
         self.apply_byte_insert_side_effects(edit, InsertSideEffectPolicy::current_buffer());
         if edit.before_markers() {
             self.text
@@ -507,7 +512,16 @@ impl Buffer {
         }
 
         let replacement = plan.replacement();
-        self.text.replace_measured_range(replacement, plan.bytes());
+        if self.is_raw_unibyte_probe_active() && !self.get_multibyte() && self.text.is_multibyte() {
+            self.text.delete_measured_range(replacement.old_range());
+            self.text.insert_measured_raw_unibyte_bytes(
+                replacement.byte_start(),
+                plan.bytes(),
+                replacement.new_extent(),
+            );
+        } else {
+            self.text.replace_measured_range(replacement, plan.bytes());
+        }
         self.apply_replace_side_effects(
             MeasuredReplaceEdit::new(replacement),
             ReplaceSideEffectPolicy::current_buffer(),
@@ -1392,14 +1406,14 @@ fn move_after_insert(
     }
 }
 
-fn move_after_delete(
-    position: TextPositionAnchor,
-    range: TextEditRange,
-    move_at_end: bool,
-) -> TextPositionAnchor {
+fn move_after_delete(position: TextPositionAnchor, range: TextEditRange) -> TextPositionAnchor {
     let start = range.start_anchor();
     let end = range.end_anchor();
-    if anchor_byte_gt(position, end) || (move_at_end && anchor_byte_eq(position, end)) {
+    // GNU-equivalent for coherent anchors (GNU `insdel.c:2040-2042` /
+    // `adjust_markers_for_delete` `:262-273` collapse `(from, to]` to `from`);
+    // for incoherent anchors at `end`, collapsing directly to `start` resolves
+    // to a coherent pair without checked-delta underflow.
+    if anchor_byte_gt(position, end) {
         TextExtentDelta::deletion(range.extent()).apply_to_anchor(position)
     } else if anchor_byte_gt(position, start) {
         start
@@ -1454,6 +1468,9 @@ fn move_after_replace_for_zv(
     let start = replacement.old_start_anchor();
     let end = replacement.old_end_anchor();
 
+    // Match GNU `replace_range` (`insdel.c:1674`): `ZV` at or beyond `end`
+    // shifts by `(new - old)`; `ZV` strictly inside `(start, end)` lands at
+    // `start + new_extent`.
     if anchor_byte_ge(position, end) {
         TextExtentDelta::replacement(old_range.extent(), replacement.new_extent())
             .apply_to_anchor(position)
@@ -1506,12 +1523,12 @@ pub(in crate::buffer) fn delete_state_after_edit(
         return state;
     }
 
-    state.set_point(move_after_delete(state.point(), range, true));
+    state.set_point(move_after_delete(state.point(), range));
 
     if policy.accessible_start.shift_after_edit() {
-        state.set_begv(move_after_delete(state.begv(), range, true));
+        state.set_begv(move_after_delete(state.begv(), range));
     }
-    state.set_zv(move_after_delete(state.zv(), range, true));
+    state.set_zv(move_after_delete(state.zv(), range));
 
     state
 }

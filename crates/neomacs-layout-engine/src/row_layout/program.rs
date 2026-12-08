@@ -44,6 +44,7 @@ pub(crate) enum RowProgramError {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RowProgramGeometry {
     pub inherited_line_spacing: f32,
+    pub overline_margin: crate::types::OverlineMargin,
     pub character_wrap: bool,
     pub word_wrap: bool,
     pub word_wrap_policy: neovm_core::window::WordWrapPolicy,
@@ -231,7 +232,14 @@ struct Measurements {
     char_width: f32,
     advances: FxHashMap<(char, FaceId, u8), Option<f32>>,
     vertical: FxHashMap<(char, FaceId), Option<DisplayRowVerticalMetrics>>,
-    faces: FxHashMap<FaceId, (Option<f32>, Option<DisplayRowVerticalMetrics>)>,
+    faces: FxHashMap<
+        FaceId,
+        (
+            Option<f32>,
+            Option<DisplayRowVerticalMetrics>,
+            Option<DisplayRowVerticalMetrics>,
+        ),
+    >,
     missing: bool,
 }
 
@@ -243,12 +251,9 @@ impl Measurements {
         base: FaceId,
     ) {
         let face = render_face_ref_id(item.face, base);
-        self.faces.entry(face).or_insert_with(|| {
-            (
-                measurer.face_space_width_px(face),
-                measurer.face_vertical_metrics_px(face),
-            )
-        });
+        self.faces
+            .entry(face)
+            .or_insert_with(|| measurer.face_capture_metrics_px(face));
         let text = match &item.kind {
             DisplayItemKind::TextRun(run) => run.text.as_ref(),
             DisplayItemKind::SourceMappedText(run) => run.text.as_ref(),
@@ -314,6 +319,18 @@ impl DisplayGlyphMeasurer for Measurements {
         self.faces
             .get(&face)
             .map(|entry| entry.1)
+            .unwrap_or_else(|| {
+                self.missing = true;
+                None
+            })
+    }
+    fn space_width_vertical_metrics_px(
+        &mut self,
+        face: FaceId,
+    ) -> Option<DisplayRowVerticalMetrics> {
+        self.faces
+            .get(&face)
+            .map(|entry| entry.2)
             .unwrap_or_else(|| {
                 self.missing = true;
                 None
@@ -667,6 +684,7 @@ impl RowProgram {
             self.geometry.metrics.char_width(),
             crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
             DisplayRowMeasurementMode::ConcreteFont,
+            self.geometry.overline_margin,
         );
         for (operation, plan) in &mut self.operations {
             if cancelled() {
@@ -877,6 +895,7 @@ impl RowProgram {
                             self.geometry.metrics.char_width(),
                             crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
                             DisplayRowMeasurementMode::ConcreteFont,
+                            self.geometry.overline_margin,
                         );
                     let plan = measure_item_text_run(
                         &item,
@@ -956,14 +975,22 @@ impl RowProgram {
                     )
                 });
             // Visible buffer layout installs the active face's minimum
-            // extents before emitting an item. Preserve that descent even
-            // when every glyph in the item is raised above the baseline.
+            // extents before emitting an item. On concrete fonts, mirror GNU
+            // `display_line` (`src/xdisp.c:25983-26523`): an empty row starts
+            // from its first item's face instead of clamping up to the frame
+            // default height, while `apply_to_row` combines subsequent faces
+            // via `include_in_row` (preserving separate ascent/descent maxima).
             let minimum = self.measurements.face_vertical_metrics_px(face).unwrap_or(
                 DisplayRowVerticalMetrics::new(face_height, face_metrics.ascent_px()),
             );
             let mut item_layout = layout.clone();
-            item_layout.height_px = row.height_px.max(minimum.height_px());
-            item_layout.ascent_px = row.ascent_px.max(minimum.ascent_px());
+            if measurement_mode.uses_concrete_font_geometry() {
+                item_layout.height_px = minimum.height_px();
+                item_layout.ascent_px = minimum.ascent_px();
+            } else {
+                item_layout.height_px = row.height_px.max(minimum.height_px());
+                item_layout.ascent_px = row.ascent_px.max(minimum.ascent_px());
+            }
             let render_item =
                 crate::display_row::render_item::DisplayRowRenderItem::from_source_item(item);
             let can_split =
@@ -1036,6 +1063,9 @@ impl RowProgram {
                 && (!whole_run_operations[operation_index] || progress.slots().is_empty());
             if canonical_scalar_run {
                 checkpoint.restore(&mut row);
+                row.height_px = row_height_before_item;
+                row.ascent_px = row_ascent_before_item;
+                row.line_spacing_px = row_spacing_before_item;
                 scalar_operations.insert(operation_index);
                 continue;
             }
@@ -1145,6 +1175,28 @@ impl RowProgram {
                 return Err(RowProgramError::Budget);
             }
             if progress.status() == DisplayRowAppendStatus::Clipped {
+                if self.geometry.character_wrap
+                    && can_split
+                    && whole_run_operations[operation_index]
+                    && !scalar_operations.contains(&operation_index)
+                    && !progress.slots().is_empty()
+                    && matches!(
+                        &render_item.source_item().kind,
+                        DisplayItemKind::TextRun(run)
+                            if !run.text.is_ascii()
+                                && run.composition == DisplayTextComposition::Independent
+                    )
+                {
+                    // Mirror canonical `buffer_source/item_render.rs:368-373`
+                    // (`RenderedToRowEdge`): consume the fitting prefix and
+                    // re-produce the remaining suffix from the resume offset on
+                    // the same row so joining scripts (e.g. Arabic) whose
+                    // isolated first glyph shrinks after the split match
+                    // canonical fresh layout bit-for-bit.
+                    predecessor_extend = active_extend;
+                    operation_offset += progress.slots().len();
+                    continue;
+                }
                 if !self.geometry.character_wrap {
                     if !physical_complete
                         || self.measurements.backend != DisplayGeometryBackend::WindowSystemPixels

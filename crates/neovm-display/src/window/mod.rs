@@ -16,8 +16,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 /// Canonical NS frames reserve two internal pixels on every edge
 /// (GNU nsfns.m:1348); the GTK3 profile defaults to zero.
-pub(crate) const GUI_DEFAULT_INTERNAL_BORDER_WIDTH: u32 =
-    if cfg!(target_os = "macos") { 2 } else { 0 };
+pub const GUI_DEFAULT_INTERNAL_BORDER_WIDTH: u32 = if cfg!(target_os = "macos") { 2 } else { 0 };
 
 pub(crate) mod body;
 mod chrome;
@@ -518,10 +517,11 @@ fn collect_leaf_window_paths(
 pub use neomacs_display_protocol::posn_object_extent::PosnPointRole as DisplayPointRole;
 
 pub use neovm_eval::emacs_core::eval::data::window_state::{
-    CompletedEobOverlayMotionExtent, DisplayPointSnapshot, DisplayRowEndSource, DisplayRowSnapshot,
-    EobOverlayMotionCoverage, FringeBitmapIndex, GeometrySnapshotDetail, PresentedBodyRowSnapshot,
-    PresentedDisplayStringGlyph, PresentedWindowChromeString, PresentedWindowChromeStrings,
-    PresentedWindowDisplayStrings, RowFringeBitmaps, RowOverlayArrowBitmap, SnapshotContentKind,
+    CompletedEobOverlayMotionExtent, DisplayPointSnapshot, DisplayRowEndSource,
+    DisplayRowLeadingSkip, DisplayRowSnapshot, EobOverlayMotionCoverage, FringeBitmapIndex,
+    GeometrySnapshotDetail, PresentedBodyRowSnapshot, PresentedDisplayStringGlyph,
+    PresentedWindowChromeString, PresentedWindowChromeStrings, PresentedWindowDisplayStrings,
+    RowFringeBitmaps, RowOverlayArrowBitmap, SnapshotContentKind, SnapshotDisplayWhenStatus,
     WindowLayoutBackend,
 };
 
@@ -649,6 +649,15 @@ pub enum WindowLayoutLispAdmission {
 }
 
 impl WindowLayoutAttemptFreshness {
+    /// Return a copy of this freshness token with `window.point` updated after
+    /// GNU's `force_start` branch clamped an off-viewport point into the
+    /// already-laid-out rows (`src/xdisp.c:20862-20891`).
+    pub fn with_clamped_window_point(&self, point: LispCharPos1) -> Self {
+        let mut updated = self.clone();
+        updated.window.point = point;
+        updated
+    }
+
     /// Whether `after` may still publish rows produced from `self` across the
     /// given GNU redisplay boundary.
     ///

@@ -2190,4 +2190,31 @@ mod ascii_raw_values_batch {
         set_parent(child, parent);
         assert_matches_ct_lookup(child);
     }
+
+    #[test]
+    fn prepare_uniprop_ascii_cache_noop_does_not_bump_write_tick() {
+        let mut eval = crate::test_utils::runtime_startup_context();
+        let table = eval
+            .eval_str("(unicode-property-table-internal 'bidi-class)")
+            .expect("bidi-class uniprop table");
+        // First lookup populates the ASCII cache slot if needed.
+        neovm_value::chartab::prepare_uniprop_ascii_cache(&table, eval.symbol_mode());
+
+        let tick_before = neovm_text::emacs_core::chartable::char_table_write_tick();
+        neovm_value::chartab::prepare_uniprop_ascii_cache(&table, eval.symbol_mode());
+        let tick_after_prepare = neovm_text::emacs_core::chartable::char_table_write_tick();
+        assert_eq!(
+            tick_before, tick_after_prepare,
+            "re-preparing an already populated uniprop ASCII cache must not bump char_table_write_tick"
+        );
+
+        let _ = eval
+            .eval_str("(current-bidi-paragraph-direction)")
+            .expect("current-bidi-paragraph-direction");
+        let tick_after_bidi = neovm_text::emacs_core::chartable::char_table_write_tick();
+        assert_eq!(
+            tick_before, tick_after_bidi,
+            "current-bidi-paragraph-direction must not bump char_table_write_tick once uniprop ASCII cache is warm"
+        );
+    }
 }

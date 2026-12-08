@@ -4137,6 +4137,7 @@ dependencies = [
  "ash",
  "bytemuck",
  "cosmic-text",
+ "dwrote",
  "enum_dispatch",
  "flate2",
  "fontdb",
@@ -4171,6 +4172,7 @@ dependencies = [
  "tracing-test",
  "wgpu",
  "wgpu-hal",
+ "winapi",
  "zune-jpeg",
 ]
 
@@ -4290,6 +4292,7 @@ dependencies = [
  "glib",
  "libc",
  "neomacs-display-protocol",
+ "neomacs-test-env",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

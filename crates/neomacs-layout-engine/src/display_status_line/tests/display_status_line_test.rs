@@ -96,8 +96,11 @@ fn display_row_metrics_for_smaller_gui_face_do_not_inherit_default_descent() {
     face.font_family = std::sync::Arc::from("default");
     face.font_size = 11.5;
     let fallback = DisplayRowFallbackMetrics::from_default_face_extents(13.0, 32.0, 25.0);
-    let metrics =
-        DisplayRowFaceRealizer::new(&mut font_metrics).row_metrics_for_face(&face, fallback);
+    let metrics = DisplayRowFaceRealizer::new(&mut font_metrics).row_metrics_for_face(
+        &face,
+        fallback,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
 
     assert!(
         metrics.row_height() < fallback.row_height(),
@@ -152,6 +155,7 @@ fn window_chrome_display_row_request_renders_measured_lifecycle_row() {
         &face_resolver,
         &mut face_ids,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let mut symbol_values = std::collections::HashMap::new();
     symbol_values.insert("align-to".to_string(), Value::make_int(12));
@@ -210,6 +214,7 @@ fn header_line_fills_the_complete_window_width_with_its_base_face() {
         &face_resolver,
         &mut face_ids,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
 
     let render = WindowChromeDisplayRowRequest {
@@ -306,6 +311,7 @@ fn window_chrome_gui_tab_and_mode_lines_use_font_backed_glyph_advances() {
             &face_resolver,
             &mut face_ids,
             StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+            crate::types::OverlineMargin::GNU_DEFAULT,
         );
 
         let render = WindowChromeDisplayRowRequest {
@@ -351,6 +357,7 @@ fn frame_tab_bar_gui_uses_font_backed_glyph_advances() {
         &face_resolver,
         &mut face_ids,
         StringSourceRootScope::Rooted(_eval.owned_root_retainer()),
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
 
     let measured = FrameTabBarDisplayRowRequest {
@@ -386,6 +393,7 @@ fn frame_tab_bar_fills_the_complete_frame_width_with_its_base_face() {
         &face_resolver,
         &mut face_ids,
         StringSourceRootScope::Rooted(_eval.owned_root_retainer()),
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
 
     let measured = FrameTabBarDisplayRowRequest {
@@ -755,6 +763,7 @@ fn tab_bar_pointer_counts_compositions_as_one_primitive_not_one_per_source_chara
             &resolver,
             &mut faces,
             StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+            crate::types::OverlineMargin::GNU_DEFAULT,
         )
         .with_automatic_composition(crate::neovm_bridge::current_string_composition_rules(&eval));
         let measured = FrameTabBarDisplayRowRequest {
@@ -1061,6 +1070,7 @@ fn window_chrome_mode_line_row_grows_for_tall_display_element() {
         &face_resolver,
         &mut face_ids,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
 
     // Allocated bounds use a 16px char height (the face estimate).
@@ -1482,8 +1492,11 @@ fn tab_bar_row_height_includes_positive_box_line_width_of_inner_tab_span() {
 
     let mut fonts = Some(crate::font::metrics::test_catalog::metrics_service());
     let fallback = DisplayRowFallbackMetrics::from_default_face_extents(8.0, 17.0, 13.0);
-    let base_metrics =
-        DisplayRowFaceRealizer::new(&mut fonts).row_metrics_for_face(&base_face, fallback);
+    let base_metrics = DisplayRowFaceRealizer::new(&mut fonts).row_metrics_for_face(
+        &base_face,
+        fallback,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let unboxed_height = base_metrics.row_height();
 
     let measure_tab = |eval: &mut neovm_core::emacs_core::Context,
@@ -1497,6 +1510,7 @@ fn tab_bar_row_height_includes_positive_box_line_width_of_inner_tab_span() {
             &resolver,
             &mut faces,
             StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+            crate::types::OverlineMargin::GNU_DEFAULT,
         );
         let measured = FrameTabBarDisplayRowRequest {
             row_index: 0,

@@ -2218,6 +2218,30 @@ fn a_position_for_a_window_still_being_created_is_kept_for_creation() {
 }
 
 #[test]
+fn set_title_updates_pending_create_before_realization() {
+    let mut mgr = GuiFrameWindowManager::new();
+    mgr.request_create(
+        7,
+        800,
+        600,
+        "Neomacs".to_string(),
+        default_geometry_hints(),
+        WindowVisibility::Visible,
+    );
+    assert_eq!(mgr.pending_creates[0].title, "Neomacs");
+
+    // `(modify-frame-parameters frame '((title . ...)))` inside
+    // `after-make-frame-functions` arrives before `process_creates`
+    // materializes the native window.
+    assert!(mgr.set_title(7, "NEOMACS-FOCUS-SECONDARY".to_string()));
+    assert_eq!(mgr.pending_creates[0].title, "NEOMACS-FOCUS-SECONDARY");
+    assert!(
+        !mgr.set_title(8, "Unknown".to_string()),
+        "an unknown frame reports the miss"
+    );
+}
+
+#[test]
 fn destroying_a_frame_drops_its_queued_creation() {
     let mut mgr = GuiFrameWindowManager::new();
     for frame in [7, 8] {

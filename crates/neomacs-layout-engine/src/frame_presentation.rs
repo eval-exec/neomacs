@@ -128,7 +128,7 @@ impl PresentationComposer {
             &transport,
             inputs.tab_bar_pointer,
         )?;
-        spatial.seal(&mut transport)?;
+        spatial.install_for_seal(&mut transport);
         pointer.seal(&mut transport);
         let sealed = SealedFramePresentation::seal(transport)?;
         debug_assert_eq!(revision.presentation(), sealed.presentation());

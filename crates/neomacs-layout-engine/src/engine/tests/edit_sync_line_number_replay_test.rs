@@ -17,7 +17,7 @@ fn numbered_frame(mode: &str, loaded: bool) -> SyncFrame {
     let mut frame = if loaded {
         // Undo is Lisp-only. Use the actual bootstrapped primitive-undo,
         // rather than reproducing its insert/delete effects in the test.
-        let mut eval = create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"])
+        let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
             .expect("bootstrap for GNU Lisp undo");
         apply_runtime_startup_state(&mut eval).expect("runtime startup state");
         eval.eval_str("(switch-to-buffer (get-buffer-create \"*sync-numbered-undo*\"))")

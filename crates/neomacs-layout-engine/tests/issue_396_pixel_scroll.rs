@@ -13,7 +13,7 @@ fn lisp_precision_scroll_survives_redisplay_in_both_directions() {
     use neovm_core::window::WindowLayoutQueryOutcome;
     use neovm_core::window::display::WindowDisplayContextExt;
 
-    let mut eval = create_bootstrap_evaluator_cached_with_features(&["x", "neomacs"])
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("bootstrap Lisp scroll commands");
     apply_runtime_startup_state(&mut eval).expect("runtime startup");
     let buffer = eval.buffer_manager().current_buffer().unwrap().id();

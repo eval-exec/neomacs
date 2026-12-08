@@ -108,7 +108,6 @@ pub(crate) fn for_each_lisp_string_char(
 
 /// Reset all thread-local state in builtins (called from Context::new).
 pub(crate) fn reset_builtins_thread_locals() {
-    collections::reset_collections_thread_locals();
     stubs::reset_stubs_thread_locals();
     hooks::reset_hooks_thread_locals();
     symbols::reset_symbols_thread_locals();
@@ -1280,11 +1279,10 @@ pub(crate) fn reset_carrier_builtins_thread_locals() {
 }
 
 /// Carrier park: replace the builtins registries that hold heap `Value`s
-/// (hash-table test closures, file-notify callbacks, window-configuration
-/// snapshots) with empty handles. The selection stubs and lossage size stay
-/// with the World and are never touched here.
+/// (file-notify callbacks, window-configuration snapshots) with empty handles.
+/// The selection stubs and lossage size stay with the World and are never
+/// touched here.
 pub(crate) fn park_carrier_builtins_thread_locals() {
-    collections::park_collections_thread_locals();
     file_notify::park_file_notify_thread_locals();
     hooks::park_hooks_thread_locals();
 }
@@ -1293,7 +1291,6 @@ pub(crate) fn park_carrier_builtins_thread_locals() {
 #[cfg(debug_assertions)]
 pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
     arithmetic::carrier_tls_fingerprint(h);
-    collections::carrier_tls_fingerprint(h);
     file_notify::carrier_tls_fingerprint(h);
     hooks::carrier_tls_fingerprint(h);
 }

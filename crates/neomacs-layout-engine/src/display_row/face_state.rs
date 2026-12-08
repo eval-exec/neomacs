@@ -432,10 +432,26 @@ fn positive_box_edge_px(face: &DisplayRowFace, device_scale: DeviceScale) -> f32
     positive_box_edge_px_for_parts(face.box_type, face.box_line_width, device_scale)
 }
 
+/// Extra vertical ascent in logical pixels from GNU `overline-margin` when
+/// `face->overline_p` is set (`src/xdisp.c:33715-33716, 34271-34272, 34315-34316`).
+/// Uses the same `device_scale` division as [`positive_box_edge_px_for_parts`].
+fn positive_overline_margin_px(
+    overline: bool,
+    overline_margin: crate::types::OverlineMargin,
+    device_scale: DeviceScale,
+) -> f32 {
+    if overline {
+        overline_margin.logical_px(device_scale)
+    } else {
+        0.0
+    }
+}
+
 fn resolve_ascii_vertical_metrics(
     resolved_vertical: Option<Option<crate::font::metrics::FontVerticalMetrics>>,
     mode: DisplayRowMeasurementMode,
     box_edge: f32,
+    overline_margin: f32,
 ) -> Option<Option<crate::display_row::builder::DisplayRowVerticalMetrics>> {
     if !mode.uses_concrete_font_geometry() {
         return Some(None);
@@ -444,8 +460,8 @@ fn resolve_ascii_vertical_metrics(
         opt.and_then(|metrics| {
             (metrics.line_height > 0.0).then(|| {
                 crate::display_row::builder::DisplayRowVerticalMetrics::new(
-                    metrics.line_height + 2.0 * box_edge,
-                    metrics.ascent + box_edge,
+                    metrics.line_height + 2.0 * box_edge + overline_margin,
+                    metrics.ascent + box_edge + overline_margin,
                 )
             })
         })
@@ -501,6 +517,7 @@ impl<'a> DisplayRowFaceRealizer<'a> {
         &mut self,
         face: &ResolvedFace,
         fallback: DisplayRowFallbackMetrics,
+        overline_margin: crate::types::OverlineMargin,
     ) -> DisplayRowFallbackMetrics {
         // GNU TTY frames use 1x1 character cells for chrome rows; GUI font
         // metrics must not make mode/header/tab-line rows taller there.
@@ -522,11 +539,13 @@ impl<'a> DisplayRowFaceRealizer<'a> {
         );
         let line_height = face.metrics.line_height_px().ceil();
         let box_edge = positive_box_edge_px(&face, self.device_scale);
-        let row_height = (line_height + 2.0 * box_edge).max(1.0);
+        let overline_margin =
+            positive_overline_margin_px(face.overline, overline_margin, self.device_scale);
+        let row_height = (line_height + 2.0 * box_edge + overline_margin).max(1.0);
         DisplayRowFallbackMetrics::from_default_face_extents(
             face.metrics.char_width_px(fallback.char_width()),
             row_height,
-            (face.metrics.ascent_px() + box_edge).min(row_height),
+            (face.metrics.ascent_px() + box_edge + overline_margin).min(row_height),
         )
     }
 
@@ -537,6 +556,7 @@ impl<'a> DisplayRowFaceRealizer<'a> {
         char_w: f32,
         fallback_ascent: f32,
         fallback_row_height: f32,
+        overline_margin: crate::types::OverlineMargin,
     ) -> f32 {
         self.row_metrics_for_face(
             face,
@@ -545,6 +565,7 @@ impl<'a> DisplayRowFaceRealizer<'a> {
                 fallback_row_height,
                 fallback_ascent,
             ),
+            overline_margin,
         )
         .row_height()
     }
@@ -702,6 +723,7 @@ pub(crate) fn measure_gui_ascii_segment<B: crate::neovm_bridge::LayoutBufferView
     fallback: DisplayRowMeasuredFaceMetrics,
     row_char_width: f32,
     mode: DisplayRowMeasurementMode,
+    overline_margin: crate::types::OverlineMargin,
     font_metrics: &mut Option<FontMetricsService>,
     start: crate::display_row::builder::DisplayRowPosition,
     right_edge: f32,
@@ -722,9 +744,14 @@ pub(crate) fn measure_gui_ascii_segment<B: crate::neovm_bridge::LayoutBufferView
         let resolved = service.resolved_face_ascii_metrics(selection);
         let box_type = BoxType::from_gnu_code(face.box_type).unwrap_or_default();
         let box_edge = positive_box_edge_px_for_parts(box_type, face.box_line_width, device_scale);
-        let Some(vmetrics) =
-            resolve_ascii_vertical_metrics(resolved.ascii_vertical, mode, box_edge)
-        else {
+        let overline_margin =
+            positive_overline_margin_px(face.overline, overline_margin, device_scale);
+        let Some(vmetrics) = resolve_ascii_vertical_metrics(
+            resolved.ascii_vertical,
+            mode,
+            box_edge,
+            overline_margin,
+        ) else {
             // Heterogeneous per-character ASCII vertical metrics (e.g. mixed
             // fallback fonts): defer to the canonical per-character path.
             return GuiAsciiSegmentMeasure::Fallback;
@@ -801,12 +828,14 @@ fn realized_selection<'face>(
         .with_fontset(frame, face.face_id.get(), face_epoch)
 }
 
-#[derive(Clone, Copy)]
 struct CachedFaceRunMetrics {
     face_id: FaceId,
     face_char_width: f32,
     ascii_widths: [f32; 128],
     ascii_vertical: Option<Option<crate::display_row::builder::DisplayRowVerticalMetrics>>,
+    /// Undecorated ASCII vertical metrics for `\t`, which GNU
+    /// (`src/xdisp.c:33852-33947`) measures without `:box` or `overline-margin`.
+    tab_vertical: Option<Option<crate::display_row::builder::DisplayRowVerticalMetrics>>,
 }
 
 pub(crate) struct DisplayRowGlyphMeasurer<'a> {
@@ -815,6 +844,7 @@ pub(crate) struct DisplayRowGlyphMeasurer<'a> {
     fallback_char_width: f32,
     quantization: GlyphAdvanceQuantization,
     mode: DisplayRowMeasurementMode,
+    overline_margin: crate::types::OverlineMargin,
     cached_face_run: Option<CachedFaceRunMetrics>,
 }
 
@@ -866,6 +896,7 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
         fallback_char_width: f32,
         quantization: GlyphAdvanceQuantization,
         mode: DisplayRowMeasurementMode,
+        overline_margin: crate::types::OverlineMargin,
     ) -> Self {
         Self {
             faces,
@@ -873,6 +904,7 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
             fallback_char_width,
             quantization,
             mode,
+            overline_margin,
             cached_face_run: None,
         }
     }
@@ -890,34 +922,49 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
             fallback_char_width,
             quantization,
             DisplayRowMeasurementMode::LogicalCells,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         )
     }
 
     fn face(&self, face_id: FaceId) -> Option<&'a DisplayRowFace> {
+        if let Some(face) = self.faces.get(face_id.get() as usize)
+            && face.face_id == face_id
+        {
+            return Some(face);
+        }
         self.faces.iter().find(|face| face.face_id == face_id)
     }
 
-    fn face_run_metrics(&mut self, face: &DisplayRowFace) -> Option<CachedFaceRunMetrics> {
-        if let Some(cached) = self.cached_face_run
-            && cached.face_id == face.face_id
-        {
-            return Some(cached);
+    fn face_run_metrics(&mut self, face: &DisplayRowFace) -> Option<&CachedFaceRunMetrics> {
+        let hit = self
+            .cached_face_run
+            .as_ref()
+            .is_some_and(|cached| cached.face_id == face.face_id);
+        if !hit {
+            let service = self.font_metrics.as_mut()?;
+            let selection = realized_selection(Some(&*service), face);
+            let device_scale = service.device_scale();
+            let resolved = service.resolved_face_ascii_metrics(selection);
+            let box_edge = positive_box_edge_px(face, device_scale);
+            let overline_margin =
+                positive_overline_margin_px(face.overline, self.overline_margin, device_scale);
+            let ascii_vertical = resolve_ascii_vertical_metrics(
+                resolved.ascii_vertical,
+                self.mode,
+                box_edge,
+                overline_margin,
+            );
+            let tab_vertical =
+                resolve_ascii_vertical_metrics(resolved.ascii_vertical, self.mode, 0.0, 0.0);
+            self.cached_face_run = Some(CachedFaceRunMetrics {
+                face_id: face.face_id,
+                face_char_width: face.char_width_px(self.fallback_char_width),
+                ascii_widths: resolved.ascii_widths,
+                ascii_vertical,
+                tab_vertical,
+            });
         }
-        let service = self.font_metrics.as_mut()?;
-        let selection = realized_selection(Some(&*service), face);
-        let device_scale = service.device_scale();
-        let resolved = service.resolved_face_ascii_metrics(selection);
-        let box_edge = positive_box_edge_px(face, device_scale);
-        let ascii_vertical =
-            resolve_ascii_vertical_metrics(resolved.ascii_vertical, self.mode, box_edge);
-        let cached = CachedFaceRunMetrics {
-            face_id: face.face_id,
-            face_char_width: face.char_width_px(self.fallback_char_width),
-            ascii_widths: resolved.ascii_widths,
-            ascii_vertical,
-        };
-        self.cached_face_run = Some(cached);
-        Some(cached)
+        self.cached_face_run.as_ref()
     }
 
     fn glyph_advance_for_face(
@@ -929,17 +976,19 @@ impl<'a> DisplayRowGlyphMeasurer<'a> {
     ) -> f32 {
         #[cfg(test)]
         GLYPH_MEASURE_CALLS.with(|calls| calls.set(calls.get() + 1));
-        if (ch as u32) < 128
-            && let Some(cached) = self.face_run_metrics(face)
-        {
-            let measured = Some(cached.ascii_widths[ch as usize]);
-            let column_advance = f32::from(columns) * cached.face_char_width;
-            let minimum = self.mode.minimum_glyph_advance_px(measured, column_advance);
-            return self.quantization.resolve(
-                measured,
-                fallback_advance_px.max(column_advance),
-                minimum,
-            );
+        if (ch as u32) < 128 {
+            let mode = self.mode;
+            let quantization = self.quantization;
+            if let Some(cached) = self.face_run_metrics(face) {
+                let measured = Some(cached.ascii_widths[ch as usize]);
+                let column_advance = f32::from(columns) * cached.face_char_width;
+                let minimum = mode.minimum_glyph_advance_px(measured, column_advance);
+                return quantization.resolve(
+                    measured,
+                    fallback_advance_px.max(column_advance),
+                    minimum,
+                );
+            }
         }
         let face_char_width = face.char_width_px(self.fallback_char_width);
         let column_advance = f32::from(columns) * face_char_width;
@@ -984,6 +1033,21 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
         if columns == 0 {
             return Some(0.0);
         }
+        if (ch as u32) < 128
+            && let Some(cached) = self.cached_face_run.as_ref()
+            && cached.face_id == face_id
+        {
+            #[cfg(test)]
+            GLYPH_MEASURE_CALLS.with(|calls| calls.set(calls.get() + 1));
+            let measured = Some(cached.ascii_widths[ch as usize]);
+            let column_advance = f32::from(columns) * cached.face_char_width;
+            let minimum = self.mode.minimum_glyph_advance_px(measured, column_advance);
+            return Some(self.quantization.resolve(
+                measured,
+                fallback_advance_px.max(column_advance),
+                minimum,
+            ));
+        }
 
         let face = self.face(face_id)?;
         Some(self.glyph_advance_for_face(face, ch, columns, fallback_advance_px))
@@ -997,8 +1061,46 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
         if !self.mode.uses_concrete_font_geometry() {
             return None;
         }
-        if ch.is_ascii() {
-            if let Some(cached) = self.cached_face_run
+        // GNU `gui_produce_glyphs` (`src/xdisp.c:33715-33716, 33754-33947`):
+        // `\t` takes neither `:box` nor `overline-margin` (and hits the cached
+        // `tab_vertical` slot without an extra font lookup); `\n` takes no
+        // `overline-margin`.
+        if ch == '\t' {
+            if let Some(cached) = self.cached_face_run.as_ref()
+                && cached.face_id == face_id
+                && let Some(vertical) = cached.tab_vertical
+            {
+                return vertical;
+            }
+            let face = self.face(face_id)?;
+            if let Some(cached) = self.face_run_metrics(face)
+                && let Some(vertical) = cached.tab_vertical
+            {
+                return vertical;
+            }
+            let selection = realized_selection(self.font_metrics.as_deref(), face);
+            let vertical = self
+                .font_metrics
+                .as_mut()?
+                .vertical_metrics_for_realized_face_char(ch, selection)
+                .and_then(|metrics| {
+                    (metrics.line_height > 0.0).then(|| {
+                        crate::display_row::builder::DisplayRowVerticalMetrics::new(
+                            metrics.line_height,
+                            metrics.ascent,
+                        )
+                    })
+                });
+            if let Some(cached) = &mut self.cached_face_run
+                && cached.face_id == face_id
+            {
+                cached.tab_vertical = Some(vertical);
+            }
+            return vertical;
+        }
+        let applies_overline = ch != '\n';
+        if ch.is_ascii() && applies_overline {
+            if let Some(cached) = self.cached_face_run.as_ref()
                 && cached.face_id == face_id
                 && let Some(vertical) = cached.ascii_vertical
             {
@@ -1023,9 +1125,14 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
                 .and_then(|metrics| {
                     (metrics.line_height > 0.0).then(|| {
                         let box_edge = positive_box_edge_px(face, device_scale);
+                        let overline_margin = positive_overline_margin_px(
+                            face.overline,
+                            self.overline_margin,
+                            device_scale,
+                        );
                         crate::display_row::builder::DisplayRowVerticalMetrics::new(
-                            metrics.line_height + 2.0 * box_edge,
-                            metrics.ascent + box_edge,
+                            metrics.line_height + 2.0 * box_edge + overline_margin,
+                            metrics.ascent + box_edge + overline_margin,
                         )
                     })
                 });
@@ -1049,9 +1156,14 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
             .vertical_metrics_for_realized_face_char(ch, selection)?;
         (metrics.line_height > 0.0).then(|| {
             let box_edge = positive_box_edge_px(face, device_scale);
+            let overline_margin = if applies_overline {
+                positive_overline_margin_px(face.overline, self.overline_margin, device_scale)
+            } else {
+                0.0
+            };
             crate::display_row::builder::DisplayRowVerticalMetrics::new(
-                metrics.line_height + 2.0 * box_edge,
-                metrics.ascent + box_edge,
+                metrics.line_height + 2.0 * box_edge + overline_margin,
+                metrics.ascent + box_edge + overline_margin,
             )
         })
     }
@@ -1083,6 +1195,59 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
         })
     }
 
+    fn space_width_vertical_metrics_px(
+        &mut self,
+        face_id: FaceId,
+    ) -> Option<crate::display_row::builder::DisplayRowVerticalMetrics> {
+        self.face_capture_metrics_px(face_id).2
+    }
+
+    fn face_capture_metrics_px(
+        &mut self,
+        face_id: FaceId,
+    ) -> (
+        Option<f32>,
+        Option<crate::display_row::builder::DisplayRowVerticalMetrics>,
+        Option<crate::display_row::builder::DisplayRowVerticalMetrics>,
+    ) {
+        if !self.mode.uses_concrete_font_geometry() {
+            return (None, None, None);
+        }
+        let Some(face) = self.face(face_id) else {
+            return (None, None, None);
+        };
+        let device_scale = self
+            .font_metrics
+            .as_deref()
+            .map(FontMetricsService::device_scale)
+            .unwrap_or(DeviceScale::ONE);
+        let Some(metrics) = self
+            .font_metrics
+            .as_mut()
+            .map(|service| service.font_metrics_for_selection(face.font_selection()))
+        else {
+            return (None, None, None);
+        };
+        let space_width = (metrics.space_width.is_finite() && metrics.space_width > 0.0)
+            .then_some(metrics.space_width);
+        let base_vertical = (metrics.line_height > 0.0).then(|| {
+            crate::display_row::builder::DisplayRowVerticalMetrics::new(
+                metrics.line_height,
+                metrics.ascent,
+            )
+        });
+        let space_vertical = base_vertical.map(|base| {
+            let box_edge = positive_box_edge_px(face, device_scale);
+            let overline_margin =
+                positive_overline_margin_px(face.overline, self.overline_margin, device_scale);
+            crate::display_row::builder::DisplayRowVerticalMetrics::new(
+                base.height_px() + 2.0 * box_edge + overline_margin,
+                base.ascent_px() + box_edge + overline_margin,
+            )
+        });
+        (space_width, base_vertical, space_vertical)
+    }
+
     fn face_space_width_px(&mut self, face_id: FaceId) -> Option<f32> {
         if !self.mode.uses_concrete_font_geometry() {
             return None;
@@ -1101,6 +1266,10 @@ impl DisplayGlyphMeasurer for DisplayRowGlyphMeasurer<'_> {
             DisplayRowMeasurementMode::ConcreteFont => DisplayGeometryBackend::WindowSystemPixels,
             DisplayRowMeasurementMode::LogicalCells => DisplayGeometryBackend::TerminalCells,
         }
+    }
+
+    fn printable_ascii_uses_per_char_advances(&self) -> bool {
+        true
     }
 
     fn text_run_advances_px(
@@ -1292,6 +1461,7 @@ impl DisplayRowGlyphMeasurementFace {
             self.fallback_char_width,
             self.quantization,
             self.mode,
+            crate::types::OverlineMargin::ZERO,
         );
         measurer
             .glyph_advance_px(ch, self.face.face_id, columns, fallback_advance_px)
@@ -1326,6 +1496,7 @@ impl DisplayRowGlyphMeasurementFace {
             self.fallback_char_width,
             self.quantization,
             self.mode,
+            crate::types::OverlineMargin::ZERO,
         );
         measurer.text_run_advances_px(text, self.face.face_id, self.fallback_char_width)
     }

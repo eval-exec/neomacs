@@ -106,7 +106,37 @@ pub(crate) fn collect_file_notify_registry_gc_roots(
     registry: &FileNotifyRegistryHandle,
     group: &mut Vec<Value>,
 ) {
-    registry.borrow().registry.collect_gc_roots(group);
+    registry
+        .borrow_for_gc("file_notify_registry")
+        .registry
+        .collect_gc_roots(group);
+}
+
+#[cfg(test)]
+pub(crate) fn register_watch_for_test(
+    registry: &FileNotifyRegistryHandle,
+    slot: i64,
+    generation: i64,
+    callback: Value,
+    file_name: Value,
+) {
+    registry.borrow_mut().registry.register(
+        model::WatchId::new(slot, generation),
+        callback,
+        file_name,
+    );
+}
+
+#[cfg(test)]
+pub(crate) fn unregister_watch_for_test(
+    registry: &FileNotifyRegistryHandle,
+    slot: i64,
+    generation: i64,
+) {
+    registry
+        .borrow_mut()
+        .registry
+        .unregister(&model::WatchId::new(slot, generation));
 }
 
 pub(crate) fn has_active_file_notify_watches() -> bool {

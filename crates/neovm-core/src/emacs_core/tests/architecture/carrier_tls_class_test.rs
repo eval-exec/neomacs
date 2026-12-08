@@ -586,11 +586,6 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         TlsClass::CarrierIntrinsic,
     ),
     (
-        "neovm-eval/src/emacs_core/lisp/native/builtins/collections.rs",
-        "HASH_TABLE_TEST_ALIASES",
-        TlsClass::OwnerCarried,
-    ),
-    (
         "neomacs-layout-engine/src/display_status_line.rs",
         "HEADER_LINE_EVAL_COUNT",
         TlsClass::MustReset,

@@ -20,7 +20,7 @@ use std::{
     time::Duration,
 };
 
-use neomacs_gui_tests::{HangCap, NegativeSoak, unique_nonce};
+use neomacs_gui_tests::{HangCap, NegativeSoak};
 use neomacs_infra::display::{WestonBenchConfig, WestonBenchSession, WestonDesktop};
 use serde_json::Value;
 

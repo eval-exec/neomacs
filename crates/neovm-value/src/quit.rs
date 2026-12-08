@@ -16,8 +16,8 @@
 
 use std::cell::RefCell;
 use std::ptr::NonNull;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 // All shipped Neomacs targets (`x86_64` and `aarch64` on Linux/macOS/Windows)
 // are 64-bit little-endian; this compile-time check guards the low32 alias.
@@ -27,14 +27,20 @@ const _: () = assert!(
 );
 
 mod sync {
+    #[cfg(test)]
+    pub(super) use std::sync::atomic::{AtomicBool, AtomicU32};
     pub(super) use std::sync::atomic::{AtomicU64, Ordering};
 }
 
 mod main_poll_protocol;
 
 use main_poll_protocol::{
-    AsyncAttentionWord, LEAF_QUIT_ATTENTION_MASK, QUIT_REQUEST_MASK, QuitPendingProtocol, count_of,
-    drain_epoch_of, epoch_of, owned_pending_of, pack_pending_with_drain,
+    AsyncAttentionWord, LEAF_QUIT_ATTENTION_MASK, QuitPendingProtocol, count_of, drain_epoch_of,
+    epoch_of, owned_pending_of, pack_pending_with_drain,
+};
+pub use main_poll_protocol::{
+    QUIT_REQUEST_MASK, QuitClaim, QuitPollDecision, QuitPollState, TtyEscapePolicy,
+    decide_pending_quit,
 };
 
 /// A process-wide asynchronous poll source: GNU's `pending_signals`
@@ -238,19 +244,63 @@ impl std::fmt::Debug for QuitRequest {
     }
 }
 
-#[derive(Debug)]
+/// Bit flags in [`QuitRequestCell::global_quit_flags`] (INTERIM until Step 6a).
+const GLOBAL_INHIBIT_QUIT_BIT: u8 = 1 << 0;
+const GLOBAL_QUIT_FLAG_BIT: u8 = 1 << 1;
+const GLOBAL_THROW_ON_INPUT_BIT: u8 = 1 << 2;
+
+/// Interim snapshot of the global (non-`let`, non-buffer-local) values of
+/// `inhibit-quit`, `quit-flag`, and `throw-on-input` read with `Acquire` by
+/// detached parallel owners.
+///
+/// **INTERIM until Step 6a (`PVM-ARCHITECTURE.md` r7 §1, A1/A2):** once Step 6a
+/// makes plain symbol global values W1 word reads with `Acquire` behind the
+/// tag re-check, detached owners read the global `inhibit-quit`, `quit-flag`,
+/// and `throw-on-input` symbol cells directly and Step 6a deletes this mirror.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct GlobalQuitFlags {
+    pub inhibit_quit: bool,
+    pub quit_flag: bool,
+    pub throw_on_input: bool,
+}
+
+impl GlobalQuitFlags {
+    #[inline(always)]
+    const fn from_bits(bits: u8) -> Self {
+        Self {
+            inhibit_quit: (bits & GLOBAL_INHIBIT_QUIT_BIT) != 0,
+            quit_flag: (bits & GLOBAL_QUIT_FLAG_BIT) != 0,
+            throw_on_input: (bits & GLOBAL_THROW_ON_INPUT_BIT) != 0,
+        }
+    }
+
+    #[inline(always)]
+    const fn to_bits(self) -> u8 {
+        let mut bits = 0u8;
+        if self.inhibit_quit {
+            bits |= GLOBAL_INHIBIT_QUIT_BIT;
+        }
+        if self.quit_flag {
+            bits |= GLOBAL_QUIT_FLAG_BIT;
+        }
+        if self.throw_on_input {
+            bits |= GLOBAL_THROW_ON_INPUT_BIT;
+        }
+        bits
+    }
+}
+
 struct QuitRequestCell {
-    /// One word: `[24-bit raise_epoch | 24-bit drain_epoch | 16-bit pending_count]`.
+    /// One word: `[24-bit raise_epoch | 24-bit drain_epoch | 3-bit force_quit_count (0..=4 sat) | 13-bit pending_count (0..=8191)]`
+    /// packing GNU `force_quit_count` (`src/keyboard.c:12601,12715-12719`) into
+    /// the same atomic CAS word as `pending_count` (`#21794` F4).
     /// The pending count is nonzero iff this cell holds one `QUIT_REQUEST_UNIT`
     /// in [`ASYNC_ATTENTION`]. `raise_epoch` moves on every raise (`request_n`),
     /// and `drain_epoch` moves atomically inside the same CAS whenever `pending`
     /// transitions to zero, eliminating any two-atomic window between `epoch`,
-    /// `drain_epoch`, and `pending` (#18052 NIT 1).
+    /// `drain_epoch`, `force_quit_count`, and `pending` (#18052 NIT 1 / #21794 F4).
     protocol: QuitPendingProtocol,
-    /// GNU `force_quit_count` (`src/keyboard.c:12601,12715-12719`): consecutive
-    /// quit interrupts while `quit-flag` stayed non-nil; reaching 3 clears
-    /// `inhibit-quit`.
-    force_quit_count: AtomicU32,
     /// Live GNU `quit_char` (`src/keyboard.c:214,12940`) mirrored for input
     /// producers so every GUI/TTY producer intercepts the active quit
     /// character instead of hardcoded `C-g` (`7`).
@@ -259,6 +309,15 @@ struct QuitRequestCell {
     /// Main actively executes Lisp rather than sitting idle in `read_char`,
     /// blocked in a wait primitive, or yielded on the Baton).
     main_owns_keyboard_quit: AtomicBool,
+    /// **INTERIM until Step 6a (`PVM-ARCHITECTURE.md` r7 §1, A1/A2):** lock-free
+    /// `AtomicU8` mirror of the global (non-`let`, non-buffer-local) values of
+    /// `inhibit-quit` (bit 0), `quit-flag` (bit 1), and `throw-on-input` (bit 2).
+    /// Published with `Release` on every global `setq`/`set-default` and loaded
+    /// with `Acquire` on detached parallel-owner polls so a global `setq` on
+    /// Main is visible to detached owners without per-thread `let` bindings.
+    /// Step 6a replaces this with direct W1 `Acquire` reads of the symbol global
+    /// value cells and deletes this field.
+    global_quit_flags: AtomicU8,
     /// `(drain_epoch, pending)` baseline captured while Main runs a Lisp
     /// callback inside `read_char` when a `ParallelActive` peer already owns
     /// preexisting `QuitRequest` press(es), so neither `maybe_quit_slow` nor
@@ -266,6 +325,27 @@ struct QuitRequestCell {
     /// Stored on `QuitRequestCell` (heap-allocated) so `CommandLoop` and
     /// `Context`'s pinned ABI layout never shift.
     main_callback_peer_quit_baseline: AtomicU64,
+    /// Optional scheduler wakeup hook (`#21794` F5 / `PARALLEL-IN-HOSTED-r6` §3.2)
+    /// installed once by `Control::attach_quit_request` so `C-g` raises
+    /// `MutatorEntry::POLL_QUIT_PENDING` on parallel owners' compiled poll words
+    /// (and in P2b wakes parked parallel owners).
+    wake_hook: OnceLock<Box<dyn Fn() + Send + Sync>>,
+}
+
+impl std::fmt::Debug for QuitRequestCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuitRequestCell")
+            .field("protocol", &self.protocol)
+            .field("quit_char", &self.quit_char)
+            .field("main_owns_keyboard_quit", &self.main_owns_keyboard_quit)
+            .field("global_quit_flags", &self.global_quit_flags)
+            .field(
+                "main_callback_peer_quit_baseline",
+                &self.main_callback_peer_quit_baseline,
+            )
+            .field("has_wake_hook", &self.wake_hook.get().is_some())
+            .finish()
+    }
 }
 
 const _: () = {
@@ -308,10 +388,11 @@ impl QuitRequest {
     pub fn new() -> Self {
         let raw = Arc::into_raw(Arc::new(QuitRequestCell {
             protocol: QuitPendingProtocol::new(),
-            force_quit_count: AtomicU32::new(0),
             quit_char: AtomicI64::new(7),
             main_owns_keyboard_quit: AtomicBool::new(false),
+            global_quit_flags: AtomicU8::new(0),
             main_callback_peer_quit_baseline: AtomicU64::new(0),
+            wake_hook: OnceLock::new(),
         })) as *mut u8;
         debug_assert_eq!(raw.addr() & QUIT_REQUEST_TAG_MASK, 0);
         // SAFETY: `Arc::into_raw` always returns a non-null aligned pointer.
@@ -495,6 +576,19 @@ impl QuitRequest {
     /// `QUIT_REQUEST_UNIT` per raised cell in [`ASYNC_ATTENTION`].
     pub fn request_n(&self, count: u32) {
         self.cell().protocol.request_n(count, &ASYNC_ATTENTION.word);
+        if count != 0
+            && let Some(hook) = self.cell().wake_hook.get()
+        {
+            hook();
+        }
+    }
+
+    /// Install the scheduler wakeup callback invoked after `request_n` raises
+    /// at least one quit press (`#21794` F5). Wait-free read after one-time
+    /// installation.
+    #[doc(hidden)]
+    pub fn set_wake_hook_once(&self, hook: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.cell().wake_hook.set(hook);
     }
 
     /// Raise the request once (the input-bridge threads, on a C-g).
@@ -649,11 +743,132 @@ impl QuitRequest {
         consumed
     }
 
+    /// Single-claimant atomic consumption of owned pending `C-g` presses
+    /// (`PVM-ARCHITECTURE` r7 §2.3 B2 + `PARALLEL-IN-HOSTED` r6.1 A5).
+    ///
+    /// Non-blocking guarantee: implemented as a lock-free CAS loop on the
+    /// protocol word — no lock, no poll, no allocation. Safe to call from
+    /// Main's park and stop-acknowledgement paths (G6/F6) and from `nmjit`
+    /// poll slow paths (B5).
+    ///
+    /// Honors [`Self::keyboard_quit_deferred_to_main`] (so non-Main owners
+    /// never claim presses owned by Main) and [`Self::owner_baseline`].
+    /// Strictly ONE claimant across Main and every owner wins any burst
+    /// (`QuitClaim::Normal` or `QuitClaim::ForceQuit`); racing losers observe
+    /// `QuitClaim::None`.
+    #[inline]
+    pub fn try_claim_quit(&self, poll: QuitPollState, tty_escape: TtyEscapePolicy) -> QuitClaim {
+        if count_of(self.cell().protocol.pending.load(Ordering::Acquire)) == 0 {
+            return QuitClaim::None;
+        }
+        self.try_claim_quit_slow(poll, tty_escape)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn try_claim_quit_slow(&self, poll: QuitPollState, tty_escape: TtyEscapePolicy) -> QuitClaim {
+        if self.keyboard_quit_deferred_to_main() {
+            return QuitClaim::None;
+        }
+        self.cell().protocol.try_claim_quit(
+            poll,
+            tty_escape,
+            self.owner_baseline(),
+            &ASYNC_ATTENTION.word,
+        )
+    }
+
+    /// Publish one bit of the interim `global_quit_flags` mirror (`Release`).
+    ///
+    /// INTERIM until Step 6a (`PVM-ARCHITECTURE.md` r7 §1, A1/A2); deleted once
+    /// detached owners read plain symbol global value cells directly with `Acquire`.
+    #[inline(always)]
+    fn publish_global_quit_flag_bit(&self, bit: u8, non_nil: bool) -> bool {
+        let cur = self.cell().global_quit_flags.load(Ordering::Relaxed);
+        let was_set = (cur & bit) != 0;
+        if was_set == non_nil {
+            return was_set;
+        }
+        let prev = if non_nil {
+            self.cell()
+                .global_quit_flags
+                .fetch_or(bit, Ordering::Release)
+        } else {
+            self.cell()
+                .global_quit_flags
+                .fetch_and(!bit, Ordering::Release)
+        };
+        (prev & bit) != 0
+    }
+
+    /// Publish the global `inhibit-quit` state (`Release`, interim until Step 6a).
+    /// When global `inhibit-quit` transitions `true -> false` while quit presses
+    /// are pending, invoke the scheduler wake hook so compiled `nmjit` loops on
+    /// parallel owners re-check `try_claim_quit` (`#21794` F5).
+    ///
+    /// **Lock-order invariant (`#21864` item 4):** callers MUST NOT store to
+    /// global `inhibit-quit` (or call this method) while holding `Control.state`,
+    /// because the installed wake hook acquires `Control.state` to raise
+    /// `POLL_QUIT_PENDING` on registered parallel owners.
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn publish_global_inhibit_quit(&self, non_nil: bool) {
+        let was_set = self.publish_global_quit_flag_bit(GLOBAL_INHIBIT_QUIT_BIT, non_nil);
+        if was_set
+            && !non_nil
+            && count_of(self.cell().protocol.pending.load(Ordering::Acquire)) != 0
+            && let Some(hook) = self.cell().wake_hook.get()
+        {
+            hook();
+        }
+    }
+
+    /// Publish the global `quit-flag` state (`Release`, interim until Step 6a).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn publish_global_quit_flag(&self, non_nil: bool) {
+        self.publish_global_quit_flag_bit(GLOBAL_QUIT_FLAG_BIT, non_nil);
+    }
+
+    /// Publish the global `throw-on-input` state (`Release`, interim until Step 6a).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn publish_global_throw_on_input(&self, non_nil: bool) {
+        self.publish_global_quit_flag_bit(GLOBAL_THROW_ON_INPUT_BIT, non_nil);
+    }
+
+    /// Publish all three global quit-flag bits using per-bit RMWs (`Release`,
+    /// interim until Step 6a, `#21794` review).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn publish_global_quit_flags(&self, flags: GlobalQuitFlags) {
+        self.publish_global_inhibit_quit(flags.inhibit_quit);
+        self.publish_global_quit_flag(flags.quit_flag);
+        self.publish_global_throw_on_input(flags.throw_on_input);
+    }
+
+    /// Load the global quit-flag bits (`Acquire`, interim until Step 6a).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn load_global_quit_flags(&self) -> GlobalQuitFlags {
+        GlobalQuitFlags::from_bits(self.cell().global_quit_flags.load(Ordering::Acquire))
+    }
+
+    /// True if global `quit-flag` or `throw-on-input` is currently non-nil
+    /// (`Acquire`, interim until Step 6a).
+    #[doc(hidden)]
+    #[inline(always)]
+    pub fn has_global_quit_or_throw_flag(&self) -> bool {
+        (self.cell().global_quit_flags.load(Ordering::Acquire)
+            & (GLOBAL_QUIT_FLAG_BIT | GLOBAL_THROW_ON_INPUT_BIT))
+            != 0
+    }
+
     /// Current GNU `force_quit_count` value (`src/keyboard.c:12601`).
     #[doc(hidden)]
     #[inline]
     pub fn force_quit_count(&self) -> u32 {
-        self.cell().force_quit_count.load(Ordering::Acquire)
+        self.cell().protocol.force_quit_count()
     }
 
     /// Current GNU `force_quit_count` value for tests.
@@ -691,22 +906,9 @@ impl QuitRequest {
     #[doc(hidden)]
     #[inline]
     pub fn advance_force_quit_for_presses(&self, raw_quit_flag_was_nil: bool, presses: u32) -> u32 {
-        if presses == 0 {
-            return self.force_quit_count();
-        }
-        let mut next = 0u32;
-        let _ =
-            self.cell()
-                .force_quit_count
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
-                    next = if raw_quit_flag_was_nil {
-                        presses
-                    } else {
-                        cur.saturating_add(presses)
-                    };
-                    Some(next)
-                });
-        next
+        self.cell()
+            .protocol
+            .advance_force_quit_for_presses(raw_quit_flag_was_nil, presses)
     }
 
     /// Advance GNU's `force_quit_count` (`src/keyboard.c:12715-12716`) for one
@@ -757,7 +959,7 @@ impl QuitRequest {
     #[inline]
     pub fn clear(&self) {
         let _ = self.take_count();
-        self.cell().force_quit_count.store(0, Ordering::Release);
+        self.cell().protocol.clear_force_quit_count();
     }
 }
 
@@ -769,7 +971,7 @@ pub struct QuitObservation {
     pub epoch: u32,
     /// Moves on every drain-to-zero (24-bit wrapping).
     pub drain_epoch: u32,
-    /// Unread presses at the observation (saturates at `u16::MAX`).
+    /// Unread presses at the observation (13-bit, saturates at `MAX_PENDING_COUNT` = 8191).
     pub pending: u32,
 }
 
@@ -788,74 +990,6 @@ impl Drop for QuitRequestCell {
             ASYNC_ATTENTION.word.sub_quit_unit();
         }
     }
-}
-
-/// Single unified decision returned by [`decide_pending_quit`] and shared by
-/// BOTH `maybe_quit_slow` AND `quit_pending()` / `Context::quit_pending()` so
-/// leaf polls and `maybe_quit()` can never diverge (#18052 r7 R2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub enum QuitPollDecision {
-    /// Do not abort or quit (`pending == 0`, or `inhibit-quit` is non-nil
-    /// below both the TTY 2nd-`C-g` emergency escape and non-TTY 3rd-`C-g`
-    /// force-quit threshold).
-    Continue,
-    /// Controlling-TTY 2nd-`C-g` emergency escape (`keyboard.c:12650ff`):
-    /// `maybe_quit_slow` invokes the TTY emergency escape and consumes 1 press
-    /// without signaling `quit` if the user continues; leaf pollers
-    /// (`quit_pending()`) return `false` so regex/search finishes the match
-    /// like GNU instead of falsely aborting to `nil`.
-    ControllingTtyEmergencyEscape,
-    /// Drain owned presses and signal `quit` (either `inhibit-quit` is nil,
-    /// or non-TTY 3rd-`C-g` break `count == 3` clears `inhibit-quit`).
-    DrainAndSignal,
-}
-
-/// ONE decision function shared by `maybe_quit_slow`, `Context::quit_pending`,
-/// and `quit::quit_pending()` (#18052 r7 R2).
-#[doc(hidden)]
-#[inline]
-pub fn decide_pending_quit(
-    effective_pending: u32,
-    inhibit_quit: bool,
-    raw_quit_flag_non_nil: bool,
-    force_quit_count: u32,
-    has_controlling_tty_escape: bool,
-) -> QuitPollDecision {
-    if effective_pending == 0 {
-        return QuitPollDecision::Continue;
-    }
-    if !inhibit_quit {
-        return QuitPollDecision::DrainAndSignal;
-    }
-    let has_second_press =
-        (raw_quit_flag_non_nil && effective_pending >= 1) || effective_pending >= 2;
-    if !has_second_press {
-        return QuitPollDecision::Continue;
-    }
-    if has_controlling_tty_escape {
-        return QuitPollDecision::ControllingTtyEmergencyEscape;
-    }
-    let hits_three = if !raw_quit_flag_non_nil {
-        effective_pending >= 3
-    } else {
-        force_quit_count < 3 && force_quit_count.saturating_add(effective_pending) >= 3
-    };
-    if hits_three {
-        QuitPollDecision::DrainAndSignal
-    } else {
-        QuitPollDecision::Continue
-    }
-}
-
-/// Live `(inhibit_quit, raw_quit_flag_non_nil)` snapshot computed on demand by
-/// `neovm-eval`'s live hook when [`poll_quit_for_leaf`] takes its cold slow path
-/// (`owned_pending != 0`, #18052 r9 Item 1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub struct QuitPollState {
-    pub inhibit_quit: bool,
-    pub raw_quit_flag_non_nil: bool,
 }
 
 /// Process-wide wait-free hook installed by `neovm-eval` computing the active
@@ -1138,10 +1272,9 @@ fn poll_quit_for_leaf_slow(req: &QuitRequest, effective_pending: u32) -> LeafQui
     };
     match decide_pending_quit(
         effective_pending,
-        state.inhibit_quit,
-        state.raw_quit_flag_non_nil,
+        state,
         req.force_quit_count(),
-        has_controlling_tty_escape_live(),
+        TtyEscapePolicy::from_bool(has_controlling_tty_escape_live()),
     ) {
         QuitPollDecision::Continue => LeafQuitPoll::Continue,
         QuitPollDecision::DrainAndSignal => LeafQuitPoll::AbortForQuit,

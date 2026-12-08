@@ -888,3 +888,244 @@ fn text_extent_foreign_buffer_check_compares_against_window_buffer_not_cache_ent
         "TextExtent on the window's newly displayed buffer must update the stale prior-buffer cache"
     );
 }
+
+/// GH #840 Wave 3 (W3-4): A `CursorOnlyReplay` reuses the retained body rows
+/// verbatim without walking a single buffer character. It must NOT scan the
+/// buffer/overlays for `category` plists, resolve automatic composition
+/// advances, or scan text properties/overlays for `display (when ...)` sites
+/// when the prior frame already proved `DisplayWhenRecord::NoSites` and no
+/// property/overlay/display-var input changed.
+#[test]
+fn cursor_only_replay_skips_category_composition_and_no_sites_display_when_scans() {
+    use std::sync::atomic::Ordering;
+
+    let (mut eval, frame_id, window_id, _) =
+        setup_composition_query_fixture("cursor-only-skip-scans", 25, 0);
+    let window = DisplayWindowId::new(window_id.0 as i64);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // First pass: full layout establishes retained matrix, composition cache,
+    // and `DisplayWhenRecord::NoSites`.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+
+    // Move point down 5 lines inside the visible viewport; each frame must
+    // take `CursorOnlyReplay` on `window` and perform ZERO category plist
+    // scans, ZERO composition advance resolutions, and ZERO display-when scans
+    // for the replayed window. (The minibuffer may run its own layout if not
+    // skipped, so check deltas across cursor-only moves on the selected window.)
+    crate::neovm_bridge::CATEGORY_PLIST_SCANS.store(0, Ordering::Relaxed);
+    crate::display_when::DISPLAY_WHEN_SCANS.store(0, Ordering::Relaxed);
+    crate::buffer_source::window_source::WINDOW_SOURCE_READ_CALLS.store(0, Ordering::Relaxed);
+    engine.composition_resolve_calls = 0;
+
+    for _ in 0..5 {
+        eval.eval_str("(progn (forward-line 1) (set-window-point nil (point)))")
+            .expect("move point down one line");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        activate_last_engine_presentation(&mut eval, &engine, frame_id);
+        assert!(
+            engine.cursor_only_window_ids.contains(&window),
+            "point-only move inside viewport must take CursorOnlyReplay"
+        );
+    }
+
+    assert_eq!(
+        engine.composition_resolve_calls, 0,
+        "CursorOnlyReplay must not run automatic-composition advance resolution"
+    );
+    assert_eq!(
+        crate::neovm_bridge::CATEGORY_PLIST_SCANS.load(Ordering::Relaxed),
+        0,
+        "CursorOnlyReplay must not scan buffer/overlays for category plists"
+    );
+    assert_eq!(
+        crate::display_when::DISPLAY_WHEN_SCANS.load(Ordering::Relaxed),
+        0,
+        "CursorOnlyReplay with unchanged DisplayWhenRecord::NoSites must not scan for display-when sites"
+    );
+    assert_eq!(
+        crate::buffer_source::window_source::WINDOW_SOURCE_READ_CALLS.load(Ordering::Relaxed),
+        0,
+        "CursorOnlyReplay must not scan preserved newlines or copy buffer text via read_resolved_into"
+    );
+
+    // Invalidation check: adding a `display (when ...)` text property MUST
+    // invalidate `NoSites` and run the display-when scan + evaluation.
+    eval.eval_str(
+        "(progn
+           (defvar w34-when-ran 0)
+           (put-text-property 1 5 'display '(when (progn (setq w34-when-ran (1+ w34-when-ran)) t) . \"REPL\")))",
+    )
+    .expect("install display-when property");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+    assert!(
+        crate::display_when::DISPLAY_WHEN_SCANS.load(Ordering::Relaxed) >= 1,
+        "adding a display-when property must re-scan for display-when sites"
+    );
+    assert!(
+        eval.eval_str("w34-when-ran")
+            .expect("read counter")
+            .as_fixnum()
+            .unwrap_or(0)
+            >= 1,
+        "newly added display-when form must be evaluated"
+    );
+}
+
+/// GH #840 Wave 3 (W3-5): On steady-state `CursorOnlyReplay` frames, body rows
+/// are reused verbatim, so `realize_frame_fonts` must hit the cached body font
+/// realization instead of re-scanning all ~30 body rows per frame while
+/// producing bit-for-bit identical `fonts`, `char_fonts`, and `shaped_clusters`.
+#[test]
+fn cursor_only_replay_reuses_cached_body_font_realization_bit_for_bit() {
+    use std::sync::atomic::Ordering;
+
+    let (mut eval, frame_id, window_id, _) =
+        setup_composition_query_fixture("cursor-only-body-fonts", 25, 0);
+    let window = DisplayWindowId::new(window_id.0 as i64);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // Cold pass builds the retained matrix and populates the body font cache.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+
+    crate::font::metrics::REALIZE_FRAME_CHAR_FONT_ROWS_SCANNED.store(0, Ordering::Relaxed);
+    for _ in 0..5 {
+        eval.eval_str("(progn (forward-line 1) (set-window-point nil (point)))")
+            .expect("move point down one line");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        activate_last_engine_presentation(&mut eval, &engine, frame_id);
+        assert!(
+            engine.cursor_only_window_ids.contains(&window),
+            "point-only move inside viewport must take CursorOnlyReplay"
+        );
+    }
+
+    let scanned =
+        crate::font::metrics::REALIZE_FRAME_CHAR_FONT_ROWS_SCANNED.load(Ordering::Relaxed);
+    // With 25 body rows x 5 frames, uncached scanning visits >100 rows.
+    // With body font realization cached, only chrome + uncached minibuffer rows
+    // (<= 3 per frame = <= 15 total) should be scanned.
+    assert!(
+        scanned <= 15,
+        "CursorOnlyReplay must not re-scan retained body rows in realize_frame_char_fonts (scanned {scanned} rows across 5 frames)"
+    );
+
+    // Bit-for-bit parity check against a fresh uncached realize_frame_fonts pass
+    // on the exact same final FrameDisplayState.
+    let cached_state = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("sealed frame state")
+        .state()
+        .clone();
+    let mut uncached_state = cached_state.clone();
+    uncached_state.fonts.clear();
+    uncached_state.char_fonts.clear();
+    uncached_state.shaped_clusters.clear();
+    for face in uncached_state.faces.values_mut() {
+        face.default_resolved_font_id = None;
+    }
+    crate::font::metrics::realize_frame_fonts(&mut uncached_state, &mut engine.font_metrics);
+    assert_eq!(
+        cached_state.fonts, uncached_state.fonts,
+        "fonts must match uncached realize_frame_fonts bit-for-bit"
+    );
+    assert_eq!(
+        cached_state.char_fonts, uncached_state.char_fonts,
+        "char_fonts must match uncached realize_frame_fonts bit-for-bit"
+    );
+    assert_eq!(
+        cached_state.shaped_clusters, uncached_state.shaped_clusters,
+        "shaped_clusters must match uncached realize_frame_fonts bit-for-bit"
+    );
+}
+
+/// GH #840 Wave 3 (W3-7): On steady-state `CursorOnlyReplay` frames:
+/// 1. `RetainedWindowKey::from_params` must not be recomputed redundantly across
+///    Phase A replay classification, Phase B window 0, and unchanged
+///    `CursorOnlyReplay` `layout_window_rust` (<= 3 builds/frame instead of 7).
+/// 2. Unchanged GUI menu-bar headings must reuse the cached shaped
+///    `MenuBarContent` instead of calling HarfBuzz shaping every frame.
+#[test]
+fn cursor_only_replay_dedupes_retained_key_builds_and_caches_menu_bar_shapes() {
+    use std::sync::atomic::Ordering;
+
+    let (mut eval, frame_id, window_id, _) =
+        setup_composition_query_fixture("cursor-only-key-menu", 25, 0);
+    eval.eval_str(
+        "(progn
+           (modify-frame-parameters nil '((menu-bar-lines . 1)))
+           (setq menu-bar-mode t)
+           (let ((map (make-sparse-keymap)))
+             (define-key map [menu-bar file] '(\"File\" . ignore))
+             (define-key map [menu-bar edit] '(\"Edit\" . ignore))
+             (use-local-map map)))",
+    )
+    .expect("enable menu bar with two headings");
+    let window = DisplayWindowId::new(window_id.0 as i64);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+
+    // Cold pass builds retained matrix and caches GUI menu-bar layout.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+
+    crate::incremental_layout::RETAINED_WINDOW_KEY_BUILDS.store(0, Ordering::Relaxed);
+    crate::gui_chrome::GUI_MENU_HEADING_SHAPES.store(0, Ordering::Relaxed);
+
+    for _ in 0..5 {
+        eval.eval_str("(progn (forward-line 1) (set-window-point nil (point)))")
+            .expect("move point down one line");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        activate_last_engine_presentation(&mut eval, &engine, frame_id);
+        assert!(
+            engine.cursor_only_window_ids.contains(&window),
+            "point-only move inside viewport must take CursorOnlyReplay"
+        );
+    }
+
+    let key_builds = crate::incremental_layout::RETAINED_WINDOW_KEY_BUILDS.load(Ordering::Relaxed);
+    let menu_shapes = crate::gui_chrome::GUI_MENU_HEADING_SHAPES.load(Ordering::Relaxed);
+    assert!(
+        key_builds <= 15,
+        "CursorOnlyReplay should build RetainedWindowKey at most 3x/frame (got {key_builds} across 5 frames)"
+    );
+    assert_eq!(
+        menu_shapes, 0,
+        "unchanged GUI menu-bar headings must hit cache instead of re-shaping every frame (shaped {menu_shapes})"
+    );
+
+    // Same invariant when compact-bar-mode is active (default Neomacs GUI bar):
+    eval.eval_str(
+        "(progn
+           (setq compact-bar-mode t)
+           (modify-frame-parameters nil '((menu-bar-lines . 1) (tool-bar-lines . 1) (compact-bar-lines . 1))))",
+    )
+    .expect("enable compact bar");
+    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+        frame.menu_bar_height = 0;
+        frame.tool_bar_height = 0;
+        frame.compact_bar_height = 28;
+    }
+    engine.layout_frame_rust(&mut eval, frame_id);
+    activate_last_engine_presentation(&mut eval, &engine, frame_id);
+
+    crate::gui_chrome::GUI_MENU_HEADING_SHAPES.store(0, Ordering::Relaxed);
+    for _ in 0..5 {
+        eval.eval_str("(progn (forward-line 1) (set-window-point nil (point)))")
+            .expect("move point down one line in compact bar mode");
+        engine.layout_frame_rust(&mut eval, frame_id);
+        activate_last_engine_presentation(&mut eval, &engine, frame_id);
+        assert!(
+            engine.cursor_only_window_ids.contains(&window),
+            "point-only move inside viewport must take CursorOnlyReplay in compact bar mode"
+        );
+    }
+    let compact_shapes = crate::gui_chrome::GUI_MENU_HEADING_SHAPES.load(Ordering::Relaxed);
+    assert_eq!(
+        compact_shapes, 0,
+        "unchanged compact-bar headings must hit cache instead of re-shaping every frame (shaped {compact_shapes})"
+    );
+}

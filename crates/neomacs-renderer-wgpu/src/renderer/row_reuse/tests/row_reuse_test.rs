@@ -248,6 +248,7 @@ impl RowTessellator for FakeTessellator<'_> {
                         tex_coords: v.tex_coords,
                         fg_color: v.color,
                         bg_color: [0.0, 0.0, 0.0, 1.0],
+                        blend_params: [0.0, 0.0, 0.0, 1.0],
                     });
                     out.subpixel.push((entry, sub));
                 }
@@ -262,6 +263,7 @@ impl RowTessellator for FakeTessellator<'_> {
                             tex_coords: v.tex_coords,
                             fg_color: v.color,
                             bg_color: [0.0, 0.0, 0.0, 1.0],
+                            blend_params: [0.0, 0.0, 0.0, 1.0],
                         }),
                     ));
                 }
@@ -471,6 +473,7 @@ fn base_ctx<'a>(
         invalidated_rows: None,
         window_origins: origins,
         allow_store: true,
+        collect_debug_bounds: true,
     }
 }
 
@@ -1261,5 +1264,47 @@ fn row_order_isolates_buffer_and_chrome_inline_media_passes() {
             },
             RowOrderPlanSegment::Text { chunk_range: 1..2 },
         ]
+    );
+}
+
+#[test]
+fn debug_bounds_gate_skips_splicing_bounds_when_disabled_and_bails_when_enabled() {
+    let glyphs = two_window_glyphs(0.0);
+    let origins = origins();
+    let damage_new = all_rows(|_, _| RowDamage::New);
+    let damage_reused = all_rows(|_, _| RowDamage::Reused);
+
+    // Capture rows while debug bounds collection is disabled (ordinary INFO frame).
+    let mut cache = RowReuseCache::default();
+    let mut ctx_off = base_ctx(Some(&damage_new), &origins);
+    ctx_off.collect_debug_bounds = false;
+    let ran0 = run_pass(&glyphs, &ctx_off, &cache, false);
+    assert_eq!(ran0.stats.rows_tessellated, 4);
+    assert_eq!(ran0.captures.len(), 4);
+    cache.stage(ran0.captures);
+    cache.commit_frame();
+
+    // Reusing while still disabled succeeds with zero bails and emits zero bounds.
+    let mut ctx_reuse_off = base_ctx(Some(&damage_reused), &origins);
+    ctx_reuse_off.collect_debug_bounds = false;
+    let ran1 = run_pass(&glyphs, &ctx_reuse_off, &cache, false);
+    assert_eq!(ran1.stats.rows_reused_verbatim, 4);
+    assert_eq!(ran1.stats.reuse_bails, 0);
+    assert!(
+        ran1.out.bounds.is_empty(),
+        "spliced rows must not copy debug bounds when collect_debug_bounds is false"
+    );
+
+    // Turning debug bounds on mid-session must bail cached rows captured without
+    // bounds so runtime debug sessions still get complete overlap diagnostics.
+    let mut ctx_reuse_on = base_ctx(Some(&damage_reused), &origins);
+    ctx_reuse_on.collect_debug_bounds = true;
+    let ran2 = run_pass(&glyphs, &ctx_reuse_on, &cache, false);
+    assert_eq!(ran2.stats.rows_reused_verbatim, 0);
+    assert_eq!(ran2.stats.reuse_bails, 4);
+    assert_eq!(ran2.stats.rows_tessellated, 4);
+    assert!(
+        !ran2.out.bounds.is_empty(),
+        "re-tessellated rows under debug mode must populate bounds"
     );
 }

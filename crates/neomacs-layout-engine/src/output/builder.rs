@@ -542,6 +542,14 @@ impl DisplayOutputBuilder {
         self.frame_state.install_cursor(request);
     }
 
+    /// Clear any cursor decoration emitted for the current window before
+    /// replacing it (e.g., GNU `force_start` in-place point clamp after a
+    /// clipped/off-screen boundary row captured a pre-clamp cursor).
+    pub(crate) fn clear_current_window_cursors(&mut self, window_id: DisplayWindowId) {
+        self.window_state.clear_current_window_row_cursors();
+        self.frame_state.clear_window_cursors(window_id);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn set_output_frame_identity(
         &mut self,

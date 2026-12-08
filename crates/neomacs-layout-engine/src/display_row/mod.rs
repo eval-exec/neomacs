@@ -1001,6 +1001,7 @@ pub(crate) struct DisplayRowRenderer<'metrics> {
     font_metrics: &'metrics mut Option<FontMetricsService>,
     measurement_mode: DisplayRowMeasurementMode,
     content_kind: neovm_core::window::SnapshotContentKind,
+    overline_margin: crate::types::OverlineMargin,
 }
 
 pub(crate) struct DisplayRowRenderExecutor<'metrics, 'context, 'ids> {
@@ -1029,16 +1030,18 @@ impl<'metrics, 'context, 'ids> DisplayRowRenderExecutor<'metrics, 'context, 'ids
         self.context = self.context.with_resolve_images_sync(enabled);
         self
     }
+
     pub(crate) fn new(
         font_metrics: &'metrics mut Option<FontMetricsService>,
         measurement_mode: DisplayRowMeasurementMode,
+        overline_margin: crate::types::OverlineMargin,
         face_resolver: &'context FaceResolver,
         display_host: Option<&'context dyn DisplayHost>,
         face_ids: &'ids mut FrameFaceAttempt,
         root_scope: StringSourceRootScope,
     ) -> Self {
         Self {
-            renderer: DisplayRowRenderer::new(font_metrics, measurement_mode),
+            renderer: DisplayRowRenderer::new(font_metrics, measurement_mode, overline_margin),
             context: DisplayRowRenderContext::new(
                 face_resolver,
                 display_host,
@@ -1079,11 +1082,13 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
     pub(crate) fn new(
         font_metrics: &'metrics mut Option<FontMetricsService>,
         measurement_mode: DisplayRowMeasurementMode,
+        overline_margin: crate::types::OverlineMargin,
     ) -> Self {
         Self {
             font_metrics,
             measurement_mode,
             content_kind: neovm_core::window::SnapshotContentKind::FullPresentation,
+            overline_margin,
         }
     }
 
@@ -1388,6 +1393,10 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                 append_start_policy
             };
             let before_text_glyph = row.glyphs[GlyphArea::Text.index()].len();
+            let before_row_height = row.height_px;
+            let before_row_ascent = row.ascent_px;
+            let before_row_had_glyphs = row.glyphs.iter().any(|area| !area.is_empty())
+                || row.omitted_visible_extents.has_any();
             // Text continuations can grow an existing primitive without
             // appending one. Only primitive writes can establish an advance
             // with no corresponding materialized glyph at this boundary.
@@ -1405,6 +1414,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                         char_width,
                         crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
                         self.measurement_mode,
+                        self.overline_margin,
                     );
                     let mut row_writer =
                         DisplayRowProgressWriter::with_glyph_measurer_for_area_and_start_policy(
@@ -1430,6 +1440,7 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                         char_width,
                         crate::glyph_advance::GlyphAdvanceQuantization::PreserveLogicalPixels,
                         self.measurement_mode,
+                        self.overline_margin,
                     );
                     let mut row_writer = DisplayRowProgressWriter::
                         with_text_run_measurement_and_glyph_measurer_for_area_and_start_policy(
@@ -1450,6 +1461,18 @@ impl<'metrics> DisplayRowRenderer<'metrics> {
                     )
                 }
             };
+            if progress.status() == DisplayRowAppendStatus::Clipped
+                && progress.slots().is_empty()
+                && row.glyphs[GlyphArea::Text.index()].len() == before_text_glyph
+                && before_row_had_glyphs
+                && before_row_height > 0.0
+            {
+                // GNU `display_line` (`src/xdisp.c:26369-26374`): an element
+                // that does not fit on the current row must not enlarge that
+                // row's height or ascent.
+                row.height_px = before_row_height;
+                row.ascent_px = before_row_ascent;
+            }
             if may_advance_without_glyph
                 && row.glyphs[GlyphArea::Text.index()].len() == before_text_glyph
                 && progress.slots().is_empty()

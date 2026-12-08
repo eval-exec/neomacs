@@ -128,7 +128,7 @@ jobs:
         run: |
           # Issue #600: these three modules. A macOS failure stays a failure.
           cargo nextest run -p neomacs-gui-tests --test gui \
-            -E 'test(~real_gui_smoke_generates_surface_readback_png) | test(~child_frame_position) | test(~child_frame_sizing) | test(~compact_frame_geometry) | test(~display_window_geometry::pixelwise_window_resize) | test(~integer_width) | test(~doom_gui_boot_renders_on_the_host_backend) | test(~fill_column_stipple) | test(~startup_user_settings) | test(~frame_bar_parameters)' \
+            -E 'test(~real_gui_smoke_generates_surface_readback_png) | test(~child_frame_position) | test(~child_frame_sizing) | test(~compact_frame_geometry) | test(~display_window_geometry::pixelwise_window_resize) | test(~integer_width) | test(~doom_gui_boot_renders_on_the_host_backend) | test(~fill_column_stipple) | test(~startup_user_settings) | test(~frame_bar_parameters) | test(~macos_move_frame_functions_oracle) | test(~macos_startup_geometry_oracle::)' \
             --test-threads num-cpus --no-fail-fast --success-output final
 
       - name: Build the gui-test-control runtime for native macOS AppKit tests

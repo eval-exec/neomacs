@@ -33,6 +33,10 @@ use neovm_core::buffer::{Buffer, position::LispCharPos1};
 use neovm_core::window::display::WindowDisplayContextExt;
 use neovm_core::window::{DisplayPointSnapshot, DisplayRowSnapshot, WindowCursorSnapshot};
 
+#[cfg(test)]
+pub(crate) static RETAINED_WINDOW_KEY_BUILDS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 pub(crate) mod chrome_memo;
 pub(crate) mod edit_sync;
 pub(crate) mod mode_line_gate;
@@ -231,6 +235,12 @@ pub struct RetainedWindowKey {
     // so they live in the key and the derived PartialEq compares them.
     /// `line-spacing` extra pixels per row; changes row height + window_end.
     pub extra_line_spacing: f32,
+    /// Effective `overline-margin`; changes row height + window_end.
+    pub overline_margin: crate::types::OverlineMargin,
+    /// GNU `default_line_pixel_height` (`src/xdisp.c:1595-1624`): frame line
+    /// height plus resolved buffer/default/frame `line-spacing` in pixels.
+    /// Drives `ScrollMargin::pixels` on cursor-only replay.
+    pub default_line_pixel_height: i64,
     /// `selective-display`; hides/shows lines past a column.
     pub selective_display: i32,
     /// Whether this is the frame's Lisp-selected window.
@@ -308,6 +318,94 @@ pub struct RetainedWindowKey {
     pub window_display_table: neovm_core::window::DisplayVarFingerprint,
 }
 
+/// GNU `gui_set_line_spacing` (`src/frame.c:5516-5570`): convert a frame's
+/// `line-spacing` parameter into `f->extra_line_spacing` pixels.
+fn frame_extra_line_spacing_px(val: neovm_core::emacs_core::Value, base_line_height: i64) -> i64 {
+    if val.is_nil() {
+        return 0;
+    }
+    if let Some(n) = val.as_fixnum() {
+        return if (0..=i32::MAX as i64).contains(&n) {
+            n
+        } else {
+            0
+        };
+    }
+    if let Some(f) = val.as_float() {
+        if f.is_finite() && f >= 0.0 {
+            return (f * base_line_height as f64) as i64;
+        }
+        return 0;
+    }
+    if val.is_cons() {
+        let above = val.cons_car();
+        let below = val.cons_cdr();
+        if let (Some(a), Some(b)) = (above.as_fixnum(), below.as_fixnum()) {
+            if (0..=i32::MAX as i64).contains(&a) && (0..=i32::MAX as i64).contains(&b) {
+                return a.saturating_add(b);
+            }
+        } else if let (Some(a), Some(b)) = (above.as_float(), below.as_float())
+            && a.is_finite()
+            && b.is_finite()
+            && a >= 0.0
+            && b >= 0.0
+        {
+            return ((a + b) * base_line_height as f64) as i64;
+        }
+    }
+    0
+}
+
+/// GNU `default_line_pixel_height` (`src/xdisp.c:1595-1624`):
+/// `FRAME_LINE_HEIGHT` plus buffer `line-spacing` (or its default when the
+/// buffer value is `nil`), falling back to the frame's `extra_line_spacing`.
+pub(crate) fn default_line_pixel_height(
+    char_height: f32,
+    window_id: neovm_core::window::WindowId,
+    buffer_id: neovm_core::buffer::BufferId,
+    evaluator: &neovm_core::emacs_core::Context,
+) -> i64 {
+    let base = char_height.round().max(1.0) as i64;
+    let Some(buffer) = evaluator.buffer_manager().get(buffer_id) else {
+        return base;
+    };
+    let line_spacing_sym = crate::neovm_bridge::LayoutVar::LineSpacing.sym_id();
+    let val = buffer
+        .buffer_local_value_id(line_spacing_sym)
+        .filter(|v| !v.is_nil())
+        .or_else(|| {
+            evaluator
+                .buffer_default_value_fixed(&crate::fixed_symbols::LINE_SPACING)
+                .filter(|v| !v.is_nil())
+        });
+    let extra = if let Some(val) = val {
+        if let Some(n) = val.as_fixnum() {
+            if (0..=i32::MAX as i64).contains(&n) {
+                n
+            } else {
+                0
+            }
+        } else if let Some(f) = val.as_float() {
+            if f.is_finite() {
+                let addon = (f * base as f64 + 0.5) as i64;
+                addon.max(0)
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+    } else {
+        evaluator
+            .frame_manager()
+            .find_window_frame_id(window_id)
+            .and_then(|fid| evaluator.frame_manager().get(fid))
+            .and_then(|frame| frame.known_parameter(neovm_core::window::FrameParam::LineSpacing))
+            .map_or(0, |frame_val| frame_extra_line_spacing_px(frame_val, base))
+    };
+    base.saturating_add(extra).max(1)
+}
+
 impl RetainedWindowKey {
     /// Row contents are independent of their viewport start and pixel offset.
     /// Keep every source, font, window-policy and geometry invalidator intact.
@@ -322,11 +420,47 @@ impl RetainedWindowKey {
         Self::cursor_only_eligible(previous, &placed)
     }
 
+    /// Structural equality for debug assertions, treating two
+    /// `DisplayVarFingerprint::Uncacheable` fields as matching (their normal
+    /// `PartialEq` intentionally fails closed so uncacheable buffers never hit).
+    #[cfg(debug_assertions)]
+    pub(crate) fn same_inputs_for_debug_assert(&self, other: &Self) -> bool {
+        use neovm_core::window::DisplayVarFingerprint;
+        let same_fp = |a: DisplayVarFingerprint, b: DisplayVarFingerprint| match (a, b) {
+            (DisplayVarFingerprint::Uncacheable, DisplayVarFingerprint::Uncacheable) => true,
+            _ => a == b,
+        };
+        if !same_fp(self.display_vars, other.display_vars)
+            || !same_fp(self.window_display_table, other.window_display_table)
+        {
+            return false;
+        }
+        let mut lhs = self.clone();
+        let mut rhs = other.clone();
+        lhs.display_vars = DisplayVarFingerprint::Cached(0);
+        rhs.display_vars = DisplayVarFingerprint::Cached(0);
+        lhs.window_display_table = DisplayVarFingerprint::Cached(0);
+        rhs.window_display_table = DisplayVarFingerprint::Cached(0);
+        lhs == rhs
+    }
+
     /// Snapshot the layout inputs from the resolved window params for this pass,
     /// reading the per-buffer invalidation ticks + global face counter from the
     /// evaluator. A missing buffer falls back to zero ticks (it will not match a
     /// real retained key, so it harmlessly forces a full rebuild).
     pub(crate) fn from_params(
+        p: &WindowParams,
+        layout_box: WindowLayoutBox,
+        evaluator: &neovm_core::emacs_core::Context,
+    ) -> Self {
+        #[cfg(test)]
+        RETAINED_WINDOW_KEY_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self::from_params_uncounted(p, layout_box, evaluator)
+    }
+
+    /// Same as [`Self::from_params`] without incrementing the test-only
+    /// `RETAINED_WINDOW_KEY_BUILDS` probe (used by debug assertions).
+    pub(crate) fn from_params_uncounted(
         p: &WindowParams,
         layout_box: WindowLayoutBox,
         evaluator: &neovm_core::emacs_core::Context,
@@ -402,6 +536,13 @@ impl RetainedWindowKey {
             glyph_matrix_rows: p.glyph_matrix_rows,
             font_pixel_size: p.font_pixel_size,
             extra_line_spacing: p.extra_line_spacing,
+            overline_margin: p.overline_margin,
+            default_line_pixel_height: default_line_pixel_height(
+                p.char_height,
+                neovm_core::window::WindowId(p.window_id as u64),
+                neovm_core::buffer::BufferId(p.buffer_id),
+                evaluator,
+            ),
             selective_display: p.selective_display,
             selected: p.selected,
             scroll_margin: p.scroll_margin,
@@ -611,6 +752,8 @@ impl RetainedWindowKey {
             glyph_matrix_rows,
             font_pixel_size,
             extra_line_spacing,
+            overline_margin,
+            default_line_pixel_height,
             selective_display,
             selected,
             cursor_role,
@@ -688,6 +831,17 @@ pub struct RetainedWindowMatrix {
     /// GNU `w->start_at_line_beg` (`src/xdisp.c:20993, 21421`): whether the
     /// committed `window_start` began at `BEGV` or immediately after `\n`.
     pub(crate) start_at_line_beg: bool,
+    /// Lazily cached sorted distinct non-default `FaceId`s referenced by
+    /// enabled body rows of `matrix` (shared across cursor-only replays).
+    pub(crate) cached_body_face_ids: std::sync::OnceLock<std::sync::Arc<[FaceId]>>,
+    /// Lazily cached sorted distinct non-default `FaceId`s referenced by all
+    /// enabled rows (body + chrome) of `matrix` for `GnuNoRedisplaySkip`.
+    pub(crate) cached_all_face_ids: std::sync::OnceLock<std::sync::Arc<[FaceId]>>,
+    /// Monotonic identity for this window's enabled text-body rows, minted on
+    /// non-cursor-only body walks and carried verbatim across `CursorOnlyReplay`
+    /// and `GnuNoRedisplaySkip` so `realize_frame_fonts_with_body_cache` can
+    /// reuse resolved body font tables without rescanning body glyphs.
+    pub(crate) body_content_id: u64,
 }
 
 /// Why a window could not take the cursor-only fast path.
@@ -736,6 +890,10 @@ pub struct CursorOnlyReplay {
     /// row, installed verbatim (cursor decoration stripped, re-applied for the
     /// new point).
     pub body_rows: Vec<(usize, MatrixRow)>,
+    /// Precomputed sorted distinct non-default `FaceId`s referenced by
+    /// `body_rows`, carried from `RetainedWindowMatrix::cached_body_face_ids`
+    /// so `extend_retained_face_ids` is O(distinct faces) instead of O(glyphs).
+    pub(crate) body_face_ids: std::sync::Arc<[FaceId]>,
     /// Retained body `DisplayRowSnapshot`s (point-independent) to seed the
     /// emitter so `finish_and_install` rebuilds an identical window snapshot.
     pub body_row_snapshots: Vec<DisplayRowSnapshot>,
@@ -1010,6 +1168,7 @@ pub(crate) struct GnuNoRedisplaySkip {
     pub(crate) matrix_nrows: usize,
     pub(crate) matrix_ncols: usize,
     pub(crate) rows: Vec<(usize, MatrixRow)>,
+    pub(crate) cached_face_ids: std::sync::Arc<[FaceId]>,
     pub(crate) display_snapshot: std::sync::Arc<neovm_core::window::WindowDisplaySnapshot>,
     pub(crate) presented_cursor: Option<PhysCursor>,
     pub(crate) retained_key: RetainedWindowKey,
@@ -1021,13 +1180,13 @@ pub(crate) struct GnuNoRedisplaySkip {
 
 impl GnuNoRedisplaySkip {
     pub(crate) fn extend_retained_face_ids(&self, ids: &mut std::collections::BTreeSet<FaceId>) {
-        extend_referenced_face_ids(self.rows.iter().map(|(_, row)| &**row), ids);
+        ids.extend(self.cached_face_ids.iter().copied());
     }
 
     pub(crate) fn retained_face_ids(&self) -> Vec<FaceId> {
-        let mut ids = std::collections::BTreeSet::new();
-        self.extend_retained_face_ids(&mut ids);
-        ids.into_iter().collect()
+        #[cfg(test)]
+        crate::engine::retained_face_gather_test_support::note_materialization();
+        self.cached_face_ids.to_vec()
     }
 }
 
@@ -1219,22 +1378,19 @@ fn chrome_face_ids<'a>(
 impl CursorOnlyReplay {
     #[inline]
     pub(crate) fn extend_retained_face_ids(&self, ids: &mut std::collections::BTreeSet<FaceId>) {
+        ids.extend(self.body_face_ids.iter().copied());
         extend_referenced_face_ids(
-            self.body_rows
-                .iter()
-                .map(|(_, row)| row.as_ref())
-                .chain(chrome_face_ids(
-                    self.chrome.as_ref(),
-                    self.chrome_memo.as_ref(),
-                )),
+            chrome_face_ids(self.chrome.as_ref(), self.chrome_memo.as_ref()),
             ids,
         );
     }
 
     pub(crate) fn retained_face_ids(&self) -> Vec<FaceId> {
-        referenced_face_ids(self.body_rows.iter().map(|(_, row)| row.as_ref()).chain(
-            chrome_face_ids(self.chrome.as_ref(), self.chrome_memo.as_ref()),
-        ))
+        #[cfg(test)]
+        crate::engine::retained_face_gather_test_support::note_materialization();
+        let mut ids = std::collections::BTreeSet::new();
+        self.extend_retained_face_ids(&mut ids);
+        ids.into_iter().collect()
     }
 }
 
@@ -1386,10 +1542,16 @@ impl RetainedWindowMatrix {
         if rows.is_empty() {
             return None;
         }
+        let cached_face_ids = std::sync::Arc::clone(self.cached_all_face_ids.get_or_init(|| {
+            let mut ids = std::collections::BTreeSet::new();
+            extend_referenced_face_ids(rows.iter().map(|(_, row)| row.as_ref()), &mut ids);
+            ids.into_iter().collect::<Vec<_>>().into()
+        }));
         Some(GnuNoRedisplaySkip {
             matrix_nrows: self.matrix.nrows.max(self.matrix.rows.len()),
             matrix_ncols: self.matrix.ncols,
             rows,
+            cached_face_ids,
             display_snapshot: self.display_snapshot.clone(),
             presented_cursor: self.presented_cursor.clone(),
             retained_key: self.key.clone(),
@@ -1806,7 +1968,7 @@ impl RetainedWindowMatrix {
         // emitted: a window near end-of-buffer may hold fewer rows than its
         // viewport capacity, and the margin must not shrink with them.
         let viewport_rows = i64::try_from(curr.viewport_rows).unwrap_or(i64::MAX);
-        let scroll_margin = curr.scroll_margin.lines(viewport_rows);
+        let line_scroll_margin = curr.scroll_margin.lines(viewport_rows);
         let last_usable_row = curr.scroll_margin.last_usable_line(viewport_rows);
         let cursor_body_row = body_rows
             .iter()
@@ -1825,20 +1987,36 @@ impl RetainedWindowMatrix {
         // recenter guard.
         let body = curr.partition.text_body();
         let cursor_top = cursor_row.pixel_y + self.display_snapshot.regions.outer.y;
-        let in_scroll_margin = scroll_margin > 0
-            && cursor_body_row.is_some_and(|row| {
-                row > last_usable_row || (row < scroll_margin && !window_at_buffer_top)
-            });
+        let cursor_bottom = cursor_top + cursor_row.height_px;
+        // GNU `try_cursor_movement` (`src/xdisp.c:19911, 19939, 19965,
+        // 20037-20039`) checks `scroll-margin` in pixels (`MARGIN_IN_PIXELS`,
+        // `window_scroll_margin`, `src/window.c:6207-6230`) using
+        // `default_line_pixel_height` (`src/xdisp.c:1595-1624`):
+        // `last_y = window_text_bottom_y - this_scroll_margin` and
+        // `row->y < top_scroll_margin`. Comparing in pixels catches tall rows
+        // (`line-spacing`, `:height` faces, `text-scale`) whose row ordinal is
+        // still below `last_usable_row`.
+        let body_height = body.height.max(0.0).round() as i64;
+        let default_line_height = curr.default_line_pixel_height.max(1);
+        let scroll_margin_px = curr.scroll_margin.pixels(body_height, default_line_height) as f32;
+        let has_scroll_margin = scroll_margin_px > 0.0 || line_scroll_margin > 0;
+        let in_bottom_scroll_margin = (scroll_margin_px > 0.0
+            && cursor_bottom > body.y + body.height - scroll_margin_px)
+            || (line_scroll_margin > 0 && cursor_body_row.is_some_and(|row| row > last_usable_row));
+        let in_top_scroll_margin = !window_at_buffer_top
+            && ((scroll_margin_px > 0.0 && cursor_top < body.y + scroll_margin_px)
+                || (line_scroll_margin > 0
+                    && cursor_body_row.is_some_and(|row| row < line_scroll_margin)));
+        let in_scroll_margin = in_bottom_scroll_margin || in_top_scroll_margin;
         let forced_visible = force_start
             && !in_scroll_margin
             && cursor_top >= body.y
-            && cursor_top + cursor_row.height_px <= body.y + body.height;
+            && cursor_bottom <= body.y + body.height;
         if point_moved && !forced_visible {
             let cursor_row_taller_than_body = cursor_row.height_px > body.height;
             let cursor_row_exact_body_height =
                 !cursor_row_taller_than_body && cursor_row.height_px >= body.height;
-            let cursor_row_overflows_bottom =
-                cursor_top + cursor_row.height_px > body.y + body.height + 0.5;
+            let cursor_row_overflows_bottom = cursor_bottom > body.y + body.height + 0.5;
             let same_retained_cursor_row = retained_cursor_row_index == Some(new_cursor_row_index);
 
             // GNU `try_cursor_movement` (src/xdisp.c:20098-20125) declines when
@@ -1861,40 +2039,40 @@ impl RetainedWindowMatrix {
                     if Some(new_cursor_row_index) == first_body_index && !window_at_buffer_top {
                         return Err(CursorOnlyDecline::PointMoveMayScrollUp);
                     }
-                    if let Some(cursor_body_row) = cursor_body_row {
-                        if cursor_body_row > last_usable_row {
-                            return Err(CursorOnlyDecline::PointMoveMayScrollDown);
-                        }
-                        if cursor_body_row < scroll_margin && !window_at_buffer_top {
-                            return Err(CursorOnlyDecline::PointMoveMayScrollUp);
-                        }
+                    if in_bottom_scroll_margin {
+                        return Err(CursorOnlyDecline::PointMoveMayScrollDown);
+                    }
+                    if in_top_scroll_margin {
+                        return Err(CursorOnlyDecline::PointMoveMayScrollUp);
                     }
                 }
             } else {
+                let cursor_row_partially_visible =
+                    cursor_top < body.y || cursor_bottom > body.y + body.height;
                 if !cursor_row_exact_body_height
                     && Some(new_cursor_row_index) == last_body_index
                     && !cursor_row.ends_at_zv
+                    && (cursor_row_partially_visible || cursor_row.continued || has_scroll_margin)
                 {
-                    // The body's boundary rows keep their original, more
-                    // conservative treatment: a move onto the last row may expose a
-                    // clipped cursor row that a full pass would scroll into view even
-                    // with no margin at all.
+                    // A point move onto a clipped, continued, or scroll-margin-guarded
+                    // last row may scroll into view (GNU `try_cursor_movement`,
+                    // `src/xdisp.c:19938, 19963-19971, 20099-20125`). An unclipped,
+                    // non-continued last row with `scroll-margin == 0` never triggers
+                    // a scroll in a full pass.
                     return Err(CursorOnlyDecline::PointMoveMayScrollDown);
                 }
                 if Some(new_cursor_row_index) == first_body_index && !window_at_buffer_top {
                     return Err(CursorOnlyDecline::PointMoveMayScrollUp);
                 }
                 // Inside the window, GNU still scrolls when point enters the
-                // margin even though the row is on screen, including at ZV
-                // (try_window's `w->cursor.y > last_visible_y - margin - 1`
-                // test, src/xdisp.c:21718).
-                if let Some(cursor_body_row) = cursor_body_row {
-                    if !cursor_row_exact_body_height && cursor_body_row > last_usable_row {
-                        return Err(CursorOnlyDecline::PointMoveMayScrollDown);
-                    }
-                    if cursor_body_row < scroll_margin && !window_at_buffer_top {
-                        return Err(CursorOnlyDecline::PointMoveMayScrollUp);
-                    }
+                // pixel margin even though the row is on screen, including at ZV
+                // (try_cursor_movement / try_window, src/xdisp.c:19939, 19965,
+                // 21718).
+                if !cursor_row_exact_body_height && in_bottom_scroll_margin {
+                    return Err(CursorOnlyDecline::PointMoveMayScrollDown);
+                }
+                if in_top_scroll_margin {
+                    return Err(CursorOnlyDecline::PointMoveMayScrollUp);
                 }
             }
         }
@@ -1905,8 +2083,14 @@ impl RetainedWindowMatrix {
             .filter(|snapshot| body_indices.contains(&(snapshot.row as usize)))
             .cloned()
             .collect();
+        let body_face_ids = std::sync::Arc::clone(self.cached_body_face_ids.get_or_init(|| {
+            let mut ids = std::collections::BTreeSet::new();
+            extend_referenced_face_ids(body_rows.iter().map(|(_, row)| row.as_ref()), &mut ids);
+            ids.into_iter().collect::<Vec<_>>().into()
+        }));
         Ok(CursorOnlyReplay {
             body_rows,
+            body_face_ids,
             body_row_snapshots,
             points: self.display_snapshot.points.clone(),
             point_rows: self.display_snapshot.point_rows.clone(),

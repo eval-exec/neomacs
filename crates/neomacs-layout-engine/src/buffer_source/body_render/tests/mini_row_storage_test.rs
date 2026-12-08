@@ -85,6 +85,7 @@ fn window_params() -> WindowParams {
         fill_column_indicator_char: '|',
         fill_column_indicator_fg: 0,
         extra_line_spacing: 0.0,
+        overline_margin: crate::types::OverlineMargin::GNU_DEFAULT,
         selective_display: 0,
         escape_glyph_fg: 0,
         nobreak_char_display: crate::types::NobreakDisplayMode::Literal,

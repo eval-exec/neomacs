@@ -196,6 +196,9 @@ fn shorter_destination_completes_a_prefix_that_fills_the_viewport() {
         chrome_modified_flag: false,
         chrome_fingerprints: None,
         start_at_line_beg: true,
+        cached_body_face_ids: std::sync::OnceLock::new(),
+        cached_all_face_ids: std::sync::OnceLock::new(),
+        body_content_id: 0,
     };
     // The joined matrix is judged as the current window, including its point.
     retained.key.point = current.point;
@@ -292,6 +295,8 @@ fn capacity_key(window_start: i64, point: i64) -> RetainedWindowKey {
         glyph_matrix_rows: None,
         font_pixel_size: 16.0,
         extra_line_spacing: 0.0,
+        overline_margin: crate::types::OverlineMargin::GNU_DEFAULT,
+        default_line_pixel_height: 16,
         selective_display: 0,
         selected: true,
         scroll_margin: Default::default(),
@@ -369,7 +374,7 @@ fn historical_rows_keep_original_string_authority_after_a_newer_capture() {
         .unwrap()
         .start_charpos as i64;
     let (_, _, shifted_sources) = prepared
-        .scroll_replay(entry.frame, entry.window, &shifted_key, 0)
+        .scroll_replay(entry.frame, entry.window, &shifted_key, 0, false)
         .unwrap();
     let latest = capture(&context, b);
     context.eval_str("(aset prepared-source-a 0 ?Z)").unwrap();
@@ -393,7 +398,7 @@ fn historical_rows_keep_original_string_authority_after_a_newer_capture() {
     );
     assert!(
         prepared
-            .scroll_replay(entry.frame, entry.window, &shifted_key, 0)
+            .scroll_replay(entry.frame, entry.window, &shifted_key, 0, false)
             .is_none()
     );
     prepared.retire_invalid_dependencies();

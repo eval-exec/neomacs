@@ -49,8 +49,11 @@ fn fresh_pen_render_lisp(
     policy: DisplayRowAppendStartPolicy,
 ) -> RenderedDisplayRow {
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -222,8 +225,11 @@ fn fresh_chrome_integer_pen_preserves_fractional_measured_run_then_following_ite
     }
     fn render(policy: DisplayRowAppendStartPolicy) -> RenderedDisplayRow {
         let mut font_metrics = None;
-        let mut renderer =
-            DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::ConcreteFont);
+        let mut renderer = DisplayRowRenderer::new(
+            &mut font_metrics,
+            DisplayRowMeasurementMode::ConcreteFont,
+            crate::types::OverlineMargin::GNU_DEFAULT,
+        );
         let table = FaceTable::new();
         let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
         let mut base = resolver.default_face().clone();
@@ -300,8 +306,11 @@ fn fresh_chrome_integer_pen_preserves_cross_item_combining_tail_mutation() {
 
     fn render(policy: DisplayRowAppendStartPolicy) -> RenderedDisplayRow {
         let mut font_metrics = None;
-        let mut renderer =
-            DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+        let mut renderer = DisplayRowRenderer::new(
+            &mut font_metrics,
+            DisplayRowMeasurementMode::LogicalCells,
+            crate::types::OverlineMargin::GNU_DEFAULT,
+        );
         let table = FaceTable::new();
         let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
         let mut base = resolver.default_face().clone();
@@ -1194,8 +1203,11 @@ fn display_row_active_face_state_constructs_from_resolved_and_measured_face() {
 fn display_row_renderer_renders_lisp_string_without_layout_engine() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -1245,8 +1257,11 @@ fn tty_complex_run_then_tab_lands_on_buffer_tab_stop() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     // font_metrics = None mirrors the TTY frame's fallback measurement path.
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut test_base_face = resolver.default_face().clone();
@@ -1367,8 +1382,11 @@ fn display_row_source_state_reuses_face_cache_across_items() {
 fn display_row_renderer_clips_lisp_string_rows_to_geometry_width() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut test_base_face = resolver.default_face().clone();
@@ -1409,8 +1427,11 @@ fn display_row_renderer_clips_lisp_string_rows_to_geometry_width() {
 fn display_row_renderer_clips_from_render_bounds_start() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut test_base_face = resolver.default_face().clone();
@@ -1457,8 +1478,11 @@ fn display_row_renderer_clips_from_render_bounds_start() {
 fn display_row_renderer_uses_render_bounds_start_for_tab_advance() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut test_base_face = resolver.default_face().clone();
@@ -1519,8 +1543,11 @@ fn display_row_renderer_continues_source_mapped_text_after_clip() {
     }
 
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut test_base_face = resolver.default_face().clone();
@@ -1615,8 +1642,11 @@ fn display_row_renderer_accepts_direct_text_run_measurement_policy() {
     }
 
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let base_face = resolver.default_face();
@@ -1799,8 +1829,11 @@ fn render_lisp_display_row_output_with_symbols_and_chrome_text_area_left(
     automatic_composition: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
 ) -> RenderedDisplayRow {
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -1878,8 +1911,11 @@ fn render_buffer_display_row_with_properties(
     let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
     let snapshot = LayoutBufferSnapshot::from_buffer(buffer);
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -1934,8 +1970,11 @@ fn render_display_item_source_row_accepts_buffer_text_source() {
     }
     let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -2053,8 +2092,11 @@ fn render_lisp_string_row_records_xwidget_media_fragments() {
         }],
     );
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, Some("neo".into()));
     let mut base_face = resolver.default_face().clone();
@@ -2140,8 +2182,11 @@ fn render_tab_line_with_sized_media_metadata_host(
     let mut host = RecordingDisplayRowMediaHost::with_image_size(image_width, image_height);
     host.image_metadata = image_metadata;
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, default_fg, default_bg, 14.0, None);
     let mut base_face = resolver.default_face().clone();
@@ -2749,8 +2794,11 @@ fn render_display_item_source_row_uses_spec_tab_policy() {
     }
     let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -2805,6 +2853,7 @@ fn render_lisp_string_row_uses_explicit_tab_policy() {
     let mut renderer = DisplayRowRenderer::new(
         &mut engine.font_metrics,
         DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
@@ -2975,8 +3024,11 @@ fn display_row_gui_renderer_preserves_narrow_proportional_glyph_advance() {
     base.set_measured_char_width_px(7.2);
     base.font_ascent = 10.0;
     let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::ConcreteFont);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::ConcreteFont,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, Some("neo".into()));
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -4023,6 +4075,7 @@ fn render_lisp_string_row_uses_face_specific_glyph_widths() {
     let mut renderer = DisplayRowRenderer::new(
         &mut engine.font_metrics,
         DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
@@ -4078,8 +4131,11 @@ fn render_lisp_string_row_uses_face_specific_glyph_widths() {
 fn display_row_lisp_string_source_request_uses_render_context() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let base_face = resolver.default_face().clone();
@@ -4144,6 +4200,7 @@ fn display_row_render_executor_renders_lisp_string_source_request() {
     let mut executor = DisplayRowRenderExecutor::new(
         &mut font_metrics,
         DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
         &resolver,
         None,
         &mut face_ids,
@@ -4286,8 +4343,11 @@ fn display_row_tab_line_rtl_text_is_logical_order_at_render() {
 fn display_row_fragment_keeps_bidi_unfinalized_for_current_row_append() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -4346,8 +4406,11 @@ fn display_row_fragment_keeps_bidi_unfinalized_for_current_row_append() {
 fn display_row_renderer_can_render_source_fragment_into_existing_row() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -4796,8 +4859,11 @@ fn render_buffer_text_row_with_display_at_content_x(
     let buffer = eval.buffer_manager().get(buf_id).expect("buffer");
     let snapshot = LayoutBufferSnapshot::from_buffer(buffer);
     let mut font_metrics = None;
-    let mut renderer =
-        DisplayRowRenderer::new(&mut font_metrics, DisplayRowMeasurementMode::LogicalCells);
+    let mut renderer = DisplayRowRenderer::new(
+        &mut font_metrics,
+        DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
@@ -4881,7 +4947,11 @@ fn fractional_fallback_ascent_does_not_inflate_chrome_row_height() {
     // base face and nested bold face must both keep 17.0px rather than
     // double-counting the fractional ascent into 18px -> 19px.
     let frame_fallback = DisplayRowFallbackMetrics::from_default_face_extents(8.0, 17.0, 11.2);
-    let row_metrics = realizer.row_metrics_for_face(&base_face, frame_fallback);
+    let row_metrics = realizer.row_metrics_for_face(
+        &base_face,
+        frame_fallback,
+        crate::types::OverlineMargin::GNU_DEFAULT,
+    );
     assert_eq!(
         row_metrics.row_height(),
         17.0,

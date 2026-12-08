@@ -421,11 +421,15 @@ fn prin1_external_debugging_output_preserves_nested_unibyte_bytes_with_print_cir
 #[test]
 fn define_hash_table_test_requires_symbol_name() {
     crate::test_utils::init_test_tracing();
-    let err = crate::emacs_core::builtins::builtin_define_hash_table_test(vec![
-        Value::fixnum(1),
-        Value::symbol("eq"),
-        Value::symbol("sxhash-eq"),
-    ])
+    let mut eval = crate::test_utils::new_context();
+    let err = crate::emacs_core::builtins::builtin_define_hash_table_test_in_state(
+        &mut eval,
+        vec![
+            Value::fixnum(1),
+            Value::symbol("eq"),
+            Value::symbol("sxhash-eq"),
+        ],
+    )
     .unwrap_err();
     match err.into_kind() {
         FlowKind::Signal(sig) => assert_eq!(sig.symbol_name(), "wrong-type-argument"),
@@ -436,11 +440,9 @@ fn define_hash_table_test_requires_symbol_name() {
 #[test]
 fn custom_hash_table_test_closures_are_gc_roots() {
     // Regression (JIT/GC audit): a `define-hash-table-test` comparison/hash
-    // function given as a lambda lives ONLY in the thread-local test-alias
-    // registry (and any table's user_cmp_function/user_hash_function). Neither
-    // was traced by the GC, so a collection swept the closure while it was still
-    // referenced and the next custom-test gethash/puthash called a freed
-    // function (use-after-free). The collector must now surface both closures.
+    // function given as a lambda is stored on the symbol's `hash-table-test`
+    // plist (matching GNU `Fdefine_hash_table_test`, `src/fns.c:5983-5986`),
+    // so GC must keep both closures alive across collections and churn.
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     eval.eval_str(
@@ -449,17 +451,27 @@ fn custom_hash_table_test_closures_are_gc_roots() {
            (lambda (k) (sxhash-equal k)))",
     )
     .unwrap();
-    let mut roots: Vec<Value> = Vec::new();
-    crate::emacs_core::builtins::collections::collect_hash_table_test_alias_gc_roots(&mut roots);
-    assert_eq!(
-        roots.len(),
-        2,
-        "both the custom comparison and hash closures must be GC roots, got {roots:?}"
-    );
+    let prop = eval
+        .eval_str("(get 'gc-rooting-regression 'hash-table-test)")
+        .unwrap();
     assert!(
-        roots.iter().all(|r| r.is_function()),
-        "the rooted values must be the registered closures: {roots:?}"
+        prop.is_cons() && prop.cons_cdr().is_cons(),
+        "define-hash-table-test must store (TEST HASH) on the symbol's hash-table-test plist: {prop:?}"
     );
+    assert!(prop.cons_car().is_function());
+    assert!(prop.cons_cdr().cons_car().is_function());
+    let survived = eval
+        .eval_str(
+            "(progn \
+               (let ((i 0)) (while (< i 500) (cons i i) (setq i (1+ i)))) \
+               (garbage-collect) \
+               (let ((ht (make-hash-table :test 'gc-rooting-regression))) \
+                 (puthash \"key\" 42 ht) \
+                 (garbage-collect) \
+                 (gethash \"key\" ht)))",
+        )
+        .unwrap();
+    assert_eq!(survived.as_fixnum(), Some(42));
 }
 
 #[test]

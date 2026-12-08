@@ -477,6 +477,8 @@ pub struct WindowParams {
     pub fill_column_indicator_fg: u32,
     /// Extra line spacing in pixels
     pub extra_line_spacing: f32,
+    /// Effective `overline-margin` (GNU `src/xdisp.c:33716, 39121-39125`).
+    pub overline_margin: OverlineMargin,
     /// selective-display: 0=off, >0=hide lines indented more than N columns
     pub selective_display: i32,
     /// escape-glyph face foreground color
@@ -678,6 +680,58 @@ pub struct FrameParams {
     /// Snapshot of Lisp `face-near-same-color-threshold` for GUI
     /// `:distant-foreground` realization (GNU `src/xfaces.c:1417-1425, 7737-7749`).
     pub face_near_same_color_threshold: i64,
+    /// Global `overline-margin` fallback for frame-level chrome when no selected
+    /// window buffer provides a local binding (GNU `src/xdisp.c:33716, 39121-39125`).
+    pub overline_margin: OverlineMargin,
+}
+
+/// GNU `overline-margin` clamped to `[0, 1_000_000]` GNU device pixels
+/// (`src/xdisp.c:33716, 39121-39125`).
+///
+/// Intentionally does not implement `Default`: every layout constructor that
+/// measures vertical row metrics must pass the effective window/frame value
+/// explicitly so new paths cannot silently fall back to `2` and ignore `let`,
+/// `setq-local`, or `setq`.
+///
+/// Matches [`neomacs_display_protocol::face::BoxLineWidth::logical_geometry`]:
+/// GNU adds `overline_margin` and `box_horizontal_line_width` in the same
+/// frame-pixel coordinate space (`src/xdisp.c:33711-33716`), so dividing by
+/// `device_scale` keeps both additive terms consistent on HiDPI surfaces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OverlineMargin {
+    device_px: u32,
+}
+
+impl OverlineMargin {
+    /// GNU default `overline-margin` value (`2` device pixels, `src/xdisp.c:39121-39125`).
+    pub const GNU_DEFAULT: Self = Self { device_px: 2 };
+
+    /// Zero margin (used for advance-only measurers or explicit zero tests).
+    pub const ZERO: Self = Self { device_px: 0 };
+
+    /// Upper clamp for GNU `overline-margin` (`clip_to_bounds (0, overline_margin, 1000000)`).
+    pub const MAX_GNU_VALUE: i64 = 1_000_000;
+
+    /// Clamp a Lisp `overline-margin` integer using GNU's `[0, 1_000_000]` bounds.
+    #[must_use]
+    pub fn from_gnu(raw: i64) -> Self {
+        Self {
+            device_px: raw.clamp(0, Self::MAX_GNU_VALUE) as u32,
+        }
+    }
+
+    /// Raw clamped GNU device-pixel magnitude.
+    #[must_use]
+    pub const fn gnu_value(self) -> u32 {
+        self.device_px
+    }
+
+    /// Convert GNU device pixels into Neomacs logical layout pixels for
+    /// `device_scale`, matching `BoxLineWidth::logical_geometry`.
+    #[must_use]
+    pub fn logical_px(self, device_scale: neomacs_display_protocol::DeviceScale) -> f32 {
+        self.device_px as f32 / device_scale.get()
+    }
 }
 
 #[cfg(test)]

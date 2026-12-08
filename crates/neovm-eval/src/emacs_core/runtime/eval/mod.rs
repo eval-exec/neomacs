@@ -3720,7 +3720,6 @@ pub struct Context {
     pub(crate) charset_registry: neovm_text::emacs_core::charset::CharsetRegistryHandle,
     pub(crate) font_registry: self::data::face_registry::FontRegistryHandle,
     pub(crate) terminal_registry: self::data::terminal_state::TerminalRegistryHandle,
-    pub(crate) hash_table_test_registry: super::builtins::HashTableTestRegistryHandle,
     pub(crate) file_notify_registry: super::builtins::FileNotifyRegistryHandle,
     pub(crate) window_configuration_registry: super::builtins::WindowConfigurationRegistryHandle,
     pub(crate) dynamic_module_registry: data::dynamic_module_registry::DynamicModuleRegistryHandle,
@@ -5279,17 +5278,88 @@ impl Context {
         self.set_input_mode_interrupt_flag(interrupt);
     }
 
+    /// Publish the canonical global (non-`let`, non-buffer-local) values of
+    /// `inhibit-quit`, `quit-flag`, and `throw-on-input` to the interim
+    /// `QuitRequest::global_quit_flags` mirror (`Release`).
+    ///
+    /// INTERIM until Step 6a (`PVM-ARCHITECTURE.md` r7 §1, A1/A2).
+    #[inline]
+    pub(crate) fn sync_global_quit_flags_to_request(&self) {
+        let global_non_nil = |id: SymId| {
+            self.obarray
+                .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, id)
+                .is_some_and(|v| !v.is_nil())
+        };
+        self.quit_requested
+            .publish_global_quit_flags(neovm_value::quit::GlobalQuitFlags {
+                inhibit_quit: global_non_nil(self.inhibit_quit_symbol),
+                quit_flag: global_non_nil(self.quit_flag_symbol),
+                throw_on_input: global_non_nil(self.throw_on_input_symbol),
+            });
+    }
+
+    /// True if THIS owner has a per-thread `let` binding in its `OwnerSlab`
+    /// or a buffer-local binding for `sym_id`, so its detached view must use
+    /// its captured local value rather than the global symbol value.
+    #[inline]
+    pub(crate) fn has_local_binding_for_quit_symbol(&self, sym_id: SymId) -> bool {
+        let has_slab_binding =
+            self.obarray
+                .thread_projection_of(sym_id)
+                .is_some_and(|projection| {
+                    let channel = self::owner_bindings::access_channel(
+                        &self.edit.buffers,
+                        sym_id,
+                        projection,
+                    );
+                    self.owner.slab().is_some_and(|slab| {
+                        slab.slot(projection.index(), channel).value().is_some()
+                            || (channel != self::owner_bindings::Channel::Default
+                                && slab
+                                    .slot(
+                                        projection.index(),
+                                        self::owner_bindings::Channel::Default,
+                                    )
+                                    .value()
+                                    .is_some())
+                    })
+                });
+        let has_buffer_local = self
+            .edit
+            .buffers
+            .current_buffer()
+            .is_some_and(|b| b.has_buffer_local_by_sym_id(sym_id));
+        has_slab_binding || has_buffer_local
+    }
+
     #[inline]
     #[doc(hidden)]
     pub fn sync_cached_runtime_binding_by_id(&mut self, sym_id: SymId, value: Value) {
         if sym_id == self.quit_flag_symbol {
             self.quit_flag = value;
             self.refresh_attention();
+            let global_non_nil = self
+                .obarray
+                .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
+                .is_some_and(|v| !v.is_nil());
+            self.quit_requested.publish_global_quit_flag(global_non_nil);
         } else if sym_id == self.inhibit_quit_symbol {
             self.inhibit_quit = value;
+            let global_non_nil = self
+                .obarray
+                .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
+                .is_some_and(|v| !v.is_nil());
+            self.quit_requested
+                .publish_global_inhibit_quit(global_non_nil);
         } else if sym_id == self.throw_on_input_symbol {
             self.throw_on_input = value;
             self.refresh_attention();
+            let global_non_nil = self
+                .obarray
+                .canonical_value_raw(neovm_value::symbol::CanonicalAccess::STORAGE, sym_id)
+                .is_some_and(|v| !v.is_nil());
+            self.quit_requested
+                .publish_global_throw_on_input(global_non_nil);
         } else if sym_id == self.compiler_function_overrides_symbol {
             let active = value.is_cons();
             if active != self.compiler_function_overrides_active {

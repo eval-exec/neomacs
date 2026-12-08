@@ -10,9 +10,14 @@ mod linux;
 mod macos;
 pub mod pages;
 pub mod types;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(any(target_os = "windows", test))]
+mod windows_mask;
 
 pub use types::{
-    AnyAtlasEntry, GlyphAtlasError, GlyphAtlasHandle, GlyphMaterialKind, SubpixelRequest,
+    AnyAtlasEntry, GlyphAtlasError, GlyphAtlasHandle, GlyphCoverageBlend, GlyphMaterialKind,
+    SubpixelRequest,
 };
 
 use neomacs_display_protocol::FrameFaceMap;
@@ -34,7 +39,11 @@ use neomacs_display_protocol::font::{
 use neomacs_display_protocol::font::{FontFileAsset, FontOutlineAsset};
 use neomacs_font_materializer::FontFileCache;
 use neomacs_font_materializer::{ColorGlyphRaster, ColorGlyphRasterizer, ColorGlyphRequest, Tag};
-use neomacs_layout_engine::font::subpixel::{FontconfigSubpixelOrder, default_subpixel_order};
+use neomacs_layout_engine::font::subpixel::FontconfigSubpixelOrder;
+#[cfg(not(target_os = "windows"))]
+use neomacs_layout_engine::font::subpixel::default_subpixel_order;
+#[cfg(target_os = "windows")]
+use neomacs_layout_engine::font::subpixel::query_windows_rendering_params;
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
 
@@ -263,6 +272,16 @@ fn frame_font_bindings_identity(
     FrameFontBindingsIdentity(hasher.finish())
 }
 
+/// Pass-local precomputed face raster identity so per-character lookups inside
+/// one text pass avoid re-hashing the face strings and re-probing frame maps
+/// when a face has no per-character font overrides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CachedFaceFontIdentity {
+    base_identity: u64,
+    plain_char_identity: u64,
+    has_char_overrides: bool,
+}
+
 pub fn glyph_font_identity(face: Option<&Face>) -> u64 {
     let Some(face) = face else {
         return 0;
@@ -401,6 +420,8 @@ pub struct RasterizeResult {
     pub advance_width: f32,
     /// Texture filtering required by the realized glyph source.
     pub sampling: neomacs_display_protocol::font::GlyphSampling,
+    /// Shader coverage blending contract produced by the rasterizer.
+    pub blend: GlyphCoverageBlend,
 }
 
 /// Mutually exclusive pixel representations produced by glyph rasterization.
@@ -464,6 +485,7 @@ fn rasterize_missing_glyph_box(
         pixel_kind: GlyphPixelKind::AlphaMask,
         advance_width: advance_width * scale,
         sampling: neomacs_display_protocol::font::GlyphSampling::Linear,
+        blend: GlyphCoverageBlend::Standard,
     }
 }
 
@@ -476,6 +498,7 @@ struct SubGlyph {
     pixel_data: Vec<u8>,
     pixel_kind: GlyphPixelKind,
     advance_width: f32,
+    blend: GlyphCoverageBlend,
 }
 
 struct SampledSubGlyph {
@@ -584,6 +607,7 @@ struct RasterGlyphImage {
     height: u32,
     data: Vec<u8>,
     content: RasterContent,
+    blend: GlyphCoverageBlend,
 }
 
 /// Pixel interpretation of a [`RasterGlyphImage`].
@@ -658,6 +682,7 @@ impl RasterGlyphImage {
                 cosmic_text::SwashContent::SubpixelMask => RasterContent::SubpixelMask,
                 cosmic_text::SwashContent::Color => RasterContent::Color,
             },
+            blend: GlyphCoverageBlend::Standard,
         }
     }
 
@@ -669,7 +694,21 @@ impl RasterGlyphImage {
             height: raster.height,
             data: raster.rgba,
             content: RasterContent::Color,
+            blend: GlyphCoverageBlend::Standard,
         }
+    }
+}
+
+/// Native texture absence is provisional: a requested texture type can have
+/// no coverage even when another rasterization path can paint the glyph.
+/// Keep a legitimate native blank when Swash has no image to contribute.
+fn native_or_swash(
+    native: Option<RasterGlyphImage>,
+    swash: impl FnOnce() -> Option<RasterGlyphImage>,
+) -> Option<RasterGlyphImage> {
+    match native {
+        Some(image) if image.has_ink() == Ok(true) => Some(image),
+        native => swash().or(native),
     }
 }
 
@@ -701,6 +740,8 @@ pub struct WgpuGlyphAtlas {
     native_rasterizer: linux::NativeRasterizer,
     #[cfg(target_os = "macos")]
     native_rasterizer: macos::NativeRasterizer,
+    #[cfg(target_os = "windows")]
+    native_rasterizer: windows::NativeRasterizer,
     bind_group_layout: wgpu::BindGroupLayout,
     linear_sampler: wgpu::Sampler,
     nearest_sampler: wgpu::Sampler,
@@ -830,6 +871,8 @@ impl WgpuGlyphAtlas {
         });
 
         let atlas_config = GlyphAtlasConfig::default_for_device(device);
+        #[cfg(target_os = "windows")]
+        let windows_rendering_params = query_windows_rendering_params();
 
         Self {
             atlas_cache: FxHashMap::default(),
@@ -855,6 +898,10 @@ impl WgpuGlyphAtlas {
             native_rasterizer: linux::NativeRasterizer::default(),
             #[cfg(target_os = "macos")]
             native_rasterizer: macos::NativeRasterizer::default(),
+            #[cfg(target_os = "windows")]
+            native_rasterizer: windows::NativeRasterizer::from_rendering_params(
+                windows_rendering_params,
+            ),
             bind_group_layout,
             linear_sampler,
             nearest_sampler,
@@ -868,6 +915,9 @@ impl WgpuGlyphAtlas {
             cached_font_ascent: None,
             font_file_cache: FontFileCache::new(),
             bitmap_font_cache: BitmapFontReplayCache::new().ok(),
+            #[cfg(target_os = "windows")]
+            subpixel_order: windows_rendering_params.subpixel_order,
+            #[cfg(not(target_os = "windows"))]
             subpixel_order: default_subpixel_order(),
             frame_fonts: ResolvedFontTable::default(),
             frame_char_fonts: CharFontTable::default(),
@@ -1092,6 +1142,7 @@ impl WgpuGlyphAtlas {
                         pixel_data,
                         pixel_kind,
                         advance_width: advance_w,
+                        blend: image.blend,
                     });
                 }
             }
@@ -1177,6 +1228,7 @@ impl WgpuGlyphAtlas {
                     pixel_kind: glyph.pixel_kind,
                     advance_width: glyph.advance_width,
                     sampling,
+                    blend: glyph.blend,
                 });
             } else {
                 return None;
@@ -1209,6 +1261,12 @@ impl WgpuGlyphAtlas {
         if total_w == 0 || total_h == 0 {
             return None;
         }
+
+        let uniform_blend = sub_glyphs
+            .first()
+            .map(|first| first.blend)
+            .filter(|first| sub_glyphs.iter().all(|g| g.blend == *first))
+            .unwrap_or(GlyphCoverageBlend::Standard);
 
         // All sub-glyphs are plain alpha masks (e.g. an Arabic/Indic shaped
         // run, or a base char with combining marks): composite them into a
@@ -1252,6 +1310,7 @@ impl WgpuGlyphAtlas {
                 pixel_kind: GlyphPixelKind::AlphaMask,
                 advance_width: total_advance,
                 sampling,
+                blend: uniform_blend,
             });
         }
 
@@ -1320,6 +1379,7 @@ impl WgpuGlyphAtlas {
                 pixel_kind: GlyphPixelKind::SubpixelRgba,
                 advance_width: total_advance,
                 sampling,
+                blend: uniform_blend,
             });
         }
 
@@ -1415,13 +1475,15 @@ impl WgpuGlyphAtlas {
             pixel_kind: GlyphPixelKind::ColorRgba,
             advance_width: total_advance,
             sampling,
+            blend: GlyphCoverageBlend::Standard,
         })
     }
 
-    /// Composite only adjacent glyphs with the same texture-filtering policy.
-    /// Keeping these as separate atlas parts is what lets a fixed monochrome
-    /// glyph stay nearest-neighbor while an outline or color neighbor remains
-    /// linear inside the same logical composition.
+    /// Composite only adjacent glyphs with the same texture-filtering and
+    /// coverage-blending policy. Keeping these as separate atlas parts is what
+    /// lets a fixed monochrome glyph stay nearest-neighbor while an outline or
+    /// color neighbor remains linear, and keeps DirectWrite glyphs separate
+    /// from Swash fallback glyphs inside the same logical composition.
     fn composite_sampled_sub_glyphs(
         sub_glyphs: Vec<SampledSubGlyph>,
     ) -> Option<Vec<RasterizeResult>> {
@@ -1429,21 +1491,23 @@ impl WgpuGlyphAtlas {
             .iter()
             .map(|sub| sub.glyph.advance_width)
             .sum::<f32>();
-        let mut runs: Vec<(neomacs_display_protocol::font::GlyphSampling, Vec<SubGlyph>)> =
-            Vec::new();
+        let mut runs: Vec<(
+            neomacs_display_protocol::font::GlyphSampling,
+            GlyphCoverageBlend,
+            Vec<SubGlyph>,
+        )> = Vec::new();
         for sub in sub_glyphs {
-            if let Some((_, glyphs)) = runs
-                .last_mut()
-                .filter(|(sampling, _)| *sampling == sub.sampling)
-            {
+            if let Some((_, _, glyphs)) = runs.last_mut().filter(|(sampling, blend, _)| {
+                *sampling == sub.sampling && *blend == sub.glyph.blend
+            }) {
                 glyphs.push(sub.glyph);
             } else {
-                runs.push((sub.sampling, vec![sub.glyph]));
+                runs.push((sub.sampling, sub.glyph.blend, vec![sub.glyph]));
             }
         }
         let results = runs
             .into_iter()
-            .filter_map(|(sampling, glyphs)| {
+            .filter_map(|(sampling, _, glyphs)| {
                 Self::composite_sub_glyphs(glyphs, sampling).map(|mut result| {
                     result.advance_width = total_advance;
                     result
@@ -1694,57 +1758,73 @@ impl WgpuGlyphAtlas {
             return Some(image);
         }
 
-        let variable_width = font
-            .as_swash()
-            .variations()
-            .find_by_tag(swash::Tag::from_be_bytes(*b"wght"));
+        // A missing ClearType texture does not prove the glyph is blank:
+        // DirectWrite can choose a bi-level embedded bitmap for CJK fonts.
+        #[cfg(target_os = "windows")]
+        let native_image = self
+            .font_system
+            .db()
+            .face(cache_key.font_id)
+            .and_then(|info| {
+                self.native_rasterizer
+                    .rasterize(&font, info, cache_key, render_mode)
+            });
+        #[cfg(not(target_os = "windows"))]
+        let native_image = None;
 
-        let mut scaler = self
-            .scale_context
-            .builder(font.as_swash())
-            .size(f32::from_bits(cache_key.font_size_bits))
-            .hint(!cache_key.flags.contains(CacheKeyFlags::DISABLE_HINTING));
-        if let Some(variation) = variable_width {
-            scaler = scaler.variations(std::iter::once(swash::Setting {
-                tag: swash::Tag::from_be_bytes(*b"wght"),
-                value: f32::from(cache_key.font_weight.0)
-                    .clamp(variation.min_value(), variation.max_value()),
-            }));
-        }
-        let mut scaler = scaler.build();
+        native_or_swash(native_image, || {
+            let variable_width = font
+                .as_swash()
+                .variations()
+                .find_by_tag(swash::Tag::from_be_bytes(*b"wght"));
 
-        let offset = if cache_key.flags.contains(CacheKeyFlags::PIXEL_FONT) {
-            Vector::new(
-                cache_key.x_bin.as_float().round() + 1.0,
-                cache_key.y_bin.as_float().round(),
-            )
-        } else {
-            Vector::new(cache_key.x_bin.as_float(), cache_key.y_bin.as_float())
-        };
+            let mut scaler = self
+                .scale_context
+                .builder(font.as_swash())
+                .size(f32::from_bits(cache_key.font_size_bits))
+                .hint(!cache_key.flags.contains(CacheKeyFlags::DISABLE_HINTING));
+            if let Some(variation) = variable_width {
+                scaler = scaler.variations(std::iter::once(swash::Setting {
+                    tag: swash::Tag::from_be_bytes(*b"wght"),
+                    value: f32::from(cache_key.font_weight.0)
+                        .clamp(variation.min_value(), variation.max_value()),
+                }));
+            }
+            let mut scaler = scaler.build();
 
-        let format = if render_mode == GlyphRenderMode::Subpixel {
-            Format::Subpixel
-        } else {
-            Format::Alpha
-        };
-
-        // Layered color outlines are NOT in this chain: Swash implements only
-        // COLR version 0, so every COLR face is painted by
-        // `color_glyph_image` before this function is reached. Keeping one
-        // implementation for both versions is the only way they cannot drift.
-        Render::new(&[Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
-            .format(format)
-            .offset(offset)
-            .transform(if cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
-                Some(Transform::skew(
-                    Angle::from_degrees(14.0),
-                    Angle::from_degrees(0.0),
-                ))
+            let offset = if cache_key.flags.contains(CacheKeyFlags::PIXEL_FONT) {
+                Vector::new(
+                    cache_key.x_bin.as_float().round() + 1.0,
+                    cache_key.y_bin.as_float().round(),
+                )
             } else {
-                None
-            })
-            .render(&mut scaler, cache_key.glyph_id)
-            .map(RasterGlyphImage::from_swash)
+                Vector::new(cache_key.x_bin.as_float(), cache_key.y_bin.as_float())
+            };
+
+            let format = if render_mode == GlyphRenderMode::Subpixel {
+                Format::Subpixel
+            } else {
+                Format::Alpha
+            };
+
+            // Layered color outlines are NOT in this chain: Swash implements only
+            // COLR version 0, so every COLR face is painted by
+            // `color_glyph_image` before this function is reached. Keeping one
+            // implementation for both versions is the only way they cannot drift.
+            Render::new(&[Source::ColorBitmap(StrikeWith::BestFit), Source::Outline])
+                .format(format)
+                .offset(offset)
+                .transform(if cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
+                    Some(Transform::skew(
+                        Angle::from_degrees(14.0),
+                        Angle::from_degrees(0.0),
+                    ))
+                } else {
+                    None
+                })
+                .render(&mut scaler, cache_key.glyph_id)
+                .map(RasterGlyphImage::from_swash)
+        })
     }
 
     /// Rasterize one glyph from its exact face: color sources first, then the
@@ -2062,7 +2142,16 @@ impl WgpuGlyphAtlas {
         self.frame_char_fonts.clear();
         self.frame_shaped_clusters.clear();
         self.unresolved_face_warned.clear();
-        self.subpixel_order = default_subpixel_order();
+        #[cfg(target_os = "windows")]
+        {
+            let params = query_windows_rendering_params();
+            self.native_rasterizer.set_rendering_params(params);
+            self.subpixel_order = params.subpixel_order;
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.subpixel_order = default_subpixel_order();
+        }
     }
 
     /// Total emergency (unresolved-face) text lookups so far; see field doc.
@@ -2110,30 +2199,68 @@ impl WgpuGlyphAtlas {
             .and_then(|by_char| by_char.get(&c).copied())
     }
 
-    /// Stable raster identity for a visible character. Layout's exact
-    /// font/glyph answer participates directly, so row reuse and atlas lookup
-    /// cannot hit a mask produced for an older fallback binding.
-    pub fn glyph_font_identity_for_char(&self, face: Option<&Face>, c: char) -> u64 {
+    /// Precompute the pass-invariant face raster identity for `face`.
+    /// Scoped to a single frame pass; invalidated automatically whenever frame
+    /// faces or font bindings change.
+    pub(crate) fn cached_face_font_identity(&self, face: Option<&Face>) -> CachedFaceFontIdentity {
+        let base_identity = glyph_font_identity(face);
         let mut hasher = DefaultHasher::new();
-        glyph_font_identity(face).hash(&mut hasher);
-        if let Some(face) = face
-            && let Some(glyph) = self.resolved_glyph_for_char(c, face)
-        {
-            glyph.resolved_font_id.hash(&mut hasher);
-            glyph.glyph_id.hash(&mut hasher);
+        base_identity.hash(&mut hasher);
+        let mut has_char_overrides = false;
+        if let Some(face) = face {
+            has_char_overrides = self
+                .frame_char_fonts
+                .get(&face.id)
+                .is_some_and(|by_char| !by_char.is_empty());
+            if let Some(default_id) = face.default_resolved_font_id
+                && self.frame_fonts.contains_key(&default_id)
+                && self.color_font_ids.contains(&default_id)
+            {
+                hash_foreground(face.foreground).hash(&mut hasher);
+            }
         }
-        // A color raster can resolve palette index 0xFFFF to the text
-        // foreground and is drawn untinted, so faces that differ only in
-        // colour must not share glyph identities.  Mask glyphs are excluded:
-        // their colour is applied when the mask is drawn, so their identities
-        // (and cache hit rates) stay colour-independent.
-        if let Some(face) = face
-            && let Some(font) = self.resolved_font_for_char(c, face)
-            && self.color_font_ids.contains(&font.id)
+        CachedFaceFontIdentity {
+            base_identity,
+            plain_char_identity: hasher.finish(),
+            has_char_overrides,
+        }
+    }
+
+    /// Stable raster identity for a visible character using a pass-local
+    /// [`CachedFaceFontIdentity`]. Produces the exact same `u64` as
+    /// [`Self::glyph_font_identity_for_char`].
+    pub(crate) fn glyph_font_identity_for_char_cached(
+        &self,
+        face: Option<&Face>,
+        cached: CachedFaceFontIdentity,
+        c: char,
+    ) -> u64 {
+        if !cached.has_char_overrides {
+            return cached.plain_char_identity;
+        }
+        let Some(face) = face else {
+            return cached.plain_char_identity;
+        };
+        let Some(glyph) = self.resolved_glyph_for_char(c, face) else {
+            return cached.plain_char_identity;
+        };
+        let mut hasher = DefaultHasher::new();
+        cached.base_identity.hash(&mut hasher);
+        glyph.resolved_font_id.hash(&mut hasher);
+        glyph.glyph_id.hash(&mut hasher);
+        if self.frame_fonts.contains_key(&glyph.resolved_font_id)
+            && self.color_font_ids.contains(&glyph.resolved_font_id)
         {
             hash_foreground(face.foreground).hash(&mut hasher);
         }
         hasher.finish()
+    }
+
+    /// Stable raster identity for a visible character. Layout's exact
+    /// font/glyph answer participates directly, so row reuse and atlas lookup
+    /// cannot hit a mask produced for an older fallback binding.
+    pub fn glyph_font_identity_for_char(&self, face: Option<&Face>, c: char) -> u64 {
+        self.glyph_font_identity_for_char_cached(face, self.cached_face_font_identity(face), c)
     }
 
     pub fn glyph_stream_identity_for_composed(
@@ -2412,7 +2539,7 @@ impl WgpuGlyphAtlas {
         self.resolved_fonts_by_fontdb.clear();
         self.color_font_assets.clear();
         self.color_glyph_rasterizer.clear();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
         self.native_rasterizer.clear();
         self.color_font_ids.clear();
         // A missing/replaced platform font can become available after the
@@ -2536,6 +2663,7 @@ impl WgpuGlyphAtlas {
                                 pixel_data,
                                 pixel_kind,
                                 advance_width: glyph.x_advance * scale,
+                                blend: image.blend,
                             },
                             sampling: neomacs_display_protocol::font::GlyphSampling::Linear,
                         }))
@@ -2560,6 +2688,7 @@ impl WgpuGlyphAtlas {
                                 pixel_data: image.pixel_data,
                                 pixel_kind: image.pixel_kind,
                                 advance_width: glyph.x_advance * scale,
+                                blend: image.blend,
                             },
                             sampling: image.sampling,
                         }))
@@ -3060,14 +3189,17 @@ impl WgpuGlyphAtlas {
                     AlphaMask::BYTES_PER_PIXEL,
                 );
                 let uv = UvRect::from_content_rect(allocation.content_rect, page_size);
-                Ok(AnyAtlasEntry::Alpha(AtlasEntry::new_with_sampling(
-                    page_id,
-                    generation,
-                    allocation.content_rect,
-                    uv,
-                    metrics,
-                    result.sampling,
-                )))
+                Ok(AnyAtlasEntry::Alpha(
+                    AtlasEntry::new_with_sampling_and_blend(
+                        page_id,
+                        generation,
+                        allocation.content_rect,
+                        uv,
+                        metrics,
+                        result.sampling,
+                        result.blend,
+                    ),
+                ))
             }
             RasterizedGlyphPixels::Subpixel { rgba, .. } => {
                 let PageAllocResult {
@@ -3091,14 +3223,17 @@ impl WgpuGlyphAtlas {
                     SubpixelMask::BYTES_PER_PIXEL,
                 );
                 let uv = UvRect::from_content_rect(allocation.content_rect, page_size);
-                Ok(AnyAtlasEntry::Subpixel(AtlasEntry::new_with_sampling(
-                    page_id,
-                    generation,
-                    allocation.content_rect,
-                    uv,
-                    metrics,
-                    result.sampling,
-                )))
+                Ok(AnyAtlasEntry::Subpixel(
+                    AtlasEntry::new_with_sampling_and_blend(
+                        page_id,
+                        generation,
+                        allocation.content_rect,
+                        uv,
+                        metrics,
+                        result.sampling,
+                        result.blend,
+                    ),
+                ))
             }
             RasterizedGlyphPixels::Color { rgba_srgb, .. } => {
                 let PageAllocResult {
@@ -3122,14 +3257,17 @@ impl WgpuGlyphAtlas {
                     ColorRgba::BYTES_PER_PIXEL,
                 );
                 let uv = UvRect::from_content_rect(allocation.content_rect, page_size);
-                Ok(AnyAtlasEntry::Color(AtlasEntry::new_with_sampling(
-                    page_id,
-                    generation,
-                    allocation.content_rect,
-                    uv,
-                    metrics,
-                    result.sampling,
-                )))
+                Ok(AnyAtlasEntry::Color(
+                    AtlasEntry::new_with_sampling_and_blend(
+                        page_id,
+                        generation,
+                        allocation.content_rect,
+                        uv,
+                        metrics,
+                        result.sampling,
+                        result.blend,
+                    ),
+                ))
             }
         }
     }

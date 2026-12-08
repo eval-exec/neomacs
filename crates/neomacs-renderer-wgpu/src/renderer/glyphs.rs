@@ -759,6 +759,7 @@ pub(super) fn coverage_background_color(bg: Color) -> [f32; 4] {
     [bg.r, bg.g, bg.b, bg.a]
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_coverage_vertices(
     glyph_x: f32,
     glyph_y: f32,
@@ -770,6 +771,7 @@ pub(super) fn build_coverage_vertices(
     tex_v_max: f32,
     fg_color: [f32; 4],
     bg_color: [f32; 4],
+    blend_params: [f32; 4],
 ) -> [CoverageGlyphVertex; 6] {
     [
         CoverageGlyphVertex {
@@ -777,36 +779,42 @@ pub(super) fn build_coverage_vertices(
             tex_coords: [tex_u_min, tex_v_min],
             fg_color,
             bg_color,
+            blend_params,
         },
         CoverageGlyphVertex {
             position: [glyph_x + glyph_w, glyph_y],
             tex_coords: [tex_u_max, tex_v_min],
             fg_color,
             bg_color,
+            blend_params,
         },
         CoverageGlyphVertex {
             position: [glyph_x + glyph_w, glyph_y + glyph_h],
             tex_coords: [tex_u_max, tex_v_max],
             fg_color,
             bg_color,
+            blend_params,
         },
         CoverageGlyphVertex {
             position: [glyph_x, glyph_y],
             tex_coords: [tex_u_min, tex_v_min],
             fg_color,
             bg_color,
+            blend_params,
         },
         CoverageGlyphVertex {
             position: [glyph_x + glyph_w, glyph_y + glyph_h],
             tex_coords: [tex_u_max, tex_v_max],
             fg_color,
             bg_color,
+            blend_params,
         },
         CoverageGlyphVertex {
             position: [glyph_x, glyph_y + glyph_h],
             tex_coords: [tex_u_min, tex_v_max],
             fg_color,
             bg_color,
+            blend_params,
         },
     ]
 }

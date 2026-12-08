@@ -7,7 +7,6 @@ pub use neovm_value::error::{
     expect_args, expect_args_range, expect_fixnum, expect_max_args, expect_min_args,
 };
 use neovm_value::hashtab::hash_key_to_visible_value;
-use neovm_value::heap_registry::{HeapRegistryHandle, HeapRegistrySlot};
 use neovm_value::tagged::header::HashTableObj;
 use neovm_value::tagged::value::SymbolMode;
 use neovm_value::value::{HashProbe, HashTableMakeKeyword, ValueKind, VecLikeType};
@@ -652,88 +651,6 @@ pub fn builtin_vconcat_slice(args: &[Value]) -> EvalResult {
 // Hash table operations
 // ===========================================================================
 
-thread_local! {
-    static HASH_TABLE_TEST_ALIASES: HeapRegistrySlot<HashTableTestRegistry> =
-        HeapRegistrySlot::new(HashTableTestRegistry::default());
-}
-
-#[path = "hash_test_detach.rs"]
-mod hash_test_detach;
-pub(crate) use hash_test_detach::detach_hash_table_test_registry;
-
-/// A Context owns this registry and exclusively lends it to its mutator. The
-/// existing thread-local slot selects that owner; it does not own callback
-/// state. Callback accounting belongs to the Context's GC settings cache.
-#[derive(Default)]
-pub(crate) struct HashTableTestRegistry {
-    aliases: HashMap<String, HashTableTestAlias>,
-}
-
-#[derive(Clone)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct HashTableTestAlias {
-    pub(crate) standard_test: Option<HashTableTest>,
-    pub(crate) user_cmp_function: Option<Value>,
-    pub(crate) user_hash_function: Option<Value>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-#[doc(hidden)]
-impl HashTableTestAlias {
-    pub fn user_cmp_function_copied(&self) -> Option<Value> {
-        self.user_cmp_function
-    }
-
-    pub fn user_hash_function_copied(&self) -> Option<Value> {
-        self.user_hash_function
-    }
-}
-
-pub(super) fn reset_collections_thread_locals() {
-    HASH_TABLE_TEST_ALIASES.with(|slot| slot.reset(HashTableTestRegistry::default()));
-}
-
-/// Carrier park: forget the installed hash-table-test registry handle (a
-/// plain store). The World's registry stays alive through its Contexts.
-pub(super) fn park_collections_thread_locals() {
-    HASH_TABLE_TEST_ALIASES.with(HeapRegistrySlot::park);
-}
-
-/// Root the custom comparison/hash closures registered via
-/// `define-hash-table-test`. They live in the Context-owned registry selected by this thread, so
-/// without rooting them the GC sweeps a still-referenced closure and the next
-/// custom-test `gethash`/`puthash` calls a freed function (use-after-free).
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn collect_hash_table_test_registry_gc_roots(
-    registry: &HashTableTestRegistryHandle,
-    group: &mut Vec<Value>,
-) {
-    for alias in registry.borrow().aliases.values() {
-        if let Some(f) = alias.user_cmp_function {
-            group.push(f);
-        }
-        if let Some(f) = alias.user_hash_function {
-            group.push(f);
-        }
-    }
-}
-
-pub(crate) type HashTableTestRegistryHandle = HeapRegistryHandle<HashTableTestRegistry>;
-
-pub(crate) fn current_hash_table_test_registry_handle() -> HashTableTestRegistryHandle {
-    HASH_TABLE_TEST_ALIASES.with(HeapRegistrySlot::current)
-}
-
-pub(crate) fn install_hash_table_test_registry_handle(handle: &HashTableTestRegistryHandle) {
-    HASH_TABLE_TEST_ALIASES.with(|slot| slot.install(handle));
-}
-
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn collect_hash_table_test_alias_gc_roots(group: &mut Vec<Value>) {
-    collect_hash_table_test_registry_gc_roots(&current_hash_table_test_registry_handle(), group);
-}
-
 fn invalid_hash_table_keyword_argument(arg: Value) -> Flow {
     signal(
         "error",
@@ -763,15 +680,6 @@ fn hash_test_from_user_test_pair(
         ("equal", "sxhash-equal") => Some(HashTableTest::Equal),
         _ => None,
     }
-}
-
-fn register_hash_table_test_alias(name: &str, alias: HashTableTestAlias) {
-    HASH_TABLE_TEST_ALIASES.with(|slot| slot.borrow_mut().aliases.insert(name.to_string(), alias));
-}
-
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn lookup_hash_table_test_alias(name: &str) -> Option<HashTableTestAlias> {
-    HASH_TABLE_TEST_ALIASES.with(|slot| slot.borrow().aliases.get(name).cloned())
 }
 
 pub(crate) fn maybe_resize_hash_table_for_insert(
@@ -805,10 +713,26 @@ pub(crate) fn maybe_resize_hash_table_for_insert(
     // each backing collection grow with the entries actually inserted.
 }
 
-#[cfg(any(test, feature = "test-support"))]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_define_hash_table_test(args: Vec<Value>) -> EvalResult {
-    define_hash_table_test_with_symbols(args, SymbolMode::Bare)
+/// Parse a symbol's `'hash-table-test` property according to GNU Emacs 31.1
+/// `get_hash_table_user_test` (`src/fns.c:5686-5693`):
+///   `CONSP (prop) && CONSP (XCDR (prop))` -> `(equal_fn, hash_fn)`.
+pub(crate) fn parse_hash_table_test_plist_pair(
+    prop: Value,
+    mode: SymbolMode,
+) -> Option<(HashTableTest, Value, Value)> {
+    if !prop.is_cons() {
+        return None;
+    }
+    let tail = prop.cons_cdr();
+    if !tail.is_cons() {
+        return None;
+    }
+    let cmp_fn = prop.cons_car();
+    let hash_fn = tail.cons_car();
+    let storage_test = hash_test_from_user_test_pair(&cmp_fn, &hash_fn, mode)
+        .or_else(|| hash_test_from_designator(&cmp_fn, mode))
+        .unwrap_or(HashTableTest::Equal);
+    Some((storage_test, cmp_fn, hash_fn))
 }
 
 #[doc(hidden)]
@@ -816,32 +740,11 @@ pub fn builtin_define_hash_table_test_in_state(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    define_hash_table_test_with_symbols(args, eval.symbol_mode())
-}
-
-fn define_hash_table_test_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
     expect_args("define-hash-table-test", &args, 3)?;
-    let Some(alias_name) = args[0].as_symbol_name(mode) else {
-        return Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("symbolp"), args[0]],
-        ));
-    };
-    let standard_test = hash_test_from_user_test_pair(&args[1], &args[2], mode)
-        .or_else(|| hash_test_from_designator(&args[1], mode));
-    // GNU chooses built-in tests only from make-hash-table's :test NAME.
-    // A custom NAME always retains both callbacks, even when its comparison
-    // designator is eq, eql, or equal. Keep the storage-test classification;
-    // user callbacks select the Lisp path independently of that classification.
-    register_hash_table_test_alias(
-        alias_name,
-        HashTableTestAlias {
-            standard_test,
-            user_cmp_function: Some(args[1]),
-            user_hash_function: Some(args[2]),
-        },
-    );
-    Ok(Value::list(vec![args[1], args[2]]))
+    // Match GNU Emacs 31.1 `Fdefine_hash_table_test` (`src/fns.c:5983-5986`):
+    //   return Fput (name, Qhash_table_test, list2 (test, hash));
+    let pair = Value::list(vec![args[1], args[2]]);
+    super::symbols::builtin_put_3(eval, args[0], Value::symbol("hash-table-test"), pair)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -858,10 +761,18 @@ pub fn builtin_make_hash_table_in_state(
     eval: &mut super::eval::Context,
     args: &[Value],
 ) -> EvalResult {
-    make_hash_table_with_symbols(args, eval.symbol_mode())
+    make_hash_table_impl(Some(eval), args, eval.symbol_mode())
 }
 
 fn make_hash_table_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult {
+    make_hash_table_impl(None, args, mode)
+}
+
+fn make_hash_table_impl(
+    eval: Option<&super::eval::Context>,
+    args: &[Value],
+    mode: SymbolMode,
+) -> EvalResult {
     if !args.len().is_multiple_of(2) {
         return Err(signal(
             "error",
@@ -892,30 +803,42 @@ fn make_hash_table_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult 
         }
     }
 
-    let (test, test_name) = match test_arg.kind() {
-        ValueKind::Nil => (HashTableTest::Eql, None),
+    let (test, test_name, user_cmp_function, user_hash_function) = match test_arg.kind() {
+        ValueKind::Nil => (HashTableTest::Eql, None, None, None),
         _ => {
-            let Some(name) = test_arg.as_symbol_name(mode) else {
+            let Some(sym_id) = test_arg.as_symbol_id(mode) else {
                 return Err(signal(
                     LispCondition::WrongTypeArgument,
                     vec![Value::symbol("symbolp"), test_arg],
                 ));
             };
-            let test = match HashTableTest::from_symbol_name(name) {
-                Some(test) if test_arg.as_symbol_id(mode) == Some(intern(test.name())) => test,
-                _ => {
-                    if let Some(alias) = lookup_hash_table_test_alias(name) {
-                        alias.standard_test.unwrap_or(HashTableTest::Equal)
-                    } else {
-                        return Err(signal(
-                            "error",
-                            vec![Value::string("Invalid hash table test"), test_arg],
-                        ));
-                    }
-                }
-            };
-            let test_name = test_arg.as_symbol_id(mode);
-            (test, test_name)
+            if sym_id == intern("eq") {
+                (HashTableTest::Eq, Some(sym_id), None, None)
+            } else if sym_id == intern("eql") {
+                (HashTableTest::Eql, Some(sym_id), None, None)
+            } else if sym_id == intern("equal") {
+                (HashTableTest::Equal, Some(sym_id), None, None)
+            } else if let Some(eval) = eval {
+                let (_, prop) = super::symbols::symbol_property_get(
+                    eval,
+                    test_arg,
+                    Value::symbol("hash-table-test"),
+                )?;
+                let Some((storage_test, cmp_fn, hash_fn)) =
+                    parse_hash_table_test_plist_pair(prop.unwrap_or(Value::NIL), mode)
+                else {
+                    return Err(signal(
+                        "error",
+                        vec![Value::string("Invalid hash table test"), test_arg],
+                    ));
+                };
+                (storage_test, Some(sym_id), Some(cmp_fn), Some(hash_fn))
+            } else {
+                return Err(signal(
+                    "error",
+                    vec![Value::string("Invalid hash table test"), test_arg],
+                ));
+            }
         }
     };
 
@@ -948,14 +871,8 @@ fn make_hash_table_with_symbols(args: &[Value], mode: SymbolMode) -> EvalResult 
     if table.is_hash_table() {
         let _ = table.with_hash_table_mut(|ht| {
             ht.test_name = test_name;
-            if let Some(name_id) = test_name
-                && !HashTableTest::from_symbol_name(resolve_sym(name_id))
-                    .is_some_and(|test| name_id == intern(test.name()))
-                && let Some(alias) = lookup_hash_table_test_alias(resolve_sym(name_id))
-            {
-                ht.user_cmp_function = alias.user_cmp_function;
-                ht.user_hash_function = alias.user_hash_function;
-            }
+            ht.user_cmp_function = user_cmp_function;
+            ht.user_hash_function = user_hash_function;
         });
     }
     Ok(table)
@@ -2156,22 +2073,9 @@ pub(crate) fn plist_member_eq_swp(args: Vec<Value>, symbols_with_pos_enabled: bo
 mod aset_string_in_place_test;
 
 #[cfg(test)]
-#[path = "tests/gc_tls_collections_test.rs"]
-mod gc_tls_ownership_tests;
-
-#[cfg(test)]
 #[path = "tests/vector_storage_test.rs"]
 mod vector_storage_tests;
 
 #[cfg(test)]
 #[path = "tests/positioned_builtin_classes_test.rs"]
 mod positioned_builtin_classes_tests;
-
-/// Debug-only carrier TLS fingerprint for this module's classified records.
-#[cfg(debug_assertions)]
-pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
-    neovm_value::tls_fingerprint::mix(
-        h,
-        HASH_TABLE_TEST_ALIASES.with(|slot| slot.installed_heap_identity().unwrap_or(0) as u64),
-    );
-}

@@ -68,6 +68,9 @@ pub(crate) struct OracleSandbox {
     result_normalization: ResultNormalization,
     form_zygote_profile: ZygoteProfile,
     extra_env: Vec<(OsString, OsString)>,
+    /// Address space this case's GNU process needs beyond the shared default
+    /// cap (see `common::oracle_mem_limit_bytes`).  `None` keeps the default.
+    oracle_address_space_floor_mb: Option<u64>,
 }
 
 /// Text-property policy applied to the value returned by an oracle form.
@@ -178,7 +181,23 @@ impl OracleSandbox {
             result_normalization: ResultNormalization::Exact,
             form_zygote_profile,
             extra_env: Vec::new(),
+            oracle_address_space_floor_mb: None,
         })
+    }
+
+    /// Raise this case's GNU address-space cap to at least `mb` MiB.
+    ///
+    /// For a form whose GNU evaluation legitimately allocates more than the
+    /// shared default cap allows, such as a multi-hundred-megabyte string.
+    /// The effective cap is the larger of `mb` and `NEOVM_ORACLE_MEM_LIMIT_MB`
+    /// (or its default), so the runaway guard stays in place for every case.
+    pub(crate) fn with_oracle_address_space_floor_mb(mut self, mb: u64) -> Self {
+        self.oracle_address_space_floor_mb = Some(mb);
+        self
+    }
+
+    pub(crate) fn oracle_address_space_floor_mb(&self) -> Option<u64> {
+        self.oracle_address_space_floor_mb
     }
 
     /// Mark the load root as supplied by the probe itself (a fixture or

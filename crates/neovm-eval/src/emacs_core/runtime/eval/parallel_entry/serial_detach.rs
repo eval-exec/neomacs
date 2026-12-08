@@ -257,24 +257,86 @@ impl DetachedOwner {
     }
 }
 
+/// How a detached parallel owner resolves one of the three quit-affecting
+/// special variables (`inhibit-quit`, `quit-flag`, `throw-on-input`).
+///
+/// Matches GNU per-thread `specbind` vs global `setq` semantics:
+/// - [`Self::Local`] preserves a per-thread `let` or buffer-local binding
+///   captured when the owner detached (immune to Main's global `setq`).
+/// - [`Self::Global`] inherits the global symbol value, loaded with `Acquire`
+///   from the interim `QuitRequest::global_quit_flags` mirror on every
+///   detached poll (so a global `setq`/`set-default` on Main is observed on
+///   the very next poll, without requiring a reattach).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum QuitFlagBinding {
+    #[default]
+    Global,
+    Local(bool),
+}
+
+impl QuitFlagBinding {
+    #[inline(always)]
+    pub(crate) fn resolve(self, global: bool) -> bool {
+        match self {
+            Self::Global => global,
+            Self::Local(local) => local,
+        }
+    }
+}
+
 /// The World variables a detached owner consults, as of its last detach.
 /// Every detach mints one: [`Context::detach_serial_owner`] and
 /// [`Context::detach_serial_owner_for_collect`] take it while the owner is
 /// still attached, before anything is parked. So between tickets an owner
 /// never reads the World's forwarded cells, which Main may be writing.
 /// VmExec's `CallEnv` is the same contract for its engine.
+///
+/// Refresh contract (Step 11 P2a Condition 2):
+/// - `debug_on_next_call` and the `Local` vs `Global` classification of
+///   `inhibit_quit`, `raw_quit_flag`, and `throw_on_input` are refreshed on
+///   every reattach -> detach transition.
+/// - Any binding classified as [`QuitFlagBinding::Global`] observes Main's
+///   global `setq`/`set-default` on the VERY NEXT detached poll via
+///   `QuitRequest::load_global_quit_flags` (`Acquire`, interim until Step 6a).
+/// - Any binding classified as [`QuitFlagBinding::Local`] stays pinned to this
+///   owner's per-thread `let` / buffer-local value while detached.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[must_use = "a detach's snapshot is what the detached owner may read; dropping it reads stale World state"]
 pub(crate) struct DetachedSnapshot {
     /// `debug-on-next-call` (GNU `Bcall` tests it, bytecode.c:795-799): an
     /// armed flag steers a `Call` onto the ticket path.
     pub(crate) debug_on_next_call: bool,
+    /// Effective `inhibit-quit` binding classification at detach.
+    pub(crate) inhibit_quit: QuitFlagBinding,
+    /// Effective raw `quit-flag` binding classification at detach.
+    pub(crate) raw_quit_flag: QuitFlagBinding,
+    /// Effective `throw-on-input` binding classification at detach.
+    pub(crate) throw_on_input: QuitFlagBinding,
 }
 
 impl DetachedSnapshot {
     fn take(ev: &Context) -> Self {
+        ev.sync_global_quit_flags_to_request();
+        let inhibit_quit = if ev.has_local_binding_for_quit_symbol(ev.inhibit_quit_symbol) {
+            QuitFlagBinding::Local(ev.is_inhibit_quit_live())
+        } else {
+            QuitFlagBinding::Global
+        };
+        let raw_quit_flag = if ev.has_local_binding_for_quit_symbol(ev.quit_flag_symbol) {
+            QuitFlagBinding::Local(!ev.raw_quit_flag_value().is_nil())
+        } else {
+            QuitFlagBinding::Global
+        };
+        let throw_on_input = if ev.has_local_binding_for_quit_symbol(ev.throw_on_input_symbol) {
+            QuitFlagBinding::Local(!ev.variable_value_or_nil(ev.throw_on_input_symbol).is_nil())
+        } else {
+            QuitFlagBinding::Global
+        };
         Self {
             debug_on_next_call: ev.obarray.debug_on_next_call_armed_fast(),
+            inhibit_quit,
+            raw_quit_flag,
+            throw_on_input,
         }
     }
 }

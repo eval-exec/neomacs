@@ -115,6 +115,15 @@ macro_rules! impl_physical_text_backend {
                 <$backend>::insert_measured_emacs_bytes(self, pos, bytes, extent);
             }
 
+            fn insert_measured_raw_unibyte_bytes(
+                &mut self,
+                pos: EmacsBytePos,
+                bytes: &[u8],
+                extent: TextExtent,
+            ) {
+                <$backend>::insert_measured_raw_unibyte_bytes(self, pos, bytes, extent);
+            }
+
             fn delete_measured_range(&mut self, range: TextEditRange) {
                 <$backend>::delete_measured_range(self, range);
             }
@@ -171,6 +180,12 @@ pub(super) trait PhysicalTextBackend: fmt::Display {
     where
         F: FnOnce(&[u8]) -> R;
     fn insert_measured_emacs_bytes(&mut self, pos: EmacsBytePos, bytes: &[u8], extent: TextExtent);
+    fn insert_measured_raw_unibyte_bytes(
+        &mut self,
+        pos: EmacsBytePos,
+        bytes: &[u8],
+        extent: TextExtent,
+    );
     fn delete_measured_range(&mut self, range: TextEditRange);
     fn replace_measured_range(&mut self, replacement: TextReplacement, bytes: &[u8]);
     fn replace_same_len_measured_range(&mut self, replacement: TextReplacement, bytes: &[u8]);

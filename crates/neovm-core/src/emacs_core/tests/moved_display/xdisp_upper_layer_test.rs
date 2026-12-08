@@ -424,11 +424,16 @@ fn line_pixel_height_on_a_gui_frame_uses_the_height_of_the_row_at_point() {
 
 #[test]
 fn line_pixel_height_ignores_rows_laid_out_for_an_older_point() {
+    use crate::window::{WindowLayoutQuery, WindowLayoutQueryOutcome, WindowLayoutQueryScope};
+    use std::sync::{Arc, Mutex};
+
     crate::test_utils::init_test_tracing();
     let (mut ev, fid, wid, buf) = line_pixel_height_gui_context("a\nb\n", 3);
-    // The rows were laid out with point at 1.  `goto-char` then moves only
-    // the buffer's point, not the window's point marker.
-    ev.eval_str("(goto-char 1)").unwrap();
+    // The rows were laid out with point at 1 while `display-line-numbers` is
+    // active.  `goto-char` then moves only the buffer's point, not the
+    // window's point marker.
+    ev.eval_str("(progn (setq display-line-numbers t) (goto-char 1))")
+        .unwrap();
     commit_line_pixel_height_snapshot(&mut ev, fid, wid, buf);
     ev.eval_str("(goto-char 3)").unwrap();
 
@@ -437,6 +442,117 @@ fn line_pixel_height_ignores_rows_laid_out_for_an_older_point() {
     // frame's line height, not the stale row's 30.
     let result = builtin_line_pixel_height(&mut ev, &[]).unwrap();
     assert_eq!(result, Value::fixnum(14));
+
+    // With a layout frontend installed, rejection must trigger a fresh Rows
+    // query starting at the new point's line (pos 3) and return that fresh
+    // layout's height rather than the stale point-1 row (30).
+    let queried_starts = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&queried_starts);
+    ev.install_window_layout_query(move |_, _, _, scope| {
+        let WindowLayoutQueryScope::Rows { start, .. } = scope else {
+            panic!("line-pixel-height must lay out rows at point's line, got {scope:?}");
+        };
+        seen.lock().unwrap().push(start.as_i64());
+        let snapshot = crate::window::WindowDisplaySnapshot {
+            window_id: wid,
+            rows: vec![line_pixel_height_row(0, 0, 22, 3, 4)],
+            ..Default::default()
+        };
+        WindowLayoutQueryOutcome::Ready(WindowLayoutQuery::new(start, Some(snapshot)))
+    })
+    .expect("install layout-query handler");
+
+    let refreshed = builtin_line_pixel_height(&mut ev, &[]).unwrap();
+    assert_eq!(
+        *queried_starts.lock().unwrap(),
+        vec![3],
+        "stale point-1 rows under display-line-numbers must query a fresh layout at point 3"
+    );
+    assert_eq!(
+        refreshed,
+        Value::fixnum(22),
+        "answer must match the fresh layout at point 3, not stale 30"
+    );
+    drop(ev);
+
+    // Compare against a fresh layout with no stale cache at point 3.
+    let (mut fresh_ev, _fresh_fid, fresh_wid, _fresh_buf) =
+        line_pixel_height_gui_context("a\nb\n", 3);
+    fresh_ev.eval_str("(setq display-line-numbers t)").unwrap();
+    fresh_ev
+        .install_window_layout_query(move |_, _, _, scope| {
+            let WindowLayoutQueryScope::Rows { start, .. } = scope else {
+                panic!("expected Rows query, got {scope:?}");
+            };
+            let snapshot = crate::window::WindowDisplaySnapshot {
+                window_id: fresh_wid,
+                rows: vec![line_pixel_height_row(0, 0, 22, 3, 4)],
+                ..Default::default()
+            };
+            WindowLayoutQueryOutcome::Ready(WindowLayoutQuery::new(start, Some(snapshot)))
+        })
+        .expect("install fresh layout-query handler");
+    assert_eq!(
+        refreshed,
+        builtin_line_pixel_height(&mut fresh_ev, &[]).unwrap(),
+        "rejected stale-row path must agree with a fresh layout at point 3"
+    );
+}
+
+#[test]
+fn line_pixel_height_reuses_rows_across_bare_point_move_without_point_dependent_display() {
+    use crate::window::WindowLayoutQueryOutcome;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    crate::test_utils::init_test_tracing();
+    let (mut ev, fid, wid, buf) = line_pixel_height_gui_context("a\nb\n", 3);
+    ev.eval_str("(goto-char 1)").unwrap();
+    commit_line_pixel_height_snapshot(&mut ev, fid, wid, buf);
+    ev.eval_str("(goto-char 3)").unwrap();
+
+    // Strict freshness must reject the point change (1 -> 3), proving reuse
+    // happens specifically through the point-ignoring viewport gate.
+    assert!(
+        ev.fresh_window_display_snapshot(fid, wid, buf).is_none(),
+        "live buffer point move must invalidate strict snapshot freshness"
+    );
+
+    let layout_queries = Rc::new(Cell::new(0usize));
+    let observed = Rc::clone(&layout_queries);
+    ev.install_window_layout_query(move |_, _, _, _| {
+        observed.set(observed.get() + 1);
+        WindowLayoutQueryOutcome::Unavailable
+    })
+    .expect("install layout-query counter");
+
+    // Without point-dependent display, a bare point move preserves the row
+    // height (`#840`) without re-running layout.
+    let reused = builtin_line_pixel_height(&mut ev, &[]).unwrap();
+    assert_eq!(
+        layout_queries.get(),
+        0,
+        "point-independent bare move must reuse retained rows without querying layout"
+    );
+    assert_eq!(reused, Value::fixnum(30));
+    drop(ev);
+
+    // Confirm the reused height matches a fresh snapshot laid out at point 3
+    // (GNU's fresh measurement of the same point-independent row).
+    let (mut fresh_ev, fresh_fid, fresh_wid, fresh_buf) =
+        line_pixel_height_gui_context("a\nb\n", 3);
+    commit_line_pixel_height_snapshot(&mut fresh_ev, fresh_fid, fresh_wid, fresh_buf);
+    assert!(
+        fresh_ev
+            .fresh_window_display_snapshot(fresh_fid, fresh_wid, fresh_buf)
+            .is_some(),
+        "control snapshot laid out directly at point 3 must be strictly fresh"
+    );
+    assert_eq!(
+        reused,
+        builtin_line_pixel_height(&mut fresh_ev, &[]).unwrap(),
+        "reused height must match fresh layout at point 3"
+    );
 }
 
 #[test]
@@ -986,6 +1102,16 @@ fn posn_at_point_requeries_warm_rows_after_face_overlay_height_changes_or_moves(
             .create_frame("overlay-row-query", 160, 96, buffer);
         let window = eval.frame_manager().get(frame).unwrap().selected_window;
         eval.frame_manager_mut().get_mut(frame).unwrap().initial = false;
+        // Disable chrome lines so the point-only retention check tests body
+        // row freshness rather than chrome point-dependency (mirrors
+        // `assert_point_only_warm_query_reuse_with_face_setup`).
+        eval.eval_str(
+            "(progn
+               (set-default 'mode-line-format nil)
+               (set-default 'header-line-format nil)
+               (set-default 'tab-line-format nil))",
+        )
+        .unwrap();
         eval.eval_str(setup).unwrap();
         let buffer_modiff = eval.edit.buffers.get(buffer).unwrap().modified_tick();
         let overlay_modiff = eval
@@ -1057,6 +1183,11 @@ fn posn_at_point_requeries_warm_rows_after_face_overlay_height_changes_or_moves(
         );
         assert_eq!(calls.get(), 0, "unchanged warm rows must answer directly");
         eval.eval_str("(goto-char 1)").unwrap();
+        assert!(
+            eval.fresh_window_display_snapshot(frame, window, buffer)
+                .is_none(),
+            "live buffer point move must bypass strict freshness and test point-ignoring reuse"
+        );
         assert_eq!(
             query(&mut eval),
             Value::cons(Value::fixnum(0), Value::fixnum(16))
@@ -1076,6 +1207,102 @@ fn posn_at_point_requeries_warm_rows_after_face_overlay_height_changes_or_moves(
         );
         assert_eq!(calls.get(), 1, "stale rows must query layout: {mutation}");
     }
+}
+
+#[test]
+fn posn_at_point_requeries_warm_rows_after_point_move_with_default_mode_line() {
+    use crate::window::{WindowLayoutQuery, WindowLayoutQueryOutcome, WindowLayoutQueryScope};
+
+    let mut eval = interactive_context(crate::test_utils::new_context);
+    let buffer = eval.edit.buffers.current_buffer().unwrap().id();
+    eval.edit.buffers.get_mut(buffer).unwrap().insert("a\nb\n");
+    let frame =
+        eval.frame_manager_mut()
+            .create_frame("default-mode-line-row-query", 160, 96, buffer);
+    let window = eval.frame_manager().get(frame).unwrap().selected_window;
+    eval.frame_manager_mut().get_mut(frame).unwrap().initial = false;
+    let buffer_modiff = eval.edit.buffers.get(buffer).unwrap().modified_tick();
+    let freshness = eval
+        .window_display_snapshot_freshness(frame, window, buffer)
+        .unwrap();
+    let snapshot = |y| crate::window::WindowDisplaySnapshot {
+        window_id: window,
+        points: vec![crate::window::DisplayPointSnapshot {
+            role: crate::window::DisplayPointRole::Glyph,
+            buffer_pos: LispCharPos1::new(3),
+            x: 0,
+            y,
+            width: 8,
+            height: 16,
+            row: 1,
+            col: 0,
+        }],
+        rows: vec![crate::window::DisplayRowSnapshot {
+            row: 1,
+            y,
+            height: 16,
+            start_buffer_pos: Some(LispCharPos1::new(3)),
+            end_buffer_pos: Some(LispCharPos1::new(4)),
+            ..Default::default()
+        }],
+        buffer_modiff: Some(buffer_modiff),
+        ..Default::default()
+    };
+    let mut warm = snapshot(16);
+    warm.layout_freshness = Some(freshness);
+    neovm_display::test_support::authority::commit_redisplay_cache_for_test(
+        eval.frame_manager_mut().get_mut(frame).unwrap(),
+        vec![warm],
+    );
+    let refreshed = snapshot(32);
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let observed = calls.clone();
+    eval.install_window_layout_query(move |_, fid, wid, scope| {
+        assert_eq!((fid, wid), (frame, window));
+        assert_eq!(
+            scope,
+            WindowLayoutQueryScope::Position {
+                target: LispCharPos1::new(3),
+            }
+        );
+        observed.set(observed.get() + 1);
+        WindowLayoutQueryOutcome::Ready(WindowLayoutQuery::new(
+            LispCharPos1::ONE,
+            Some(refreshed.clone()),
+        ))
+    })
+    .expect("install the layout-query handler");
+    let query = |eval: &mut Context| {
+        builtin_posn_at_point(eval, vec![Value::fixnum(3), Value::make_window(window.0)])
+            .unwrap()
+            .cons_cdr()
+            .cons_cdr()
+            .cons_car()
+    };
+    assert_eq!(
+        query(&mut eval),
+        Value::cons(Value::fixnum(0), Value::fixnum(16))
+    );
+    assert_eq!(calls.get(), 0, "unchanged warm rows must answer directly");
+
+    // Moving only the selected window's buffer point with the default non-nil
+    // `mode-line-format` must reject warm rows and requery (matching GNU
+    // `pos_visible_p` chrome re-evaluation, src/xdisp.c:1732-1770).
+    eval.eval_str("(goto-char 1)").unwrap();
+    assert!(
+        eval.fresh_window_display_snapshot(frame, window, buffer)
+            .is_none(),
+        "live buffer point move must invalidate strict snapshot freshness"
+    );
+    assert_eq!(
+        query(&mut eval),
+        Value::cons(Value::fixnum(0), Value::fixnum(32))
+    );
+    assert_eq!(
+        calls.get(),
+        1,
+        "default mode-line chrome must reject warm rows and requery on point move"
+    );
 }
 
 #[test]
@@ -1199,6 +1426,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_rows() {
                         start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
                         end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
                         end_source: Default::default(),
+                        leading_skip: Default::default(),
                         fringe: Default::default(),
                     },
                     crate::window::DisplayRowSnapshot {
@@ -1214,6 +1442,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_rows() {
                         start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(40)),
                         end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(40)),
                         end_source: Default::default(),
+                        leading_skip: Default::default(),
                         fringe: Default::default(),
                     },
                     crate::window::DisplayRowSnapshot {
@@ -1229,6 +1458,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_rows() {
                         start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(80)),
                         end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(80)),
                         end_source: Default::default(),
+                        leading_skip: Default::default(),
                         fringe: Default::default(),
                     },
                 ],
@@ -1322,6 +1552,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_goal_column() {
                         start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
                         end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
                         end_source: Default::default(),
+                        leading_skip: Default::default(),
                         fringe: Default::default(),
                     },
                     crate::window::DisplayRowSnapshot {
@@ -1337,6 +1568,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_goal_column() {
                         start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(40)),
                         end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(45)),
                         end_source: Default::default(),
+                        leading_skip: Default::default(),
                         fringe: Default::default(),
                     },
                 ],
@@ -1412,6 +1644,7 @@ fn test_vertical_motion_goal_column_past_row_end_lands_on_the_row_end_like_gnu()
                     start_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(1)),
                     end_buffer_pos: Some(neovm_edit::buffer::LispCharPos1::new(12)),
                     end_source: Default::default(),
+                    leading_skip: Default::default(),
                     fringe: Default::default(),
                 }],
                 ..crate::window::WindowDisplaySnapshot::default()

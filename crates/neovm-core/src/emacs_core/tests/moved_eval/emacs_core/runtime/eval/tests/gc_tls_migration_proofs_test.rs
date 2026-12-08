@@ -76,7 +76,6 @@ fn registry_roots(ctx: &Context) -> Vec<Value> {
     ctx.collect_ccl_registry_gc_roots_for_test(&mut roots);
     ctx.collect_charset_registry_gc_roots_for_test(&mut roots);
     ctx.collect_font_registry_gc_roots_for_test(&mut roots);
-    ctx.collect_hash_table_test_registry_gc_roots_for_test(&mut roots);
     ctx.collect_in_flight_registry_gc_roots_for_test(&mut roots);
     roots
 }
@@ -109,9 +108,6 @@ fn gc_tls_ownership_context_registries_survive_owner_collection_and_reactivation
          (lambda (a b) (eq a b)) (lambda (a) 1))",
     )
     .unwrap();
-    let hash_alias = builtins::lookup_hash_table_test_alias("gc-tls-roundtrip-custom").unwrap();
-    let comparator = hash_alias.user_cmp_function_copied().unwrap();
-    let hasher = hash_alias.user_hash_function_copied().unwrap();
     let error = ctx
         .eval_str("(signal 'error (list (vector 73)))")
         .expect_err("retain a public error on the source thread during migration");
@@ -124,8 +120,6 @@ fn gc_tls_ownership_context_registries_survive_owner_collection_and_reactivation
         map.bits(),
         charset_payload.bits(),
         family.bits(),
-        comparator.bits(),
-        hasher.bits(),
         error_payload.bits(),
     ];
     let roots = registry_roots(&ctx);

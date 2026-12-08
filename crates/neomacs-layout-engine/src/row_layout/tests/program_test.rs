@@ -6,6 +6,7 @@ use crate::neovm_bridge::ResolvedFace;
 fn geometry(width: f32) -> RowProgramGeometry {
     RowProgramGeometry {
         inherited_line_spacing: 0.0,
+        overline_margin: crate::types::OverlineMargin::GNU_DEFAULT,
         character_wrap: false,
         word_wrap: false,
         word_wrap_policy: Default::default(),
@@ -127,6 +128,7 @@ fn assert_captured_newline_matches_canonical_width(
             20.0,
             GlyphAdvanceQuantization::PreserveLogicalPixels,
             mode,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         );
         // No glyph shaping or native service is needed for an empty line.
         // GNU still appends a face-font space to size its newline cursor.
@@ -358,6 +360,7 @@ fn complete_row_program_uses_exact_captured_fonts_on_worker() {
         8.0,
         GlyphAdvanceQuantization::PreserveLogicalPixels,
         DisplayRowMeasurementMode::ConcreteFont,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let geometry = geometry(2000.0);
     let inputs = items();
@@ -692,6 +695,7 @@ fn contextual_gui_resume_requires_its_native_font_authority() {
         8.0,
         GlyphAdvanceQuantization::PreserveLogicalPixels,
         DisplayRowMeasurementMode::ConcreteFont,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let captured = RowProgram::capture(
         geometry.clone(),
@@ -711,6 +715,7 @@ fn contextual_gui_resume_requires_its_native_font_authority() {
         8.0,
         GlyphAdvanceQuantization::PreserveLogicalPixels,
         DisplayRowMeasurementMode::LogicalCells,
+        crate::types::OverlineMargin::GNU_DEFAULT,
     );
     let captured =
         RowProgram::capture(geometry, inputs, faces.clone(), &mut terminal, limits()).unwrap();

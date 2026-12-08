@@ -172,15 +172,7 @@ impl RenderApp {
             }
             WindowCommand::SetFrameWindowTitle { frame, title } => {
                 let emacs_frame_id = frame.raw_id();
-                if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
-                    window_state.set_title(title);
-                } else if self.frame_windows.is_primary_frame_id(emacs_frame_id) {
-                    self.frame_windows
-                        .primary_window_mut()
-                        .expect("primary window state")
-                        .chrome_mut()
-                        .title = title;
-                } else {
+                if !self.frame_windows.set_title(emacs_frame_id, title) {
                     tracing::warn!(
                         "SetFrameWindowTitle requested for unknown frame_id=0x{:x}",
                         emacs_frame_id

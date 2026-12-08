@@ -39,6 +39,7 @@ pub enum Token {
     DecorationProperty(DecorationProperty),
     WidthPair,
     InlineBitmap,
+    DottedTail,
     End,
     Reference(usize),
 }

@@ -40,3 +40,43 @@ fn named_generic_family_constructor_refuses_a_missing_proportional_face() {
         Err(TestFontCatalogError::MissingSans(_))
     ));
 }
+
+#[test]
+fn standard_catalog_opens_primary_entity_and_matches_table_fallback() {
+    let catalog = standard_catalog();
+    let metrics_service = catalog.metrics_service();
+    let query = crate::font::resolver::FontEntityQuery::new(Some(
+        FontFamilyName::new("Noto Sans Mono").unwrap(),
+    ));
+    let opened_16 = metrics_service
+        .open_font_entity(&query, 16)
+        .expect("standard catalog must open primary font at 16px");
+    let opened_2 = metrics_service
+        .open_font_entity(&query, 2)
+        .expect("standard catalog must open primary font at 2px");
+    assert!(opened_16.metrics.ascent + opened_16.metrics.descent > 0);
+    assert!(opened_2.metrics.ascent + opened_2.metrics.descent > 0);
+    assert!(
+        opened_2.metrics.height < opened_16.metrics.height,
+        "2px height ({}) must be smaller than 16px height ({})",
+        opened_2.metrics.height,
+        opened_16.metrics.height
+    );
+
+    let table_16 = super::super::font_px_metrics_from_outline_asset(
+        &opened_16.entity.matched.asset,
+        16.0,
+        &opened_16.entity.matched.identity.variation_coords,
+    )
+    .expect("outline asset table fallback must succeed at 16px");
+    let table_2 = super::super::font_px_metrics_from_outline_asset(
+        &opened_2.entity.matched.asset,
+        2.0,
+        &opened_2.entity.matched.identity.variation_coords,
+    )
+    .expect("outline asset table fallback must succeed at 2px");
+    assert!(table_16.height > table_2.height);
+    assert!(table_16.space_width > 0);
+    assert!(table_16.max_width >= table_16.space_width);
+    assert!(table_16.average_width > 0);
+}

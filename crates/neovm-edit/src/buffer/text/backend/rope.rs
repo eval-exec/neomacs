@@ -378,6 +378,43 @@ impl RopeTextBackend {
         self.root = self.merge_adjacent(merged, right);
     }
 
+    pub(in crate::buffer) fn insert_measured_raw_unibyte_bytes(
+        &mut self,
+        pos: EmacsBytePos,
+        bytes: &[u8],
+        extent: TextExtent,
+    ) {
+        let byte_pos = pos;
+        let pos = byte_pos.get();
+        assert!(
+            pos <= self.len(),
+            "insert_emacs_bytes_both: position {pos} out of range (len {})",
+            self.len()
+        );
+        if bytes.is_empty() {
+            return;
+        }
+        debug_assert_eq!(
+            extent.emacs_bytes().get(),
+            bytes.len(),
+            "insert_emacs_bytes_both: caller-supplied byte count mismatches actual"
+        );
+        debug_assert_eq!(
+            extent.chars(),
+            emacs_char_count_bytes(bytes, false),
+            "insert_emacs_bytes_both: caller-supplied nchars mismatches actual"
+        );
+        self.emacs_byte_pos_to_char_pos(byte_pos);
+
+        // Keep raw-unibyte probe chunks uncoalesced with multibyte neighbors
+        // so chunk char counts preserve GNU `insert_1_both` additive accounting.
+        let insertion = self.tree_for_raw_unibyte_bytes(bytes);
+        let root = self.root.take();
+        let (left, right) = self.split_at_byte(root, pos);
+        let merged = Self::merge(left, insertion);
+        self.root = Self::merge(merged, right);
+    }
+
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(in crate::buffer) fn delete_measured_range(&mut self, range: TextEditRange) {
         let start = range.byte_start().get();
@@ -537,6 +574,19 @@ impl RopeTextBackend {
         tree
     }
 
+    fn tree_for_raw_unibyte_bytes(&mut self, bytes: &[u8]) -> Option<Box<RopeNode>> {
+        let mut tree = None;
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let take = split_leaf_len(rest, false).get();
+            let chunk = RopeChunk::new(rest[..take].to_vec(), false);
+            let node = Some(RopeNode::new(chunk, self.next_priority()));
+            tree = Self::merge(tree, node);
+            rest = &rest[take..];
+        }
+        tree
+    }
+
     fn next_priority(&mut self) -> TreapPriority {
         self.next_node_serial.next_priority()
     }
@@ -659,7 +709,10 @@ impl RopeTextBackend {
         }
 
         let after_left = byte_pos - left.emacs_bytes_usize();
-        if after_left <= node.chunk.len_usize() {
+        if after_left == node.chunk.len_usize() {
+            return left.chars_usize() + node.chunk.char_len_usize();
+        }
+        if after_left < node.chunk.len_usize() {
             return left.chars_usize() + self.chunk_byte_to_char(&node.chunk, after_left);
         }
 

@@ -82,6 +82,20 @@ impl<T> HeapRegistryHandle<T> {
         self.registry.borrow()
     }
 
+    /// Borrow the registry for GC root enumeration, failing closed with an
+    /// immediate process abort naming `registry_name` if a `RefMut` is active
+    /// rather than unwinding through a stopped collection.
+    #[inline]
+    #[doc(hidden)]
+    pub fn borrow_for_gc(&self, registry_name: &'static str) -> Ref<'_, T> {
+        self.registry.try_borrow().unwrap_or_else(|_| {
+            eprintln!(
+                "FATAL: GC root trace encountered active RefMut on shared registry `{registry_name}`"
+            );
+            std::process::abort();
+        })
+    }
+
     #[inline]
     #[doc(hidden)]
     pub fn borrow_mut(&self) -> RefMut<'_, T> {

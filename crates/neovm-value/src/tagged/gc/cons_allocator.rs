@@ -164,6 +164,31 @@ impl ConsAllocatorOwner {
             .retain(|lease| lease.owner_key != owner_key);
     }
 
+    /// Record an adopted stop-free cons block whose `YoungBlockLog` entry must
+    /// be registered once the legacy young log is restored under `AllStopped`
+    /// or era finish.
+    pub(super) fn push_pending_young_cons_base(&mut self, base: ConsBlockBase) {
+        let allocator = self
+            .0
+            .as_deref_mut()
+            .expect("allocator owner is initialized");
+        allocator.pending_young_cons_bases.push(base);
+    }
+
+    pub(super) fn take_pending_young_cons_bases(&mut self) -> Vec<ConsBlockBase> {
+        let allocator = self
+            .0
+            .as_deref_mut()
+            .expect("allocator owner is initialized");
+        std::mem::take(&mut allocator.pending_young_cons_bases)
+    }
+
+    pub(super) fn has_pending_young_cons_bases(&self) -> bool {
+        self.0
+            .as_deref()
+            .is_some_and(|allocator| !allocator.pending_young_cons_bases.is_empty())
+    }
+
     pub(super) fn take_owner_cons_leases(&mut self) -> Vec<Arc<OwnerConsLease>> {
         let allocator = self
             .0
@@ -1358,6 +1383,13 @@ pub(super) struct ConsAllocator {
     /// Leases keyed by [`OwnerConsLease::owner_key`]. The book holds the same
     /// `Arc`, so a keeper return is visible to a book that is still alive.
     owner_cons_leases: Vec<Arc<OwnerConsLease>>,
+    /// Cons block bases adopted from `EraConsBlockPool` while the legacy
+    /// `YoungBlockLog` was frozen in `legacy_entry.image`. Flushed via
+    /// `TaggedHeap::flush_pending_young_cons_bases` immediately after legacy
+    /// restoration (before minor/major mark, reserve grant refreeze, or era
+    /// finish). Stored inside boxed `ConsAllocator` so `TaggedHeap` inline
+    /// layout and JIT offsets stay unchanged.
+    pending_young_cons_bases: Vec<ConsBlockBase>,
     /// Sole storage parked while a test forces [`AllocatorStorage::Poisoned`].
     /// Production poison still replaces the storage in place.
     #[cfg(any(test, feature = "test-support"))]
@@ -1371,6 +1403,7 @@ impl ConsAllocator {
             owner_reserved_blocks: 0,
             next_owner_cons_key: 0,
             owner_cons_leases: Vec::new(),
+            pending_young_cons_bases: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             stashed_sole_for_test: None,
             _confined: std::marker::PhantomData,

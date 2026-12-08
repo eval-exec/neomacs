@@ -58,6 +58,10 @@
             (fundamental-mode)
             (erase-buffer)))
         (switch-to-buffer "*focus-primary*")
+        ;; Allow per-HWND native key injection without global modifier state
+        ;; (e.g. Windows PostMessageW under parallel test execution) while
+        ;; leaving C-x 5 2 intact for X11/Wayland tests.
+        (global-set-key [f9] #'make-frame-command)
         (add-hook 'after-make-frame-functions #'neomacs-focus-created)
         (add-hook 'post-command-hook #'neomacs-focus-command)
         ;; Publish the initial ready state immediately and honor an early stop

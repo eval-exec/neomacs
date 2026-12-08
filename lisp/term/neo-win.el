@@ -332,13 +332,25 @@ DISPLAY is the name of the display Emacs should connect to."
 (declare-function neomacs-primary-selection-get "neomacsfns.c" ())
 (declare-function neomacs-primary-selection-owner "neomacsfns.c" ())
 
-(defun neomacs--sync-cursor-blink ()
-  "Sync `blink-cursor-mode' state to the render thread."
+(defvar neomacs--last-cursor-blink-sync nil
+  "Last `(ENABLED . INTERVAL)' state mirrored by `neomacs--sync-cursor-blink'.")
+
+(defun neomacs--cursor-blink-mirror-state ()
+  "Return the current `(ENABLED . INTERVAL)' mirror state for cursor blinking."
+  (cons (and (boundp 'blink-cursor-mode) blink-cursor-mode t)
+        (if (boundp 'blink-cursor-interval) blink-cursor-interval 0.5)))
+
+(defun neomacs--sync-cursor-blink (&optional force)
+  "Sync `blink-cursor-mode' state to the render thread when changed.
+When FORCE is non-nil, always publish even if the state matches
+`neomacs--last-cursor-blink-sync'."
   (when (fboundp 'neomacs--effect-set)
-    (neomacs--effect-set
-     'cursor-blink
-     :enabled (and (boundp 'blink-cursor-mode) blink-cursor-mode t)
-     :interval (if (boundp 'blink-cursor-interval) blink-cursor-interval 0.5))))
+    (let* ((state (neomacs--cursor-blink-mirror-state))
+           (enabled (car state))
+           (interval (cdr state)))
+      (when (or force (not (equal state neomacs--last-cursor-blink-sync)))
+        (neomacs--effect-set 'cursor-blink :enabled enabled :interval interval)
+        (setq neomacs--last-cursor-blink-sync state)))))
 
 (defun neomacs--cancel-core-cursor-blink-timers ()
   "Cancel GNU Lisp cursor blink timers.
@@ -380,7 +392,7 @@ render thread instead of creating Lisp timers."
 (defun neomacs--sync-cursor-blink-after-mode (&rest _)
   "Sync render-thread cursor blink after `blink-cursor-mode' changes."
   (neomacs--cancel-core-cursor-blink-timers)
-  (neomacs--sync-cursor-blink))
+  (neomacs--sync-cursor-blink t))
 
 (defun neomacs--override-cursor-blink-function (symbol function)
   "Install FUNCTION as Neomacs override advice for SYMBOL."
@@ -407,6 +419,10 @@ Also suppresses the Emacs-side blink timer since the render thread handles it."
     (advice-add 'blink-cursor-mode :after
                 #'neomacs--sync-cursor-blink-after-mode
                 '((name . neomacs-sync-blink))))
+  ;; Non-forced sync at setup: `neomacs--last-cursor-blink-sync' starts nil, so
+  ;; normal startup still publishes the initial `blink-cursor-mode' state while
+  ;; preserving a direct `(setopt neomacs-cursor-blink-enabled ...)' override
+  ;; set earlier in `init.el' before `window-setup-hook' runs (#840 W3 F1).
   (neomacs--sync-cursor-blink))
 
 (defun x-clipboard-yank ()

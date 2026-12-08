@@ -6809,8 +6809,11 @@ impl<'a> Vm<'a> {
                         None => false,
                     };
                     owner_polls = owner_polls.wrapping_add(1);
-                    let closing = owner_polls & 1023 == 0 && self.owner_lifecycle_closing();
-                    if pending || closing || !self.ctx.maybe_quit_hot_ok() {
+                    let periodic = owner_polls & 1023 == 0;
+                    let closing = periodic && self.owner_lifecycle_closing();
+                    let global_quit =
+                        periodic && self.ctx.quit_requested.has_global_quit_or_throw_flag();
+                    if pending || closing || global_quit || !self.ctx.maybe_quit_hot_ok() {
                         release_bytecode_frame(self.ctx, $position);
                         callers
                             .active_mut()
@@ -7576,7 +7579,29 @@ impl<'a> Vm<'a> {
                             match outcome {
                                 Some(Ok(value)) => owner_nmjit_value = Some(value),
                                 Some(Err(error)) => owner_nmjit_refused(error),
-                                None => {}
+                                None => {
+                                    #[cfg(test)]
+                                    super::super::eval::parallel_entry::owner_local::run_after_owner_nmjit_none_hook_for_test(
+                                        owner_words.as_ref(),
+                                    );
+                                    // `#21864` finding 1: NEVER run `owner_poll!`
+                                    // while holding `target` (`PreparedInterpreterCall`,
+                                    // which is not rooted across a safepoint). If a
+                                    // stop, `thread-signal`, or claimed `C-g`
+                                    // (`POLL_QUIT_PENDING`) is pending after `nmjit`
+                                    // deopts or declines, drop `target` and rewind
+                                    // `pc_local` to `Op::Call` so `poll_quit!` and
+                                    // function-cell resolution both rerun cleanly
+                                    // (matching GNU `Bcall`).
+                                    if owner_words
+                                        .as_ref()
+                                        .is_some_and(super::owner_mode::OwnerPollWords::pending)
+                                    {
+                                        pc_local -= 1;
+                                        owner_dispatches -= 1;
+                                        continue;
+                                    }
+                                }
                             }
                         }
                         if !debug_armed

@@ -5649,9 +5649,18 @@ fn proportional_cluster_preserves_fractional_and_negative_mark_offsets() {
     let (glyphs, _) = svc
         .resolved_glyphs_for_cluster("abc", &family, 400, false, 14.0)
         .unwrap();
+    // On macOS GNU `macfont_shape` (`src/macfont.m:3223-3229`) rounds both
+    // glyph advances (`lround(7.392) = 7`) and horizontal offsets
+    // (`lround(0.9) = 1`, `lround(-7.2) = -7`), placing glyphs at the running
+    // integer pen sum plus `xoff`: `[0 + 1, 7 + (-7), 14 + 0] = [1, 0, 14]`.
+    let expected = if cfg!(target_os = "macos") {
+        vec![1.0, 0.0, 14.0]
+    } else {
+        vec![1.0, -1.0, 14.0]
+    };
     assert_eq!(
         glyphs.iter().map(|glyph| glyph.x).collect::<Vec<_>>(),
-        vec![1.0, -1.0, 14.0]
+        expected
     );
 }
 
@@ -7282,4 +7291,112 @@ fn notdef_shortcut_caches_uncovered_cjk_but_bypasses_unicode_spaces_and_decompos
             u32::from(ch)
         );
     }
+}
+
+/// GH #840 Wave 3 (W3-2): steady-state `realize_frame_fonts` must serve both
+/// ASCII and non-ASCII visible chars from cached realized glyph tables with 0
+/// re-encodes on repeated frames, match cold realization bit-for-bit, and
+/// invalidate cleanly on `clear_caches()`.
+#[test]
+fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
+    use neomacs_display_protocol::face::Face;
+    use neomacs_display_protocol::glyph_matrix::{
+        FrameDisplayState, Glyph, GlyphArea, GlyphMatrix, WindowMatrixEntry,
+    };
+    use neomacs_display_protocol::types::Rect;
+
+    let build_frame = || {
+        let mut state = FrameDisplayState::new(80, 4, 8.0, 16.0);
+        let mut default_face = Face::new(FaceId::new(0));
+        default_face.font_family = std::sync::Arc::from("Monospace");
+        default_face.font_size = 14.0;
+        state.faces.insert(FaceId::new(0), default_face);
+
+        let mut bold_face = Face::new(FaceId::new(1));
+        bold_face.font_family = std::sync::Arc::from("Monospace");
+        bold_face.font_size = 14.0;
+        bold_face.font_weight = 700;
+        state.faces.insert(FaceId::new(1), bold_face);
+
+        let mut matrix = GlyphMatrix::new(2, 80);
+        neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[0]).enabled =
+            true;
+        for (i, ch) in "Hello, Org-mode 0123456789! 好世界".chars().enumerate() {
+            neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[0]).glyphs
+                [GlyphArea::Text as usize]
+                .push(Glyph::char(ch, FaceId::new(0), i));
+        }
+        neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[1]).enabled =
+            true;
+        for (i, ch) in "** Heading: TODO [2026-12-07]".chars().enumerate() {
+            neomacs_display_protocol::glyph_matrix::MatrixRow::make_mut(&mut matrix.rows[1]).glyphs
+                [GlyphArea::Text as usize]
+                .push(Glyph::char(ch, FaceId::new(1), i));
+        }
+        state.window_matrices.push(WindowMatrixEntry {
+            window_id: neomacs_display_protocol::types::DisplayWindowId::new(1),
+            matrix,
+            pixel_bounds: Rect::new(0.0, 0.0, 640.0, 64.0),
+            text_pixel_bounds: Rect::new(0.0, 0.0, 640.0, 64.0),
+            text_clip_bounds: None,
+            selected: true,
+        });
+        state
+    };
+
+    let mut service = Some(make_svc());
+
+    // Frame 1 (cold): resolves each distinct (face, char) once.
+    let mut frame1 = build_frame();
+    realize_frame_fonts(&mut frame1, &mut service);
+    let cold_misses = service.as_ref().unwrap().realized_char_glyph_misses();
+    assert!(
+        cold_misses >= 35,
+        "cold frame must populate realized char glyphs (got {cold_misses} misses)"
+    );
+    assert!(!frame1.char_fonts.is_empty());
+    assert!(!frame1.fonts.is_empty());
+
+    // Frames 2..=10 (steady state): ZERO misses and identical published tables.
+    for iter in 2..=10 {
+        let mut frame = build_frame();
+        realize_frame_fonts(&mut frame, &mut service);
+        assert_eq!(
+            service.as_ref().unwrap().realized_char_glyph_misses(),
+            cold_misses,
+            "steady-state frame {iter} must incur 0 realized char-glyph misses"
+        );
+        assert_eq!(
+            frame.char_fonts, frame1.char_fonts,
+            "steady-state frame {iter} char_fonts must match cold frame bit-for-bit"
+        );
+        assert_eq!(
+            frame.fonts, frame1.fonts,
+            "steady-state frame {iter} fonts must match cold frame bit-for-bit"
+        );
+        for face_id in [FaceId::new(0), FaceId::new(1)] {
+            assert_eq!(
+                frame.faces[&face_id].default_resolved_font_id,
+                frame1.faces[&face_id].default_resolved_font_id
+            );
+            assert_eq!(
+                frame.faces[&face_id].font_file_path,
+                frame1.faces[&face_id].font_file_path
+            );
+        }
+    }
+
+    // `clear_caches()` must invalidate the realized char-glyph caches and
+    // repopulate identically on the next frame.
+    service.as_mut().unwrap().clear_caches();
+    let mut frame_after_clear = build_frame();
+    realize_frame_fonts(&mut frame_after_clear, &mut service);
+    let misses_after_clear = service.as_ref().unwrap().realized_char_glyph_misses();
+    assert_eq!(
+        misses_after_clear,
+        cold_misses * 2,
+        "clear_caches() must invalidate realized char-glyph caches"
+    );
+    assert_eq!(frame_after_clear.char_fonts, frame1.char_fonts);
+    assert_eq!(frame_after_clear.fonts, frame1.fonts);
 }

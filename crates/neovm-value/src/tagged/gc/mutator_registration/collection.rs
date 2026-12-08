@@ -611,6 +611,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             return Err(RendezvousError::Publication);
         };
         let heap = active_collector.registration_heap_mut();
+        self.adopt_pending_owner_cons_blocks_stopped(heap);
         let young_shell_empty = heap
             .current_mutator_satb()
             .young
@@ -675,6 +676,10 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         if let Err(failure) = restore_result {
             reinstall_legacy_or_poison(self.registry(), &legacy_entry, failure.image);
             return Err(RegistrationError::from(failure.error).into());
+        }
+        if heap.flush_pending_young_cons_bases().is_err() {
+            self.registry().poison();
+            return Err(RendezvousError::Publication);
         }
         let mut outcomes = Vec::with_capacity(requests.len());
         for &(key, interval) in requests {
@@ -791,7 +796,20 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         &self,
         stopped: &AllStopped<'_>,
     ) -> Result<bool, CollectionError> {
-        self.with_stopped_heap_for_test(stopped, |heap| heap.has_owner_cons_reserves())
+        let heap_held =
+            self.with_stopped_heap_for_test(stopped, |heap| heap.has_owner_cons_reserves())?;
+        Ok(heap_held || self.registry().era_cons_pool.has_pending())
+    }
+
+    /// Freeze `era_cons_pool` for this `AllStopped` boundary (idempotent if
+    /// already frozen during the same stop) and adopt every pending stop-free
+    /// `ConsBlock` and `OwnerConsLease` into `TaggedHeap` storage.
+    #[cold]
+    pub(super) fn adopt_pending_owner_cons_blocks_stopped(&self, heap: &mut TaggedHeap) {
+        let batch = self.registry().era_cons_pool.begin_stop_adoption();
+        if !batch.is_empty() {
+            heap.adopt_stop_free_cons_blocks(batch.blocks, batch.leases);
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -841,10 +859,26 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             .as_mut()
             .ok_or(RendezvousError::Publication)?
             .registration_heap_mut();
+        self.adopt_pending_owner_cons_blocks_stopped(heap);
         let bytes_since_gc = published_bytes
             .saturating_add(heap.bytes_since_gc())
             .saturating_add(heap.pending_owner_cons_pacing_bytes());
-        Ok(bytes_since_gc >= heap.gc_threshold())
+        let should_collect = bytes_since_gc >= heap.gc_threshold();
+        if !should_collect {
+            // If stop-free pacing budget was exhausted early because peers
+            // still held uncarved cells in live leases, restore the remaining
+            // handed-out headroom so peers keep refilling stop-free until
+            // actual allocation debt reaches `gc_threshold`.
+            let remaining = if super::super::era_cons_pool::gc_stress_env_enabled() {
+                0
+            } else {
+                heap.gc_threshold().saturating_sub(bytes_since_gc)
+            };
+            self.registry()
+                .era_cons_pool
+                .refresh_budget_while_frozen(remaining);
+        }
+        Ok(should_collect)
     }
 
     /// Stop-session entry for a main-thread GC request.
@@ -860,9 +894,11 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
     /// while a parallel era is open; an active era excludes direct serial
     /// `gc_safe_point` collection until the era finishes and returns all leases.
     ///
-    /// The body enters the stop session, which returns every leased book
-    /// before any collector entry. A direct `TaggedHeap::collect` still hits
-    /// the backstop, including while an owner run is open.
+    /// The body enters the stop session, which adopts any pending stop-free
+    /// pool blocks/leases and returns every leased book before any collector
+    /// entry. A direct `TaggedHeap::collect` still hits the
+    /// `has_owner_cons_reserves()` backstop, including while an owner run or
+    /// unadopted stop-free lease is open.
     #[cold]
     pub(super) fn collect_requested(
         &self,
@@ -969,6 +1005,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                 .as_mut()
                 .ok_or(RendezvousError::Publication)?
                 .registration_heap_mut();
+            self.adopt_pending_owner_cons_blocks_stopped(heap);
             heap.return_leased_owner_cons_reserves();
             if heap.has_owner_cons_reserves() {
                 return Err(RendezvousError::Publication);
@@ -1061,6 +1098,22 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         let drained = self.drain_stopped_native_batch();
         let report = traced?;
         drained?;
+        // Refresh the stop-free pacing budget for the new GC cycle while the
+        // pool stays frozen until `AllStopped::prepare_complete` wakes owners.
+        {
+            let mut collector = self
+                .collector
+                .try_borrow_mut()
+                .map_err(|_| RendezvousError::Busy)?;
+            let heap = collector
+                .as_mut()
+                .ok_or(RendezvousError::Publication)?
+                .registration_heap_mut();
+            let refreshed = super::super::era_cons_pool::compute_stop_free_budget_bytes(heap);
+            self.registry()
+                .era_cons_pool
+                .refresh_budget_while_frozen(refreshed);
+        }
         Ok(report)
     }
 
@@ -1186,6 +1239,9 @@ impl<'heap, 'stop, 'era> StoppedCollectorJob<'heap, 'stop, 'era> {
         } {
             images.images[0].1 = Some(failure.image);
             return Err(RegistrationError::from(failure.error).into());
+        }
+        if heap.flush_pending_young_cons_bases().is_err() {
+            return Err(RendezvousError::Publication);
         }
         let history = CollectionHistory::save(heap);
         for (_, image) in &images.images[1..] {

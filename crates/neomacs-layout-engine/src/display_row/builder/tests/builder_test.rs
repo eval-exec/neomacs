@@ -2677,6 +2677,7 @@ fn resolved_text_concrete_font_output_matches_on_an_evaluator_free_worker() {
             8.0,
             GlyphAdvanceQuantization::PreserveLogicalPixels,
             DisplayRowMeasurementMode::ConcreteFont,
+            crate::types::OverlineMargin::GNU_DEFAULT,
         );
         let row_layout = layout();
         let mut row = new_display_row(&row_layout);
@@ -2891,5 +2892,140 @@ fn display_row_glyph_checkpoint_restores_row_ending_flags() {
     assert!(
         !row.ends_in_ellipsis,
         "checkpoint restore must roll back ends_in_ellipsis"
+    );
+}
+
+#[test]
+fn full_presentation_printable_ascii_per_char_fast_path_matches_mixed_measurement_path() {
+    use crate::display_row::face_state::{DisplayRowFace, DisplayRowGlyphMeasurer};
+    use crate::font::metrics::FontMetricsService;
+
+    struct CountingMeasurer<'a> {
+        inner: DisplayRowGlyphMeasurer<'a>,
+        allow_ascii_fast_path: bool,
+        run_queries: usize,
+    }
+
+    impl DisplayGlyphMeasurer for CountingMeasurer<'_> {
+        fn glyph_advance_px(
+            &mut self,
+            ch: char,
+            face_id: FaceId,
+            columns: u8,
+            fallback_advance_px: f32,
+        ) -> Option<f32> {
+            self.inner
+                .glyph_advance_px(ch, face_id, columns, fallback_advance_px)
+        }
+
+        fn glyph_vertical_metrics_px(
+            &mut self,
+            ch: char,
+            face_id: FaceId,
+        ) -> Option<DisplayRowVerticalMetrics> {
+            self.inner.glyph_vertical_metrics_px(ch, face_id)
+        }
+
+        fn face_vertical_metrics_px(
+            &mut self,
+            face_id: FaceId,
+        ) -> Option<DisplayRowVerticalMetrics> {
+            self.inner.face_vertical_metrics_px(face_id)
+        }
+
+        fn face_fallback_vertical_metrics_px(&self, face_id: FaceId) -> Option<(f32, f32)> {
+            self.inner.face_fallback_vertical_metrics_px(face_id)
+        }
+
+        fn face_space_width_px(&mut self, face_id: FaceId) -> Option<f32> {
+            self.inner.face_space_width_px(face_id)
+        }
+
+        fn display_geometry_backend(&self) -> DisplayGeometryBackend {
+            self.inner.display_geometry_backend()
+        }
+
+        fn printable_ascii_uses_per_char_advances(&self) -> bool {
+            self.allow_ascii_fast_path && self.inner.printable_ascii_uses_per_char_advances()
+        }
+
+        fn text_run_advances_px(
+            &mut self,
+            text: &str,
+            face_id: FaceId,
+            fallback_char_width_px: f32,
+        ) -> DisplayTextRunMeasurement {
+            self.run_queries += 1;
+            self.inner
+                .text_run_advances_px(text, face_id, fallback_char_width_px)
+        }
+    }
+
+    let faces = [DisplayRowFace::from_resolved(
+        FaceId::new(2),
+        &crate::neovm_bridge::ResolvedFace::default(),
+    )];
+    let segments = [
+        ("let metric_01 = window.compute(a, b);", true),
+        ("日本語", false),
+        ("e\u{0301}", false),
+        ("\u{2764}\u{fe0f}", false),
+        ("مرحبا", false),
+        (" + 42;", true),
+    ];
+
+    let run_for = |allow_ascii_fast_path: bool| {
+        let mut font_metrics = FontMetricsService::new();
+        let mut measurer = CountingMeasurer {
+            inner: DisplayRowGlyphMeasurer::new(&faces, Some(&mut font_metrics), 8.0),
+            allow_ascii_fast_path,
+            run_queries: 0,
+        };
+        let mut row = GlyphRow::new(GlyphRowRole::Text);
+        let row_layout = layout();
+        let mut writer = DisplayRowProgressWriter::with_glyph_measurer(
+            &row_layout,
+            &mut row,
+            &mut measurer,
+            DisplayRowPosition::new(0.0, 0),
+            800.0,
+        );
+        let mut slot_summary = Vec::new();
+        for (seg, _) in segments {
+            let progress = writer.push_item(text_item(seg));
+            assert_eq!(progress.status(), DisplayRowAppendStatus::Complete);
+            for slot in progress.slots() {
+                slot_summary.push((
+                    slot.x_px().to_bits(),
+                    slot.col(),
+                    slot.width_px().to_bits(),
+                    slot.width_cols(),
+                ));
+            }
+        }
+        let end = writer.position();
+        let queries = measurer.run_queries;
+        (row, slot_summary, end, queries)
+    };
+
+    let (old_row, old_slots, old_end, old_queries) = run_for(false);
+    let (new_row, new_slots, new_end, new_queries) = run_for(true);
+
+    // Old path called text_run_advances_px for all 6 segments (2 ASCII + 4 non-ASCII);
+    // new path skips it for the 2 printable-ASCII segments and keeps it for all 4 non-ASCII.
+    assert_eq!(old_queries, 6);
+    assert_eq!(
+        new_queries, 4,
+        "printable ASCII runs in FullPresentation must bypass text_run_advances_px while non-ASCII/composed/VS/complex runs keep it"
+    );
+    assert_eq!(new_end, old_end, "row end position must match bit-for-bit");
+    assert_eq!(
+        new_slots, old_slots,
+        "row glyph slots must match bit-for-bit"
+    );
+    assert_eq!(
+        new_row.glyphs[GlyphArea::Text.index()],
+        old_row.glyphs[GlyphArea::Text.index()],
+        "emitted GlyphRow text glyphs must match bit-for-bit across mixed ASCII/composed/VS/complex runs"
     );
 }

@@ -55,3 +55,9 @@ pub unsafe fn configure_before_threads() {
     // SAFETY: caller guarantees this process is single-threaded.
     unsafe { platform::configure_before_threads() };
 }
+
+// The WebView2 logical-to-physical boundary is pure geometry. Exercise it on
+// non-Windows hosts too; Windows builds test the actual production module.
+#[cfg(all(test, not(windows)))]
+#[path = "platform/windows/geometry.rs"]
+mod windows_geometry_test;

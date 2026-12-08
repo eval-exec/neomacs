@@ -864,14 +864,6 @@ impl Context {
 
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn collect_hash_table_test_registry_gc_roots_for_test(&self, roots: &mut Vec<Value>) {
-        crate::emacs_core::builtins::collect_hash_table_test_registry_gc_roots(
-            &self.hash_table_test_registry,
-            roots,
-        );
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
     pub fn collect_ccl_registry_gc_roots_for_test(&self, roots: &mut Vec<Value>) {
         neovm_text::emacs_core::ccl::collect_ccl_registry_gc_roots(&self.ccl_registry, roots);
     }

@@ -212,16 +212,26 @@ fn capture_decoration(attribute: LFaceAttr, value: Value, tokens: &mut Vec<Token
 }
 
 fn capture_stipple(value: Value, tokens: &mut Vec<Token>) {
-    if let Some(items) = list_to_vec(&value)
-        && let [width, height, data] = items.as_slice()
-    {
-        // The resolver consumes exactly (WIDTH HEIGHT DATA). Capture even
-        // invalid operands so a mutation that makes them valid is observable.
-        // Bitmap bytes are owned, not the string's text-property graph.
+    if value.is_cons() {
+        // `realize_stipple` renders a spec accepted by `bitmap-spec-p` by
+        // reading only its first three cars (GNU `load_pixmap`), so elements
+        // after DATA, or a dotted tail after it, never matter. Walk the same
+        // three cells, and capture even invalid operands (and a non-cons tail
+        // cut short before DATA, marked so it never matches a car) so a
+        // mutation that makes the spec valid is observable. Bitmap bytes are
+        // owned, not the string's text-property graph.
         tokens.push(Token::InlineBitmap);
-        tokens.push(atom(*width));
-        tokens.push(atom(*height));
-        tokens.push(atom(*data));
+        let mut cell = value;
+        for _ in 0..3 {
+            if cell.is_cons() {
+                tokens.push(atom(cell.cons_car()));
+                cell = cell.cons_cdr();
+            } else {
+                tokens.push(Token::DottedTail);
+                tokens.push(atom(cell));
+                break;
+            }
+        }
         tokens.push(Token::End);
     } else {
         // File/builtin names use string contents; unsupported compound forms
@@ -233,6 +243,7 @@ fn capture_stipple(value: Value, tokens: &mut Vec<Token>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use neovm_eval::emacs_core::eval::Context;
 
     #[test]
     fn improper_box_plist_in_place_mutation_changes_face_input_tokens() {
@@ -249,5 +260,104 @@ mod tests {
             before, after,
             "in-place mutation of improper :box plist must invalidate captured face input"
         );
+    }
+
+    /// Evaluate FORMS in order and capture the face value of the last one.
+    fn capture_after(eval: &mut Context, forms: &[&str]) -> Arc<[Token]> {
+        let mut value = Value::NIL;
+        for form in forms {
+            value = eval.eval_str(form).expect("form evaluates");
+        }
+        capture_face(value)
+    }
+
+    fn eval() -> Context {
+        crate::test_utils::init_test_tracing();
+        Context::new(crate::test_utils::unit_runtime())
+    }
+
+    /// `realize_stipple` (neomacs-layout-engine) renders a spec after
+    /// `bitmap-spec-p`, reading only the first three cars, as GNU
+    /// `load_pixmap` does.  The face-input capture must watch the same three
+    /// cars, so mutating DATA in place invalidates the cache however the
+    /// spec continues after DATA.
+    #[test]
+    fn stipple_capture_sees_in_place_data_mutation_for_every_accepted_shape() {
+        for (name, spec) in [
+            ("exactly three", "(list 8 2 data)"),
+            ("extra element", "(list 8 2 data 'extra)"),
+            ("many extra elements", "(list 8 2 data 'a 'b 'c)"),
+            ("dotted tail", "(cons 8 (cons 2 (cons data 7)))"),
+        ] {
+            let mut eval = eval();
+            let before = capture_after(
+                &mut eval,
+                &[
+                    "(setq data (copy-sequence \"ab\"))",
+                    &format!("(setq face (list :stipple {spec}))"),
+                ],
+            );
+            let after = capture_after(&mut eval, &["(aset data 0 ?c)", "face"]);
+            assert_ne!(before, after, "{name}: DATA mutation must be observable");
+        }
+    }
+
+    /// Operands the resolver reads must be tracked even while the spec is
+    /// invalid, so a mutation that makes it valid is observable.
+    #[test]
+    fn stipple_capture_sees_a_short_spec_become_valid() {
+        let mut eval = eval();
+        let before = capture_after(&mut eval, &["(setq face (list :stipple (list 8 2)))"]);
+        let after = capture_after(
+            &mut eval,
+            &["(setcdr (cdr (car (cdr face))) (list \"ab\"))", "face"],
+        );
+        assert_ne!(before, after);
+    }
+
+    #[test]
+    fn stipple_capture_sees_a_dotted_spec_become_valid() {
+        let mut eval = eval();
+        let before = capture_after(&mut eval, &["(setq face (list :stipple (cons 8 2)))"]);
+        let after = capture_after(
+            &mut eval,
+            &["(setcdr (car (cdr face)) (list 2 \"ab\"))", "face"],
+        );
+        assert_ne!(before, after);
+    }
+
+    /// `(WIDTH HEIGHT . DATA)` is rejected and `(WIDTH HEIGHT DATA)` is
+    /// accepted, so turning the dotted tail into a list must invalidate.
+    #[test]
+    fn stipple_capture_sees_a_dotted_data_tail_become_a_list() {
+        let mut eval = eval();
+        let before = capture_after(
+            &mut eval,
+            &[
+                "(setq data \"ab\")",
+                "(setq face (list :stipple (cons 8 (cons 2 data))))",
+            ],
+        );
+        let after = capture_after(
+            &mut eval,
+            &["(setcdr (cdr (car (cdr face))) (list data))", "face"],
+        );
+        assert_ne!(before, after);
+    }
+
+    /// Elements after DATA are never read by the resolver, so changing them
+    /// must not invalidate anything.
+    #[test]
+    fn stipple_capture_ignores_elements_after_data() {
+        let mut eval = eval();
+        let before = capture_after(
+            &mut eval,
+            &["(setq face (list :stipple (list 8 2 \"ab\" (list 1))))"],
+        );
+        let after = capture_after(
+            &mut eval,
+            &["(setcar (nthcdr 3 (car (cdr face))) 2)", "face"],
+        );
+        assert_eq!(before, after);
     }
 }

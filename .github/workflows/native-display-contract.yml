@@ -85,6 +85,53 @@ jobs:
         run: cargo nextest run --locked -p neomacs-display-runtime --lib -E 'test(scroll_input)'
       - name: Build matching executable and runtime image
         run: cargo xtask fresh-build --profile release-fast
+      - name: Verify embedded Windows PerMonitorV2 DPI manifest
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class PeManifestReader {
+              const uint LOAD_LIBRARY_AS_DATAFILE = 0x00000002;
+              [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+              static extern IntPtr LoadLibraryExW(string path, IntPtr hFile, uint flags);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern bool FreeLibrary(IntPtr hMod);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern IntPtr FindResourceW(IntPtr hMod, IntPtr lpName, IntPtr lpType);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern IntPtr LoadResource(IntPtr hMod, IntPtr hResInfo);
+              [DllImport("kernel32.dll")]
+              static extern IntPtr LockResource(IntPtr hResData);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern uint SizeofResource(IntPtr hMod, IntPtr hResInfo);
+              public static string Read(string path) {
+                  IntPtr hMod = LoadLibraryExW(path, IntPtr.Zero, LOAD_LIBRARY_AS_DATAFILE);
+                  if (hMod == IntPtr.Zero) throw new Exception("LoadLibraryExW failed: " + Marshal.GetLastWin32Error());
+                  try {
+                      IntPtr hRes = FindResourceW(hMod, (IntPtr)1, (IntPtr)24);
+                      if (hRes == IntPtr.Zero) throw new Exception("RT_MANIFEST #1 not found: " + Marshal.GetLastWin32Error());
+                      uint size = SizeofResource(hMod, hRes);
+                      IntPtr hData = LoadResource(hMod, hRes);
+                      IntPtr ptr = LockResource(hData);
+                      byte[] bytes = new byte[size];
+                      Marshal.Copy(ptr, bytes, 0, (int)size);
+                      return Encoding.UTF8.GetString(bytes);
+                  } finally {
+                      FreeLibrary(hMod);
+                  }
+              }
+          }
+          "@
+          $exe = (Resolve-Path "target/release-fast/neomacs.exe").Path
+          $manifest = [PeManifestReader]::Read($exe)
+          Write-Output $manifest
+          if ($manifest -notmatch "PerMonitorV2" -or $manifest -notmatch "true/pm") {
+              throw "Embedded RT_MANIFEST #1 in $exe is missing PerMonitorV2 or true/pm"
+          }
       - name: macOS application Quit and confirmation policy
         if: runner.os == 'macOS'
         # Pure policy, transport and evaluator tests need no synthesized
@@ -116,12 +163,13 @@ jobs:
         run: cargo nextest run --locked -p neomacs-gui-tests --test native_display --test-threads num-cpus --no-fail-fast
       - name: Native GUI startup, font, resize, rich scrolling and Windows focus
         if: runner.os == 'Windows'
-        # Keep --test-threads 1 on Windows: frame_focus_windows.rs drives real
-        # desktop foreground focus via SetForegroundWindow/SendInput.
+        # frame_focus_windows.rs posts WM_SETFOCUS/WM_KILLFOCUS and key
+        # messages directly to its own child HWNDs without touching desktop
+        # foreground focus, so the Windows suite runs safely in parallel.
         env:
           NEOMACS_GUI_RESOURCE_FAMILY: Consolas
           NEOMACS_GUI_RESOURCE_FONT: Consolas-16
-        run: cargo nextest run --locked -p neomacs-gui-tests --test native_display --test-threads 1 --no-fail-fast
+        run: cargo nextest run --locked -p neomacs-gui-tests --test native_display --test-threads num-cpus --no-fail-fast
       - name: Upload native evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

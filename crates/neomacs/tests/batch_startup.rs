@@ -57,3 +57,146 @@ fn batch_error_exits_nonzero_and_reports_only_to_stderr() {
         "expected debug-early backtrace followed by error-not-logged on stdout: {stdout:?}"
     );
 }
+
+/// Regression test for GH #840 Wave 3 review Item 5 & Item 8:
+/// `neomacs-cursor-blink-enabled` and `neomacs-cursor-blink-interval` document
+/// that setting them directly overrides the `blink-cursor-mode` mirror until
+/// `blink-cursor-mode` next changes. Non-forced `neomacs--sync-cursor-blink`
+/// (reached on focus change / frame delete via `neomacs--blink-cursor-check`)
+/// must preserve the override, while a `blink-cursor-mode` change or forced
+/// `neomacs--setup-cursor-blink` must re-mirror.
+#[test]
+fn cursor_blink_defcustom_override_survives_nonforced_sync_until_mode_changes() {
+    let root = neomacs_infra::crate_root!().join("../..");
+    let binary = release_binary(&root);
+    let eval_form = r#"(progn
+      (require 'cl-lib)
+      (provide 'neomacs)
+      (load (expand-file-name "lisp/term/neo-win.el") nil t)
+      (load (expand-file-name "lisp/neomacs-effects.el") nil t)
+      (let ((calls nil))
+        (cl-letf (((symbol-function 'neomacs--effect-set)
+                   (lambda (kind &rest args)
+                     (push (cons kind args) calls))))
+          (setq blink-cursor-mode t
+                blink-cursor-interval 0.5)
+          ;; Forced initial setup publishes mirror state.
+          (neomacs--sync-cursor-blink t)
+          (let ((r0 (nreverse (copy-sequence calls))))
+            ;; Non-forced sync with unchanged state is a no-op.
+            (setq calls nil)
+            (neomacs--sync-cursor-blink)
+            (let ((r1 (nreverse (copy-sequence calls))))
+              ;; Direct defcustom override of enabled publishes :enabled nil.
+              (setq calls nil)
+              (customize-set-variable 'neomacs-cursor-blink-enabled nil)
+              (let ((r2 (nreverse (copy-sequence calls))))
+                ;; Non-forced sync (e.g. focus change via neomacs--blink-cursor-check)
+                ;; MUST preserve the override rather than clobbering it.
+                (setq calls nil)
+                (neomacs--sync-cursor-blink)
+                (let ((r3 (nreverse (copy-sequence calls))))
+                  ;; Direct defcustom override of interval also survives non-forced sync.
+                  (setq calls nil)
+                  (customize-set-variable 'neomacs-cursor-blink-interval 0.25)
+                  (let ((r4 (nreverse (copy-sequence calls))))
+                    (setq calls nil)
+                    (neomacs--sync-cursor-blink)
+                    (let ((r5 (nreverse (copy-sequence calls))))
+                      ;; Mode change (forced) re-mirrors blink-cursor-mode.
+                      (setq calls nil)
+                      (setq blink-cursor-mode nil)
+                      (neomacs--sync-cursor-blink-after-mode)
+                      (let ((r6 (nreverse (copy-sequence calls))))
+                        ;; Forced re-sync (e.g. neomacs--setup-cursor-blink after render thread recreate).
+                        (setq calls nil)
+                        (neomacs--sync-cursor-blink t)
+                        (let ((r7 (nreverse (copy-sequence calls))))
+                          (princ (format "%S" (list r0 r1 r2 r3 r4 r5 r6 r7))))))))))))))"#;
+    let output = Command::new(binary)
+        .current_dir(&root)
+        .env("RUST_LOG", "off")
+        .args(["-Q", "--batch", "--eval", eval_form])
+        .output()
+        .expect("run cursor-blink override test");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout,
+        "(((cursor-blink :enabled t :interval 0.5)) nil ((cursor-blink :enabled nil)) nil ((cursor-blink :interval 0.25)) nil ((cursor-blink :enabled nil :interval 0.5)) ((cursor-blink :enabled nil :interval 0.5)))"
+    );
+}
+
+/// Regression test for GH #840 Wave 3 delta review F1:
+/// `(setopt neomacs-cursor-blink-enabled nil)` in a user `init.el` runs BEFORE
+/// `window-setup-hook` invokes `neomacs--setup-cursor-blink`. Because setup
+/// performs a non-forced sync (and `neomacs--last-cursor-blink-sync` starts nil),
+/// normal startup still publishes initial state while an `init.el` override is
+/// preserved across `neomacs--setup-cursor-blink`.
+#[test]
+fn init_file_setopt_cursor_blink_enabled_survives_window_setup() {
+    let root = neomacs_infra::crate_root!().join("../..");
+    let binary = release_binary(&root);
+    let scratch = neomacs_test_env::TestScratchDir::new("batch_startup_cursor_blink_f1")
+        .expect("create owned test scratch");
+    let init_file = scratch.path().join("init-blink.el");
+    std::fs::write(&init_file, "(setopt neomacs-cursor-blink-enabled nil)\n")
+        .expect("write init-blink.el");
+    let init_path_lisp = init_file.to_string_lossy().replace('\\', "\\\\");
+    let eval_form = format!(
+        r#"(progn
+      (require 'cl-lib)
+      (provide 'neomacs)
+      (load (expand-file-name "lisp/term/neo-win.el") nil t)
+      (load (expand-file-name "lisp/neomacs-effects.el") nil t)
+      (let ((after-load-memo neomacs--last-cursor-blink-sync)
+            (calls nil))
+        (cl-letf (((symbol-function 'neomacs--effect-set)
+                   (lambda (kind &rest args)
+                     (push (cons kind args) calls))))
+          ;; Case 0 (#22009): loading neo-win.el / neomacs-effects.el must NOT
+          ;; populate `neomacs--last-cursor-blink-sync', so a pre-setup
+          ;; `(blink-cursor-mode -1)' (blink-cursor-mode nil) is STILL synced
+          ;; to the render thread when `neomacs--setup-cursor-blink' runs!
+          (setq blink-cursor-mode nil
+                blink-cursor-interval 0.5)
+          (neomacs--setup-cursor-blink)
+          (let ((pre-setup-disabled (nreverse (copy-sequence calls))))
+            ;; Case 1: no init.el override -> neomacs--setup-cursor-blink still
+            ;; publishes initial blink-cursor-mode state when memo starts nil.
+            (setq calls nil
+                  neomacs--last-cursor-blink-sync nil
+                  blink-cursor-mode t
+                  blink-cursor-interval 0.5)
+            (neomacs--setup-cursor-blink)
+            (let ((no-init (nreverse (copy-sequence calls))))
+              ;; Case 2: init.el runs (setopt neomacs-cursor-blink-enabled nil)
+              ;; before window-setup-hook runs neomacs--setup-cursor-blink.
+              (setq calls nil
+                    neomacs--last-cursor-blink-sync nil
+                    blink-cursor-mode t
+                    blink-cursor-interval 0.5)
+              (load "{init_path_lisp}" nil t)
+              (let ((from-init (nreverse (copy-sequence calls))))
+                (setq calls nil)
+                (neomacs--setup-cursor-blink)
+                (let ((after-setup (nreverse (copy-sequence calls))))
+                  (princ (format "%S" (list after-load-memo
+                                            pre-setup-disabled
+                                            no-init
+                                            from-init
+                                            after-setup))))))))))"#
+    );
+    let output = Command::new(binary)
+        .current_dir(&root)
+        .env("RUST_LOG", "off")
+        .args(["-Q", "--batch", "--eval", &eval_form])
+        .output()
+        .expect("run init.el cursor-blink F1 test");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout,
+        "(nil ((cursor-blink :enabled nil :interval 0.5)) ((cursor-blink :enabled t :interval 0.5)) ((cursor-blink :enabled nil)) nil)"
+    );
+}

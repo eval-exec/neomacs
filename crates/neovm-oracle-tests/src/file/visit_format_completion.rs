@@ -1,7 +1,19 @@
 //! VISIT completion precedes the existing format-return validator.
 //! The invalid enriched stub must still signal and retain its text/format/point;
 //! filename publication is already visible then. The valid stub is the control.
-//! Pinned GNU a360712c9d27; exact fixtures attested against frozen85cce.
+//! Expectations use checked GNU Emacs 31.1 at pinned source
+//! a360712c9d272d950d8d8255ef74570f7e90b7d9.
+//! oracle profile: linux-gtk3
+//! oracle features: CAIRO DBUS FREETYPE GIF GLIB GMP GNUTLS GSETTINGS HARFBUZZ JPEG LCMS2 LIBXML2 MODULES NOTIFY INOTIFY PDUMPER PNG RSVG SECCOMP THREADS TIFF TOOLKIT_SCROLL_BARS TREE_SITTER WEBP X11 XDBE XIM XINERAMA XINPUT2 XPM XRANDR GTK3 ZLIB
+//!
+//! Run against a fresh candidate and the checked oracle:
+//! `NEOVM_ORACLE_MODE=verify NEOVM_FORCE_ORACLE_PATH="$oracle"`
+//! `NEOVM_BINARY_PATH="$candidate/runtime/neomacs"`
+//! `NEOMACS_RUNTIME_ROOT="$candidate/runtime-root"`
+//! `cargo nextest run --locked --cargo-profile release-fast -p neovm-oracle-tests`
+//! `--lib -E 'test(file::visit_format_completion::)' --no-tests fail`
+//! `--retries 0 --no-fail-fast --test-threads 1`.
+//! The command is required verification; this header does not claim a Rust run.
 use crate::common::assert_oracle_parity_expect;
 use expect_test::expect;
 

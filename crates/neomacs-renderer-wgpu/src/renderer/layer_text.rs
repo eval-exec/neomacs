@@ -2,19 +2,20 @@
 //! glyph batches, and text decorations, run once for buffer text and once for
 //! overlay (mode-line/echo) text.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 #[cfg(feature = "video")]
 use neomacs_display_protocol::types::VideoId;
 use neomacs_display_protocol::types::{FaceId, Rect};
 
-use neomacs_display_protocol::face::{FaceAttributes, UnderlineStyle};
+use neomacs_display_protocol::face::{Face, FaceAttributes, UnderlineStyle};
 use neomacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 use neomacs_display_protocol::types::Color;
 
 use super::super::glyph_atlas::{
-    AnyAtlasEntry, ComposedGlyphKey, GlyphKey, SubpixelRequest, WgpuGlyphAtlas,
+    AnyAtlasEntry, CachedFaceFontIdentity, ComposedGlyphKey, GlyphAtlasHandle, GlyphKey,
+    SubpixelRequest, WgpuGlyphAtlas,
 };
 use super::super::vertex::{CoverageGlyphVertex, GlyphVertex, RectVertex, RoundedRectVertex};
 use super::frame_pass::{BoxSpanSet, FrameParams, FramePassCtx};
@@ -31,6 +32,35 @@ use super::{GlyphRenderStats, WgpuRenderer};
 type SubmittedVideoId = VideoId;
 #[cfg(not(feature = "video"))]
 type SubmittedVideoId = ();
+
+/// Runtime gate for per-glyph overlap and cursor-alignment diagnostics.
+///
+/// Checked at runtime via `tracing::enabled!` (not `cfg`) so a debug-level
+/// session receives the full diagnostic bounds without paying the per-glyph
+/// `String` allocation and O(N log N) overlap sort on ordinary frames.
+#[inline]
+pub(super) fn should_collect_rendered_char_bounds() -> bool {
+    tracing::enabled!(tracing::Level::DEBUG)
+}
+
+/// Stack-backed glyph handle result for single-character lookups, avoiding a
+/// per-character heap `Vec` allocation on the text tessellation hot path.
+enum GlyphHandles {
+    Empty,
+    Single(GlyphAtlasHandle),
+    Many(Vec<GlyphAtlasHandle>),
+}
+
+impl GlyphHandles {
+    #[inline]
+    fn as_slice(&self) -> &[GlyphAtlasHandle] {
+        match self {
+            Self::Empty => &[],
+            Self::Single(handle) => std::slice::from_ref(handle),
+            Self::Many(handles) => handles.as_slice(),
+        }
+    }
+}
 
 /// Per-pass glyph vertex batches keyed by atlas entry, split by pipeline,
 /// together with the ordered text/media draw segments for left-to-right row
@@ -75,26 +105,30 @@ impl WgpuRenderer {
                 self.draw_overlay_background_layer(ctx, spans, overlay_rect_vertices);
             }
 
+            let collect_debug_bounds = should_collect_rendered_char_bounds();
             let batches = self.build_text_glyph_batches(
                 ctx.params,
                 want_overlay,
+                collect_debug_bounds,
                 glyph_atlas,
                 seen_single_keys,
                 seen_composed_keys,
                 stats,
             );
 
-            log_rendered_char_overlaps(
-                ctx.params.frame_glyphs.frame_placement.frame().get(),
-                if want_overlay { "overlay" } else { "text" },
-                &batches.rendered_char_bounds,
-            );
-            log_cursor_glyph_alignment(
-                ctx.params.frame_glyphs.frame_placement.frame().get(),
-                if want_overlay { "overlay" } else { "text" },
-                ctx.params.frame_glyphs,
-                &batches.rendered_char_bounds,
-            );
+            if collect_debug_bounds {
+                log_rendered_char_overlaps(
+                    ctx.params.frame_glyphs.frame_placement.frame().get(),
+                    if want_overlay { "overlay" } else { "text" },
+                    &batches.rendered_char_bounds,
+                );
+                log_cursor_glyph_alignment(
+                    ctx.params.frame_glyphs.frame_placement.frame().get(),
+                    if want_overlay { "overlay" } else { "text" },
+                    ctx.params.frame_glyphs,
+                    &batches.rendered_char_bounds,
+                );
+            }
 
             self.draw_box_borders(ctx, want_overlay, spans);
             self.draw_text_and_media_segments(
@@ -126,6 +160,7 @@ impl WgpuRenderer {
         &mut self,
         params: &FrameParams<'_>,
         want_overlay: bool,
+        collect_debug_bounds: bool,
         glyph_atlas: &mut WgpuGlyphAtlas,
         seen_single_keys: &mut HashSet<GlyphKey>,
         seen_composed_keys: &mut HashSet<ComposedGlyphKey>,
@@ -177,8 +212,10 @@ impl WgpuRenderer {
             invalidated_rows: Some(&pointer_invalidated_rows),
             window_origins: &window_origins,
             allow_store: !want_overlay && params.row_damage.is_some(),
+            collect_debug_bounds,
         };
 
+        let record_key_stats = super::stats::stats_enabled();
         let (out, segments, captures, reuse_stats) = {
             let renderer: &WgpuRenderer = self;
             let cache = &renderer.row_reuse;
@@ -188,9 +225,12 @@ impl WgpuRenderer {
                 params,
                 want_overlay,
                 enable_subpixel,
+                collect_debug_bounds,
+                record_key_stats,
                 seen_single_keys,
                 seen_composed_keys,
                 glyph_face_cache: None,
+                face_identity_cache: HashMap::new(),
             };
             row_reuse::assemble_row_order_with_reuse(&plan, &ctx, cache, &mut tessellator)
         };
@@ -219,9 +259,17 @@ struct LiveRowTessellator<'r, 'p> {
     params: &'r FrameParams<'p>,
     want_overlay: bool,
     enable_subpixel: bool,
+    collect_debug_bounds: bool,
+    record_key_stats: bool,
     seen_single_keys: &'r mut HashSet<GlyphKey>,
     seen_composed_keys: &'r mut HashSet<ComposedGlyphKey>,
-    glyph_face_cache: Option<(FaceId, MaterializedFaceData)>,
+    glyph_face_cache: Option<(
+        FaceId,
+        MaterializedFaceData,
+        Option<&'p Face>,
+        CachedFaceFontIdentity,
+    )>,
+    face_identity_cache: HashMap<FaceId, CachedFaceFontIdentity>,
 }
 
 impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
@@ -276,12 +324,17 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                 ) {
                     let face_id = paint.face_id();
                     let effective_clip = paint.clip();
-                    let rf = match self.glyph_face_cache {
-                        Some((id, ref data)) if id == face_id => *data,
+                    let (rf, face, cached_face_identity) = match self.glyph_face_cache {
+                        Some((id, data, face, ident)) if id == face_id => (data, face, ident),
                         _ => {
                             let data = frame_glyphs.resolved_face(face_id);
-                            self.glyph_face_cache = Some((face_id, data));
-                            data
+                            let face = faces.get(&face_id);
+                            let ident = *self
+                                .face_identity_cache
+                                .entry(face_id)
+                                .or_insert_with(|| self.atlas.cached_face_font_identity(face));
+                            self.glyph_face_cache = Some((face_id, data, face, ident));
+                            (data, face, ident)
                         }
                     };
                     let fg = &rf.fg;
@@ -289,7 +342,6 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                     let font_size = rf.font_size;
                     let overstrike = rf.overstrike;
 
-                    let face = faces.get(&face_id);
                     if face.is_some_and(|face| face.background_gradient.is_some()) {
                         // sample_face_background samples the gradient at this
                         // glyph's y; the color lands in vertex bytes, so the row
@@ -315,7 +367,11 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                     let phys_y = baseline_y * sf;
                     let (x_int, y_int, x_bin, y_bin) =
                         super::content::snap_glyph_origin(phys_x, phys_y);
-                    let font_identity = self.atlas.glyph_font_identity_for_char(face, *char);
+                    let font_identity = self.atlas.glyph_font_identity_for_char_cached(
+                        face,
+                        cached_face_identity,
+                        *char,
+                    );
 
                     let subpixel_request = if enable_subpixel {
                         SubpixelRequest::Enabled
@@ -323,30 +379,33 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                         SubpixelRequest::Disabled
                     };
                     let handles = if let Some(text) = composed {
-                        self.seen_composed_keys.insert(ComposedGlyphKey {
-                            text: text.clone(),
-                            face_id,
-                            font_size_bits: font_size.to_bits(),
-                            font_identity,
-                            glyph_stream_identity: self
-                                .atlas
-                                .glyph_stream_identity_for_composed(face, text),
-                            x_bin,
-                            y_bin,
-                        });
-                        self.atlas
-                            .get_or_create_composed_atlas(
-                                &self.renderer.device,
-                                &self.renderer.queue,
-                                text,
+                        if self.record_key_stats {
+                            self.seen_composed_keys.insert(ComposedGlyphKey {
+                                text: text.clone(),
                                 face_id,
-                                font_size.to_bits(),
-                                face,
+                                font_size_bits: font_size.to_bits(),
+                                font_identity,
+                                glyph_stream_identity: self
+                                    .atlas
+                                    .glyph_stream_identity_for_composed(face, text),
                                 x_bin,
                                 y_bin,
-                                subpixel_request,
-                            )
-                            .unwrap_or_default()
+                            });
+                        }
+                        match self.atlas.get_or_create_composed_atlas(
+                            &self.renderer.device,
+                            &self.renderer.queue,
+                            text,
+                            face_id,
+                            font_size.to_bits(),
+                            face,
+                            x_bin,
+                            y_bin,
+                            subpixel_request,
+                        ) {
+                            Some(vec) if !vec.is_empty() => GlyphHandles::Many(vec),
+                            _ => GlyphHandles::Empty,
+                        }
                     } else {
                         let key = GlyphKey {
                             charcode: *char as u32,
@@ -356,7 +415,9 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                             x_bin,
                             y_bin,
                         };
-                        self.seen_single_keys.insert(key.clone());
+                        if self.record_key_stats {
+                            self.seen_single_keys.insert(key.clone());
+                        }
                         if trace_face_debug_enabled() && !want_overlay && !color_is_grayscale(*fg) {
                             tracing::info!(
                                 "face-debug call={} milestone=before_get_or_create char={:?} face={} pos=({:.1},{:.1}) fg=({:.3},{:.3},{:.3},{:.3})",
@@ -371,19 +432,19 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                                 fg.a
                             );
                         }
-                        self.atlas
-                            .get_or_create_atlas(
-                                &self.renderer.device,
-                                &self.renderer.queue,
-                                &key,
-                                face,
-                                subpixel_request,
-                            )
-                            .into_iter()
-                            .collect()
+                        match self.atlas.get_or_create_atlas(
+                            &self.renderer.device,
+                            &self.renderer.queue,
+                            &key,
+                            face,
+                            subpixel_request,
+                        ) {
+                            Some(handle) => GlyphHandles::Single(handle),
+                            None => GlyphHandles::Empty,
+                        }
                     };
 
-                    for handle in handles {
+                    for handle in handles.as_slice() {
                         let entry = handle.entry;
                         let metrics = entry.metrics();
                         let uv = entry.uv();
@@ -468,7 +529,10 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                                 (glyph_y, glyph_h, tex_v_min_base, tex_v_max_base)
                             };
 
-                        if glyph_w > CHAR_OVERLAP_MIN_AXIS && glyph_h > CHAR_OVERLAP_MIN_AXIS {
+                        if self.collect_debug_bounds
+                            && glyph_w > CHAR_OVERLAP_MIN_AXIS
+                            && glyph_h > CHAR_OVERLAP_MIN_AXIS
+                        {
                             out.bounds.push(RenderedCharBounds {
                                 glyph_index,
                                 row_role: *row_role,
@@ -649,6 +713,7 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                             None
                         };
 
+                        let blend_params = entry.blend().to_shader_params();
                         let subpixel_vertices = super::pointer_override::clip_subpixel_quad(
                             build_coverage_vertices(
                                 glyph_x,
@@ -661,6 +726,7 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                                 tex_v_max,
                                 subpixel_fg,
                                 subpixel_bg,
+                                blend_params,
                             ),
                             effective_clip.as_ref(),
                         );
@@ -679,6 +745,7 @@ impl row_reuse::RowTessellator for LiveRowTessellator<'_, '_> {
                                     tex_v_max,
                                     subpixel_fg,
                                     subpixel_bg,
+                                    blend_params,
                                 ),
                                 effective_clip.as_ref(),
                             )

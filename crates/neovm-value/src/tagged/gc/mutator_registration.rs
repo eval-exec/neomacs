@@ -360,6 +360,9 @@ pub struct MutatorEntry {
     ///   (`thread-signal` delivery, independent of keyboard `C-g`).
     /// - Bit 2 ([`Self::POLL_CLOSING`]): monotonic era-shutdown latch set when
     ///   the open parallel era closes; never cleared.
+    /// - Bit 3 ([`Self::POLL_QUIT_PENDING`]): keyboard `C-g` raised while Main
+    ///   does not own keyboard quit (`#21794` F5), directing compiled `nmjit`
+    ///   loops on parallel owners into their safepoint slow path.
     poll_word: PollWordLine,
     /// Set while the stopped keeper holds `state` across a body it runs
     /// (`rendezvous::keeper_hold`). Only the keeper thread writes or reads
@@ -401,6 +404,10 @@ impl MutatorEntry {
     /// Bit 2 of [`Self::poll_word`]: the open parallel era is closing
     /// (monotonic shutdown latch; never cleared).
     pub const POLL_CLOSING: u64 = 1 << 2;
+    /// Bit 3 of [`Self::poll_word`]: keyboard `C-g` raised while Main does not
+    /// own keyboard quit (`#21794` F5). Cleared by the owner at its `nmjit`
+    /// safepoint before checking `try_claim_quit`.
+    pub const POLL_QUIT_PENDING: u64 = 1 << 3;
 
     pub fn key(&self) -> MutatorKey {
         self.key
@@ -483,6 +490,27 @@ impl MutatorEntry {
         self.poll_word
             .0
             .fetch_or(Self::POLL_CLOSING, Ordering::Release);
+    }
+
+    /// Mirror a pending keyboard `C-g` into bit 3 of [`Self::poll_word`] so
+    /// compiled `nmjit` loops on parallel owners take their safepoint slow
+    /// path (`#21794` F5).
+    #[inline]
+    #[doc(hidden)]
+    pub fn set_quit_pending(&self) {
+        self.poll_word
+            .0
+            .fetch_or(Self::POLL_QUIT_PENDING, Ordering::SeqCst);
+    }
+
+    /// Clear bit 3 of [`Self::poll_word`] before the owner checks
+    /// `try_claim_quit` at its `nmjit` safepoint (`#21794` F5).
+    #[inline]
+    #[doc(hidden)]
+    pub fn clear_quit_pending(&self) {
+        self.poll_word
+            .0
+            .fetch_and(!Self::POLL_QUIT_PENDING, Ordering::SeqCst);
     }
 
     /// Test-only helper verifying the documented `AtomicU64::from_ptr` Rust
@@ -604,6 +632,9 @@ struct Registry {
     /// keeper. The owner thread has no heap loan, so blocks are returned by
     /// `EraCore::reclaim_retired_owner_cons` or the next full stop walk.
     owner_cons_retire: std::sync::Mutex<OwnerConsRetireQueue>,
+    /// Era-scoped stop-free cons block pool for non-collecting owner reserve
+    /// refills bounded by an atomic per-cycle pacing budget.
+    era_cons_pool: super::era_cons_pool::EraConsBlockPool,
     #[cfg(any(test, feature = "test-support", debug_assertions))]
     parallel_remembered: super::mutator_gc::ParallelRememberedTracker,
 }
@@ -1077,6 +1108,12 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         let mut young_index = FxHashMap::default();
         young_index.insert(young, 0);
         let symbols = symbol_authority::SymbolSidecar::new(backing, generation, tables);
+        let initial_stop_free_budget =
+            super::era_cons_pool::compute_stop_free_budget_bytes(collector.registration_heap_mut());
+        let era_cons_pool = super::era_cons_pool::EraConsBlockPool::new(initial_stop_free_budget);
+        collector
+            .registration_heap_mut()
+            .attach_era_pool_shared(era_cons_pool.shared());
         #[cfg(any(test, feature = "test-support", debug_assertions))]
         let parallel_remembered = collector
             .registration_heap_mut()
@@ -1121,6 +1158,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                     symbols,
                     owner_cons_grant_epoch: AtomicU64::new(0),
                     owner_cons_retire: std::sync::Mutex::new(OwnerConsRetireQueue::default()),
+                    era_cons_pool,
                     #[cfg(any(test, feature = "test-support", debug_assertions))]
                     parallel_remembered,
                 })),
@@ -1277,6 +1315,7 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             return Err(RegistrationError::Busy);
         };
         let heap = active.registration_heap_mut();
+        self.adopt_pending_owner_cons_blocks_stopped(heap);
         if heap.cons_allocator.is_poisoned() {
             return Err(RegistrationError::Poisoned);
         }
@@ -1355,10 +1394,16 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             "keeper-held collector excludes an installed cons catalog"
         );
         let heap = active.registration_heap_mut();
+        let pool_has_pending = self.registry().era_cons_pool.has_pending();
         let mut reclaimed = Vec::new();
         let mut deferred = Vec::new();
         for registration in pending {
-            if heap.reclaim_owner_cons_registration(registration) {
+            if pool_has_pending {
+                // Unadopted stop-free leases cannot be adopted outside
+                // `AllStopped` while peer owners may still run; retain the
+                // registration for the next stop or era finish drain.
+                deferred.push(registration);
+            } else if heap.reclaim_owner_cons_registration(registration) {
                 reclaimed.push(registration);
             } else {
                 deferred.push(registration);
@@ -1438,10 +1483,9 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             forget_nonempty(retired);
             return Err(RegistrationError::WrongThread);
         }
-        if let Err(err) = self.reclaim_retired_owner_cons() {
-            forget_nonempty(retired);
-            return Err(err);
-        }
+        // Adopt any stop-free cons blocks and leases committed before all
+        // owners joined, and drop all recycled pool blocks so zero backing
+        // storage is retained past the era.
         let expected_heap = self.registry().heap;
         for book in &retired {
             if book
@@ -1451,6 +1495,34 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
                 forget_nonempty(retired);
                 return Err(RegistrationError::WrongHeap);
             }
+            if book.holds_reserve() && book.registration().is_none() {
+                forget_nonempty(retired);
+                return Err(RegistrationError::OwnerReserveHeld);
+            }
+        }
+        {
+            let mut collector_ref = match self.collector.try_borrow_mut() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    forget_nonempty(retired);
+                    return Err(RegistrationError::Busy);
+                }
+            };
+            let Some(active) = collector_ref.as_mut() else {
+                drop(collector_ref);
+                forget_nonempty(retired);
+                return Err(RegistrationError::Busy);
+            };
+            let batch = self.registry().era_cons_pool.drain_for_finish();
+            if !batch.is_empty() {
+                active
+                    .registration_heap_mut()
+                    .adopt_stop_free_cons_blocks(batch.blocks, batch.leases);
+            }
+        }
+        if let Err(err) = self.reclaim_retired_owner_cons() {
+            forget_nonempty(retired);
+            return Err(err);
         }
         let mut collector_ref = match self.collector.try_borrow_mut() {
             Ok(guard) => guard,
@@ -1564,14 +1636,20 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         if self.suspended_cons.get_mut().is_some() {
             return Err(RegistrationError::OpenRegion);
         }
-        if self
-            .collector
-            .get_mut()
-            .as_mut()
-            .is_some_and(|collector| collector.registration_heap_mut().has_owner_cons_reserves())
+        if self.registry().era_cons_pool.has_pending()
+            || self.collector.get_mut().as_mut().is_some_and(|collector| {
+                collector.registration_heap_mut().has_owner_cons_reserves()
+            })
         {
             return Err(RegistrationError::OwnerReserveHeld);
         }
+        // Ensure zero recycled blocks stay alive past era teardown even on
+        // direct `finish()` paths that bypassed `drain_owner_cons_reserves_for_finish`.
+        let leftover = self.registry().era_cons_pool.drain_for_finish();
+        debug_assert!(
+            leftover.is_empty(),
+            "has_pending() preflight guarantees drain_for_finish finds no unadopted blocks"
+        );
         use crate::tagged::transport::{ParallelRootBatchError, RootBatchError};
 
         fn entry_guard<'a>(
@@ -1826,16 +1904,15 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
         }
         // SAFETY: era finish runs on the keeper thread with all owners retired
         // and exclusive `&mut TaggedHeap` ownership; `image` came from this era.
-        if let Err(failure) = unsafe {
-            image.restore_legacy_for_collection(
-                self.collector
-                    .get_mut()
-                    .as_mut()
-                    .expect("live era")
-                    .registration_heap_mut(),
-                |_moved_id| None,
-            )
-        } {
+        let finish_heap = self
+            .collector
+            .get_mut()
+            .as_mut()
+            .expect("live era")
+            .registration_heap_mut();
+        if let Err(failure) =
+            unsafe { image.restore_legacy_for_collection(finish_heap, |_moved_id| None) }
+        {
             // SAFETY: returning the untouched legacy image just taken from `legacy_entry`.
             if let Err(reinstall) = unsafe {
                 legacy
@@ -1847,6 +1924,11 @@ impl<'heap, K: EraKeeper> EraCore<'heap, K> {
             registry.poison();
             return Err(failure.error.into());
         }
+        if finish_heap.flush_pending_young_cons_bases().is_err() {
+            registry.poison();
+            return Err(RegistrationError::Publication);
+        }
+        finish_heap.detach_era_pool_shared();
         legacy.phase = EntryPhase::Retired;
         Ok(())
     }

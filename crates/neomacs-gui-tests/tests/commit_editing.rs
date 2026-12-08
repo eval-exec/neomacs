@@ -4,11 +4,7 @@
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{fs, io, path::PathBuf, time::Duration};
 
 /// Honor explicit compositor selection, defaulting to the host's native backend.
 fn commit_probe_backend(configured: Option<&str>) -> GuiBackend {

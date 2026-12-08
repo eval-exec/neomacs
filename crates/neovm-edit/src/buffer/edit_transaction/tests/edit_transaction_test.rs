@@ -1,4 +1,5 @@
 use super::*;
+use crate::buffer::InsertionType;
 
 fn state(
     pt_byte: usize,
@@ -46,6 +47,394 @@ fn measured_insert_edit() -> MeasuredInsertEdit {
 
 fn measured_delete_edit() -> MeasuredDeleteEdit {
     MeasuredDeleteEdit::new(deleted_range())
+}
+
+fn register_marker_for_test(
+    buf: &mut Buffer,
+    pos: EmacsBytePos,
+    insertion_type: InsertionType,
+) -> Value {
+    let marker_value = Value::make_marker(neovm_value::heap_types::LispMarker::new(
+        neovm_value::heap_types::MarkerBuffer::attached(buf.id),
+        CharPos0::new(0),
+        EmacsBytePos::new(0),
+        insertion_type == InsertionType::After,
+        true,
+    ));
+    let marker_ptr = marker_value
+        .as_veclike_ptr()
+        .expect("freshly allocated marker should have a veclike ptr")
+        as *mut neovm_value::tagged::header::MarkerObj;
+    // SAFETY: `marker_value` was just allocated and roots `marker_ptr`.
+    unsafe {
+        buf.register_marker_at_emacs_byte_pos(marker_ptr, pos, insertion_type);
+    }
+    marker_value
+}
+
+fn marker_anchor_for_test(marker: &Value) -> TextPositionAnchor {
+    let marker_ptr = marker
+        .as_veclike_ptr()
+        .expect("marker should have a veclike ptr")
+        as *const neovm_value::tagged::header::MarkerObj;
+    // SAFETY: `marker` roots `marker_ptr` for the duration of this read.
+    let data = unsafe { &(*marker_ptr).data };
+    TextPositionAnchor::new(data.charpos, data.bytepos)
+}
+
+#[test]
+fn measured_delete_collapses_reinterpreted_endpoint_to_start() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let id = buffers.create_buffer("coding-probe-endpoint");
+    buffers.insert_into_buffer(id, "é").unwrap();
+    buffers
+        .goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(2))
+        .unwrap();
+
+    // Production builds the raw probe state through RawUnibyteCodingProbeGuard,
+    // keeping Z coherent with point and restriction.
+    let guard = crate::buffer::RawUnibyteCodingProbeGuard::enter(&mut buffers, id).unwrap();
+    let buffer = guard.get(id).unwrap();
+    let before = buffer.edit_state();
+    let coherent_range = buffer
+        .text
+        .edit_range_for_emacs_byte_range(buffer.full_emacs_byte_range());
+    assert_eq!(before, state(2, 1, 0, 0, 2, 1));
+    assert_eq!(
+        coherent_range.end_anchor(),
+        TextPositionAnchor::from_usize(1, 2)
+    );
+    assert_eq!(
+        MeasuredDeleteEdit::new(coherent_range)
+            .state_after(before, DeleteSideEffectPolicy::current_buffer()),
+        state(0, 0, 0, 0, 0, 0)
+    );
+
+    // Even if a caller supplies an incoherent deleted range with the same byte
+    // end (char 2, byte 2), collapsing `(start, end]` directly to `start` does
+    // not underflow checked subtraction.
+    let reinterpreted_range = TextEditRange::from_usize(0, 2, 0, 2);
+    assert_eq!(
+        MeasuredDeleteEdit::new(reinterpreted_range)
+            .state_after(before, DeleteSideEffectPolicy::current_buffer()),
+        state(0, 0, 0, 0, 0, 0)
+    );
+    drop(guard);
+    assert!(buffers.get(id).unwrap().get_multibyte());
+}
+
+#[test]
+fn delete_buffer_range_collapses_reinterpreted_endpoint_marker_to_start() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let id = buffers.create_buffer("coding-probe-delete-marker");
+    buffers.insert_into_buffer(id, "é").unwrap();
+    let marker = register_marker_for_test(
+        buffers.get_mut(id).unwrap(),
+        EmacsBytePos::new(2),
+        InsertionType::Before,
+    );
+    assert_eq!(
+        marker_anchor_for_test(&marker),
+        TextPositionAnchor::from_usize(1, 2)
+    );
+
+    let mut guard = crate::buffer::RawUnibyteCodingProbeGuard::enter(&mut buffers, id).unwrap();
+    let coherent_range = {
+        let buffer = guard.get(id).unwrap();
+        buffer
+            .text
+            .edit_range_for_emacs_byte_range(buffer.full_emacs_byte_range())
+    };
+    guard
+        .get(id)
+        .unwrap()
+        .text
+        .adjust_markers_for_delete_range(coherent_range);
+    assert_eq!(
+        marker_anchor_for_test(&marker),
+        TextPositionAnchor::from_usize(0, 0)
+    );
+
+    // Also verify the incoherent-endpoint robustness invariant: a marker at
+    // (char 1, byte 2) collapses directly to (0, 0) for range (0..2, 0..2).
+    let marker2 = register_marker_for_test(
+        guard.get_mut(id).unwrap(),
+        EmacsBytePos::new(2),
+        InsertionType::After,
+    );
+    guard
+        .get(id)
+        .unwrap()
+        .text
+        .adjust_markers_for_delete_range(TextEditRange::from_usize(0, 2, 0, 2));
+    assert_eq!(
+        marker_anchor_for_test(&marker2),
+        TextPositionAnchor::from_usize(0, 0)
+    );
+    drop(guard);
+    assert!(buffers.get(id).unwrap().get_multibyte());
+}
+
+#[test]
+fn measured_replace_matches_gnu_zv_endpoint_delta_shift() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let id = buffers.create_buffer("coding-probe-replace-zv");
+    buffers.insert_into_buffer(id, "é").unwrap();
+    buffers
+        .goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(2))
+        .unwrap();
+
+    let guard = crate::buffer::RawUnibyteCodingProbeGuard::enter(&mut buffers, id).unwrap();
+    let buffer = guard.get(id).unwrap();
+    let before = buffer.edit_state();
+    let coherent_range = buffer
+        .text
+        .edit_range_for_emacs_byte_range(buffer.full_emacs_byte_range());
+    let new_extent = TextExtent::from_usize(3, 5);
+    assert_eq!(before, state(2, 1, 0, 0, 2, 1));
+    assert_eq!(
+        coherent_range.end_anchor(),
+        TextPositionAnchor::from_usize(1, 2)
+    );
+    assert_eq!(
+        replace_state_after_edit(before, TextReplacement::new(coherent_range, new_extent)),
+        state(5, 3, 0, 0, 5, 3)
+    );
+
+    // Match GNU `replace_range` (`insdel.c:1674`/`1679-1683`): for an
+    // incoherent zv (1, 2) with old_range (0..2, 0..2) and new_extent (3, 5),
+    // point lands at (3, 5) while zv shifts by (+1, +3) to (2, 5).
+    let incoherent_range = TextEditRange::from_usize(0, 2, 0, 2);
+    assert_eq!(
+        replace_state_after_edit(before, TextReplacement::new(incoherent_range, new_extent)),
+        state(5, 3, 0, 0, 5, 2)
+    );
+    drop(guard);
+    assert!(buffers.get(id).unwrap().get_multibyte());
+}
+
+#[test]
+fn replace_buffer_range_matches_gnu_endpoint_marker_delta_shift() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let id = buffers.create_buffer("coding-probe-replace-marker");
+    buffers.insert_into_buffer(id, "é").unwrap();
+    let marker_coherent = register_marker_for_test(
+        buffers.get_mut(id).unwrap(),
+        EmacsBytePos::new(2),
+        InsertionType::Before,
+    );
+    assert_eq!(
+        marker_anchor_for_test(&marker_coherent),
+        TextPositionAnchor::from_usize(1, 2)
+    );
+
+    let mut guard = crate::buffer::RawUnibyteCodingProbeGuard::enter(&mut buffers, id).unwrap();
+    let coherent_range = {
+        let buffer = guard.get(id).unwrap();
+        buffer
+            .text
+            .edit_range_for_emacs_byte_range(buffer.full_emacs_byte_range())
+    };
+    guard
+        .get(id)
+        .unwrap()
+        .text
+        .adjust_markers_for_replace_range(coherent_range, TextExtent::from_usize(3, 5));
+    assert_eq!(
+        marker_anchor_for_test(&marker_coherent),
+        TextPositionAnchor::from_usize(3, 5)
+    );
+
+    // Match GNU `adjust_markers_for_replace` (`insdel.c:367-371`): a marker at
+    // bytepos >= prev_to_byte shifts by `(diff_chars, diff_bytes)`, so an
+    // incoherent marker (char 1, byte 2) with old_range (0..2, 0..2) and
+    // new_extent (3, 5) shifts by (+1, +3) to (2, 5).
+    let marker_incoherent = register_marker_for_test(
+        guard.get_mut(id).unwrap(),
+        EmacsBytePos::new(2),
+        InsertionType::Before,
+    );
+    guard
+        .get(id)
+        .unwrap()
+        .text
+        .adjust_markers_for_replace_range(
+            TextEditRange::from_usize(0, 2, 0, 2),
+            TextExtent::from_usize(3, 5),
+        );
+    assert_eq!(
+        marker_anchor_for_test(&marker_incoherent),
+        TextPositionAnchor::from_usize(2, 5)
+    );
+    drop(guard);
+    assert!(buffers.get(id).unwrap().get_multibyte());
+}
+
+#[test]
+fn raw_multibyte_slot_flip_preserves_unified_z_and_buffer_size() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let mb_slot = crate::buffer::buffer::BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS.index();
+
+    // Non-empty single multibyte char ("é": 2 bytes, 1 char).
+    let id = buffers.create_buffer("raw-multibyte-flip-single");
+    buffers.insert_into_buffer(id, "é").unwrap();
+    buffers
+        .goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(2))
+        .unwrap();
+    {
+        let guard = crate::buffer::RawUnibyteCodingProbeGuard::enter(&mut buffers, id).unwrap();
+        let buf = guard.get(id).unwrap();
+        assert!(!buf.get_multibyte());
+        // Direct slot storage (used by neovm-eval fast paths) must also observe nil.
+        assert_eq!(buf.slots()[mb_slot], Value::NIL);
+        assert_eq!(
+            buf.get_buffer_local("enable-multibyte-characters"),
+            Some(Value::NIL)
+        );
+        // buffer-size == Z - BEG == point-max - 1 (unified Z).
+        assert_eq!(buf.total_char_len().get(), 1);
+        assert_eq!(buf.point_max_lisp_char_pos().as_i64(), 2);
+        assert_eq!(
+            buf.total_char_len().get() as i64,
+            buf.point_max_lisp_char_pos().as_i64() - buf.point_min_lisp_char_pos().as_i64()
+        );
+        assert_eq!(
+            buf.char_pos_to_emacs_byte_pos_clamped(buf.point_max_char_pos())
+                .to_lisp_byte_pos()
+                .as_i64(),
+            3
+        );
+        assert_eq!(
+            buf.char_code_after_emacs_byte_pos(EmacsBytePos::new(0)),
+            Some(0xC3)
+        );
+    }
+    // Dropping the guard automatically restores enable-multibyte-characters.
+    {
+        let buf = buffers.get(id).unwrap();
+        assert!(buf.get_multibyte());
+        assert_eq!(buf.slots()[mb_slot], Value::T);
+        assert_eq!(
+            buf.get_buffer_local("enable-multibyte-characters"),
+            Some(Value::T)
+        );
+    }
+
+    // Two-char multibyte buffer ("éa": 3 bytes, 2 chars).
+    let id2 = buffers.create_buffer("raw-multibyte-flip-two");
+    buffers.insert_into_buffer(id2, "éa").unwrap();
+    {
+        let guard = crate::buffer::RawUnibyteCodingProbeGuard::enter(&mut buffers, id2).unwrap();
+        let buf = guard.get(id2).unwrap();
+        assert!(!buf.get_multibyte());
+        assert_eq!(buf.slots()[mb_slot], Value::NIL);
+        assert_eq!(buf.total_char_len().get(), 2);
+        assert_eq!(buf.point_max_lisp_char_pos().as_i64(), 3);
+        assert_eq!(
+            buf.char_pos_to_emacs_byte_pos_clamped(buf.point_max_char_pos())
+                .to_lisp_byte_pos()
+                .as_i64(),
+            4
+        );
+        assert_eq!(
+            buf.char_code_after_emacs_byte_pos(EmacsBytePos::new(0)),
+            Some(0xC3)
+        );
+        assert_eq!(
+            buf.char_code_after_emacs_byte_pos(EmacsBytePos::new(2)),
+            Some(u32::from(b'a'))
+        );
+    }
+    assert!(buffers.get(id2).unwrap().get_multibyte());
+    assert_eq!(buffers.get(id2).unwrap().slots()[mb_slot], Value::T);
+
+    // Empty buffer updates both the text backend and the slot with Z == BEG,
+    // and dropping the guard restores both when the buffer remains empty.
+    let empty_id = buffers.create_buffer("raw-multibyte-flip-empty");
+    {
+        let guard =
+            crate::buffer::RawUnibyteCodingProbeGuard::enter(&mut buffers, empty_id).unwrap();
+        let buf = guard.get(empty_id).unwrap();
+        assert!(!buf.get_multibyte());
+        assert_eq!(buf.slots()[mb_slot], Value::NIL);
+        assert!(!buf.text.is_multibyte());
+        assert_eq!(buf.total_char_len().get(), 0);
+        assert_eq!(buf.point_max_lisp_char_pos().as_i64(), 1);
+    }
+    {
+        let buf = buffers.get(empty_id).unwrap();
+        assert!(buf.get_multibyte());
+        assert_eq!(buf.slots()[mb_slot], Value::T);
+        assert!(buf.text.is_multibyte());
+    }
+}
+
+#[test]
+fn raw_unibyte_probe_insertion_matches_gnu_accounting_across_backends() {
+    crate::test_utils::init_test_tracing();
+    let mb_slot = crate::buffer::buffer::BUFFER_SLOT_ENABLE_MULTIBYTE_CHARACTERS.index();
+    for backend in [
+        crate::buffer::BufferTextBackendKind::GapBuffer,
+        crate::buffer::BufferTextBackendKind::Rope,
+        crate::buffer::BufferTextBackendKind::PieceTree,
+    ] {
+        let mut buffers = BufferManager::new();
+        buffers.set_default_text_backend_kind(backend.implemented().unwrap());
+        let id = buffers.create_buffer(&format!("raw-probe-insert-{backend:?}"));
+        buffers.insert_into_buffer(id, "é").unwrap();
+        buffers
+            .goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(2))
+            .unwrap();
+
+        let mut guard = crate::buffer::RawUnibyteCodingProbeGuard::enter(&mut buffers, id).unwrap();
+        let raw_payload = neovm_value::heap_types::LispString::from_unibyte(vec![0xC3, 0xA9]);
+        guard
+            .insert_lisp_string_into_buffer(id, &raw_payload)
+            .unwrap();
+        {
+            let buf = guard.get(id).unwrap();
+            assert!(!buf.get_multibyte());
+            assert_eq!(buf.slots()[mb_slot], Value::NIL);
+            // GNU insert_1_both adds (2 chars, 2 bytes) -> Z=4, Z_BYTE=5.
+            assert_eq!(buf.total_char_len().get(), 3, "backend {backend:?}");
+            assert_eq!(buf.total_emacs_byte_len().get(), 4, "backend {backend:?}");
+            assert_eq!(buf.point_lisp_char_pos().as_i64(), 4, "backend {backend:?}");
+            assert_eq!(
+                buf.point_max_lisp_char_pos().as_i64(),
+                4,
+                "backend {backend:?}"
+            );
+            assert_eq!(
+                buf.char_pos_to_emacs_byte_pos_clamped(buf.point_max_char_pos())
+                    .to_lisp_byte_pos()
+                    .as_i64(),
+                5,
+                "backend {backend:?}"
+            );
+            assert_eq!(
+                buf.dump_text_bytes(),
+                vec![0xC3, 0xA9, 0xC3, 0xA9],
+                "backend {backend:?}"
+            );
+        }
+
+        let full_range = guard.get(id).unwrap().full_emacs_byte_range();
+        guard
+            .delete_buffer_emacs_byte_range(id, full_range)
+            .unwrap();
+        guard.restore();
+        let buf = buffers.get(id).unwrap();
+        assert!(buf.get_multibyte(), "backend {backend:?}");
+        assert_eq!(buf.slots()[mb_slot], Value::T, "backend {backend:?}");
+        assert!(buf.text.is_multibyte(), "backend {backend:?}");
+        assert_eq!(buf.total_char_len().get(), 0, "backend {backend:?}");
+        assert_eq!(buf.total_emacs_byte_len().get(), 0, "backend {backend:?}");
+    }
 }
 
 fn measured_replace_edit() -> MeasuredReplaceEdit {

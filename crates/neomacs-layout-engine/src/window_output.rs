@@ -2173,7 +2173,7 @@ impl WindowOutputEmitter {
             }
         }
         if let Some(pos) = first_buffer_pos {
-            self.geometry.note_row_walk_start(pos);
+            self.geometry.note_row_hscroll_start(pos);
         }
         if let Some((pos, x, col, height)) = hidden_query {
             if let Some(clip) = self.canonical_graphical_hscroll.as_mut() {
@@ -2290,6 +2290,7 @@ impl WindowOutputEmitter {
             );
             return;
         }
+        self.geometry.reserve_points(spans.len());
         for span in spans {
             self.emit_text_output_span(evaluator, span);
         }
@@ -2709,6 +2710,22 @@ impl WindowOutputEmitter {
 
     pub(crate) fn note_row_walk_start(&mut self, buffer_pos: LispCharPos1) {
         self.geometry.note_row_walk_start(buffer_pos)
+    }
+
+    pub(crate) fn note_row_hscroll_start(&mut self, buffer_pos: LispCharPos1) {
+        self.geometry.note_row_hscroll_start(buffer_pos)
+    }
+
+    pub(crate) fn note_row_invisible_prefix_start(&mut self, buffer_pos: LispCharPos1) {
+        self.geometry.note_row_invisible_prefix_start(buffer_pos)
+    }
+
+    pub(crate) fn note_invisible_fontification_stop(
+        &mut self,
+        start: LispCharPos1,
+        end: LispCharPos1,
+    ) {
+        self.geometry.note_invisible_fontification_stop(start, end)
     }
 
     pub(crate) fn note_row_terminator(&mut self, terminator: DisplayRowTerminator) {
@@ -3192,6 +3209,13 @@ impl WindowOutputEmitter {
         self.phys_cursor = Some(cursor);
     }
 
+    /// Discard any pre-clamp cursor captured for this window before
+    /// installing a relocated cursor in place.
+    pub(crate) fn clear_cursors(&mut self) {
+        self.logical_cursor = None;
+        self.phys_cursor = None;
+    }
+
     /// The physical cursor published for this window so far, if any.
     pub(crate) fn phys_cursor(&self) -> Option<&WindowCursorSnapshot> {
         self.phys_cursor.as_ref()
@@ -3287,6 +3311,7 @@ impl WindowOutputEmitter {
             line_number_row_capacity: prepared_rows.line_number_row_capacity,
             buffer_modiff,
             layout_freshness,
+            invisible_entry_starts: prepared_rows.invisible_entry_starts,
             window_end_record: None,
             ..Default::default()
         };

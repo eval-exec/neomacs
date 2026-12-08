@@ -1,6 +1,8 @@
 //! Enable this full-tree assertion only when the staged migrations are complete.
 use super::architecture_production_source_roots::workspace_root;
-use super::architecture_test_scratch_guard_test::scan_workspace;
+use super::architecture_test_scratch_guard_test::{
+    scan_workspace, scan_workspace_with_seeded_sources,
+};
 
 #[test]
 fn test_scratch_creators_retain_an_owned_directory_guard() {
@@ -18,5 +20,28 @@ fn test_scratch_creators_retain_an_owned_directory_guard() {
         report.files,
         report.functions,
         examples
+    );
+}
+
+#[test]
+fn test_scratch_repository_scan_catches_seeded_unowned_temp_write() {
+    const SEEDED_FILE: &str = "crates/neovm-core/tests/seeded_unowned_scratch_control.rs";
+    const SEEDED_SOURCE: &str = r#"
+        #[test]
+        fn seeded_unowned_temp_write() {
+            let path = std::env::temp_dir().join("seeded-control-leak");
+            std::fs::write(&path, b"unowned").unwrap();
+        }
+    "#;
+    let report =
+        scan_workspace_with_seeded_sources(&workspace_root(), &[(SEEDED_FILE, SEEDED_SOURCE)])
+            .expect("scan repository with seeded unowned temp write");
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|hit| hit.file == SEEDED_FILE && hit.function == "seeded_unowned_temp_write"),
+        "expected seeded unowned temp-path write to be flagged, got: {:?}",
+        report.findings
     );
 }

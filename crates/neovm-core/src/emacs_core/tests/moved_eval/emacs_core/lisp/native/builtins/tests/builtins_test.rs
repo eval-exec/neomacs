@@ -14,8 +14,7 @@ use crate::emacs_core::buffer_ops::{
 };
 use crate::emacs_core::builtins::collections::builtin_aset;
 use crate::emacs_core::builtins::collections::{
-    aset_string_replacement, builtin_define_hash_table_test, builtin_vconcat,
-    lookup_hash_table_test_alias,
+    aset_string_replacement, builtin_define_hash_table_test_in_state, builtin_vconcat,
 };
 use crate::emacs_core::builtins::cons_list::{builtin_delq, builtin_length, builtin_nconc};
 use crate::emacs_core::builtins::file_notify::RemoveWatchSemantics;
@@ -5163,6 +5162,25 @@ fn bitmap_spec_p_accepts_file_names_and_large_enough_bitmaps() {
     );
 }
 
+#[test]
+fn bitmap_spec_p_pins_the_int_max_bound_on_width() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+
+    // GNU `RANGED_FIXNUMP (1, width, INT_MAX)` (src/xfaces.c:812-859).  A
+    // 2^28-byte DATA holds one row of exactly INT_MAX columns
+    // ((2^31 - 1 + 7) / 8 bytes) and of 2^31 columns (2^28 bytes), so only
+    // the range check separates them; the bignum `(expt 2 70)` never reaches
+    // it because it is not a fixnum.
+    let rendered = format_eval_result(&eval.eval_str(
+        r#"(let ((data (make-string (ash 1 28) ?a)))
+             (list (bitmap-spec-p (list #x7fffffff 1 data))
+                   (bitmap-spec-p (list #x80000000 1 data))
+                   (bitmap-spec-p (list #xffffffff 1 data))))"#,
+    ));
+    assert_eq!(rendered, "OK (t nil nil)");
+}
+
 /// `buffer-enable-undo' only.  Its partner `buffer-disable-undo' used to be
 /// asserted here too, on the same bare `Context', but GNU has no C version of
 /// it -- `buffer-enable-undo' is `DEFUN ("buffer-enable-undo", ...)' at
@@ -6341,25 +6359,32 @@ fn pure_dispatch_typed_define_hash_table_test_accepts_equal_including_properties
 fn define_hash_table_test_alias_is_thread_local() {
     crate::test_utils::init_test_tracing();
     let alias_name = "neovm--cross-thread-eq-test-alias";
-    // Register alias on a spawned thread
+    // Register custom hash-table test on a spawned thread's Context obarray.
     std::thread::spawn(move || {
-        // The worker thread needs its own heap and registry carrier before it
-        // can construct the alias values.
-        let _ctx = crate::test_utils::new_context();
-        let _ = builtin_define_hash_table_test(vec![
-            Value::from_sym_id(intern(alias_name)),
-            Value::symbol("eq"),
-            Value::symbol("sxhash-eq"),
-        ])
+        let mut ctx = crate::test_utils::new_context();
+        let _ = builtin_define_hash_table_test_in_state(
+            &mut ctx,
+            vec![
+                Value::from_sym_id(intern(alias_name)),
+                Value::symbol("eq"),
+                Value::symbol("sxhash-eq"),
+            ],
+        )
         .expect("define-hash-table-test should evaluate in worker thread");
-        // Verify it IS visible on the same thread
-        assert!(lookup_hash_table_test_alias(alias_name).is_some());
+        let prop = ctx
+            .eval_str(&format!("(get '{alias_name} 'hash-table-test)"))
+            .expect("read hash-table-test property in worker thread");
+        assert!(prop.is_cons());
     })
     .join()
     .expect("worker thread should complete");
 
-    // Alias registered on other thread should NOT be visible here
-    assert!(lookup_hash_table_test_alias(alias_name).is_none());
+    // Property registered in the worker thread's Context must NOT leak here.
+    let mut local = crate::test_utils::new_context();
+    let prop = local
+        .eval_str(&format!("(get '{alias_name} 'hash-table-test)"))
+        .expect("read hash-table-test property in main thread");
+    assert!(prop.is_nil());
 }
 
 #[test]

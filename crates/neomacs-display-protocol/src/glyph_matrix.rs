@@ -2637,23 +2637,26 @@ impl FrameDisplayState {
                     }
                 }
             }
-            let mut horizontal_bands = vec![(PresentedRegionKind::TextBody, regions.text_body)];
-            horizontal_bands.extend(
-                [
-                    (PresentedRegionKind::LeftScrollBar, regions.left_scroll_bar),
-                    (PresentedRegionKind::LeftMargin, regions.left_margin),
-                    (PresentedRegionKind::LeftFringe, regions.left_fringe),
-                    (PresentedRegionKind::RightFringe, regions.right_fringe),
-                    (PresentedRegionKind::RightMargin, regions.right_margin),
-                    (
-                        PresentedRegionKind::RightScrollBar,
-                        regions.right_scroll_bar,
-                    ),
-                    (PresentedRegionKind::RightDivider, regions.right_divider),
-                ]
-                .into_iter()
-                .filter_map(|(kind, rect)| rect.map(|rect| (kind, rect))),
-            );
+            let mut horizontal_bands = [(PresentedRegionKind::TextBody, regions.text_body); 8];
+            let mut horizontal_len = 1usize;
+            for (kind, rect) in [
+                (PresentedRegionKind::LeftScrollBar, regions.left_scroll_bar),
+                (PresentedRegionKind::LeftMargin, regions.left_margin),
+                (PresentedRegionKind::LeftFringe, regions.left_fringe),
+                (PresentedRegionKind::RightFringe, regions.right_fringe),
+                (PresentedRegionKind::RightMargin, regions.right_margin),
+                (
+                    PresentedRegionKind::RightScrollBar,
+                    regions.right_scroll_bar,
+                ),
+                (PresentedRegionKind::RightDivider, regions.right_divider),
+            ] {
+                if let Some(rect) = rect {
+                    horizontal_bands[horizontal_len] = (kind, rect);
+                    horizontal_len += 1;
+                }
+            }
+            let horizontal_bands = &mut horizontal_bands[..horizontal_len];
             horizontal_bands.sort_by(|(_, left), (_, right)| left.x.total_cmp(&right.x));
             for pair in horizontal_bands.windows(2) {
                 let [(_, left), (right_kind, right)] = pair else {

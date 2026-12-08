@@ -52,6 +52,12 @@ fn green_context() -> Context {
     ctx
 }
 
+fn root_test_values(ctx: &mut Context, values: &[Value]) {
+    for &value in values {
+        ctx.push_eval_temp_root(value);
+    }
+}
+
 fn eval_printed(ctx: &mut Context, src: &str) -> String {
     let val = ctx
         .eval_str(src)
@@ -1480,6 +1486,7 @@ fn nmjit_ssa_cons_list_div_rem_and_zero_div_resumes_arith_error() {
         Value::NIL,
         Value::T,
     ]);
+    root_test_values(&mut ctx, &[fn_val, list_val]);
     for d in [3i64, -4] {
         let args = [list_val, Value::fixnum(d), target_sym];
         let vm_res = Vm::from_context(&mut ctx)
@@ -3092,6 +3099,7 @@ fn nmjit_ssa_s2_s3_s4_s6_ineligible_prefix_race_per_source_cap_and_capture_itu()
         8,
     );
     let s3_bc = s3_val.get_bytecode_data().expect("s3 bc");
+    root_test_values(&mut ctx, &[s3_val]);
     s3_bc.jit_runtime().set_hot_for_test();
     let s3_rt = s3_bc.runtime().as_ref().expect("s3 rt").clone();
     let s3_rt_cb = s3_rt.clone();
@@ -4036,6 +4044,7 @@ fn nmjit_ssa_sqrt_per_callee_guard_unrelated_fset_owner_first_and_yield_deopt() 
     let af_val = Value::make_bytecode(af_bc.clone());
     let sys = make_nbody_system();
     let dt = Value::make_float(0.01);
+    root_test_values(&mut ctx, &[af_val, sys[0], sys[1], dt]);
     for _ in 0..3 {
         let _ = ctx
             .funcall_general_untraced(af_val, vec![sys[0], sys[1], dt])
@@ -4074,6 +4083,7 @@ fn nmjit_ssa_sqrt_per_callee_guard_unrelated_fset_owner_first_and_yield_deopt() 
     // Actual (fset 'sqrt ...) falls back cleanly to VM; restoring primitive sqrt
     // resumes native nmjit execution without recompilation!
     let orig_sqrt = ctx.obarray.symbol_function("sqrt").expect("primitive sqrt");
+    root_test_values(&mut ctx, &[orig_sqrt]);
     let _ = ctx.eval_str("(fset 'sqrt (lambda (x) 42.0))").unwrap();
     let before_redef = ctx
         .parallel_turn_stats_snapshot()
@@ -4107,6 +4117,7 @@ fn nmjit_ssa_sqrt_per_callee_guard_unrelated_fset_owner_first_and_yield_deopt() 
     // (b) Owner-first compile of a sqrt-calling function MUST NOT mark it ineligible for Main:
     let af_owner_bc = make_nbody_applyforces_bc();
     let af_owner_val = Value::make_bytecode(af_owner_bc.clone());
+    root_test_values(&mut ctx, &[af_owner_val]);
     for _ in 0..3 {
         let _ = ctx
             .funcall_general_untraced(af_owner_val, vec![sys[0], sys[1], dt])
@@ -4318,6 +4329,7 @@ fn nmjit_ssa_open_era_bcall_caches_non_candidates_with_zero_heat_bumps() {
         ],
         6,
     );
+    root_test_values(&mut ctx, &[driver_val, cons_driver_val]);
     let tiny_out = ctx
         .funcall_general_untraced(driver_val, vec![Value::fixnum(500)])
         .expect("tiny Bcall loop");
@@ -4746,6 +4758,7 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
         6,
     );
     let sqrt_ref = Value::make_bytecode(sqrt_bc.clone());
+    root_test_values(&mut ctx, &[sqrt_val, sqrt_ref]);
     for _ in 0..3 {
         let r = ctx
             .funcall_general_untraced(sqrt_val, vec![Value::make_float(9.0)])
@@ -4763,9 +4776,11 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
         Value::make_float(-0.0),
         Value::fixnum(4),
     ] {
+        root_test_values(&mut ctx, &[x]);
         let j = ctx
             .funcall_general_untraced(sqrt_val, vec![x])
             .expect("JIT sqrt");
+        root_test_values(&mut ctx, &[j]);
         let v = run_vm_only(&mut ctx, &sqrt_bc, sqrt_ref, vec![x]).expect("VM sqrt");
         assert_eq!(print_value(&j), print_value(&v));
         assert_eq!(j.xfloat().is_nan(), v.xfloat().is_nan());
@@ -4813,6 +4828,7 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
         6,
     );
     let fcmp_ref = Value::make_bytecode(fcmp_bc.clone());
+    root_test_values(&mut ctx, &[fcmp_val, fcmp_ref]);
     for _ in 0..3 {
         let _ = ctx
             .funcall_general_untraced(
@@ -4826,11 +4842,10 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
         .unwrap()
         .jit_runtime()
         .set_hot_for_test();
-    for (a, b) in [
-        (Value::make_float(f64::NAN), Value::make_float(1.0)),
-        (Value::make_float(1.0), Value::make_float(f64::NAN)),
-        (Value::make_float(f64::NAN), Value::make_float(f64::NAN)),
-    ] {
+    for (af, bf) in [(f64::NAN, 1.0), (1.0, f64::NAN), (f64::NAN, f64::NAN)] {
+        let a = Value::make_float(af);
+        let b = Value::make_float(bf);
+        root_test_values(&mut ctx, &[a, b]);
         let j = ctx
             .funcall_general_untraced(fcmp_val, vec![a, b])
             .expect("JIT fcmp");
@@ -4846,6 +4861,12 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
     let sys_j = make_nbody_system();
     let sys_v = make_nbody_system();
     let dt = Value::make_float(0.01);
+    root_test_values(
+        &mut ctx,
+        &[
+            af_val, af_ref_val, sys_j[0], sys_j[1], sys_v[0], sys_v[1], dt,
+        ],
+    );
     for _ in 0..3 {
         let _ = ctx
             .funcall_general_untraced(af_val, vec![sys_j[0], sys_j[1], dt])
@@ -4893,6 +4914,7 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
     );
     let aset_ref = Value::make_bytecode(aset_bc.clone());
     let good_v = Value::vector(vec![Value::fixnum(0), Value::fixnum(0)]);
+    root_test_values(&mut ctx, &[aset_val, aset_ref, good_v]);
     for _ in 0..3 {
         let _ = ctx
             .funcall_general_untraced(aset_val, vec![good_v, Value::fixnum(0), Value::fixnum(7)])
@@ -4906,7 +4928,9 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
     // Record `aset` deopts cleanly out of `nmjit_aset_vector` (plain-vector fast
     // path) and succeeds identically in the resumed VM:
     let rec_j = ctx.eval_str("(record 's32b-rec 1 2)").unwrap();
+    root_test_values(&mut ctx, &[rec_j]);
     let rec_v = ctx.eval_str("(record 's32b-rec 1 2)").unwrap();
+    root_test_values(&mut ctx, &[rec_v]);
     let rj = ctx
         .funcall_general_untraced(aset_val, vec![rec_j, Value::fixnum(1), Value::fixnum(99)])
         .expect("record aset deopt -> VM Ok");
@@ -5943,6 +5967,7 @@ fn nmjit_ssa_call_error_exit_never_silently_reruns_side_effects() {
         .jit_runtime()
         .set_hot_for_test();
     let warm_v = Value::vector(vec![Value::fixnum(0), Value::fixnum(0)]);
+    root_test_values(&mut ctx, &[caller_val, warm_v]);
     let _ = ctx
         .funcall_general_untraced(caller_val, vec![warm_v, Value::fixnum(1)])
         .expect("compile caller");
@@ -5951,6 +5976,7 @@ fn nmjit_ssa_call_error_exit_never_silently_reruns_side_effects() {
     // Call 1 bumps `s32c-s3-count` to 1; Call 2 forces `Error` without `poll_flow`.
     let _ = ctx.eval_str("(setq s32c-s3-count 0)").unwrap();
     let v = Value::vector(vec![Value::fixnum(0), Value::fixnum(0)]);
+    root_test_values(&mut ctx, &[v]);
     Context::arm_nmjit_force_call_error_after_for_test(2);
     let res = ctx.funcall_general_untraced(caller_val, vec![v, Value::fixnum(5)]);
     assert!(
@@ -6547,10 +6573,12 @@ fn nmjit_ssa_direct_call_only_caller_never_reruns_after_post_call_deopt() {
         8,
     );
     let caller_eq_bc = caller_eq_val.get_bytecode_data().unwrap();
+    root_test_values(&mut ctx, &[caller_eq_val]);
     caller_eq_bc.jit_runtime().set_hot_for_test();
     let _ = ctx.eval_str("(setq symbols-with-pos-enabled t)").unwrap();
     let swp = ctx.eval_str("(position-symbol 'foo 1)").unwrap();
     let v_a = Value::vector(vec![Value::fixnum(0)]);
+    root_test_values(&mut ctx, &[swp, v_a]);
     let res_a = ctx
         .funcall_general_untraced(caller_eq_val, vec![v_a, swp])
         .expect("S3'(a) Part A2 must preserve GNU semantics");
@@ -6604,6 +6632,7 @@ fn nmjit_ssa_direct_call_only_caller_never_reruns_after_post_call_deopt() {
         .jit_runtime()
         .set_hot_for_test();
     let v_b = Value::vector(vec![Value::fixnum(0)]);
+    root_test_values(&mut ctx, &[v_b]);
     let d0 = ctx.parallel_turn_stats_snapshot().unwrap().nmjit_dispatches;
     let r_ok = ctx
         .funcall_general_untraced(caller_add_val, vec![v_b, Value::fixnum(2)])
@@ -6819,10 +6848,12 @@ fn nmjit_ssa_opaque_aset_leaf_forbids_frameless_fallback_and_never_double_mutate
         10,
     );
     let leaf_bc = leaf_val.get_bytecode_data().unwrap();
+    root_test_values(&mut ctx, &[leaf_val]);
     leaf_bc.jit_runtime().set_hot_for_test();
     let _ = ctx.eval_str("(setq symbols-with-pos-enabled t)").unwrap();
     let swp = ctx.eval_str("(position-symbol 'foo 1)").unwrap();
     let v = Value::vector(vec![Value::fixnum(0)]);
+    root_test_values(&mut ctx, &[swp, v]);
     let res = ctx
         .funcall_general_untraced(leaf_val, vec![v, swp])
         .expect("S3'(b): execution must succeed");

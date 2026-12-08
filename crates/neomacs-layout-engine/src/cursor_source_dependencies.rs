@@ -300,6 +300,20 @@ impl Capture {
             })
         })
     }
+    /// Whether the active walk observed only ordinary buffer cursor sources
+    /// (zero display/overlay string `'cursor` overrides) and all observed
+    /// source collections remain unchanged.
+    pub(crate) fn is_ordinary(&self) -> bool {
+        ACTIVE.with(|active| {
+            active.borrow().as_ref().is_some_and(|observation| {
+                observation.state == CaptureState::Ordinary
+                    && observation
+                        .reads
+                        .iter()
+                        .all(CollectionReads::unchanged_and_observe)
+            })
+        })
+    }
     /// Seal original rooted observations after callbacks and row admission.
     /// Unknown/overflowed captures cannot become an empty absence certificate.
     pub(crate) fn finish(mut self) -> Option<CursorSourceDependencies> {
